@@ -22,7 +22,8 @@ def Analyze(directory):
     warmup = int(settings["Warmup"] if editor else settings["warmup"])
     samples = int(settings["Samples"] if editor else settings["samples"])
     enabled = settings["StatisticsEnabled"] if editor else settings["statistics_enabled"]
-    rows = list(csv.DictReader((directory / ("profile.rhi.csv" if editor else "frame-metrics.csv")).open()))
+    with (directory / ("profile.rhi.csv" if editor else "frame-metrics.csv")).open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
     failures = []
     if len(rows) != warmup + samples:
         failures.append("Frame count mismatch")

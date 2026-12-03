@@ -5,7 +5,7 @@
 #define __TIMEMGR_H__
 #include <stack>
 #include <chrono>
-#include "Framework/Interface/IRuntimeModule.h"
+#include "Framework/Core/CoreMinimal.h"
 #include "Log.h"
 
 namespace Ailu
@@ -15,7 +15,7 @@ namespace Ailu
 	public:
 		inline static float RenderDeltatime = 0.0f;
 	};
-	class AILU_API TimeMgr : IRuntimeModule
+	class AILU_API TimeMgr
 	{
 	public:
 		static void Init();
@@ -45,9 +45,9 @@ namespace Ailu
 		/// @brief 返回距程序启动的时间差ms
 		/// @return 
 		f32 GetElapsedSinceLaunch() const { return ALMilliSecond(std::chrono::high_resolution_clock::now() - _init_stamp).count(); }
-		int Initialize() final;
-        void Finalize() final;
-		void Tick(f32 delta_time) final;
+		int Initialize();
+        void Finalize();
+		void Tick(f32 delta_time);
 		void Pause();
 		void Resume();
 		void Reset();

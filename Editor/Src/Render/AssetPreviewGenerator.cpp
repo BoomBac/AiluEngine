@@ -44,7 +44,7 @@ namespace Ailu
             // 贴图和 shader 变体都是异步就绪的；没就绪时出图只会得到一张空贴图
             bool IsMaterialReadyForPreview(Render::Material *material)
             {
-                if (material == nullptr || !material->IsReadyForDraw())
+                if (material == nullptr || !material->IsReadyForDraw(GetPerObjectPreviewPass(material)))
                     return false;
                 for (const auto &[property_id, texture]: material->BoundTextures())
                 {
@@ -111,6 +111,8 @@ namespace Ailu
                 BuildViewMatrixLookToLH(view, camera_pos, view_dir, up);
                 BuildPerspectiveFovLHMatrix(proj, fov, aspect, near_plane, far_plane);
                 CBufferPerCameraData data{};
+                data._pre_exposure_ev_texture_index = RenderConstants::kInvalidBindlessHandle;
+                data._pre_exposure = 1.0f;
                 data._MatrixV = view;
                 data._MatrixP = proj;
                 data._MatrixVP = view * proj;
@@ -128,7 +130,7 @@ namespace Ailu
                 cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &data, sizeof(data));
                 const Matrix4x4f world_matrix = MatrixTranslation(Vector3f(-center.x, -center.y, -center.z));
                 for (u16 i = 0; i < mesh->SubmeshCount(); i++)
-                    cmd->DrawMesh(mesh, material, world_matrix, i);
+                    cmd->DrawMesh(mesh, material, world_matrix, i, GetPerObjectPreviewPass(material), 1u);
 
                 // The generated texture may be replaced immediately by AssetBrowser.  Submit
                 // synchronously so the old render target cannot be destroyed before execution.

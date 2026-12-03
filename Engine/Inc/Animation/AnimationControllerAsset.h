@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/FnvHash.h"
 #ifndef __ANIMATION_CONTROLLER_ASSET_H__
 #define __ANIMATION_CONTROLLER_ASSET_H__
 
@@ -19,13 +20,7 @@ namespace Ailu
 
     inline u32 AnimationParameterNameHash(StringView name)
     {
-        u32 hash = 2166136261u;
-        for (const char ch : name)
-        {
-            hash ^= static_cast<u8>(ch);
-            hash *= 16777619u;
-        }
-        return hash;
+        return Hash::Fnv1a32(name);
     }
 
     AENUM()

@@ -61,7 +61,6 @@ namespace Ailu
 					LOG_WARNING("The number of threads currently running({}) is greater than the hardware recommendation, note the performance tradeoff", s_total_thread_num)
 				}
 				Start(thread_num);
-				s_is_inited = true;
 			}
 			explicit ThreadPool(std::string name = "ALThreadPool") : ThreadPool(std::thread::hardware_concurrency(), std::move(name)) {};
 			~ThreadPool()
@@ -115,7 +114,6 @@ namespace Ailu
 			{
 				Stop();
 				_threads.clear();
-				_timers.clear();
 				_thread_status.clear();
 				_task_time_records.clear();
 				s_total_thread_num -= _initial_thread_count;
@@ -125,7 +123,6 @@ namespace Ailu
 			void Start(size_t num_threads)
 			{
 				//LOG_INFO("Thread pool {} is starting...", _pool_name);
-				_timers.resize(num_threads, TimeMgr());
 				_thread_status.resize(num_threads, EThreadStatus::kNotStarted);
 				_task_time_records.resize(num_threads);
 				for (auto i = 0u; i < num_threads; ++i)
@@ -167,7 +164,6 @@ namespace Ailu
 			u8 _initial_thread_count = 0;
 			inline static u8 _s_global_thread_id = 0u;
 			inline static u8 s_total_thread_num = 0u;
-			inline static bool s_is_inited = false;
 			List<std::thread> _threads;
 			std::condition_variable _task_cv;
 			std::mutex _wake_mutex;
@@ -176,7 +172,6 @@ namespace Ailu
 			Vector<EThreadStatus> _thread_status;
 			std::string _pool_name;
 			inline static ThreadPool *s_instance = nullptr;
-			Vector<TimeMgr> _timers;
 			Vector<List<std::tuple<String,f32,f32>>> _task_time_records;
 		};
 	}

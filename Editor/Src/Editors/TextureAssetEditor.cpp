@@ -1,7 +1,7 @@
 #include "Editors/TextureAssetEditor.h"
 
 #include "Assets/Asset.h"
-#include "Common/AssetEditorLayout.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Interface/IParser.h"
 #include "Inspector/ReflectedPropertyPanel.h"
@@ -16,25 +16,6 @@ namespace Ailu::Editor
 {
     namespace
     {
-        const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-        const Color kCenterColor = Color(0.08f, 0.09f, 0.10f, 1.0f);
-        const Color kTextColor = Color(0.78f, 0.80f, 0.84f, 1.0f);
-        const Color kMutedTextColor = Color(0.56f, 0.58f, 0.62f, 1.0f);
-
-        void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-        {
-            text->_color = color;
-            text->FontSize(size);
-        }
-
-        UI::Text *AddInfoRow(UI::VerticalBox *parent, const String &label)
-        {
-            auto *row = AssetEditorLayout::AddPropertyRow(parent, label, 100.0f);
-            auto *value = row->AddChild<UI::Text>("-");
-            StyleText(value);
-            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            return value;
-        }
 
         String FormatFormat(EALGFormat format)
         {
@@ -85,15 +66,14 @@ namespace Ailu::Editor
         main->SetRatio(0.70f);
 
         auto *center = main->AddChild<UI::Border>();
-        center->_bg_color = kCenterColor;
-        center->_border_color = Color(0.30f, 0.34f, 0.40f, 1.0f);
+        ApplyEditorSurface(center, true);
         center->Thickness(1.0f);
         _preview = center->AddChild<TexturePreviewWidget>();
         _preview->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({3.0f, 3.0f, 3.0f, 3.0f});
 
         auto *right_border = main->AddChild<UI::Border>();
-        right_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(right_border);
         auto *right_scroll = right_border->AddChild<UI::ScrollView>();
         right_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *right = right_scroll->AddChild<UI::VerticalBox>();
@@ -139,34 +119,34 @@ namespace Ailu::Editor
             if (_preview) _preview->ResetZoom();
             event._is_handled = true;
         };
-        auto *status = toolbar->AddChild<UI::Text>("Texture preview");
-        StyleText(status, kMutedTextColor);
+        auto *status = toolbar->AddChild<EditorText>("Texture preview");
+        StyleEditorText(status, true);
         status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({8.0f, 0.0f, 0.0f, 0.0f});
     }
 
     void TextureAssetEditor::BuildInfoPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Texture Information");
+        AddSectionTitle(panel, "Texture Information");
         _info_root = panel->AddChild<UI::VerticalBox>();
         _info_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        _txt_asset_name = AddInfoRow(_info_root, "Name");
-        _txt_asset_path = AddInfoRow(_info_root, "Asset Path");
-        _txt_source_path = AddInfoRow(_info_root, "Source");
-        _txt_asset_guid = AddInfoRow(_info_root, "GUID");
-        _txt_width = AddInfoRow(_info_root, "Width");
-        _txt_height = AddInfoRow(_info_root, "Height");
-        _txt_format = AddInfoRow(_info_root, "Pixel Format");
-        _txt_mips = AddInfoRow(_info_root, "Mip Count");
-        _txt_dimension = AddInfoRow(_info_root, "Dimension");
-        _txt_memory = AddInfoRow(_info_root, "GPU Memory");
-        _txt_readable = AddInfoRow(_info_root, "Readable");
-        _txt_srgb = AddInfoRow(_info_root, "sRGB");
+        _txt_asset_name = AddInfoRow(_info_root, "Name", 100.0f);
+        _txt_asset_path = AddInfoRow(_info_root, "Asset Path", 100.0f);
+        _txt_source_path = AddInfoRow(_info_root, "Source", 100.0f);
+        _txt_asset_guid = AddInfoRow(_info_root, "GUID", 100.0f);
+        _txt_width = AddInfoRow(_info_root, "Width", 100.0f);
+        _txt_height = AddInfoRow(_info_root, "Height", 100.0f);
+        _txt_format = AddInfoRow(_info_root, "Pixel Format", 100.0f);
+        _txt_mips = AddInfoRow(_info_root, "Mip Count", 100.0f);
+        _txt_dimension = AddInfoRow(_info_root, "Dimension", 100.0f);
+        _txt_memory = AddInfoRow(_info_root, "GPU Memory", 100.0f);
+        _txt_readable = AddInfoRow(_info_root, "Readable", 100.0f);
+        _txt_srgb = AddInfoRow(_info_root, "sRGB", 100.0f);
     }
 
     void TextureAssetEditor::BuildImportPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Import Settings");
+        AddSectionTitle(panel, "Import Settings");
         _import_root = panel->AddChild<UI::VerticalBox>();
         _import_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
     }

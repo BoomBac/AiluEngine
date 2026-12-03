@@ -152,6 +152,92 @@ namespace Ailu::Tests
         // Keep the first three RED checks independent of the expanded GPU fixture.
         RequirePool(failures == 0, "M14 first-handle/export checks failed; inspect rendergraph-cases.csv");
         {
+            pool.NewFrame();
+            RDG::RenderGraph graph;
+            TextureDesc texture_authoring(13u, 9u, ERenderTargetFormat::kRGBAFloat);
+            auto texture_request = MakeTextureCreateDesc(texture_authoring);
+            const auto texture_handle = graph.CreateResource(texture_request, "M4 canonical graph texture");
+            auto *first_texture = dynamic_cast<RenderTexture *>(graph.Export(texture_handle));
+            auto equivalent_authoring = texture_authoring;
+            const auto equivalent_request = MakeTextureCreateDesc(equivalent_authoring);
+            const auto equivalent_handle = graph.CreateResource(equivalent_request, "M4 canonical graph texture");
+            auto *equivalent_texture = dynamic_cast<RenderTexture *>(graph.Export(equivalent_handle));
+            check(texture_handle == equivalent_handle && first_texture != nullptr && equivalent_texture == first_texture &&
+                      TextureCreateDescEqual(texture_request, graph.GetTextureCreateDesc(texture_handle)),
+                  "RG equivalent canonical texture declarations preserve the existing named resource and lease");
+
+            auto updated_authoring = texture_authoring;
+            updated_authoring._is_readable = true;
+            updated_authoring._load = ELoadStoreAction::kNotCare;
+            updated_authoring._store = ELoadStoreAction::kNotCare;
+            updated_authoring._clear_color = Vector4f(.125f, .25f, .5f, 1.f);
+            updated_authoring._clear_depth = .375f;
+            const auto updated_request = MakeTextureCreateDesc(updated_authoring);
+            check(TexturePoolKeyEqual{}(texture_request._key, updated_request._key) &&
+                      !TextureCreateDescEqual(texture_request, updated_request),
+                  "RG texture lease changes retain physical identity while changing the effective request");
+            const auto updated_handle = graph.CreateResource(updated_request, "M4 canonical graph texture");
+            auto *updated_texture = dynamic_cast<RenderTexture *>(graph.Export(updated_handle));
+            const auto updated_attachment = updated_texture ? updated_texture->GetAttachmentDesc() : RenderPassAttachmentDesc{};
+            check(updated_handle == texture_handle && updated_texture != nullptr && updated_texture->Readble() &&
+                      updated_attachment._load == updated_request._lease._attachment._load &&
+                      updated_attachment._store == updated_request._lease._attachment._store &&
+                      updated_attachment._clear_color == updated_request._lease._attachment._clear_color &&
+                      updated_attachment._clear_depth == updated_request._lease._attachment._clear_depth &&
+                      TextureCreateDescEqual(updated_request, graph.GetTextureCreateDesc(updated_handle)),
+                  "RG named redeclaration applies the new readability and attachment lease policy");
+
+            auto array_authoring = texture_authoring;
+            array_authoring._dimension = ETextureDimension::kTex2DArray;
+            array_authoring._array_size = 1u;
+            const auto single_layer_array = MakeTextureCreateDesc(array_authoring);
+            check(Ailu::RHI::CanonicalTextureEqual(texture_request._key._resource, single_layer_array._key._resource) &&
+                      !TexturePoolKeyEqual{}(texture_request._key, single_layer_array._key),
+                  "RG single-layer array and 2D use equal physical facts but separate pool view identities");
+            const auto array_handle = graph.CreateResource(single_layer_array, "M4 canonical graph texture");
+            const auto retained_array_request = graph.GetTextureCreateDesc(array_handle);
+            check(array_handle == texture_handle && retained_array_request._key._single_group_array &&
+                      DefaultTextureViewDesc(retained_array_request._key)._dimension == RHI::ETextureViewDimension::k2DArray,
+                  "RG named redeclaration preserves the explicit single-layer array view topology");
+            graph.EndFrame();
+        }
+        {
+            RDG::RenderGraph graph;
+            const auto structured = [](u32 stride, u32 count)
+            {
+                BufferDesc authoring;
+                authoring._size = stride * count;
+                authoring._element_num = count;
+                authoring._element_size = stride;
+                authoring._target = EGPUBufferTarget::kStructured;
+                return MakeBufferCreateDesc(authoring);
+            };
+            const auto first_request = structured(16u, 8u);
+            const auto first_handle = graph.CreateResource(first_request, "M4 canonical graph buffer");
+            auto *first_buffer = dynamic_cast<GPUBuffer *>(graph.Export(first_handle));
+            const auto equal_handle = graph.CreateResource(structured(16u, 8u), "M4 canonical graph buffer");
+            auto *equal_buffer = dynamic_cast<GPUBuffer *>(graph.Export(equal_handle));
+            check(first_handle == equal_handle && first_buffer != nullptr && equal_buffer == first_buffer,
+                  "RG equivalent buffer requests preserve the existing named resource");
+
+            const auto different_stride = structured(4u, 32u);
+            check(Ailu::RHI::CanonicalBufferEqual(first_request._resource, different_stride._resource) &&
+                      !BufferCreateDescEqual{}(first_request, different_stride),
+                  "RG structured view policy changes while physical allocation facts remain equal");
+            const auto replaced_handle = graph.CreateResource(different_stride, "M4 canonical graph buffer");
+            auto *replaced_buffer = dynamic_cast<GPUBuffer *>(graph.Export(replaced_handle));
+            const auto *replaced_view = replaced_buffer ? replaced_buffer->GetDefaultBufferViewDesc() : nullptr;
+            check(replaced_handle == first_handle && replaced_buffer != nullptr && replaced_view != nullptr && replaced_view->_stride == 4u,
+                  "RG same-name buffer redeclaration installs the requested structured view policy");
+            graph.EndFrame();
+        }
+        context.EndFrame();
+        context.WaitForGpu();
+        for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
+            pool.NewFrame();
+        pool.FrameCleanup();
+        RequirePool(failures == 0, "M4 canonical pool/RenderGraph declaration checks failed");
+        {
             TextureDesc requested;
             requested._width = 8;
             requested._height = 4;
@@ -169,11 +255,16 @@ namespace Ailu::Tests
                       "RG fixture imports legacy CPU metadata before native upload");
                 RDG::RenderGraph graph;
                 const auto handle = graph.Import(texture.get());
-                const auto metadata = graph.GetTextureDesc(handle);
+                const auto metadata = graph.GetTextureCreateDesc(handle);
+                const auto &canonical = metadata._key._resource;
                 const auto physical_desc = texture->GetPhysicalTextureDesc();
-                check(metadata._width == 8 && metadata._mip_num == 4 && metadata._width == physical_desc._extent._width &&
-                      metadata._mip_num == physical_desc._mip_levels && metadata._dimension == texture->Dimension(),
-                      "RG pre-upload 2D cube and 3D imports preserve canonical requested dimensions and full mip chains");
+                check(canonical._extent._width == 8 && canonical._mip_levels == 4 &&
+                      canonical._extent._width == physical_desc._extent._width && canonical._mip_levels == physical_desc._mip_levels &&
+                      TextureDimensionFromPoolKey(metadata._key) == texture->Dimension(),
+                      "RG canonical pre-upload imports preserve physical dimensions, full mip chain, and view topology");
+                if (texture.get() == sampled.get())
+                    check(requested._mip_num == 3u && canonical._mip_levels == 4u,
+                          "RG canonical query returns the effective full mip count, not the legacy full-chain hint");
                 graph.EndFrame();
             }
             requested._dimension = Render::ETextureDimension::kTex2D;
@@ -213,10 +304,11 @@ namespace Ailu::Tests
             const auto second_handle = graph.Import(second.get());
             check(first_handle != second_handle && graph.Import(first.get()) == first_handle,
                   "RG same-name native resources have distinct stable import identities");
-            const auto metadata = graph.GetTextureDesc(first_handle);
-            check(metadata._width == 8 && metadata._height == 4 && metadata._mip_num == 3 && metadata._array_size == 2 &&
-                  metadata._dimension == Render::ETextureDimension::kTex2DArray,
-                  "RG imported metadata comes from the physical array description");
+            const auto metadata = graph.GetTextureCreateDesc(first_handle);
+            const auto &canonical = metadata._key._resource;
+            check(canonical._extent._width == 8 && canonical._extent._height == 4 && canonical._mip_levels == 3 &&
+                      canonical._array_layers == 2 && TextureDimensionFromPoolKey(metadata._key) == Render::ETextureDimension::kTex2DArray,
+                  "RG imported canonical request comes from the physical array description");
             graph.AddPass("M14 exact mip copy", RDG::PassDesc(RDG::EPassType::kCopy),
                 [&](RDG::RenderGraphBuilder &builder) { first_handle = builder.WriteRange(first_handle, EResourceUsage::kCopyDst, 1, 1, 0, 1); },
                 [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderPassContext &)
@@ -270,9 +362,11 @@ namespace Ailu::Tests
             auto volume = context.Device().CreateTexture(volume_desc, "M14 volume physical metadata");
             RDG::RenderGraph graph;
             const auto handle = graph.Import(volume.get());
-            const auto metadata = graph.GetTextureDesc(handle);
-            check(metadata._dimension == Render::ETextureDimension::kTex3D && metadata._depth == 4 && metadata._array_size == 1,
-                  "RG 3D W slices never become array layers");
+            const auto metadata = graph.GetTextureCreateDesc(handle);
+            const auto &canonical = metadata._key._resource;
+            check(canonical._dimension == RHI::ETextureDimension::k3D && canonical._extent._depth == 4 && canonical._array_layers == 1 &&
+                      TextureDimensionFromPoolKey(metadata._key) == Render::ETextureDimension::kTex3D,
+                  "RG canonical 3D W slices never become array layers");
             graph.AddPass("M14 volume mip", RDG::PassDesc(RDG::EPassType::kCopy),
                 [=](RDG::RenderGraphBuilder &builder) { builder.ReadRange(handle, EResourceUsage::kCopySrc, 2, 1, 0, 1); }, {});
             check(graph.Compile(), "RG 3D mip range uses one array subresource");
@@ -297,11 +391,15 @@ namespace Ailu::Tests
             auto texture = context.Device().CreateTexture(exact, "M14 exact metadata cannot narrow to legacy DTO");
             RDG::RenderGraph graph;
             const auto handle = graph.Import(texture.get());
-            bool rejected = false;
-            try { (void)graph.GetTextureDesc(handle); }
-            catch (const std::invalid_argument &) { rejected = true; }
-            check(rejected, multisampled ? "RG legacy metadata rejects unrepresentable MSAA without changing the physical resource" :
-                                          "RG legacy metadata rejects unrepresentable 1D without changing the physical resource");
+            const auto request = graph.GetTextureCreateDesc(handle);
+            const auto canonical = request._key._resource;
+            check(canonical._dimension == exact._dimension && canonical._sample_count == exact._sample_count &&
+                      canonical._extent._width == exact._extent._width && canonical._extent._height == exact._extent._height,
+                  multisampled ? "RG canonical query retains the actual MSAA dimension and sample count" :
+                                 "RG canonical query retains the actual 1D dimension and extent");
+            RHI::TextureDesc queried_physical;
+            check(graph.GetPhysicalTextureDesc(handle, queried_physical) && RHI::CanonicalTextureEqual(queried_physical, exact),
+                  "RG physical description query remains complete for 1D and MSAA resources");
             graph.AddPass("M14 exact import read", RDG::PassDesc(RDG::EPassType::kCopy),
                 [=](RDG::RenderGraphBuilder &builder) { builder.Read(handle, EResourceUsage::kCopySrc); }, {});
             check(graph.Compile() && texture->GetPhysicalTextureDesc()._sample_count == exact._sample_count,

@@ -1,6 +1,5 @@
 #include "Render/Texture.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
-#include "Render/LegacyTexture.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Application.h"
 #include "Assets/Asset.h"
@@ -14,6 +13,161 @@
 
 namespace Ailu::Render
 {
+    namespace
+    {
+        bool IsAmbiguousArrayViewShape(const RHI::TextureDesc &resource) noexcept
+        {
+            if (resource._dimension != RHI::ETextureDimension::k2D || resource._sample_count != 1u) return false;
+            return (resource._array_layers == 1u && !resource._cube_compatible) ||
+                   (resource._array_layers == 6u && resource._cube_compatible);
+        }
+
+        TextureCreateDesc MakeRenderTextureCreateDesc(const TextureDesc &authoring)
+        {
+            auto render_authoring = authoring;
+            if (!render_authoring._is_color_target && !render_authoring._is_depth_target)
+                render_authoring._is_color_target = true;
+            return MakeTextureCreateDesc(render_authoring);
+        }
+
+        TextureCreateDesc MakeTexture3DCreateDesc(const TextureDesc &authoring)
+        {
+            auto volume_authoring = authoring;
+            volume_authoring._dimension = ETextureDimension::kTex3D;
+            return MakeTextureCreateDesc(volume_authoring);
+        }
+    }
+
+    TexturePoolKey NormalizeTexturePoolKey(TexturePoolKey key) noexcept
+    {
+        key._single_group_array = key._single_group_array && IsAmbiguousArrayViewShape(key._resource);
+        return key;
+    }
+
+    const char *ValidateTexturePoolKey(const TexturePoolKey &key) noexcept
+    {
+        if (const auto *error = RHI::ValidateTextureDesc(key._resource)) return error;
+        return nullptr;
+    }
+
+    const char *ValidateTextureCreateDesc(const TextureCreateDesc &desc) noexcept
+    {
+        if (const auto *error = ValidateTexturePoolKey(desc._key)) return error;
+        const auto valid_action = [](ELoadStoreAction action)
+        {
+            switch (action)
+            {
+            case ELoadStoreAction::kLoad:
+            case ELoadStoreAction::kStore:
+            case ELoadStoreAction::kClear:
+            case ELoadStoreAction::kNotCare: return true;
+            default: return false;
+            }
+        };
+        if (!valid_action(desc._lease._attachment._load) || !valid_action(desc._lease._attachment._store))
+            return "Invalid texture lease attachment action";
+        return nullptr;
+    }
+
+    bool TexturePoolKeyEqual::operator()(const TexturePoolKey &left, const TexturePoolKey &right) const noexcept
+    {
+        const auto a = NormalizeTexturePoolKey(left);
+        const auto b = NormalizeTexturePoolKey(right);
+        return RHI::CanonicalTextureEqual(a._resource, b._resource) && a._single_group_array == b._single_group_array;
+    }
+
+    std::size_t TexturePoolKeyHash::operator()(const TexturePoolKey &input) const noexcept
+    {
+        const auto key = NormalizeTexturePoolKey(input);
+        const auto physical_hash = RHI::CanonicalTextureHash(key._resource);
+        return physical_hash ^ (key._single_group_array ? static_cast<std::size_t>(0x9e3779b97f4a7c15ull) : 0u);
+    }
+
+    bool TextureCreateDescEqual(const TextureCreateDesc &left, const TextureCreateDesc &right) noexcept
+    {
+        const TexturePoolKeyEqual equal_key;
+        const auto &a = left._lease;
+        const auto &b = right._lease;
+        return equal_key(left._key, right._key) && a._is_readable == b._is_readable && a._is_srgb == b._is_srgb &&
+               a._attachment._load == b._attachment._load && a._attachment._store == b._attachment._store &&
+               a._attachment._clear_color == b._attachment._clear_color && a._attachment._clear_depth == b._attachment._clear_depth;
+    }
+
+    ETextureDimension TextureDimensionFromPoolKey(const TexturePoolKey &input) noexcept
+    {
+        const auto key = NormalizeTexturePoolKey(input);
+        const auto &resource = key._resource;
+        if (resource._dimension == RHI::ETextureDimension::k1D) return ETextureDimension::kUnknown;
+        if (resource._dimension == RHI::ETextureDimension::k3D) return ETextureDimension::kTex3D;
+        if (resource._cube_compatible)
+            return key._single_group_array || resource._array_layers > 6u ? ETextureDimension::kCubeArray : ETextureDimension::kCube;
+        if (key._single_group_array || resource._array_layers > 1u) return ETextureDimension::kTex2DArray;
+        return ETextureDimension::kTex2D;
+    }
+
+    RHI::TextureViewDesc DefaultTextureViewDesc(const TexturePoolKey &input, RHI::EViewType type) noexcept
+    {
+        const auto key = NormalizeTexturePoolKey(input);
+        auto desc = RHI::DefaultTextureViewDesc(key._resource, type);
+        if (!key._single_group_array) return desc;
+        if (key._resource._cube_compatible && type == RHI::EViewType::kSampled)
+            desc._dimension = RHI::ETextureViewDimension::kCubeArray;
+        else if (!key._resource._cube_compatible)
+            desc._dimension = RHI::ETextureViewDimension::k2DArray;
+        return desc;
+    }
+
+    TextureCreateDesc MakeTextureCreateDesc(const TextureDesc &authoring)
+    {
+        TextureCreateDesc result{};
+        auto &desc = result._key._resource;
+        if (authoring._width > UINT16_MAX || authoring._height > UINT16_MAX)
+            throw std::invalid_argument("Legacy texture dimensions exceed wrapper storage");
+        if (RHI::ToPixelFormat(authoring._format, desc._format) != RHI::EFormatStatus::kSuccess)
+            throw std::invalid_argument("Unsupported legacy texture format");
+        desc._extent = {(std::max)(1u, authoring._width), (std::max)(1u, authoring._height), 1u};
+        desc._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination;
+        if (authoring._is_random_access) desc._usage |= RHI::ETextureUsage::kStorage;
+        if (authoring._is_depth_target) desc._usage |= RHI::ETextureUsage::kDepthStencilAttachment;
+        if (authoring._is_color_target) desc._usage |= RHI::ETextureUsage::kColorAttachment;
+        switch (authoring._dimension)
+        {
+        case ETextureDimension::kUnknown:
+        case ETextureDimension::kTex2D: break;
+        case ETextureDimension::kTex2DArray:
+            if (authoring._array_size == 0u) throw std::invalid_argument("Legacy array textures require a nonzero layer count");
+            desc._array_layers = authoring._array_size;
+            result._key._single_group_array = desc._array_layers == 1u;
+            break;
+        case ETextureDimension::kTex3D:
+            desc._dimension = RHI::ETextureDimension::k3D;
+            desc._extent._depth = (std::max)(1u, static_cast<u32>(authoring._depth));
+            break;
+        case ETextureDimension::kCube:
+            desc._cube_compatible = true;
+            desc._array_layers = 6u;
+            break;
+        case ETextureDimension::kCubeArray:
+            if (authoring._array_size == 0u) throw std::invalid_argument("Legacy cube arrays require a nonzero cube count");
+            desc._cube_compatible = true;
+            desc._array_layers = 6u * authoring._array_size;
+            result._key._single_group_array = authoring._array_size == 1u;
+            break;
+        default: throw std::invalid_argument("Unsupported legacy texture dimension");
+        }
+        const bool attachment = authoring._is_color_target || authoring._is_depth_target;
+        desc._mip_levels = !attachment && authoring._mip_num > 1u
+            ? RHI::FullTextureMipCount(desc._extent) : (std::max)(1u, static_cast<u32>(authoring._mip_num));
+        if (authoring._dimension == ETextureDimension::kCubeArray) desc._mip_levels = 1u;
+        result._lease._is_readable = authoring._is_readable;
+        result._lease._is_srgb = attachment ? RHI::GetFormatInfo(desc._format)._is_srgb
+                                             : !authoring._is_linear && !authoring._is_random_access;
+        result._lease._attachment = {authoring._load, authoring._store, authoring._clear_color, authoring._clear_depth};
+        result._key = NormalizeTexturePoolKey(result._key);
+        if (const auto *error = ValidateTextureCreateDesc(result)) throw std::invalid_argument(error);
+        return result;
+    }
+
     namespace
     {
         float SRGBToLinear(float value)
@@ -332,6 +486,13 @@ namespace Ailu::Render
     {
         _res_type = EGpuResType::kTexture;
     }
+    void Texture::ApplyLease(const TextureLeaseDesc &lease)
+    {
+        _is_readble = lease._is_readable;
+        _is_srgb = lease._is_srgb;
+        if (auto *render_texture = dynamic_cast<RenderTexture *>(this))
+            render_texture->SetAttachmentDesc(lease._attachment);
+    }
     CpuPayloadUsage Texture::GetCpuPayloadUsage() const
     {
         auto usage = CpuPayloadUsage::Known("Retained CPU pixel allocations and mip bookkeeping; excludes GPU texture allocation/views and upload pools");
@@ -422,6 +583,17 @@ namespace Ailu::Render
 
     Ref<Texture2D> Texture2D::Create(const TextureDesc &initializer)
     {
+        return Create(MakeTextureCreateDesc(initializer));
+    }
+
+    Ref<Texture2D> Texture2D::Create(const TextureCreateDesc &initializer)
+    {
+        if (const auto *error = ValidateTextureCreateDesc(initializer)) throw std::invalid_argument(error);
+        if (initializer._key._resource._dimension != RHI::ETextureDimension::k2D ||
+            initializer._key._resource._array_layers != 1u || initializer._key._resource._cube_compatible ||
+            initializer._key._resource._sample_count != 1u ||
+            !RHI::HasAnyFlags(initializer._key._resource._usage, RHI::ETextureUsage::kSampled))
+            throw std::invalid_argument("Texture2D requires a physical single-layer 2D resource");
         switch (Renderer::GetAPI())
         {
             case RendererAPI::ERenderAPI::kNone:
@@ -450,12 +622,24 @@ namespace Ailu::Render
 
     Texture2D::Texture2D(const TextureDesc &initializer) : Texture()
     {
+        Construct(MakeTextureCreateDesc(initializer));
+    }
+    Texture2D::Texture2D(const TextureCreateDesc &initializer) : Texture()
+    {
         Construct(initializer);
     }
     void Texture2D::ReCreate(const TextureDesc &initializer)
     {
+        ReCreate(MakeTextureCreateDesc(initializer));
+    }
+    void Texture2D::ReCreate(const TextureCreateDesc &initializer)
+    {
+        auto imported_pixel_data = std::move(_imported_pixel_data);
+        auto imported_subresources = std::move(_imported_subresources);
         Release();
         Construct(initializer);
+        if (!imported_subresources.empty())
+            SetImportedPixelDataInternal(std::move(imported_pixel_data), std::move(imported_subresources));
     }
 
     void Texture2D::Release()
@@ -463,21 +647,29 @@ namespace Ailu::Render
         Texture::Release();
     }
 
-    void Texture2D::Construct(const TextureDesc &initializer)
+    void Texture2D::Construct(const TextureCreateDesc &initializer)
     {
-        if (initializer._width > 16384 || initializer._height > 16384) throw std::invalid_argument("Texture2D extent exceeds device limits");
-        _width = std::max<u16>(1u, initializer._width);
-        _height = std::max<u16>(1u, initializer._height);
-        _pixel_format = initializer._format;
+        if (const auto *error = ValidateTextureCreateDesc(initializer)) throw std::invalid_argument(error);
+        const auto &physical = initializer._key._resource;
+        if (physical._dimension != RHI::ETextureDimension::k2D || physical._array_layers != 1u || physical._cube_compatible)
+            throw std::invalid_argument("Texture2D requires a physical single-layer 2D resource");
+        if (physical._sample_count != 1u || !RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kSampled))
+            throw std::invalid_argument("Texture2D wrapper requires single-sample sampled usage");
+        if (physical._extent._width > 16384u || physical._extent._height > 16384u)
+            throw std::invalid_argument("Texture2D extent exceeds device limits");
+        _pool_key = NormalizeTexturePoolKey(initializer._key);
+        if (RHI::FromPixelFormat(physical._format, _pixel_format) != RHI::EFormatStatus::kSuccess)
+            throw std::invalid_argument("Texture2D format has no legacy CPU pixel mapping");
+        _width = static_cast<u16>(physical._extent._width);
+        _height = static_cast<u16>(physical._extent._height);
         _dimension = ETextureDimension::kTex2D;
-        _mipmap_count = initializer._mip_num > 1 ? MaxMipmapCount(_width, _height) : 1;
-        _is_readble = initializer._is_readable;
-        _is_srgb = !initializer._is_linear && !initializer._is_random_access;
+        _mipmap_count = static_cast<u16>(physical._mip_levels);
+        ApplyLease(initializer._lease);
         _pixel_size = GetPixelByteSize(_pixel_format);
         _pixel_data.resize(_mipmap_count);
         _pixel_allocation_sizes.resize(_mipmap_count);
         _is_data_filled.resize(_mipmap_count);
-        _is_random_access = initializer._is_random_access;
+        _is_random_access = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kStorage);
         _texel_size = Vector4f(1.0f / _width, 1.0f / _height, (f32) _width, (f32) _height);
         for (int i = 0; i < _pixel_data.size(); i++)
         {
@@ -639,6 +831,12 @@ namespace Ailu::Render
                                        HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources)
     {
         if (UploadRevision() != 0) throw std::invalid_argument("Imported texture layout must be set before the first GPU upload");
+        SetImportedPixelDataInternal(std::move(pixel_data), std::move(subresources));
+    }
+
+    void Texture2D::SetImportedPixelDataInternal(HeapVector<u8, EMemoryTag::kResource> pixel_data,
+                                                 HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources)
+    {
         if (subresources.empty() || subresources.size() > MaxMipmapCount(_width, _height))
             throw std::invalid_argument("Imported texture requires an explicit nonempty mip chain within the full extent");
         RHI::EPixelFormat format;
@@ -661,6 +859,7 @@ namespace Ailu::Render
         _pixel_data.resize(mip_count, nullptr);
         _pixel_allocation_sizes.resize(mip_count, 0u);
         _mipmap_count = mip_count;
+        _pool_key._resource._mip_levels = mip_count;
         _mem_size = imported_size;
         _imported_pixel_data = std::move(pixel_data);
         _imported_subresources = std::move(subresources);
@@ -716,6 +915,15 @@ namespace Ailu::Render
         _is_data_filled.assign(_mipmap_count * 6u, false);
         _is_random_access = random_access;
         _dimension = ETextureDimension::kCube;
+        _pool_key._resource._format = physical_format;
+        _pool_key._resource._extent = {_width, _height, 1u};
+        _pool_key._resource._dimension = RHI::ETextureDimension::k2D;
+        _pool_key._resource._array_layers = 6u;
+        _pool_key._resource._mip_levels = _mipmap_count;
+        _pool_key._resource._sample_count = 1u;
+        _pool_key._resource._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination;
+        if (random_access) _pool_key._resource._usage |= RHI::ETextureUsage::kStorage;
+        _pool_key._resource._cube_compatible = true;
         for (u16 face = 0; face < 6; ++face)
         {
             for (u16 mipmap = 0; mipmap < _mipmap_count; ++mipmap)
@@ -816,6 +1024,16 @@ namespace Ailu::Render
     //----------------------------------------------------------Texture3D---------------------------------------------------------------------
     Ref<Texture3D> Texture3D::Create(const TextureDesc &initializer)
     {
+        return Create(MakeTexture3DCreateDesc(initializer));
+    }
+
+    Ref<Texture3D> Texture3D::Create(const TextureCreateDesc &initializer)
+    {
+        if (const auto *error = ValidateTextureCreateDesc(initializer)) throw std::invalid_argument(error);
+        if (initializer._key._resource._dimension != RHI::ETextureDimension::k3D)
+            throw std::invalid_argument("Texture3D requires a physical 3D resource");
+        if (!RHI::HasAnyFlags(initializer._key._resource._usage, RHI::ETextureUsage::kSampled))
+            throw std::invalid_argument("Texture3D wrapper requires sampled usage");
         switch (Renderer::GetAPI())
         {
             case RendererAPI::ERenderAPI::kNone:
@@ -829,23 +1047,31 @@ namespace Ailu::Render
         AL_ASSERT_MSG(false, "Unsupport render api!");
         return nullptr;
     }
-    Texture3D::Texture3D(const TextureDesc &initializer) : Texture()
+    Texture3D::Texture3D(const TextureDesc &initializer) : Texture3D(MakeTexture3DCreateDesc(initializer)) {}
+    Texture3D::Texture3D(const TextureCreateDesc &initializer) : Texture()
     {
-        if (initializer._width > 2048 || initializer._height > 2048 || initializer._depth > 2048)
+        if (const auto *error = ValidateTextureCreateDesc(initializer)) throw std::invalid_argument(error);
+        const auto &physical = initializer._key._resource;
+        if (physical._dimension != RHI::ETextureDimension::k3D)
+            throw std::invalid_argument("Texture3D requires a physical 3D resource");
+        if (!RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kSampled))
+            throw std::invalid_argument("Texture3D wrapper requires sampled usage");
+        if (physical._extent._width > 2048u || physical._extent._height > 2048u || physical._extent._depth > 2048u)
             throw std::invalid_argument("Texture3D extent exceeds device limits");
-        _width = std::max<u16>(1u, initializer._width);
-        _height = std::max<u16>(1u, initializer._height);
-        _depth = std::max<u16>(1u, initializer._depth);
-        _pixel_format = initializer._format;
+        _pool_key = NormalizeTexturePoolKey(initializer._key);
+        if (RHI::FromPixelFormat(physical._format, _pixel_format) != RHI::EFormatStatus::kSuccess)
+            throw std::invalid_argument("Texture3D format has no legacy CPU pixel mapping");
+        _width = static_cast<u16>(physical._extent._width);
+        _height = static_cast<u16>(physical._extent._height);
+        _depth = static_cast<u16>(physical._extent._depth);
         _dimension = ETextureDimension::kTex3D;
-        _mipmap_count = initializer._mip_num >1 ? MaxMipmapCount(_width, _height, _depth) : 1;
-        _is_readble = initializer._is_readable;
-        _is_srgb = !initializer._is_linear && !initializer._is_random_access;
+        _mipmap_count = static_cast<u16>(physical._mip_levels);
+        ApplyLease(initializer._lease);
         _pixel_size = GetPixelByteSize(_pixel_format);
         _pixel_data.resize(_mipmap_count);
         _pixel_allocation_sizes.resize(_mipmap_count);
         _is_data_filled.resize(_mipmap_count);
-        _is_random_access = initializer._is_random_access;
+        _is_random_access = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kStorage);
         _is_render_tex = false;
         for (int i = 0; i < _pixel_data.size(); i++)
         {
@@ -1018,6 +1244,22 @@ namespace Ailu::Render
 
     Ref<RenderTexture> RenderTexture::Create(const TextureDesc& desc, String name)
     {
+        return Create(MakeRenderTextureCreateDesc(desc), std::move(name));
+    }
+
+    Ref<RenderTexture> RenderTexture::Create(const TextureCreateDesc &desc, String name)
+    {
+        if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
+        const auto usage = desc._key._resource._usage;
+        if (!RHI::HasAnyFlags(usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment))
+            throw std::invalid_argument("RenderTexture requires a physical attachment usage");
+        if (desc._key._resource._dimension != RHI::ETextureDimension::k2D || desc._key._resource._sample_count != 1u ||
+            !RHI::HasAnyFlags(usage, RHI::ETextureUsage::kSampled))
+            throw std::invalid_argument("RenderTexture wrapper requires a physical 2D resource");
+        const auto &resource = desc._key._resource;
+        if (resource._extent._depth != 1u || resource._array_layers > UINT16_MAX || resource._mip_levels > UINT16_MAX ||
+            (resource._cube_compatible && (desc._key._single_group_array || resource._array_layers > 6u) && resource._mip_levels != 1u))
+            throw std::invalid_argument("RenderTexture physical array, mip or CubeArray shape exceeds wrapper support");
         switch (Renderer::GetAPI())
         {
             case RendererAPI::ERenderAPI::kNone:
@@ -1095,22 +1337,27 @@ namespace Ailu::Render
 
     RTHandle RenderTexture::GetTempRT(const TextureDesc& desc, String name)
     {
-        RHI::TextureDesc physical_desc;
-        auto resource_desc = desc;
-        if (!resource_desc._is_color_target && !resource_desc._is_depth_target) resource_desc._is_color_target = true;
-        if (const char *error = ToRhiTextureDesc(resource_desc, physical_desc)) throw std::invalid_argument(error);
-        const RTHash rt_hash = ConstructRTHash(physical_desc);
-        auto rt = g_pRenderTexturePool->GetByIDHash(rt_hash, physical_desc);
+        return GetTempRT(MakeRenderTextureCreateDesc(desc), std::move(name));
+    }
+
+    RTHandle RenderTexture::GetTempRT(const TextureCreateDesc &input, String name)
+    {
+        auto desc = input;
+        desc._key = NormalizeTexturePoolKey(desc._key);
+        if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
+        if (!RHI::HasAnyFlags(desc._key._resource._usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment))
+            throw std::invalid_argument("Temporary RenderTexture requires an attachment usage");
+        const RTHash rt_hash = ConstructRTHash(desc._key._resource);
+        auto rt = g_pRenderTexturePool->GetByIDHash(rt_hash, desc._key);
         if (rt.has_value())
         {
             auto *texture = g_pRenderTexturePool->Get(RTHandle(rt.value()));
-            texture->SetAttachmentDesc(ToAttachmentDesc(desc));
-            texture->Readble(desc._is_readable);
-            texture->sRGB(RHI::GetFormatInfo(physical_desc._format)._is_srgb);
+            if (texture == nullptr) throw std::logic_error("Temporary RenderTexture pool returned a stale handle");
+            texture->ApplyLease(desc._lease);
             return RTHandle(rt.value());
         }
         auto new_rt = Create(desc, name);
-        return RTHandle(g_pRenderTexturePool->Add(rt_hash, physical_desc, std::move(new_rt)));
+        return RTHandle(g_pRenderTexturePool->Add(rt_hash, desc._key, std::move(new_rt)));
     }
     void RenderTexture::ReleaseTempRT(RTHandle handle)
     {
@@ -1118,40 +1365,44 @@ namespace Ailu::Render
             g_pRenderTexturePool->ReleaseRT(handle);
     }
 
-    RenderTexture::RenderTexture(const TextureDesc &desc) : Texture()
+    RenderTexture::RenderTexture(const TextureDesc &desc) : RenderTexture(MakeRenderTextureCreateDesc(desc)) {}
+
+    RenderTexture::RenderTexture(const TextureCreateDesc &desc) : Texture()
     {
-        if (desc._dimension != ETextureDimension::kTex2D && desc._dimension != ETextureDimension::kTex2DArray &&
-            desc._dimension != ETextureDimension::kCube && desc._dimension != ETextureDimension::kCubeArray)
-            throw std::invalid_argument("Legacy RenderTexture views require 2D, array or cube resources");
-        if (desc._width > 16384 || desc._height > 16384) throw std::invalid_argument("RenderTexture extent exceeds device limits");
-        if ((desc._dimension == ETextureDimension::kTex2DArray || desc._dimension == ETextureDimension::kCubeArray) && desc._array_size == 0)
-            throw std::invalid_argument("RenderTexture arrays require a nonzero layer/cube count");
-        _width = std::max<u16>(1u, desc._width);
-        _height = std::max<u16>(1u, desc._height);
-        _depth = std::max<u16>(1u, desc._depth);
-        _pixel_format = desc._format;
-        _dimension = desc._dimension;
-        _slice_num = desc._array_size;
-        _mipmap_count = desc._dimension == ETextureDimension::kCubeArray ? 1u : std::max<u16>(1u, desc._mip_num);
-        _is_readble = desc._is_readable;
-        RHI::EPixelFormat physical_format = RHI::EPixelFormat::kUnknown;
-        RHI::ToPixelFormat(_pixel_format, physical_format);
-        _is_srgb = RHI::GetFormatInfo(physical_format)._is_srgb;
+        if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
+        const auto &physical = desc._key._resource;
+        if (physical._dimension != RHI::ETextureDimension::k2D || physical._extent._width > 16384u || physical._extent._height > 16384u)
+            throw std::invalid_argument("RenderTexture requires a supported physical 2D resource");
+        if (physical._extent._depth != 1u || physical._array_layers > UINT16_MAX || physical._mip_levels > UINT16_MAX ||
+            (physical._cube_compatible && (desc._key._single_group_array || physical._array_layers > 6u) && physical._mip_levels != 1u))
+            throw std::invalid_argument("RenderTexture physical array, mip or CubeArray shape exceeds wrapper support");
+        if (!RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment))
+            throw std::invalid_argument("RenderTexture requires a physical attachment usage");
+        if (physical._sample_count != 1u || !RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kSampled))
+            throw std::invalid_argument("RenderTexture wrapper requires single-sample sampled attachment usage");
+        _pool_key = NormalizeTexturePoolKey(desc._key);
+        if (RHI::FromPixelFormat(physical._format, _pixel_format) != RHI::EFormatStatus::kSuccess)
+            throw std::invalid_argument("RenderTexture format has no legacy view mapping");
+        _width = static_cast<u16>(physical._extent._width);
+        _height = static_cast<u16>(physical._extent._height);
+        _depth = static_cast<u16>(physical._extent._depth);
+        _dimension = TextureDimensionFromPoolKey(_pool_key);
+        _slice_num = physical._cube_compatible
+            ? static_cast<u16>(_pool_key._single_group_array || physical._array_layers > 6u ? physical._array_layers / 6u : 0u)
+            : static_cast<u16>(_dimension == ETextureDimension::kTex2DArray ? physical._array_layers : 0u);
+        _mipmap_count = static_cast<u16>(physical._mip_levels);
+        ApplyLease(desc._lease);
         _pixel_size = GetPixelByteSize(_pixel_format);
-        _is_random_access = desc._is_random_access;
+        _is_random_access = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kStorage);
         _texel_size = Vector4f(1.0f / _width, 1.0f / _height, (f32) _width, (f32) _height);
-        _load_action = desc._load;
-        _store_action = desc._store;
-        _depth_bit = desc._is_depth_target? 32u : 0;
+        _depth_bit = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kDepthStencilAttachment) ? 32u : 0u;
         u16 slice_num = 1;
         if (_dimension == ETextureDimension::kTex2DArray)
-            slice_num = desc._array_size;
-        else if (_dimension == ETextureDimension::kCubeArray)
-            slice_num = 6 * desc._array_size;
+            slice_num = static_cast<u16>(physical._array_layers);
+        else if (physical._cube_compatible)
+            slice_num = static_cast<u16>(physical._array_layers);
         else if (_dimension == ETextureDimension::kCube)
             slice_num = 6;
-        else if (_dimension == ETextureDimension::kTex3D)
-            slice_num = desc._depth;
         else {};
         for (int i = 0; i < _mipmap_count; i++)
         {
@@ -1163,8 +1414,8 @@ namespace Ailu::Render
         s_render_texture_gpu_mem_usage += _mem_size;
         g_pRenderTexturePool->Register(this);
         _res_type = EGpuResType::kRenderTexture;
-        _clear_color = desc._clear_color;
-        _clear_depth = desc._clear_depth;
+        _clear_color = desc._lease._attachment._clear_color;
+        _clear_depth = desc._lease._attachment._clear_depth;
     }
 
     void RenderTexture::CreateView()
@@ -1235,7 +1486,7 @@ namespace Ailu::Render
     }
 
     //----------------------------------------------------------RenderTexturePool---------------------------------------------------------------------
-    ObjectId RenderTexturePool::Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt)
+    ObjectId RenderTexturePool::Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt)
     {
         std::lock_guard lock(_mutex);
         const ObjectId id = rt->ID();
@@ -1244,7 +1495,7 @@ namespace Ailu::Render
         info._last_access_frame_count = Application::Application::Get().GetFrameCount();
         info._id = id;
         info._rt = rt;
-        info._desc = RHI::NormalizeTextureDesc(desc);
+        info._key = NormalizeTexturePoolKey(key);
         //先设置为当前+1，防止该纹理未使用从而其fence value一致保持较大的默认值而无法被复用。
         //info._rt->SetFenceValue(g_pGfxContext->GetFenceValueGPU() + 1);
         auto it = _pool.emplace(std::make_pair(hash, std::move(info)));
@@ -1253,14 +1504,14 @@ namespace Ailu::Render
             LOG_DEBUG("Expand rt pool to {} with texture {} at frame {}", _pool.size(), _lut_pool[id]->_rt->Name(), Application::Application::Get().GetFrameCount());
         return id;
     }
-    std::optional<ObjectId> RenderTexturePool::GetByIDHash(RTHash hash, const RHI::TextureDesc &desc)
+    std::optional<ObjectId> RenderTexturePool::GetByIDHash(RTHash hash, const TexturePoolKey &key)
     {
         std::lock_guard lock(_mutex);
         auto range = _pool.equal_range(hash);
         for (auto it = range.first; it != range.second; ++it)
         {
             auto &info = it->second;
-            if (info._is_available && RHI::CanonicalTextureEqual(info._desc, desc))
+            if (info._is_available && TexturePoolKeyEqual{}(info._key, key))
             {
                 if (info._rt != nullptr)
                 {

@@ -1,6 +1,6 @@
 #include "Automation/AutomationTypes.h"
 
-#include <cctype>
+#include "Framework/Common/Utils.h"
 #include <format>
 
 namespace Ailu
@@ -9,17 +9,6 @@ namespace Ailu
     {
         namespace
         {
-            String Trim(StringView text)
-            {
-                size_t begin = 0u;
-                size_t end = text.size();
-                while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])))
-                    ++begin;
-                while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1u])))
-                    --end;
-                return String(text.substr(begin, end - begin));
-            }
-
             bool ValidateObjectFields(const Vector<AutomationParamDesc> &fields, const AutomationObject &object,
                                       const String &path, String &error)
             {
@@ -335,7 +324,7 @@ namespace Ailu
         bool AutomationPermissionSet::Parse(StringView grants, AutomationPermissionSet &out, String &error)
         {
             out = AutomationPermissionSet::ReadOnly();
-            const String trimmed = Trim(grants);
+            const String trimmed = StringUtils::Trim(grants);
             if (trimmed.empty() || trimmed == "none")
                 return true;
             if (trimmed == "all")
@@ -348,7 +337,7 @@ namespace Ailu
             while (begin <= trimmed.size())
             {
                 const size_t separator = trimmed.find(',', begin);
-                const String token = Trim(StringView(trimmed).substr(
+                const String token = StringUtils::Trim(StringView(trimmed).substr(
                     begin, separator == String::npos ? String::npos : separator - begin));
                 if (token.empty() || token == "read_only")
                 {
@@ -473,6 +462,47 @@ namespace Ailu
             if (param._type == EAutomationValueType::kObject && !param._fields.empty() && value.IsObject())
                 return ValidateObjectFields(param._fields, value.AsObject(), param._name, error);
             return true;
+        }
+        bool ReadStringMember(const AutomationObject &object, const char *key, String &out, bool required,
+                              String &error)
+        {
+            const auto it = object.find(key);
+            if (it == object.end())
+            {
+                if (required)
+                    error = std::format("'{}' is required", key);
+                return !required;
+            }
+            if (!it->second.IsString())
+            {
+                error = std::format("'{}' must be a string", key);
+                return false;
+            }
+            out = it->second.AsString();
+            return true;
+        }
+        String ReadStringMember(const AutomationObject &object, const char *key, const String &fallback)
+        {
+            const auto it = object.find(key);
+            return it != object.end() && it->second.IsString() ? it->second.AsString() : fallback;
+        }
+
+        i64 ReadIntMember(const AutomationObject &object, const char *key, i64 fallback)
+        {
+            const auto it = object.find(key);
+            return it != object.end() && it->second.IsInt() ? it->second.AsInt() : fallback;
+        }
+
+        f64 ReadFloatMember(const AutomationObject &object, const char *key, f64 fallback)
+        {
+            const auto it = object.find(key);
+            return it != object.end() && it->second.IsNumber() ? it->second.AsFloat() : fallback;
+        }
+
+        bool ReadBoolMember(const AutomationObject &object, const char *key, bool fallback)
+        {
+            const auto it = object.find(key);
+            return it != object.end() && it->second.IsBool() ? it->second.AsBool() : fallback;
         }
     }// namespace Editor
 }// namespace Ailu

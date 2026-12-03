@@ -44,7 +44,7 @@ async function attemptRpc(method, arguments_ = {}) {
     pipe.once('close', () => fail(Error('RPC pipe closed before response: ' + method)));
     pipe.once('connect', () => {
       const body = Buffer.from(JSON.stringify({request_id: ++requestId, method, arguments: arguments_,
-        context: {caller: 'Blender Link M1 oracle', allow_write: false, allow_destructive: false, interactive: false}}));
+        context: {caller: 'Blender Link M1 oracle', interactive: false}}));
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
       pipe.write(Buffer.concat([header, body]));

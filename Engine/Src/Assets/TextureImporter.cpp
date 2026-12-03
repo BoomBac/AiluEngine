@@ -1,11 +1,17 @@
 #include "Assets/TextureImporter.h"
 #include "pch.h"
 #include <DirectXTex.h>
+#include "Framework/Common/Utils.h"
+#include "Render/LegacyFormat.h"
+#define TINYEXR_IMPLEMENTATION
 #include "Ext/tinyexr.h"
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <filesystem>
+#include <limits>
+#include <objbase.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 namespace Ailu
 {
@@ -36,6 +42,32 @@ namespace Ailu
             std::free(pixels);
             return result;
         }
+        HRESULT LoadSourceImage(const WString &source_path, const String &extension, DirectX::ScratchImage &decoded, bool raw_ldr = false)
+        {
+            if (source_path.empty() || source_path.find(L'\0') != WString::npos) return E_INVALIDARG;
+            if (extension == ".exr") return LoadExr(source_path, decoded);
+            if (extension == ".dds") return DirectX::LoadFromDDSFile(source_path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, decoded);
+            if (extension == ".tga") return DirectX::LoadFromTGAFile(source_path.c_str(), nullptr, decoded);
+            if (extension == ".hdr") return DirectX::LoadFromHDRFile(source_path.c_str(), nullptr, decoded);
+            if (!raw_ldr) return DirectX::LoadFromWICFile(source_path.c_str(), DirectX::WIC_FLAGS_FORCE_RGB, nullptr, decoded);
+            TextureArtifact rgba;
+            if (!TextureImporter::DecodeRgba8(source_path, rgba)) return E_FAIL;
+            const HRESULT result = decoded.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, rgba._desc._width, rgba._desc._height, 1u, 1u);
+            if (FAILED(result)) return result;
+            const auto *image = decoded.GetImage(0u, 0u, 0u);
+            const size_t row_size = static_cast<size_t>(rgba._desc._width) * 4u;
+            for (u32 row = 0u; row < rgba._desc._height; ++row)
+                std::memcpy(image->pixels + row * image->rowPitch, rgba._pixel_data.data() + row * row_size, row_size);
+            return S_OK;
+        }
+
+        bool IsSingleTexture2D(const DirectX::TexMetadata &meta)
+        {
+            return meta.dimension == DirectX::TEX_DIMENSION_TEXTURE2D && !meta.IsCubemap() && meta.arraySize == 1u && meta.depth == 1u &&
+                   meta.width > 0u && meta.height > 0u && meta.width <= 16384u && meta.height <= 16384u &&
+                   meta.mipLevels > 0u && meta.mipLevels <= Render::Texture::MaxMipmapCount(static_cast<u16>(meta.width), static_cast<u16>(meta.height));
+        }
+
         DXGI_FORMAT ResolveFormat(const TextureImportSetting &setting)
         {
             if (setting._compression == ETextureCompression::kNone)
@@ -62,16 +94,69 @@ namespace Ailu
         {
             switch (format)
             {
+                case DXGI_FORMAT_R32G32B32A32_FLOAT: return EALGFormat::kALGFormatR32G32B32A32_FLOAT;
+                case DXGI_FORMAT_R32G32B32A32_UINT: return EALGFormat::kALGFormatR32G32B32A32_UINT;
+                case DXGI_FORMAT_R32G32B32A32_SINT: return EALGFormat::kALGFormatR32G32B32A32_SINT;
+                case DXGI_FORMAT_R32G32B32_FLOAT: return EALGFormat::kALGFormatR32G32B32_FLOAT;
+                case DXGI_FORMAT_R32G32B32_UINT: return EALGFormat::kALGFormatR32G32B32_UINT;
+                case DXGI_FORMAT_R32G32B32_SINT: return EALGFormat::kALGFormatR32G32B32_SINT;
+                case DXGI_FORMAT_R16G16B16A16_FLOAT: return EALGFormat::kALGFormatR16G16B16A16_FLOAT;
+                case DXGI_FORMAT_R16G16B16A16_UNORM: return EALGFormat::kALGFormatR16G16B16A16_UNORM;
+                case DXGI_FORMAT_R16G16B16A16_UINT: return EALGFormat::kALGFormatR16G16B16A16_UINT;
+                case DXGI_FORMAT_R16G16B16A16_SNORM: return EALGFormat::kALGFormatR16G16B16A16_SNORM;
+                case DXGI_FORMAT_R16G16B16A16_SINT: return EALGFormat::kALGFormatR16G16B16A16_SINT;
+                case DXGI_FORMAT_R32G32_FLOAT: return EALGFormat::kALGFormatR32G32_FLOAT;
+                case DXGI_FORMAT_R32G32_UINT: return EALGFormat::kALGFormatR32G32_UINT;
+                case DXGI_FORMAT_R32G32_SINT: return EALGFormat::kALGFormatR32G32_SINT;
+                case DXGI_FORMAT_R10G10B10A2_UNORM: return EALGFormat::kALGFormatR10G10B10A2_UNORM;
+                case DXGI_FORMAT_R10G10B10A2_UINT: return EALGFormat::kALGFormatR10G10B10A2_UINT;
+                case DXGI_FORMAT_R11G11B10_FLOAT: return EALGFormat::kALGFormatR11G11B10_FLOAT;
                 case DXGI_FORMAT_R8G8B8A8_UNORM: return EALGFormat::kALGFormatR8G8B8A8_UNORM;
                 case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB;
-                case DXGI_FORMAT_R32G32B32A32_FLOAT: return EALGFormat::kALGFormatR32G32B32A32_FLOAT;
+                case DXGI_FORMAT_R8G8B8A8_UINT: return EALGFormat::kALGFormatR8G8B8A8_UINT;
+                case DXGI_FORMAT_R8G8B8A8_SNORM: return EALGFormat::kALGFormatR8G8B8A8_SNORM;
+                case DXGI_FORMAT_R8G8B8A8_SINT: return EALGFormat::kALGFormatR8G8B8A8_SINT;
+                case DXGI_FORMAT_R16G16_FLOAT: return EALGFormat::kALGFormatR16G16_FLOAT;
+                case DXGI_FORMAT_R16G16_UNORM: return EALGFormat::kALGFormatR16G16_UNORM;
+                case DXGI_FORMAT_R16G16_UINT: return EALGFormat::kALGFormatR16G16_UINT;
+                case DXGI_FORMAT_R16G16_SNORM: return EALGFormat::kALGFormatR16G16_SNORM;
+                case DXGI_FORMAT_R16G16_SINT: return EALGFormat::kALGFormatR16G16_SINT;
+                case DXGI_FORMAT_R32_FLOAT: return EALGFormat::kALGFormatR32_FLOAT;
+                case DXGI_FORMAT_R32_UINT: return EALGFormat::kALGFormatR32_UINT;
+                case DXGI_FORMAT_R32_SINT: return EALGFormat::kALGFormatR32_SINT;
+                case DXGI_FORMAT_R8G8_UNORM: return EALGFormat::kALGFormatR8G8_UNORM;
+                case DXGI_FORMAT_R8G8_UINT: return EALGFormat::kALGFormatR8G8_UINT;
+                case DXGI_FORMAT_R8G8_SNORM: return EALGFormat::kALGFormatR8G8_SNORM;
+                case DXGI_FORMAT_R8G8_SINT: return EALGFormat::kALGFormatR8G8_SINT;
+                case DXGI_FORMAT_R16_FLOAT: return EALGFormat::kALGFormatR16_FLOAT;
+                case DXGI_FORMAT_R16_UNORM: return EALGFormat::kALGFormatR16_UNORM;
+                case DXGI_FORMAT_R16_UINT: return EALGFormat::kALGFormatR16_UINT;
+                case DXGI_FORMAT_R16_SNORM: return EALGFormat::kALGFormatR16_SNORM;
+                case DXGI_FORMAT_R16_SINT: return EALGFormat::kALGFormatR16_SINT;
+                case DXGI_FORMAT_R8_UNORM: return EALGFormat::kALGFormatR8_UNORM;
+                case DXGI_FORMAT_R8_UINT: return EALGFormat::kALGFormatR8_UINT;
+                case DXGI_FORMAT_R8_SNORM: return EALGFormat::kALGFormatR8_SNORM;
+                case DXGI_FORMAT_R8_SINT: return EALGFormat::kALGFormatR8_SINT;
+                case DXGI_FORMAT_A8_UNORM: return EALGFormat::kALGFormatA8_UNORM;
+                case DXGI_FORMAT_R9G9B9E5_SHAREDEXP: return EALGFormat::kALGFormatR9G9B9E5_SHAREDEXP;
                 case DXGI_FORMAT_BC1_UNORM: return EALGFormat::kALGFormatBC1_UNORM;
                 case DXGI_FORMAT_BC1_UNORM_SRGB: return EALGFormat::kALGFormatBC1_UNORM_SRGB;
+                case DXGI_FORMAT_BC2_UNORM: return EALGFormat::kALGFormatBC2_UNORM;
+                case DXGI_FORMAT_BC2_UNORM_SRGB: return EALGFormat::kALGFormatBC2_UNORM_SRGB;
                 case DXGI_FORMAT_BC3_UNORM: return EALGFormat::kALGFormatBC3_UNORM;
                 case DXGI_FORMAT_BC3_UNORM_SRGB: return EALGFormat::kALGFormatBC3_UNORM_SRGB;
                 case DXGI_FORMAT_BC4_UNORM: return EALGFormat::kALGFormatBC4_UNORM;
+                case DXGI_FORMAT_BC4_SNORM: return EALGFormat::kALGFormatBC4_SNORM;
                 case DXGI_FORMAT_BC5_UNORM: return EALGFormat::kALGFormatBC5_UNORM;
+                case DXGI_FORMAT_BC5_SNORM: return EALGFormat::kALGFormatBC5_SNORM;
+                case DXGI_FORMAT_B5G6R5_UNORM: return EALGFormat::kALGFormatB5G6R5_UNORM;
+                case DXGI_FORMAT_B5G5R5A1_UNORM: return EALGFormat::kALGFormatB5G5R5A1_UNORM;
+                case DXGI_FORMAT_B8G8R8A8_UNORM: return EALGFormat::kALGFormatB8G8R8A8_UNORM;
+                case DXGI_FORMAT_B8G8R8X8_UNORM: return EALGFormat::kALGFormatB8G8R8X8_UNORM;
+                case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return EALGFormat::kALGFormatB8G8R8A8_UNORM_SRGB;
+                case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: return EALGFormat::kALGFormatB8G8R8X8_UNORM_SRGB;
                 case DXGI_FORMAT_BC6H_UF16: return EALGFormat::kALGFormatBC6H_UF16;
+                case DXGI_FORMAT_BC6H_SF16: return EALGFormat::kALGFormatBC6H_SF16;
                 case DXGI_FORMAT_BC7_UNORM: return EALGFormat::kALGFormatBC7_UNORM;
                 case DXGI_FORMAT_BC7_UNORM_SRGB: return EALGFormat::kALGFormatBC7_UNORM_SRGB;
                 default: return EALGFormat::kALGFormatUNKOWN;
@@ -82,6 +167,7 @@ namespace Ailu
         {
             const auto &meta = image.GetMetadata();
             artifact = {};
+            if (!IsSingleTexture2D(meta)) return false;
             artifact._desc._width = static_cast<u32>(meta.width);
             artifact._desc._height = static_cast<u32>(meta.height);
             artifact._desc._mip_count = static_cast<u16>(meta.mipLevels);
@@ -103,16 +189,102 @@ namespace Ailu
         }
     }
 
+    bool TextureImporter::DecodeRgba8(const WString &source_path, TextureArtifact &out_artifact)
+    {
+        out_artifact = {};
+        const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE) return false;
+        struct ComScope
+        {
+            bool _initialized;
+            ~ComScope() { if (_initialized) CoUninitialize(); }
+        } com_scope{SUCCEEDED(com_result)};
+        // These interfaces must die before com_scope; do not borrow DirectXTex's process-wide cached WIC factory.
+        Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+        Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+        Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+        Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+            FAILED(factory->CreateDecoderFromFilename(source_path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
+            FAILED(decoder->GetFrame(0u, frame.GetAddressOf())) || FAILED(factory->CreateFormatConverter(converter.GetAddressOf())))
+            return false;
+        UINT width = 0u, height = 0u;
+        if (FAILED(frame->GetSize(&width, &height)) || width == 0u || height == 0u || width > std::numeric_limits<UINT>::max() / 4u)
+            return false;
+        const UINT stride = width * 4u;
+        if (height > std::numeric_limits<UINT>::max() / stride ||
+            FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+            return false;
+        // A format conversion alone does not apply the image's sRGB/gAMA color context.
+        const UINT byte_count = stride * height;
+        TextureArtifact decoded;
+        decoded._pixel_data.resize(byte_count);
+        if (FAILED(converter->CopyPixels(nullptr, stride, byte_count, decoded._pixel_data.data()))) return false;
+        decoded._desc._width = width;
+        decoded._desc._height = height;
+        decoded._desc._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
+        decoded._desc._is_linear = true;
+        decoded._desc._is_readable = true;
+        decoded._subresources.push_back({0u, byte_count});
+        out_artifact = std::move(decoded);
+        return true;
+    }
+
+    bool TextureImporter::DecodeExternal(const WString &source_path, const TextureImportSetting &setting, TextureArtifact &out_artifact)
+    {
+        out_artifact = {};
+        const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        if (extension != ".dds" && extension != ".hdr" && extension != ".exr" && extension != ".png" &&
+            extension != ".jpg" && extension != ".jpeg" && extension != ".tga") return false;
+        DirectX::ScratchImage decoded;
+        const HRESULT decoded_result = LoadSourceImage(source_path, extension, decoded, true);
+        if (FAILED(decoded_result) || !IsSingleTexture2D(decoded.GetMetadata()))
+        {
+            LOG_ERROR(L"External texture decode requires one valid 2D image: {} (HRESULT=0x{:08x})", source_path, static_cast<u32>(decoded_result));
+            return false;
+        }
+        const auto source_meta = decoded.GetMetadata();
+        // sRGB is a typed UNORM view choice. Floating-point HDR/data formats always remain linear.
+        const DXGI_FORMAT format = setting._is_srgb ? DirectX::MakeSRGB(source_meta.format) : DirectX::MakeLinear(source_meta.format);
+        if (ToAlgFormat(format) == EALGFormat::kALGFormatUNKOWN || !decoded.OverrideFormat(format)) return false;
+        TextureImportSetting decoded_setting = setting;
+        decoded_setting._is_srgb = DirectX::IsSRGB(format);
+        DirectX::ScratchImage decompressed, mipmapped, compressed;
+        const DirectX::ScratchImage *working = &decoded;
+        const bool generate_mips = setting._generate_mipmap && source_meta.mipLevels == 1u && (source_meta.width > 1u || source_meta.height > 1u);
+        if (generate_mips)
+        {
+            const bool is_compressed = DirectX::IsCompressed(format);
+            if (is_compressed)
+            {
+                if (FAILED(DirectX::Decompress(decoded.GetImages(), decoded.GetImageCount(), decoded.GetMetadata(), DXGI_FORMAT_UNKNOWN, decompressed)))
+                    return false;
+                working = &decompressed;
+            }
+            if (FAILED(DirectX::GenerateMipMaps(working->GetImages(), working->GetImageCount(), working->GetMetadata(),
+                                               DirectX::TEX_FILTER_DEFAULT, 0u, mipmapped))) return false;
+            working = &mipmapped;
+            if (is_compressed)
+            {
+                if (FAILED(DirectX::Compress(working->GetImages(), working->GetImageCount(), working->GetMetadata(), format,
+                                             DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed))) return false;
+                // Newly generated mips may be compressed, but the authored base-level block bytes remain authoritative.
+                const auto *source = decoded.GetImage(0u, 0u, 0u);
+                const auto *destination = compressed.GetImage(0u, 0u, 0u);
+                if (source == nullptr || destination == nullptr || source->slicePitch != destination->slicePitch) return false;
+                std::memcpy(destination->pixels, source->pixels, source->slicePitch);
+                working = &compressed;
+            }
+        }
+        return BuildArtifact(*working, decoded_setting, format, out_artifact);
+    }
+
     bool TextureImporter::Import(const WString &source_path, const TextureImportSetting &setting, TextureArtifact &out_artifact)
     {
+        out_artifact = {};
         const String extension = su::ToLower(ToChar(std::filesystem::path(source_path).extension().wstring()));
         DirectX::ScratchImage decoded;
-        const HRESULT load_result = su::EndWith(extension, ".exr") ? LoadExr(source_path, decoded) :
-            su::EndWith(extension, ".dds")
-                ? DirectX::LoadFromDDSFile(source_path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, decoded) :
-            su::EndWith(extension, ".tga") ? DirectX::LoadFromTGAFile(source_path.c_str(), nullptr, decoded) :
-            su::EndWith(extension, ".hdr") ? DirectX::LoadFromHDRFile(source_path.c_str(), nullptr, decoded) :
-            DirectX::LoadFromWICFile(source_path.c_str(), DirectX::WIC_FLAGS_FORCE_RGB, nullptr, decoded);
+        const HRESULT load_result = LoadSourceImage(source_path, extension, decoded);
         if (FAILED(load_result))
         {
             LOG_ERROR(L"Texture import failed at decode: {} (extension={}, HRESULT=0x{:08x})", source_path, ToWChar(extension.c_str()),

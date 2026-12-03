@@ -1,7 +1,7 @@
 #include "Editors/MaterialAssetEditor.h"
 
 #include "Assets/Asset.h"
-#include "Common/AssetEditorLayout.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/Material.h"
@@ -22,25 +22,6 @@ namespace Ailu::Editor
 {
     namespace
     {
-        const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-        const Color kCenterColor = Color(0.08f, 0.09f, 0.10f, 1.0f);
-        const Color kTextColor = Color(0.78f, 0.80f, 0.84f, 1.0f);
-        const Color kMutedTextColor = Color(0.56f, 0.58f, 0.62f, 1.0f);
-
-        void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-        {
-            text->_color = color;
-            text->FontSize(size);
-        }
-
-        UI::Text *AddInfoRow(UI::VerticalBox *parent, const String &label)
-        {
-            auto *row = AssetEditorLayout::AddPropertyRow(parent, label, 106.0f);
-            auto *value = row->AddChild<UI::Text>("-");
-            StyleText(value);
-            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            return value;
-        }
 
         String FormatVector(const Vector4f &value)
         {
@@ -63,28 +44,6 @@ namespace Ailu::Editor
                     on_changed();
                 }
             };
-        }
-
-        void UpdateColorButton(UI::Button *button, const Color &color)
-        {
-            if (button == nullptr)
-                return;
-            const Color srgb = color.ToSrgb();
-            button->SetText(std::format("R {:.2f} G {:.2f} B {:.2f} A {:.2f}", srgb.r, srgb.g, srgb.b, color.a), false);
-            UI::UIControlVisual visual;
-            visual._background._type = UI::EUIBrushType::kColor;
-            visual._background._tint = color;
-            visual._border_color = Colors::kWhite;
-            visual._border_width = Vector4f(1.0f);
-            visual._corner_radius = Vector4f(3.0f);
-            visual._content_color = srgb.r * 0.299f + srgb.g * 0.587f + srgb.b * 0.114f > 0.5f ?
-                Colors::kBlack : Colors::kWhite;
-            UI::UIButtonStyleOverride &style_override = button->GetStyleOverride();
-            style_override.SetNormal(visual);
-            style_override.SetHovered(visual);
-            style_override.SetPressed(visual);
-            style_override.SetFocused(visual);
-            button->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
         }
 
         void AddRangeProperty(UI::HorizontalBox *row, Render::Material *material, const String &name, Vector2f range,
@@ -145,58 +104,22 @@ namespace Ailu::Editor
         main->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         main->SetRatio(0.70f);
         auto *center = main->AddChild<UI::Border>();
-        center->_bg_color = kCenterColor;
-        center->_border_color = Color(0.30f, 0.34f, 0.40f, 1.0f);
+        ApplyEditorSurface(center, true);
         center->Thickness(1.0f);
         _preview_image = center->AddChild<UI::Image>();
         _preview_image->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({3.0f, 3.0f, 3.0f, 3.0f});
-        _preview_image->SetWantsMouseEvents(true);
-        _preview_image->SetInteractiveEnabled(true);
-        _preview_image->OnMouseDown() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            if (event._key_code == EKey::kLBUTTON)
-                _preview.BeginCameraDrag(event._mouse_position - rect.xy);
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.BeginCameraPan(event._mouse_position - rect.xy);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseUp() += [this](UI::UIEvent &event)
-        {
-            if (event._key_code == EKey::kLBUTTON)
-                _preview.EndCameraDrag();
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.EndCameraPan();
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseMove() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            const Vector2f local_position = event._mouse_position - rect.xy;
-            _preview.DragCamera(local_position);
-            _preview.PanCamera(local_position);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseScroll() += [this](UI::UIEvent &event)
-        {
-            _preview.ZoomCamera(event._scroll_delta);
-            event._is_handled = true;
-        };
+        _preview.BindViewportInput(_preview_image);
 
         auto *right_border = main->AddChild<UI::Border>();
-        right_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(right_border);
         auto *scroll = right_border->AddChild<UI::ScrollView>();
         scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *right = scroll->AddChild<UI::VerticalBox>();
         right->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         right->SetPadding(UI::Padding(5.0f));
         BuildInfoPanel(right);
-        AssetEditorLayout::AddSectionTitle(right, "Shader Properties");
+        AddSectionTitle(right, "Shader Properties");
         _property_root = right->AddChild<UI::VerticalBox>();
         _property_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
     }
@@ -254,34 +177,34 @@ namespace Ailu::Editor
         {
             SetShader(dynamic_cast<Render::Shader *>(selected));
         };
-        auto *status = toolbar->AddChild<UI::Text>("Material preview");
-        StyleText(status, kMutedTextColor);
+        auto *status = toolbar->AddChild<EditorText>("Material preview");
+        StyleEditorText(status, true);
         status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({8.0f, 0.0f, 0.0f, 0.0f});
     }
 
     void MaterialAssetEditor::BuildInfoPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Material");
-        _txt_shader = AddInfoRow(panel, "Shader");
-        _txt_surface = AddInfoRow(panel, "Surface");
-        _txt_render_queue = AddInfoRow(panel, "Render Queue");
-        _txt_keywords = AddInfoRow(panel, "Keywords");
-        _txt_mesh = AddInfoRow(panel, "Preview Mesh");
+        AddSectionTitle(panel, "Material");
+        _txt_shader = AddInfoRow(panel, "Shader", 106.0f);
+        _txt_surface = AddInfoRow(panel, "Surface", 106.0f);
+        _txt_render_queue = AddInfoRow(panel, "Render Queue", 106.0f);
+        _txt_keywords = AddInfoRow(panel, "Keywords", 106.0f);
+        _txt_mesh = AddInfoRow(panel, "Preview Mesh", 106.0f);
 
-        auto *surface_row = AssetEditorLayout::AddPropertyRow(panel, "Surface Type", 106.0f);
+        auto *surface_row = AddAssetPropertyRow(panel, "Surface Type", 106.0f);
         _surface_dropdown = surface_row->AddChild<UI::Dropdown>(Vector<String>{"Opaque", "Transparent", "Alpha Test"});
         _surface_dropdown->_on_selected_changed += [this](i32 index)
         {
             if (_material != nullptr) { _material->SurfaceType(static_cast<Render::ESurfaceType>(index)); MarkDirty(); RefreshPreview(); }
         };
-        auto *cull_row = AssetEditorLayout::AddPropertyRow(panel, "Cull Mode", 106.0f);
+        auto *cull_row = AddAssetPropertyRow(panel, "Cull Mode", 106.0f);
         _cull_dropdown = cull_row->AddChild<UI::Dropdown>(Vector<String>{"Off", "Front", "Back"});
         _cull_dropdown->_on_selected_changed += [this](i32 index)
         {
             if (_material != nullptr) { _material->SetCullMode(static_cast<Render::ECullMode>(index)); MarkDirty(); RefreshPreview(); }
         };
-        auto *queue_row = AssetEditorLayout::AddPropertyRow(panel, "Render Queue", 106.0f);
+        auto *queue_row = AddAssetPropertyRow(panel, "Render Queue", 106.0f);
         _render_queue_input = queue_row->AddChild<UI::InputBlock>();
         _render_queue_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         _render_queue_input->_on_content_changed += [this](String content)
@@ -415,7 +338,7 @@ namespace Ailu::Editor
 
     void MaterialAssetEditor::BuildProperty(UI::VerticalBox *panel, Render::ShaderPropertyInfo &property)
     {
-        auto *row = AssetEditorLayout::AddPropertyRow(panel, property._prop_name.empty() ? property._value_name : property._prop_name,
+        auto *row = AddAssetPropertyRow(panel, property._prop_name.empty() ? property._value_name : property._prop_name,
                                                        132.0f);
         if (_material == nullptr)
             return;
@@ -462,7 +385,7 @@ namespace Ailu::Editor
             button->Name(std::format("ColorButton_{}", property._value_name));
             button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
             const String name = property._value_name;
-            UpdateColorButton(button, Color(property.GetValue<Vector4f>()));
+            UpdateEditorColorButton(button, Color(property.GetValue<Vector4f>()), true);
             button->OnMouseClick() += [this, name, button](UI::UIEvent &event)
             {
                 if (_material == nullptr)
@@ -471,20 +394,15 @@ namespace Ailu::Editor
                 if (property == nullptr)
                     return;
                 const Color current_color(property->GetValue<Vector4f>());
-                auto color_picker = MakeRef<UI::ColorPicker>(current_color);
-                color_picker->Name(std::format("ColorPicker_{}", name));
-                color_picker->GetSlot()->Size({320.0f, 240.0f});
-                color_picker->OnValueChanged() += [this, name, button](Color color)
+                ShowEditorColorPicker(event._current_target, current_color, std::format("ColorPicker_{}", name), [this, name, button](Color color)
                 {
                     if (_material == nullptr)
                         return;
                     _material->SetVector(name, Vector4f(color));
                     MarkDirty();
                     RefreshPreview();
-                    UpdateColorButton(button, color);
-                };
-                const Vector4f rect = event._current_target->GetArrangeRect();
-                UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, color_picker);
+                    UpdateEditorColorButton(button, color, true);
+                });
                 event._is_handled = true;
             };
         }
@@ -505,8 +423,8 @@ namespace Ailu::Editor
         }
         else if (property._type == Render::EShaderPropertyType::kTexture3D)
         {
-            auto *text = row->AddChild<UI::Text>("Texture3D");
-            StyleText(text, kMutedTextColor);
+            auto *text = row->AddChild<EditorText>("Texture3D");
+            StyleEditorText(text, true);
         }
         else if (property._type == Render::EShaderPropertyType::kEnum)
         {

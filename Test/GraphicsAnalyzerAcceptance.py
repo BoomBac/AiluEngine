@@ -164,8 +164,7 @@ class Driver:
         import msvcrt
         self.Guard()
         request = dict(request_id=len(self._rpc_records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=method in ('editor.theme', 'render.capture_window'), allow_destructive=False,
-                                    caller='GraphicsAnalyzerAcceptance'))
+                       context=dict(caller='GraphicsAnalyzerAcceptance'))
         record = dict(request=request, started_unix=time.time())
         self._rpc_records.append(record)
         WriteJson(self._output / 'rpc.json', self._rpc_records)

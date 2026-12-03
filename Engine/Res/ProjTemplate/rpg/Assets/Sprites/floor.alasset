@@ -6,7 +6,7 @@
         "_asset_name": "floor",
         "_dependencies": [{
                 "_guid": "254fd675-f28d-483f-96e0-495b9e2e8411",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "254fd675-f28d-483f-96e0-495b9e2e8411",

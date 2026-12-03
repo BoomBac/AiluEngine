@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include "RHI/Types/ResourceView.h"
 #include "RHI/Types/Texture.h"
 
@@ -151,8 +153,8 @@ namespace Ailu::RHI
     inline std::size_t CanonicalTextureViewHash(const TextureViewDesc &input) noexcept
     {
         const auto desc = NormalizeTextureViewDesc(input);
-        std::uint64_t hash = 14695981039346656037ull;
-        const auto combine = [&hash](std::uint32_t value) { hash = (hash ^ value) * 1099511628211ull; };
+        std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
+        const auto combine = [&hash](std::uint32_t value) { hash = Hash::MixWord(hash, value); };
         combine(static_cast<std::uint32_t>(desc._type)); combine(static_cast<std::uint32_t>(desc._dimension));
         combine(static_cast<std::uint32_t>(desc._format)); combine(static_cast<std::uint32_t>(desc._range._aspect));
         combine(desc._range._base_mip); combine(desc._range._mip_count); combine(desc._range._base_layer); combine(desc._range._layer_count);

@@ -1,3 +1,5 @@
+#include "Framework/Core/FnvHash.h"
+#include "BinaryBlob.h"
 #include "Assets/AssetArtifact.h"
 
 #include "Framework/Common/FileManager.h"
@@ -13,36 +15,17 @@
 
 namespace Ailu
 {
+    using AssetBinary::AppendValue;
+    using AssetBinary::ReadValue;
+
     namespace
     {
-        constexpr u64 kFnvOffset = 14695981039346656037ull;
-        constexpr u64 kFnvPrime = 1099511628211ull;
+        constexpr u64 kFnvOffset = Hash::kFnv1a64OffsetBasis;
+
 
         void HashBytes(u64 &hash, const void *data, size_t size)
         {
-            const auto *bytes = static_cast<const u8 *>(data);
-            for (size_t index = 0u; index < size; ++index)
-            {
-                hash ^= bytes[index];
-                hash *= kFnvPrime;
-            }
-        }
-
-        template<typename T>
-        void AppendValue(Vector<u8> &data, const T &value)
-        {
-            const auto *begin = reinterpret_cast<const u8 *>(&value);
-            data.insert(data.end(), begin, begin + sizeof(T));
-        }
-
-        template<typename T>
-        bool ReadValue(std::span<const u8> data, size_t &offset, T &value)
-        {
-            if (offset > data.size() || sizeof(T) > data.size() - offset)
-                return false;
-            memcpy(&value, data.data() + offset, sizeof(T));
-            offset += sizeof(T);
-            return true;
+            hash = Hash::Fnv1a64(data, size, hash);
         }
 
         bool ReadArtifactHeader(std::span<const u8> data, size_t &offset, AssetArtifactHeader &header)

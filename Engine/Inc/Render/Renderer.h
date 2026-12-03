@@ -71,8 +71,6 @@ namespace Ailu
         {
             friend class RenderPipeline;
         public:
-            using BeforeTickEvent = std::function<void()>;
-            using AfterTickEvent = std::function<void()>;
         public:
             inline static RendererAPI::ERenderAPI GetAPI() { return RendererAPI::GetAPI(); }
             // Thread-safe authoring value; render code snapshots it into each view's frame buffer.
@@ -103,11 +101,6 @@ namespace Ailu
         };
         void SetFrameScenePreparationStatsEnabled(bool enabled) { _frame_scene_preparation_stats_enabled = enabled; }
         FrameScenePreparationStats GetFrameScenePreparationStats(const Scene &scene, u64 frame_index) const;
-            void ResizeBuffer(u32 width, u32 height);
-            void RegisterEventBeforeTick(BeforeTickEvent e);
-            void RegisterEventAfterTick(AfterTickEvent e);
-            void UnRegisterEventBeforeTick(BeforeTickEvent e);
-            void UnRegisterEventAfterTick(AfterTickEvent e);
             RenderTexture *GetTargetTexture() const { return _presentation_texture.get(); }
             // External features are borrowed. Attach and detach while render recording is idle.
             bool AddFeature(RenderFeature *feature);
@@ -165,10 +158,6 @@ namespace Ailu
             FrameResource *_prev_fs;
             std::atomic<f32> _texture_mip_bias{0.0f};
             EShadingMode _mode = EShadingMode::kLit;
-            RTHandle _camera_color_handle;
-            RTHandle _gameview_rt_handle;
-            RTHandle _camera_depth_handle;
-            RTHandle _camera_depth_tex_handle;
             struct ScenePreparationEntry
             {
                 Scope<SceneRenderPreparation> _preparation;
@@ -223,10 +212,6 @@ namespace Ailu
             };
 
             Vector<RenderFeatureEntry> _features;
-            bool _b_init = false;
-            Queue<Vector2f> _resize_events;
-            List<BeforeTickEvent> _events_before_tick;
-            List<AfterTickEvent> _events_after_tick;
             Ref<RenderTexture> _presentation_texture;
             HashMap<u64, Ref<RenderTexture>> _presentation_texture_cache;
         };

@@ -25,6 +25,15 @@ command buffer samples it into the current backbuffer. Native UI seeds its sRGB 
 and uses load actions for subsequent widgets, preserving the scene beneath controls. Existing RHI submission and
 swapchain state tracking own transitions and presentation; no ImGui backend is required.
 
+Standalone mesh/material previews (`AssetPreviewViewport3D` and `AssetPreviewGenerator`) bind a camera constant buffer
+with no exposure-history texture and scalar pre-exposure 1. Their output does not inherit the active Scene camera's
+exposure or interpret a zero-initialized bindless index as an exposure texture. This contract is independent of material
+shading and does not establish visual acceptance of a particular asset.
+Opaque/alpha-tested Standard Lit viewport and snapshot previews select ForwardLit's `forward_standard_lit_preview`
+pass, sharing its shading and property metadata while enabling depth writes. Standalone previews have no depth prepass,
+so the production transparent pass (depth writes off) cannot resolve concave self-occlusion there. Transparent material
+previews retain pass 0; custom preview shaders retain their own state. Existing active-shader ownership is unchanged.
+
 ### PathTracing denoiser contract
 
 `GIPass` owns an instance-local `PathTracingDenoiserHost`. The independent reflected `EPathTracingDenoiser` setting
@@ -164,8 +173,16 @@ When postprocessing produces a larger color output (DLSS SR), `PostprocessOverla
 into a matching DSV. Depth-tested overlays use `RenderPassContext::FinalDepthHandle()` and the final color dimensions;
 the original scene depth and render viewport remain at the scene input resolution. This avoids DX12 clamping the
 overlay viewport to the smaller scene depth attachment.
+WireFramePass also uses the final color/depth handles, matching their viewport and explicitly loading both attachments.
+Pure Wireframe initializes color/depth through WireframeClear even without a sky. It bypasses Lit features, HZB and
+postprocessing because it has no GBuffer, depth-copy or motion-vector producers. Sky passes read/load attachments only
+when preserving earlier geometry; their clear mode declares writes without reads of uninitialized targets.
 The overlay depth copy uses its own `postprocess_overlay_depth.hlsl` shader/pass 0, leaving the shared Blit shader
 unchanged. Shader pass metadata must be declared inside the `//info begin` / `//info end` block.
+Depth/stencil comparison text uses `Never`; the old `Nevel` constant and the Shader Tools `//info bein` marker alias are removed.
+`Scripts/MigrateAssetSpellings.py` converts older HLSL metadata offline without changing code identifiers or ordinary comments.
+AiluShaderTools schema, parser, normalization, completion and TextMate metadata scope use the same canonical contract.
+
 
 Each View starts with value-initialized `RenderGraphResources`, so its first Graph cannot select another View's temporal output.
 Overlay consumers receive the depth version written by the producer (`GetTexture` after registration), rather than

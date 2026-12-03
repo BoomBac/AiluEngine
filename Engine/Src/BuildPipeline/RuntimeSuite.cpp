@@ -34,12 +34,6 @@ namespace Ailu::Build
             return false;
         }
 
-        String Lower(String text)
-        {
-            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
-            return text;
-        }
-
         bool IsHash(const String &text)
         {
             return text.size() == 64u && std::all_of(text.begin(), text.end(), [](char value)
@@ -317,9 +311,9 @@ namespace Ailu::Build
                     if (descriptor->Name == 0u) { terminated = true; break; }
                     String name;
                     if (!Text(descriptor->Name, name)) return Fail(error, "RUNTIME_PE_IMPORT_INVALID", engine_name);
-                    const String lower_name = Lower(name);
+                    const String lower_name = StringUtils::ToLowerAscii(name);
                     if (lower_name != "engine.dll" && lower_name != "engine_d.dll") continue;
-                    if (lower_name != Lower(engine_name) || found)
+                    if (lower_name != StringUtils::ToLowerAscii(engine_name) || found)
                         return Fail(error, "RUNTIME_ENGINE_NAME_MISMATCH", "Player imports " + name + " but selected " + engine_name);
                     found = true;
                     const u64 thunk_rva = descriptor->OriginalFirstThunk != 0u ? descriptor->OriginalFirstThunk : descriptor->FirstThunk;
@@ -473,7 +467,7 @@ namespace Ailu::Build
         if (configuration != "Debug" && configuration != "Release" && configuration != "RelWithDebInfo" && configuration != "MinSizeRel")
             return Fail(error, "RUNTIME_CONFIGURATION_INVALID", configuration);
         const String expected_name = configuration == "Debug" ? "Engine_d.dll" : "Engine.dll";
-        if (Lower(fs::path(engine).filename().string()) != Lower(expected_name))
+        if (StringUtils::ToLowerAscii(fs::path(engine).filename().string()) != StringUtils::ToLowerAscii(expected_name))
             return Fail(error, "RUNTIME_ENGINE_NAME_MISMATCH", "Expected " + expected_name + " for " + configuration);
         if (!player_document.HasMember("requiredEngine") || !player_document["requiredEngine"].IsObject())
             return Fail(error, "RUNTIME_SUITE_PROVENANCE_UNKNOWN", "Player has no requiredEngine binding; rebuild package_player");

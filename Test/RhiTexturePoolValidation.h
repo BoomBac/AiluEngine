@@ -1,7 +1,6 @@
 #pragma once
 
 #include "RhiFramePoolValidation.h"
-#include "Render/LegacyTexture.h"
 
 namespace Ailu::Tests
 {
@@ -15,8 +14,10 @@ namespace Ailu::Tests
         const auto require = [&checks](bool condition, const char *message) { RequirePool(condition, message); ++checks; };
         TextureDesc first_desc(11u, 7u, ERenderTargetFormat::kRGBAFloat);
         TextureDesc second_desc(13u, 9u, ERenderTargetFormat::kRGBAFloat);
-        const auto first_key = RequireRhiTextureDesc(first_desc);
-        const auto second_key = RequireRhiTextureDesc(second_desc);
+        const auto first_request = MakeTextureCreateDesc(first_desc);
+        const auto second_request = MakeTextureCreateDesc(second_desc);
+        const auto first_key = first_request._key;
+        const auto second_key = second_request._key;
         const RTHash forced_hash(17u);
         RenderTexturePool collision_pool;
         auto first = RenderTexture::Create(first_desc, "TEX-10 forced collision first");
@@ -41,7 +42,7 @@ namespace Ailu::Tests
         {
             TextureDesc growth_desc(static_cast<u16>(index + 3), 2u, ERenderTargetFormat::kRGBAFloat);
             auto growth_texture = RenderTexture::Create(growth_desc, "TEX-10 pool growth");
-            const auto growth_id = collision_pool.Add(forced_hash, RequireRhiTextureDesc(growth_desc), growth_texture);
+            const auto growth_id = collision_pool.Add(forced_hash, MakeTextureCreateDesc(growth_desc)._key, growth_texture);
             growth_entries.emplace_back(growth_id, growth_texture.get());
         }
         for (const auto &[id, texture] : growth_entries)
@@ -73,7 +74,7 @@ namespace Ailu::Tests
 
         // Allocation/upload is completed before blocking the production queue. The gate only controls GPU completion.
         TextureDesc gate_desc(23u, 3u, ERenderTargetFormat::kRGBAFloat);
-        const auto gate_key = RequireRhiTextureDesc(gate_desc);
+        const auto gate_key = MakeTextureCreateDesc(gate_desc)._key;
         auto gate_texture = RenderTexture::Create(gate_desc, "TEX-10 in-flight temporary");
         RenderTexturePool gate_pool;
         const auto gate_id = gate_pool.Add(forced_hash, gate_key, gate_texture);
@@ -108,6 +109,35 @@ namespace Ailu::Tests
             require(reused && *reused == gate_id, "Fence-complete temporary texture was not reusable");
         }
         context.WaitForGpu();
+
+        TextureDesc ordinary_desc(15u, 9u, ERenderTargetFormat::kRGBAFloat);
+        TextureDesc array_desc = ordinary_desc;
+        array_desc._dimension = ETextureDimension::kTex2DArray;
+        array_desc._array_size = 1u;
+        const auto ordinary_key = MakeTextureCreateDesc(ordinary_desc)._key;
+        const auto array_key = MakeTextureCreateDesc(array_desc)._key;
+        require(RHI::CanonicalTextureEqual(ordinary_key._resource, array_key._resource) &&
+                    !TexturePoolKeyEqual{}(ordinary_key, array_key),
+                "Single-layer array topology remains in pool identity while physical allocation matches");
+        require(Render::DefaultTextureViewDesc(ordinary_key)._dimension == RHI::ETextureViewDimension::k2D &&
+                    Render::DefaultTextureViewDesc(array_key)._dimension == RHI::ETextureViewDimension::k2DArray,
+                "Pool-key topology selects the matching default SRV dimension");
+        RenderTexturePool topology_pool;
+        auto ordinary_texture = RenderTexture::Create(ordinary_desc, "TEX-10 ordinary 2D topology");
+        auto array_texture = RenderTexture::Create(array_desc, "TEX-10 single layer array topology");
+        const auto ordinary_id = topology_pool.Add(forced_hash, ordinary_key, ordinary_texture);
+        const auto array_id = topology_pool.Add(forced_hash, array_key, array_texture);
+        topology_pool.ReleaseRT(RTHandle(ordinary_id));
+        context.EndFrame();
+        context.WaitForGpu();
+        require(!topology_pool.GetByIDHash(forced_hash, array_key), "Ordinary 2D pool lease was reused as a single-layer array");
+        const auto ordinary_reused = topology_pool.GetByIDHash(forced_hash, ordinary_key);
+        require(ordinary_reused && *ordinary_reused == ordinary_id, "Matching ordinary 2D topology did not reuse its lease");
+        topology_pool.ReleaseRT(RTHandle(ordinary_id));
+        topology_pool.ReleaseRT(RTHandle(array_id));
+        context.EndFrame();
+        context.WaitForGpu();
+
         std::ofstream(directory / "texture-pool-summary.json")
             << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"forced_hash\":17,\"submitted\":" << submitted
             << ",\"blocked_completed\":" << blocked_completed << ",\"completed\":" << context.GetFenceValueGPU()

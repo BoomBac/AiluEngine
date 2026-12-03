@@ -150,6 +150,8 @@ namespace Ailu
             bool _has_old_value = false;
             bool _last_was_undo = false;
         };
+        AutomationResult CommandResultToAutomation(const EditorCommandResult &result);
+        AutomationResult ExecuteManaged(Scope<IEditorCommand> command);
     }// namespace Editor
 }// namespace Ailu
 

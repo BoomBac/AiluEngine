@@ -1,6 +1,8 @@
 #include "Assets/TextureArtifact.h"
 #include "Render/LegacyFormat.h"
+#include "Render/Texture.h"
 #include <array>
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -250,6 +252,82 @@ namespace
         std::cout << "FMT-01 legacy bridge: active=" << active_count << " unsupported=" << unsupported_count << " invalid=1 PASS\n";
     }
 
+    void TestDefaultTextureViewDescriptions()
+    {
+        RHI::TextureDesc texture;
+        texture._format = EPixelFormat::kRGBA8Unorm;
+        texture._extent = {16u, 8u, 1u};
+        texture._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kColorAttachment;
+
+        auto view = Render::DefaultTextureViewDesc(TexturePoolKey{texture, false});
+        Require(view._dimension == ETextureViewDimension::k2D && view._range._layer_count == 1u &&
+                    ValidateTextureViewDesc(view, texture) == nullptr,
+                "ordinary 2D default view derives from physical description");
+
+        texture._array_layers = 1u;
+        view = Render::DefaultTextureViewDesc(TexturePoolKey{texture, true}, EViewType::kSampled);
+        Require(view._dimension == ETextureViewDimension::k2DArray && view._range._layer_count == 1u &&
+                    ValidateTextureViewDesc(view, texture) == nullptr,
+                "single-layer legacy array view shape remains explicit and valid");
+
+        texture._array_layers = 4u;
+        view = Render::DefaultTextureViewDesc(TexturePoolKey{texture, false});
+        Require(view._dimension == ETextureViewDimension::k2DArray && view._range._layer_count == 4u &&
+                    ValidateTextureViewDesc(view, texture) == nullptr,
+                "multi-layer array dimension and range derive from physical description");
+
+        texture._array_layers = 6u;
+        texture._extent = {8u, 8u, 1u};
+        texture._cube_compatible = true;
+        view = Render::DefaultTextureViewDesc(TexturePoolKey{texture, false});
+        Require(view._dimension == ETextureViewDimension::kCube && view._range._layer_count == 6u &&
+                    ValidateTextureViewDesc(view, texture) == nullptr,
+                "ordinary cube view derives from physical description");
+        view = Render::DefaultTextureViewDesc(TexturePoolKey{texture, true}, EViewType::kSampled);
+        Require(view._dimension == ETextureViewDimension::kCubeArray && view._range._layer_count == 6u &&
+                    ValidateTextureViewDesc(view, texture) == nullptr,
+                "single-cube legacy cube-array view shape remains explicit and valid");
+
+        texture._array_layers = 12u;
+        view = Render::DefaultTextureViewDesc(TexturePoolKey{texture, false});
+        Require(view._dimension == ETextureViewDimension::kCubeArray && view._range._layer_count == 12u &&
+                    ValidateTextureViewDesc(view, texture) == nullptr,
+                "multi-cube array dimension and range derive from physical description");
+
+        RHI::TextureDesc volume;
+        volume._dimension = RHI::ETextureDimension::k3D;
+        volume._format = EPixelFormat::kRGBA8Unorm;
+        volume._extent = {16u, 8u, 8u};
+        volume._mip_levels = 4u;
+        volume._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kStorage;
+        auto sampled = Render::DefaultTextureViewDesc(TexturePoolKey{volume, false});
+        Require(sampled._dimension == ETextureViewDimension::k3D && sampled._range._mip_count == 4u &&
+                    sampled._range._layer_count == 1u && sampled._w_slice_count == 1u &&
+                    ValidateTextureViewDesc(sampled, volume) == nullptr,
+                "3D sampled view retains all mips without selecting W slices");
+        auto writable = Render::DefaultTextureViewDesc(TexturePoolKey{volume, false}, EViewType::kStorage);
+        Require(writable._dimension == ETextureViewDimension::k3D && writable._range._mip_count == 1u &&
+                    writable._w_slice_count == 8u && ValidateTextureViewDesc(writable, volume) == nullptr,
+                "3D storage view selects one mip and the mip-zero W-slice range");
+        writable._range._base_mip = 2u;
+        writable._w_slice_count = 2u;
+        Require(ValidateTextureViewDesc(writable, volume) == nullptr,
+                "3D storage view validates the W-slice range for a later mip");
+
+        RHI::TextureDesc depth;
+        depth._format = EPixelFormat::kD24UnormS8Uint;
+        depth._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kDepthStencilAttachment;
+        const auto sampled_depth = Render::DefaultTextureViewDesc(TexturePoolKey{depth, false}, EViewType::kSampled);
+        const auto depth_stencil = Render::DefaultTextureViewDesc(TexturePoolKey{depth, false}, EViewType::kDepthStencil);
+        Require(sampled_depth._range._aspect == EFormatAspect::kDepth &&
+                    ValidateTextureViewDesc(sampled_depth, depth) == nullptr,
+                "sampled depth-stencil view keeps the depth-only aspect");
+        Require(depth_stencil._range._aspect == (EFormatAspect::kDepth | EFormatAspect::kStencil) &&
+                    ValidateTextureViewDesc(depth_stencil, depth) == nullptr,
+                "depth-stencil attachment view keeps the complete aspect set");
+        std::cout << "FMT-07 default texture views: 2D/array/cube/3D/depth aspects PASS\n";
+    }
+
     void TestLegacyMetadata()
     {
         u32 typed_count = 0;
@@ -259,7 +337,6 @@ namespace
             EALGFormat legacy_format;
             Require(FromPixelFormat(format, legacy_format) == EFormatStatus::kSuccess, "metadata typed legacy mapping");
             const auto &info = GetFormatInfo(format);
-            Require(GetFormatChannel(legacy_format) == info._channel_count, "legacy channel count uses canonical metadata");
             Require(GetPixelByteSize(legacy_format) == (info._is_compressed ? 0 : info._bytes_per_block),
                     "legacy pixel bytes use canonical metadata and preserve compressed sentinel");
             ++typed_count;
@@ -268,8 +345,8 @@ namespace
         Require(GetPixelByteSize(EALGFormat::kALGFormatR8G8_UNORM) == 2u && GetPixelByteSize(EALGFormat::kALGFormatR8G8_UINT) == 2u &&
                 GetPixelByteSize(EALGFormat::kALGFormatR8G8_SNORM) == 2u && GetPixelByteSize(EALGFormat::kALGFormatR8G8_SINT) == 2u,
                 "RG8 ordinary CPU allocation and upload require two bytes");
-        Require(GetFormatChannel(EALGFormat::kALGFormatR11G11B10_FLOAT) == 3, "packed HDR has three channels");
-        Require(GetFormatChannel(EALGFormat::kALGFormatR8G8_UNORM) == 2, "RG8 has two channels");
+        Require(GetFormatInfo(EPixelFormat::kR11G11B10Float)._channel_count == 3, "packed HDR has three channels");
+        Require(GetFormatInfo(EPixelFormat::kRG8Unorm)._channel_count == 2, "RG8 has two channels");
         Require(GetPixelByteSize(EALGFormat::kALGFormatR9G9B9E5_SHAREDEXP) == 4u, "shared-exponent HDR occupies four bytes");
         Require(GetPixelByteSize(EALGFormat::kALGFormatB5G6R5_UNORM) == 2u && GetPixelByteSize(EALGFormat::kALGFormatB5G5R5A1_UNORM) == 2u,
                 "packed B5 formats occupy two bytes");
@@ -277,11 +354,11 @@ namespace
         for (const auto legacy_format : kUnsupportedFormats)
         {
             const u16 expected_bytes = legacy_format == EALGFormat::kALGFormatR10G10B10A2_TYPELESS ? 4u : 0u;
-            Require(GetPixelByteSize(legacy_format) == expected_bytes && GetFormatChannel(legacy_format) == -1,
+            Require(GetPixelByteSize(legacy_format) == expected_bytes,
                     "native-only legacy metadata compatibility");
         }
         for (const auto invalid_format : {EALGFormat::kALGFormatUNKOWN, static_cast<EALGFormat>(65535)})
-            Require(GetPixelByteSize(invalid_format) == 0u && GetFormatChannel(invalid_format) == -1, "invalid metadata sentinels");
+            Require(GetPixelByteSize(invalid_format) == 0u, "invalid metadata sentinels");
         std::cout << "FMT-01 legacy metadata: typed=69 native_only=30 invalid=2 RG8_bytes=2 HDR_channels=3 PASS\n";
     }
 
@@ -425,7 +502,7 @@ namespace
                     !restored._desc._is_random_access && restored._desc._depth == 1u && restored._desc._mip_count == 1u &&
                     restored._desc._array_size == 1u, "old texture desc flags preserved");
             Require(restored._subresources.size() == 1u && restored._subresources[0]._offset == 0u &&
-                    restored._subresources[0]._size == 64u && restored._pixel_data == pixels, "old texture payload exact bytes");
+                    restored._subresources[0]._size == 64u && std::equal(restored._pixel_data.begin(), restored._pixel_data.end(), pixels.begin(), pixels.end()), "old texture payload exact bytes");
             Vector<u8> roundtrip;
             Require(SerializeTextureArtifact(restored, key, roundtrip) && roundtrip == old_bytes, "old v3 artifact byte roundtrip");
         }
@@ -438,6 +515,7 @@ int main()
     try
     {
         TestLegacyBridge();
+        TestDefaultTextureViewDescriptions();
         TestLegacyMetadata();
         TestHighLevelPresets();
         TestOldArtifactDecode();

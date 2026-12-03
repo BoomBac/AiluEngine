@@ -9,12 +9,6 @@ namespace Ailu
     {
         namespace
         {
-            String ReadStringMember(const AutomationObject &object, const char *key)
-            {
-                const auto it = object.find(key);
-                return it != object.end() && it->second.IsString() ? it->second.AsString() : String{};
-            }
-
             bool IsDestructivePermission(EAutomationPermission permission)
             {
                 return permission == EAutomationPermission::kDestructiveWrite ||

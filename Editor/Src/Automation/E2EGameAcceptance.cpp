@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "Automation/E2EGameAcceptance.h"
 
 #include "Automation/AutomationJson.h"
@@ -27,7 +28,6 @@ namespace Ailu
             using namespace SceneManagement;
 
             constexpr u64 kFnvOffset = 1469598103934665603ull;
-            constexpr u64 kFnvPrime = 1099511628211ull;
             constexpr u64 kMaxCaptureBytes = 8ull * 1024ull * 1024ull;
 
             // Immutable M6 baseline. Changing the fixture requires an explicit
@@ -50,12 +50,7 @@ namespace Ailu
                 for (const char character : text)
                     if (character != '\r')
                         normalized += character;
-                u64 hash = kFnvOffset;
-                for (const char character : normalized)
-                {
-                    hash ^= static_cast<u8>(character);
-                    hash *= kFnvPrime;
-                }
+                const u64 hash = Hash::Fnv1a64(normalized.data(), normalized.size(), kFnvOffset);
                 return std::format("{:016x}", hash);
             }
 

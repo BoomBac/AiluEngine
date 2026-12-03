@@ -103,8 +103,8 @@ namespace Ailu
             void Update(f32 dt) override;
 
         private:
-            static UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title);
-            static UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label);
+
+
             static UI::InputBlock *AddTextInput(UI::UIElement *parent, const String &label, const String &value,
                                                 const std::function<void(String)> &on_changed);
             static UI::InputBlock *AddFloatInput(UI::UIElement *parent, const String &label, f32 value,

@@ -13,8 +13,7 @@ namespace Ailu
     {
         // Per-type automation adapter. Reads go through here so that the scene /
         // asset / reflection services stay decoupled from concrete types.
-        // Resolution priority (per plan): specialized adapter -> component
-        // descriptor adapter -> generic reflection adapter -> unsupported.
+        // Resolution priority: component descriptor -> reflection -> unsupported.
         // Writes are added in the command/set-property phase.
         class IAutomationTypeAdapter
         {
@@ -46,7 +45,7 @@ namespace Ailu
         };
 
         // Generic adapter over the reflection type system: handles reflected
-        // object/asset types that are not covered by a specialized adapter.
+        // object/asset types that are not covered by a component descriptor.
         class GenericReflectionAdapter final : public IAutomationTypeAdapter
         {
         public:
@@ -62,13 +61,10 @@ namespace Ailu
 
             void Initialize();
 
-            // Resolve an adapter honoring: specialized -> descriptor -> reflection.
+            // Resolve an adapter honoring: descriptor -> reflection.
             const IAutomationTypeAdapter *Resolve(StringView stable_type) const;
-            // Look up a type-specific specialized adapter only.
-            const IAutomationTypeAdapter *Find(StringView stable_type) const;
 
         private:
-            HashMap<String, Scope<IAutomationTypeAdapter>> _specialized;
             Scope<ComponentDescriptorAdapter> _component_adapter;
             Scope<GenericReflectionAdapter> _reflection_adapter;
         };

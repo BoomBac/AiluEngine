@@ -55,7 +55,7 @@ def Main():
 
     def Rpc(method, arguments=None, expected_success=True):
         request = dict(request_id=len(records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=True, caller='DynamicFontAcceptance'))
+                       context=dict(caller='DynamicFontAcceptance'))
         for attempt in range(30):
             try:
                 connection = open(session['pipe_name'], 'r+b', buffering=0)

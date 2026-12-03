@@ -1,4 +1,5 @@
 #pragma once
+#include "Render/GraphicsContext.h"
 
 #include "RhiGpuHeapValidation.h"
 #include <algorithm>
@@ -121,7 +122,7 @@ namespace Ailu::Tests
                                   "Committed native resource must not be activated");
         }
 
-        inline void SubmitAndWait(GraphicsContext &graphics, D3DContext &context, Ref<Render::RHICommandBuffer> &recording)
+        inline void SubmitAndWait(Render::GraphicsContext &graphics, D3DContext &context, Ref<Render::RHICommandBuffer> &recording)
         {
             const u64 fence_value = Render::GraphicsContext::Get().ExecuteRHICommandBuffers({recording.get()});
             graphics.WaitForFence(fence_value);
@@ -138,7 +139,7 @@ namespace Ailu::Tests
             return Create(allocator, desc, EGpuHeapClass::kBuffer, initial_state);
         }
 
-        inline void ValidateTrackedCopyActivation(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidateTrackedCopyActivation(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                                   u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -187,7 +188,7 @@ namespace Ailu::Tests
             allocator.Collect(Render::GraphicsContext::Get().GetFenceValueGPU(), Render::GraphicsContext::Get().GetFenceValueCPU());
         }
 
-        inline void ValidateZeroTransitionActivation(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidateZeroTransitionActivation(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                                      u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -236,7 +237,7 @@ namespace Ailu::Tests
             allocator.Collect(Render::GraphicsContext::Get().GetFenceValueGPU(), Render::GraphicsContext::Get().GetFenceValueCPU());
         }
 
-        inline void ValidateRetainOnlyActivation(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidateRetainOnlyActivation(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                                  u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -271,7 +272,7 @@ namespace Ailu::Tests
             allocator.Collect(Render::GraphicsContext::Get().GetFenceValueGPU(), Render::GraphicsContext::Get().GetFenceValueCPU());
         }
 
-        inline void ValidateBatchReverseOrder(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidateBatchReverseOrder(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                               u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -322,7 +323,7 @@ namespace Ailu::Tests
             allocator.Collect(Render::GraphicsContext::Get().GetFenceValueGPU(), Render::GraphicsContext::Get().GetFenceValueCPU());
         }
 
-        inline void ValidatePreExecuteRetryAndCancel(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidatePreExecuteRetryAndCancel(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                                      u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -396,7 +397,7 @@ namespace Ailu::Tests
             return shader;
         }
 
-        inline void ValidateComputeUav(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory, u32 &checks)
+        inline void ValidateComputeUav(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory, u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
             auto *device = native_context.GetDevice();
@@ -457,7 +458,7 @@ namespace Ailu::Tests
             allocator.Collect(Render::GraphicsContext::Get().GetFenceValueGPU(), Render::GraphicsContext::Get().GetFenceValueCPU());
         }
 
-        inline void ValidateRasterUavTexture(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidateRasterUavTexture(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                              u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -640,7 +641,7 @@ namespace Ailu::Tests
             allocator.Collect(Render::GraphicsContext::Get().GetFenceValueGPU(), Render::GraphicsContext::Get().GetFenceValueCPU());
         }
 
-        inline void ValidateCommittedControl(D3DContext &native_context, GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
+        inline void ValidateCommittedControl(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed, const std::filesystem::path &directory,
                                              u32 &checks)
         {
             auto *device = native_context.GetDevice();
@@ -679,7 +680,7 @@ namespace Ailu::Tests
             ++checks;
         }
 
-        inline void ValidateRangeReuseActivatesNewIdentity(D3DContext &native_context, GraphicsContext &graphics, u32 seed,
+        inline void ValidateRangeReuseActivatesNewIdentity(D3DContext &native_context, Render::GraphicsContext &graphics, u32 seed,
                                                            const std::filesystem::path &directory, u32 &checks)
         {
             auto &allocator = native_context.GpuMemoryAllocator();
@@ -743,7 +744,7 @@ namespace Ailu::Tests
     {
 #if defined(_DEBUG)
         using namespace GpuHeapActivationValidation;
-        auto &graphics = GraphicsContext::Get();
+        auto &graphics = Render::GraphicsContext::Get();
         auto &native_context = static_cast<RHI::DX12::D3DContext &>(graphics);
         Render::GraphicsContext::Get().WaitForGpu();
         ActivationTraceScope activation_trace_scope(native_context);

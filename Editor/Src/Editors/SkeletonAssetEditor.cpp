@@ -2,7 +2,7 @@
 
 #include "Animation/SkeletonAsset.h"
 #include "Assets/Asset.h"
-#include "Common/AssetEditorLayout.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/AssetPreviewMaterial.h"
@@ -109,24 +109,6 @@ namespace Ailu::Editor
 
     namespace
     {
-        const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-        const Color kTextColor = Color(0.78f, 0.80f, 0.84f, 1.0f);
-        const Color kMutedTextColor = Color(0.56f, 0.58f, 0.62f, 1.0f);
-
-        void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-        {
-            text->_color = color;
-            text->FontSize(size);
-        }
-
-        UI::Text *AddInfoRow(UI::VerticalBox *parent, const String &label)
-        {
-            auto *row = AssetEditorLayout::AddPropertyRow(parent, label, 112.0f);
-            auto *value = row->AddChild<UI::Text>("-");
-            StyleText(value);
-            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            return value;
-        }
 
         String FormatVector(const Vector3f &value)
         {
@@ -136,25 +118,6 @@ namespace Ailu::Editor
         String FormatQuaternion(const Quaternion &value)
         {
             return std::format("({:.3f}, {:.3f}, {:.3f}, {:.3f})", value.x, value.y, value.z, value.w);
-        }
-
-        bool GetMeshBounds(Render::Mesh *mesh, Vector3f &center, Vector3f &size)
-        {
-            if (mesh == nullptr || mesh->BoundBox().empty())
-                return false;
-            const AABB &bounds = mesh->BoundBox()[0];
-            center = (bounds._min + bounds._max) * 0.5f;
-            size = bounds._max - bounds._min;
-            size.x = std::max(size.x, 0.001f);
-            size.y = std::max(size.y, 0.001f);
-            size.z = std::max(size.z, 0.001f);
-            return true;
-        }
-
-        bool IsDrawableMesh(Render::Mesh *mesh)
-        {
-            return mesh != nullptr && mesh->GetVertexBuffer() != nullptr && mesh->SubmeshCount() > 0u &&
-                   !mesh->GetIndices(0u).empty();
         }
 
         Matrix4x4f MakeAxisOrientation(const Vector3f &direction)
@@ -175,7 +138,7 @@ namespace Ailu::Editor
         {
             Vector3f center;
             Vector3f size;
-            if (!GetMeshBounds(mesh, center, size))
+            if (!AssetPreviewViewport3D::GetMeshBounds(mesh, center, size))
                 return MatrixTranslation(position);
             const Vector3f scale{radius * 2.0f / size.x, radius * 2.0f / size.y, radius * 2.0f / size.z};
             const Vector3f offset{-center.x * scale.x, -center.y * scale.y, -center.z * scale.z};
@@ -187,7 +150,7 @@ namespace Ailu::Editor
         {
             Vector3f center;
             Vector3f size;
-            if (!GetMeshBounds(mesh, center, size))
+            if (!AssetPreviewViewport3D::GetMeshBounds(mesh, center, size))
                 return MatrixTranslation(origin);
             const AABB &bounds = mesh->BoundBox()[0];
             const f32 length = Magnitude(direction);
@@ -227,7 +190,7 @@ namespace Ailu::Editor
         main->SetRatio(0.25f);
 
         auto *tree_border = main->AddChild<UI::Border>();
-        tree_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(tree_border);
         auto *tree_panel = tree_border->AddChild<UI::VerticalBox>();
         tree_panel->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         BuildSkeletonTree(tree_panel);
@@ -235,72 +198,23 @@ namespace Ailu::Editor
         auto *center_right = main->AddChild<UI::SplitView>();
         center_right->SetRatio(0.68f);
         auto *preview_border = center_right->AddChild<UI::Border>();
-        preview_border->_bg_color = {0.08f, 0.09f, 0.10f, 1.0f};
-        preview_border->_border_color = {0.30f, 0.34f, 0.40f, 1.0f};
+        ApplyEditorSurface(preview_border, true);
         preview_border->Thickness(1.0f);
         _preview_image = preview_border->AddChild<UI::Image>();
         _preview_image->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({3.0f, 3.0f, 3.0f, 3.0f});
-        _preview_image->SetWantsMouseEvents(true);
-        _preview_image->SetInteractiveEnabled(true);
-        _preview_image->OnMouseDown() += [this](UI::UIEvent &event)
+        _preview.BindViewportInput(_preview_image, [this](Vector2f local)
         {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            if (event._key_code == EKey::kLBUTTON)
+            u16 joint_index = Joint::kInvalidJointIndex;
+            if (PickJoint(local, joint_index))
             {
-                _preview_mouse_down_position = event._mouse_position;
-                _preview_camera_dragged = false;
-                _preview.BeginCameraDrag(event._mouse_position - rect.xy);
+                SelectJoint(joint_index);
+                RefreshSkeletonTree();
             }
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.BeginCameraPan(event._mouse_position - rect.xy);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseUp() += [this](UI::UIEvent &event)
-        {
-            if (event._key_code == EKey::kLBUTTON)
-            {
-                _preview.EndCameraDrag();
-                if (!_preview_camera_dragged)
-                {
-                    const Vector4f rect = _preview_image->GetArrangeRect();
-                    u16 joint_index = Joint::kInvalidJointIndex;
-                    if (PickJoint(event._mouse_position - rect.xy, joint_index))
-                    {
-                        SelectJoint(joint_index);
-                        RefreshSkeletonTree();
-                    }
-                }
-            }
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.EndCameraPan();
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseMove() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            const Vector2f local_position = event._mouse_position - rect.xy;
-            if (Input::IsKeyDown(EKey::kLBUTTON))
-            {
-                const Vector2f delta = event._mouse_position - _preview_mouse_down_position;
-                _preview_camera_dragged = _preview_camera_dragged || delta.x * delta.x + delta.y * delta.y > 16.0f;
-            }
-            _preview.DragCamera(local_position);
-            _preview.PanCamera(local_position);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseScroll() += [this](UI::UIEvent &event)
-        {
-            _preview.ZoomCamera(event._scroll_delta);
-            event._is_handled = true;
-        };
+        });
 
         auto *info_border = center_right->AddChild<UI::Border>();
-        info_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(info_border);
         auto *info_scroll = info_border->AddChild<UI::ScrollView>();
         info_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *info_panel = info_scroll->AddChild<UI::VerticalBox>();
@@ -324,7 +238,7 @@ namespace Ailu::Editor
 
     void SkeletonAssetEditor::BuildSkeletonTree(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Skeleton Hierarchy");
+        AddSectionTitle(panel, "Skeleton Hierarchy");
         _skeleton_tree = panel->AddChild<UI::TreeView>();
         _skeleton_tree->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         _skeleton_tree->_row_height = 24.0f;
@@ -340,20 +254,20 @@ namespace Ailu::Editor
 
     void SkeletonAssetEditor::BuildInfoPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Skeleton Asset");
-        _txt_asset_name = AddInfoRow(panel, "Name");
-        _txt_asset_guid = AddInfoRow(panel, "GUID");
-        _txt_joint_count = AddInfoRow(panel, "Joints");
-        _txt_layout_hash = AddInfoRow(panel, "Layout Hash");
-        AssetEditorLayout::AddSectionTitle(panel, "Selected Joint");
-        _txt_selected_joint = AddInfoRow(panel, "Name");
-        _txt_parent = AddInfoRow(panel, "Parent");
-        _txt_children = AddInfoRow(panel, "Children");
-        _txt_bind_position = AddInfoRow(panel, "Bind Position");
-        _txt_bind_rotation = AddInfoRow(panel, "Bind Rotation");
-        _txt_bind_scale = AddInfoRow(panel, "Bind Scale");
-        StyleText(_txt_asset_guid, kMutedTextColor, 10.0f);
-        StyleText(_txt_layout_hash, kMutedTextColor, 10.0f);
+        AddSectionTitle(panel, "Skeleton Asset");
+        _txt_asset_name = AddInfoRow(panel, "Name", 112.0f);
+        _txt_asset_guid = AddInfoRow(panel, "GUID", 112.0f);
+        _txt_joint_count = AddInfoRow(panel, "Joints", 112.0f);
+        _txt_layout_hash = AddInfoRow(panel, "Layout Hash", 112.0f);
+        AddSectionTitle(panel, "Selected Joint");
+        _txt_selected_joint = AddInfoRow(panel, "Name", 112.0f);
+        _txt_parent = AddInfoRow(panel, "Parent", 112.0f);
+        _txt_children = AddInfoRow(panel, "Children", 112.0f);
+        _txt_bind_position = AddInfoRow(panel, "Bind Position", 112.0f);
+        _txt_bind_rotation = AddInfoRow(panel, "Bind Rotation", 112.0f);
+        _txt_bind_scale = AddInfoRow(panel, "Bind Scale", 112.0f);
+        StyleEditorText(_txt_asset_guid, true, 10.0f);
+        StyleEditorText(_txt_layout_hash, true, 10.0f);
     }
 
     bool SkeletonAssetEditor::OnOpen()
@@ -577,15 +491,15 @@ namespace Ailu::Editor
             _skeleton_sphere = Render::Mesh::s_sphere.lock();
         if (_skeleton_cone == nullptr)
             _skeleton_cone = Render::Mesh::s_cone.lock();
-        if (!IsDrawableMesh(_skeleton_sphere.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
-        if (!IsDrawableMesh(_skeleton_cone.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
-        if (!IsDrawableMesh(_skeleton_sphere.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
-        if (!IsDrawableMesh(_skeleton_cone.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
-        if (!IsDrawableMesh(_skeleton_sphere.get()) || !IsDrawableMesh(_skeleton_cone.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()) || !AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             return;
 
         if (_skeleton_joint_material == nullptr)

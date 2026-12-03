@@ -95,9 +95,6 @@ namespace Ailu
             const Guid &GameUIAssetGuid() const { return _game_ui_asset_guid; }
             void SetGameUIAssetGuid(const Guid &guid) { _game_ui_asset_guid = guid; }
 
-            // --- Compatibility wrappers ---
-            void Attach(ECS::Entity current, ECS::Entity parent) { Reparent(current, parent); }
-            void Detach(ECS::Entity current) { Detach(current, true); }
             void MarkDirty();
             void EnqueueSceneCommand(ISceneCommand *command, bool undo = false);
             const Vector<ECS::Entity> &EntityView() const;
@@ -105,7 +102,6 @@ namespace Ailu
             Render::Camera *FindMainCamera();
             LightingData _light_data;
             auto GetAllStaticRenderable() const { return _register.View<ECS::StaticMeshComponent>(); };
-            auto GetAllSkinedRenderable() const { return _register.View<ECS::CSkeletonMesh>(); };
             const ECS::Register &GetRegister() const { return _register; }
             ECS::Register &GetRegister() { return _register; }
             ECS::Physics3DSystem *EnablePhysics3D(Physics3DRuntime &runtime);

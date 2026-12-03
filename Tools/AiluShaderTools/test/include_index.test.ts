@@ -16,8 +16,8 @@ function Document(file: string, text: string): vscode.TextDocument {
 
 export async function RunIncludeTests(): Promise<void> {
     const schema = loadSchema(path.resolve(__dirname, "../.."));
-    const root = Document("fixtures/根/main.hlsl", ["//info bein", "//pass begin::", "//name: 主通道", "//vert: IncludedVS",
-        "//multi_compile _ FOG", "//Cull: none", "//ZTest: Nevel", "//pass end::", "//info end",
+    const root = Document("fixtures/根/main.hlsl", ["//info begin", "//pass begin::", "//name: 主通道", "//vert: IncludedVS",
+        "//multi_compile _ FOG", "//Cull: none", "//ZTest: Never", "//pass end::", "//info end",
         '#if FEATURE_UNKNOWN', '#include "../共享/entry.hlsli"', "#endif", '#include "../共享/entry.hlsli"', "#include MACRO_HEADER"].join("\r\n"));
     const include = Document("fixtures/共享/entry.hlsli", 'float4 IncludedVS(float4 p : POSITION) : SV_Position { return p; }\r\n#include "../根/main.hlsl"');
     const documents = new Map([root, include].map(document => [document.uri.fsPath, document]));

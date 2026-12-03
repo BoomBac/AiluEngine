@@ -57,7 +57,7 @@ class EditorDriver:
 
     def Rpc(self, method, arguments=None):
         request = dict(request_id=len(self._records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=True, caller='Physics3DM5Acceptance'))
+                       context=dict(caller='Physics3DM5Acceptance'))
         for attempt in range(30):
             try:
                 pipe = open(self._session['pipe_name'], 'r+b', buffering=0)

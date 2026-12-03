@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
 
 #include "Framework/Math/MatrixMath.h"
@@ -46,8 +47,7 @@ namespace Ailu::Render::LightTransport
         {
             for (u32 byte = 0u; byte < 8u; ++byte)
             {
-                hash ^= (value >> (byte * 8u)) & 0xffu;
-                hash *= 1099511628211ull;
+                hash = ::Ailu::Hash::Fnv1a64Byte(hash, static_cast<u8>(value >> (byte * 8u)));
             }
             return hash;
         }
@@ -258,7 +258,7 @@ namespace Ailu::Render::LightTransport
         std::unordered_map<const Texture2D *, uint> texture_indices;
         Vector<Guid> material_guids;
         std::unordered_map<const EngineMaterial *, uint> material_indices;
-        u64 revision = MixRevision(14695981039346656037ull, scene.StructureRevision());
+        u64 revision = MixRevision(::Ailu::Hash::kFnv1a64OffsetBasis, scene.StructureRevision());
         revision = MixRevision(revision, scene.EditRevision());
         revision = MixRevision(revision, uint(profile));
 

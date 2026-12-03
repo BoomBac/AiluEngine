@@ -6,7 +6,7 @@
         "_asset_name": "Ground",
         "_dependencies": [{
                 "_guid": "f4da76e2-af42-4464-9b58-fce1aac1b568",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "f4da76e2-af42-4464-9b58-fce1aac1b568",

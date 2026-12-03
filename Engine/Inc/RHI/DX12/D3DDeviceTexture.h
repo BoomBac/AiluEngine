@@ -13,7 +13,7 @@ namespace Ailu::RHI::DX12
         explicit D3DDeviceTexture(const RHI::TextureDesc &desc);
         ~D3DDeviceTexture() override = default;
         void Release() final;
-        RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
+        RHI::TextureDesc GetPhysicalTextureDesc() const final { return _pool_key._resource; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _resource.Get()}; }
         void RequireState(Render::RHICommandBuffer *cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
         void UavBarrier(Render::RHICommandBuffer *cmd) final;
@@ -25,7 +25,6 @@ namespace Ailu::RHI::DX12
     private:
         void UploadImpl(Render::GraphicsContext *ctx, Render::RHICommandBuffer *cmd, Render::UploadParams *params) final;
         void BindImpl(Render::RHICommandBuffer *cmd, const Render::BindParams &params) final;
-        RHI::TextureDesc _physical_desc;
         D3DResource _resource;
         D3DTextureViewCache _view_cache;
     };

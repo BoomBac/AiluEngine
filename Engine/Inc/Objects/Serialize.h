@@ -61,52 +61,6 @@ namespace Ailu
         std::istream *_is;
         u32 _version = 0;
     };
-    struct AILU_API IndentBlock
-    {
-        IndentBlock(Archive &arch) : _arch(arch) 
-        { 
-            arch.IncreaseIndent();
-        }
-        ~IndentBlock() { _arch.DecreaseIndent(); }
-        Archive& _arch;
-    };
-    class AILU_API TextOArchive : public Archive
-    {
-    public:
-        TextOArchive(std::ostream *os) : Archive(os), _indentLevel(0) {}
-        void InsertIndent() final
-        {
-            GetOStream() << indents[_indentLevel];
-        }
-
-        void NewLine() final
-        {
-            GetOStream() << "\n";
-        }
-        const String &GetIndent() const final { return indents[_indentLevel]; }
-        void IncreaseIndent() final { ++_indentLevel; }
-        void DecreaseIndent() final
-        {
-            if (_indentLevel > 0) --_indentLevel;
-        }
-
-    private:
-        int _indentLevel;
-        inline static String indents[] = {"", "    ", "        ", "            ", "                ", "                    "};
-    };
-
-    class AILU_API TextIArchive : public Archive
-    {
-    public:
-        TextIArchive(std::istream *is) : Archive(is) {}
-        void InsertIndent() override {}
-        void NewLine() override {}
-        void IncreaseIndent() override {}
-        void DecreaseIndent() override {}
-
-    private:
-    };
-
 #define INTERFACE_LEFT_OP(t) virtual FArchive &operator<<(const t &obj) = 0;
 #define INTERFACE_RIGHT_OP(t) virtual FArchive &operator>>(t &obj) = 0;
 

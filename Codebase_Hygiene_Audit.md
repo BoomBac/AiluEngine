@@ -482,3 +482,31 @@ AiluEngine 的**宏观架构边界是清晰的**（Engine 零反向依赖 Editor
    - **阶段 2（核心大文件与 RHI 瘦身，2–3 天）**：执行 **P0-3**（清 `D3DShader` 死代码与合并 3 份 Bindless 根签名）与 **P1-2**（删 `VolumetricFog` MaxZ 链、`ThreadPool`/`EditorLayer`/`JsonArchive`/`ResourceMgr`/`Renderer`/`CommonPasses`/`dxhelper` 死代码、恒等 `Normalize*Desc`、单实现旧接口与 Lua PascalCase 回退，并修 `ResourceBrowser` 静态缓存泄露）。  
    - **阶段 3（边界硬隔离 + 高频去重，3–4 天）**：执行 **P0-2**（删 `LauncherHandoffSmoke` 与 5 个死 CLI 开关、彻底清除 `../../Test/` 反向包含、隔离 Release 测试驱动）+ **P1-3**（统一 Hash/JSON 转义/`StringUtils`/`Mesh` 文档装配/`Clipboard`/`GetAsset(Guid)`）+ **P1-5**（一步精简 Automation 死命令、别名与 25+ 测试脚本死载荷）。  
    - **阶段 4（Editor 主题统一 + 架构终局迁移）**：执行 **P1-4**（统一 Editor 表单/3D 预览并清除 115+ 暗色硬编码，配套 B1 Light/Dark 视觉验收），随后通过专项 ExecPlan 推进 **P2-1**（彻底终结 Render/RHI 双 Descriptor 与双轨纹理加载）、**P2-2**（跨资产/工具协同迁移旧枚举与拼写债）与 **P2-3**（拆分巨型单体文件）。
+
+
+## 9. 2026-12-02 execution record
+
+本轮在 master 提交既有基线 `0ea5818b` 后，落实主要 P0/P1 项并完成 Debug、针对性 CPU/GPU 和双主题原生 UI 验证。
+实施范围、审计误判修正、失败后修复证据及剩余候选见 [执行记录](Doc/exec-plans/completed/codebase-hygiene/README.md) 和
+[验证与限制](Doc/exec-plans/completed/codebase-hygiene/validation.md)。P2 专项未实施；默认 Mesh 预览材质、线框专项视觉及其余未测项不计为通过。
+
+后续 P2 M1 已继续实现外部纹理解码、资产/Shader 拼写与 benchmark manifest 收敛，并修复 glTF 绕序、预览自遮挡与线框调度/附件。
+Debug、相关 CPU、五项实际渲染、双主题原生预览及最终 paired Player 启动验证通过，详见
+[M1 恢复验收](Doc/exec-plans/active/codebase-hygiene-p2/m1-resume-validation.md)。后续已用独立 Git 对象缓存完成最终差异检查和审阅，M1 通过；
+ResourceMgr 注册 API 的独立 [M2](Doc/exec-plans/active/codebase-hygiene-p2/m2-resource-registration.md) 已完成：稳定 Asset owner、统一 cache/publication、跨域 alias 卸载及调用端生命周期迁移，
+最终 Debug、CPU/内存、独立 SDK、paired Player 与受影响渲染/UI 范围验证通过。物理描述符及 Editor 大文件迁移仍属后续阶段，不计为完成。
+
+2026-12-03 P2 M3 已验收：GPUBuffer 在创建入口将兼容 DTO 转为物理描述和 owner-held 默认视图/counter 策略，backend 与 inventory 不再消费旧 DTO。
+纹理默认视图使用物理描述与显式单组 array 提示。相关生产 Debug、CPU、四项 DX12 与内存回归通过，详见 `Doc/exec-plans/active/codebase-hygiene-p2/m3-physical-owners.md`；
+后续 M4 已完成 FrameResource/RenderGraph/temporary RT pool canonical request、key/lease 分离和旧物理桥退役：删除 LegacyBuffer.h/LegacyTexture.h 及有损 graph 旧查询，全部代码引用归零。
+Debug、24 项回归闭环（保留过期 BC 测试断言的首跑失败与修正后复验）、13 项 DX12、内存 119+38 checks 与 M3/M4 四帧逐像素/逐字节对照通过。
+详见 `Doc/exec-plans/active/codebase-hygiene-p2/m4-pools-physical-bridge-retirement.md` 与 F:/AiluEngine/TestArtifacts/CodebaseHygiene/20261203-m4/acceptance.json。
+资产/authoring DTO、LegacyFormat/LegacySampler 的有效序列化转换仍保留；不把退役物理桥等同整个 P2-1 所有后续能力完成。
+
+2026-12-03 M5 已实现 EditorApp 的 Launcher UI/handoff 职责翻译单元、EditorLayer 的静态 ImGui debug facade、DockManager 的 workspace/layout/interaction/windows 与私有 node 拆分。
+保持原 owner、static 存储期、Profile 创建/销毁点和布局 schema；Dock 79 个搬迁函数体与原始快照一致，Launcher 方法唯一性与生命周期另行审阅。
+UITheme 仅删除十个零调用 setter。旧审计“三张死表”不成立：所有反射/序列化 maps 均保留，活跃 UIStyles 类型和 CommandBuffer Pimpl 也保留其当前边界。
+ResourceMgr.h 的显式重型包含改为直接基础依赖和前向声明，并在 AssetHandlers/Shader 等实际使用方补直接 include；IParser 的传递重依赖仍属后续候选。
+前置原生验证还发现 M4 Texture3D authoring 工厂默认 dimension 的兼容回归，已恢复旧 3D 工厂隐式选择语义，canonical 请求保持严格验证，并补实际创建/上传回归。
+M5 最终自动验证见 [阶段记录](Doc/exec-plans/active/codebase-hygiene-p2/m5-editor-modules-and-headers.md)；用户明确自行完成 Launcher 关闭/Esc/项目交接、Dock 拖拽/布局保存、
+Common 调试窗开关和 Light/Dark 主题往返。这组 UI 项保持待用户验证，不将已保存的基线截图、失败记录或未执行驱动计作最终通过。

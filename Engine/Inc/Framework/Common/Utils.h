@@ -1,13 +1,6 @@
 #pragma once
 #ifndef __UTILS_H__
 #define __UTILS_H__
-//#include "pch.h"
-#if !defined(_M_X64) && !defined(_M_IX86)
-#error "No Target Architecture"
-#endif
-
-//#include <stringapiset.h>
-#include <Windows.h>
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/StringEncoding.h"
@@ -15,6 +8,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 #include <cwchar>
 #include <numeric>
 #include <fstream>
@@ -25,7 +19,7 @@
 
 namespace Ailu
 {
-    static WString ToWChar(const char* multi_byte_str)
+    inline WString ToWChar(const char* multi_byte_str)
     {
         if (multi_byte_str == nullptr)
             return {};
@@ -34,40 +28,31 @@ namespace Ailu
         Utf8ToWide(StringView(multi_byte_str, std::strlen(multi_byte_str)), wide);
         return wide;
     }
-    
-    static WString ToWChar(const String& multi_byte_str)
+
+    inline WString ToWChar(const String& multi_byte_str)
     {
         WString wide;
         Utf8ToWide(StringView(multi_byte_str.data(), multi_byte_str.size()), wide);
         return wide;
     }
 
-    static String ToChar(const wchar_t* wide_str)
+    inline String ToChar(const wchar_t* wide_str)
     {
         if (wide_str == nullptr)
             return {};
-    
+
         String utf8;
         WideToUtf8(WStringView(wide_str, std::wcslen(wide_str)), utf8);
         return utf8;
-    
-    }
-    
 
-    static String ToChar(const WString& wide_str)
+    }
+
+
+    inline String ToChar(const WString& wide_str)
     {
         String utf8;
         WideToUtf8(WStringView(wide_str.data(), wide_str.size()), utf8);
         return utf8;
-    }
-    static String GetIndentation(int level)
-    {
-        String ret{ "" };
-        while (level--)
-        {
-            ret.append("  ");
-        }
-        return ret;
     }
     AILU_API void SetThreadName(const String& name);
     AILU_API const String& GetThreadName();
@@ -76,24 +61,20 @@ namespace Ailu
 
     namespace StringUtils
     {
-        inline static bool Equal(const String& a, const String& b, bool case_insensitive = true)
+        inline bool Equal(const String &a, const String &b, bool case_insensitive = true)
         {
-            static auto CaseInsensitiveStringCompare = [](const char& a, const char& b) {
-                return std::tolower(a) == std::tolower(b);
-                };
-            if (case_insensitive)
-                return a == b;
-            else
+            if (!case_insensitive) return a == b;
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char left, unsigned char right)
             {
-                return (a.size() == b.size()) && std::equal(a.begin(), a.end(), b.begin(), CaseInsensitiveStringCompare);
-            }
+                return std::tolower(left) == std::tolower(right);
+            });
         }
 
         /// <summary>
         /// 移除字符串中的所有空格
         /// </summary>
         /// <param name="str"></param>
-        static void RemoveSpaces(String& str)
+        inline void RemoveSpaces(String& str)
         {
             str.erase(std::remove(str.begin(), str.end(), ' '), str.end());
         }
@@ -101,7 +82,7 @@ namespace Ailu
         /// 移除字符串中的所有空格
         /// </summary>
         /// <param name="str"></param>
-        static void RemoveSpaces(WString& str)
+        inline void RemoveSpaces(WString& str)
         {
             str.erase(std::remove(str.begin(), str.end(), L' '), str.end());
         }
@@ -111,29 +92,29 @@ namespace Ailu
         /// </summary>
         /// <param name="str"></param>
         /// <returns></returns>
-        static String Trim(const String& str)
+        inline String Trim(StringView str)
         {
-            size_t first = str.find_first_not_of(" \t\n\r");
+            size_t first = str.find_first_not_of(" \t\n\r\f\v");
             if (first == String::npos)
             {
                 return "";
             }
-            size_t last = str.find_last_not_of(" \t\n\r");
-            return str.substr(first, (last - first + 1));
+            size_t last = str.find_last_not_of(" \t\n\r\f\v");
+            return String(str.substr(first, (last - first + 1)));
         }
         /// <summary>
         /// 移除字符串前后的空格和换行符
         /// </summary>
         /// <param name="str"></param>
         /// <returns></returns>
-        static WString Trim(const WString& str)
+        inline WString Trim(const WString& str)
         {
-            size_t first = str.find_first_not_of(L" \t\n\r");
+            size_t first = str.find_first_not_of(L" \t\n\r\f\v");
             if (first == String::npos)
             {
                 return L"";
             }
-            size_t last = str.find_last_not_of(L" \t\n\r");
+            size_t last = str.find_last_not_of(L" \t\n\r\f\v");
             return str.substr(first, (last - first + 1));
         }
 
@@ -143,14 +124,15 @@ namespace Ailu
         /// <param name="input"></param>
         /// <param name="delimiter"></param>
         /// <returns></returns>
-        static Vector<String> Split(const String& input, const String& delimiter) 
+        inline Vector<String> Split(const String& input, const String& delimiter)
         {
+            if (delimiter.empty()) return {input};
             Vector<String> tokens;
             size_t start = 0, end = 0;
-            while ((end = input.find(delimiter, start)) != String::npos) 
+            while ((end = input.find(delimiter, start)) != String::npos)
             {
                 tokens.push_back(input.substr(start, end - start));
-                start = end + 1;
+                start = end + delimiter.size();
             }
             tokens.push_back(input.substr(start));
             return tokens;
@@ -161,21 +143,22 @@ namespace Ailu
         /// <param name="input"></param>
         /// <param name="delimiter"></param>
         /// <returns></returns>
-        static Vector<WString> Split(const WString& input, const WString& delimiter)
+        inline Vector<WString> Split(const WString& input, const WString& delimiter)
         {
+            if (delimiter.empty()) return {input};
             Vector<WString> tokens;
             size_t start = 0, end = 0;
             while ((end = input.find(delimiter, start)) != WString::npos)
             {
                 tokens.push_back(input.substr(start, end - start));
-                start = end + 1;
+                start = end + delimiter.size();
             }
             tokens.push_back(input.substr(start));
             return tokens;
         }
 
 
-        static String Join(const Vector<String>& strings, const String& delimiter)
+        inline String Join(const Vector<String>& strings, const String& delimiter)
         {
             if (strings.empty())
                 return "";
@@ -185,9 +168,9 @@ namespace Ailu
                 });
         }
 
-        static String Join(const std::set<String>& strings, const String& delimiter)
+        inline String Join(const std::set<String>& strings, const String& delimiter)
         {
-            if (strings.empty()) 
+            if (strings.empty())
                 return "";
             auto iter = strings.begin();
             String result = *iter;
@@ -198,23 +181,23 @@ namespace Ailu
                 });
         }
 
-        static bool BeginWith(const String& s, const String& prefix)
+        inline bool BeginWith(const String& s, const String& prefix)
         {
             if (s.length() < prefix.length()) return false;
             return s.substr(0, prefix.length()) == prefix;
         }
-        static bool BeginWith(const WString& s, const WString& prefix)
+        inline bool BeginWith(const WString& s, const WString& prefix)
         {
             if (s.length() < prefix.length()) return false;
             return s.substr(0, prefix.length()) == prefix;
         }
-        static bool EndWith(const String& s, const String& prefix)
+        inline bool EndWith(const String& s, const String& prefix)
         {
             if (s.size() < prefix.size())
                 return false;
             return s.rfind(prefix) == s.size() - prefix.size();
         }
-        static bool EndWith(const WString& s, const WString& prefix)
+        inline bool EndWith(const WString& s, const WString& prefix)
         {
             if (s.size() < prefix.size())
                 return false;
@@ -222,19 +205,19 @@ namespace Ailu
         }
 
         //[begin,end]
-        static inline String SubStrRange(const String& s, const size_t& begin, const size_t& end)
+        inline String SubStrRange(const String& s, const size_t& begin, const size_t& end)
         {
             if (end < begin) return s;
             return s.substr(begin, end - begin + 1);
         }
         //[begin,end]
-        static inline WString SubStrRange(const WString& s, const size_t& begin, const size_t& end)
+        inline WString SubStrRange(const WString& s, const size_t& begin, const size_t& end)
         {
             if (end < begin) return s;
             return s.substr(begin, end - begin + 1);
         }
 
-        static inline String ToLower(const String& s)
+        inline String ToLower(const String& s)
         {
             String result = s;
             std::transform(result.begin(), result.end(), result.begin(),
@@ -242,7 +225,17 @@ namespace Ailu
             return result;
         }
 
-        static inline String ToUpper(const String& s)
+        inline String ToLowerAscii(StringView text)
+        {
+            String result(text);
+            for (char &character : result)
+            {
+                if (character >= 'A' && character <= 'Z') character = static_cast<char>(character + ('a' - 'A'));
+            }
+            return result;
+        }
+
+        inline String ToUpper(const String& s)
         {
             String result = s;
             std::transform(result.begin(), result.end(), result.begin(),
@@ -251,7 +244,7 @@ namespace Ailu
         }
 #undef max
 #undef min
-        static std::optional<u32> ParseUInt32(const String &str)
+        inline std::optional<u32> ParseUInt32(const String &str)
         {
             try
             {
@@ -269,7 +262,7 @@ namespace Ailu
             }
         }
 
-        static std::optional<i32> ParseInt32(const String &str)
+        inline std::optional<i32> ParseInt32(const String &str)
         {
             try
             {
@@ -287,7 +280,7 @@ namespace Ailu
             }
         }
 
-        static std::optional<f32> ParseFloat(const String &str)
+        inline std::optional<f32> ParseFloat(const String &str)
         {
             try
             {
@@ -305,70 +298,9 @@ namespace Ailu
             }
         }
 
-        static std::optional<f64> ParseDouble(const String &str)
-        {
-            try
-            {
-                size_t idx;
-                double value = std::stod(str, &idx);
-                if (idx != str.size())
-                {
-                    return std::nullopt;
-                }
-                return value;
-            }
-            catch (const std::exception&)
-            {
-                return std::nullopt;
-            }
-        }
-
-        static bool IsNumeric(const String &str)
-        {
-            if (str.empty()) return false;
-            char *endptr = nullptr;
-            std::strtod(str.c_str(), &endptr);
-            return (*endptr == '\0');// 成功转为 double 并且没有剩余字符
-        }
     }
     namespace su = StringUtils;
 
-    namespace Algorithm
-    {
-        namespace 
-        {
-            static void GeneratePermutationsHelper(const Vector<Vector<String>>& input, Vector<String>& current, Vector<Vector<String>>& result, size_t index)
-            {
-                if (index == input.size())
-                {
-                    result.push_back(current);
-                    return;
-                }
-                // Iterate through the elements at the current index
-                for (const String& element : input[index])
-                {
-                    // Include the current element in the permutation
-                    current.push_back(element);
-                    // Recursively generate permutations for the next index
-                    GeneratePermutationsHelper(input, current, result, index + 1);
-                    // Backtrack: remove the last element to explore other possibilities
-                    current.pop_back();
-                }
-            }
-        }
-
-        static Vector<Vector<String>> Permutations(const Vector<Vector<String>>& input) 
-        {
-            Vector<Vector<String>> result;
-            Vector<String> current;
-
-            GeneratePermutationsHelper(input, current, result, 0);
-
-            return result;
-        }
-    }
 }
 
-
 #endif // !UTILS_H__
-

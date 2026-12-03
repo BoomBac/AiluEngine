@@ -26,19 +26,17 @@ namespace Ailu
         kBuild,
         // The dependency participates in both artifact generation and runtime cache validation.
         kBuildAndRuntime,
-
-        // Serialized projects created before the dependency split may still contain these names.
-        // Keep their values stable while handlers migrate to the explicit semantics above.
-        kHard = kRuntime,
-        kSoft = kRuntime,
-        kEditorOnly = kRuntime,
     };
+
+    class FArchive;
 
     ASTRUCT()
     struct AILU_API AssetDependency
     {
         GENERATED_BODY()
         AssetDependency() = default;
+        // Old document names are accepted only while reading; reflection and serialization use canonical values.
+        void Deserialize(FArchive &archive);
         AssetDependency(Guid guid, EAssetDependencyType type) : _guid(guid), _type(type) {}
 
     public:
@@ -84,8 +82,6 @@ namespace Ailu
         virtual const Type *AssetType() const = 0;
         virtual Scope<Asset> Load(const AssetLoadContext &context) = 0;
         virtual bool Save(const AssetSaveContext &context) = 0;
-        // ABI compatibility only. Asset updates must create a candidate snapshot and Publish it;
-        // this function never performs an in-place update.
     };
 
     inline constexpr u32 kSerializedAssetDocumentVersion = 1u;

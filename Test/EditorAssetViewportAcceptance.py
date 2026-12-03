@@ -51,7 +51,7 @@ def Main():
 
     def RpcOnce(method, arguments=None):
         request = dict(request_id=len(records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=True, caller='M6AssetViewportAcceptance'))
+                       context=dict(caller='M6AssetViewportAcceptance'))
         for attempt in range(30):
             try:
                 pipe = open(session['pipe_name'], 'r+b', buffering=0)

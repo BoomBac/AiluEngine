@@ -82,7 +82,7 @@ namespace Ailu::Render
             inline static const String kGEqual = "GEqual";
             inline static const String kNotEqual = "NotEqual";
             inline static const String kAlways = "Always";
-            inline static const String kNevel = "Nevel";
+            inline static const String kNever = "Never";
         } kZTestValue;
         static struct ZWrite
         {
@@ -479,9 +479,7 @@ namespace Ailu::Render
             usage.AddBytes(sizeof(_cbuf_data) + sizeof(_cache_cbuf_data), sizeof(_cbuf_data) + sizeof(_cache_cbuf_data));
             return usage;
         }
-        virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel);
-        virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel, const ComputeDispatchSnapshot &snapshot)
-        { Bind(cmd, kernel); }
+        virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel, const ComputeDispatchSnapshot &snapshot) {}
         const ShaderBindingLayout *GetBindingLayout(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const
         {
             if (!IsKernelValid(kernel)) return nullptr;

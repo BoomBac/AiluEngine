@@ -13,6 +13,7 @@ namespace Ailu::Tests
         {
             u32 _width = 1, _height = 1, _depth = 1, _pixel_bytes = 1;
             Vector<u8> _bytes;
+            u32 _block_width = 1, _block_height = 1;
         };
 
         // CPU expected bytes are generated from test coordinates and never read back from the texture's own CPU storage.
@@ -51,7 +52,9 @@ namespace Ailu::Tests
                 for (u32 index = 0; index < expected.size(); ++index)
                 {
                     const auto &reference = expected[index];
-                    RequirePool(rows[index] == reference._height && row_sizes[index] == reference._width * reference._pixel_bytes &&
+                    const u32 row_count = (reference._height + reference._block_height - 1u) / reference._block_height;
+                    const u64 row_bytes = static_cast<u64>((reference._width + reference._block_width - 1u) / reference._block_width) * reference._pixel_bytes;
+                    RequirePool(rows[index] == row_count && row_sizes[index] == row_bytes &&
                                 footprints[index].Footprint.Depth == reference._depth, "CPU texture test native row/slice footprint mismatch");
                     D3D12_TEXTURE_COPY_LOCATION destination{};
                     destination.pResource = readback.Get();
@@ -74,10 +77,11 @@ namespace Ailu::Tests
                 {
                     const auto &reference = expected[index];
                     const auto &footprint = footprints[index];
-                    const u64 row_bytes = static_cast<u64>(reference._width) * reference._pixel_bytes;
-                    const u64 slice_bytes = row_bytes * reference._height;
+                    const u32 row_count = (reference._height + reference._block_height - 1u) / reference._block_height;
+                    const u64 row_bytes = static_cast<u64>((reference._width + reference._block_width - 1u) / reference._block_width) * reference._pixel_bytes;
+                    const u64 slice_bytes = row_bytes * row_count;
                     for (u32 z = 0; z < reference._depth; ++z)
-                        for (u32 y = 0; y < reference._height; ++y)
+                        for (u32 y = 0; y < row_count; ++y)
                         {
                             const auto *actual = mapped + footprint.Offset +
                                 (static_cast<u64>(z) * rows[index] + y) * footprint.Footprint.RowPitch;
@@ -184,7 +188,7 @@ namespace Ailu::Tests
 
         std::ofstream observations(directory / "texture-cpu-readback.csv");
         observations << "kind,subresource,width,height,depth,bytes,placed_offset,row_pitch,submitted,completed,result\n";
-        u32 volume_mips = 0, cube_subresources = 0, partial_mips = 0;
+        u32 volume_mips = 0, cube_subresources = 0, bc_cube_subresources = 0, partial_mips = 0;
         for (const bool full_chain : {false, true})
         {
             TextureDesc desc;
@@ -192,9 +196,12 @@ namespace Ailu::Tests
             desc._height = 9;
             desc._depth = 5;
             desc._mip_num = full_chain ? 2 : 1;
-            desc._dimension = ETextureDimension::kTex3D;
+            if (full_chain) desc._dimension = ETextureDimension::kTex3D;
             desc._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
             auto texture = Texture3D::Create(desc);
+            require(texture->GetPhysicalTextureDesc()._dimension == RHI::ETextureDimension::k3D &&
+                        texture->GetPhysicalTextureDesc()._extent._depth == 5u,
+                    "Texture3D authoring factory must preserve its implicit 3D dimension and depth");
             const u32 mip_count = full_chain ? 4u : 1u;
             require(texture->MipmapLevel() == mip_count, "Legacy 3D full-chain constructor policy changed");
             Vector<ExpectedSubresource> expected;
@@ -222,8 +229,32 @@ namespace Ailu::Tests
             volume_mips += mip_count;
         }
 
-        rejects([&] { CubeMap::Create(4, false, ETextureFormat::kBC1_UNorm, true, false); });
+        rejects([&] { CubeMap::Create(4, false, ETextureFormat::kBC1_UNorm, true, true); });
         rejects([&] { CubeMap::Create(16385, false, ETextureFormat::kRGBA32, true, false); });
+        auto bc_cube = CubeMap::Create(8, true, ETextureFormat::kBC1_UNorm, true, false);
+        require(bc_cube->MipmapLevel() == 4u && bc_cube->GetPhysicalTextureDesc()._mip_levels == 4u,
+                "BC CubeMap canonical description lost its full mip chain");
+        Vector<ExpectedSubresource> bc_expected;
+        for (u32 face = 1; face <= 6; ++face)
+            for (u32 mip = 0; mip < 4; ++mip)
+            {
+                const u32 width = 8u >> mip;
+                ExpectedSubresource reference{width, width, 1, 8};
+                reference._block_width = reference._block_height = 4u;
+                // BC1 has eight bytes per 4x4 block, including complete blocks for 2x2 and 1x1 tail mips.
+                const u32 byte_count = ((width + 3u) / 4u) * ((width + 3u) / 4u) * 8u;
+                for (u32 index = 0; index < byte_count; ++index)
+                    reference._bytes.push_back(static_cast<u8>((face * 37u + mip * 13u + index * 11u) & 255u));
+                bc_cube->SetPixelData(static_cast<ECubemapFace>(face), reference._bytes.data(), static_cast<u16>(mip));
+                const auto cpu_bytes = bc_cube->TryGetCpuMipData(static_cast<ECubemapFace>(face), static_cast<u16>(mip));
+                require(cpu_bytes.size() == byte_count && std::memcmp(cpu_bytes.data(), reference._bytes.data(), byte_count) == 0,
+                        "BC CubeMap CPU face/mip block payload differs from independent bytes");
+                bc_expected.push_back(std::move(reference));
+            }
+        rejects([&] { bc_cube->SetPixel(ECubemapFace::kPositiveX, 0, 0, Color(), 0); });
+        rejects([&] { bc_cube->SetPixel32(ECubemapFace::kPositiveX, 0, 0, Color32(), 0); });
+        CheckReadback(bc_cube.get(), bc_expected, 4, 6, observations, "cube-bc1", checks);
+        bc_cube_subresources = static_cast<u32>(bc_expected.size());
         auto cube = CubeMap::Create(4, true, ETextureFormat::kRGBA32, true, false);
         Vector<ExpectedSubresource> cube_expected;
         for (u32 face = 1; face <= 6; ++face)
@@ -284,6 +315,7 @@ namespace Ailu::Tests
         std::ofstream(directory / "texture-cpu-summary.json")
             << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"color_formats\":" << color_formats << ",\"rejections\":" << rejected
             << ",\"volume_mips\":" << volume_mips << ",\"cube_subresources\":" << cube_subresources << ",\"partial_artifact_mips\":" << partial_mips
+            << ",\"bc_cube_subresources\":" << bc_cube_subresources
             << ",\"oracle\":\"independent coordinate/byte payloads; all rows/slices/mips compared after completion fence\"}\n";
 #else
         throw std::runtime_error("TEXTURE-CPU requires a Debug build");

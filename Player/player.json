@@ -1,6 +1,7 @@
 {
     "version": 1,
-    "assetMode": "loose_compat",
+    "assetMode": "manifest_v1",
+    "manifest": "Data/Manifest.json",
     "engineRoot": "Data/Engine",
     "projectRoot": "Data/Project",
     "startupScene": "project://Scenes/minimal_scene.almap",

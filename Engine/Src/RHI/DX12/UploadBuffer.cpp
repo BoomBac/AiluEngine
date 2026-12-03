@@ -20,13 +20,7 @@ namespace Ailu::RHI::DX12
             return true;
         }
 
-        inline void NameAndLogUploadResource(ID3D12Resource* resource, const String& name)
-        {
-            if (resource == nullptr)
-                return;
-            SetName(resource, ToWChar(name).c_str());
-            //LOG_INFO("D3D12 resource created: name={}, ptr={}", name, static_cast<const void*>(resource));
-        }
+
     }
 
 #pragma region UploadBuffer
@@ -186,7 +180,7 @@ namespace Ailu::RHI::DX12
         m_GPUPtr = m_d3d12Resource->GetGPUVirtualAddress();
         const D3D12_RANGE no_read{0u, 0u};
         ThrowIfFailed(m_d3d12Resource->Map(0, &no_read, &m_CPUPtr));
-        NameAndLogUploadResource(m_d3d12Resource.Get(), name);
+        SetDebugResourceName(m_d3d12Resource.Get(), name);
     }
     UploadBuffer::Page::~Page()
     {
@@ -263,7 +257,7 @@ namespace Ailu::RHI::DX12
         const ::Ailu::RHI::BufferDesc desc{size, EBufferUsage::kCopyDestination, EMemoryUsage::kCpuReadback};
         const auto result = CreateCommittedBuffer(_device, desc, resource.GetAddressOf());
         if (!result) throw std::runtime_error(result._error != nullptr ? result._error : "Readback buffer allocation failed");
-        NameAndLogUploadResource(resource.Get(), std::format("ReadbackBuffer_{}", _buffers.size()));
+        SetDebugResourceName(resource.Get(), std::format("ReadbackBuffer_{}", _buffers.size()));
         _total_used += size;
         _buffers.push_back({resource, size, current_frame, lease});
         return {resource, std::move(lease)};

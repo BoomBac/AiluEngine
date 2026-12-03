@@ -686,7 +686,7 @@ def Main():
     session = ReadJson(args.session)
     assert Path(session['project_path']).resolve() == project, 'Editor session belongs to another project'
     before = FrozenSnapshot(fixture)
-    rpc = RpcClient(session, output, allow_destructive=not (args.validate_actions or args.update_viewport_layout), caller='M5PlayerDeliveryAuthoring')
+    rpc = RpcClient(session, output, caller='M5PlayerDeliveryAuthoring')
     report_path = output / ('editor-actions-report.json' if args.validate_actions else 'authoring-report.json')
     mode = 'editor-actions' if args.validate_actions else 'viewport-layout-update' if args.update_viewport_layout else 'author'
     report = dict(status='FAIL', mode=mode, variant=args.variant,

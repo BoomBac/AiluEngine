@@ -68,7 +68,7 @@ class FixtureClient:
         if any(session.get(key) != self._session.get(key) for key in ('session_id', 'pipe_name')):
             raise RuntimeError('Editor session changed during fixture preparation')
         request = dict(request_id=len(self._records) + 1, method=method, arguments=arguments,
-                       context=dict(caller='GraphicsAnalyzerM2Fixture', allow_write=True, allow_destructive=False, interactive=False))
+                       context=dict(caller='GraphicsAnalyzerM2Fixture', interactive=False))
         record = dict(request=request)
         self._records.append(record)
         try:

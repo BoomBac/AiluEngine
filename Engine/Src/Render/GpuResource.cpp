@@ -302,14 +302,24 @@ namespace Ailu::Render
             else if (const auto *buf = dynamic_cast<const GPUBuffer *>(res))
             {
                 const auto &rhi_desc = buf->GetResourceDesc();
-                const auto &leg = buf->GetLegacyDesc();
                 entry._kind = RHI::HasAnyFlags(rhi_desc._usage, RHI::EBufferUsage::kAccelerationStructure)
                                       ? EGpuInventoryKind::kAccelerationStructure
                                       : EGpuInventoryKind::kBuffer;
                 entry._owner_tag = "GPUBuffer";
                 entry._buffer_size = rhi_desc._size;
-                entry._buffer_element_count = leg._element_num;
-                entry._buffer_element_stride = leg._element_size;
+                // Element geometry belongs to a view, never to the physical allocation. No default view means unknown geometry.
+                const auto *view = buf->GetDefaultBufferViewDesc();
+                if (view == nullptr) view = buf->GetDefaultBufferViewDesc(true);
+                if (view != nullptr && view->_mode != RHI::EBufferViewMode::kAccelerationStructure)
+                {
+                    const u32 stride = view->_mode == RHI::EBufferViewMode::kStructured ? view->_stride :
+                        (view->_mode == RHI::EBufferViewMode::kTyped ? RHI::GetFormatInfo(view->_format)._bytes_per_block : sizeof(u32));
+                    if (stride != 0u)
+                    {
+                        entry._buffer_element_stride = stride;
+                        entry._buffer_element_count = static_cast<u32>(view->_size / stride);
+                    }
+                }
                 entry._logical_bytes = rhi_desc._size;
                 entry._native_version = std::max<u64>(entry._native_version, buf->DataGeneration());
                 entry._usage_flags = DescribeBufferUsageFlags(rhi_desc._usage);

@@ -188,8 +188,6 @@ namespace Ailu
         {
             if (GetSizePolicy(this, true) == ESizePolicy::kFixed && GetSizePolicy(this, false) == ESizePolicy::kFixed)
                 return GetSlot()->_size;
-            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
-                available_width = GetSlot()->_size.x;
             f32 total_len = 0.0f;
             f32 max_cross = 0.0f;
             Vector2f desired_size = Vector2f::kZero;

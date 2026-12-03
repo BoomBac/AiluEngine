@@ -51,14 +51,20 @@ async function Run() {
     const actual = Tokenize(grammar, shader);
     const original = Tokenize(baseline, shader);
     const colored = actual.flat().filter(token => token.scopes.some(scope => /\.ailu\.(name|vert|pixel|cull|queue|fill|ztest|zwrite)\.hlsl$/.test(scope)));
-    assert.equal(colored.length, 48, 'Existing blit shader must retain 24 colored keys and values');
-    for (let line = 32; line < actual.length; ++line) assert.deepEqual(actual[line], original[line], `HLSL token regression: line ${line + 1}`);
+    const source_lines = shader.split(/\r?\n/);
+    const metadata_end = source_lines.findIndex(line => line.trim() === '//info end');
+    assert.ok(metadata_end >= 0, 'Production blit source must contain a bounded metadata block');
+    const field_count = source_lines.slice(0, metadata_end).filter(line => /^\s*\/\/\s*(name|vert|pixel|cull|queue|fill|ztest|zwrite)\s*:/i.test(line)).length;
+    assert.equal(colored.length, field_count * 2, 'Every actual blit metadata field must color its key and value');
+    for (let line = metadata_end + 1; line < actual.length; ++line) assert.deepEqual(actual[line], original[line], `HLSL token regression: line ${line + 1}`);
     const alias = Tokenize(grammar, '//info bein\n//pass begin::\n//name: unicode_\u7740\u8272\n//pass end::\n//info end');
-    assert.ok(alias[2].some(token => token.scopes.includes('entity.name.function.ailu.name.hlsl')));
+    assert.ok(!alias[2].some(token => token.scopes.includes('entity.name.function.ailu.name.hlsl')), 'Retired marker must not enter metadata scope');
+    const canonical_unicode = Tokenize(grammar, '//info begin\n//pass begin::\n//name: unicode_\u7740\u8272\n//pass end::\n//info end');
+    assert.ok(canonical_unicode[2].some(token => token.scopes.includes('entity.name.function.ailu.name.hlsl')));
     fs.mkdirSync(evidence, {recursive: true});
     fs.writeFileSync(path.join(evidence, 'grammar-result.json'), JSON.stringify({status: 'PASS', engine: app_root, base_grammar: base_file,
-        checks: ['all 15 fields key/value', 'unknown field', 'property annotation/type', 'CRLF/LF', 'legacy alias/Unicode',
-            'ordinary/block comments unchanged', 'existing blit 48 tokens', 'HLSL code scopes unchanged'], blit_tokens: actual.slice(0, 35)}, null, 2));
-    console.log('TextMate injection PASS: 15 fields, properties, scope isolation, CRLF/Unicode, blit 48 tokens, HLSL unchanged.');
+        checks: ['all 15 fields key/value', 'unknown field', 'property annotation/type', 'CRLF/LF', 'retired marker rejected/canonical Unicode',
+            'ordinary/block comments unchanged', 'all current blit metadata fields', 'HLSL code scopes unchanged'], blit_field_count: field_count, blit_tokens: actual.slice(0, metadata_end + 1)}, null, 2));
+    console.log(`TextMate injection PASS: 15 fields, properties, scope isolation, CRLF/Unicode, blit ${colored.length} tokens, HLSL unchanged.`);
 }
 Run().catch(error => {console.error(error); process.exitCode = 1;});

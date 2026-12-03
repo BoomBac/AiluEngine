@@ -80,18 +80,9 @@ namespace Ailu
                 return normalized.substr(0, slash_pos);
             }
 
-            String ToLowerCopy(String value)
-            {
-                std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c)
-                {
-                    return static_cast<char>(std::tolower(c));
-                });
-                return value;
-            }
-
             bool ContainsSearchText(const String &value, const String &search_text)
             {
-                return search_text.empty() || ToLowerCopy(value).find(search_text) != String::npos;
+                return search_text.empty() || StringUtils::ToLowerAscii(value).find(search_text) != String::npos;
             }
 
             bool IsAssetInDirectory(const String &asset_directory, const String &directory, bool recursive)

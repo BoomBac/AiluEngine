@@ -1,5 +1,5 @@
+#include "BinaryBlob.h"
 #include "Assets/MeshArtifact.h"
-#include "Render/ShaderInterop.h"
 #include "Render/ShaderInterop.h"
 
 #include "Framework/Common/Log.h"
@@ -9,26 +9,14 @@
 
 namespace Ailu
 {
+    using AssetBinary::AppendValue;
+    using AssetBinary::ReadValue;
+    using AssetBinary::AppendString;
+    using AssetBinary::ReadString;
+
     namespace
     {
         using namespace Render;
-
-        template<typename T>
-        void AppendValue(Vector<u8> &data, const T &value)
-        {
-            const auto *begin = reinterpret_cast<const u8 *>(&value);
-            data.insert(data.end(), begin, begin + sizeof(T));
-        }
-
-        template<typename T>
-        bool ReadValue(std::span<const u8> data, size_t &offset, T &value)
-        {
-            if (offset > data.size() || sizeof(T) > data.size() - offset)
-                return false;
-            memcpy(&value, data.data() + offset, sizeof(T));
-            offset += sizeof(T);
-            return true;
-        }
 
         void AppendVector(Vector<u8> &data, const Vector2f &value)
         {
@@ -92,23 +80,6 @@ namespace Ailu
                 for (u32 column = 0u; column < 4u; ++column)
                     if (!ReadValue(data, offset, matrix[row][column]))
                         return false;
-            return true;
-        }
-
-        void AppendString(Vector<u8> &data, const String &value)
-        {
-            const u32 length = static_cast<u32>(value.size());
-            AppendValue(data, length);
-            data.insert(data.end(), value.begin(), value.end());
-        }
-
-        bool ReadString(std::span<const u8> data, size_t &offset, String &value)
-        {
-            u32 length = 0u;
-            if (!ReadValue(data, offset, length) || length > data.size() - offset)
-                return false;
-            value.assign(reinterpret_cast<const char *>(data.data() + offset), length);
-            offset += length;
             return true;
         }
 

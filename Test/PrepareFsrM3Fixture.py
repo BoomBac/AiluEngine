@@ -20,7 +20,7 @@ if kind == 'WaterGrass':
     grass = json.loads((resources / 'Materials/StandardPBR.alasset').read_text(encoding='utf-8-sig'))
     grass['_header']['_guid'] = original_grass['_header']['_guid']
     grass['_header']['_asset_name'] = 'M3ActualGrassAlphaTest'
-    grass['_header'].setdefault('_dependencies', []).append({'_guid': grass_texture['_header']['_guid'], '_type': 'kSoft'})
+    grass['_header'].setdefault('_dependencies', []).append({'_guid': grass_texture['_header']['_guid'], '_type': 'kRuntime'})
     grass['_keywords'] = ['ALPHA_TEST']
     grass['_float_properties'] = [prop for prop in grass['_float_properties'] if prop['_name'] != '_SamplerMask']
     for prop in grass['_uint_properties']:

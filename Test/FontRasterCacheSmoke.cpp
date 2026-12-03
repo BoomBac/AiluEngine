@@ -10,6 +10,7 @@ using namespace Ailu::Render;
 
 namespace
 {
+    using Ailu::Math::Vector2f;
     void Require(bool condition, const char *message)
     {
         if (!condition) throw std::runtime_error(message);

@@ -31,7 +31,7 @@ namespace Ailu::RHI
     {
         _context.RequireActiveDevice();
         if (const auto *error = ValidateTextureDesc(desc)) throw std::invalid_argument(error);
-        auto texture = Render::AdoptGpuResource(new DX12::D3DDeviceTexture(NormalizeTextureDesc(desc)));
+        auto texture = Render::AdoptGpuResource(new DX12::D3DDeviceTexture(desc));
         texture->Name(String(name));
         _context.CreateResourceSync(texture.get());
         return texture;
@@ -43,7 +43,7 @@ namespace Ailu::RHI
         BufferLimits limits;
         limits._supports_acceleration_structure = Capabilities()._supports_acceleration_structure;
         if (const auto *error = ValidateBufferDesc(desc, limits)) throw std::invalid_argument(error);
-        auto buffer = Render::AdoptGpuResource(new DX12::D3DGPUBuffer(NormalizeBufferDesc(desc)));
+        auto buffer = Render::AdoptGpuResource(new DX12::D3DGPUBuffer(desc));
         buffer->Name(String(name));
         _context.CreateResourceSync(buffer.get());
         return buffer;

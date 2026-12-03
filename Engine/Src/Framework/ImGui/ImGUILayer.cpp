@@ -6,9 +6,7 @@
 #include "Ext/imgui/backends/imgui_impl_win32.h"
 #include "Ext/imgui/backends/imgui_impl_dx12.h"
 #include "Ext/imgui/imgui_internal.h"
-#include "Ext/ImGuizmo/ImGuizmo.h"
 #include "Ext/implot/implot.h"
-#include "Ext/imnodes/imnodes.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Input.h"
@@ -46,7 +44,6 @@ namespace Ailu
 		IMGUI_CHECKVERSION();
 		ImGui::SetCurrentContext(ImGui::CreateContext());
         ImPlot::SetCurrentContext(ImPlot::CreateContext());
-        ImNodes::CreateContext();
 		ImGuiIO& io = ImGui::GetIO(); (void)io;
 		//io.MouseDrawCursor = true;
 		io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
@@ -111,7 +108,6 @@ namespace Ailu
 		// Cleanup
 		ImGui_ImplDX12_Shutdown();
 		ImGui_ImplWin32_Shutdown();
-        ImNodes::DestroyContext();
         ImPlot::DestroyContext();
 		ImGui::DestroyContext();
 	}
@@ -149,7 +145,6 @@ namespace Ailu
 		ImGui_ImplWin32_NewFrame();
         ApplyViewportConfig();
         ImGui::NewFrame();
-        ImGuizmo::BeginFrame();
 	}
 
     void Ailu::ImGUILayer::ApplyViewportConfig()

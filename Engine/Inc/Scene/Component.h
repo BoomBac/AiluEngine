@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #pragma once
 #include "Physics/3D/Physics3DTypes.h"
 #ifndef __COMPONENT_H__
@@ -81,8 +82,7 @@ namespace Ailu
 
             for (char ch : value)
             {
-                hash ^= static_cast<u8>(ch);
-                hash *= 1099511628211ull;
+                hash = Hash::Fnv1a64Byte(hash, static_cast<u8>(ch));
             }
 
             return hash;

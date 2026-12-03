@@ -79,15 +79,6 @@ namespace Ailu
         return fs::exists(path);
     }
 
-    void FileManager::BackToParent()
-    {
-        auto parent = s_cur_path.parent_path();
-        if (parent.string().find("Res") != std::string::npos)
-        {
-            s_cur_path = parent;
-            SetCurPath(s_cur_path);
-        }
-    }
     void FileManager::SetCurPath(const Path &path)
     {
         s_cur_path = path;
@@ -243,24 +234,6 @@ namespace Ailu
             return std::tuple<u8 *, u64>(nullptr, -1);
         }
         return std::tuple<u8 *, u64>(read_data, file_byte_size);
-    }
-
-    bool FileManager::IsFileNewer(const Path &a, const Path &b)
-    {
-        try
-        {
-            // 获取两个文件的最后修改时间
-            auto file1_time = fs::last_write_time(a);
-            auto file2_time = fs::last_write_time(b);
-
-            // 返回第一个文件是否比第二个文件更新
-            return file1_time > file2_time;
-        }
-        catch (const fs::filesystem_error &e)
-        {
-            std::cerr << "Error accessing file: " << e.what() << std::endl;
-            return false;// 如果有任何文件无法访问，返回false
-        }
     }
 
 }// namespace Ailu

@@ -6,7 +6,7 @@
         "_asset_name": "M6ScoreIcon",
         "_dependencies": [{
                 "_guid": "ae6ba25b-2946-4845-91d2-3252c9102415",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "ae6ba25b-2946-4845-91d2-3252c9102415",

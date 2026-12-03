@@ -15,6 +15,8 @@ namespace Ailu::Render
     class RenderTexture;
 }
 
+namespace Ailu::UI { class Image; }
+
 namespace Ailu::Editor
 {
     class AssetPreviewViewport3D
@@ -39,6 +41,10 @@ namespace Ailu::Editor
         void PanCamera(Vector2f local_position);
         void ZoomCamera(f32 scroll_delta);
         void ResetCamera();
+        // The image is owned by the editor; the viewport must outlive its input callbacks.
+        void BindViewportInput(UI::Image *image, std::function<void(Vector2f)> on_click = {});
+        static bool GetMeshBounds(Render::Mesh *mesh, Vector3f &center, Vector3f &size);
+        static bool IsDrawableMesh(Render::Mesh *mesh);
         bool GetCameraRay(Vector2f local_position, Vector3f &origin, Vector3f &direction) const;
         bool ProjectWorldPoint(const Vector3f &world_position, Vector2f &screen_position, f32 &depth) const;
         f32 GetScreenRadius(f32 world_radius, f32 depth) const;

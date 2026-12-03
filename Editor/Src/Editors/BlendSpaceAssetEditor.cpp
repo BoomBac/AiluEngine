@@ -1,4 +1,5 @@
 #include "UI/Icon.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/BlendSpaceAssetEditor.h"
 
 #include "Animation/Clip.h"
@@ -29,21 +30,10 @@ namespace Ailu::Editor
         constexpr f32 kPlotMarginTop = 18.0f;
         constexpr f32 kPlotMarginRight = 16.0f;
         constexpr f32 kPlotMarginBottom = 30.0f;
-        const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-        const Color kCenterColor = Color(0.10f, 0.11f, 0.12f, 1.0f);
-        const Color kGridColor = Color(0.30f, 0.33f, 0.37f, 0.42f);
-        const Color kAxisColor = Color(0.68f, 0.70f, 0.74f, 0.75f);
-        const Color kTextColor = Color(0.76f, 0.77f, 0.80f, 1.0f);
-        const Color kMutedTextColor = Color(0.55f, 0.57f, 0.60f, 1.0f);
+
         const Color kSampleColor = Color(0.20f, 0.58f, 0.92f, 1.0f);
         const Color kSelectedSampleColor = Color(0.98f, 0.70f, 0.22f, 1.0f);
         const Color kPreviewColor = Color(0.30f, 0.90f, 0.60f, 1.0f);
-
-        void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-        {
-            text->_color = color;
-            text->FontSize(size);
-        }
 
         UI::InputBlock *AddInputToRow(UI::HorizontalBox *row, const String &value)
         {
@@ -304,13 +294,13 @@ namespace Ailu::Editor
             return;
         UI::UIBrush background;
         background._type = UI::EUIBrushType::kColor;
-        background._tint = kCenterColor;
+        background._tint = EditorSurfaceColor();
         renderer.DrawQuad(rect, background, -0.2f);
 
         const Vector4f plot = GetPlotRect();
         UI::UIBrush plot_background;
         plot_background._type = UI::EUIBrushType::kColor;
-        plot_background._tint = Color(0.075f, 0.085f, 0.095f, 1.0f);
+        plot_background._tint = EditorSurfaceColor(true);
         renderer.DrawQuad(plot, plot_background, -0.15f);
 
         const Vector2f x_range = _asset != nullptr ? _asset->XRange() : Vector2f(0.0f, 1.0f);
@@ -320,20 +310,20 @@ namespace Ailu::Editor
             const f32 t = static_cast<f32>(index) / 10.0f;
             const f32 x = plot.x + plot.z * t;
             const f32 y = plot.y + plot.w - plot.w * t;
-            renderer.DrawLine({x, plot.y}, {x, plot.y + plot.w}, 1.0f, kGridColor, -0.1f);
-            renderer.DrawLine({plot.x, y}, {plot.x + plot.z, y}, 1.0f, kGridColor, -0.1f);
+            renderer.DrawLine({x, plot.y}, {x, plot.y + plot.w}, 1.0f, EditorBorderColor(), -0.1f);
+            renderer.DrawLine({plot.x, y}, {plot.x + plot.z, y}, 1.0f, EditorBorderColor(), -0.1f);
             if (index == 0u || index == 5u || index == 10u)
             {
                 renderer.DrawText(FormatAxisValue(x_range.x + SafeRangeSize(x_range.x, x_range.y) * t),
-                                  {x - 12.0f, plot.y + plot.w + 7.0f}, 10.0f, kMutedTextColor);
+                                  {x - 12.0f, plot.y + plot.w + 7.0f}, 10.0f, EditorSecondaryTextColor());
                 renderer.DrawText(FormatAxisValue(y_range.x + SafeRangeSize(y_range.x, y_range.y) * t),
-                                  {plot.x - 38.0f, y - 6.0f}, 10.0f, kMutedTextColor);
+                                  {plot.x - 38.0f, y - 6.0f}, 10.0f, EditorSecondaryTextColor());
             }
         }
-        renderer.DrawBox(Vector2f(plot.x, plot.y), Vector2f(plot.z, plot.w), 1.0f, kAxisColor, -0.05f);
+        renderer.DrawBox(Vector2f(plot.x, plot.y), Vector2f(plot.z, plot.w), 1.0f, EditorThemeTextColor(), -0.05f);
         renderer.DrawText(_asset != nullptr && _asset->Is2D() ? "Y Axis" : "Value",
-                          {plot.x + plot.z - 42.0f, rect.y + 2.0f}, 10.0f, kMutedTextColor);
-        renderer.DrawText("X Axis", {plot.x + plot.z - 34.0f, plot.y + plot.w + 19.0f}, 10.0f, kMutedTextColor);
+                          {plot.x + plot.z - 42.0f, rect.y + 2.0f}, 10.0f, EditorSecondaryTextColor());
+        renderer.DrawText("X Axis", {plot.x + plot.z - 34.0f, plot.y + plot.w + 19.0f}, 10.0f, EditorSecondaryTextColor());
 
         if (_asset == nullptr)
             return;
@@ -396,8 +386,8 @@ namespace Ailu::Editor
             RemoveSelectedSample();
             event._is_handled = true;
         };
-        _txt_status = toolbar->AddChild<UI::Text>("Saved");
-        StyleText(_txt_status, kMutedTextColor);
+        _txt_status = toolbar->AddChild<EditorText>("Saved");
+        StyleEditorText(_txt_status, true);
         _txt_status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                 .Margin(Vector4f(8.0f, 0.0f, 0.0f, 0.0f));
 
@@ -407,7 +397,7 @@ namespace Ailu::Editor
         main->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
         auto *settings_border = main->AddChild<UI::Border>();
-        settings_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(settings_border);
         auto *settings_scroll = settings_border->AddChild<UI::ScrollView>();
         settings_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *settings = settings_scroll->AddChild<UI::VerticalBox>();
@@ -420,7 +410,7 @@ namespace Ailu::Editor
                 _blend_space->Name(value);
             MarkDirty();
         });
-        auto *mode_row = AddPropertyRow(settings, "2D Mode");
+        auto *mode_row = AddAssetPropertyRow(settings, "2D Mode", 76.0f);
         _check_2d = mode_row->AddChild<UI::CheckBox>();
         _check_2d->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                 .Size(Vector2f(28.0f, 0.0f));
@@ -438,10 +428,10 @@ namespace Ailu::Editor
         _input_y_min = AddFloatInput(settings, "Y Min", 0.0f, [this](f32 value) { UpdateRange(false, true, value); });
         _input_y_max = AddFloatInput(settings, "Y Max", 1.0f, [this](f32 value) { UpdateRange(false, false, value); });
         AddSectionTitle(settings, "Workflow");
-        auto *help = settings->AddChild<UI::Text>(
+        auto *help = settings->AddChild<EditorText>(
             "Double-click to add a sample. Drag points to reposition them.\n"
             "Shift: preview follows mouse. Ctrl: snap to a clip.");
-        StyleText(help, kMutedTextColor);
+        StyleEditorText(help, true);
         help->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 40.0f)).Margin(Vector4f(4.0f, 2.0f, 4.0f, 2.0f));
 
@@ -453,66 +443,26 @@ namespace Ailu::Editor
         graph_area->SetRatio(0.58f);
 
         auto *preview_border = graph_area->AddChild<UI::Border>();
-        preview_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(preview_border);
         auto *preview = preview_border->AddChild<UI::VerticalBox>();
         preview->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         preview->SetPadding(UI::Padding(8.0f));
         AddSectionTitle(preview, "Preview");
         auto *preview_canvas = preview->AddChild<UI::Border>();
-        preview_canvas->_bg_color = Color(0.06f, 0.07f, 0.08f, 1.0f);
-        preview_canvas->_border_color = Color(0.30f, 0.34f, 0.40f, 1.0f);
+        ApplyEditorSurface(preview_canvas, true);
         preview_canvas->Thickness(1.0f);
         preview_canvas->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                 .Margin(Vector4f(0.0f, 0.0f, 0.0f, 4.0f));
         _preview_image = preview_canvas->AddChild<UI::Image>();
         _preview_image->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                 .Margin(Vector4f(3.0f, 3.0f, 3.0f, 3.0f));
-        _preview_image->SetWantsMouseEvents(true);
-        _preview_image->SetInteractiveEnabled(true);
-        _preview_image->OnMouseDown() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr || _animation_preview == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            if (event._key_code == EKey::kLBUTTON)
-            {
-                _animation_preview->BeginCameraDrag(event._mouse_position - rect.xy);
-            }
-            else if (event._key_code == EKey::kRBUTTON)
-                _animation_preview->BeginCameraPan(event._mouse_position - rect.xy);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseUp() += [this](UI::UIEvent &event)
-        {
-            if (_animation_preview == nullptr)
-                return;
-            if (event._key_code == EKey::kLBUTTON)
-                _animation_preview->EndCameraDrag();
-            else if (event._key_code == EKey::kRBUTTON)
-                _animation_preview->EndCameraPan();
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseMove() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr || _animation_preview == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            const Vector2f local_position = event._mouse_position - rect.xy;
-            _animation_preview->DragCamera(local_position);
-            _animation_preview->PanCamera(local_position);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseScroll() += [this](UI::UIEvent &event)
-        {
-            if (_animation_preview != nullptr)
-                _animation_preview->ZoomCamera(event._scroll_delta);
-            event._is_handled = true;
-        };
+        _animation_preview = MakeScope<AnimationClipPreview>();
+        _animation_preview->BindViewportInput(_preview_image);
         auto *time_row = preview->AddChild<UI::HorizontalBox>();
         time_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 24.0f));
-        _txt_preview_time = time_row->AddChild<UI::Text>("0.000 / 1.000 s");
-        StyleText(_txt_preview_time, kMutedTextColor, 10.0f);
+        _txt_preview_time = time_row->AddChild<EditorText>("0.000 / 1.000 s");
+        StyleEditorText(_txt_preview_time, true, 10.0f);
         _txt_preview_time->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                 .Size(Vector2f(92.0f, 0.0f));
         _preview_time_slider = time_row->AddChild<UI::Slider>(0.0f, 1.0f, 0.0f);
@@ -572,21 +522,20 @@ namespace Ailu::Editor
             RefreshPreviewControls();
             event._is_handled = true;
         };
-        _txt_preview = preview->AddChild<UI::Text>(
+        _txt_preview = preview->AddChild<EditorText>(
             "Assign Animation Clips with a Preview Mesh to the Blend Space.");
-        StyleText(_txt_preview, kMutedTextColor);
+        StyleEditorText(_txt_preview, true);
         _txt_preview->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 34.0f));
 
         auto *blend_border = graph_area->AddChild<UI::Border>();
-        blend_border->_bg_color = kCenterColor;
+        ApplyEditorSurface(blend_border, true);
         auto *blend = blend_border->AddChild<UI::VerticalBox>();
         blend->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         blend->SetPadding(UI::Padding(5.0f));
         AddSectionTitle(blend, "Blend Space");
         auto *graph_border = blend->AddChild<UI::Border>();
-        graph_border->_bg_color = kCenterColor;
-        graph_border->_border_color = Color(0.28f, 0.31f, 0.36f, 1.0f);
+        ApplyEditorSurface(graph_border, true);
         graph_border->Thickness(1.0f);
         graph_border->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         _graph = graph_border->AddChild<BlendSpaceGraph>();
@@ -606,7 +555,7 @@ namespace Ailu::Editor
         });
 
         auto *details_border = work_area->AddChild<UI::Border>();
-        details_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(details_border);
         auto *details_scroll = details_border->AddChild<UI::ScrollView>();
         details_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *details = details_scroll->AddChild<UI::VerticalBox>();
@@ -618,35 +567,13 @@ namespace Ailu::Editor
         AddSectionTitle(details, "Selected Sample");
         _sample_details_root = details->AddChild<UI::VerticalBox>();
         _sample_details_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        _animation_preview = MakeScope<AnimationClipPreview>();
-    }
-
-    UI::Text *BlendSpaceAssetEditor::AddSectionTitle(UI::UIElement *parent, const String &title)
-    {
-        auto *text = parent->AddChild<UI::Text>(title);
-        StyleText(text, Color(0.88f, 0.89f, 0.92f, 1.0f), 13.0f);
-        text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                .Size(Vector2f(0.0f, 25.0f)).Margin(Vector4f(3.0f, 4.0f, 0.0f, 2.0f));
-        return text;
-    }
-
-    UI::HorizontalBox *BlendSpaceAssetEditor::AddPropertyRow(UI::UIElement *parent, const String &label)
-    {
-        auto *row = parent->AddChild<UI::HorizontalBox>();
-        row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(0.0f, 1.0f, 0.0f, 1.0f));
-        auto *text = row->AddChild<UI::Text>(label);
-        StyleText(text, kMutedTextColor);
-        text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-                .Size(Vector2f(76.0f, 0.0f));
-        return row;
     }
 
     UI::InputBlock *BlendSpaceAssetEditor::AddTextInput(UI::UIElement *parent, const String &label,
                                                          const String &value,
                                                          const std::function<void(String)> &on_changed)
     {
-        auto *input = AddInputToRow(AddPropertyRow(parent, label), value);
+        auto *input = AddInputToRow(AddAssetPropertyRow(parent, label, 76.0f), value);
         input->_on_content_changed += std::function<void(String)>(on_changed);
         return input;
     }
@@ -1107,8 +1034,8 @@ namespace Ailu::Editor
         _samples_root->ClearChildren();
         if (_blend_space == nullptr || _blend_space->Samples().empty())
         {
-            auto *empty = _samples_root->AddChild<UI::Text>("No samples. Double-click the graph to add one.");
-            StyleText(empty, kMutedTextColor);
+            auto *empty = _samples_root->AddChild<EditorText>("No samples. Double-click the graph to add one.");
+            StyleEditorText(empty, true);
             return;
         }
         for (u32 index = 0u; index < _blend_space->Samples().size(); ++index)
@@ -1139,14 +1066,14 @@ namespace Ailu::Editor
         if (_blend_space == nullptr || _selected_sample < 0 ||
             _selected_sample >= static_cast<i32>(_blend_space->Samples().size()))
         {
-            auto *empty = _sample_details_root->AddChild<UI::Text>(
+            auto *empty = _sample_details_root->AddChild<EditorText>(
                 "Select a sample to edit its animation and position.");
-            StyleText(empty, kMutedTextColor);
+            StyleEditorText(empty, true);
             return;
         }
         const i32 sample_index = _selected_sample;
         const auto &sample = _blend_space->Samples()[sample_index];
-        auto *clip_row = AddPropertyRow(_sample_details_root, "Animation");
+        auto *clip_row = AddAssetPropertyRow(_sample_details_root, "Animation", 76.0f);
         _sample_clip_dropdown = clip_row->AddChild<UI::ObjectAssetDropdown>(AnimationClip::StaticType());
         _sample_clip_dropdown->SetObjectType(AnimationClip::StaticType());
         _sample_clip_dropdown->SetAllowNone(true);

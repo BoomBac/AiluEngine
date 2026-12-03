@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "pch.h"
 
 #include <fstream>
@@ -26,19 +27,13 @@ namespace Ailu::Render
             if (!file.is_open())
                 return 0u;
 
-            constexpr u64 kFnvOffset = 14695981039346656037ull;
-            constexpr u64 kFnvPrime = 1099511628211ull;
-            u64 hash = kFnvOffset;
+            u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
             std::array<char, 64u * 1024u> buffer{};
             while (file.good())
             {
                 file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
                 const auto read_size = file.gcount();
-                for (std::streamsize index = 0; index < read_size; ++index)
-                {
-                    hash ^= static_cast<u8>(buffer[static_cast<size_t>(index)]);
-                    hash *= kFnvPrime;
-                }
+                hash = ::Ailu::Hash::Fnv1a64(buffer.data(), static_cast<size_t>(read_size), hash);
             }
             return hash;
         }

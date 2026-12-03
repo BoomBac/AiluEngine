@@ -11,7 +11,7 @@
 #include "Render/Renderer.h"
 #include "Render/Texture.h"
 #include "EditorApp.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 #include "Widgets/EditorLayer.h"
 #include "Widgets/PlaceActor.h"
 #include "Common/Selection.h"
@@ -607,7 +607,6 @@ namespace Ailu
             {
                 auto rect = _source->GetArrangeRect();
                 s_editor_layer->_viewport_size = Vector2f{rect.z, rect.w};
-                s_editor_layer->_scene_vp_rect = rect;
             }
             _transform_gizmo->SetSceneViewFocused(IsSceneViewportFocused());
             UpdateSceneToolbarState();

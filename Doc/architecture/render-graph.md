@@ -52,14 +52,17 @@ Graph 只接管当前 graph execution 所需的访问/状态语义，不默认�
 
 由 graph 描述创建并在 graph lifetime 内调度。
 
-`THashableResourcePool` uses a descriptor hash to choose a bucket, then compares the stored descriptor before reuse.
-`FrameResourceManager` keeps returned Buffer/Texture leases unavailable until the owning frame slot's submitted
-fence completes. CPU frame age cannot release an active lease. RenderGraph compares full descriptors when replacing
-a named transient resource; equal hashes alone do not establish resource compatibility.
+`THashableResourcePool` hashes a canonical creation key and compares the complete key before reuse; a hash match alone
+does not establish compatibility. `FrameResourceManager` keeps returned Buffer/Texture leases unavailable until the
+owning frame slot's submitted fence completes. CPU frame age cannot release an active lease. RenderGraph stores the
+canonical create request for each transient resource and compares it when replacing a named resource.
 
-Texture pool identity uses the canonical physical RHI description, excluding attachment clear/load/store, names and CPU
-readability. The legacy Render DTO still carries those caller policies; each lease refreshes them rather than inheriting
-the previous user's values. `RenderPassAttachmentDesc` expresses the policy separately from physical allocation.
+Texture pool identity is the canonical physical `RHI::TextureDesc` plus the single-group-array topology bit. Lease policy
+(`TextureLeaseDesc`) carries readability, sRGB authoring state and `RenderPassAttachmentDesc` separately; reuse refreshes
+the lease metadata instead of inheriting the previous user's values. Buffer creation identity includes its physical RHI
+description, default SRV/UAV view requests, counter-creation policy and upload stride, so wrappers with different view
+or upload requirements do not alias. Render authoring descriptors are converted to these canonical requests at the
+creation boundary.
 
 `RDG::RelativeExtentDesc` resolves positive finite scales against the current viewport, rounding dimensions upward.
 The explicit `CreateResource(desc, relative, viewport_width, viewport_height, name)` overload records the resolved absolute
@@ -123,8 +126,10 @@ and bind the actual depth attachment, with a command-local Load override when it
 
 `Export` returns a borrowed physical resource; it does not transfer ownership. Exporting a transient keeps its existing
 graph/frame-pool lease until `EndFrame`. The caller cannot retain that borrow across pool reuse. Imported wrappers must
-survive graph recording; native command references use the existing submission fence. Query the physical description
-when a legacy `TextureDesc` cannot represent a resource, such as 1D or multisampled textures.
+survive graph recording; native command references use the existing submission fence. `GetTextureCreateDesc` returns
+the stored canonical physical key and current lease policy; `GetPhysicalTextureDesc` returns only the RHI physical
+description. There is no graph `GetTextureDesc` authoring-DTO query, since reconstructing that DTO would lose authoring
+hints. Use the physical query for resources such as 1D or multisampled textures that the old DTO could not represent.
 
 因此 compile/cache 逻辑必须明确区分：
 
@@ -193,7 +198,7 @@ actual backend transition/submission
 
 RenderGraph pass 的 Execute/record code 应只依赖已经声明的数据和 context。
 
-Scene RenderPass 的入口是 `OnRecordRenderGraph`；IRenderPass/RenderPass 不再提供传统 `BeginPass/Execute/EndPass` GPU 提交回调。
+Scene RenderPass 的入口是 `OnRecordRenderGraph`；RenderPass 不再提供传统 `BeginPass/Execute/EndPass` GPU 提交回调。
 Graph 内的 executor 接收当前 RenderGraph、CommandBuffer 与 RenderPassContext，只录制当前 Pass 的命令。
 `RenderGraph::Execute` 返回 bool：编译或资源准备失败返回 false；true 表示本轮 CPU pass 录制及 command 入队完成，
 不表示 GPU 已执行、所有 shader/resource readiness 检查均实际发出了 draw/dispatch，或输出数值/图像已通过验收。
@@ -408,3 +413,6 @@ Capture 完成只证明数据被写出，不自动证明：
 EndFrame releases pass executor captures before returning pooled passes. Debug pass snapshots retain declaration metadata,
 but do not retain live executors. Native command packets own copied callbacks independently until recording/submission;
 external GPU owners must use explicit lifetime/fence records beyond the graph frame.
+
+WireFramePass binds the declared RenderGraph color/depth handles directly. It does not rely on the removed, never-initialized Renderer RTHandle cache.
+The inactive VolumetricFog MaxZ shader is no longer loaded or retained; active fog passes and their graph access declarations are unchanged.

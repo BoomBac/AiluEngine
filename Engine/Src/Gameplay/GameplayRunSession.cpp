@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "Gameplay/GameplayRunSession.h"
 
 #include "Framework/Common/Application.h"
@@ -34,12 +35,7 @@ namespace Ailu
 
         void HashBytes(u64 &hash, const void *data, size_t size)
         {
-            const auto *bytes = static_cast<const u8 *>(data);
-            for (size_t index = 0u; index < size; ++index)
-            {
-                hash ^= bytes[index];
-                hash *= 1099511628211ull;
-            }
+            hash = Hash::Fnv1a64(data, size, hash);
         }
 
         void HashString(u64 &hash, StringView text)

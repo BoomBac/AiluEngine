@@ -74,7 +74,7 @@ async function AttemptRpc(method, arguments_, deadline) {
       connected = true;
       // Theme uses the existing external-effect permission. The three-method allowlist excludes all other operations.
       const body = Buffer.from(JSON.stringify({request_id: id, method, arguments: arguments_,
-        context: {caller: 'UI Animation M3 functional validation', allow_write: true, allow_destructive: true, interactive: false}}));
+        context: {caller: 'UI Animation M3 functional validation', interactive: false}}));
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
       sent = true;

@@ -206,10 +206,7 @@ namespace Ailu::RHI::DX12
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         const auto &request = static_cast<const D3DGraphicsPsoRequest &>(*_request);
-        if (const auto *upload = dynamic_cast<UploadParamsGPSO *>(params); upload != nullptr)
-        {
-            AL_ASSERT(upload->_pass_index == request._pass_index && upload->_variant_hash == request._variant_hash);
-        }
+
         _d3d_pso_desc = request._native;
 #ifdef _DEBUG
         const auto actual = SerializeCanonicalGraphicsPsoKeyDesc(DescribeNativePso(request, _d3d_pso_desc, true));

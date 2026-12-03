@@ -94,7 +94,7 @@
       "name": "build-benchmark",
       "configurePreset": "benchmark",
       "configuration": "Release",
-      "targets": ["Editor"]
+      "targets": ["EditorTestHarness"]
     },
     {
       "name": "build-debug",

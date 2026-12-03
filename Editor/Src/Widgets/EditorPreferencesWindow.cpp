@@ -1,4 +1,5 @@
 #include "UI/Icon.h"
+#include "Framework/Common/Utils.h"
 #include "Widgets/EditorPreferencesWindow.h"
 
 #include "EditorApp.h"
@@ -9,7 +10,7 @@
 #include "UI/Container.h"
 #include "UI/Style/UITheme.h"
 #include "UI/UIFramework.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 
 #include <algorithm>
 #include <cctype>
@@ -42,15 +43,6 @@ namespace Ailu::Editor
                 Color(0.40f, 0.82f, 1.0f, 1.0f),
             };
             return kColors[std::min(index, 4u)];
-        }
-
-        String Lowercase(String value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character)
-            {
-                return static_cast<char>(std::tolower(character));
-            });
-            return value;
         }
 
         void SetColorSwatch(UI::Border *swatch, Color color)
@@ -224,7 +216,7 @@ namespace Ailu::Editor
 
     void EditorPreferencesWindow::BuildReflectedDetails(const Type *type, void *instance)
     {
-        const String search = Lowercase(_search_text);
+        const String search = StringUtils::ToLowerAscii(_search_text);
         ReflectedPropertyPanel::BuildArgs args;
         args._type = type;
         args._instance = instance;
@@ -236,7 +228,7 @@ namespace Ailu::Editor
             String name = property.Name();
             if (!name.empty() && name.front() == '_')
                 name.erase(name.begin());
-            return Lowercase(name).find(search) != String::npos;
+            return StringUtils::ToLowerAscii(name).find(search) != String::npos;
         };
         args._on_property_changed = [this](const PropertyInfo &)
         {
@@ -264,7 +256,7 @@ namespace Ailu::Editor
 
     bool EditorPreferencesWindow::MatchesSearch(const String &text) const
     {
-        return _search_text.empty() || Lowercase(text).find(Lowercase(_search_text)) != String::npos;
+        return _search_text.empty() || StringUtils::ToLowerAscii(text).find(StringUtils::ToLowerAscii(_search_text)) != String::npos;
     }
 
     void EditorPreferencesWindow::RefreshToolbar()

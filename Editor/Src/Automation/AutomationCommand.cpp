@@ -51,16 +51,11 @@ namespace Ailu
                 }
                 case EAutomationTargetKind::kAsset:
                 {
-                    for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+                    if (const Asset *asset = ResourceMgr::Get().GetAsset(target._asset_guid))
                     {
-                        const Asset *asset = it->second.get();
-                        if (asset != nullptr && asset->GetGuid() == target._asset_guid)
-                        {
-                            resolved._asset = asset;
-                            resolved._instance = asset->_p_obj.get();
-                            resolved._stable_type = asset->_asset_type != nullptr ? NormalizeTypeName(asset->_asset_type->FullName()) : String{};
-                            break;
-                        }
+                        resolved._asset = asset;
+                        resolved._instance = asset->_p_obj.get();
+                        resolved._stable_type = asset->_asset_type != nullptr ? NormalizeTypeName(asset->_asset_type->FullName()) : String{};
                     }
                     break;
                 }
@@ -259,6 +254,18 @@ namespace Ailu
                 out._new_value = _new_value;
             }
             return true;
+        }
+        AutomationResult CommandResultToAutomation(const EditorCommandResult &result)
+        {
+            if (result._success)
+                return AutomationResult::Ok(AutomationValue{});
+            const String code = result._error_code.empty() ? AutomationErrors::kCommandFailed : result._error_code;
+            return AutomationResult::Fail(code, result._message);
+        }
+
+        AutomationResult ExecuteManaged(Scope<IEditorCommand> command)
+        {
+            return CommandResultToAutomation(EditorCommandManager::Get().ExecuteCommand(std::move(command)));
         }
     }// namespace Editor
 }// namespace Ailu

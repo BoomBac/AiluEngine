@@ -41,12 +41,11 @@ class BenchmarkMeasurementContractTests(unittest.TestCase):
             result = Analyze(directory)
         return result, json.loads((directory / "performance-analysis.json").read_text())
 
-    def TestRecordingUnitsAndAliasConflict(self):
+    def TestRecordingMicroseconds(self):
         self.assertEqual(RecordingTimeMs(dict(cpu_render_recording_us=1250)), 1.25)
-        self.assertEqual(RecordingTimeMs(dict(cpu_render_recording_ms=1250)), 1.25)
         self.assertEqual(RecordingTimeMs(dict(cpu_render_recording_us=1250, cpu_render_recording_ms=1250)), 1.25)
         for sample in (dict(cpu_render_recording_us=-1), dict(cpu_render_recording_us=float("nan")),
-                       dict(cpu_render_recording_us=1250, cpu_render_recording_ms=1.25), {}):
+                       dict(cpu_render_recording_ms=1250), {}):
             with self.assertRaises(ValueError):
                 RecordingTimeMs(sample)
 

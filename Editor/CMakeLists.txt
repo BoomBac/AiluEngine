@@ -13,28 +13,28 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${AiluBuildPath}/out/editor/bin/x6
 # 设置 C++ 标准
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# 自定义递归函数
-function(add_source_files_recursive dir)
-    file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS RELATIVE ${dir} ${dir}/*.cpp ${dir}/*.h)
-    foreach(source ${SOURCES})
-        if(IS_DIRECTORY ${dir}/${source})
-            add_source_files_recursive(${dir}/${source})
-        else()
-            list(APPEND PROJECT_SOURCES ${dir}/${source})
-        endif()
-    endforeach()
-    set(PROJECT_SOURCES ${PROJECT_SOURCES} PARENT_SCOPE)
-endfunction()
-
-add_source_files_recursive(${EDITOR_ROOT_PATH}/Src)
-add_source_files_recursive(${EDITOR_ROOT_PATH}/Inc)
+file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS
+    "${EDITOR_ROOT_PATH}/Src/*.cpp" "${EDITOR_ROOT_PATH}/Src/*.h"
+    "${EDITOR_ROOT_PATH}/Inc/*.cpp" "${EDITOR_ROOT_PATH}/Inc/*.h")
+option(AILU_ENABLE_EDITOR_TEST_HARNESSES "Compile Editor acceptance harnesses in Debug only" ON)
+set(EDITOR_TEST_HARNESSES
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationBatchRunner.cpp"
+    "${EDITOR_ROOT_PATH}/Src/Automation/E2EGameAcceptance.cpp")
+list(REMOVE_ITEM PROJECT_SOURCES ${EDITOR_TEST_HARNESSES})
 list(APPEND PROJECT_SOURCES ${AILU_EDITOR_GENERATED_SOURCES})
+list(REMOVE_DUPLICATES PROJECT_SOURCES)
 set_source_files_properties(${AILU_EDITOR_GENERATED_SOURCES}
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 set(EDITOR_RESOURCE ${EDITOR_ROOT_PATH}/Res/Editor.rc)
 
 add_executable(Editor WIN32 ${PROJECT_SOURCES} ${EDITOR_RESOURCE})
+set(EDITOR_TEST_CONFIG "$<AND:$<BOOL:${AILU_ENABLE_EDITOR_TEST_HARNESSES}>,$<CONFIG:Debug>>")
+foreach(harness IN LISTS EDITOR_TEST_HARNESSES)
+    target_sources(Editor PRIVATE "$<${EDITOR_TEST_CONFIG}:${harness}>")
+endforeach()
+target_sources(Editor PRIVATE "$<${EDITOR_TEST_CONFIG}:${CMAKE_SOURCE_DIR}/Test/EditorTestHarness.cpp>")
+target_compile_definitions(Editor PRIVATE AILU_ENABLE_EDITOR_TEST_HARNESSES=$<BOOL:${EDITOR_TEST_CONFIG}>)
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${PROJECT_SOURCES})
 set_target_properties(Editor PROPERTIES
     UNITY_BUILD ${AILU_ENABLE_UNITY_BUILD}
@@ -49,7 +49,6 @@ target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH})
 target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH}/Inc)
 target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH}/Ext/tracy/public)
 target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH}/Ext/imgui)
-target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH}/Ext/ImGuizmo)
 
 target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH}/Ext/fbxsdk)
 target_include_directories(Editor PUBLIC ${ENGINE_ROOT_PATH}/Ext/fbxsdk/include)
@@ -112,4 +111,28 @@ add_custom_command(TARGET Editor POST_BUILD
         "-Ddestination=$<TARGET_FILE_DIR:Editor>"
         -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
     COMMENT "Copying missing Editor runtime dependencies"
+    VERBATIM)
+
+# Explicit test executable preserves optimized acceptance/benchmarking without linking harnesses into production Editor configurations.
+add_executable(EditorTestHarness WIN32 EXCLUDE_FROM_ALL ${PROJECT_SOURCES} ${EDITOR_RESOURCE} ${EDITOR_TEST_HARNESSES}
+    "${CMAKE_SOURCE_DIR}/Test/EditorTestHarness.cpp" "${CMAKE_SOURCE_DIR}/Test/EditorHarnessIdentity.cpp")
+foreach(property IN ITEMS INCLUDE_DIRECTORIES COMPILE_OPTIONS LINK_OPTIONS LINK_LIBRARIES UNITY_BUILD UNITY_BUILD_MODE UNITY_BUILD_BATCH_SIZE)
+    get_target_property(property_value Editor ${property})
+    if(property_value)
+        set_property(TARGET EditorTestHarness PROPERTY ${property} "${property_value}")
+    endif()
+endforeach()
+get_target_property(harness_definitions Editor COMPILE_DEFINITIONS)
+list(FILTER harness_definitions EXCLUDE REGEX "^AILU_ENABLE_EDITOR_TEST_HARNESSES=")
+target_compile_definitions(EditorTestHarness PRIVATE ${harness_definitions} AILU_ENABLE_EDITOR_TEST_HARNESSES=1)
+set_target_properties(EditorTestHarness PROPERTIES FOLDER "Tests" OUTPUT_NAME "EditorTestHarness")
+add_dependencies(EditorTestHarness Engine ailu_reflection_codegen)
+add_custom_command(TARGET EditorTestHarness POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:EditorTestHarness>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    COMMENT "Copying missing test harness runtime dependencies"
     VERBATIM)

@@ -1,7 +1,7 @@
 #include "UI/Icon.h"
 #include "Widgets/AssetBrowser.h"
 #include "EditorApp.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 #include "EditorApp.h"
 #include "Framework/Common/Allocator.hpp"
 

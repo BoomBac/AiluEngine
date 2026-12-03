@@ -16,6 +16,8 @@
 #include "pch.h"
 #include "RHI/DX12/D3DStaticSamplers.h"
 
+using namespace Ailu::Render;
+
 namespace Ailu::RHI::DX12
 {
     namespace
@@ -452,7 +454,6 @@ namespace Ailu::RHI::DX12
                 ID3D12StateObject *result = nullptr;
                 ThrowIfFailed(device->CreateStateObject(&desc, IID_PPV_ARGS(&result)));
 
-                //PrintStateObjectDesc(&desc);
 
                 return result;
             }

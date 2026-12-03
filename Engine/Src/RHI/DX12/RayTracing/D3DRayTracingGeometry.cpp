@@ -5,6 +5,8 @@
 #include "RHI/DX12/dxhelper.h"
 
 
+using namespace Ailu::Render;
+
 namespace Ailu::RHI::DX12
 {
     namespace

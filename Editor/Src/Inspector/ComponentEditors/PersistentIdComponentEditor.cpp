@@ -3,7 +3,7 @@
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Scene/Component.h"
 
-#include "Ext/imgui/imgui.h"
+#include "Platform/Clipboard.h"
 
 using namespace Ailu;
 using namespace Ailu::UI;
@@ -30,7 +30,7 @@ namespace Ailu
             const String guid_str = comp->_guid.ToString();
             copy_btn->OnMouseClick() += [guid_str](UI::UIEvent &e)
             {
-                ImGui::SetClipboardText(guid_str.c_str());
+                Clipboard::SetText(guid_str);
                 e._is_handled = true;
             };
         }

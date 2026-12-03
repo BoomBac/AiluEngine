@@ -25,8 +25,8 @@ npm test
 npm run package
 ```
 
-The schema is stored in `schema/shader_meta_schema.json`. Legacy `//info bein`,
-`Nevel`, and Cull `none` aliases are accepted and reported as hints; generated
+The schema is stored in `schema/shader_meta_schema.json`. Metadata uses `//info begin` and comparison `Never`; the retired spellings are no longer accepted.
+Cull `none` remains an accepted alias reported as a hint; generated
 completion uses the canonical spelling.
 
 Include navigation reads only the current file's reachable includes, with a 256-file / 64-level bound and no workspace scan. Set
@@ -152,3 +152,12 @@ Known packaging warnings for this existing extension are the absent repository a
 Metadata keys and values also use a TextMate injection into the existing `source.hlsl` grammar. This retains field colors when editor rendering
 ignores text decorations, and keeps ordinary HLSL comments/code outside the metadata block unchanged. It does not replace another HLSL language server.
 The extension needs an HLSL syntax grammar supplied by VS Code or an existing HLSL extension for injection coloring.
+
+For old shader sources and project assets, use `Scripts/MigrateAssetSpellings.py` from the engine checkout (Python 3.12+).
+The default invocation is a dry run. `--apply --backup-dir <new-directory-outside-project>` changes only dependency enum values in
+`_header._dependencies` and retired metadata spellings in active HLSL info blocks, preserving UTF-8 BOM, line endings and unrelated bytes.
+Run `--check` afterward to verify idempotence. Do not migrate generated caches: the tool skips `Library`, `Intermediate`, `Build`, `Saved`, `Ext` and `node_modules`.
+
+Tests can compile TypeScript outside the checkout with `tsc --outDir <artifact>/out --typeRoots <dependencies>/node_modules/@types`.
+Copy `schema/` beside that `out/` directory and set `SHADER_TOOLS_COMPILED_ROOT=<artifact>/out`, `SHADER_TOOLS_REPOSITORY_ROOT=<checkout>` and
+`SHADER_TOOLS_EVIDENCE=<artifact>/evidence` before running `node test/run-tests.js`; `SHADER_TOOLS_DXC` optionally enables real compiler checks.

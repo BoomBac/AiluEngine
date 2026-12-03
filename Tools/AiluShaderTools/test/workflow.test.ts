@@ -44,7 +44,7 @@ export async function RunWorkflowTests(): Promise<void> {
     const cache_report = await WriteCacheStatistics(cache, path.join(directory, "cache-reports"));
     assert.deepEqual(await HashFiles(), before, "cache source files must remain byte-identical");
     const end_to_end = [];
-    const root = path.resolve(__dirname, "../../../..");
+    const root = process.env.SHADER_TOOLS_REPOSITORY_ROOT || path.resolve(__dirname, "../../../..");
     for (const [relative, entry, profile] of [["Engine/Res/Shaders/hlsl/debug.hlsl", "PSMainError", "ps_6_6"],
         ["Engine/Res/Shaders/hlsl/ray_trace/oidn_pack.hlsl", "PackHDR", "cs_6_6"]]) {
         const source_file = path.join(root, relative);

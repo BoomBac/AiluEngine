@@ -18,20 +18,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${PLAYER_RUNTIME_OUTPUT_DIR}/minsi
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-function(add_source_files_recursive dir)
-    file(GLOB_RECURSE SOURCES RELATIVE ${dir} ${dir}/*.cpp ${dir}/*.h)
-    foreach(source ${SOURCES})
-        if(IS_DIRECTORY ${dir}/${source})
-            add_source_files_recursive(${dir}/${source})
-        else()
-            list(APPEND PROJECT_SOURCES ${dir}/${source})
-        endif()
-    endforeach()
-    set(PROJECT_SOURCES ${PROJECT_SOURCES} PARENT_SCOPE)
-endfunction()
 
-add_source_files_recursive(${PLAYER_ROOT_PATH}/Src)
-add_source_files_recursive(${PLAYER_ROOT_PATH}/Inc)
+file(GLOB_RECURSE SRC_SOURCES CONFIGURE_DEPENDS "${PLAYER_ROOT_PATH}/Src/*.cpp" "${PLAYER_ROOT_PATH}/Src/*.h")
+list(APPEND PROJECT_SOURCES ${SRC_SOURCES})
+file(GLOB_RECURSE INC_SOURCES CONFIGURE_DEPENDS "${PLAYER_ROOT_PATH}/Inc/*.cpp" "${PLAYER_ROOT_PATH}/Inc/*.h")
+list(APPEND PROJECT_SOURCES ${INC_SOURCES})
 
 add_executable(Player WIN32 ${PROJECT_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${PROJECT_SOURCES})
@@ -62,14 +53,15 @@ if (MSVC)
     target_compile_options(Player PUBLIC /MP /wd4819 /utf-8)
 endif()
 
-add_dependencies(Player Engine)
+add_dependencies(Player Engine AiluRuntimeSuite)
 target_link_libraries(Player PRIVATE Engine)
 
 file(GENERATE
     OUTPUT "${PLAYER_RUNTIME_CONFIG_FILE}"
     CONTENT "{
     \"version\": 1,
-    \"assetMode\": \"loose_compat\",
+    \"assetMode\": \"manifest_v1\",
+    \"manifest\": \"Data/Manifest.json\",
     \"engineRoot\": \"Data/Engine\",
     \"projectRoot\": \"Data/Project\",
     \"startupScene\": \"project://Scenes/minimal_scene.almap\",
@@ -87,6 +79,7 @@ file(GENERATE
 ")
 
 add_custom_command(TARGET Player POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:Player>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_RUNTIME_CONFIG_FILE}" "$<TARGET_FILE_DIR:Player>/player.json"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/Editor/EngineConfig.json" "$<TARGET_FILE_DIR:Player>/EngineConfig.json"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Player>/Data/Engine"
@@ -98,11 +91,13 @@ add_custom_command(TARGET Player POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_RUNTIME_SCENE_FILE}" "$<TARGET_FILE_DIR:Player>/Data/Project/Scenes/minimal_scene.almap"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Player>/Data/Inc/Render"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInterop.h" "$<TARGET_FILE_DIR:Player>/Data/Inc/Render/ShaderInterop.h"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInteropTypes.h" "$<TARGET_FILE_DIR:Player>/Data/Inc/Render/ShaderInteropTypes.h"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderFeatureInterop.h" "$<TARGET_FILE_DIR:Player>/Data/Inc/Render/ShaderFeatureInterop.h"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_DXC_DLL_DIR}/dxcompiler.dll" "$<TARGET_FILE_DIR:Player>/dxcompiler.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_DXC_DLL_DIR}/dxil.dll" "$<TARGET_FILE_DIR:Player>/dxil.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_PIX_DLL}" "$<TARGET_FILE_DIR:Player>/WinPixEventRuntime.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_FBX_DLL}" "$<TARGET_FILE_DIR:Player>/libfbxsdk.dll"
+    COMMAND "$<TARGET_FILE:AiluRuntimeSuite>" document-manifest "$<TARGET_FILE_DIR:Player>/Data" "project://Scenes/minimal_scene.almap"
     COMMENT "Preparing Player runtime config"
     VERBATIM)
 

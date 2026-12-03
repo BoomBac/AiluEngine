@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "UI/Icon.h"
 #include "Widgets/WorldOutline.h"
 #include "Common/Selection.h"
@@ -21,7 +22,7 @@
 #include "UI/ObjectAssetDropdown.h"
 #include "UI/UIFramework.h"
 #include "UI/Style/UITheme.h"
-#include "Ext/imgui/imgui.h"
+#include "Platform/Clipboard.h"
 #include <cctype>
 
 namespace Ailu
@@ -81,10 +82,7 @@ namespace Ailu
 
             void SetSearch(const String &query)
             {
-                _search_query.clear();
-                _search_query.reserve(query.size());
-                for (unsigned char c : query)
-                    _search_query.push_back(static_cast<char>(std::tolower(c)));
+                _search_query = StringUtils::ToLowerAscii(query);
                 RebuildSearchMatches();
             }
 
@@ -271,9 +269,7 @@ namespace Ailu
                         continue;
 
                     const auto *tag = reg.GetComponent<ECS::TagComponent>(entity);
-                    String lowered_name = tag != nullptr ? tag->_name : String{};
-                    std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
-                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    const String lowered_name = StringUtils::ToLowerAscii(tag != nullptr ? tag->_name : String{});
                     if (lowered_name.find(_search_query) != String::npos)
                         _search_matches.insert(ToTreeItem(entity));
 
@@ -765,7 +761,7 @@ namespace Ailu
                         guids.push_back('\n');
                     guids += scene->GetEntityGuid(selected_entity).ToString();
                 }
-                ImGui::SetClipboardText(guids.c_str());
+                Clipboard::SetText(guids);
             }});
 
             actions.push_back({"Create Empty Child", [scene, entity]()

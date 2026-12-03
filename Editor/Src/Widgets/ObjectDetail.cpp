@@ -1,7 +1,8 @@
 #include "Widgets/ObjectDetail.h"
+#include "Framework/Common/Utils.h"
 #include "Common/Selection.h"
 #include "EditorApp.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 #include "Inspector/ComponentEditors/TagComponentEditor.h"
 #include "Common/EditorIconButton.h"
 #include "Common/EditorPopup.h"
@@ -78,12 +79,6 @@ namespace Ailu
                 bool _collapsed = false;
             };
 
-            inline String ToLower(String value)
-            {
-                for (char &ch : value)
-                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                return value;
-            }
         }// namespace
 
         UI::CollapsibleView *ObjectDetail::CreateComponentBlock(const ComponentEditorInfo &info, ECS::Entity entity, bool allow_remove, UI::CheckBox *&enabled_checkbox)
@@ -361,7 +356,7 @@ namespace Ailu
             *populate = [this, list_view, scene, all_components](const String &query)
             {
                 list_view->ClearItems();
-                const String lowered_query = ToLower(query);
+                const String lowered_query = StringUtils::ToLowerAscii(query);
                 auto &scene_register = scene->GetRegister();
                 for (const auto &comp_info : all_components)
                 {
@@ -369,7 +364,7 @@ namespace Ailu
                         continue;
                     if (comp_info._has_component && comp_info._has_component(scene_register, Selection::FirstEntity()))
                         continue;
-                    if (ToLower(comp_info._display_name).find(lowered_query) == String::npos)
+                    if (StringUtils::ToLowerAscii(comp_info._display_name).find(lowered_query) == String::npos)
                         continue;
 
                     auto item_text = MakeRef<UI::Text>(comp_info._display_name);

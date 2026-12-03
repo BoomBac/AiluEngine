@@ -73,7 +73,12 @@ namespace Ailu
                         case '\t': out += "\\t"; break;
                         case '\b': out += "\\b"; break;
                         case '\f': out += "\\f"; break;
-                        default: out += c; break;
+                        default:
+                            if (static_cast<unsigned char>(c) < 0x20u)
+                                out += std::format("\\u{:04x}", static_cast<unsigned char>(c));
+                            else
+                                out += c;
+                            break;
                     }
                 }
                 out += '"';

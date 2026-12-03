@@ -5,7 +5,6 @@
 #include "Assets/AssetRef.h"
 #include "RenderFeature.h"
 #include "Render/RenderingData.h"
-#include <set>
 #include <unordered_map>
 
 namespace Ailu
@@ -39,11 +38,6 @@ namespace Ailu
             ~CopyColorPass();
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
-        private:
-            Material *_p_blit_mat;
-            Mesh *_p_quad_mesh;
-            Ref<ConstantBuffer> _p_obj_cb;
-            Rect _half_sceen_rect;
         };
 
         class CopyDepthPass : public RenderPass
@@ -53,10 +47,6 @@ namespace Ailu
             ~CopyDepthPass();
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
-        private:
-            Material *_p_blit_mat;
-            Ref<ConstantBuffer> _p_obj_cb;
-            RTHandle _depth_tex_handle;
         };
 
         class ShadowCastPass : public RenderPass
@@ -158,10 +148,8 @@ namespace Ailu
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
-            Ref<Shader> _wireframe_shader;
-            Ref<Material> _wireframe_mat;
+            std::unordered_map<String, Ref<Shader>> _wireframe_shaders;
             std::unordered_map<String, Ref<Material>> _wireframe_mats;
-            std::set<String> _wireframe_shaders;
         };
 
         class MotionVectorPass : public RenderPass

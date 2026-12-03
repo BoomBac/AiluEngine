@@ -5,7 +5,9 @@
 #include "Render/Font.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/ResourceMgr.h"
-#include "Framework/Parser/TextParser.h"
+#include <fstream>
+#include <Ext/rapidjson/inc/document.h>
+#include <Ext/rapidjson/inc/istreamwrapper.h>
 
 namespace Ailu::Render
 {
@@ -286,45 +288,67 @@ namespace Ailu::Render
             return nullptr;
         }
         auto font = MakeRef<Font>();
-        JSONParser parser;
-        parser.Load(json_path.wstring());
-        u32 glyphs_num = parser.GetArraySize("glyphs");
-        String y_origin = parser.GetString("atlas.yOrigin", "bottom");
-        f32 tex_w = (f32) parser.GetInt("atlas.width");
-        f32 tex_h = (f32) parser.GetInt("atlas.height");
+        std::ifstream input(json_path, std::ios::binary);
+        rapidjson::IStreamWrapper stream(input);
+        rapidjson::Document document;
+        document.ParseStream(stream);
+        if (!input.is_open() || document.HasParseError() || !document.IsObject() ||
+            !document.HasMember("atlas") || !document["atlas"].IsObject() ||
+            !document.HasMember("metrics") || !document["metrics"].IsObject() ||
+            !document.HasMember("glyphs") || !document["glyphs"].IsArray())
+        {
+            LOG_ERROR("Font::Create: invalid MSDF atlas {}", json_path.string());
+            return nullptr;
+        }
+        const auto read_number = [](const rapidjson::Value &object, const char *key) -> f32
+        {
+            if (!object.IsObject()) return 0.0f;
+            const auto member = object.FindMember(key);
+            return member != object.MemberEnd() && member->value.IsNumber() ? static_cast<f32>(member->value.GetDouble()) : 0.0f;
+        };
+        const auto &atlas = document["atlas"];
+        const auto &metrics = document["metrics"];
+        const auto &glyphs = document["glyphs"];
+        const String y_origin = atlas.HasMember("yOrigin") && atlas["yOrigin"].IsString() ? atlas["yOrigin"].GetString() : "bottom";
+        const f32 tex_w = read_number(atlas, "width");
+        const f32 tex_h = read_number(atlas, "height");
+        const f32 em_size = read_number(metrics, "emSize");
+        if (tex_w <= 0.0f || tex_h <= 0.0f || em_size <= 0.0f) return nullptr;
         font->_tex_width = (u16) tex_w;
         font->_tex_height = (u16) tex_h;
-        font->_size = (u16) parser.GetInt("atlas.size");
-        font->_msdf_distance_range = (f32) parser.GetFloat("atlas.distanceRange");
+        font->_size = (u16) read_number(atlas, "size");
+        font->_msdf_distance_range = (f32) read_number(atlas, "distanceRange");
         // --- metrics (values are in ems; typically emSize == 1)
-        f32 em_size = 1.0f;
-        em_size = (f32)parser.GetFloat("metrics.emSize");
-        font->_line_height = (f32)parser.GetFloat("metrics.lineHeight") / em_size;
-        font->_base_height = (f32)parser.GetFloat("metrics.ascender") / em_size;
-        font->_ascent = (f32) parser.GetFloat("metrics.ascender") / em_size;
-        font->_descent = (f32) parser.GetFloat("metrics.descender") / em_size;
-        for (u32 i = 0; i < glyphs_num; i++)
+        font->_line_height = (f32)read_number(metrics, "lineHeight") / em_size;
+        font->_base_height = (f32)read_number(metrics, "ascender") / em_size;
+        font->_ascent = (f32) read_number(metrics, "ascender") / em_size;
+        font->_descent = (f32) read_number(metrics, "descender") / em_size;
+        for (const auto &glyph : glyphs.GetArray())
         {
+            if (!glyph.IsObject()) return nullptr;
+            const rapidjson::Value empty_bounds(rapidjson::kObjectType);
+            const auto &plane = glyph.HasMember("planeBounds") ? glyph["planeBounds"] : empty_bounds;
+            const auto &bounds = glyph.HasMember("atlasBounds") ? glyph["atlasBounds"] : empty_bounds;
             FontChar font_char;
-            font_char._id = parser.GetInt("glyphs." + std::to_string(i) + ".unicode");
-            font_char._xadvance = (f32) (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".advance");
+            font_char._id = read_number(glyph, "unicode");
+            font_char._xadvance = (f32) (f32)read_number(glyph, "advance");
             font_char._page = 0u;
 
             Vector4f plane_bounds;
-            plane_bounds.x = (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".planeBounds.left");
-            plane_bounds.y = (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".planeBounds.top");
-            plane_bounds.z = (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".planeBounds.right");
-            plane_bounds.w = (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".planeBounds.bottom");
+            plane_bounds.x = (f32)read_number(plane, "left");
+            plane_bounds.y = (f32)read_number(plane, "top");
+            plane_bounds.z = (f32)read_number(plane, "right");
+            plane_bounds.w = (f32)read_number(plane, "bottom");
             font_char._xoffset = plane_bounds.x;
             font_char._yoffset = plane_bounds.y;
             font_char._width = plane_bounds.z - plane_bounds.x;
             font_char._height = plane_bounds.w - plane_bounds.y;
 
             Vector4f atlas_bounds;
-            f32 a_left = (f32)(f32)parser.GetFloat("glyphs." + std::to_string(i) + ".atlasBounds.left");
-            f32 a_bottom = (f32) (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".atlasBounds.bottom");
-            f32 a_top = (f32) (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".atlasBounds.top");
-            f32 a_right = (f32) (f32)parser.GetFloat("glyphs." + std::to_string(i) + ".atlasBounds.right");
+            f32 a_left = (f32)(f32)read_number(bounds, "left");
+            f32 a_bottom = (f32) (f32)read_number(bounds, "bottom");
+            f32 a_top = (f32) (f32)read_number(bounds, "top");
+            f32 a_right = (f32) (f32)read_number(bounds, "right");
             f32 pixel_w = a_right - a_left;
             f32 pixel_h = a_top - a_bottom;
             // normalized UVs (注意 yOrigin)

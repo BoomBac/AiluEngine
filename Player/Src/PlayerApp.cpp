@@ -263,9 +263,13 @@ namespace Ailu
             !ValidateStartupScene(doc["startupScene"].GetString(), _startup_scene_path))
             return false;
 
-        const String asset_mode = doc.HasMember("assetMode") && doc["assetMode"].IsString()
-            ? String(doc["assetMode"].GetString(), doc["assetMode"].GetStringLength()) : "loose_compat";
-        if (asset_mode == "manifest_v1")
+        if (!doc.HasMember("assetMode") || !doc["assetMode"].IsString() || StringView(doc["assetMode"].GetString(),
+            doc["assetMode"].GetStringLength()) != "manifest_v1")
+        {
+            LOG_ERROR("player.json requires assetMode 'manifest_v1'");
+            std::fprintf(stderr, "player.json requires assetMode 'manifest_v1'\n");
+            return false;
+        }
         {
             if (!doc.HasMember("manifest") || !doc["manifest"].IsString())
             {

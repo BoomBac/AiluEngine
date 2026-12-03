@@ -1,4 +1,5 @@
 #include "Editors/ProjectSettingsEditor.h"
+#include "Inspector/ComponentEditorHelpers.h"
 
 #include "Framework/Common/Log.h"
 #include "Project/ProjectManager.h"
@@ -13,7 +14,6 @@ namespace Ailu::Editor
     namespace
     {
         constexpr f32 kToolbarHeight = 28.0f;
-        constexpr f32 kRowHeight = 24.0f;
         constexpr f32 kLabelWidth = 150.0f;
     }
 
@@ -46,7 +46,7 @@ namespace Ailu::Editor
             event._is_handled = true;
         };
 
-        _status_text = toolbar->AddChild<UI::Text>("Not saved");
+        _status_text = toolbar->AddChild<EditorText>("Not saved");
         _status_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .FillRate(1.0f);
         _status_text->_horizontal_align = UI::EAlignment::kRight;
@@ -84,7 +84,7 @@ namespace Ailu::Editor
         AddSectionTitle(_content, "Layers");
         for (u32 index = 0u; index < ProjectSettings::kLayerCount; ++index)
         {
-            auto *row = AddPropertyRow(_content, std::format("Layer {}", index));
+            auto *row = AddAssetPropertyRow(_content, std::format("Layer {}", index), kLabelWidth);
             auto *input = row->AddChild<UI::InputBlock>(_editing.GetLayerName(static_cast<u8>(index)));
             input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                 .FillRate(1.0f);
@@ -101,7 +101,7 @@ namespace Ailu::Editor
         }
 
         AddSectionTitle(_content, "Tags");
-        auto *new_tag_row = AddPropertyRow(_content, "New Tag");
+        auto *new_tag_row = AddAssetPropertyRow(_content, "New Tag", kLabelWidth);
         _new_tag_input = new_tag_row->AddChild<UI::InputBlock>();
         _new_tag_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .FillRate(1.0f);
@@ -120,7 +120,7 @@ namespace Ailu::Editor
 
         for (u32 index = 0u; index < _editing._tags.size(); ++index)
         {
-            auto *row = AddPropertyRow(_content, std::format("Tag {}", index));
+            auto *row = AddAssetPropertyRow(_content, std::format("Tag {}", index), kLabelWidth);
             auto *input = row->AddChild<UI::InputBlock>(_editing._tags[index]);
             input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                 .FillRate(1.0f);
@@ -193,24 +193,4 @@ namespace Ailu::Editor
             _status_text->SetText(status);
     }
 
-    UI::Text *ProjectSettingsEditor::AddSectionTitle(UI::UIElement *parent, const String &title)
-    {
-        auto *text = parent->AddChild<UI::Text>(title);
-        text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-            .Size(Vector2f(0.0f, 26.0f)).Margin(Vector4f(0.0f, 8.0f, 0.0f, 2.0f));
-        text->FontSize(14.0f);
-        return text;
-    }
-
-    UI::HorizontalBox *ProjectSettingsEditor::AddPropertyRow(UI::UIElement *parent, const String &label)
-    {
-        auto *row = parent->AddChild<UI::HorizontalBox>();
-        row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-            .Size(Vector2f(0.0f, kRowHeight));
-        auto *text = row->AddChild<UI::Text>(label);
-        text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-            .Size(Vector2f(kLabelWidth, 0.0f));
-        text->_horizontal_align = UI::EAlignment::kLeft;
-        return row;
-    }
 }

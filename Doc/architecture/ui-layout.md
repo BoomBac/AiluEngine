@@ -276,6 +276,10 @@ records the evidence and follow-ups.
 
 ## Editor Dock chrome geometry
 
+DockManager 的生命周期/布局恢复入口、Workspace、布局树操作、交互反馈和浮动宿主分别位于 `Editor/Src/Dock/DockManager*.cpp`。
+私有 `DockManagerInternal.h` 共享 DockNode/DockNodeTabItem 模型，类外节点实现只在 `DockNode.cpp` 定义；进程级 DockManager owner 仍仅一份。
+拆分不改变节点 ID、布局序列化、输入命中或 Popup/浮窗销毁顺序。
+
 DockTab passes its semantic title height to the active IDockTabItem before applying its rect. DockWindow reserves that
 host height when its own title is hidden; nested DockNodeTabItem reserves it before updating the child Dock tree.
 EditorStyle supplies the title heights and shared overlap. A title/overlap change invalidates Window geometry and notifies
@@ -445,3 +449,25 @@ the default callback is unhandled. Consumers can inspect selection on a single c
 
 `SplitView` reserves and hit-tests its existing 6-unit divider region. Divider painting uses a centered 70% thickness (4.2 units) in both orientations;
 layout spacing, cursor feedback and drag hit regions continue to use the full divider thickness.
+
+
+## Shared Editor asset forms and preview input
+
+`Editor/Inc/Inspector/ComponentEditorHelpers.h` owns the property-row implementation used by Inspector, asset editors and Editor popups.
+Inspector labels default to 120 logical units; `AddAssetPropertyRow` takes an explicit width and returns the value container. Asset editors retain
+specialized label widths while sharing row geometry. `EditorText` resolves the `Editor.SecondaryText` semantic style when the theme changes;
+`Editor.AssetPanel` and `Editor.AssetPreview` are native Border styles defined in both bundled Light and Dark themes. These are Editor-only helpers;
+Engine UI retains no dependency on them. Domain colors for curves, axes, warnings and asset previews remain separate from theme surface colors.
+
+`AssetPreviewViewport3D::BindViewportInput` owns the shared orbit, pan, wheel zoom and click-versus-drag handling. `AnimationClipPreview` forwards
+binding to its viewport; asset editors supply their joint-selection callback. The image is owned by its Editor window and the viewport must outlive
+its input callbacks. This avoids separate camera-input implementations without merging the specialized asset editors.
+
+The retained ImGui Resource Browser keeps its state in `EditorLayer`, clears previews on close, and releases them on layer detach before runtime
+shutdown. Sprite previews are keyed by ObjectId instead of raw Sprite addresses. `Common/EditorTheme.h` exposes active theme load/save APIs;
+the retired ImGui StyleThemeEditor window is not part of that API.
+
+EditorLayer 保留原生 Toolbar、业务更新和任务状态编排；`EditorDebugImGuiPanels.cpp` 的静态 facade 负责活跃 ImGui 调试面板、UI Reflector 和 Profile 绘制。
+面板沿用原 static 状态存储期，ProfileWindow 仍在 Layer 原有构造/析构位置创建和销毁；绘制入口借用 Layer，不新增面板实例 owner。
+
+These implementation facts do not constitute Light/Dark visual or native-input acceptance; those require current runtime evidence.

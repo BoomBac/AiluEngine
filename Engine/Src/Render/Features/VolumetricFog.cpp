@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/Renderer.h"
 #include "Render/GraphicsContext.h"
@@ -85,30 +86,6 @@ namespace Ailu
         }
         void VolumetricFogPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
         {
-            //static RDG::RGHandle s_max_z_handle;
-            //static Vector2f maxz_sample_uv_scale;
-            // graph.AddPass("MaxZ", RDG::PassDesc(RDG::EPassType::kCompute), [&, this](RDG::RenderGraphBuilder &builder)
-            // {
-            //     TextureDesc desc = TextureDesc(_voxel_num.x,_voxel_num.y,ERenderTargetFormat::kRFloat);
-            //     desc._is_random_access = true;
-            //     s_max_z_handle = builder.AllocTexture(desc, "VolumetricFog_MaxZ");
-            //     builder.Read(rendering_data._rg_handles._depth_tex);
-            //     s_max_z_handle = builder.Write(s_max_z_handle);
-            // }, 
-            // [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
-            // {
-            //     u32 sample_width = (data._view._width + _voxel_num.x - 1) / _voxel_num.x;
-            //     u32 sample_height = (data._view._height + _voxel_num.y - 1) / _voxel_num.y;
-            //     maxz_sample_uv_scale.x = (data._view._width / (f32)_voxel_num.x) / (f32)sample_width;
-            //     maxz_sample_uv_scale.y = (data._view._height / (f32)_voxel_num.y) / (f32)sample_height;
-            //     _max_z_cs->SetVector("_radius", Vector2f((f32)sample_width, (f32)sample_height));
-            //     auto kernel = _max_z_cs->FindKernel("MaxZ");
-            //     //_max_z_cs->SetTexture("_VolumetricLight", _cur_light_texture);
-            //     _max_z_cs->SetTexture("_MaxZ_Texture", graph.Resolve<Texture>(s_max_z_handle));
-            //     _max_z_cs->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(data._rg_handles._depth_tex));
-            //     auto [x,y,z] = _max_z_cs->CalculateDispatchNum(kernel, _voxel_num.x,_voxel_num.y, 0);
-            //     cmd->Dispatch(_max_z_cs, kernel, x, y, 1);
-            // });
             const auto shadow_handle = rendering_data._rg_handles._main_light_shadow_map;
             const auto spot_shadow_handle = rendering_data._rg_handles._addi_shadow_maps;
             const auto point_shadow_handle = rendering_data._rg_handles._point_light_shadow_maps;
@@ -161,12 +138,10 @@ namespace Ailu
                 _volumetric_fog->SetInt("_local_fog_count", _local_fog_count);
                 const Camera *cam = data._view._camera;
                 auto *scene_data = ConstantBuffer::As<CBufferPerSceneData>(data._view._p_per_scene_cbuf);
-                u64 lighting_signature = 14695981039346656037ull;
+                u64 lighting_signature = Hash::kFnv1a64OffsetBasis;
                 const auto hash_bytes = [&lighting_signature](const void *value, size_t size)
                 {
-                    const auto *bytes = static_cast<const u8 *>(value);
-                    for (size_t index = 0u; index < size; ++index)
-                        lighting_signature = (lighting_signature ^ bytes[index]) * 1099511628211ull;
+                    lighting_signature = Hash::Fnv1a64(value, size, lighting_signature);
                 };
                 hash_bytes(&_local_lights_enabled, sizeof(_local_lights_enabled));
                 hash_bytes(&_max_local_lights, sizeof(_max_local_lights));
@@ -309,7 +284,6 @@ namespace Ailu
             graph.AddPass("VolumetricFog_LightIntegration", RDG::PassDesc(RDG::EPassType::kCompute), [&, this, fog_accum](RDG::RenderGraphBuilder &builder)
             {
                 builder.Read(_inject_handle, EResourceUsage::kWriteUAV);
-                //builder.Read(s_max_z_handle);
                 _accum_handle = builder.Write(fog_accum, EResourceUsage::kWriteUAV);
                 rendering_data._rg_handles._volumetric_fog_accum = _accum_handle;
             },
@@ -327,7 +301,6 @@ namespace Ailu
                 // _volumetric_fog->SetVector("_cam_pos", cam->Position());
                 _volumetric_fog->SetTexture(_light_integration_kernel, "_VolumetricLight", cur_light);
                 _volumetric_fog->SetTexture(_light_integration_kernel, "_FogAccum", accum_tex);
-                //_volumetric_fog->SetTexture("_MaxZ_Texture", graph.Resolve<Texture>(s_max_z_handle));
                 auto [x,y,z] = _volumetric_fog->CalculateDispatchNum(_light_integration_kernel, cur_light->Width(), cur_light->Height(), cur_light->Depth());
                 cmd->Dispatch(_volumetric_fog.get(), _light_integration_kernel, x, y, 1);
             });
@@ -411,7 +384,6 @@ namespace Ailu
             _scratch_light_b = CreateLightTexture(_voxel_num, "VolumetricLightScratchB");
             _volumetric_fog_cs =
                     ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/volumetric_light.alasset");
-            _max_z_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/max_z.alasset");
             _accum_texture = CreateAccumTexture(_voxel_num);
             _medium_texture = CreateLightTexture(_voxel_num, "VolumetricFogMedium");
             _volumetric_fog_cs->SetFloat("_FogDensity", _fog_density);
@@ -423,7 +395,6 @@ namespace Ailu
             _volumetric_fog_cs->SetFloat("_ambient_intensity", _ambient_intensity);
             _volumetric_fog_cs->SetFloat("_g", _g);
             _volumetric_fog_pass->_volumetric_fog = _volumetric_fog_cs;
-            _volumetric_fog_pass->_max_z_cs = _max_z_cs;
             _volumetric_fog_pass->_light_injection_kernel = _volumetric_fog_cs->FindKernel("LightInjection");
             _volumetric_fog_pass->_local_light_kernel = _volumetric_fog_cs->FindKernel("LocalLightInjection");
             _volumetric_fog_pass->_temporal_kernel = _volumetric_fog_cs->FindKernel("TemporalLighting");

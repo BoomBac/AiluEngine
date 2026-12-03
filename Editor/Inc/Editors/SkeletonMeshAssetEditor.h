@@ -81,8 +81,6 @@ namespace Ailu
             UI::Text *_txt_children = nullptr;
             UI::Text *_txt_bind_position = nullptr;
             u16 _selected_joint = Joint::kInvalidJointIndex;
-            Vector2f _preview_mouse_down_position = Vector2f::kZero;
-            bool _preview_camera_dragged = false;
             f32 _preview_time = 0.0f;
             bool _playing = false;
             bool _show_skeleton = true;

@@ -26,11 +26,11 @@ find_program(git_executable git)
 # rev-parse alone could accidentally discover the parent repository of a source archive.
 if(git_executable AND EXISTS "${source_root}/.git")
     execute_process(COMMAND "${git_executable}" -C "${source_root}" rev-parse HEAD RESULT_VARIABLE git_result
-        OUTPUT_VARIABLE revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        OUTPUT_VARIABLE revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET TIMEOUT 15)
     if(git_result EQUAL 0)
         set(source_revision "${revision}")
         execute_process(COMMAND "${git_executable}" -C "${source_root}" status --porcelain=v1 --untracked-files=normal --ignore-submodules
-            RESULT_VARIABLE status_result OUTPUT_VARIABLE dirty_status ERROR_QUIET)
+            RESULT_VARIABLE status_result OUTPUT_VARIABLE dirty_status ERROR_QUIET TIMEOUT 15)
         if(status_result EQUAL 0)
             set(source_dirty "false")
             if(NOT dirty_status STREQUAL "")

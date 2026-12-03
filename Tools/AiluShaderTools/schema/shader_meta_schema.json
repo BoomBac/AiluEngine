@@ -2,7 +2,6 @@
     "version": 1,
     "markers": {
         "info_begin": "//info begin",
-        "info_begin_aliases": ["//info bein"],
         "info_end": "//info end",
         "pass_begin": "//pass begin::",
         "pass_end": "//pass end::"
@@ -58,7 +57,6 @@
         "ZTest": {
             "type": "enum",
             "values": ["Off", "Never", "Less", "LEqual", "Equal", "Greater", "GEqual", "NotEqual", "Always"],
-            "aliases": {"Nevel": "Never"},
             "description": "Depth comparison function."
         },
         "ZWrite": {

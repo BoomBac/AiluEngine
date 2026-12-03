@@ -76,7 +76,7 @@ This explicit optimized build fulfills the benchmark task; default repository bu
 $env:AILU_BENCHMARK_ROOT = '<absolute-isolated-build-and-artifact-root>'
 cmake --preset benchmark
 cmake --build --preset build-benchmark
-pwsh -NoProfile -File Test/RunBenchmark.ps1 -Case editor.empty.wall -Executable <benchmark-root>/artifacts/out/editor/bin/x64/release/Editor.exe `
+pwsh -NoProfile -File Test/RunBenchmark.ps1 -Case editor.empty.wall -Executable <benchmark-root>/artifacts/out/editor/bin/x64/release/EditorTestHarness.exe `
   -BuildDirectory <benchmark-root>/build -OutputRoot <absolute-artifact-root> -SceneFixtureRoot <same-fixture> `
   -GoldenReference <successful-editor.empty-repeat>/summary.json -WarmupFrames 120 -SampleFrames 120 -Repeats 3
 ```
@@ -199,22 +199,24 @@ python -B Test/AnalyzeBenchmark.py <CPU-repeat-directory>
 `editor.idle`, `editor.scene_dynamic` and `player.raster` are real presented-window cases, declared in
 `E2eBenchmarkCases.json`. They require at least 120 warmup frames, 300 samples and three independent Release runs.
 Use `editor.debug.idle`, `editor.debug.scene_dynamic` and `player.debug.raster` first to produce separate Debug correctness goldens;
-Debug results are not formal performance observations. Both hosts must be built from this checkout.
+Debug results are not formal performance observations. Both hosts must be built from this checkout. Optimized Editor E2E cases use the explicit `EditorTestHarness` target; production Release `Editor.exe` excludes acceptance drivers. Debug `Editor.exe` retains the test CLI by default.
 
 ```powershell
 $env:AILU_BENCHMARK_ROOT = 'F:/AiluEngine/TestArtifacts/<M4-task>/optimized'
 cmake --preset benchmark -DAILU_BUILD_PLAYER=ON "-DAILU_PLAYER_ARTIFACT_ROOT=$env:AILU_BENCHMARK_ROOT/artifacts/player"
-cmake --build --preset build-benchmark --target Editor Player
+cmake --build --preset build-benchmark --target EditorTestHarness Player
 pwsh -NoProfile -File Test/RunBenchmark.ps1 -Case editor.idle `
-  -Executable "$env:AILU_BENCHMARK_ROOT/artifacts/out/editor/bin/x64/release/Editor.exe" `
+  -Executable "$env:AILU_BENCHMARK_ROOT/artifacts/out/editor/bin/x64/release/EditorTestHarness.exe" `
   -BuildDirectory "$env:AILU_BENCHMARK_ROOT/build" -SceneFixtureRoot <RHI-fixture-root> `
   -OutputRoot 'F:/AiluEngine/TestArtifacts/<M4-task>/runs' -WarmupFrames 120 -SampleFrames 300 -Repeats 3 `
   -GoldenReference <matching-Debug-repeat>/summary.json
 ```
 
 Select `editor.scene_dynamic` for the same Editor host, or `player.raster` with
-`<benchmark-root>/artifacts/player/out/player/bin/x64/release/Player.exe`. The Player uses an isolated `loose_compat` package
-and `userDataRoot`; this does not validate cooked/manifest strict Player startup. No user project is used as scratch space.
+`<benchmark-root>/artifacts/player/out/player/bin/x64/release/Player.exe`. The Player uses an isolated `manifest_v1` package
+and `userDataRoot`. The matching build's `AiluRuntimeSuite document-manifest` stages and validates document-v1 assets and support-file hashes.
+These development fixtures allow source shader compilation; they do not validate cooked release assets or strict shader artifacts.
+Building Player also builds the manifest tool. No user project is used as scratch space.
 The existing Baseline3D fixture contains only ten meshes and a camera; it is not representative of a complex production scene.
 
 The main window announces its final HWND after initialization. The runner verifies PID ownership and activates that window before
@@ -271,7 +273,7 @@ Release needs a passed Debug reference from the same scene and Shader sources, p
 ```powershell
 python -B Test/RunBenchmark.py `
   --case render.cpu.prepare.1k `
-  --executable <benchmark-build>/out/editor/bin/x64/release/Editor.exe `
+  --executable <benchmark-build>/out/editor/bin/x64/release/EditorTestHarness.exe `
   --build-directory <benchmark-build> --fixture-root "$task/fixtures/render.cpu.prepare.1k" `
   --output-root "$task/runs" --golden-reference <matching-debug-repeat>/summary.json `
   --warmup-frames 120 --sample-frames 300 --repeats 3 --background

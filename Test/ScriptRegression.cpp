@@ -176,7 +176,7 @@ bool TestBasicLua()
 }
 
 // ============================================================================
-// Test 2: Script Lifecycle (OnCreate/OnFixedUpdate/OnUpdate/OnLateUpdate/OnDestroy)
+// Test 2: Script Lifecycle (on_create/on_fixed_update/on_update/on_late_update/on_destroy)
 // ============================================================================
 bool TestLifecycle()
 {
@@ -199,10 +199,10 @@ bool TestLifecycle()
     auto &comp = AddScript(scene, entity, script_path.string());
 
     // Drive lifecycle in order
-    ss.FixedUpdateComponent(&scene, entity, comp, 0.02f);   // OnCreate + OnFixedUpdate
-    ss.UpdateComponent(&scene, entity, comp, 0.016f);        // OnUpdate
-    ss.LateUpdateComponent(&scene, entity, comp, 0.016f, 0.5f); // OnLateUpdate
-    ss.DestroyComponent(&scene, entity, comp);                 // OnDestroy
+    ss.FixedUpdateComponent(&scene, entity, comp, 0.02f);   // on_create + on_fixed_update
+    ss.UpdateComponent(&scene, entity, comp, 0.016f);        // on_update
+    ss.LateUpdateComponent(&scene, entity, comp, 0.016f, 0.5f); // on_late_update
+    ss.DestroyComponent(&scene, entity, comp);                 // on_destroy
 
     // Count each event from the global lifecycle_record
     ss.RunString(
@@ -210,11 +210,11 @@ bool TestLifecycle()
         "reg_lc_late = 0; reg_lc_destroy = 0; "
         "reg_lc_order_str = ''; "
         "for _, v in ipairs(lifecycle_record) do "
-        "  if v == 'OnCreate' then reg_lc_init = reg_lc_init + 1 "
-        "  elseif v == 'OnFixedUpdate' then reg_lc_fixed = reg_lc_fixed + 1 "
-        "  elseif v == 'OnUpdate' then reg_lc_update = reg_lc_update + 1 "
-        "  elseif v == 'OnLateUpdate' then reg_lc_late = reg_lc_late + 1 "
-        "  elseif v == 'OnDestroy' then reg_lc_destroy = reg_lc_destroy + 1 "
+        "  if v == 'on_create' then reg_lc_init = reg_lc_init + 1 "
+        "  elseif v == 'on_fixed_update' then reg_lc_fixed = reg_lc_fixed + 1 "
+        "  elseif v == 'on_update' then reg_lc_update = reg_lc_update + 1 "
+        "  elseif v == 'on_late_update' then reg_lc_late = reg_lc_late + 1 "
+        "  elseif v == 'on_destroy' then reg_lc_destroy = reg_lc_destroy + 1 "
         "  end; "
         "  reg_lc_order_str = reg_lc_order_str .. v .. '|'; "
         "end; "
@@ -222,26 +222,26 @@ bool TestLifecycle()
 
     bool all_ok = true;
     all_ok &= Check(ss.GetGlobalInt("reg_lc_init", -1) == 1,
-                    "OnCreate count: " + std::to_string(ss.GetGlobalInt("reg_lc_init", -1)));
+                    "on_create count: " + std::to_string(ss.GetGlobalInt("reg_lc_init", -1)));
     all_ok &= Check(ss.GetGlobalInt("reg_lc_fixed", -1) == 1,
-                    "OnFixedUpdate count: " + std::to_string(ss.GetGlobalInt("reg_lc_fixed", -1)));
+                    "on_fixed_update count: " + std::to_string(ss.GetGlobalInt("reg_lc_fixed", -1)));
     all_ok &= Check(ss.GetGlobalInt("reg_lc_update", -1) == 1,
-                    "OnUpdate count: " + std::to_string(ss.GetGlobalInt("reg_lc_update", -1)));
+                    "on_update count: " + std::to_string(ss.GetGlobalInt("reg_lc_update", -1)));
     all_ok &= Check(ss.GetGlobalInt("reg_lc_late", -1) == 1,
-                    "OnLateUpdate count: " + std::to_string(ss.GetGlobalInt("reg_lc_late", -1)));
+                    "on_late_update count: " + std::to_string(ss.GetGlobalInt("reg_lc_late", -1)));
     all_ok &= Check(ss.GetGlobalInt("reg_lc_destroy", -1) == 1,
-                    "OnDestroy count: " + std::to_string(ss.GetGlobalInt("reg_lc_destroy", -1)));
+                    "on_destroy count: " + std::to_string(ss.GetGlobalInt("reg_lc_destroy", -1)));
     all_ok &= Check(ss.GetGlobalInt("reg_lc_total", -1) == 5,
                     "Total lifecycle events: " + std::to_string(ss.GetGlobalInt("reg_lc_total", -1)));
 
-    // Verify order: OnCreate first, OnDestroy last
+    // Verify order: on_create first, on_destroy last
     ss.RunString(
-        "reg_lc_first_ok = (lifecycle_record[1] == 'OnCreate'); "
-        "reg_lc_last_ok = (lifecycle_record[#lifecycle_record] == 'OnDestroy')");
+        "reg_lc_first_ok = (lifecycle_record[1] == 'on_create'); "
+        "reg_lc_last_ok = (lifecycle_record[#lifecycle_record] == 'on_destroy')");
     all_ok &= Check(ss.GetGlobalBool("reg_lc_first_ok", false),
-                    "First event should be OnCreate");
+                    "First event should be on_create");
     all_ok &= Check(ss.GetGlobalBool("reg_lc_last_ok", false),
-                    "Last event should be OnDestroy");
+                    "Last event should be on_destroy");
 
     return all_ok;
 }
@@ -329,7 +329,7 @@ bool TestMultipleInstance()
     if (!Check(comp_a != nullptr && comp_b != nullptr, "Script components should be created"))
         return false;
 
-    // Initialize both (OnCreate runs, sets counter=0 and writes to globals)
+    // Initialize both (on_create runs, sets counter=0 and writes to globals)
     ss.FixedUpdateComponent(&scene, entity_a, *comp_a, 0.02f);
     ss.FixedUpdateComponent(&scene, entity_b, *comp_b, 0.02f);
 
@@ -449,7 +449,7 @@ bool TestFacadeApi()
     ss.FixedUpdateComponent(&scene, entity, component, 0.02f);
 
     bool all_ok = true;
-    all_ok &= Check(ss.GetGlobalBool("reg_facade_started", false), "Script facade OnCreate should execute");
+    all_ok &= Check(ss.GetGlobalBool("reg_facade_started", false), "Script facade on_create should execute");
     all_ok &= Check(ss.GetGlobalBool("reg_facade_position_ok", false),
                     "ScriptTransform position property should use the formal Transform API");
     all_ok &= Check(ss.GetGlobalBool("reg_facade_guid_ok", false), "ScriptScene should find an entity by persistent Guid");
@@ -638,14 +638,14 @@ bool TestErrorHandling()
 
     bool all_ok = true;
     all_ok &= Check(ss.GetGlobalBool("reg_err_init_called", false),
-                    "Error script OnCreate should be called");
+                    "Error script on_create should be called");
 
     // Update Entity A (error script) — must NOT crash the process
     ss.UpdateComponent(&scene, entity_a, *comp_a, 0.016f);
 
-    // The error script set reg_err_update_tried=true in OnUpdate BEFORE error()
+    // The error script set reg_err_update_tried=true in on_update BEFORE error()
     all_ok &= Check(ss.GetGlobalBool("reg_err_update_tried", false),
-                    "Error script OnUpdate should be reached (error() called after flag is set)");
+                    "Error script on_update should be reached (error() called after flag is set)");
 
     // Entity B (healthy) must still work normally
     ss.UpdateComponent(&scene, entity_b, *comp_b, 0.016f);
@@ -757,19 +757,19 @@ bool TestEntityApi()
 
     bool all_ok = true;
 
-    // Check globals set by test_basic.lua's OnCreate
+    // Check globals set by test_basic.lua's on_create
     all_ok &= Check(ss.GetGlobalBool("reg_ent_init_HandleEntity", false),
-                    "Entity handle: OnCreate should set init flag");
+                    "Entity handle: on_create should set init flag");
     all_ok &= Check(ss.GetGlobalBool("reg_ent_valid_HandleEntity", false),
                     "Entity handle: is_valid() should return true");
     all_ok &= Check(std::fabs(ss.GetGlobalNumber("reg_ent_pos_x_HandleEntity", -999.0) - 1.0) < 1e-6,
                     "Entity handle: get_position()[1] should be 1.0");
 
-    // Check globals set by test_basic.lua's OnUpdate
+    // Check globals set by test_basic.lua's on_update
     all_ok &= Check(ss.GetGlobalBool("reg_ent_update_HandleEntity", false),
-                    "Entity handle: OnUpdate should set update flag");
+                    "Entity handle: on_update should set update flag");
     all_ok &= Check(std::fabs(ss.GetGlobalNumber("reg_ent_last_dt_HandleEntity", -999.0) - 0.016) < 1e-6,
-                    "Entity handle: OnUpdate dt should be 0.016");
+                    "Entity handle: on_update dt should be 0.016");
 
     // Verify the current ScriptEntity API.
     ScriptEntity handle;
@@ -926,7 +926,7 @@ bool TestPhysicsCallbackDispatch()
                         ss.GetGlobalInt("reg_pc_b_filtered_trig_exit", -1) == 0,
                     "B should reject all four callbacks when the target channel is Player");
 
-    // ---- Faulted script guard: PcErr's OnCreate errored, so its callbacks must NOT fire ----
+    // ---- Faulted script guard: PcErr's on_create errored, so its callbacks must NOT fire ----
     ss.DispatchPhysicsContact(&scene, PhysicsContact2D{EPhysicsContact2DType::kCollisionBegin, entity_err, entity_a,
                                                        0u, 0u, Vector2f(3.0f, 4.0f), Vector2f(1.0f, 0.0f)});
     ss.RunString("reg_pc_err_col = (physics_cb['PcErr'] and physics_cb['PcErr'].collision_enter) or 0");

@@ -216,7 +216,7 @@ int main(int argc, char **argv)
         request._package_directory = package.wstring();
         request._build_id = "m2-api-consistency";
         const auto pipeline = BuildPipeline::Execute(request);
-        const auto editor = Editor::BuildVerification::VerifyPackage(package.wstring());
+        const auto editor = Build::PackageVerifier::Verify(package.wstring());
         Require(pipeline._success && SameOutcome(valid, pipeline._verification) && SameOutcome(valid, editor),
                 "direct verifier, independent Verify and Editor backend agree on identical bytes");
         const auto report = root / "editor-report.json";

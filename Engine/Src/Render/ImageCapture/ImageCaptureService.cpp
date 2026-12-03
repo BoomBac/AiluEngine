@@ -1,3 +1,5 @@
+#include <Ext/rapidjson/inc/ostreamwrapper.h>
+#include <Ext/rapidjson/inc/writer.h>
 #include "Render/ImageCapture/ImageCaptureService.h"
 
 #include "Framework/Common/Log.h"
@@ -69,25 +71,6 @@ std::unordered_map<ImageCaptureSessionId, std::unique_ptr<CaptureSession>> s_ses
 ImageCaptureSessionId s_next_session_id = 1u;
 ImageCaptureReadbackId s_next_readback_id = 1u;
 bool s_shutdown = false;
-
-String JsonEscape(StringView value)
-{
-    String result;
-    result.reserve(value.size() + 8u);
-    for (const char c: value)
-    {
-        switch (c)
-        {
-        case '\\': result += "\\\\"; break;
-        case '"': result += "\\\""; break;
-        case '\n': result += "\\n"; break;
-        case '\r': result += "\\r"; break;
-        case '\t': result += "\\t"; break;
-        default: result.push_back(c); break;
-        }
-    }
-    return result;
-}
 
 const char *OutputFormatName(EImageCaptureOutputFormat format)
 {
@@ -172,29 +155,32 @@ bool WriteManifest(const WString &path, const ManifestSnapshot &session)
             return false;
 
         const auto &source = session._has_source_signature ? session._source_signature : ImageCaptureSourceSignature{};
-        output << "{\n"
-               << "  \"state\": \"" << StateName(session._status._state) << "\",\n"
-               << "  \"output_format\": \"" << OutputFormatName(session._desc._output_format) << "\",\n"
-               << "  \"tone_map_hdr\": " << (session._desc._tone_map_hdr ? "true" : "false") << ",\n"
-               << "  \"frame_count\": " << session._desc._frame_count << ",\n"
-               << "  \"frame_interval\": " << session._desc._frame_interval << ",\n"
-               << "  \"width\": " << source._width << ",\n"
-               << "  \"height\": " << source._height << ",\n"
-               << "  \"format\": " << static_cast<u32>(source._format) << ",\n"
-               << "  \"mip_count\": " << source._mip_count << ",\n"
-               << "  \"array_size\": " << source._array_size << ",\n"
-               << "  \"frames\": [\n";
-        for (u32 index = 0u; index < session._frames.size(); ++index)
+        rapidjson::OStreamWrapper stream(output);
+        rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
+        writer.StartObject();
+        writer.Key("state"); writer.String(StateName(session._status._state));
+        writer.Key("output_format"); writer.String(OutputFormatName(session._desc._output_format));
+        writer.Key("tone_map_hdr"); writer.Bool(session._desc._tone_map_hdr);
+        writer.Key("frame_count"); writer.Uint(session._desc._frame_count);
+        writer.Key("frame_interval"); writer.Uint(session._desc._frame_interval);
+        writer.Key("width"); writer.Uint(source._width);
+        writer.Key("height"); writer.Uint(source._height);
+        writer.Key("format"); writer.Uint(static_cast<u32>(source._format));
+        writer.Key("mip_count"); writer.Uint(source._mip_count);
+        writer.Key("array_size"); writer.Uint(source._array_size);
+        writer.Key("frames"); writer.StartArray();
+        for (const auto &frame : session._frames)
         {
-            const auto &frame = session._frames[index];
-            output << "    {\"capture_index\": " << frame._capture_index
-                   << ", \"engine_frame\": " << frame._engine_frame_index
-                   << ", \"file\": \"" << JsonEscape(frame._file) << "\"}"
-                   << (index + 1u == session._frames.size() ? "\n" : ",\n");
+            writer.StartObject();
+            writer.Key("capture_index"); writer.Uint64(frame._capture_index);
+            writer.Key("engine_frame"); writer.Uint64(frame._engine_frame_index);
+            writer.Key("file"); writer.String(frame._file.data(), static_cast<rapidjson::SizeType>(frame._file.size()));
+            writer.EndObject();
         }
-        output << "  ],\n"
-               << "  \"error\": \"" << JsonEscape(session._status._error) << "\"\n"
-               << "}\n";
+        writer.EndArray();
+        writer.Key("error"); writer.String(session._status._error.data(), static_cast<rapidjson::SizeType>(session._status._error.size()));
+        writer.EndObject();
+        stream.Flush();
         return output.good();
     }
     catch (const std::exception &)

@@ -33,7 +33,7 @@ if (-not $default_output) {
 $shader_settings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence_root 'workspace/.vscode/settings.json')
 $env:SHADER_TOOLS_VSCODE_DEFAULT_OUTPUT = if ($default_output) { '1' } else { '0' }
 @'
-//info bein
+//info begin
 //pass begin::
 //name: Main
 //vert: IncludedVS

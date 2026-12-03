@@ -1,7 +1,6 @@
 #pragma once
 
 #include "RhiFramePoolValidation.h"
-#include "Render/LegacyBuffer.h"
 #include <array>
 #include <cstring>
 #include <vector>
@@ -10,7 +9,7 @@ namespace Ailu::Tests
 {
     struct BufferPoolForcedHash
     {
-        u64 operator()(const Render::BufferDesc &) const { return 17u; }
+        u64 operator()(const Render::BufferCreateDesc &) const { return 17u; }
     };
 
     inline void RunBufferPoolValidation(const std::filesystem::path &output)
@@ -39,8 +38,8 @@ namespace Ailu::Tests
             return desc;
         };
 
-        const auto first_key = NormalizeLegacyBufferDesc(structured(16u, 37u));
-        const auto different_stride = NormalizeLegacyBufferDesc(structured(4u, 148u));
+        const auto first_key = MakeBufferCreateDesc(structured(16u, 37u));
+        const auto different_stride = MakeBufferCreateDesc(structured(4u, 148u));
         auto first = GPUBuffer::CreateSync(first_key, "BUF-10 collision structured stride16");
         auto second = GPUBuffer::CreateSync(different_stride, "BUF-10 collision structured stride4");
         BufferDesc typed_key;
@@ -49,18 +48,18 @@ namespace Ailu::Tests
         typed_key._element_num = 148u;
         typed_key._element_size = 4u;
         typed_key._format = EALGFormat::kALGFormatR32_UINT;
-        typed_key = NormalizeLegacyBufferDesc(typed_key);
-        auto typed_float = typed_key;
-        typed_float._format = EALGFormat::kALGFormatR32_FLOAT;
-        auto typed = GPUBuffer::CreateSync(typed_key, "BUF-10 collision typed uint");
+        auto typed_create = MakeBufferCreateDesc(typed_key);
+        auto typed_float = typed_create;
+        typed_float._default_views._srv->_format = RHI::EPixelFormat::kR32Float;
+        auto typed = GPUBuffer::CreateSync(typed_create, "BUF-10 collision typed uint");
         auto float_typed = GPUBuffer::CreateSync(typed_float, "BUF-10 collision typed float");
         context.EndFrame();
         context.WaitForGpu();
         {
-            THashableResourcePool<BufferDesc, GPUBuffer, BufferPoolForcedHash> collision_pool;
+            THashableResourcePool<BufferCreateDesc, GPUBuffer, BufferPoolForcedHash, BufferCreateDescEqual> collision_pool;
             const auto first_handle = collision_pool.Add(first_key, first);
             const auto second_handle = collision_pool.Add(different_stride, second);
-            const auto typed_handle = collision_pool.Add(typed_key, typed);
+            const auto typed_handle = collision_pool.Add(typed_create, typed);
             const auto float_handle = collision_pool.Add(typed_float, float_typed);
             check(first_handle._key_hash == 17u && second_handle._key_hash == 17u && typed_handle._key_hash == 17u,
                   "BUF-10 actual production pool has forced hash collisions");
@@ -69,10 +68,10 @@ namespace Ailu::Tests
             check(!collision_pool.Get(first_key), "BUF-10 active matching lease remains unavailable");
             collision_pool.Release(first_handle);
             check(!collision_pool.Get(different_stride), "BUF-10 forced collision cannot substitute a different structured stride");
-            auto different_flags = first_key;
-            different_flags._is_create_uav = false;
-            check(!collision_pool.Get(different_flags), "BUF-10 forced collision cannot substitute a different default view set");
-            const auto normalized_implicit = NormalizeLegacyBufferDesc(structured(16u, 37u));
+            auto different_policy = first_key;
+            different_policy._default_views._uav.reset();
+            check(!collision_pool.Get(different_policy), "BUF-10 forced collision cannot substitute a different default view set");
+            const auto normalized_implicit = MakeBufferCreateDesc(structured(16u, 37u));
             const auto first_reused = collision_pool.Get(normalized_implicit);
             check(first_reused && first_reused->_res == first.get(), "BUF-10 implicit and explicit sizes reuse the matching canonical wrapper");
             check(!collision_pool.Get(first_key), "BUF-10 reacquired lease immediately becomes unavailable");
@@ -89,9 +88,9 @@ namespace Ailu::Tests
         // The real frame manager owns leases; only its NewFrame may retire a slot after its final submission Fence.
         frame_pool.NewFrame();
         const u32 original_slot = frame_pool.GetActiveFrameSlot();
-        auto frame_desc = structured(16u, 47u);
+        auto frame_desc = MakeBufferCreateDesc(structured(16u, 47u));
         const auto original_buffer = frame_pool.AllocBuffer(frame_desc);
-        frame_desc._size = 752u;
+        frame_desc._resource._size = 752u;
         const auto active_duplicate = frame_pool.AllocBuffer(frame_desc);
         check(original_buffer._res != active_duplicate._res, "BUF-10 active production frame lease cannot be reused");
         const auto original_handle = original_buffer._res->Handle();

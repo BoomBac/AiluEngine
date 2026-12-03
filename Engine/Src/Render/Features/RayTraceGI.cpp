@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/ShaderInterop.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -51,12 +52,7 @@ namespace Ailu
                 void Add(const T &value)
                 {
                     static_assert(std::is_trivially_copyable_v<T>);
-                    const auto *bytes = reinterpret_cast<const u8 *>(&value);
-                    for (size_t index = 0u; index < sizeof(T); ++index)
-                    {
-                        _value ^= bytes[index];
-                        _value *= 1099511628211ull;
-                    }
+                    _value = ::Ailu::Hash::Fnv1a64(&value, sizeof(value), _value);
                 }
 
                 template<typename T>
@@ -69,7 +65,7 @@ namespace Ailu
                 u64 Value() const { return _value; }
 
             private:
-                u64 _value = 14695981039346656037ull;
+                u64 _value = ::Ailu::Hash::kFnv1a64OffsetBasis;
             };
 
             void AddMaterialHistory(PathTracerHistoryHasher &hasher, const Material *material)

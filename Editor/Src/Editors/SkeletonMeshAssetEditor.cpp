@@ -3,7 +3,7 @@
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
 #include "Assets/Asset.h"
-#include "Common/AssetEditorLayout.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/Mesh.h"
@@ -113,25 +113,6 @@ namespace Ailu::Editor
 
     namespace
     {
-        const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-        const Color kCenterColor = Color(0.08f, 0.09f, 0.10f, 1.0f);
-        const Color kTextColor = Color(0.78f, 0.80f, 0.84f, 1.0f);
-        const Color kMutedTextColor = Color(0.56f, 0.58f, 0.62f, 1.0f);
-
-        void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-        {
-            text->_color = color;
-            text->FontSize(size);
-        }
-
-        UI::Text *AddInfoRow(UI::VerticalBox *parent, const String &label)
-        {
-            auto *row = AssetEditorLayout::AddPropertyRow(parent, label, 100.0f);
-            auto *value = row->AddChild<UI::Text>("-");
-            StyleText(value);
-            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            return value;
-        }
 
         String FormatVector(const Vector3f &value)
         {
@@ -154,7 +135,7 @@ namespace Ailu::Editor
         main->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         main->SetRatio(0.24f);
         auto *tree_border = main->AddChild<UI::Border>();
-        tree_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(tree_border);
         auto *tree = tree_border->AddChild<UI::VerticalBox>();
         tree->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         BuildSkeletonTree(tree);
@@ -162,71 +143,21 @@ namespace Ailu::Editor
         auto *center_right = main->AddChild<UI::SplitView>();
         center_right->SetRatio(0.72f);
         auto *center = center_right->AddChild<UI::Border>();
-        center->_bg_color = kCenterColor;
-        center->_border_color = Color(0.30f, 0.34f, 0.40f, 1.0f);
+        ApplyEditorSurface(center, true);
         center->Thickness(1.0f);
         _preview_image = center->AddChild<UI::Image>();
         _preview_image->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({3.0f, 3.0f, 3.0f, 3.0f});
-        _preview_image->SetWantsMouseEvents(true);
-        _preview_image->SetInteractiveEnabled(true);
-        _preview_image->OnMouseDown() += [this](UI::UIEvent &event)
+        _preview.BindViewportInput(_preview_image, [this](Vector2f local)
         {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            if (event._key_code == EKey::kLBUTTON)
-            {
-                _preview_mouse_down_position = event._mouse_position;
-                _preview_camera_dragged = false;
-                _preview.BeginCameraDrag(event._mouse_position - rect.xy);
-            }
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.BeginCameraPan(event._mouse_position - rect.xy);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseUp() += [this](UI::UIEvent &event)
-        {
-            if (event._key_code == EKey::kLBUTTON)
-            {
-                _preview.EndCameraDrag();
-                if (!_preview_camera_dragged)
-                {
-                    const Vector4f rect = _preview_image->GetArrangeRect();
-                    u16 joint_index = Joint::kInvalidJointIndex;
-                    _preview.PickJoint(event._mouse_position - rect.xy, joint_index);
-                    SelectJoint(joint_index);
-                    RefreshSkeletonTree();
-                }
-            }
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.EndCameraPan();
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseMove() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            const Vector2f local_position = event._mouse_position - rect.xy;
-            if (Input::IsKeyDown(EKey::kLBUTTON))
-            {
-                const Vector2f delta = event._mouse_position - _preview_mouse_down_position;
-                _preview_camera_dragged = _preview_camera_dragged ||
-                                          delta.x * delta.x + delta.y * delta.y > 16.0f;
-            }
-            _preview.DragCamera(local_position);
-            _preview.PanCamera(local_position);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseScroll() += [this](UI::UIEvent &event)
-        {
-            _preview.ZoomCamera(event._scroll_delta);
-            event._is_handled = true;
-        };
+            u16 joint_index = Joint::kInvalidJointIndex;
+            _preview.PickJoint(local, joint_index);
+            SelectJoint(joint_index);
+            RefreshSkeletonTree();
+        });
 
         auto *info_border = center_right->AddChild<UI::Border>();
-        info_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(info_border);
         auto *info_scroll = info_border->AddChild<UI::ScrollView>();
         info_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *info = info_scroll->AddChild<UI::VerticalBox>();
@@ -281,15 +212,15 @@ namespace Ailu::Editor
         _btn_play->OnMouseClick() += [this](UI::UIEvent &event) { TogglePlayback(); event._is_handled = true; };
         auto *stop = add_button("Stop", 52.0f);
         stop->OnMouseClick() += [this](UI::UIEvent &event) { StopPlayback(); event._is_handled = true; };
-        _txt_time = toolbar->AddChild<UI::Text>("0.000s");
-        StyleText(_txt_time, kMutedTextColor);
+        _txt_time = toolbar->AddChild<EditorText>("0.000s");
+        StyleEditorText(_txt_time, true);
         _txt_time->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({8.0f, 0.0f, 0.0f, 0.0f});
     }
 
     void SkeletonMeshAssetEditor::BuildSkeletonTree(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Skeleton");
+        AddSectionTitle(panel, "Skeleton");
         _skeleton_tree = panel->AddChild<UI::TreeView>();
         _skeleton_tree->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         _skeleton_tree->_row_height = 24.0f;
@@ -305,12 +236,12 @@ namespace Ailu::Editor
 
     void SkeletonMeshAssetEditor::BuildInfoPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Mesh");
-        _txt_asset_name = AddInfoRow(panel, "Name");
-        _txt_vertex_count = AddInfoRow(panel, "Vertices");
-        _txt_triangle_count = AddInfoRow(panel, "Triangles");
-        AssetEditorLayout::AddSectionTitle(panel, "Skeleton");
-        auto *skeleton_row = AssetEditorLayout::AddPropertyRow(panel, "Asset", 100.0f);
+        AddSectionTitle(panel, "Mesh");
+        _txt_asset_name = AddInfoRow(panel, "Name", 100.0f);
+        _txt_vertex_count = AddInfoRow(panel, "Vertices", 100.0f);
+        _txt_triangle_count = AddInfoRow(panel, "Triangles", 100.0f);
+        AddSectionTitle(panel, "Skeleton");
+        auto *skeleton_row = AddAssetPropertyRow(panel, "Asset", 100.0f);
         _skeleton_dropdown = skeleton_row->AddChild<UI::ObjectAssetDropdown>(SkeletonAsset::StaticType());
         _skeleton_dropdown->SetAllowNone(true);
         _skeleton_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
@@ -319,14 +250,14 @@ namespace Ailu::Editor
         {
             SelectSkeletonAsset(guid);
         };
-        _txt_skeleton_guid = AddInfoRow(panel, "Guid");
-        _txt_bone_count = AddInfoRow(panel, "Joints");
-        _txt_skeleton_layout = AddInfoRow(panel, "Layout Hash");
-        AssetEditorLayout::AddSectionTitle(panel, "Selected Bone");
-        _txt_selected_bone = AddInfoRow(panel, "Name");
-        _txt_parent = AddInfoRow(panel, "Parent");
-        _txt_children = AddInfoRow(panel, "Children");
-        _txt_bind_position = AddInfoRow(panel, "Bind Position");
+        _txt_skeleton_guid = AddInfoRow(panel, "Guid", 100.0f);
+        _txt_bone_count = AddInfoRow(panel, "Joints", 100.0f);
+        _txt_skeleton_layout = AddInfoRow(panel, "Layout Hash", 100.0f);
+        AddSectionTitle(panel, "Selected Bone");
+        _txt_selected_bone = AddInfoRow(panel, "Name", 100.0f);
+        _txt_parent = AddInfoRow(panel, "Parent", 100.0f);
+        _txt_children = AddInfoRow(panel, "Children", 100.0f);
+        _txt_bind_position = AddInfoRow(panel, "Bind Position", 100.0f);
     }
 
     void SkeletonMeshAssetEditor::Update(f32 dt)

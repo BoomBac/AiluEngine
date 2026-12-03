@@ -74,7 +74,8 @@ kRenderCpuMetrics = ("view_count", "scene_primitive_count", "scene_prepare_count
                      "material_submission_cache_miss_count", "pipeline_intern_count", "material_intern_count",
                      "cpu_render_recording_ms", "driver_transform_ms")
 kSources = ("Test/E2eFrameCapture.h", "Test/E2eBenchmark.py", "Test/E2eBenchmarkCases.json", "Test/E2eBenchmarkTests.py",
-            "Test/GpuMemoryAllocatorBaselineProbe.h",
+            "Test/GpuMemoryAllocatorBaselineProbe.h", "Test/EditorTestHarness.cpp", "Test/EditorHarnessIdentity.cpp",
+            "Editor/Inc/Automation/EditorTestHarness.h", "Editor/CMakeLists.txt",
             "Test/BenchmarkGpuQueries.h", "Test/BenchmarkData.py", "Test/BenchmarkSchema.json", "Test/BenchmarkCases.json",
             "Test/CpuBenchmark.py", "Test/RunBenchmark.py", "Editor/Src/EditorMain.cpp", "Player/Src/PlayerMain.cpp",
             "Player/Src/PlayerApp.cpp", "Engine/Inc/Framework/Common/Application.h", "Engine/Src/Framework/Common/Application.cpp",
@@ -589,7 +590,10 @@ def Build(options, case):
     root = Path(entries["AiluBuildPath"]).resolve()
     if not executable.is_relative_to(root): raise ValueError("Executable outside current build artifact root")
     config = case["configuration"]
-    if case["host"] == "Editor": expected_executable = root / "out/editor/bin/x64" / config.lower() / "Editor.exe"
+    if case["host"] == "Editor":
+        # Production optimized Editor excludes acceptance drivers; select the explicit test executable.
+        host_name = "Editor.exe" if config == "Debug" and executable.name == "Editor.exe" else "EditorTestHarness.exe"
+        expected_executable = root / "out/editor/bin/x64" / config.lower() / host_name
     else: expected_executable = Path(entries["AILU_PLAYER_ARTIFACT_ROOT"]) / "out/player/bin/x64" / config.lower() / "Player.exe"
     if executable != expected_executable.resolve(): raise ValueError("Executable is not the selected build's host target")
     engine = root / "out/engine/lib/x64" / config / ("Engine_d.dll" if config == "Debug" else "Engine.dll")
@@ -605,6 +609,7 @@ def Build(options, case):
     sdk = re.search(r"<WindowsTargetPlatformVersion>([^<]+)", project).group(1)
     return dict(directory=str(build), source_checkout=str(kRepo), executable=str(executable), executable_sha256=Hash(executable),
                 engine=str(engine), engine_sha256=Hash(engine), configuration=config, flags=flags,
+                manifest_tool=str(root / "out/tools/runtime-suite/x64" / config.lower() / "AiluRuntimeSuite.exe"),
                 compiler=compiler_version, sdk=sdk, cmake=cmake_version,
                 engine_project_sha256=Hash(build / "Engine/Engine.vcxproj"))
 
@@ -661,18 +666,11 @@ def Stage(directory, options, case, build):
             if case.get("window_mode") == "background_hidden_window": command.append("--e2e-background")
         if case.get("dynamic"): command.append("--e2e-dynamic")
     else:
-        # Package-relative layout, isolated user data, explicit loose-compatible runtime mode.
-        (runtime / "Data/Inc/Render").mkdir(parents=True)
-        shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInterop.h", runtime / "Data/Inc/Render/ShaderInterop.h")
-        shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInteropTypes.h", runtime / "Data/Inc/Render/ShaderInteropTypes.h")
-        shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInterop.h", project / "Engine/Res/Shaders/ShaderInterop.h")
-        shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInteropTypes.h", project / "Engine/Res/Shaders/Inc/Render/ShaderInteropTypes.h")
-        # Directory junctions are unnecessary: use package-relative directories inside this owned runtime.
-        shutil.copytree(project / "Engine/Res", runtime / "Data/Engine")
-        shutil.copytree(project / "Assets", runtime / "Data/Project")
-        shutil.copy2(project / "Library/AssetDatabase.json", runtime / "Data/Project/AssetDatabase.json")
-        WriteJson(runtime / "player.json", dict(version=1, assetMode="loose_compat", engineRoot="Data/Engine", projectRoot="Data/Project",
-            startupScene="project://Scenes/Baseline3D.almap", windowWidth=704, windowHeight=384, developmentMode=True,
+        from PlayerBenchmarkManifest import StagePlayerData
+        scene_uri = "project://Scenes/" + case["scene"] + ".almap"
+        StagePlayerData(runtime, project / "Engine/Res", project / "Assets", scene_uri, kRepo, build["manifest_tool"])
+        WriteJson(runtime / "player.json", dict(version=1, assetMode="manifest_v1", manifest="Data/Manifest.json",
+            engineRoot="Data/Engine", projectRoot="Data/Project", startupScene=scene_uri, windowWidth=704, windowHeight=384, developmentMode=True,
             userDataRoot=str(directory / "user-data")))
         command = [str(runtime / "Player.exe"), "--e2e-capture", str(options.warmup_frames), str(options.sample_frames), str(native)]
     source_scene = project / "Assets/Scenes" / (case["scene"] + ".almap")

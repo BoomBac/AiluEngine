@@ -1,3 +1,4 @@
+#include "BinaryBlob.h"
 #include "Assets/TextureArtifact.h"
 
 #include "Framework/Common/Log.h"
@@ -8,26 +9,12 @@
 
 namespace Ailu
 {
+    using AssetBinary::AppendValue;
+    using AssetBinary::ReadValue;
+
     namespace
     {
         using namespace Render;
-
-        template<typename T>
-        void AppendValue(Vector<u8> &data, const T &value)
-        {
-            const auto *begin = reinterpret_cast<const u8 *>(&value);
-            data.insert(data.end(), begin, begin + sizeof(T));
-        }
-
-        template<typename T>
-        bool ReadValue(std::span<const u8> data, size_t &offset, T &value)
-        {
-            if (offset > data.size() || sizeof(T) > data.size() - offset)
-                return false;
-            memcpy(&value, data.data() + offset, sizeof(T));
-            offset += sizeof(T);
-            return true;
-        }
 
         void AppendVector(Vector<u8> &data, const Vector3f &value)
         {
@@ -165,7 +152,8 @@ namespace Ailu
 
     Ref<Render::Texture2D> CreateTextureFromArtifact(const TextureArtifact &artifact)
     {
-        if (artifact._desc._mip_count == 0u || artifact._subresources.size() != artifact._desc._mip_count)
+        if (artifact._desc._dimension != Render::ETextureDimension::kTex2D || artifact._desc._array_size != 1u || artifact._desc._depth != 1u ||
+            artifact._desc._mip_count == 0u || artifact._subresources.size() != artifact._desc._mip_count)
             return nullptr;
         TextureDesc desc;
         desc._width = artifact._desc._width;

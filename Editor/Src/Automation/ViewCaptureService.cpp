@@ -78,9 +78,7 @@ namespace Ailu
 
             bool IsPng(const std::filesystem::path &path)
             {
-                String extension = path.extension().string();
-                std::transform(extension.begin(), extension.end(), extension.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const String extension = StringUtils::ToLowerAscii(path.extension().string());
                 return extension == ".png";
             }
         }// namespace

@@ -42,7 +42,7 @@ def Main():
 
     def Rpc(method, arguments=None, expected=True):
         request = dict(request_id=len(records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=True, caller='ThemeAcceptance'))
+                       context=dict(caller='ThemeAcceptance'))
         with open(session['pipe_name'], 'r+b', buffering=0) as pipe:
             payload = json.dumps(request).encode()
             pipe.write(struct.pack('<I', len(payload)) + payload)

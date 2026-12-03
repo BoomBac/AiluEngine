@@ -53,19 +53,12 @@ namespace Ailu
                 auto btn = Editor::AddButtonRow(context._content, "Color", FormatColorButtonText(Vector4f(comp->_color.r, comp->_color.g, comp->_color.b, comp->_color.a), true));
                 btn->OnMouseClick() += [comp, btn](UIEvent &e)
                 {
-                    auto color_picker = MakeRef<ColorPicker>(Vector4f(comp->_color.r, comp->_color.g, comp->_color.b, comp->_color.a));
-                    color_picker->Name("SpriteColor");
-                    color_picker->GetSlot()->Size({320.0f, 240.0f});
-                    color_picker->OnValueChanged() += [comp, btn](Vector4f color)
+                    ShowEditorColorPicker(e._current_target, comp->_color, "SpriteColor", [comp, btn](Color color)
                     {
                         comp->_color = Color(color.x, color.y, color.z, color.w);
                         btn->SetText(FormatColorButtonText(color, true));
                         SceneMgr::Get().MarkCurSceneDirty();
-                    };
-                    auto abs_rect = e._current_target->GetArrangeRect();
-                    Vector2f show_pos = abs_rect.xy;
-                    show_pos.y += abs_rect.w;
-                    UIManager::Get()->ShowPopupAt(show_pos.x, show_pos.y, color_picker);
+                    });
                 };
             }
 

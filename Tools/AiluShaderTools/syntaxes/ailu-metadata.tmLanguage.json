@@ -4,7 +4,7 @@
     "patterns": [
         {
             "name": "meta.ailu.metadata.hlsl",
-            "begin": "(?i)^\\s*(//\\s*info\\s+(?:begin|bein))\\s*$",
+            "begin": "(?i)^\\s*(//\\s*info\\s+begin)\\s*$",
             "beginCaptures": {
                 "1": {
                     "name": "keyword.control.ailu.marker.hlsl"

@@ -366,19 +366,15 @@ namespace Ailu
                 {
                     if (element_index >= lens_flare->_elements.size())
                         return;
-                    auto picker = MakeRef<UI::ColorPicker>(lens_flare->_elements[element_index]._color);
-                    picker->Name(std::format("LensFlareElementColor_{}", element_index));
-                    picker->GetSlot()->Size({320.0f, 240.0f});
-                    picker->OnValueChanged() += [lens_flare, element_index, context, color_button](Vector4f value)
+                    ShowEditorColorPicker(event._current_target, Color(lens_flare->_elements[element_index]._color),
+                        std::format("LensFlareElementColor_{}", element_index), [lens_flare, element_index, context, color_button](Color value)
                     {
                         if (element_index >= lens_flare->_elements.size())
                             return;
                         lens_flare->_elements[element_index]._color = value;
                         color_button->SetText(FormatColorButtonText(value, true));
                         context.MarkSceneDirty();
-                    };
-                    const Vector4f rect = event._current_target->GetArrangeRect();
-                    UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, picker);
+                    });
                     event._is_handled = true;
                 };
 

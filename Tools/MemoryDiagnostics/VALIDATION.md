@@ -12,7 +12,7 @@
 | L1 VMMap (`capture --level 1`, `import`) | **PASS** | **PASS (import)** / **BLOCKED (live VMMap)** | Live requires `vmmap64.exe` / `vmmap.exe` (user EULA). Offline CSV import & exact reconciliation pass. |
 | L2 Heap (`run --level 2`, `--freeze --authorize-freeze`, `import`) | **PASS** | **PASS (import/unit)** / **SKIPPED (live CDB/UMDH)** | Live requires `cdb.exe`, `umdh.exe`, `llvm-symbolizer.exe`, `llvm-pdbutil.exe`. Non-UST attach exits `3`. |
 | L3 Virtual Memory / WDDM (`capture --level 3`, `run --level 3`) | **PASS** | **PASS (`snapshot_only`)** / **SKIPPED (CDB trace)** | Read-only `VirtualQueryEx` + `QueryWorkingSetEx` works without debugger; CDB/VAD trace requires `cdb.exe` + VS BuildTools + Debuggers SDK. |
-| Engine Telemetry & Automation (`memory.stats`, `memory.status`, `memory.snapshot`, `memory.inventory`) | **PASS** | **PASS** | Read-only main-thread safe point; bounded snapshot cache (`capacity=8`, `ttl=120s`); path-restricted `.json` export. |
+| Engine Telemetry & Automation (`memory.stats`, `memory.snapshot`, `memory.inventory`) | **PASS** | **PASS** | Read-only main-thread safe point; bounded snapshot cache (`capacity=8`, `ttl=120s`); path-restricted `.json` export. |
 | Offline Analysis (`reconcile`, `diff`, `growth`, `top`, `report`) | **PASS** | **PASS** | Pure offline artifact replay; rejects cross-sample equating and tracks coverage drift. |
 | Benchmark Integration (`Test/RunBenchmark.py`, `adapter="memory"`) | **PASS (M6)** | **NOT_RUN (M7)** | Reuses `Test/RunBenchmark.py`; 7 Editor cases verified in M6 (no benchmark changes in M7). |
 | Non-Windows OS (Linux/macOS) | **UNSUPPORTED** | **UNSUPPORTED** | Explicitly out of scope for v1 (Windows/DX12 only). |
@@ -46,7 +46,7 @@
 
 ## 4. Overhead, Limits, Config & Symbol Caveats
 
-- **Overhead**: L0/L1 and Automation `memory.stats`/`memory.status`/`memory.snapshot` perform bounded O(1)/bounded-registry reads on the main thread without enabling `_track_leaks` or calling `WaitForGpu()`. In M6 `memory.overhead` (`Baseline3D` Debug), baseline jitter was `2.4799 ms` vs L0 delta `+0.317 ms`, correctly classified as `uncertain_noise_exceeds_target`.
+- **Overhead**: L0/L1 and Automation `memory.stats`/`memory.snapshot` perform bounded O(1)/bounded-registry reads on the main thread without enabling `_track_leaks` or calling `WaitForGpu()`. In M6 `memory.overhead` (`Baseline3D` Debug), baseline jitter was `2.4799 ms` vs L0 delta `+0.317 ms`, correctly classified as `uncertain_noise_exceeds_target`.
 - **Release vs Debug**: Non-Debug builds disable per-allocation `Allocator` tracking (`detailed_tracking_available=false` with explicit reason) and omit D3D12 Debug Layer overhead.
 - **Symbols**: PDB matching strictly verifies CodeView `GUID + Age` via `llvm-pdbutil.exe` and defaults to `--offline` (never fabricates source lines on mismatch).
 - **Failure Recovery**: Exit codes `0` (usable `success`/`partial`), `2` (invalid args/input), `3` (blocked tool/auth/UST/permissions), `4` (capture/timeout failure). Always preserves `manifest.json`, `validation.json`, and `logs/`, stops only verified owned child PIDs, and never alters global registry/ETW settings.

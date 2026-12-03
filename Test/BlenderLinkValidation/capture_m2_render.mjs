@@ -28,8 +28,7 @@ async function rpc(method, arguments_ = {}) {
     pipe.once('error', error => finish(error));
     pipe.once('connect', () => {
       const body = Buffer.from(JSON.stringify({request_id: ++requestId, method, arguments: arguments_,
-        context: {caller: 'Blender Link M2 render oracle', allow_write: true,
-          allow_destructive: true, interactive: false}}));
+        context: {caller: 'Blender Link M2 render oracle', interactive: false}}));
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
       pipe.write(Buffer.concat([header, body]));

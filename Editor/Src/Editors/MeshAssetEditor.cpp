@@ -1,7 +1,7 @@
 #include "Editors/MeshAssetEditor.h"
 
 #include "Assets/Asset.h"
-#include "Common/AssetEditorLayout.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Interface/IParser.h"
@@ -17,25 +17,7 @@ namespace Ailu::Editor
 {
     namespace
     {
-        const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-        const Color kCenterColor = Color(0.08f, 0.09f, 0.10f, 1.0f);
-        const Color kTextColor = Color(0.78f, 0.80f, 0.84f, 1.0f);
-        const Color kMutedTextColor = Color(0.56f, 0.58f, 0.62f, 1.0f);
 
-        void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-        {
-            text->_color = color;
-            text->FontSize(size);
-        }
-
-        UI::Text *AddInfoRow(UI::VerticalBox *parent, const String &label)
-        {
-            auto *row = AssetEditorLayout::AddPropertyRow(parent, label, 100.0f);
-            auto *value = row->AddChild<UI::Text>("-");
-            StyleText(value);
-            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            return value;
-        }
     }
 
     MeshAssetEditor::MeshAssetEditor() : AssetEditor("Mesh Editor", {1120.0f, 720.0f})
@@ -55,51 +37,15 @@ namespace Ailu::Editor
         main->SetRatio(0.70f);
 
         auto *center = main->AddChild<UI::Border>();
-        center->_bg_color = kCenterColor;
-        center->_border_color = Color(0.30f, 0.34f, 0.40f, 1.0f);
+        ApplyEditorSurface(center, true);
         center->Thickness(1.0f);
         _preview_image = center->AddChild<UI::Image>();
         _preview_image->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({3.0f, 3.0f, 3.0f, 3.0f});
-        _preview_image->SetWantsMouseEvents(true);
-        _preview_image->SetInteractiveEnabled(true);
-        _preview_image->OnMouseDown() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            if (event._key_code == EKey::kLBUTTON)
-                _preview.BeginCameraDrag(event._mouse_position - rect.xy);
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.BeginCameraPan(event._mouse_position - rect.xy);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseUp() += [this](UI::UIEvent &event)
-        {
-            if (event._key_code == EKey::kLBUTTON)
-                _preview.EndCameraDrag();
-            else if (event._key_code == EKey::kRBUTTON)
-                _preview.EndCameraPan();
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseMove() += [this](UI::UIEvent &event)
-        {
-            if (_preview_image == nullptr)
-                return;
-            const Vector4f rect = _preview_image->GetArrangeRect();
-            const Vector2f local_position = event._mouse_position - rect.xy;
-            _preview.DragCamera(local_position);
-            _preview.PanCamera(local_position);
-            event._is_handled = true;
-        };
-        _preview_image->OnMouseScroll() += [this](UI::UIEvent &event)
-        {
-            _preview.ZoomCamera(event._scroll_delta);
-            event._is_handled = true;
-        };
+        _preview.BindViewportInput(_preview_image);
 
         auto *right_border = main->AddChild<UI::Border>();
-        right_border->_bg_color = kPanelColor;
+        ApplyEditorSurface(right_border);
         auto *right_scroll = right_border->AddChild<UI::ScrollView>();
         right_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *right = right_scroll->AddChild<UI::VerticalBox>();
@@ -131,33 +77,33 @@ namespace Ailu::Editor
         _btn_grid->OnMouseClick() += [this](UI::UIEvent &event) { ToggleGrid(); event._is_handled = true; };
         _btn_wireframe = add_button("Wire: Off", 72.0f);
         _btn_wireframe->OnMouseClick() += [this](UI::UIEvent &event) { ToggleWireframe(); event._is_handled = true; };
-        auto *status = toolbar->AddChild<UI::Text>("Mesh preview");
-        StyleText(status, kMutedTextColor);
+        auto *status = toolbar->AddChild<EditorText>("Mesh preview");
+        StyleEditorText(status, true);
         status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin({8.0f, 0.0f, 0.0f, 0.0f});
     }
 
     void MeshAssetEditor::BuildInfoPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Mesh");
+        AddSectionTitle(panel, "Mesh");
         _info_root = panel->AddChild<UI::VerticalBox>();
         _info_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        _txt_asset_name = AddInfoRow(_info_root, "Name");
-        _txt_asset_path = AddInfoRow(_info_root, "Asset Path");
-        _txt_source_path = AddInfoRow(_info_root, "Source");
-        _txt_asset_guid = AddInfoRow(_info_root, "GUID");
-        _txt_vertex_count = AddInfoRow(_info_root, "Vertices");
-        _txt_triangle_count = AddInfoRow(_info_root, "Triangles");
-        _txt_submesh_count = AddInfoRow(_info_root, "Submeshes");
-        _txt_uv_channels = AddInfoRow(_info_root, "UV Channels");
-        _txt_attributes = AddInfoRow(_info_root, "Attributes");
-        _txt_bounds = AddInfoRow(_info_root, "Bounds");
-        _txt_derived_data = AddInfoRow(_info_root, "Derived Data");
+        _txt_asset_name = AddInfoRow(_info_root, "Name", 100.0f);
+        _txt_asset_path = AddInfoRow(_info_root, "Asset Path", 100.0f);
+        _txt_source_path = AddInfoRow(_info_root, "Source", 100.0f);
+        _txt_asset_guid = AddInfoRow(_info_root, "GUID", 100.0f);
+        _txt_vertex_count = AddInfoRow(_info_root, "Vertices", 100.0f);
+        _txt_triangle_count = AddInfoRow(_info_root, "Triangles", 100.0f);
+        _txt_submesh_count = AddInfoRow(_info_root, "Submeshes", 100.0f);
+        _txt_uv_channels = AddInfoRow(_info_root, "UV Channels", 100.0f);
+        _txt_attributes = AddInfoRow(_info_root, "Attributes", 100.0f);
+        _txt_bounds = AddInfoRow(_info_root, "Bounds", 100.0f);
+        _txt_derived_data = AddInfoRow(_info_root, "Derived Data", 100.0f);
     }
 
     void MeshAssetEditor::BuildImportPanel(UI::VerticalBox *panel)
     {
-        AssetEditorLayout::AddSectionTitle(panel, "Import Settings");
+        AddSectionTitle(panel, "Import Settings");
         _import_root = panel->AddChild<UI::VerticalBox>();
         _import_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
     }
@@ -168,8 +114,11 @@ namespace Ailu::Editor
         if (_mesh == nullptr || _preview_image == nullptr)
             return;
         const Vector4f rect = _preview_image->GetArrangeRect();
-        if (_preview.SetViewportSize({rect.z, rect.w}))
+        if (_preview.SetViewportSize({rect.z, rect.w}) || _preview.IsRenderPending())
+        {
             _preview.Render();
+            _preview_image->InvalidatePaint();
+        }
         _preview_image->SetTexture(_preview.GetRenderTexture());
     }
 

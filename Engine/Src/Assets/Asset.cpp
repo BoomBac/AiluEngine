@@ -27,6 +27,9 @@ namespace Ailu
         _asset_path = other._asset_path;
         _asset_type = other._asset_type;
         _name = other._name;
+        _domain = other._domain;
+        _artifact_key = other._artifact_key;
+        _dependencies = other._dependencies;
     }
 
     void Asset::AssignGuid(const Guid &guid)

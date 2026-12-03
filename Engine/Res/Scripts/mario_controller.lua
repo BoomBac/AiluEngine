@@ -37,7 +37,7 @@ function script:on_create()
     end)
 
     self._move_subscription = input:on_value_changed("Move", function(value)
-        -- Move is polled in OnUpdate because an Axis1D value must be applied
+        -- Move is polled in on_update because an Axis1D value must be applied
         -- every frame while the key is held.
         self._last_move_value = value
     end)

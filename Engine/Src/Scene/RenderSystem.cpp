@@ -374,12 +374,6 @@ namespace Ailu
                 system->CancelStaticDiffuseProbeBake();
                 return;
             }
-            resources.RegisterResource(asset_path, bake_data);
-            if (previous_asset != nullptr)
-            {
-                auto &registry = resources.GetMutableAssetRegistry();
-                registry.Publish(registry.GetOrCreateHandle<Object>(asset->GetGuid()), std::static_pointer_cast<const Object>(bake_data), asset->_artifact_key);
-            }
             asset->MarkSaved(asset->GetRevision());
             scene->GetRegister().GetComponent<CLightProbeGroup>(state->_group)->_baked_data = asset->GetGuid();
             scene->MarkEdited();

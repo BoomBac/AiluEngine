@@ -388,7 +388,7 @@ namespace Ailu::Render
             material->SetVector("_DebugDepthParams", Vector4f(near_plane, far_plane,
                 cam.Type() == ECameraType::kPerspective ? 1.0f : 0.0f, depth_params_valid ? 1.0f : 0.0f));
             const u16 source_view_index = 0u;
-            const auto source_dimension = graph.GetTextureDesc(thumbnail._source_handle)._dimension;
+            const auto source_dimension = TextureDimensionFromPoolKey(graph.GetTextureCreateDesc(thumbnail._source_handle)._key);
             const bool source_is_array = source_dimension == ETextureDimension::kTex2DArray ||
                 source_dimension == ETextureDimension::kCube || source_dimension == ETextureDimension::kCubeArray;
             const u16 blit_pass_index = DebugTexturePreviewPassIndex(thumbnail._source_desc._format, source_is_array);
@@ -652,7 +652,7 @@ namespace Ailu::Render
         if ((!source_is_depth && display_mode > 4u) || (source_is_depth && (display_mode < 5u || display_mode > 6u)) ||
             exposure_index > 4u || color_space_mode > 1u)
             return;
-        const auto source_dimension = graph.GetTextureDesc(source_handle)._dimension;
+        const auto source_dimension = TextureDimensionFromPoolKey(graph.GetTextureCreateDesc(source_handle)._key);
         const bool source_is_array = source_dimension == ETextureDimension::kTex2DArray ||
             source_dimension == ETextureDimension::kCube || source_dimension == ETextureDimension::kCubeArray;
         const u16 blit_pass_index = DebugTexturePreviewPassIndex(source_desc._format, source_is_array);

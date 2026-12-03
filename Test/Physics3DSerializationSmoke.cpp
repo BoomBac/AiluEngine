@@ -508,7 +508,6 @@ namespace
             asset->_p_obj = object;
             Asset *registered = resources.RegisterAsset(std::move(asset));
             Check(registered != nullptr, "register in-memory Prefab asset");
-            resources.RegisterResource(registered->_asset_path, object);
             return registered;
         };
         Asset *first_material_asset = register_fixture(first_material_guid, "project://prefab-test/first.alasset", first_material);
@@ -587,7 +586,6 @@ namespace
               "Prefab Refresh removes only components no longer present in document");
         for (Asset *asset : {first_material_asset, second_material_asset, mesh_asset})
         {
-            resources.UnRegisterResource(asset->_asset_path);
             resources.UnRegisterAsset(asset);
         }
     }

@@ -24,8 +24,9 @@ namespace Ailu
 	namespace Editor
 	{
 		class RenderView;
-        class CommonView;
         class EditorProgressPanel;
+        class EditorDebugImGuiPanels;
+        struct ResourceBrowserState;
         class EditorProjectButton;
 		class EditorLayer : public Layer
 		{
@@ -41,15 +42,12 @@ namespace Ailu
 			void OnUpdate(f32 dt) override;
 			void OnImguiRender() override;
 
-			void Begin();
-			void End();
 			Vector2f     _viewport_size;
 			Render::PickFeature _pick;
 			Render::EditorDebugFeature _editor_debug;
-            Vector4f _scene_vp_rect;
 
 		private:
-            void ProcessTransformGizmo();
+            friend class EditorDebugImGuiPanels;
             void BuildEditorChrome();
             void UpdateEditorChrome(f32 dt);
             void BuildToolRail();
@@ -73,6 +71,7 @@ namespace Ailu
             void UpdateAutoCapture();
 		private:
 			Scope<EditorProgressPanel> _progress_panel;
+            Scope<ResourceBrowserState> _resource_browser;
             Ref<UI::Widget> _main_widget = nullptr;
             Ref<UI::Widget> _toolbar_widget = nullptr;
             Ref<UI::Widget> _status_bar_widget = nullptr;
@@ -126,13 +125,6 @@ namespace Ailu
             i64 _auto_capture_frame = -1;
             i64 _auto_capture_tick = 0;
             bool _auto_capture_done = false;
-			//transform gizmo
-            i16 _transform_gizmo_type = -1;
-            bool _is_transform_gizmo_snap = false;
-            bool _is_transform_gizmo_world = true;
-            bool _is_begin_gizmo_transform = false;
-            bool _is_end_gizmo_transform = true;
-            Vector<Transform> _old_trans;
             ECS::Entity _selected_entity = ECS::kInvalidEntity;
             Delegate<>::Handle _selection_changed_handle = Delegate<>::kInvalidHandle;
             Delegate<const std::filesystem::path &>::Handle _file_changed_handle =

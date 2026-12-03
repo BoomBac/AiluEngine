@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include "RHI/Types/CoreTypes.h"
 #include <cstddef>
 #include <cstdint>
@@ -30,7 +32,6 @@ namespace Ailu::RHI
         bool _supports_acceleration_structure = true;
     };
 
-    inline BufferDesc NormalizeBufferDesc(BufferDesc desc) noexcept { return desc; }
 
     inline const char *ValidateBufferDesc(const BufferDesc &desc) noexcept
     {
@@ -90,22 +91,18 @@ namespace Ailu::RHI
 
     inline bool CanonicalBufferEqual(const BufferDesc &left, const BufferDesc &right) noexcept
     {
-        const auto a = NormalizeBufferDesc(left);
-        const auto b = NormalizeBufferDesc(right);
+        const auto &a = left;
+        const auto &b = right;
         return a._size == b._size && a._usage == b._usage && a._memory == b._memory;
     }
 
     inline std::size_t CanonicalBufferHash(const BufferDesc &input) noexcept
     {
-        const auto desc = NormalizeBufferDesc(input);
-        std::uint64_t hash = 14695981039346656037ull;
+        const auto &desc = input;
+        std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
         const auto combine = [&hash](std::uint64_t value)
         {
-            for (std::uint32_t byte_index = 0; byte_index < 8; ++byte_index)
-            {
-                hash ^= (value >> (byte_index * 8)) & 255u;
-                hash *= 1099511628211ull;
-            }
+            hash = Hash::Fnv1a64Value(hash, value);
         };
         combine(desc._size);
         combine(static_cast<std::uint16_t>(desc._usage));

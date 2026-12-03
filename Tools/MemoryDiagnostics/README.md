@@ -1,6 +1,6 @@
 # AiluEngine Memory Diagnostics
 
-Standalone Windows memory diagnostics CLI (`memory_diag.py`, Python standard library) plus optional bounded read-only Engine/Editor telemetry (`memory.stats`, `memory.status`, `memory.snapshot`, `memory.inventory`).
+Standalone Windows memory diagnostics CLI (`memory_diag.py`, Python standard library) plus optional bounded read-only Engine/Editor telemetry (`memory.stats`, `memory.snapshot`, `memory.inventory`).
 
 For cold-agent triage steps, see [docs/agent-playbook.md](docs/agent-playbook.md). For reconciliation, comparability, and rule definitions, see [docs/analysis_rules.md](docs/analysis_rules.md). For validation status and support matrix, see [VALIDATION.md](VALIDATION.md).
 
@@ -98,7 +98,7 @@ When `Editor.exe` is running with the Automation pipe active, `EditorAutomationR
 
 | Method | Purpose | Key Arguments |
 |---|---|---|
-| `memory.stats` / `memory.status` | O(1) process, allocator, DXGI, pools, CPU assets, GPU summary + `freshness`, `scope`, `availability` | `include_gpu` (bool) |
+| `memory.stats` | O(1) process, allocator, DXGI, pools, CPU assets, GPU summary + `freshness`, `scope`, `availability` | `include_gpu` (bool) |
 | `memory.snapshot` | Capture bounded read-only DTO (`kMemoryTelemetrySnapshotCacheCapacity=8`, default TTL `120s`) and return `snapshot_id` + `sampling_interval` | `include_gpu` (bool), `ttl_sec` ([1, 600]) |
 | `memory.inventory` | Page or filter (`domain`, `owner`, `type`) consistently against `snapshot_id`, or export `.json` inside the controlled artifact directory | `snapshot_id`, `domain` (`all`/`gpu_resource`/`pool`/`cpu_asset`), `owner`, `type`, `max_entries` ([1, 1024] inline / [1, 8192] export), `offset`, `include_retiring`, `output_path` |
 

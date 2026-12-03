@@ -22,7 +22,7 @@ kProtected = ("Editor/EngineConfig.json", "Editor/EditorConfig.json", "Editor/do
               "Engine/Res/Materials/StandardPBR.alasset", "FileAppender_log.txt", "imgui.ini", "render_graph.dot", "render_graph_timeline.dot")
 kSourceFiles = ("Test/RunBenchmark.py", "Test/RunBenchmark.ps1", "Test/BenchmarkData.py", "Test/AnalyzeBenchmark.py", "Test/BenchmarkSchema.json",
                 "Test/BenchmarkCases.json", "Test/RunRhiValidation.ps1", "Test/RunRhiEditorBaseline.ps1", "Test/AnalyzeRhiPerformance.py",
-                "Test/CompareRhiPerformance.py", "Editor/Src/EditorMain.cpp", "Editor/Inc/Automation/BenchmarkFrameCapture.h",
+                "Test/CompareBenchmark.py", "Test/PlayerBenchmarkManifest.py", "Editor/Src/EditorMain.cpp", "Editor/Inc/Automation/BenchmarkFrameCapture.h",
                 "Test/RhiValidation.cpp", "Test/RhiPerformanceValidation.h", "Test/RenderCpuBenchmarkDriver.h",
                 "Engine/Inc/Render/ShaderInterop.h", "Engine/Inc/Render/ShaderInteropTypes.h", "CMakePresets.json")
 

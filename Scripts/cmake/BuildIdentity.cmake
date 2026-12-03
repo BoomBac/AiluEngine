@@ -9,7 +9,7 @@ function(ailu_add_build_identity target)
     # Freeze configure-time compiler/options, then sample source provenance immediately before compiling this target.
     set(build_options "")
     foreach(option IN ITEMS AILU_WITH_IMGUI AILU_ENABLE_LUA_SCRIPTING AILU_ENABLE_TRACY AILU_TRACY_ON_DEMAND AILU_ENABLE_ASSERTS
-            AILU_ENABLE_ENGINE_PROFILER AILU_ENABLE_D3D_DEBUG_LAYER AILU_ENABLE_PIX_MARKERS AILU_WITH_STREAMLINE AILU_WITH_FSR AILU_WITH_OIDN_GPU)
+            AILU_ENABLE_EDITOR_TEST_HARNESSES AILU_ENABLE_ENGINE_PROFILER AILU_ENABLE_D3D_DEBUG_LAYER AILU_ENABLE_PIX_MARKERS AILU_WITH_STREAMLINE AILU_WITH_FSR AILU_WITH_OIDN_GPU)
         string(APPEND build_options "${option}=${${option}},")
     endforeach()
     set(identity_input "set(component [==[${target}]==])\nset(product_version [==[${AILU_PRODUCT_VERSION}]==])\n")

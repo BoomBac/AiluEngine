@@ -139,7 +139,6 @@ namespace Ailu
             Texture3D *_debug_light_texture = nullptr;
             bool _scratch_is_cur_a = true;
             AssetRef<ComputeShader> _volumetric_fog_cs;
-            AssetRef<ComputeShader> _max_z_cs;
             Vector3UInt _voxel_num = Vector3UInt(170, 90, 96);
         };
 
@@ -169,7 +168,6 @@ namespace Ailu
             Texture3D *_medium_texture = nullptr;
         private:
             AssetRef<ComputeShader> _volumetric_fog;
-            AssetRef<ComputeShader> _max_z_cs;
             ComputeShaderKernelId _light_injection_kernel = kInvalidComputeShaderKernelId;
             bool _local_light_overflow = false;
             ComputeShaderKernelId _local_light_kernel = kInvalidComputeShaderKernelId;

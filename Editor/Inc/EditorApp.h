@@ -103,27 +103,6 @@ namespace Ailu
             Color _output_editor_color = Color(0.40f, 0.82f, 1.0f, 1.0f);
         };
 
-        ASTRUCT()
-        struct TestObj
-        {
-            GENERATED_BODY()
-            APROPERTY()
-            String _name;
-            APROPERTY()
-            Object _p;
-            APROPERTY()
-            Vector<u32> _nums;
-            APROPERTY()
-            Vector<Object> _objs;
-            APROPERTY()
-            Vector2f _v2;
-            APROPERTY()
-            Vector3f _v3;
-            APROPERTY()
-            Vector4f _v4;
-        };
-
-        class InputLayer;
         class SceneLayer;
         class LauncherRecentList;
         class FirstPersonCameraController;
@@ -133,7 +112,6 @@ namespace Ailu
         class ViewCaptureService;
         class AutomationGameplayService;
         class AgentDockService;
-        struct LauncherHandoffSmokeContext;
 
         enum class EEditorLauncherState : u8
         {
@@ -182,7 +160,6 @@ namespace Ailu
 
         class EditorApp : public Ailu::Application
         {
-            friend struct LauncherHandoffSmokeContext;
             DECLARE_DELEGATE(on_file_changed, const std::filesystem::path &);
 
         public:
@@ -226,14 +203,7 @@ namespace Ailu
             const std::optional<ProjectHandoffFailure> &LastHandoffFailure() const { return _last_handoff_failure; }
             const String &InitializationErrorCode() const { return _initialization_error_code; }
             const String &InitializationErrorMessage() const { return _initialization_error_message; }
-            bool LauncherInputSmokePassed() const
-            {
-                return _launcher_input_smoke_passed && _launcher_enter_smoke_passed && _launcher_tab_smoke_passed;
-            }
-            bool LauncherTemplateCreateSmokePassed() const { return _launcher_template_create_smoke_passed; }
             bool LauncherTemplateCloseSmokePassed() const { return _launcher_template_close_smoke_passed; }
-            bool LauncherWindowSmokePassed() const { return _launcher_window_smoke_passed; }
-            bool LauncherHandoffSmokePassed() const { return _launcher_handoff_smoke_passed; }
             bool HasLauncherOpenRequest() const { return _launcher_open_request.has_value(); }
             const ProjectPreflightResult *LauncherOpenRequest() const
             {
@@ -242,10 +212,10 @@ namespace Ailu
             void StartProgressDemo();
             PluginManager *GetPluginManager() { return _plugin_manager.get(); }
         private:
+            int InitializeLauncherShell(const ApplicationDesc &desc, const ApplicationInitContext &init_ctx);
             void OnEvent(Event &event) final;
             bool OnGetFocus(WindowFocusEvent &e) final;
             bool OnLostFocus(WindowLostFocusEvent &e) final;
-            bool OnWindowMinimize(WindowMinimizeEvent &e) final;
             bool OnWindowResize(WindowResizeEvent &e) final;
             void LoadEditorConfig(ApplicationDesc &desc, bool from_launcher_handoff = false);
             void LoadEditorResource();
@@ -278,7 +248,6 @@ namespace Ailu
                                          String &out_error_code, String &out_error_message);
             void RollbackProjectStages(bool restore_launcher_ui);
             void SaveAutomationSessionIfActive();
-            void TickLauncherHandoffSmoke();
             void BrowseLauncherProjects();
             void BrowseLauncherProjectParent();
             void UpdateLauncherProjectPathPreview();
@@ -293,7 +262,6 @@ namespace Ailu
             inline static WString s_editor_config_seed;
             inline static WString s_editor_root_path;
             EditorLayer *_p_editor_layer = nullptr;
-            InputLayer *_p_input_layer = nullptr;
             SceneLayer *_p_scene_layer = nullptr;
             ApplicationDesc _desc;
             ApplicationDesc _handoff_desc;
@@ -337,7 +305,6 @@ namespace Ailu
             bool _stage_assets_mounted = false;
             bool _stage_runtime_services = false;
             bool _stage_imgui_attached = false;
-            bool _stage_input_layer_pushed = false;
             bool _stage_editor_layer_pushed = false;
             bool _stage_ui_mode_switched = false;
             bool _stage_mt_switched = false;
@@ -384,30 +351,15 @@ namespace Ailu
             UI::InputBlock *_launcher_project_parent_input = nullptr;
             UI::Text *_launcher_project_path_preview = nullptr;
             UI::Text *_launcher_create_status = nullptr;
-            u32 _launcher_button_click_count = 0u;
-            bool _launcher_input_smoke_passed = false;
-            bool _launcher_enter_smoke_passed = false;
-            bool _launcher_tab_smoke_passed = false;
-            bool _launcher_request_smoke_passed = false;
-            bool _launcher_window_smoke_passed = false;
-            bool _launcher_handoff_smoke_passed = false;
-            Scope<LauncherHandoffSmokeContext> _launcher_handoff_smoke;
-            bool _launcher_template_create_smoke_passed = false;
             bool _launcher_template_close_smoke_passed = false;
             bool _launcher_template_close_smoke_mode = false;
             bool _launcher_template_close_smoke_observed_copy = false;
             WString _launcher_template_close_smoke_parent;
             std::filesystem::path _launcher_template_root;
-            bool _launcher_minimize_seen = false;
-            u32 _launcher_resize_event_count = 0u;
-            Delegate<>::Handle _launcher_input_smoke_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _launcher_template_create_smoke_handle = Delegate<>::kInvalidHandle;
-            Delegate<>::Handle _launcher_window_smoke_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _launcher_create_poll_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _launcher_handoff_poll_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _launcher_after_update_handle = Delegate<>::kInvalidHandle;
-            Delegate<>::Handle _launcher_handoff_smoke_handle = Delegate<>::kInvalidHandle;
-            std::thread _launcher_restore_thread;
             std::thread _launcher_create_thread;
             std::atomic_bool _launcher_create_cancel_requested = false;
             std::atomic_bool _launcher_create_result_ready = false;
@@ -417,7 +369,6 @@ namespace Ailu
             bool _launcher_create_result_processed = false;
             bool _launcher_create_last_succeeded = false;
             bool _launcher_template_create_result_checked = false;
-            bool _launcher_template_create_capture_page_opened = false;
             u32 _launcher_create_request_count = 0u;
             Scope<ConsoleCommandRegistry> _console_registry;
             Scope<EditorTaskService> _task_service;

@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "Framework/Script/ScriptDeclarations.h"
 
 #include <algorithm>
@@ -30,12 +31,6 @@ namespace Ailu
             if (value >= 'a' && value <= 'f') return value - 'a' + 10;
             if (value >= 'A' && value <= 'F') return value - 'A' + 10;
             return -1;
-        }
-        String Trim(StringView text)
-        {
-            while (!text.empty() && IsSpace(text.front())) text.remove_prefix(1u);
-            while (!text.empty() && IsSpace(text.back())) text.remove_suffix(1u);
-            return String(text);
         }
         void Diagnose(ScriptDeclarationAnalysis &analysis, const char *code, const String &message, u32 line, bool dynamic = true)
         {
@@ -111,7 +106,7 @@ namespace Ailu
                 {
                     const size_t content = cursor;
                     while (cursor < source.size() && source[cursor] != '\n' && source[cursor] != '\r') ++cursor;
-                    String text = Trim(source.substr(content, cursor - content));
+                    String text = StringUtils::Trim(source.substr(content, cursor - content));
                     const bool property = text == "@property" || text.starts_with("@property ") || text.starts_with("@property\t");
                     tokens.push_back({property ? EToken::kProperty : EToken::kComment, std::move(text), begin, cursor, begin_line, line});
                     continue;

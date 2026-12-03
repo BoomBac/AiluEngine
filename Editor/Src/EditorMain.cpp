@@ -1,10 +1,10 @@
 #include "Ailu.h"
 #include "Automation/AutomationBatchReport.h"
+#if AILU_ENABLE_EDITOR_TEST_HARNESSES
 #include "Automation/AutomationBatchRunner.h"
+#include "Automation/EditorTestHarness.h"
+#endif
 #include "Automation/BenchmarkFrameCapture.h"
-#include "../../Test/E2eFrameCapture.h"
-#include "../../Test/GpuMemoryAllocatorBaselineProbe.h"
-#include "../../Test/Physics3DDeliveryRun.h"
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
 #include "Framework/Common/CrashHandler.h"
@@ -428,7 +428,6 @@ int WINAPI WinMain(
     WString launcher_recent_file_path;
     WString launcher_config_dir;
     WString editor_user_dir;
-    WString launcher_handoff_smoke_spec;
     WString scene_path;
     f32 fixed_delta_seconds = 0.0f;
     u32 render_width = 0u;
@@ -476,31 +475,6 @@ int WINAPI WinMain(
                     throw std::invalid_argument("launcher-config-dir directory does not exist");
                 continue;
             }
-            if (argument == L"--launcher-handoff-smoke")
-            {
-#ifndef _DEBUG
-                throw std::invalid_argument("launcher-handoff-smoke is only available in Debug builds");
-#else
-                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
-                    throw std::invalid_argument("launcher-handoff-smoke requires launcher-shell and a scenario JSON file");
-                launcher_handoff_smoke_spec = std::filesystem::absolute(context._arguments[argument_index])
-                                                  .lexically_normal().wstring();
-                if (!std::filesystem::is_regular_file(launcher_handoff_smoke_spec))
-                    throw std::invalid_argument("launcher-handoff-smoke spec file does not exist");
-#endif
-                continue;
-            }
-            if (argument == L"--launcher-template-create-smoke")
-            {
-                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
-                    throw std::invalid_argument("launcher-template-create-smoke requires launcher-shell and an existing parent directory");
-                context._ui_only_template_create_smoke = true;
-                context._ui_only_template_create_parent = std::filesystem::absolute(context._arguments[argument_index])
-                                                             .lexically_normal().wstring();
-                if (!std::filesystem::is_directory(context._ui_only_template_create_parent))
-                    throw std::invalid_argument("launcher-template-create-smoke parent directory does not exist");
-                continue;
-            }
             if (argument == L"--launcher-template-close-smoke")
             {
 #ifndef _DEBUG
@@ -520,40 +494,12 @@ int WINAPI WinMain(
 #endif
                 continue;
             }
-            if (argument == L"--launcher-native-input-smoke")
-            {
-                if (!launcher_shell)
-                    throw std::invalid_argument("launcher-native-input-smoke requires launcher-shell");
-                context._ui_only_native_input_smoke = true;
-                continue;
-            }
-            if (argument == L"--launcher-window-smoke")
-            {
-                if (!launcher_shell)
-                    throw std::invalid_argument("launcher-window-smoke requires launcher-shell");
-                context._ui_only_window_smoke = true;
-                continue;
-            }
             if (argument == L"--launcher-theme")
             {
                 if (!launcher_shell || ++argument_index == context._arguments.size() ||
                     (context._arguments[argument_index] != L"Dark" && context._arguments[argument_index] != L"Light"))
                     throw std::invalid_argument("launcher-theme requires launcher-shell and Dark or Light");
                 context._ui_only_theme_preset = ToChar(context._arguments[argument_index]);
-                continue;
-            }
-            if (argument == L"--launcher-fail-after-theme")
-            {
-                if (!launcher_shell)
-                    throw std::invalid_argument("launcher-fail-after-theme requires launcher-shell");
-                context._ui_only_fail_after_theme = true;
-                continue;
-            }
-            if (argument == L"--launcher-fail-font-init")
-            {
-                if (!launcher_shell)
-                    throw std::invalid_argument("launcher-fail-font-init requires launcher-shell");
-                context._ui_only_fail_font_init = true;
                 continue;
             }
             if (argument == L"--rhi-baseline") { rhi_baseline = true; continue; }
@@ -738,6 +684,10 @@ int WINAPI WinMain(
             }
             throw std::invalid_argument("Unknown Editor option");
         }
+#if !AILU_ENABLE_EDITOR_TEST_HARNESSES
+        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation)
+            throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
+#endif
         if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() ||
             benchmark_capture.has_value() || e2e_capture.has_value() || physics_validation.has_value() ||
             !smoke_plugin_path.empty() ||
@@ -823,7 +773,6 @@ int WINAPI WinMain(
     context._ui_only_capture_directory = launcher_capture_directory;
     context._launcher_recent_file_path = launcher_recent_file_path;
     context._launcher_config_dir = launcher_config_dir;
-    context._launcher_handoff_smoke_spec = launcher_handoff_smoke_spec;
 
     if (profile_capture && !Profiler::IsEngineProfilerEnabled())
     {
@@ -857,6 +806,7 @@ int WINAPI WinMain(
             std::chrono::steady_clock::now() - initialize_started).count();
         LOG_INFO("[PsoValidation] ApplicationInitialize ms={}", initialize_ms);
     }
+#if AILU_ENABLE_EDITOR_TEST_HARNESSES
     Scope<Editor::AutomationBatchRunner> batch_runner;
     Delegate<>::Handle batch_runner_handle = Delegate<>::kInvalidHandle;
     if (is_batch)
@@ -877,6 +827,8 @@ int WINAPI WinMain(
         });
     }
 
+#endif
+
     if (!smoke_plugin_path.empty() && (expect_smoke_autoload
         ? !app.GetPluginManager()->IsLoaded("com.ailu.test.smoke")
         : !app.GetPluginManager()->LoadPlugin(smoke_plugin_path)))
@@ -895,33 +847,20 @@ int WINAPI WinMain(
     Delegate<>::Handle profile_capture_handle = Delegate<>::kInvalidHandle;
     Delegate<>::Handle benchmark_handle = Delegate<>::kInvalidHandle;
     Scope<Editor::BenchmarkFrameCapture> benchmark_frames;
-    Scope<Tests::E2eFrameCapture> e2e_frames;
-    Scope<Tests::Physics3DDelivery::ApplicationRun> physics_run;
-    if (physics_validation) physics_run = MakeScope<Tests::Physics3DDelivery::ApplicationRun>(app, *physics_validation);
+#if AILU_ENABLE_EDITOR_TEST_HARNESSES
+    Editor::EditorTestHarness::Options test_options;
     if (e2e_capture)
     {
-        if (!e2e_background)
-            Tests::E2eFrameCapture::AwaitForeground(app, std::filesystem::path(e2e_capture->_output_path).parent_path() / "ready.json");
-        auto &controller = app.GetSceneCameraController();
-        controller.SnapTo(app.GetEditorConfig()._position, app.GetEditorConfig()._rotation);
-        controller._lerp_speed_multifactor = 0;
-        controller._is_receive_input = false;
-        std::optional<Tests::RenderCpuBenchmarkConfig> render_cpu_config;
-        if (e2e_render_cpu_config)
-        {
-            render_cpu_config = Tests::RenderCpuBenchmarkConfig::Load(*e2e_render_cpu_config);
-            const auto &pose = render_cpu_config->_camera_pose;
-            controller.SnapTo(pose._position, pose.PitchDegrees(), pose.YawDegrees());
-        }
-        e2e_frames = MakeScope<Tests::E2eFrameCapture>(app, e2e_capture->_warmup_frames, e2e_capture->_sample_frames,
-            [&](u32 frame)
-            {
-                const auto &config = app.GetEditorConfig();
-                auto position = config._position;
-                if (e2e_dynamic) position.x += std::sin(static_cast<float>(frame % 120) * 6.28318530718f / 120.0f);
-                controller.SnapTo(position, config._rotation);
-            }, std::move(render_cpu_config), e2e_background);
+        test_options._e2e_output = e2e_capture->_output_path;
+        test_options._warmup_frames = e2e_capture->_warmup_frames;
+        test_options._sample_frames = e2e_capture->_sample_frames;
     }
+    test_options._render_cpu_config = e2e_render_cpu_config;
+    test_options._physics_output = physics_validation;
+    test_options._dynamic = e2e_dynamic;
+    test_options._background = e2e_background;
+    Editor::EditorTestHarness test_harness(app, std::move(test_options));
+#endif
     struct BenchmarkCallbackGuard
     {
         Application &_app;
@@ -1059,13 +998,8 @@ int WINAPI WinMain(
     }
 
     app.Tick(16.6f);
-    const bool launcher_input_smoke_passed = !context._ui_only_native_input_smoke || app.LauncherInputSmokePassed();
-    const bool launcher_template_create_smoke_passed = !context._ui_only_template_create_smoke ||
-        app.LauncherTemplateCreateSmokePassed();
     const bool launcher_template_close_smoke_passed = !context._ui_only_template_close_smoke ||
         app.LauncherTemplateCloseSmokePassed();
-    const bool launcher_window_smoke_passed = !context._ui_only_window_smoke || app.LauncherWindowSmokePassed();
-    const bool launcher_handoff_smoke_passed = context._launcher_handoff_smoke_spec.empty() || app.LauncherHandoffSmokePassed();
     bool launcher_capture_passed = true;
     if (app.UIOnlyCaptureSession() != 0u)
     {
@@ -1086,17 +1020,9 @@ int WINAPI WinMain(
         LOG_INFO("[LauncherShell] backbuffer_capture={} session={} error={}",
                  launcher_capture_passed ? "PASS" : "FAIL", status._session_id, status._error);
     }
-    bool physics_passed = !physics_validation || (physics_run->Passed() && Tests::E2eFrameCapture::CaptureScene(*physics_validation / "final-frame"));
-    physics_run.reset();
-    bool e2e_passed = !e2e_capture || (e2e_frames->Write(e2e_capture->_output_path) &&
-        Tests::E2eFrameCapture::CaptureScene(std::filesystem::path(e2e_capture->_output_path).parent_path() / "golden"));
-    e2e_frames.reset();
-    Scope<Tests::GpuMemoryAllocatorBaselineProbe> creation_probe;
-    if (e2e_capture && e2e_passed && Tests::GpuMemoryAllocatorBaselineProbe::IsEnabled())
-    {
-        creation_probe = MakeScope<Tests::GpuMemoryAllocatorBaselineProbe>();
-        e2e_passed = creation_probe->Run(std::filesystem::path(e2e_capture->_output_path).parent_path() / "creation-probe");
-    }
+#if AILU_ENABLE_EDITOR_TEST_HARNESSES
+    test_harness.FinishCapture();
+#endif
     app._before_update.Unsubscribe(benchmark_handle);
     benchmark_handle = Delegate<>::kInvalidHandle;
     const bool benchmark_passed = !benchmark_capture ||
@@ -1109,11 +1035,13 @@ int WINAPI WinMain(
     rhi_capture.reset();
 #endif
     int batch_exit_code = 0;
+#if AILU_ENABLE_EDITOR_TEST_HARNESSES
     if (batch_runner)
     {
         app._before_update.Unsubscribe(batch_runner_handle);
         batch_exit_code = batch_runner->ExitCode();
     }
+#endif
     bool smoke_passed = true;
     if (!smoke_plugin_path.empty())
     {
@@ -1128,18 +1056,11 @@ int WINAPI WinMain(
         LOG_INFO("[Plugin] Editor smoke activity: ticks={} workers={}", ticks ? ticks() : 0, workers ? workers() : 0);
     }
     app_finalizer.Finalize();
-    if (creation_probe)
-    {
-        e2e_passed = creation_probe->Finish() && e2e_passed;
-        creation_probe.reset();
-    }
-    if (physics_validation)
-    {
-        const auto allocations = Physics3DRuntime::GetLiveSdkAllocationCount(), errors = Physics3DRuntime::GetSdkErrorCount();
-        physics_passed &= allocations == 0 && errors == 0;
-        std::ofstream(*physics_validation / "lifecycle.json") << "{\"natural_exit\":true,\"sdk_allocations\":" << allocations
-            << ",\"sdk_errors\":" << errors << ",\"passed\":" << (physics_passed ? "true" : "false") << "}\n";
-    }
+#if AILU_ENABLE_EDITOR_TEST_HARNESSES
+    const bool test_harness_passed = test_harness.FinishShutdown();
+#else
+    const bool test_harness_passed = true;
+#endif
     if (!smoke_plugin_path.empty())
         smoke_passed = smoke_passed && GetModuleHandleW(smoke_plugin_path.c_str()) == nullptr;
     UninstallCrashHandler();
@@ -1156,14 +1077,9 @@ int WINAPI WinMain(
     if (profile_capture && !profile_capture_passed)
         return 1;
     if (!benchmark_passed) return 1;
-    if (!e2e_passed) return 1;
-    if (!physics_passed) return 1;
+    if (!test_harness_passed) return 1;
     if (!launcher_capture_passed) return 1;
-    if (!launcher_input_smoke_passed) return 1;
-    if (!launcher_template_create_smoke_passed) return 1;
     if (!launcher_template_close_smoke_passed) return 1;
-    if (!launcher_window_smoke_passed) return 1;
-    if (!launcher_handoff_smoke_passed) return 1;
     if (is_batch)
         return batch_exit_code;
     if (exit_after_frames != 0)

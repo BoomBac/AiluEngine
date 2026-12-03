@@ -18,6 +18,8 @@
 
 namespace Ailu
 {
+    using Microsoft::WRL::ComPtr;
+
     bool CopyDxcBlob(IDxcBlob *source_blob, ComPtr<ID3DBlob> &dest_blob)
     {
         if (!source_blob)

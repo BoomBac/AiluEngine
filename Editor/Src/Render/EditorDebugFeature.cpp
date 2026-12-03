@@ -321,8 +321,9 @@ namespace Ailu::Render
             cmd->SetRenderTargetLoadAction(pass_rendering_data.FinalDepthHandle(), ELoadStoreAction::kLoad);
             cmd->SetRenderTarget(pass_rendering_data.FinalColorHandle(),
                                  pass_rendering_data.FinalDepthHandle());
-            const TextureDesc color_desc = graph.GetTextureDesc(pass_rendering_data.FinalColorHandle());
-            const Rect viewport(0, 0, color_desc._width, color_desc._height);
+            const auto color_request = graph.GetTextureCreateDesc(pass_rendering_data.FinalColorHandle());
+            const auto &color_desc = color_request._key._resource;
+            const Rect viewport(0, 0, color_desc._extent._width, color_desc._extent._height);
             cmd->SetViewport(viewport);
             cmd->SetScissorRect(viewport);
             DrawLightProbeGroups(pass_rendering_data);

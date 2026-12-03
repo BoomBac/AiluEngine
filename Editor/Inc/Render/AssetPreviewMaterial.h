@@ -13,5 +13,6 @@ namespace Ailu::Editor
     inline constexpr const char *kPerObjectCBKeyword = "PER_OBJECT_CB";
 
     Ref<Render::Material> CreatePerObjectPreviewMaterial(Render::Material *source_material);
+    u16 GetPerObjectPreviewPass(Render::Material *preview_material);
     Ref<Render::Material> CreatePerObjectPreviewWireframeMaterial();
 }

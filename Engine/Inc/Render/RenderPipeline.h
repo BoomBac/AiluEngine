@@ -18,7 +18,6 @@ namespace Ailu::Render
         static RenderPipeline *Instance() { return s_instance; }
         static void Register(RenderPipeline *pipe) { s_instance = pipe; }
 
-        using RenderEvent = std::function<void>();
         RenderPipeline();
         virtual ~RenderPipeline();
         void Render();

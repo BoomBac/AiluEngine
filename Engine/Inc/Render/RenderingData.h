@@ -248,13 +248,7 @@ struct ResolvedRenderViewConfig
         TextureDesc _camera_color_target_desc;
         TextureDesc _camera_depth_target_desc;
     };
-    struct VoxelGIData
-    {
-        Vector3f _center;
-        Vector3f _size;
-        Vector3Int _grid_num;
-        Vector3f _grid_size;
-    };
+
 
     struct DDGILightingData
     {
@@ -343,7 +337,6 @@ struct ResolvedRenderViewConfig
         Vector<PrimitiveData> *_primitive_data = nullptr;
         const Vector<ScenePrimitive> *_scene_primitives = nullptr;
         const SceneManagement::Scene *_scene = nullptr;
-        VoxelGIData _vxgi_data{};
         const EnvironmentRuntimeData *_environment = nullptr;
         bool _is_debug_voxel = false;
         u16 _vxgi_debug_mipmap = 0u;

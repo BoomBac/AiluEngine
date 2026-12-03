@@ -1,4 +1,5 @@
 #pragma once
+#include "Render/GraphicsContext.h"
 #include "RhiSubmissionStress.h"
 
 namespace Ailu::Tests
@@ -8,7 +9,7 @@ namespace Ailu::Tests
     {
 #if defined(_DEBUG)
         using namespace RHI::DX12;
-        auto &context = GraphicsContext::Get();
+        auto &context = Render::GraphicsContext::Get();
         auto &native_context = static_cast<D3DContext &>(context);
         auto *device = native_context.GetDevice();
         context.WaitForGpu();
@@ -58,7 +59,7 @@ namespace Ailu::Tests
 #if defined(_DEBUG)
         using namespace Render;
         using namespace RHI::DX12;
-        auto &context = GraphicsContext::Get();
+        auto &context = Render::GraphicsContext::Get();
         auto &native_context = static_cast<D3DContext &>(context);
         auto *device = native_context.GetDevice();
         RequirePool(max_churn == 10000u || max_churn == 100000u, "LIFE requires 10000 or 100000 churn resources");

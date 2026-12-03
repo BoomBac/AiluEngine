@@ -12,7 +12,6 @@ namespace Ailu::Render
 }
 namespace Ailu::RHI::DX12
 {
-    void D3DContext::TakeCapture() { _graphics_services.TakeCapture(); }
     void D3DContext::TakePixCapture(bool open_ui) { _graphics_services.TakePixCapture(open_ui); }
     void D3DContext::TakeRenderDocCapture() { _graphics_services.TakeRenderDocCapture(); }
 }

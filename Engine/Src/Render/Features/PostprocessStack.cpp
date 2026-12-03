@@ -81,10 +81,12 @@ namespace Ailu::Render
         // 只登记后处理链的最终输出，不改写 _color_target：注册在 PostprocessStack 之前的 Pass 会在
         // 录制阶段读取 _color_target，改写它会让这些 Pass 绑定到后处理资源上。
         rendering_data._rg_handles._final_color = color;
-        const TextureDesc color_desc = graph.GetTextureDesc(color);
+        const auto color_request = graph.GetTextureCreateDesc(color);
+        const auto &color_desc = color_request._key._resource;
         const RDG::RGHandle scene_depth = rendering_data._rg_handles._depth_target;
-        const TextureDesc depth_desc = graph.GetTextureDesc(scene_depth);
-        if (color_desc._width != depth_desc._width || color_desc._height != depth_desc._height)
+        const auto depth_request = graph.GetTextureCreateDesc(scene_depth);
+        const auto &depth_desc = depth_request._key._resource;
+        if (color_desc._extent._width != depth_desc._extent._width || color_desc._extent._height != depth_desc._extent._height)
         {
             if (_overlay_depth_material == nullptr)
             {
@@ -94,9 +96,14 @@ namespace Ailu::Render
                     return;
                 _overlay_depth_material = MakeRef<Material>(_overlay_depth_shader.get(), "PostprocessOverlayDepth");
             }
-            TextureDesc desc(color_desc._width, color_desc._height, ERenderTargetFormat::kDepth);
-            desc._format = depth_desc._format;
-            desc._load = ELoadStoreAction::kNotCare;
+            TextureCreateDesc desc{};
+            auto &physical = desc._key._resource;
+            physical._extent = {color_desc._extent._width, color_desc._extent._height, 1u};
+            physical._format = depth_desc._format;
+            physical._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination |
+                RHI::ETextureUsage::kDepthStencilAttachment;
+            desc._lease._is_srgb = RHI::GetFormatInfo(physical._format)._is_srgb;
+            desc._lease._attachment._load = ELoadStoreAction::kNotCare;
             const RDG::RGHandle overlay_depth = graph.CreateResource(desc, "PostprocessOverlayDepth");
             bool stable_overlay_depth = camera != nullptr && camera->_is_scene_camera && camera->IsTemporalUpscalingActive() &&
                                         rendering_data._view._cull_results != nullptr && rendering_data._view._p_per_camera_cbuf != nullptr &&

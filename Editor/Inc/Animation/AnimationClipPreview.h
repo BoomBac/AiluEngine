@@ -41,6 +41,10 @@ namespace Ailu::Editor
         void PanCamera(Vector2f local_position);
         void ZoomCamera(f32 scroll_delta);
         void ResetCamera();
+        void BindViewportInput(UI::Image *image, std::function<void(Vector2f)> on_click = {})
+        {
+            _viewport.BindViewportInput(image, std::move(on_click));
+        }
         bool PickJoint(Vector2f local_position, u16 &joint_index) const;
 
         Render::RenderTexture *GetRenderTexture() const { return _viewport.GetRenderTexture(); }

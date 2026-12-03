@@ -17,7 +17,7 @@
 - 静态变量：以 `s` 开头。
 - 常量：小写 `k` 开头，之后使用驼峰命名，例如 `kFrameCount`。
 - 类、结构体以及函数名称：驼峰命名。
-- 默认按 160 列控制新增和修改代码的行宽；不要为了满足行宽机械拆碎可读性更好的表达式。
+- 默认按 160 列控制新增和修改代码的行宽；不要为了满足行宽机械拆碎可读性更好的表达式，禁止if/for 和单行语句在同一行
 - 同时遵循仓库 `.clang-format` 的其余格式规则。
 - 不要对未触及代码做纯格式化修改。
 
@@ -180,20 +180,9 @@ GraphicsContext
 RHI / DX12
 ```
 
-`RenderPipeline` 中仍存在一套旧/过渡路径，包括：
-
-```text
-RenderObject
-VisibilityObject
-ViewEntity
-FramePacket view data
-CollectViews
-UpdateRenderObject
-UpdateVisibilityObject
-```
-
-当前 `RenderPipeline::Setup()` 已不使用其中主要的 scene collection/update 流程。不要基于这套 legacy/transitional path
-开发新的渲染功能，除非任务明确要求清理或兼容它。
+`RenderObject`、`VisibilityObject`、`ViewEntity` 和旧 `FramePacket` 路径已移除。
+当前 scene preparation/culling 通过 `Renderer` 的 `ScenePrimitive` / `ViewRenderData` 路径完成；
+Pass 使用显式 Frame/Scene/View/Graph 上下文，不重新引入已移除的旧路径。
 
 新的可选渲染能力优先通过 `RenderFeature` / RenderPass registration 接入，不要无必要继续增加 `Renderer` 对具体 feature 的
 硬编码依赖。

@@ -25,6 +25,8 @@ kRenderNativeIncludes = {
     "RayTracing/RayTracingGeometry.cpp": {"RHI/DX12/RayTracing/D3DRayTracingGeometry.h"},
     "RayTracing/RayTracingScene.cpp": {"RHI/DX12/RayTracing/D3DRayTracingScene.h"},
     "RayTracing/RayTracingShader.cpp": {"RHI/DX12/RayTracing/D3DRayTracingShader.h"},
+    "StreamlineSR.cpp": {"RHI/DX12/StreamlineDx12Bridge.h", "RHI/DX12/StreamlineRuntime.h",
+                         "RHI/DX12/D3DContext.h", "RHI/DX12/D3DCommandBuffer.h"},
     "Shader.cpp": {"RHI/DX12/D3DShader.h"},
     "Texture.cpp": {"RHI/DX12/D3DTexture.h"},
     "Denoiser/OIDN/OidnGpuDenoiser.cpp": {"../../../RHI/DX12/OidnGpuInteropD3D12.h", "RHI/DX12/D3DCommandBuffer.h",

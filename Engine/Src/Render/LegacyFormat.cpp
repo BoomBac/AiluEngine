@@ -2,12 +2,7 @@
 
 namespace Ailu
 {
-    i8 GetFormatChannel(const EALGFormat &format)
-    {
-        RHI::EPixelFormat pixel_format;
-        if (RHI::ToPixelFormat(format, pixel_format) != RHI::EFormatStatus::kSuccess) return -1;
-        return static_cast<i8>(RHI::GetFormatInfo(pixel_format)._channel_count);
-    }
+
 
     u16 GetPixelByteSize(const EALGFormat &format)
     {

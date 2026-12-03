@@ -1,4 +1,5 @@
 #pragma once
+#include "Render/GraphicsContext.h"
 
 #include "RHI/DX12/D3DBufferFactory.h"
 #include "RHI/DX12/D3DGpuMemoryAllocator.h"
@@ -209,7 +210,7 @@ namespace Ailu::Tests
             config._heap_size = 512ull * 1024ull;
             config._large_resource_threshold = config._heap_size;
             D3DGpuMemoryAllocator allocator(device, config);
-            AllocatorShutdownGuard allocator_guard(allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard allocator_guard(allocator, Render::GraphicsContext::Get());
             const auto desc = BuildBufferDesc(device, 64ull * 1024ull);
             auto old = Create(allocator, desc, EGpuHeapClass::kBuffer, D3D12_RESOURCE_STATE_COPY_DEST);
             const auto old_allocation = old._allocation;
@@ -327,7 +328,7 @@ namespace Ailu::Tests
             config._heap_size = 8ull * 1024ull * 1024ull;
             config._large_resource_threshold = config._heap_size / 2u;
             D3DGpuMemoryAllocator allocator(device, config);
-            AllocatorShutdownGuard allocator_guard(allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard allocator_guard(allocator, Render::GraphicsContext::Get());
             const auto desc = BuildBufferDesc(device, 4096u);
             std::array<std::vector<D3DGpuResourceResult>, 4> thread_results;
             std::array<std::thread, 4> workers;
@@ -377,7 +378,7 @@ namespace Ailu::Tests
             check(stats._classes[0]._heap_count == 0u, "GPU-HEAP-08 full Trim left cached heaps");
 
             D3DGpuMemoryAllocator churn_allocator(device, config);
-            AllocatorShutdownGuard churn_allocator_guard(churn_allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard churn_allocator_guard(churn_allocator, Render::GraphicsContext::Get());
             u32 random = seed == 0u ? 17u : seed;
             for (u32 round = 0u; round < 8u; ++round)
             {
@@ -407,7 +408,7 @@ namespace Ailu::Tests
             check(churn_allocator.GetStats()._classes[0]._heap_count == 0u, "GPU-HEAP-08 churn full Trim left cached heaps");
 
             D3DGpuMemoryAllocator failed_allocator(device, config);
-            AllocatorShutdownGuard failed_allocator_guard(failed_allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard failed_allocator_guard(failed_allocator, Render::GraphicsContext::Get());
             auto retained = Create(failed_allocator, desc, EGpuHeapClass::kBuffer, D3D12_RESOURCE_STATE_COMMON);
             const auto before = failed_allocator.GetStats();
             failed_allocator.MarkSubmissionFailed();
@@ -425,7 +426,7 @@ namespace Ailu::Tests
             failed_allocator.ShutdownAfterQueueStopped();
 
             D3DGpuMemoryAllocator collect_allocator(device, config);
-            AllocatorShutdownGuard collect_allocator_guard(collect_allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard collect_allocator_guard(collect_allocator, Render::GraphicsContext::Get());
             auto collect_resource = Create(collect_allocator, desc, EGpuHeapClass::kBuffer, D3D12_RESOURCE_STATE_COMMON);
             collect_resource._resource.Reset();
             collect_allocator.SetFailureInjection(EGpuAllocatorFailurePoint::kCollectFree);
@@ -451,11 +452,11 @@ namespace Ailu::Tests
     {
 #if defined(_DEBUG)
         using namespace GpuHeapValidation;
-        auto &context = static_cast<D3DContext &>(GraphicsContext::Get());
+        auto &context = static_cast<D3DContext &>(Render::GraphicsContext::Get());
         auto *device = context.GetDevice();
         auto *queue = context.GetValidationQueue();
-        GraphicsContext::Get().EndFrame();
-        GraphicsContext::Get().WaitForGpu();
+        Render::GraphicsContext::Get().EndFrame();
+        Render::GraphicsContext::Get().WaitForGpu();
 
         D3DGpuMemoryAllocatorConfig config;
         config._heap_size = 8ull * 1024ull * 1024ull;
@@ -791,7 +792,7 @@ namespace Ailu::Tests
             D3DGpuMemoryAllocatorConfig dedicated_config = config;
             dedicated_config._large_resource_threshold = 64u * 1024u;
             D3DGpuMemoryAllocator dedicated_allocator(device, dedicated_config);
-            AllocatorShutdownGuard dedicated_allocator_guard(dedicated_allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard dedicated_allocator_guard(dedicated_allocator, Render::GraphicsContext::Get());
             auto large = Create(dedicated_allocator, BuildBufferDesc(device, 256u * 1024u), EGpuHeapClass::kBuffer,
                                 D3D12_RESOURCE_STATE_COMMON);
             check(large._allocation._kind == EGpuAllocationKind::kCommitted &&
@@ -803,7 +804,7 @@ namespace Ailu::Tests
         }
         {
             D3DGpuMemoryAllocator failure_allocator(device, config);
-            AllocatorShutdownGuard failure_allocator_guard(failure_allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard failure_allocator_guard(failure_allocator, Render::GraphicsContext::Get());
             const auto before = failure_allocator.GetStats();
             failure_allocator.SetFailureInjection(EGpuAllocatorFailurePoint::kCreateHeap);
             const auto failed_heap = failure_allocator.CreateResource({buffer_desc, EGpuHeapClass::kBuffer, D3D12_RESOURCE_STATE_COMMON, nullptr});
@@ -837,7 +838,7 @@ namespace Ailu::Tests
             D3DGpuMemoryAllocatorConfig budget_config = config;
             budget_config._heap_size = 4ull * 1024ull * 1024ull;
             D3DGpuMemoryAllocator budget_allocator(device, budget_config);
-            AllocatorShutdownGuard budget_allocator_guard(budget_allocator, GraphicsContext::Get());
+            AllocatorShutdownGuard budget_allocator_guard(budget_allocator, Render::GraphicsContext::Get());
             DxgiVideoMemoryStats pressure{};
             pressure._available = true;
             pressure._local_budget_bytes = 4ull * 1024ull * 1024ull;
@@ -909,7 +910,7 @@ namespace Ailu::Tests
         RequireHeap(SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &device_options, sizeof(device_options))) &&
                         SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))),
                     "GPU-HEAP adapter feature query failed");
-        const auto budget_stats = GraphicsContext::Get().QueryDxgiVideoMemoryStats();
+        const auto budget_stats = Render::GraphicsContext::Get().QueryDxgiVideoMemoryStats();
         const LUID luid = device->GetAdapterLuid();
         shutdown_guard.Release();
         allocator.ShutdownAfterQueueStopped();

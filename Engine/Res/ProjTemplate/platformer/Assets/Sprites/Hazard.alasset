@@ -6,7 +6,7 @@
         "_asset_name": "Hazard",
         "_dependencies": [{
                 "_guid": "b3224274-4a13-476b-91fc-593fde5fe958",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "b3224274-4a13-476b-91fc-593fde5fe958",

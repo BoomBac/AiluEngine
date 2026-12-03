@@ -20,9 +20,10 @@ namespace Ailu::Render
                                     const BloomSettings &settings)
     {
         (void) rendering_data;
-        const TextureDesc source_desc = graph.GetTextureDesc(source);
-        const u32 source_width = source_desc._width;
-        const u32 source_height = source_desc._height;
+        const auto source_request = graph.GetTextureCreateDesc(source);
+        const auto &source_desc = source_request._key._resource;
+        const u32 source_width = source_desc._extent._width;
+        const u32 source_height = source_desc._extent._height;
         const u16 iterator_count = std::min<u16>(Texture::MaxMipmapCount(source_width, source_height), _mip_count);
         Vector<RDG::RGHandle> bloom_mips;
         bloom_mips.reserve(iterator_count);

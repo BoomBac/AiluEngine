@@ -30,16 +30,7 @@ namespace Ailu
                 return String{};
             }
 
-            const Asset *FindAssetByGuid(const Guid &guid)
-            {
-                for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-                {
-                    const Asset *asset = it->second.get();
-                    if (asset != nullptr && asset->GetGuid() == guid)
-                        return asset;
-                }
-                return nullptr;
-            }
+
         }// namespace
 
         void AutomationAssetService::Register(EditorAutomationRegistry &registry)
@@ -68,10 +59,10 @@ namespace Ailu
 
         AutomationResult AutomationAssetService::HandleQuery(EditorAutomationContext &, const AutomationObject &arguments)
         {
-            const String name_filter = arguments.contains("name") ? arguments.at("name").AsString() : String{};
-            const String type_filter = arguments.contains("type") ? arguments.at("type").AsString() : String{};
-            const String path_prefix = arguments.contains("path_prefix") ? arguments.at("path_prefix").AsString() : String{};
-            const i64 limit = arguments.contains("limit") ? arguments.at("limit").AsInt() : 20;
+            const String name_filter = ReadStringMember(arguments, "name");
+            const String type_filter = ReadStringMember(arguments, "type");
+            const String path_prefix = ReadStringMember(arguments, "path_prefix");
+            const i64 limit = ReadIntMember(arguments, "limit", 20);
 
             AutomationArray items;
             bool has_more = false;
@@ -124,7 +115,7 @@ namespace Ailu
                 const Guid guid(it->second.AsString());
                 if (!guid.IsValid() || guid.IsEmpty())
                     return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "asset_guid is missing or invalid");
-                asset = FindAssetByGuid(guid);
+                asset = ResourceMgr::Get().GetAsset(guid);
                 if (asset == nullptr)
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "asset not found");
             }

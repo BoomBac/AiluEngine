@@ -52,30 +52,17 @@ namespace Ailu
             kAfterPostprocess = 600,
             kAfterRender = 650
         };
-        class AILU_API IRenderPass
-        {
-        public:
-            virtual ~IRenderPass() = default;
-            /// <summary>
-            /// 执行RenderGraph setup工作，声明输入输出
-            /// </summary>
-            /// <param name="graph"></param>
-            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) = 0;
-            virtual const String &GetName() const = 0;
-            virtual const bool IsActive() const = 0;
-            virtual const void SetActive(bool is_active) = 0;
-        };
         ACLASS()
-        class AILU_API RenderPass : public Object, public IRenderPass, public NonCopyable
+        class AILU_API RenderPass : public Object, public NonCopyable
         {
             GENERATED_BODY();
         public:
             RenderPass() : Object(), _is_active(true) {};
             RenderPass(const String &name) : Object(name), _is_active(true) {};
-            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) override {};
-            virtual const String &GetName() const final { return _name; };
-            virtual const bool IsActive() const final { return _is_active; };
-            virtual const void SetActive(bool is_active) final { _is_active = is_active; };
+            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) {};
+            const String &GetName() const { return _name; };
+            bool IsActive() const { return _is_active; };
+            void SetActive(bool is_active) { _is_active = is_active; };
             ERenderPassEvent _event = ERenderPassEvent::KBeforeRender;
             bool operator<(const RenderPass &other) const { return _event < other._event; }
 

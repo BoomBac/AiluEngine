@@ -122,7 +122,10 @@ namespace Ailu
         [[nodiscard]] Vector<AssetDependency> GetDependencies(const AssetHandleBase &handle) const;
         [[nodiscard]] Vector<AssetDependency> GetDependents(const AssetHandleBase &handle) const;
         bool Publish(const AssetHandleBase &handle, Ref<const Object> candidate, const AssetArtifactKey &artifact_key,
-                     EAssetUpdateReason reason = EAssetUpdateReason::kInitialLoad, u64 requested_revision = 0u);
+                     EAssetUpdateReason reason = EAssetUpdateReason::kInitialLoad, u64 requested_revision = 0u,
+                     AssetPublishedEvent *deferred_event = nullptr);
+        // A deferred event describes an already committed snapshot; notify after releasing its owner's mutation lock.
+        void NotifyPublished(const AssetPublishedEvent &event);
         u64 AddPublishedListener(PublishedListener listener);
         void RemovePublishedListener(u64 listener_id);
         void Unregister(const Guid &guid);

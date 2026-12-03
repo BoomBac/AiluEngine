@@ -23,10 +23,12 @@ namespace Ailu::Render
             settings._maximum_coc_diameter_px <= 0.0f)
             return source;
 
-        const TextureDesc source_desc = graph.GetTextureDesc(source);
-        const TextureDesc depth_desc = graph.GetTextureDesc(depth);
-        if (source_desc._width == 0u || source_desc._height == 0u || depth_desc._width == 0u ||
-            depth_desc._height == 0u)
+        const auto source_request = graph.GetTextureCreateDesc(source);
+        const auto depth_request = graph.GetTextureCreateDesc(depth);
+        const auto &source_desc = source_request._key._resource;
+        const auto &depth_desc = depth_request._key._resource;
+        if (source_desc._extent._width == 0u || source_desc._extent._height == 0u || depth_desc._extent._width == 0u ||
+            depth_desc._extent._height == 0u)
             return source;
 
         const PhysicalCameraSettings &lens = camera.PhysicalSettings();
@@ -37,8 +39,8 @@ namespace Ailu::Render
         const f32 focus_distance_m = std::clamp(lens._focus_distance_m, focal_length_m + 0.001f, 1.0e6f);
         const f32 sensor_height_m = std::clamp(lens._sensor_height_mm * 0.001f, 0.001f, 10.0f);
 
-        const u32 work_width = std::max(1u, (source_desc._width + 1u) / 2u);
-        const u32 work_height = std::max(1u, (source_desc._height + 1u) / 2u);
+        const u32 work_width = std::max(1u, (source_desc._extent._width + 1u) / 2u);
+        const u32 work_height = std::max(1u, (source_desc._extent._height + 1u) / 2u);
         const char *names[] = {"DepthOfFieldPrefilter", "DepthOfFieldDilateX", "DepthOfFieldDilateY",
                                "DepthOfFieldFar", "DepthOfFieldNear", "DepthOfField"};
         RDG::RGHandle outputs[6];
@@ -47,10 +49,16 @@ namespace Ailu::Render
             const bool composite = i == 5u;
             const ERenderTargetFormat format = i == 1u || i == 2u ? ERenderTargetFormat::kRFloat :
                 composite ? ERenderTargetFormat::kDefaultHDR : ERenderTargetFormat::kRGBAHalf;
-            TextureDesc desc(composite ? source_desc._width : work_width,
-                             composite ? source_desc._height : work_height, format);
-            desc._is_color_target = true;
-            desc._load = ELoadStoreAction::kNotCare;
+            TextureCreateDesc desc{};
+            auto &physical = desc._key._resource;
+            physical._extent = {composite ? source_desc._extent._width : work_width,
+                                composite ? source_desc._extent._height : work_height, 1u};
+            if (RHI::ToPixelFormat(ConvertRenderTextureFormatToPixelFormat(format), physical._format) != RHI::EFormatStatus::kSuccess)
+                throw std::invalid_argument("Depth-of-field target format is unsupported");
+            physical._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination |
+                RHI::ETextureUsage::kColorAttachment;
+            desc._lease._is_srgb = RHI::GetFormatInfo(physical._format)._is_srgb;
+            desc._lease._attachment._load = ELoadStoreAction::kNotCare;
             const String resource_name = composite ? "DepthOfFieldColor" : names[i];
             const RDG::RGHandle output = graph.CreateResource(desc, resource_name);
             const RDG::RGHandle prepared = i > 0u ? outputs[0] : RDG::RGHandle{};
@@ -93,8 +101,9 @@ namespace Ailu::Render
                     material->SetTexture("_FarTex", pass_graph.Resolve<Texture>(far_layer));
                     material->SetTexture("_NearTex", pass_graph.Resolve<Texture>(near_layer));
                 }
-                material->SetVector("_SourceSize", Vector4f(static_cast<f32>(source_desc._width),
-                    static_cast<f32>(source_desc._height), 1.0f / source_desc._width, 1.0f / source_desc._height));
+                material->SetVector("_SourceSize", Vector4f(static_cast<f32>(source_desc._extent._width),
+                    static_cast<f32>(source_desc._extent._height), 1.0f / source_desc._extent._width,
+                    1.0f / source_desc._extent._height));
                 material->SetVector("_WorkSize", Vector4f(static_cast<f32>(work_width),
                     static_cast<f32>(work_height), 1.0f / work_width, 1.0f / work_height));
                 material->SetVector("_LensParams",

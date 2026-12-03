@@ -9,10 +9,10 @@
 #include "Render/RenderConstants.h"
 #include "Render/ShaderArtifact.h"
 
-using Microsoft::WRL::ComPtr;
 
 namespace Ailu::RHI::DX12
 {
+    using Microsoft::WRL::ComPtr;
     struct D3DShaderCompileDesc
     {
         Path _filename;

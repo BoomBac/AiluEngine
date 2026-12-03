@@ -29,7 +29,6 @@
 #include <stdint.h>
 
 #include "Assets/Asset.h"
-#include "Framework/Common/Reflect.h"
 #include "generated/Texture.gen.h"
 
 namespace Ailu
@@ -530,7 +529,7 @@ namespace Ailu
             f32 _clear_depth = kZFar;
         };
 
-        // Legacy authoring/RG DTO. New physical creation uses RHI::TextureDesc; remove this bridge in M14/M15.
+        // Serialized/authoring DTO. Transient allocation adapts this once to TextureCreateDesc.
         struct TextureDesc
         {
             union
@@ -587,6 +586,45 @@ namespace Ailu
                    lhs._clear_depth == rhs._clear_depth;
         }
 
+        struct TextureLeaseDesc
+        {
+            bool _is_readable = false;
+            bool _is_srgb = false;
+            RenderPassAttachmentDesc _attachment{};
+        };
+
+        struct TexturePoolKey
+        {
+            RHI::TextureDesc _resource{};
+            bool _single_group_array = false;
+        };
+
+        struct TextureCreateDesc
+        {
+            TexturePoolKey _key{};
+            TextureLeaseDesc _lease{};
+        };
+
+        struct AILU_API TexturePoolKeyHash
+        {
+            std::size_t operator()(const TexturePoolKey &key) const noexcept;
+        };
+
+        AILU_API TexturePoolKey NormalizeTexturePoolKey(TexturePoolKey key) noexcept;
+
+        struct AILU_API TexturePoolKeyEqual
+        {
+            bool operator()(const TexturePoolKey &left, const TexturePoolKey &right) const noexcept;
+        };
+
+        AILU_API TextureCreateDesc MakeTextureCreateDesc(const TextureDesc &authoring);
+        AILU_API const char *ValidateTexturePoolKey(const TexturePoolKey &key) noexcept;
+        AILU_API const char *ValidateTextureCreateDesc(const TextureCreateDesc &desc) noexcept;
+        AILU_API bool TextureCreateDescEqual(const TextureCreateDesc &left, const TextureCreateDesc &right) noexcept;
+        AILU_API ETextureDimension TextureDimensionFromPoolKey(const TexturePoolKey &key) noexcept;
+        AILU_API RHI::TextureViewDesc DefaultTextureViewDesc(const TexturePoolKey &key,
+                                                             RHI::EViewType type = RHI::EViewType::kSampled) noexcept;
+
         //------------
         class CommandBuffer; struct TextureSubresourceData;
         using TextureHandle = size_t;
@@ -619,7 +657,10 @@ namespace Ailu
 
             protected:
                 ETextureDimension _dimension;
+                TexturePoolKey _pool_key{};
             public:
+                const TexturePoolKey &GetTexturePoolKey() const { return _pool_key; }
+                void ApplyLease(const TextureLeaseDesc &lease);
                 void FilterMode(const EFilterMode &value) { _sampler_desc._filter = value; ++_sampler_revision; }
                 const EFilterMode &FilterMode() const { return _sampler_desc._filter; }
 
@@ -680,7 +721,7 @@ namespace Ailu
             virtual bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) { return false; }
             virtual bool IsTextureViewValid(RHI::ViewHandle handle) const { return false; }
             virtual bool TryGetTextureViewDesc(RHI::ViewHandle handle, RHI::TextureViewDesc &desc) const { return false; }
-            virtual RHI::TextureDesc GetPhysicalTextureDesc() const { return {}; }
+            virtual RHI::TextureDesc GetPhysicalTextureDesc() const { return _pool_key._resource; }
             virtual TextureHandle GetNativeTextureHandle() const { return 0; };
             //for texture2d/3d(s)
             virtual void CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice = 0) {};
@@ -728,11 +769,14 @@ namespace Ailu
             GENERATED_BODY()
         public:
             static Ref<Texture2D> Create(const TextureDesc &initializer);
+            static Ref<Texture2D> Create(const TextureCreateDesc &initializer);
             static Ref<Texture2D> Create(u16 w, u16 h, ETextureFormat format, bool is_mip = false, bool is_random_access = false);
             Texture2D() = default;
             Texture2D(const TextureDesc &initializer);
+            explicit Texture2D(const TextureCreateDesc &initializer);
             virtual ~Texture2D();
             virtual void ReCreate(const TextureDesc &initializer);
+            virtual void ReCreate(const TextureCreateDesc &initializer);
             virtual void Release();
             TextureHandle GetNativeTextureHandle() const final { return GetView(ETextureViewType::kSRV, 0); };
             void CreateView() override;
@@ -762,7 +806,9 @@ namespace Ailu
             HeapVector<TextureSubresourceData, EMemoryTag::kResource> _imported_subresources;
 
         private:
-            void Construct(const TextureDesc &initializer);
+            void Construct(const TextureCreateDesc &initializer);
+            void SetImportedPixelDataInternal(HeapVector<u8, EMemoryTag::kResource> pixel_data,
+                                              HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources);
         };
 
         ACLASS()
@@ -776,8 +822,10 @@ namespace Ailu
                 u16 _depth;
         public:
             static Ref<Texture3D> Create(const TextureDesc &initializer);
+            static Ref<Texture3D> Create(const TextureCreateDesc &initializer);
             Texture3D() = default;
             Texture3D(const TextureDesc &initializer);
+            explicit Texture3D(const TextureCreateDesc &initializer);
             virtual ~Texture3D();
             virtual void GenerateMipmap() override;
             /// @brief 为3D纹理的每一级mipmap创建SRV和UAV（如果支持随机写入），只能在Apply之后调用
@@ -888,6 +936,7 @@ namespace Ailu
             static u64 TotalGPUMemerySize() { return s_render_texture_gpu_mem_usage; }
             static RTHandle GetTempRT(u16 width, u16 height, String name = std::format("TempBuffer_{}", s_temp_rt_count++), ERenderTargetFormat format = ERenderTargetFormat::kDefault, bool mipmap_chain = false, bool linear = false, bool random_access = false);
             static RTHandle GetTempRT(const TextureDesc &desc, String name = std::format("TempBuffer_{}", s_temp_rt_count++));
+            static RTHandle GetTempRT(const TextureCreateDesc &desc, String name = std::format("TempBuffer_{}", s_temp_rt_count++));
             static RTHandle GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, ELoadStoreAction load_action);
             static void ReleaseTempRT(RTHandle handle);
             //virtual TextureHandle GetView(ECubemapFace face, u16 mimmap) { return 0; };
@@ -897,11 +946,13 @@ namespace Ailu
             static Ref<RenderTexture> Create(u16 width, u16 height, u16 array_slice, String name = "", ERenderTargetFormat format = ERenderTargetFormat::kDefault, bool mipmap_chain = false, bool linear = false, bool random_access = false);
             static Ref<RenderTexture> Create(u16 width, String name = "", ERenderTargetFormat format = ERenderTargetFormat::kDefault, bool mipmap_chain = false, bool linear = false, bool random_access = false);
             static Ref<RenderTexture> Create(const TextureDesc &desc, String name = "");
+            static Ref<RenderTexture> Create(const TextureCreateDesc &desc, String name = "");
             //cubemap array not support mipmap
             static Ref<RenderTexture> Create(u16 width, String name = "", ERenderTargetFormat format = ERenderTargetFormat::kDefault, u16 array_slice = 1, bool linear = false, bool random_access = false);
         public:
             RenderTexture() = default;
             RenderTexture(const TextureDesc &desc);
+            explicit RenderTexture(const TextureCreateDesc &desc);
             virtual ~RenderTexture();
             void CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice = 0) override {};
             TextureHandle GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice = 0) const override { return 0; };
@@ -996,7 +1047,7 @@ namespace Ailu
                 ObjectId _id;
                 u64 _last_access_frame_count;
                 Ref<RenderTexture> _rt;
-                RHI::TextureDesc _desc;
+                TexturePoolKey _key;
                 u64 _fence_value = 0;
                 u64 _released_frame = 0;
                 bool _pending_fence = false;
@@ -1005,8 +1056,8 @@ namespace Ailu
             RenderTexturePool() = default;
             ~RenderTexturePool();
             using RTPool = std::unordered_multimap<RTHash, RTInfo, RTHash::HashFunc>;
-            ObjectId Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt);
-            std::optional<ObjectId> GetByIDHash(RTHash hash, const RHI::TextureDesc &desc);
+            ObjectId Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt);
+            std::optional<ObjectId> GetByIDHash(RTHash hash, const TexturePoolKey &key);
             void ReleaseRT(RTHandle handle);
             /// @brief 释放所有未归还的RT，在当帧结束前调用
             void RelesaeUnusedRT();
@@ -1036,7 +1087,7 @@ namespace Ailu
 
         private:
             bool IsComplete(RTInfo &info);
-            // Hash selects a bucket; each candidate must match the complete physical description and completion fence.
+            // Hash selects a bucket; candidates must match physical allocation and default-view topology, then the completion fence.
             RTPool _pool;
             Map<ObjectId, RTInfo *> _lut_pool;
             Map<ObjectId, RenderTexture *> _persistent_rts;
@@ -1044,27 +1095,6 @@ namespace Ailu
         };
         extern AILU_API RenderTexturePool *g_pRenderTexturePool;
     }// namespace Render
-
-    namespace Math::ALHash
-    {
-        template<>
-        struct Hasher<Render::TextureDesc>
-        {
-            u64 operator()(const Ailu::Render::TextureDesc &desc) const
-            {
-                u64 h = 0;
-                h = CombineHashes(h, std::hash<u32>()(desc._width));
-                h = CombineHashes(h, std::hash<u32>()(desc._height));
-                h = CombineHashes(h, std::hash<u16>()(desc._depth));
-                h = CombineHashes(h, std::hash<u16>()(desc._mip_num));
-                h = CombineHashes(h, std::hash<u16>()(desc._array_size));
-                h = CombineHashes(h, std::hash<u32>()(desc._flags));
-                h = CombineHashes(h, std::hash<int>()(static_cast<int>(desc._format)));
-                h = CombineHashes(h, std::hash<int>()(static_cast<int>(desc._dimension)));
-                return h;
-            }
-        };
-    }
 
     namespace Render
     {

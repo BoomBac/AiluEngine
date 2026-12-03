@@ -48,7 +48,6 @@ namespace Ailu::Render
             feature_begin = now;
         };
         _p_context = g_pGfxContext;
-        _b_init = true;
         Profiler::Initialize();
         _rd_graph = nullptr;
         _rd_graph = AL_NEW(RDG::RenderGraph);
@@ -232,10 +231,6 @@ namespace Ailu::Render
         rendering_data._view._height = pixel_height;
         rendering_data._view._viewport = Rect{0, 0, (uint16_t) pixel_width, (uint16_t) pixel_height};
         rendering_data._view._scissor_rect = rendering_data._view._viewport;
-        rendering_data._view._camera_color_target_handle = _camera_color_handle;
-        rendering_data._view._camera_depth_target_handle = _camera_depth_handle;
-        rendering_data._view._camera_depth_tex_handle = _camera_depth_tex_handle;
-        rendering_data._view._final_rt_handle = _gameview_rt_handle;
         CollectViewPasses(cam, rendering_data);
         BindViewGlobals(cam, s, rendering_data);
         {
@@ -352,10 +347,11 @@ namespace Ailu::Render
         view_config._is_cubemap = rendering_data._view._is_cubemap;
         view_config._is_lit = (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kLit)) != 0u;
         view_config._is_wireframe = (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kWireframe)) != 0u;
+        view_config._enable_postprocess = view_config._enable_postprocess && view_config._is_lit;
         view_config._is_debug_voxel = rendering_data._scene_data._is_debug_voxel;
 
         const bool is_probe = request._purpose != ERenderPurpose::kCamera;
-        const bool path_tracing_requested = !is_probe && _is_use_raytracing.load() && _raytrace_gi->IsActive();
+        const bool path_tracing_requested = !is_probe && view_config._is_lit && _is_use_raytracing.load() && _raytrace_gi->IsActive();
         const bool path_tracing_ready = path_tracing_requested && _raytrace_gi->PrepareForView(rendering_data._view._view_id, _p_context->GetFrameCount());
         view_config._path = ResolveRenderPath(request._purpose, path_tracing_requested, path_tracing_ready);
         if (!is_probe)
@@ -381,11 +377,11 @@ namespace Ailu::Render
             else
                 _sky_pass->Setup(true);
         }
-        if (_is_hiz_active)
+        if (_is_hiz_active && view_config._is_lit && !view_config._is_debug_voxel)
             _render_passes.emplace_back(_hzb_pass.get());
         if (view_config._is_wireframe)
         {
-            _sky_pass->Setup(!view_config._is_lit);
+            _sky_pass->Setup(false);
             _render_passes.emplace_back(_wireframe_pass.get());
         }
         if (view_config._render_sky)
@@ -446,7 +442,7 @@ namespace Ailu::Render
         for (const auto &entry : _features)
         {
             auto *feature = entry._feature;
-            if (feature != nullptr && IsFeatureRequested(*feature) && feature->SupportsView(view_config))
+            if (view_config._is_lit && feature != nullptr && IsFeatureRequested(*feature) && feature->SupportsView(view_config))
                 feature->AddRenderPasses(*this, rendering_data, view_config);
         }
         std::stable_sort(_render_passes.begin(), _render_passes.end(), [](RenderPass *a, RenderPass *b) -> bool
@@ -471,6 +467,22 @@ namespace Ailu::Render
     void Renderer::RecordViewGraph(const Scene &s, RenderPassContext &rendering_data)
     {
         rendering_data._view._postprocess_input = nullptr;//taa关闭时，这个不赋值会导致bloom输入为空
+        if (rendering_data._view._config._is_wireframe && !rendering_data._view._config._is_lit)
+        {
+            // Wireframe has no GBuffer/lighting producer, including when the camera disables its sky.
+            _rd_graph->AddPass("WireframeClear", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
+            {
+                rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
+                rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
+            }, [](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &data)
+            {
+                cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kClear);
+                cmd->SetRenderTargetLoadAction(data._rg_handles._depth_target, ELoadStoreAction::kClear);
+                cmd->SetRenderTarget(data._rg_handles._color_target, data._rg_handles._depth_target);
+                cmd->ClearRenderTarget(Colors::kBlack);
+                cmd->ClearRenderTarget(kZFar, 0u);
+            });
+        }
         _environment_system.RecordRenderGraph(*_rd_graph, rendering_data);
         if (auto *animation_system = const_cast<Scene &>(s).GetRegister().GetSystem<ECS::AnimationSystem>();
             animation_system != nullptr)
@@ -499,31 +511,6 @@ namespace Ailu::Render
     void Renderer::FrameCleanup()
     {
     }
-
-    void Renderer::ResizeBuffer(u32 width, u32 height)
-    {
-        _resize_events.emplace(Vector2f{(f32) width, (f32) height});
-    }
-    void Renderer::RegisterEventBeforeTick(BeforeTickEvent e)
-    {
-        _events_before_tick.emplace_back(e);
-    }
-    void Renderer::RegisterEventAfterTick(AfterTickEvent e)
-    {
-        _events_after_tick.emplace_back(e);
-    }
-    //void Renderer::RegisterEventAfterTick(AfterTickEvent e)
-    //{
-    //	events_after_tick.emplace_back(e);
-    //}
-    //void Renderer::UnRegisterEventBeforeTick(BeforeTickEvent e)
-    //{
-    //	_events_before_tick.remove(e);
-    //}
-    //void Renderer::UnRegisterEventAfterTick(AfterTickEvent e)
-    //{
-    //	_events_after_tick.remove(e);
-    //}
 
     SceneRenderPreparation &Renderer::PrepareSceneRenderData(const Scene &s)
     {
@@ -849,8 +836,6 @@ namespace Ailu::Render
             PrepareShadowSet(cam, s, request, local_shadows);
             shadow_set = &local_shadows;
         }
-        for (auto &event : _events_before_tick)
-            event();
         rendering_data._view = {};
         rendering_data._rg_handles = {};
         rendering_data._view._request = request;
@@ -911,8 +896,6 @@ namespace Ailu::Render
         const bool recorded = _rd_graph->Execute(*_p_context, rendering_data);
         EndScene();
         rendering_data._rg_handles = {};
-        for (auto &event : _events_after_tick)
-            event();
         return recorded ? final_target : nullptr;
     }
 

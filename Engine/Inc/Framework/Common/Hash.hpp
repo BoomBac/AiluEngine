@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Framework/Core/FnvHash.h"
+
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/String.h"
@@ -85,13 +87,6 @@ namespace Ailu::Math::ALHash
     };
 
     template<typename T>
-    static u32 HashFunc(const T &obj)
-    {
-        throw std::runtime_error("Unhandled type whth hasher");
-        return 0;
-    }
-
-    template<typename T>
     struct Hasher
     {
         u64 operator()(const T &obj) const
@@ -100,18 +95,5 @@ namespace Ailu::Math::ALHash
             return 0;
         }
     };
-
-    template<typename T>
-    static u32 CommonRuntimeHasher(const T &obj)
-    {
-        static Vector<T> hashes;
-        for (u32 i = 0; i < hashes.size(); i++)
-        {
-            if (hashes[i] == obj)
-                return i;
-        }
-        hashes.emplace_back(obj);
-        return static_cast<u32>(hashes.size() - 1);
-    }
 
 }

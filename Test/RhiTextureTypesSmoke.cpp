@@ -51,8 +51,6 @@ namespace
                 desc._mip_levels = mip;
                 Check((ValidateTextureDesc(desc, caps) == nullptr) == (mip >= 1 && mip <= full_mips), "explicit mip count limits");
             }
-            const auto normalized = NormalizeTextureDesc(desc);
-            Check(normalized._mip_levels == desc._mip_levels, "normalization never clamps an invalid mip count");
         }
         Check(FullTextureMipCount({0, 1, 1}) == 0, "zero extent has no chain");
         Check(FullTextureMipCount({0xffffffffu, 1, 1}) == 32, "full chain computation does not overflow at uint32 maximum");
@@ -196,7 +194,7 @@ namespace
         {
             TextureDesc desc;
             desc._extent = {index, 7, 1};
-            pool.emplace(NormalizeTextureDesc(desc), index);
+            pool.emplace(desc, index);
         }
         Check(pool.size() == 64, "forced hash collision keeps distinct physical resources");
         for (std::uint32_t index = 1; index <= 64; ++index)
@@ -204,7 +202,6 @@ namespace
             TextureDesc desc;
             desc._extent = {index, 7, 1};
             Check(pool.at(desc) == index, "collision lookup compares full physical descriptor");
-            Check(CanonicalTextureEqual(desc, NormalizeTextureDesc(desc)), "normalization is idempotent");
         }
         const TextureDesc baseline;
         for (std::uint32_t field = 0; field < 11; ++field)

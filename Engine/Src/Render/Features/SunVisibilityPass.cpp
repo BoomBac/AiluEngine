@@ -57,8 +57,9 @@ namespace Ailu::Render
             _kernel == kInvalidComputeShaderKernelId)
             return;
 
-        const TextureDesc depth_desc = graph.GetTextureDesc(depth);
-        if (depth_desc._width == 0u || depth_desc._height == 0u)
+        const auto depth_request = graph.GetTextureCreateDesc(depth);
+        const auto &depth_desc = depth_request._key._resource;
+        if (depth_desc._extent._width == 0u || depth_desc._extent._height == 0u)
             return;
 
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
@@ -83,8 +84,8 @@ namespace Ailu::Render
         if (!state._sun_visibility)
             return;
         const f32 tan_half_fov_y = std::tan(camera->VerticalFov() * Math::kDegToRad * 0.5f);
-        const f32 depth_tex_width = static_cast<f32>(depth_desc._width);
-        const f32 depth_tex_height = static_cast<f32>(depth_desc._height);
+        const f32 depth_tex_width = static_cast<f32>(depth_desc._extent._width);
+        const f32 depth_tex_height = static_cast<f32>(depth_desc._extent._height);
         Ref<RDG::RGHandle> output = MakeRef<RDG::RGHandle>();
         const RDG::RGHandle visibility = graph.Import(state._sun_visibility.get());
         graph.AddPass("SunVisibility", RDG::PassDesc(RDG::EPassType::kCompute),

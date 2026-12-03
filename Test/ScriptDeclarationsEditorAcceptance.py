@@ -337,7 +337,7 @@ def Main():
     args.output.mkdir(parents=True, exist_ok=False)
     session = json.loads(args.session.read_text(encoding='utf-8-sig'))
     assert Path(session['project_path']).resolve() == project, 'Session/project mismatch'
-    rpc = RpcClient(session, args.output, allow_destructive=not bool(args.verify_report), caller='M4ScriptDeclarationsAcceptance')
+    rpc = RpcClient(session, args.output, caller='M4ScriptDeclarationsAcceptance')
     report = dict(status='FAIL', project=str(project), session=str(args.session.resolve()), pid=session['pid'], gui={},
                   scope='Typed Inspector defaults/overrides/source update/persistence only; top-level error probes are never played')
     profiles = project / 'Config/BuildProfiles.json'

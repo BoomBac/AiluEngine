@@ -167,47 +167,6 @@ namespace Ailu
         }
     }
 
-    namespace Math::ALHash
-    {
-        template<>
-        static u32 HashFunc(const Ailu::Render::ETopology &obj)
-        {
-            switch (obj)
-            {
-                case Ailu::Render::ETopology::kPoint:
-                    return 0;
-                case Ailu::Render::ETopology::kLine:
-                    return 1;
-                case Ailu::Render::ETopology::kTriangle:
-                    return 2;
-                case Ailu::Render::ETopology::kPatch:
-                    return 3;
-            }
-            return 2;
-        }
-
-        template<>
-        static u32 HashFunc(const EALGFormat &obj)
-        {
-            //separate color and depth hash
-            switch (obj)
-            {
-                case EALGFormat::kALGFormatR24G8_TYPELESS:
-                    return 0;
-                case EALGFormat::kALGFormatD32_FLOAT:
-                    return 1;
-                case EALGFormat::kALGFormatR8G8B8A8_UNORM:
-                    return 0;
-                case EALGFormat::kALGFormatR32G32B32A32_FLOAT:
-                    return 1;
-                case EALGFormat::kALGFormatR32G32B32_FLOAT:
-                    return 2;
-                case EALGFormat::kALGFormatR32_FLOAT:
-                    return 3;
-            }
-        }
-    }// namespace Math::ALHash
-
     namespace Render
     {
         struct VertexBufferLayoutDesc
@@ -314,7 +273,6 @@ namespace Ailu
                 _stream_count = other._stream_count;
                 _buffer_descs = other._buffer_descs;
                 memcpy(_stride, other._stride, sizeof(u8) * kMaxStreamCount);
-                //_hash = static_cast<u8>(ALHash::CommonRuntimeHasher(*this));
                 return *this;
             }
 

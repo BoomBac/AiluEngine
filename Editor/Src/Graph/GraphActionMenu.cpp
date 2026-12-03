@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "UI/Icon.h"
 #include "Graph/GraphActionMenu.h"
 
@@ -7,7 +8,6 @@
 #include "UI/UIFramework.h"
 
 #include <algorithm>
-#include <cctype>
 #include <memory>
 #include <set>
 
@@ -25,22 +25,15 @@ namespace Ailu
             constexpr u32 kMaxRecentActions = 6u;
             Vector<String> s_recent_node_types;
 
-            String ToLower(String value)
-            {
-                std::transform(value.begin(), value.end(), value.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                return value;
-            }
-
             bool MatchesSearch(const GraphNodeAction &action, const String &search_text)
             {
                 if (search_text.empty())
                     return true;
 
-                const String needle = ToLower(search_text);
-                return ToLower(action._display_name).find(needle) != String::npos ||
-                       ToLower(action._node_type).find(needle) != String::npos ||
-                       ToLower(action._category).find(needle) != String::npos;
+                const String needle = StringUtils::ToLowerAscii(search_text);
+                return StringUtils::ToLowerAscii(action._display_name).find(needle) != String::npos ||
+                       StringUtils::ToLowerAscii(action._node_type).find(needle) != String::npos ||
+                       StringUtils::ToLowerAscii(action._category).find(needle) != String::npos;
             }
 
             i32 RecentIndex(const String &node_type)

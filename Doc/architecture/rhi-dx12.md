@@ -16,7 +16,10 @@ This does not provide independent shader ownership from a bare public pipeline d
 Resources use `AdoptGpuResource`, the existing registry and `CreateResourceSync`. Synchronous native creation/readiness does not make a pending
 registry handle immediately resolvable: publication still occurs through `GpuResourceRegistry::Sync` at the existing safe synchronization points.
 Legacy Texture2D/CubeMap/Texture3D/RenderTexture wrappers prepare the same canonical physical description in their constructors,
-before asynchronous upload. Texture2D recreation refreshes it after the existing release/construct boundary. This lets graph declaration
+before asynchronous upload. `Texture`'s base `TexturePoolKey::_resource` is their sole retained physical description; `D3DDeviceTexture`
+does not keep a duplicate descriptor. Release clears native/view and CPU payload state while preserving that key, so physical queries remain
+valid before upload and after native release. Texture2D `ReCreate` takes a canonical create request, releases and reconstructs through the
+existing controlled boundary, and restores imported subresource payloads; partial imported mip chains remain explicit. This lets graph declaration
 read correct mip/array/dimension metadata before upload; it does not make the native resource ready or change its fence retirement.
 
 Device capabilities are initialized from native feature queries. Optional AS/DXR/inline-ray features default to unsupported, and descriptor
@@ -122,8 +125,11 @@ It does not compute DX12 upload-row alignment or replace `GetCopyableFootprints`
 
 The public headers use standard C++ and the lightweight platform export header, without Windows graphics SDK includes.
 `Flags.h` provides opt-in enum operations. `CoreTypes.h` declares texture dimensions and texture/buffer creation usages.
-`RHI/Types/Texture.h` defines the physical texture descriptor; buffer descriptions still use the existing Render layer.
-`Render::ETextureUsage` still describes material semantics; callers distinguish it from `RHI::ETextureUsage` explicitly.
+`RHI/Types/{Texture,Buffer}.h` define physical descriptors. `Render::TextureDesc` and `Render::BufferDesc` remain authoring inputs and are
+converted once by `MakeTextureCreateDesc` / `MakeBufferCreateDesc` into canonical physical creation requests plus wrapper policies. The obsolete
+`Render/LegacyTexture.h` and `Render/LegacyBuffer.h` physical descriptor bridges have been removed. `Render/LegacyFormat.h` and
+`Render/LegacySampler.h` remain authoring/serialization adapters; legacy format names and ordinals are preserved. `Render::ETextureUsage` still
+describes material semantics; callers distinguish it from `RHI::ETextureUsage` explicitly.
 
 `RHI/DX12/D3DFormat` owns explicit typed, resource and view mappings. A structurally valid native mapping does not prove device support.
 Depth resources use the appropriate typeless DXGI allocation while DSVs, optimized clear values and depth/stencil SRVs use their explicit typed formats/aspects.
@@ -139,9 +145,10 @@ The MSAA mask ORs supported power-of-two sample counts directly (1 | 2 | 4 | 8 |
 The context owns a mutex-protected fixed cache of 840 entries (70 identities × 4 dimensions × 3 aspects), including query failures;
 it borrows the context device, resets after device initialization and clears before device teardown. It introduces no per-draw query or unbounded map.
 
-`Render/LegacyFormat` preserves explicit old/new typed bridges. The 100 `EALGFormat`, 50 `ETextureFormat` and 12 `ERenderTargetFormat` names/ordinals remain unchanged.
-The exported legacy `GetPixelByteSize` and `GetFormatChannel` helpers read the same typed metadata, so ordinary CPU allocation/upload agrees with imported layout.
-Compressed pixel-byte queries retain zero; unsupported queries return zero/-1. Native-only RGB10A2 typeless retains its historical four-byte exception.
+`Render/LegacyFormat` preserves explicit old/new typed format bridges. The 100 `EALGFormat`, 50 `ETextureFormat` and 12 `ERenderTargetFormat` names/ordinals remain unchanged.
+The exported legacy `GetPixelByteSize` helper reads typed metadata, so ordinary CPU allocation/upload agrees with imported layout.
+Channel counts are queried through `RHI::GetFormatInfo`; the unused legacy channel wrapper has been removed.
+Compressed and unsupported pixel-byte queries retain zero. Native-only RGB10A2 typeless retains its historical four-byte exception.
 `Texture.h` asset/preset bridges reuse existing format resolution, including sRGB and random-access choices. Legacy native-only formats remain readable
 through the backend compatibility adapter without becoming public typed formats. Unknown may represent an absent PSO attachment; texture creation rejects it.
 The 2D/cube/3D/render-texture creation boundaries validate typed mapping and required device capabilities before native allocation.
@@ -164,13 +171,22 @@ Depth allocation remains typeless with typed views. The optional optimized clear
 The factory returns an explicit diagnostic/HRESULT and one COM reference. Existing wrappers retain resource-registry ownership,
 state identity, descriptor retention and Fence retirement. Replacement allocation completes before the old resource/views are released.
 
-`Render/LegacyTexture.h` adapts the old Render DTO. Its historical ordinary sampled mip>1 means full chain, while mip-zero
-means one; imported pixel layouts preserve their explicit partial chain before the first upload. CubeArray's old wrapper retains
-one mip. Zero array size is ignored for ordinary 2D; explicit arrays require nonzero counts. Old RenderTexture views support
-2D/arrays/cubes, while the native factory also supports 1D/3D and MSAA; these native capabilities do not imply new legacy View overloads.
-The old relative-size union and attachment fields remain a compatibility DTO until their callers migrate.
+`MakeTextureCreateDesc` adapts the retained Render authoring DTO. Its historical ordinary sampled mip count greater than one means full chain,
+while mip-zero means one; imported pixel layouts preserve their explicit partial chain before upload. CubeArray authoring retains its historical
+one-mip rule. Zero array size is ignored for ordinary 2D; explicit arrays require nonzero counts. The relative-size union and attachment fields
+remain authoring/lease data and are excluded from physical allocation identity. `TexturePoolKey` combines the canonical physical RHI descriptor
+with the single-group-array topology bit; `TextureCreateDesc` adds readability, sRGB and attachment lease policy. Physical key equality/hash
+include all physical fields and topology, while lease metadata is refreshed for each pool use.
 
-Both frame-resource and temporary RT pools compare canonical physical keys. Each lease refreshes attachment/readability metadata.
+The retained `Texture3D` authoring factory/constructor selects the 3D wrapper dimension even when the caller leaves the DTO at its default 2D value;
+its canonical overload still requires an explicit physical 3D request. The direct DX12 authoring constructor delegates to that same base adapter.
+
+`BufferCreateDesc` combines the canonical physical RHI buffer descriptor with default SRV/UAV requests, counter-creation policy and upload
+stride. These view and upload requirements participate in key equality/hash so distinct wrapper contracts cannot share a pooled allocation.
+Legacy usage and view hints are translated once from `Render::BufferDesc` at the authoring boundary.
+
+Frame-resource and temporary RT pools compare canonical texture keys (physical description plus array topology). Each lease refreshes
+attachment/readability metadata separately.
 The temporary pool uses stable node pointers for ID lookup across hash-table growth. Release records the graphics submission frame;
 reuse and cleanup first require a later completed frame submission, capture its final CPU Fence, then require GPU completion.
 Cancellation releases the CPU lease immediately but physical reuse may wait for that boundary. The context publishes its frame counter
@@ -555,8 +571,10 @@ Resource state tracker 应明确：
 Physical buffers use `RHI::BufferDesc` (`u64` requested bytes, creation usage, memory visibility) from
 `RHI/Types/Buffer.h`. The DX12 factory validates device limits and maps memory to DEFAULT/UPLOAD/READBACK and
 their initial states. Only native Uniform allocations receive 256-byte padding; padding does not extend the
-logical upload/readback range. `Render::BufferDesc` remains a compatibility DTO owning its default raw/typed/structured
-views until their separate migration. Its normalized pool key includes those views as well as physical identity.
+logical upload/readback range. `Render::BufferDesc` remains an input compatibility DTO. GPUBuffer converts it at construction into
+`BufferCreateDesc`: the physical description, owner-held `DefaultBufferViews` (explicit raw/typed/structured/AS SRV/UAV descriptions and
+private-counter creation policy), and upload stride. It does not retain the DTO or duplicated physical fields. The full create request participates
+in pool equality/hash; upload stride also enforces CPU upload element-size compatibility.
 Legacy read-only and Constant defaults are interpreted according to their previous effective native behavior,
 including ignoring dormant create-UAV bits, rather than creating unsupported writable upload resources.
 
@@ -581,7 +599,7 @@ The existing frontend mutation / record-job join boundary still applies.
 `GPUBuffer::CreateSync` distinguishes synchronous native allocation from GPU initialization. A new buffer factory call accepts no initial data;
 for ordinary storage, CPU allocation/views suffice and the factory sets created fence 0, so an unrelated in-flight queue fence cannot suppress
 its first valid command recording. The physical `RHI::BufferDesc` overload applies this allocation-only rule to GPUOnly, CPUUpload and CPUReadback.
-The legacy overload checks the normalized descriptor: Append and IndirectArguments may imply Counter, whose zero-initialization records a GPU copy.
+The legacy overload checks the converted owner counter policy: Append and IndirectArguments may imply Counter, whose zero-initialization records a GPU copy.
 Those buffers retain their actual creation fence and cannot report ready before that initialization completes.
 
 FrameResource uses this factory for its primitive-index and Scene structured buffers, plus first allocation or growth of per-View area-light buffers.
@@ -719,6 +737,10 @@ Binding retains those resources in the command and copies staging SRV/UAV/CBV de
 Clearing a cache invalidates borrowed handles without invalidating already-recorded native references and immutable descriptor copies.
 RTV/DSV CPU descriptors are consumed during native recording; the command retains the resource through GPU completion.
 Legacy texture selectors and ImGui handles remain adapters to these caches; the ImGui bridge still requires an explicit ImGui recording owner.
+Texture wrappers derive default views from the physical description through `DefaultLegacyTextureViewDesc`; the wrapper supplies a single-group-array
+hint for one-layer 2D arrays and one-cube cube arrays, whose shader view types cannot be recovered from physical layer count alone.
+Buffer inventory reads physical size/usage/kind and default-view element geometry (SRV first, otherwise UAV). Typed stride follows format bytes;
+raw elements use four bytes; buffers with no default view report unknown/zero element geometry. Explicit cached views do not silently select a default.
 Legacy binding and attachment lookup delegate state selection to the cached view's exact mip/layer/aspect range. The old 16-bit selector ABI rejects type-partition
 overflow and the reserved full-SRV value instead of wrapping into another view; larger selector ranges require the structured API.
 
@@ -894,3 +916,14 @@ A failed SDK destruction is not counted as a release: it retains the retired con
 contexts and reports a cleanup reason. Debug lifetime statistics report successful destroys, actual fences, active/retired
 counts and current-process adapter-local memory usage. Missing runtime/provider, disabled runtime and create/dispatch failure
 reasons propagate through the resolved Camera status to native Editor controls; synthetic fault injections are Debug-only.
+
+## Code hygiene and shader construction
+
+DX12 headers keep native aliases inside their owning namespace and explicitly qualify borrowed Render types. The graphics, compute and DXR signature builders
+share `ShaderReflectionUtils::AppendBindlessTables`, preserving sampler/SRV/UAV table order, capacities, flags and reflection-assigned slots.
+Graphics root parameters are construction-local; published snapshots own the compiled root signature and bytecode. Compute binding requires an owned dispatch snapshot.
+RHI physical-description hashes share SDK-free primitives in `RHI/Types/Hash.h`; 32-bit and 64-bit little-endian fields retain their original byte widths.
+Historical view/cache word mixing remains distinct from byte-stream FNV so existing keys do not silently change.
+
+`Render/StreamlineSR.cpp` owns the existing Streamline/SuperResolution camera and graph orchestration. It retains the explicit native SDK seam;
+`RHI/DX12/StreamlineDx12Bridge.cpp` contains only native resource access and COM interface upgrades. This source split does not change context ownership or GPU lifetime.

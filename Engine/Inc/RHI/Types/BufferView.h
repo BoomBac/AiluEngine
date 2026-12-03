@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include "RHI/Types/Buffer.h"
 #include "RHI/Types/Format.h"
 #include "RHI/Types/ResourceView.h"
@@ -126,10 +128,10 @@ namespace Ailu::RHI
 
     inline std::size_t CanonicalBufferViewHash(const BufferViewDesc &desc) noexcept
     {
-        std::uint64_t hash = 14695981039346656037ull;
+        std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
         const auto combine = [&hash](std::uint64_t value)
         {
-            for (std::uint32_t byte_index = 0; byte_index < 8; ++byte_index) { hash ^= (value >> (byte_index * 8)) & 255u; hash *= 1099511628211ull; }
+            hash = Hash::Fnv1a64Value(hash, value);
         };
         combine(static_cast<std::uint8_t>(desc._type)); combine(static_cast<std::uint8_t>(desc._mode)); combine(desc._offset); combine(desc._size);
         combine(static_cast<std::uint16_t>(desc._format)); combine(desc._stride); combine(desc._counter._resource_index);

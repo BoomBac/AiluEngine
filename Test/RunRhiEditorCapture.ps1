@@ -127,7 +127,7 @@ try {
             if ($session.pid -ne $process.Id) { throw 'Automation session PID does not match this isolated Editor.' }
             # Profile CSV is buffered until shutdown. Query the actual completed GPU frame instead.
             $ready_request = @{request_id=(++$request_index); method='editor.get_scene_camera'; arguments=@{};
-                context=@{caller='rhi-native-capture-validation'; allow_write=$false; allow_destructive=$false}} | ConvertTo-Json -Depth 4 -Compress
+                context=@{caller='rhi-native-capture-validation'}} | ConvertTo-Json -Depth 4 -Compress
             try { $ready_json = [RhiGpuCaptureDriver]::Invoke($session.pipe_name, $ready_request) }
             catch [TimeoutException] { continue }
             catch [IO.IOException] { continue }
@@ -161,8 +161,7 @@ try {
                 if ($sent -ne 2) { throw 'F11 SendInput did not deliver both keyboard events.' }
             } else {
                 $request = @{request_id=(++$request_index); method='render.capture_gpu'; arguments=@{backend=$Backend.ToLowerInvariant(); open_ui=[bool]$OpenCaptureUI};
-                    # Existing automation permissions use allow_destructive for all external effects, including capture files.
-                    context=@{caller='rhi-native-capture-validation'; allow_write=$true; allow_destructive=$true; interactive=$false}}
+                    context=@{caller='rhi-native-capture-validation'; interactive=$false}}
                 $request_json = $request | ConvertTo-Json -Depth 6 -Compress
                 $request_json | Set-Content -LiteralPath (Join-Path $output_path 'capture-request.json') -Encoding utf8
                 $response_json = [RhiGpuCaptureDriver]::Invoke($session.pipe_name, $request_json)
@@ -200,7 +199,7 @@ try {
         }
         if ($CaptureOnly -and $capture_files.Count -gt 0 -and -not $close_requested) {
             $completion_request = @{request_id=(++$request_index); method='editor.get_scene_camera'; arguments=@{};
-                context=@{caller='rhi-native-capture-validation'; allow_write=$false; allow_destructive=$false}} | ConvertTo-Json -Depth 4 -Compress
+                context=@{caller='rhi-native-capture-validation'}} | ConvertTo-Json -Depth 4 -Compress
             $completion_json = [RhiGpuCaptureDriver]::Invoke($session.pipe_name, $completion_request)
             $completion_json | Set-Content -LiteralPath (Join-Path $output_path 'completion-camera.json') -Encoding utf8
             $completion = $completion_json | ConvertFrom-Json

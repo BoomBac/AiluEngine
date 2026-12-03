@@ -170,8 +170,8 @@ namespace Ailu
             Vector2f TexturePixelToUV(const Vector2f& pixel) const;
 
             static UI::InputBlock* AddLabeledInput(UI::UIElement* parent, const String& label, f32 value, f32 width = 80.0f);
-            static UI::Text* AddSectionTitle(UI::UIElement* parent, const String& title);
-            static UI::HorizontalBox* AddPropertyRow(UI::UIElement* parent, const String& label);
+
+
 
             bool OnOpen() override;
             void OnClose() override;

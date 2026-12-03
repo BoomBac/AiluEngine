@@ -1,4 +1,5 @@
 #include "UI/Icon.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/AnimationClipEditor.h"
 
 #include "Assets/Asset.h"
@@ -30,10 +31,6 @@ namespace Ailu
         {
             constexpr f32 kToolbarHeight = 28.0f;
             constexpr f32 kInputHeight = 22.0f;
-            const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-            const Color kCenterColor = Color(0.12f, 0.13f, 0.14f, 1.0f);
-            const Color kTextColor = Color(0.75f, 0.75f, 0.75f, 1.0f);
-            const Color kMutedTextColor = Color(0.55f, 0.55f, 0.55f, 1.0f);
 
             UI::InputBlock *AddInputToRow(UI::HorizontalBox *row, const String &value)
             {
@@ -41,12 +38,6 @@ namespace Ailu
                 input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                         .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
                 return input;
-            }
-
-            void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-            {
-                text->_color = color;
-                text->FontSize(size);
             }
 
         }
@@ -75,8 +66,8 @@ namespace Ailu
             add_frame->OnMouseClick() += [this](UI::UIEvent &e) { AddFrame(); e._is_handled = true; };
             auto *add_event = add_button("Event", 66.0f, UI::EUIIcon::Plus);
             add_event->OnMouseClick() += [this](UI::UIEvent &e) { AddEvent(); e._is_handled = true; };
-            _txt_status = toolbar->AddChild<UI::Text>("Saved");
-            StyleText(_txt_status, kMutedTextColor);
+            _txt_status = toolbar->AddChild<EditorText>("Saved");
+            StyleEditorText(_txt_status, true);
             _txt_status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                     .Margin(Vector4f(8.0f, 0.0f, 0.0f, 0.0f));
 
@@ -86,7 +77,7 @@ namespace Ailu
             main->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
             auto *info_border = main->AddChild<UI::Border>();
-            info_border->_bg_color = kPanelColor;
+            ApplyEditorSurface(info_border);
             auto *info_scroll = info_border->AddChild<UI::ScrollView>();
             info_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *info = info_scroll->AddChild<UI::VerticalBox>();
@@ -117,7 +108,7 @@ namespace Ailu
                     _clip->FrameDuration(std::max(value, 0.0f));
                 MarkDirty();
             });
-            auto *loop_row = AddPropertyRow(info, "Looping");
+            auto *loop_row = AddAssetPropertyRow(info, "Looping", 100.0f);
             _check_looping = loop_row->AddChild<UI::CheckBox>();
             _check_looping->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(28.0f, 0.0f));
@@ -128,7 +119,7 @@ namespace Ailu
                 MarkDirty();
             };
             AddSectionTitle(info, "Skeleton");
-            auto *current_skeleton_row = AddPropertyRow(info, "Current");
+            auto *current_skeleton_row = AddAssetPropertyRow(info, "Current", 100.0f);
             _skeleton_dropdown = current_skeleton_row->AddChild<UI::ObjectAssetDropdown>(SkeletonAsset::StaticType());
             _skeleton_dropdown->SetObjectType(SkeletonAsset::StaticType());
             _skeleton_dropdown->SetAllowNone(true);
@@ -143,7 +134,7 @@ namespace Ailu
                         _skeleton_dropdown->SetSelectedGuid(_clip->SkeletonGuid(), false);
                 }
             };
-            auto *preview_mesh_row = AddPropertyRow(info, "Preview Mesh");
+            auto *preview_mesh_row = AddAssetPropertyRow(info, "Preview Mesh", 100.0f);
             _preview_mesh_dropdown =
                 preview_mesh_row->AddChild<UI::ObjectAssetDropdown>(Render::SkeletonMesh::StaticType());
             _preview_mesh_dropdown->SetObjectType(Render::SkeletonMesh::StaticType());
@@ -163,7 +154,7 @@ namespace Ailu
                 RefreshPreview();
                 RefreshTimeline();
             };
-            auto *skeleton_row = AddPropertyRow(info, "Show Skeleton");
+            auto *skeleton_row = AddAssetPropertyRow(info, "Show Skeleton", 100.0f);
             _check_skeleton = skeleton_row->AddChild<UI::CheckBox>();
             _check_skeleton->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
@@ -175,7 +166,7 @@ namespace Ailu
                     _animation_preview->SetShowSkeleton(value);
             };
             AddSectionTitle(info, "Root Motion");
-            auto *root_motion_row = AddPropertyRow(info, "Enabled");
+            auto *root_motion_row = AddAssetPropertyRow(info, "Enabled", 100.0f);
             _check_root_motion = root_motion_row->AddChild<UI::CheckBox>();
             _check_root_motion->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(28.0f, 0.0f));
@@ -186,7 +177,7 @@ namespace Ailu
                 MarkDirty();
                 RefreshPreview();
             };
-            auto *root_bone_row = AddPropertyRow(info, "Root Bone");
+            auto *root_bone_row = AddAssetPropertyRow(info, "Root Bone", 100.0f);
             _root_bone_dropdown = root_bone_row->AddChild<UI::Dropdown>(Vector<String>{"None"});
             _root_bone_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _root_bone_dropdown->_on_selected_changed += [this](i32 index)
@@ -208,7 +199,7 @@ namespace Ailu
                 MarkDirty();
                 RefreshPreview();
             };
-            auto *translation_row = AddPropertyRow(info, "Translation");
+            auto *translation_row = AddAssetPropertyRow(info, "Translation", 100.0f);
             _translation_mode_dropdown = translation_row->AddChild<UI::Dropdown>(
                 Vector<String>{"None", "XZ", "XYZ"});
             _translation_mode_dropdown->GetSlotAs<UI::LinearSlot>()
@@ -221,7 +212,7 @@ namespace Ailu
                 MarkDirty();
                 RefreshPreview();
             };
-            auto *rotation_row = AddPropertyRow(info, "Rotation");
+            auto *rotation_row = AddAssetPropertyRow(info, "Rotation", 100.0f);
             _rotation_mode_dropdown = rotation_row->AddChild<UI::Dropdown>(
                 Vector<String>{"None", "Yaw", "Full"});
             _rotation_mode_dropdown->GetSlotAs<UI::LinearSlot>()
@@ -234,8 +225,8 @@ namespace Ailu
                 RefreshPreview();
             };
             AddSectionTitle(info, "Usage");
-            auto *usage = info->AddChild<UI::Text>("Edit sprite frames and events in the timeline.\nSave writes JSON.");
-            StyleText(usage, kMutedTextColor);
+            auto *usage = info->AddChild<EditorText>("Edit sprite frames and events in the timeline.\nSave writes JSON.");
+            StyleEditorText(usage, true);
             usage->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 42.0f)).Margin(Vector4f(4.0f, 2.0f, 4.0f, 2.0f));
 
@@ -243,13 +234,13 @@ namespace Ailu
             right->_is_horizontal = true;
             right->SetRatio(0.70f);
             auto *timeline_border = right->AddChild<UI::Border>();
-            timeline_border->_bg_color = kCenterColor;
+            ApplyEditorSurface(timeline_border, true);
             _timeline_root = timeline_border->AddChild<UI::VerticalBox>();
             _timeline_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _timeline_root->SetPadding(UI::Padding(5.0f));
 
             auto *events_border = right->AddChild<UI::Border>();
-            events_border->_bg_color = kPanelColor;
+            ApplyEditorSurface(events_border);
             auto *events_scroll = events_border->AddChild<UI::ScrollView>();
             events_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _events_root = events_scroll->AddChild<UI::VerticalBox>();
@@ -514,7 +505,7 @@ namespace Ailu
                 popup_size,
                 [message](UI::VerticalBox *content, UI::Text *)
                 {
-                    auto *text = content->AddChild<UI::Text>(message);
+                    auto *text = content->AddChild<EditorText>(message);
                     text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                         .Margin(Vector4f(8.0f));
                 },
@@ -576,9 +567,9 @@ namespace Ailu
             AddSectionTitle(_timeline_root, _clip != nullptr && _clip->Size() > 0u ?
                                              std::format("Animation Timeline ({} joints)", _clip->Size()) :
                                              std::format("Sprite Timeline ({} frames)", Frames().size()));
-            auto *help = _timeline_root->AddChild<UI::Text>(
+            auto *help = _timeline_root->AddChild<EditorText>(
                 "Scrub the playhead to preview the sampled pose. Sprite frames remain editable below.");
-            StyleText(help, kMutedTextColor);
+            StyleEditorText(help, true);
             help->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 20.0f));
             auto *preview_timeline_split = _timeline_root->AddChild<UI::SplitView>();
@@ -589,81 +580,30 @@ namespace Ailu
                     .Margin(Vector4f(0.0f, 3.0f, 0.0f, 3.0f));
             auto *preview_area = preview_timeline_split->AddChild<UI::VerticalBox>();
             auto *preview_canvas = preview_area->AddChild<UI::Border>();
-            preview_canvas->_bg_color = Color(0.06f, 0.07f, 0.08f, 1.0f);
-            preview_canvas->_border_color = Color(0.30f, 0.34f, 0.40f, 1.0f);
+            ApplyEditorSurface(preview_canvas, true);
             preview_canvas->Thickness(1.0f);
             preview_canvas->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                     .Margin(Vector4f(0.0f, 0.0f, 0.0f, 3.0f));
             _preview_image = preview_canvas->AddChild<UI::Image>();
             _preview_image->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                     .Margin(Vector4f(3.0f, 3.0f, 3.0f, 3.0f));
-            _preview_image->SetWantsMouseEvents(true);
-            _preview_image->SetInteractiveEnabled(true);
-            _preview_image->OnMouseDown() += [this](UI::UIEvent &event)
+            _animation_preview->BindViewportInput(_preview_image, [this](Vector2f local)
             {
-                if (_preview_image == nullptr || _animation_preview == nullptr)
-                    return;
-                const Vector4f rect = _preview_image->GetArrangeRect();
-                if (event._key_code == EKey::kLBUTTON)
+                if (_preview_mesh != nullptr && _clip != nullptr && _clip->Size() > 0u)
                 {
-                    _preview_mouse_down_position = event._mouse_position;
-                    _preview_camera_dragged = false;
-                    _animation_preview->BeginCameraDrag(event._mouse_position - rect.xy);
+                    u16 joint_index = Joint::kInvalidJointIndex;
+                    _animation_preview->PickJoint(local, joint_index);
+                    SelectJoint(joint_index);
                 }
-                else if (event._key_code == EKey::kRBUTTON)
-                    _animation_preview->BeginCameraPan(event._mouse_position - rect.xy);
-                event._is_handled = true;
-            };
-            _preview_image->OnMouseUp() += [this](UI::UIEvent &event)
-            {
-                if (_animation_preview == nullptr)
-                    return;
-                if (event._key_code == EKey::kLBUTTON)
-                {
-                    _animation_preview->EndCameraDrag();
-                    if (!_preview_camera_dragged && _preview_mesh != nullptr && _clip != nullptr && _clip->Size() > 0u)
-                    {
-                        const Vector4f rect = _preview_image->GetArrangeRect();
-                        u16 joint_index = Joint::kInvalidJointIndex;
-                        _animation_preview->PickJoint(event._mouse_position - rect.xy, joint_index);
-                        SelectJoint(joint_index);
-                    }
-                }
-                else if (event._key_code == EKey::kRBUTTON)
-                    _animation_preview->EndCameraPan();
-                event._is_handled = true;
-            };
-            _preview_image->OnMouseMove() += [this](UI::UIEvent &event)
-            {
-                if (_animation_preview == nullptr || _preview_image == nullptr)
-                    return;
-                const Vector4f rect = _preview_image->GetArrangeRect();
-                const Vector2f local_position = event._mouse_position - rect.xy;
-                if (Input::IsKeyDown(EKey::kLBUTTON))
-                {
-                    const Vector2f delta = event._mouse_position - _preview_mouse_down_position;
-                    _preview_camera_dragged = _preview_camera_dragged ||
-                                              delta.x * delta.x + delta.y * delta.y > 16.0f;
-                }
-                _animation_preview->DragCamera(local_position);
-                _animation_preview->PanCamera(local_position);
-                event._is_handled = true;
-            };
-            _preview_image->OnMouseScroll() += [this](UI::UIEvent &event)
-            {
-                if (_animation_preview == nullptr)
-                    return;
-                _animation_preview->ZoomCamera(event._scroll_delta);
-                event._is_handled = true;
-            };
+            });
             auto *preview_info = preview_area->AddChild<UI::VerticalBox>();
             preview_info->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 56.0f));
             auto *time_row = preview_info->AddChild<UI::HorizontalBox>();
             time_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 24.0f));
-            _txt_preview_time = time_row->AddChild<UI::Text>("0.000 / 1.000 s");
-            StyleText(_txt_preview_time, kMutedTextColor, 10.0f);
+            _txt_preview_time = time_row->AddChild<EditorText>("0.000 / 1.000 s");
+            StyleEditorText(_txt_preview_time, true, 10.0f);
             _txt_preview_time->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(92.0f, 0.0f));
@@ -765,8 +705,8 @@ namespace Ailu
                 auto *row = frames_root->AddChild<UI::HorizontalBox>();
                 row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                         .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(0.0f, 1.0f, 0.0f, 1.0f));
-                auto *label = row->AddChild<UI::Text>(std::format("{}", index + 1u));
-                StyleText(label, kMutedTextColor);
+                auto *label = row->AddChild<EditorText>(std::format("{}", index + 1u));
+                StyleEditorText(label, true);
                 label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(28.0f, 0.0f));
                 auto *time_input = AddInputToRow(row, std::format("{:.3f}", frame._time));
@@ -932,8 +872,8 @@ namespace Ailu
                 return;
             _events_root->ClearChildren();
             AddSectionTitle(_events_root, std::format("Events ({})", Events().size()));
-            auto *help = _events_root->AddChild<UI::Text>("Event ID is delivered to the animation event queue.");
-            StyleText(help, kMutedTextColor);
+            auto *help = _events_root->AddChild<EditorText>("Event ID is delivered to the animation event queue.");
+            StyleEditorText(help, true);
             help->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 34.0f));
             for (u32 index = 0u; index < Events().size(); ++index)
@@ -958,7 +898,7 @@ namespace Ailu
                 });
                 id_input->SetIntegerMode();
                 (void)id_input;
-                auto *kind_row = AddPropertyRow(_events_root, "Kind");
+                auto *kind_row = AddAssetPropertyRow(_events_root, "Kind", 100.0f);
                 auto *kind = kind_row->AddChild<UI::Dropdown>(Vector<String>{"Gameplay", "Cosmetic"});
                 kind->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 kind->SetSelectedIndex(event._kind == EAnimationEventKind::kGameplay ? 0 : 1);
@@ -1080,32 +1020,11 @@ namespace Ailu
             UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, list);
         }
 
-        UI::Text *AnimationClipEditor::AddSectionTitle(UI::UIElement *parent, const String &title)
-        {
-            auto *text = parent->AddChild<UI::Text>(title);
-            StyleText(text, Color(0.88f, 0.88f, 0.88f, 1.0f), 13.0f);
-            text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, 25.0f)).Margin(Vector4f(3.0f, 4.0f, 0.0f, 2.0f));
-            return text;
-        }
-
-        UI::HorizontalBox *AnimationClipEditor::AddPropertyRow(UI::UIElement *parent, const String &label)
-        {
-            auto *row = parent->AddChild<UI::HorizontalBox>();
-            row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(0.0f, 1.0f, 0.0f, 1.0f));
-            auto *text = row->AddChild<UI::Text>(label);
-            StyleText(text, kMutedTextColor);
-            text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-                    .Size(Vector2f(100.0f, 0.0f));
-            return row;
-        }
-
         UI::InputBlock *AnimationClipEditor::AddTextInput(UI::UIElement *parent, const String &label,
                                                            const String &value,
                                                            const std::function<void(String)> &on_changed)
         {
-            auto *input = AddInputToRow(AddPropertyRow(parent, label), value);
+            auto *input = AddInputToRow(AddAssetPropertyRow(parent, label, 100.0f), value);
             input->_on_content_changed += std::function<void(String)>(on_changed);
             return input;
         }

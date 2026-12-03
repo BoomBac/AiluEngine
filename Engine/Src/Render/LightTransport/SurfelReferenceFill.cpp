@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "Render/LightTransport/SurfelReferenceFill.h"
 
 #include "Render/LightTransport/CpuTransportSceneAccess.h"
@@ -48,16 +49,12 @@ namespace Ailu::Render::LightTransport
             }
         }
 
-        void HashByte(u64 &hash, uint byte)
-        {
-            hash ^= static_cast<u64>(byte & 0xffu);
-            hash *= 1099511628211ull;
-        }
+
 
         void HashUInt(u64 &hash, uint value)
         {
             for (uint shift = 0u; shift < 32u; shift += 8u)
-                HashByte(hash, value >> shift);
+                hash = ::Ailu::Hash::Fnv1a64Byte(hash, static_cast<u8>(value >> shift));
         }
 
         void HashFloat(u64 &hash, float value)
@@ -70,7 +67,7 @@ namespace Ailu::Render::LightTransport
 
         u64 HashPoints(std::span<const SurfelReferencePoint> points)
         {
-            u64 hash = 14695981039346656037ull;
+            u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
             HashUInt(hash, static_cast<uint>(points.size()));
             for (const SurfelReferencePoint &point : points)
             {

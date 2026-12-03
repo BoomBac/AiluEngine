@@ -25,8 +25,73 @@
 
 #define SHADER_DXC 1
 
+using namespace Ailu::Render;
+
 namespace Ailu::RHI::DX12
 {
+    namespace D3DConvertUtils
+    {
+        static EShaderDateType GetShaderDataType(EVertexSemantic semantic, u8 mask)
+        {
+            if (semantic == EVertexSemantic::kPosition || semantic == EVertexSemantic::kNormal ||
+                semantic == EVertexSemantic::kTangent || semantic == EVertexSemantic::kColor ||
+                semantic == EVertexSemantic::kBoneWeight || Render::RenderConstants::IsTexcoordSemantic(semantic))
+            {
+                if (mask == 15)//1111b
+                    return EShaderDateType::kFloat4;
+                else if (mask == 7)//111b
+                    return EShaderDateType::kFloat3;
+                else if (mask == 3)
+                    return EShaderDateType::kFloat2;
+                else if (mask == 1)
+                    return EShaderDateType::kFloat;
+                else
+                    return EShaderDateType::kNone;
+            }
+            else if (semantic == EVertexSemantic::kBoneIndex)
+            {
+                if (mask == 15)
+                    return EShaderDateType::kuInt4;
+                else if (mask == 7)
+                    return EShaderDateType::kuInt3;
+                else if (mask == 3)
+                    return EShaderDateType::kuInt2;
+                else if (mask == 1)
+                    return EShaderDateType::kuInt;
+                else
+                    return EShaderDateType::kNone;
+            }
+            else if (semantic == EVertexSemantic::kVertexIndex || semantic == EVertexSemantic::kInstanceID)
+                return EShaderDateType::kNone;
+            return EShaderDateType::kNone;
+        }
+
+        static DXGI_FORMAT GetGXGIFormatByShaderDataType(EShaderDateType data_type)
+        {
+            switch (data_type)
+            {
+                case EShaderDateType::kFloat4:
+                    return DXGI_FORMAT_R32G32B32A32_FLOAT;
+                case EShaderDateType::kFloat3:
+                    return DXGI_FORMAT_R32G32B32_FLOAT;
+                case EShaderDateType::kFloat2:
+                    return DXGI_FORMAT_R32G32_FLOAT;
+                case EShaderDateType::kuInt4:
+                    return DXGI_FORMAT_R32G32B32A32_UINT;
+                case EShaderDateType::kuInt3:
+                    return DXGI_FORMAT_R32G32B32_UINT;
+                case EShaderDateType::kuInt2:
+                    return DXGI_FORMAT_R32G32_UINT;
+                case EShaderDateType::kuInt:
+                    return DXGI_FORMAT_R32_UINT;
+                default:
+                    return DXGI_FORMAT_UNKNOWN;
+            }
+        }
+
+    }
+
+
     namespace
     {
         Render::PsoCompileFuture<ComPtr<ID3D12PipelineState>> QueueComputePso(
@@ -54,7 +119,7 @@ namespace Ailu::RHI::DX12
                 ComPtr<ID3D12PipelineState> pso;
                 const bool hit = cache != nullptr && cache->TryLoadCompute(key, desc, pso.GetAddressOf());
                 const HRESULT result = hit ? S_OK : device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso));
-                if (SUCCEEDED(result) && !hit && cache != nullptr) 
+                if (SUCCEEDED(result) && !hit && cache != nullptr)
                     cache->StoreCompute(key, pso.Get());
                 // LOG_INFO(L"[PsoCompile] Compute end shader={} kernel={} variant={} source={} ms={} hr={}",
                 //          source, ToWChar(kernel), variant, hit ? L"driver_cache" : L"native",
@@ -140,37 +205,6 @@ namespace Ailu::RHI::DX12
         }
     }
 
-    static D3D12_PRIMITIVE_TOPOLOGY ConvertTopologyToType(D3D12_PRIMITIVE_TOPOLOGY_TYPE type)
-    {
-        switch (type)
-        {
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE::D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE:
-                return D3D12_PRIMITIVE_TOPOLOGY::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE::D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE:
-                return D3D12_PRIMITIVE_TOPOLOGY::D3D10_PRIMITIVE_TOPOLOGY_LINELIST;
-            default:
-                return D3D12_PRIMITIVE_TOPOLOGY::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-        }
-        return D3D12_PRIMITIVE_TOPOLOGY::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-    }
-
-    static EShaderDateType GetShaderDataType(DXGI_FORMAT dx_format)
-    {
-        switch (dx_format)
-        {
-            case DXGI_FORMAT_R32G32B32_FLOAT:
-                return EShaderDateType::kFloat3;
-            case DXGI_FORMAT_R32G32B32A32_FLOAT:
-                return EShaderDateType::kFloat4;
-            case DXGI_FORMAT_R32G32_FLOAT:
-                return EShaderDateType::kFloat2;
-        }
-        AL_ASSERT_MSG(false, "Unsupported DXGI_FORMAT to ShaderDataType!");
-        //LOG_ERROR("Unsupported DXGI_FORMAT to ShaderDataType!");
-        return EShaderDateType::kBool;
-    }
-
-
     static ComPtr<ID3DBlob> CreateBlobFromBytes(const Vector<u8> &bytes)
     {
         if (bytes.empty())
@@ -234,7 +268,7 @@ namespace Ailu::RHI::DX12
         Render::CookedShaderVariant output;
         output._key = key;
         for (const auto &dependency : artifact._dependencies)
-            output._key._compile_config_hash = (output._key._compile_config_hash ^ dependency._content_hash) * 1099511628211ull;
+            output._key._compile_config_hash = RHI::Hash::MixWord(output._key._compile_config_hash, dependency._content_hash);
         artifact._header._artifact_key = output._key.Hash();
         artifact._dependencies.clear();
         artifact._header._dependency_count = 0;
@@ -587,6 +621,21 @@ namespace Ailu::RHI::DX12
         };
     }
 
+    static void LoadAdditionalShaderReflection(const WString &sys_path, HashMap<String, ShaderBindResourceInfo> &bindings)
+    {
+        std::ifstream source(sys_path);
+        String line;
+        bool in_cbuffer = false;
+        while (std::getline(source, line))
+        {
+            line = StringUtils::Trim(line);
+            if (StringUtils::BeginWith(line, "//")) continue;
+            if (StringUtils::BeginWith(line, "CBUFFER_START")) in_cbuffer = true;
+            if (StringUtils::BeginWith(line, "CBUFFER_END")) in_cbuffer = false;
+            ParserBindResourceAddiInfo(bindings, line, in_cbuffer);
+        }
+    }
+
     static bool IsValidMacroName(const String &s)
     {
         if (s.empty()) return false;
@@ -659,8 +708,7 @@ namespace Ailu::RHI::DX12
         auto device = _cooked == nullptr ? static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice() : nullptr;
         if (device != nullptr && FAILED(device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &featureData, sizeof(featureData)))) { featureData.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0; }
         CD3DX12_DESCRIPTOR_RANGE1 ranges[32]{};
-        auto& rootParameters = _pass_elements[pass_index]._variants[variant_hash]._root_parameters;
-        rootParameters.resize(32);
+        CD3DX12_ROOT_PARAMETER1 rootParameters[32]{};
         int cbuf_mask = 0, texture_count = 0;
         auto &pass_variant = _passes[pass_index]._variants[variant_hash];
         auto &variant_bind_res_info = pass_variant._bind_res_infos;
@@ -682,7 +730,7 @@ namespace Ailu::RHI::DX12
                     cbuf_mask |= 0x08;
             }
         }
-        u8 root_param_index = 0;
+        u32 root_param_index = 0;
         if (cbuf_mask & 0x01)
         {
             variant_bind_res_info[RenderConstants::kCBufNamePrimitiveDraw]._bind_slot = root_param_index;
@@ -711,29 +759,7 @@ namespace Ailu::RHI::DX12
             pass_variant._per_frame_buf_bind_slot = root_param_index;
             rootParameters[root_param_index++].InitAsConstantBufferView(2u);
         }
-        const auto append_bindless_table = [&](const char *name, D3D12_DESCRIPTOR_RANGE_TYPE type, u32 capacity)
-        {
-            const auto it = variant_bind_res_info.find(name);
-            if (it == variant_bind_res_info.end())
-                return;
-            AL_ASSERT(root_param_index < 32u);
-            auto &desc = it->second;
-            const auto flags = type == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER
-                ? D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE
-                : D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
-            ranges[root_param_index].Init(type, capacity, desc._res_slot, desc._register_space, flags);
-            rootParameters[root_param_index].InitAsDescriptorTable(1u, &ranges[root_param_index]);
-            desc._bind_slot = root_param_index++;
-        };
-        append_bindless_table("g_material_samplers", D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, D3DDescriptorMgr::kSamplerCapacity);
-        append_bindless_table("g_bindless_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                              GPUVisibleDescriptorAllocator::kBindlessSRVCapacity);
-        append_bindless_table("g_bindless_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                              GPUVisibleDescriptorAllocator::kBindlessSRVCapacity);
-        append_bindless_table("g_bindless_rw_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-                              GPUVisibleDescriptorAllocator::kBindlessUAVCapacity);
-        append_bindless_table("g_bindless_rw_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-                              GPUVisibleDescriptorAllocator::kBindlessUAVCapacity);
+        ShaderReflectionUtils::AppendBindlessTables(variant_bind_res_info, ranges, rootParameters, root_param_index);
         for (auto it = variant_bind_res_info.begin(); it != variant_bind_res_info.end(); it++)
         {
             auto &desc = it->second;
@@ -743,15 +769,6 @@ namespace Ailu::RHI::DX12
                 continue;
             switch (desc._res_type)
             {
-                case EBindResDescType::kSampler:
-                {
-                    if (desc._name != "g_material_samplers") break;
-                    ranges[root_param_index].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, D3DDescriptorMgr::kSamplerCapacity,
-                        desc._res_slot, desc._register_space, D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE);
-                    rootParameters[root_param_index].InitAsDescriptorTable(1, &ranges[root_param_index]);
-                    desc._bind_slot = root_param_index++;
-                }
-                break;
                 case EBindResDescType::kTexture2D:
                 case EBindResDescType::kTexture3D:
                 case EBindResDescType::kCubeMap:
@@ -789,7 +806,7 @@ namespace Ailu::RHI::DX12
         if (_pass_elements[pass_index]._variants[variant_hash]._p_gblob == nullptr) rootSignatureFlags |= D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
         CD3DX12_VERSIONED_ROOT_SIGNATURE_DESC rootSignatureDesc;
         auto samplers = GetStaticSamplers();
-        rootSignatureDesc.Init_1_1(root_param_index, rootParameters.data(), static_cast<UINT>(samplers.size()), samplers.data(), rootSignatureFlags);
+        rootSignatureDesc.Init_1_1(root_param_index, rootParameters, static_cast<UINT>(samplers.size()), samplers.data(), rootSignatureFlags);
         ComPtr<ID3DBlob> signature;
         ComPtr<ID3DBlob> error;
         auto hr = D3DX12SerializeVersionedRootSignature(&rootSignatureDesc, featureData.HighestVersion, &signature, &error);
@@ -1002,7 +1019,6 @@ namespace Ailu::RHI::DX12
         pass_variant._per_mat_buf_bind_slot = artifact._per_material_slot;
         pass_variant._per_pass_buf_bind_slot = artifact._per_camera_slot;
         pass_variant._per_frame_buf_bind_slot = artifact._per_scene_slot;
-        element._root_parameters.clear();
         BuildBindingLayout(pass_index, variant_hash);
         PublishGraphicsSnapshot(pass_index, variant_hash, artifact);
         return true;
@@ -1167,63 +1183,9 @@ namespace Ailu::RHI::DX12
         MoveSourceDependencyFirst(_src_file_path, artifact._dependencies);
     }
 
-    void D3DShader::LoadAdditionalShaderReflection(const WString &sys_path, u16 pass_index, ShaderVariantHash variant_hash)
-    {
-        using namespace std;
-        namespace su = StringUtils;
-        namespace fs = std::filesystem;
-        ifstream src(sys_path, ios::in);
-        string line;
-        vector<string> lines;
-        List<WString> cur_file_head_files{};
-        WString parent_path = su::SubStrRange(_src_file_path, 0, _src_file_path.find_last_of(L"/"));
-        bool is_in_cbuf_scope = false;//为了支持cbuffer中对于结构体数组的解析
-        while (getline(src, line))
-        {
-            line = su::Trim(line);
-            if (su::BeginWith(line, "//"))
-            {
-                lines.emplace_back(line);
-                continue;
-            }
-            if (su::BeginWith(line, "CBUFFER_START"))
-                is_in_cbuf_scope = true;
-            if (su::BeginWith(line, "CBUFFER_END") && is_in_cbuf_scope)
-                is_in_cbuf_scope = false;
-            ParserBindResourceAddiInfo(_passes[pass_index]._variants[variant_hash]._bind_res_infos, line, is_in_cbuf_scope);
-            lines.emplace_back(line);
-        }
-        src.close();
-        fs::path src_path(sys_path);
-        fs::path pwd = src_path.parent_path();
-        for (auto &head_file: cur_file_head_files)
-        {
-            fs::path temp = pwd;
-            temp.append(head_file);
-            LoadAdditionalShaderReflection(temp.wstring(), pass_index, variant_hash);
-        }
-    }
-
-    std::pair<D3D12_INPUT_ELEMENT_DESC *, u8> D3DShader::GetVertexInputLayout(u16 pass_index, ShaderVariantHash variant_hash)
-    {
-        return std::make_pair(_pass_elements[pass_index]._variants[variant_hash]._vertex_input_layout, _passes[pass_index]._variants[variant_hash]._vertex_input_num);
-    }
-
     void D3DShader::Reset()
     {
-        //_pass_elements.clear();
         _pass_elements.resize(_passes.size());
-        //for (int i = 0; i < _passes.size(); i++)
-        //{
-        //	_pass_elements[i] = D3DShaderElement();
-        //	//if (_pass_elements[i]._p_vblob != nullptr) _pass_elements[i]._p_vblob.Reset();
-        //	//if (_pass_elements[i]._p_pblob != nullptr) _pass_elements[i]._p_pblob.Reset();
-        //	//if (_pass_elements[i]._p_v_reflection != nullptr) _pass_elements[i]._p_v_reflection.Reset();
-        //	//if (_pass_elements[i]._p_p_reflection != nullptr) _pass_elements[i]._p_p_reflection.Reset();
-        //	//memset(_pass_elements[i]._vertex_input_layout, 0, sizeof(D3D12_INPUT_ELEMENT_DESC) * RenderConstants::kMaxVertexAttrNum);
-        //	//_passes[i]._vertex_input_num = 0u;
-        //	_passes[i]._pipeline_topology = ETopology::kTriangle;
-        //}
     }
     void D3DShader::LoadShaderReflection(u16 pass_index, ShaderVariantHash variant_hash, ID3D12ShaderReflection *ref_vs, ID3D12ShaderReflection *ref_ps,
                                        ID3D12ShaderReflection *ref_gs)
@@ -1276,14 +1238,8 @@ namespace Ailu::RHI::DX12
         }
         ShaderReflectionUtils::AppendShaderResources(ref_gs, pass_variant._bind_res_infos, true, EShaderStage::kGeometry);
         //parser additon info
-        LoadAdditionalShaderReflection(_src_file_path, pass_index, variant_hash);
+        LoadAdditionalShaderReflection(_src_file_path, _passes[pass_index]._variants[variant_hash]._bind_res_infos);
         //for (auto &p: pass._source_files)
-        //    LoadAdditionalShaderReflection(p, pass_index, variant_hash);
-    }
-
-    void D3DShader::Bind(RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash)
-    {
-        Shader::Bind(cmd, pass_index, variant_hash);
     }
 
     void *D3DShader::GetByteCode(EShaderType type, u16 pass_index, ShaderVariantHash variant_hash)
@@ -1298,11 +1254,6 @@ namespace Ailu::RHI::DX12
                 return reinterpret_cast<void *>(_pass_elements[pass_index]._variants[variant_hash]._p_gblob.Get());
         }
         return nullptr;
-    }
-
-    ID3D12RootSignature *D3DShader::GetSignature(u16 pass_index, ShaderVariantHash variant_hash)
-    {
-        return _pass_elements[pass_index]._variants[variant_hash]._p_sig.Get();
     }
 
     CpuPayloadUsage D3DShader::GetCpuPayloadUsage() const
@@ -1340,11 +1291,6 @@ namespace Ailu::RHI::DX12
                 usage.AddVector(variant._root_signature_blob);
             }
         return usage;
-    }
-
-    Vector<CD3DX12_ROOT_PARAMETER1> &D3DShader::GetRootParameters(u16 pass_index, ShaderVariantHash variant_hash)
-    {
-        return _pass_elements[pass_index]._variants[variant_hash]._root_parameters;
     }
 
 #pragma endregion
@@ -1397,146 +1343,6 @@ namespace Ailu::RHI::DX12
             return false;
         fingerprint = variant->second._artifact_fingerprint;
         return true;
-    }
-
-    void D3DComputeShader::Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel)
-    {
-        if (!_is_valid || !IsKernelValid(kernel))
-        {
-            LOG_WARNING("ComputeShader or kernel id is not valid!");
-            return;
-        }
-        const auto kernel_index = ResolveKernelIndex(kernel);
-        ComputeShader::Bind(cmd, kernel);
-        AL_ASSERT(!_bind_state.empty());
-        std::unique_lock lock(_state_mutex);
-        auto &cur_state = _bind_state.front();
-        if (_variant_state[kernel_index][cur_state._variant_hash] != EShaderVariantState::kReady)
-            return;
-        auto command_buffer = static_cast<D3DCommandBuffer *>(cmd);
-        auto d3dcmd = command_buffer->NativeCmdList();
-        auto &d3d_ele = _elements[kernel_index]._variants[cur_state._variant_hash];
-        auto &cs_ele = _kernels[kernel_index]._variants[cur_state._variant_hash];
-        const auto &pso = d3d_ele._pso_future.Get();
-        if (g_engine_config.CaptureRecipe)
-            std::call_once(*d3d_ele._recipe_once, [&] { if (d3d_ele._capture_recipe) d3d_ele._capture_recipe(); });
-        command_buffer->SetComputePipelineState(pso.Get());
-        d3dcmd->SetComputeRootSignature(d3d_ele._p_sig.Get());
-        if (d3d_ele._material_sampler_slot != static_cast<u16>(-1))
-        {
-            command_buffer->SetDescriptorHeap(D3DDescriptorMgr::Get().GetBindHeap(), 1024u);
-            d3dcmd->SetComputeRootDescriptorTable(d3d_ele._material_sampler_slot, D3DDescriptorMgr::Get().GetSamplerTable());
-        }
-        for (u16 i = 0; i <= cur_state._max_bind_slot; i++)
-        {
-            auto it = std::find_if(cs_ele._bind_res_infos.begin(), cs_ele._bind_res_infos.end(), [&](const auto &it) -> bool
-                                   { return it.second._bind_slot == i; });
-            if (it != cs_ele._bind_res_infos.end())
-            {
-                auto &bind_info = it->second;
-                auto &view_info = cur_state._bind_params[bind_info._bind_slot];
-                GpuResource *bind_res = cur_state._bind_res[bind_info._bind_slot];
-                if (bind_res == nullptr)
-                    continue;
-                if (bind_info._res_type == EBindResDescType::kTexture2D ||
-                    bind_info._res_type == EBindResDescType::kCubeMap)
-                {
-                    auto tex = static_cast<Texture *>(bind_res);
-                    u16 view_index = view_info._view_index;
-                    if (view_index == static_cast<u16>(-1))
-                    {
-                        view_index = bind_info._res_type == EBindResDescType::kCubeMap &&
-                                     view_info._face == static_cast<u16>(ECubemapFace::kUnknown)
-                                         ? Texture::kMainSRVIndex
-                                         : tex->CalculateViewIndex(Texture::ETextureViewType::kSRV,
-                                                                    static_cast<ECubemapFace>(view_info._face),
-                                                                    view_info._mipmap, 0u);
-                    }
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._params._texture_binder._sub_res = view_info._sub_res;
-                    params._params._texture_binder._view_idx = view_index;
-                    params._slot = bind_info._bind_slot;
-                    tex->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kUAVTexture2D)
-                {
-                    auto tex = static_cast<Texture *>(bind_res);
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._params._texture_binder._sub_res = view_info._sub_res;
-                    params._params._texture_binder._view_idx = tex->CalculateViewIndex(Texture::ETextureViewType::kUAV, static_cast<ECubemapFace>(view_info._face), view_info._mipmap, 0);
-                    params._slot = bind_info._bind_slot;
-                    tex->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kTexture3D)
-                {
-                    auto tex = static_cast<Texture3D *>(bind_res);
-                    u16 view_index = view_info._view_index == (u16) -1 ? tex->CalculateViewIndex(Texture::ETextureViewType::kSRV, static_cast<ECubemapFace>(view_info._face), view_info._mipmap, view_info._slice) : view_info._view_index;
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._params._texture_binder._sub_res = view_info._sub_res;
-                    params._params._texture_binder._view_idx = view_index;
-                    params._slot = bind_info._bind_slot;
-                    tex->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kRWTexture3D)
-                {
-                    auto tex = static_cast<Texture3D *>(bind_res);
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._params._texture_binder._sub_res = view_info._sub_res;
-                    params._params._texture_binder._view_idx = tex->CalculateViewIndex(Texture::ETextureViewType::kUAV, static_cast<ECubemapFace>(view_info._face), view_info._mipmap, view_info._slice);
-                    params._slot = bind_info._bind_slot;
-                    tex->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kRWBuffer)
-                {
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._slot = bind_info._bind_slot;
-                    params._is_random_access = true;
-                    bind_res->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kBuffer)
-                {
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._slot = bind_info._bind_slot;
-                    bind_res->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kConstBuffer)
-                {
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._slot = bind_info._bind_slot;
-                    bind_res->Bind(cmd, params);
-                }
-                else if (bind_info._res_type == EBindResDescType::kAccelerationStructure)
-                {
-                    BindParams params;
-                    params._is_compute_pipeline = true;
-                    params._slot = bind_info._bind_slot;
-                    bind_res->Bind(cmd, params);
-                }
-                else
-                {
-                    AL_ASSERT(false);
-                }
-            }
-        }
-        const auto bindless_srv_base = D3DDescriptorMgr::Get().GetBindlessSRVBaseGpuHandle();
-        const auto bindless_uav_base = D3DDescriptorMgr::Get().GetBindlessUAVBaseGpuHandle();
-        if (d3d_ele._has_bindless_texture2d)
-            d3dcmd->SetComputeRootDescriptorTable(d3d_ele._bindless_texture_slot, bindless_srv_base);
-        if (d3d_ele._has_bindless_buffer)
-            d3dcmd->SetComputeRootDescriptorTable(d3d_ele._bindless_buffer_slot, bindless_srv_base);
-        if (d3d_ele._has_bindless_rw_texture2d)
-            d3dcmd->SetComputeRootDescriptorTable(d3d_ele._bindless_rw_texture_slot, bindless_uav_base);
-        if (d3d_ele._has_bindless_rw_buffer)
-            d3dcmd->SetComputeRootDescriptorTable(d3d_ele._bindless_rw_buffer_slot, bindless_uav_base);
-        _bind_state.pop();
-        //d3dcmd->Dispatch(thread_group_x, thread_group_y, thread_group_z);
     }
 
     void D3DComputeShader::Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel,
@@ -1641,43 +1447,7 @@ namespace Ailu::RHI::DX12
         ShaderReflectionUtils::AppendShaderResources(p_reflect, cs_ele._temp_bind_res_infos, true, EShaderStage::kCompute);
     }
     //https://rtarun9.github.io/blogs/shader_reflection/#reflecting-input-parameters
-    void D3DComputeShader::LoadAdditionalShaderReflection(const WString &sys_path, u16 kernel_index, ShaderVariantHash variant_hash)
-    {
-        using namespace std;
-        namespace su = StringUtils;
-        namespace fs = std::filesystem;
-        ifstream src(sys_path, ios::in);
-        string line;
-        vector<string> lines;
-        List<WString> cur_file_head_files{};
-        WString parent_path = su::SubStrRange(_src_file_path, 0, _src_file_path.find_last_of(L"/"));
-        auto &cur_kernel = _kernels[kernel_index]._variants[variant_hash];
-        bool is_in_cbuf_scope = false;
-        while (getline(src, line))
-        {
-            line = su::Trim(line);
-            if (su::BeginWith(line, "//"))
-            {
-                lines.emplace_back(line);
-                continue;
-            }
-            if (su::BeginWith(line, "CBUFFER_START"))
-                is_in_cbuf_scope = true;
-            if (su::BeginWith(line, "CBUFFER_END") && is_in_cbuf_scope)
-                is_in_cbuf_scope = false;
-            ParserBindResourceAddiInfo(_kernels[kernel_index]._variants[variant_hash]._temp_bind_res_infos, line, is_in_cbuf_scope);
-            lines.emplace_back(line);
-        }
-        src.close();
-        fs::path src_path(sys_path);
-        fs::path pwd = src_path.parent_path();
-        for (auto &head_file: cur_file_head_files)
-        {
-            fs::path temp = pwd;
-            temp.append(head_file);
-            LoadAdditionalShaderReflection(temp.wstring(), kernel_index, variant_hash);
-        }
-    }
+
 
     bool D3DComputeShader::RHICompileImpl(u16 kernel_index, ShaderVariantHash variant_hash,
                                            Render::EShaderCompilePolicy policy)
@@ -1765,7 +1535,7 @@ namespace Ailu::RHI::DX12
                         _elements[kernel_index]._variants[variant_hash] = D3DVariantElement();
                         _elements[kernel_index]._variants[variant_hash]._p_blob = tmp_blob;
                         LoadReflectionInfo(tmp_reflection.Get(), kernel_index, variant_hash);
-                        LoadAdditionalShaderReflection(_src_file_path, kernel_index, variant_hash);
+                        LoadAdditionalShaderReflection(_src_file_path, _kernels[kernel_index]._variants[variant_hash]._temp_bind_res_infos);
                         GenerateInternalPSO(kernel_index, variant_hash, &new_artifact._root_signature_blob);
                         _elements[kernel_index]._variants[variant_hash]._root_signature_blob = new_artifact._root_signature_blob;
                         _elements[kernel_index]._variants[variant_hash]._artifact_fingerprint = HashComputeArtifactIdentity(
@@ -1900,46 +1670,25 @@ namespace Ailu::RHI::DX12
         CD3DX12_DESCRIPTOR_RANGE1 ranges[32]{};
         CD3DX12_ROOT_PARAMETER1 rootParameters[32]{};
         int cbuf_mask = 0, texture_count = 0;
-        u8 root_param_index = 0;
+        u32 root_param_index = 0;
         auto &cs_ele = _kernels[kernel_index]._variants[variant_hash];
         auto &d3d_ele = _elements[kernel_index]._variants[variant_hash];
         ShaderReflectionUtils::ValidateRootBindings(cs_ele._temp_bind_res_infos);
-        auto append_bindless_table = [&](const char* resource_name, D3D12_DESCRIPTOR_RANGE_TYPE range_type, u32 capacity, bool& has_bindless, u16& bindless_slot)
+        ShaderReflectionUtils::AppendBindlessTables(cs_ele._temp_bind_res_infos, ranges, rootParameters, root_param_index);
+        const auto bindless_slot = [&](const char *name) -> u16
         {
-            auto bindless_it = std::find_if(cs_ele._temp_bind_res_infos.begin(), cs_ele._temp_bind_res_infos.end(), [resource_name](auto it) -> bool
-            {
-                return it.second._name == resource_name;
-            });
-            if (bindless_it == cs_ele._temp_bind_res_infos.end())
-                return;
-
-            rootParameters[root_param_index].InitAsDescriptorTable(1, &ranges[root_param_index]);
-            ranges[root_param_index].Init(range_type,
-                                          capacity,
-                                          bindless_it->second._res_slot,
-                                          bindless_it->second._register_space,
-                                          range_type == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER ? D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE :
-                                          D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE);
-            bindless_it->second._bind_slot = root_param_index;
-            has_bindless = true;
-            bindless_slot = root_param_index;
-            ++root_param_index;
+            const auto it = cs_ele._temp_bind_res_infos.find(name);
+            return it == cs_ele._temp_bind_res_infos.end() ? static_cast<u16>(-1) : it->second._bind_slot;
         };
-        d3d_ele._has_bindless_texture2d = false;
-        d3d_ele._has_bindless_buffer = false;
-        d3d_ele._has_bindless_rw_texture2d = false;
-        d3d_ele._has_bindless_rw_buffer = false;
-        d3d_ele._bindless_texture_slot = static_cast<u16>(-1);
-        d3d_ele._bindless_buffer_slot = static_cast<u16>(-1);
-        d3d_ele._bindless_rw_texture_slot = static_cast<u16>(-1);
-        d3d_ele._material_sampler_slot = static_cast<u16>(-1);
-        d3d_ele._bindless_rw_buffer_slot = static_cast<u16>(-1);
-        bool has_material_samplers = false;
-        append_bindless_table("g_material_samplers", D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, D3DDescriptorMgr::kSamplerCapacity, has_material_samplers, d3d_ele._material_sampler_slot);
-        append_bindless_table("g_bindless_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_SRV, GPUVisibleDescriptorAllocator::kBindlessSRVCapacity, d3d_ele._has_bindless_texture2d, d3d_ele._bindless_texture_slot);
-        append_bindless_table("g_bindless_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_SRV, GPUVisibleDescriptorAllocator::kBindlessSRVCapacity, d3d_ele._has_bindless_buffer, d3d_ele._bindless_buffer_slot);
-        append_bindless_table("g_bindless_rw_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, GPUVisibleDescriptorAllocator::kBindlessUAVCapacity, d3d_ele._has_bindless_rw_texture2d, d3d_ele._bindless_rw_texture_slot);
-        append_bindless_table("g_bindless_rw_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, GPUVisibleDescriptorAllocator::kBindlessUAVCapacity, d3d_ele._has_bindless_rw_buffer, d3d_ele._bindless_rw_buffer_slot);
+        d3d_ele._material_sampler_slot = bindless_slot("g_material_samplers");
+        d3d_ele._bindless_texture_slot = bindless_slot("g_bindless_texture2d");
+        d3d_ele._bindless_buffer_slot = bindless_slot("g_bindless_buffer");
+        d3d_ele._bindless_rw_texture_slot = bindless_slot("g_bindless_rw_texture2d");
+        d3d_ele._bindless_rw_buffer_slot = bindless_slot("g_bindless_rw_buffer");
+        d3d_ele._has_bindless_texture2d = d3d_ele._bindless_texture_slot != static_cast<u16>(-1);
+        d3d_ele._has_bindless_buffer = d3d_ele._bindless_buffer_slot != static_cast<u16>(-1);
+        d3d_ele._has_bindless_rw_texture2d = d3d_ele._bindless_rw_texture_slot != static_cast<u16>(-1);
+        d3d_ele._has_bindless_rw_buffer = d3d_ele._bindless_rw_buffer_slot != static_cast<u16>(-1);
         for (auto it = cs_ele._temp_bind_res_infos.begin(); it != cs_ele._temp_bind_res_infos.end(); it++)
         {
             auto &desc = it->second;

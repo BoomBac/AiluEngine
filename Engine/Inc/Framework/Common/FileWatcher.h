@@ -38,7 +38,6 @@ namespace Ailu
 
     private:
         void CollectWatchedFiles(std::set<std::filesystem::path> &out_files) const;
-        static WString NormalizePath(const std::filesystem::path &path);
 
     private:
         Vector<std::filesystem::path> _directories;
@@ -85,7 +84,6 @@ namespace Ailu
         void Dispatch(const FileChangeEvent &event) const;
 
     private:
-        static WString NormalizePath(const WString &path);
         static WString NormalizeExtension(const std::filesystem::path &path);
 
     private:

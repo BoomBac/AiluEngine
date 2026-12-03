@@ -86,9 +86,7 @@ namespace Ailu
             Vector<InputContext> &Contexts() { return _input_asset->GetContexts(); }
             const Vector<InputContext> &Contexts() const { return _input_asset->GetContexts(); }
 
-            static UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title);
-            static UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label,
-                                                     f32 label_width = 92.0f);
+
             static UI::InputBlock *AddTextInput(UI::UIElement *parent, const String &label, const String &value,
                                                 const std::function<void(String)> &on_changed, f32 label_width = 92.0f);
             static UI::InputBlock *AddU32Input(UI::UIElement *parent, const String &label, u32 value,

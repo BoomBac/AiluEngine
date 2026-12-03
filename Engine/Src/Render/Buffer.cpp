@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "Render/Buffer.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
-#include "Render/LegacyBuffer.h"
+#include "Render/LegacyFormat.h"
 #include "Render/FrameResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Renderer.h"
@@ -15,18 +15,203 @@
 
 namespace Ailu::Render
 {
-        GPUBuffer::GPUBuffer(BufferDesc desc) : _desc(NormalizeLegacyBufferDesc(desc)), _resource_desc(RequireRhiBufferDesc(_desc))
+    namespace
+    {
+        BufferDesc NormalizeBufferAuthoringDesc(BufferDesc desc)
         {
-                _res_type = EGpuResType::kBuffer;
+            constexpr u32 kKnownTargets = 0x7ffu;
+            if ((static_cast<u32>(desc._target) & ~kKnownTargets) != 0u || (desc._flags & ~0xfu) != 0u)
+                throw std::invalid_argument("Unknown legacy buffer target/flags");
+
+            const u64 element_bytes = static_cast<u64>(desc._element_size) * desc._element_num;
+            if (desc._size == 0u)
+            {
+                if (element_bytes > UINT32_MAX) throw std::invalid_argument("Legacy buffer byte count exceeds u32; use RHI::BufferDesc");
+                desc._size = static_cast<u32>(element_bytes);
+            }
+            if (desc._size == 0u) throw std::invalid_argument("Buffer size must be nonzero");
+            if (desc._target & EGPUBufferTarget::kRaytraceAS)
+            {
+                if (desc._target != EGPUBufferTarget::kRaytraceAS || desc._is_create_uav)
+                    throw std::invalid_argument("Acceleration structures require a dedicated target and no ordinary UAV view");
+                desc._is_random_write = false;
+            }
+            if (desc._target & EGPUBufferTarget::kConstant)
+            {
+                if (desc._target != EGPUBufferTarget::kConstant) throw std::invalid_argument("Legacy constant buffer target cannot be combined");
+                desc._flags = 0u;
+                desc._format = EALGFormat::kALGFormatUNKOWN;
+            }
+            else
+            {
+                if ((desc._target & EGPUBufferTarget::kRaw) && (desc._target & EGPUBufferTarget::kStructured))
+                    throw std::invalid_argument("Raw and structured are incompatible default view interpretations");
+                if (desc._target & (EGPUBufferTarget::kAppend | EGPUBufferTarget::kIndirectArguments)) desc._target |= EGPUBufferTarget::kCounter;
+                if (desc._target & EGPUBufferTarget::kCounter)
+                {
+                    if (desc._target & EGPUBufferTarget::kRaw) throw std::invalid_argument("Raw buffers cannot have a structured UAV counter");
+                    desc._is_random_write = true;
+                    desc._is_create_uav = true;
+                }
+                const bool structured = (desc._target & (EGPUBufferTarget::kStructured | EGPUBufferTarget::kCounter)) != 0;
+                if (structured && (desc._element_size == 0u || desc._element_size > 2048u || desc._element_size % 4u != 0u ||
+                                   desc._element_num == 0u || element_bytes > desc._size))
+                    throw std::invalid_argument("Invalid structured buffer stride/count/range");
+                if ((desc._target & EGPUBufferTarget::kRaw) && desc._size % 4u != 0u)
+                    throw std::invalid_argument("Raw buffer size requires four-byte alignment");
+                if (!desc._is_random_write) desc._is_create_uav = false;
+                if (!structured && !(desc._target & (EGPUBufferTarget::kRaw | EGPUBufferTarget::kRaytraceAS)) &&
+                    (desc._is_create_srv || desc._is_create_uav))
+                {
+                    RHI::EPixelFormat format;
+                    if (RHI::ToPixelFormat(desc._format, format) != RHI::EFormatStatus::kSuccess)
+                        throw std::invalid_argument("Typed buffer views require a supported typed format");
+                    const auto &info = RHI::GetFormatInfo(format);
+                    if (info._is_compressed || RHI::HasAnyFlags(info._aspects, RHI::EFormatAspect::kDepth | RHI::EFormatAspect::kStencil) ||
+                        info._is_srgb || desc._element_num == 0u ||
+                        static_cast<u64>(desc._element_num) * info._bytes_per_block > desc._size)
+                        throw std::invalid_argument("Invalid typed buffer view format/count/range");
+                }
+            }
+            return desc;
         }
 
-        GPUBuffer::GPUBuffer(const RHI::BufferDesc &desc) : _resource_desc(RHI::NormalizeBufferDesc(desc))
+        RHI::BufferDesc MakePhysicalBufferDesc(const BufferDesc &desc)
         {
-                if (const auto *error = RHI::ValidateBufferDesc(_resource_desc)) throw std::invalid_argument(error);
-                _desc._flags = 0;
-                _desc._target = EGPUBufferTarget::kNone;
-                _res_type = EGpuResType::kBuffer;
+            RHI::BufferDesc physical;
+            physical._size = desc._size;
+            if (desc._target == EGPUBufferTarget::kRaytraceAS)
+            {
+                physical._usage = RHI::EBufferUsage::kAccelerationStructure;
+                return physical;
+            }
+            physical._usage = RHI::EBufferUsage::kCopySource;
+            if (desc._target == EGPUBufferTarget::kConstant)
+            {
+                physical._memory = RHI::EMemoryUsage::kCpuUpload;
+                physical._usage |= RHI::EBufferUsage::kUniform;
+            }
+            else
+            {
+                physical._usage |= RHI::EBufferUsage::kCopyDestination;
+                if (desc._target & EGPUBufferTarget::kVertex) physical._usage |= RHI::EBufferUsage::kVertex;
+                if (desc._target & EGPUBufferTarget::kIndex) physical._usage |= RHI::EBufferUsage::kIndex;
+                if (desc._target & EGPUBufferTarget::kIndirectArguments) physical._usage |= RHI::EBufferUsage::kIndirect;
+                if (!(desc._target & EGPUBufferTarget::kRaytraceAS) && desc._is_create_srv)
+                    physical._usage |= RHI::EBufferUsage::kShaderResource;
+                if (desc._is_random_write) physical._usage |= RHI::EBufferUsage::kStorage;
+            }
+            if (const auto *error = RHI::ValidateBufferDesc(physical)) throw std::invalid_argument(error);
+            return physical;
         }
+
+        DefaultBufferViews MakeDefaultBufferViews(const BufferDesc &desc, const RHI::BufferDesc &resource)
+        {
+            DefaultBufferViews result;
+            result._create_counter = (desc._target & EGPUBufferTarget::kCounter) != 0;
+            const bool structured = (desc._target & (EGPUBufferTarget::kStructured | EGPUBufferTarget::kCounter)) != 0;
+            const bool acceleration_structure = (desc._target & EGPUBufferTarget::kRaytraceAS) != 0;
+            const bool raw = (desc._target & EGPUBufferTarget::kRaw) != 0;
+            const auto make_view = [&](RHI::EBufferViewType type)
+            {
+                auto view = RHI::DefaultBufferViewDesc(resource, type);
+                if (acceleration_structure)
+                    view._mode = RHI::EBufferViewMode::kAccelerationStructure;
+                else if (structured)
+                {
+                    view._mode = RHI::EBufferViewMode::kStructured;
+                    view._stride = desc._element_size;
+                    view._size = static_cast<u64>(desc._element_num) * desc._element_size;
+                }
+                else if (!raw)
+                {
+                    view._mode = RHI::EBufferViewMode::kTyped;
+                    if (RHI::ToPixelFormat(desc._format, view._format) != RHI::EFormatStatus::kSuccess)
+                        throw std::invalid_argument("Legacy buffer view has no typed format mapping");
+                    view._size = static_cast<u64>(desc._element_num) * RHI::GetFormatInfo(view._format)._bytes_per_block;
+                }
+                return view;
+            };
+            if (desc._is_create_srv) result._srv = make_view(RHI::EBufferViewType::kShaderResource);
+            if (desc._is_create_uav) result._uav = make_view(RHI::EBufferViewType::kStorage);
+            return result;
+        }
+    }// namespace
+
+    BufferCreateDesc MakeBufferCreateDesc(const BufferDesc &input)
+    {
+        const auto desc = NormalizeBufferAuthoringDesc(input);
+        BufferCreateDesc result;
+        result._resource = MakePhysicalBufferDesc(desc);
+        result._default_views = MakeDefaultBufferViews(desc, result._resource);
+        result._upload_stride = desc._element_size;
+        return result;
+    }
+
+    const char *ValidateBufferCreateDesc(const BufferCreateDesc &desc) noexcept
+    {
+        if (const auto *error = RHI::ValidateBufferDesc(desc._resource)) return error;
+        if (desc._default_views._create_counter)
+        {
+            if (!desc._default_views._uav || desc._default_views._uav->_mode != RHI::EBufferViewMode::kStructured ||
+                desc._default_views._uav->_type != RHI::EBufferViewType::kStorage ||
+                desc._resource._memory != RHI::EMemoryUsage::kGpuOnly ||
+                !RHI::HasAnyFlags(desc._resource._usage, RHI::EBufferUsage::kStorage))
+                return "Counter creation requires a structured GPU storage view";
+        }
+        if (desc._default_views._srv && desc._default_views._srv->_type != RHI::EBufferViewType::kShaderResource)
+            return "Default SRV policy requires a shader resource view";
+        if (desc._default_views._uav && desc._default_views._uav->_type != RHI::EBufferViewType::kStorage)
+            return "Default UAV policy requires a storage view";
+        for (const auto *view : {desc._default_views._srv ? &*desc._default_views._srv : nullptr,
+                                 desc._default_views._uav ? &*desc._default_views._uav : nullptr})
+        {
+            if (view == nullptr) continue;
+            if (view->_counter.IsValid() || view->_counter._resource_generation != 0u || view->_counter._offset != 0u)
+                return "Pool buffer creation descriptions cannot embed counter resource identities";
+            if (const auto *error = RHI::ValidateBufferViewDesc(*view, desc._resource)) return error;
+        }
+        return nullptr;
+    }
+
+    bool CanonicalBufferCreateDescEqual(const BufferCreateDesc &left, const BufferCreateDesc &right) noexcept
+    {
+        const auto equal_optional_view = [](const auto &a, const auto &b)
+        {
+            return a.has_value() == b.has_value() && (!a || RHI::CanonicalBufferViewEqual(*a, *b));
+        };
+        return RHI::CanonicalBufferEqual(left._resource, right._resource) &&
+               equal_optional_view(left._default_views._srv, right._default_views._srv) &&
+               equal_optional_view(left._default_views._uav, right._default_views._uav) &&
+               left._default_views._create_counter == right._default_views._create_counter && left._upload_stride == right._upload_stride;
+    }
+
+    std::size_t CanonicalBufferCreateDescHash(const BufferCreateDesc &desc) noexcept
+    {
+        u64 hash = RHI::CanonicalBufferHash(desc._resource);
+        hash = Math::ALHash::CombineHashes(hash, desc._default_views._srv ? RHI::CanonicalBufferViewHash(*desc._default_views._srv) : 0u);
+        hash = Math::ALHash::CombineHashes(hash, desc._default_views._uav ? RHI::CanonicalBufferViewHash(*desc._default_views._uav) : 0u);
+        hash = Math::ALHash::CombineHashes(hash, desc._default_views._srv.has_value() ? 1u : 0u);
+        hash = Math::ALHash::CombineHashes(hash, desc._default_views._uav.has_value() ? 1u : 0u);
+        hash = Math::ALHash::CombineHashes(hash, desc._default_views._create_counter ? 1u : 0u);
+        hash = Math::ALHash::CombineHashes(hash, desc._upload_stride);
+        return static_cast<std::size_t>(hash);
+    }
+
+    GPUBuffer::GPUBuffer(BufferDesc desc) : GPUBuffer(MakeBufferCreateDesc(desc))
+    {
+    }
+
+    GPUBuffer::GPUBuffer(const BufferCreateDesc &desc) : _resource_desc(desc._resource), _default_views(desc._default_views),
+            _upload_stride(desc._upload_stride)
+    {
+        if (const auto *error = ValidateBufferCreateDesc(desc)) throw std::invalid_argument(error);
+        _res_type = EGpuResType::kBuffer;
+    }
+
+    GPUBuffer::GPUBuffer(const RHI::BufferDesc &desc) : GPUBuffer(BufferCreateDesc{desc, {}, 0u})
+        {
+    }
 
         GPUBuffer::~GPUBuffer()
         {
@@ -51,7 +236,7 @@ namespace Ailu::Render
                 if (_resource_desc._memory == RHI::EMemoryUsage::kCpuReadback ||
                     (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly && !RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kCopyDestination)))
                         throw std::invalid_argument("Buffer memory/usage does not permit data uploads");
-                _counter = _desc._element_size == 0u ? 0u : size / _desc._element_size;
+                _counter = _upload_stride == 0u ? 0u : size / _upload_stride;
 
                 if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
                 {
@@ -116,6 +301,11 @@ namespace Ailu::Render
         #pragma region GPUBuffer
 	Ref<GPUBuffer> GPUBuffer::Create(BufferDesc desc, const String &name)
 	{
+		return Create(MakeBufferCreateDesc(desc), name);
+	}
+	Ref<GPUBuffer> GPUBuffer::Create(const BufferCreateDesc &desc, const String &name)
+	{
+		if (const auto *error = ValidateBufferCreateDesc(desc)) throw std::invalid_argument(error);
 		switch (Renderer::GetAPI())
 		{
 			case RendererAPI::ERenderAPI::kNone:
@@ -123,7 +313,7 @@ namespace Ailu::Render
 				return nullptr;
 			case RendererAPI::ERenderAPI::kDirectX12:
 			{
-                                auto buf = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
+				auto buf = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
 				buf->Name(name);
 				GraphicsContext::Get().CreateResource(buf.get());
 				return buf;
@@ -134,6 +324,11 @@ namespace Ailu::Render
 	}
 	Ref<GPUBuffer> GPUBuffer::CreateSync(BufferDesc desc, const String &name)
 	{
+		return CreateSync(MakeBufferCreateDesc(desc), name);
+	}
+	Ref<GPUBuffer> GPUBuffer::CreateSync(const BufferCreateDesc &desc, const String &name)
+	{
+		if (const auto *error = ValidateBufferCreateDesc(desc)) throw std::invalid_argument(error);
 		switch (Renderer::GetAPI())
 		{
 			case RendererAPI::ERenderAPI::kNone:
@@ -144,9 +339,9 @@ namespace Ailu::Render
                                 auto buf = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
 				buf->Name(name);
                 GraphicsContext::Get().CreateResourceSync(buf.get());
-                // A new allocation has no initial data. Only normalized legacy counters record a GPU initialization copy;
+                // A new allocation has no initial data. Only configured legacy counters record a GPU initialization copy;
                 // ordinary storage is usable as soon as its CPU allocation/views exist. SetData versions copy during command recording.
-                if ((buf->_desc._target & EGPUBufferTarget::kCounter) == 0u)
+                if (!buf->HasCounter())
                     buf->SetCreatedFence(0u);
                 return buf;
 			}
@@ -169,23 +364,12 @@ namespace Ailu::Render
 
         Ref<GPUBuffer> GPUBuffer::Create(const RHI::BufferDesc &desc, const String &name)
         {
-                if (Renderer::GetAPI() != RendererAPI::ERenderAPI::kDirectX12) throw std::runtime_error("Unsupported buffer backend");
-                auto buffer = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
-                buffer->Name(name);
-                GraphicsContext::Get().CreateResource(buffer.get());
-                return buffer;
+                return Create(BufferCreateDesc{desc, {}, 0u}, name);
         }
 
         Ref<GPUBuffer> GPUBuffer::CreateSync(const RHI::BufferDesc &desc, const String &name)
         {
-                if (Renderer::GetAPI() != RendererAPI::ERenderAPI::kDirectX12) throw std::runtime_error("Unsupported buffer backend");
-                auto buffer = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
-                buffer->Name(name);
-                GraphicsContext::Get().CreateResourceSync(buffer.get());
-                // Physical descriptors have no implicit counter/default view policy and this factory accepts no initial data.
-                // Native allocation is CPU-only for GPUOnly, CPUUpload and CPUReadback; later uploads retain their command/fence protocol.
-                buffer->SetCreatedFence(0u);
-                return buffer;
+                return CreateSync(BufferCreateDesc{desc, {}, 0u}, name);
         }
 	#pragma endregion
 

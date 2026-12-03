@@ -2,6 +2,7 @@
 #define INSPECTOR_COMPONENTEDITORHELPERS_H
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/ColorPicker.h"
 #include "UI/ObjectAssetDropdown.h"
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
@@ -22,6 +23,83 @@ namespace Ailu
         inline const Vector4f kPropInnerMargin = {1.0f, 0.0f, 1.0f, 2.0f};
         inline constexpr f32 kPropLabelWidth = 120.0f;
         inline constexpr f32 kPropNumberWidth = 56.0f;
+
+        // Resolve secondary text on each theme revision, just like native control styles.
+        class EditorText : public UI::Text
+        {
+        public:
+            using UI::Text::Text;
+            void SetSecondary(bool secondary)
+            {
+                if (_secondary == secondary)
+                    return;
+                _secondary = secondary;
+                if (!secondary)
+                    GetStyleOverride().ClearOverride(UI::EUIControlVisualOverride::kTextColor);
+                InvalidateStyle();
+            }
+            void ResolveStyle(const UI::UIStyleContext &context) override
+            {
+                if (_secondary && context._theme != nullptr)
+                {
+                    const auto *style = context._theme->FindElementVisualStyle("Editor.SecondaryText");
+                    const Color color = style != nullptr ? style->_visual._content_color : context._theme->_colors._text_primary;
+                    GetStyleOverride().SetContentColor(IsInteractiveEnabled() ? color : context._theme->_colors._text_disabled);
+                }
+                UI::Text::ResolveStyle(context);
+            }
+        private:
+            bool _secondary = false;
+        };
+
+        inline void StyleEditorText(UI::Text *text, bool secondary = false, f32 size = 11.0f)
+        {
+            if (auto *editor_text = dynamic_cast<EditorText *>(text))
+                editor_text->SetSecondary(secondary);
+            text->FontSize(size);
+        }
+
+        inline void ApplyEditorSurface(UI::Border *border, bool inset = false)
+        {
+            border->SetStyleId(inset ? "Editor.AssetPreview" : "Editor.AssetPanel");
+        }
+
+        inline Color EditorSurfaceColor(bool inset = false)
+        {
+            auto *manager = UI::UIManager::Get();
+            auto *theme = manager != nullptr ? manager->GetTheme() : nullptr;
+            if (theme == nullptr)
+                return Colors::kTransparent;
+            const auto *style = theme->FindBorderStyle(inset ? "Editor.AssetPreview" : "Editor.AssetPanel");
+            return style != nullptr ? style->_visual._background._tint : theme->_colors._surface;
+        }
+
+        inline Color EditorBorderColor()
+        {
+            auto *manager = UI::UIManager::Get();
+            auto *theme = manager != nullptr ? manager->GetTheme() : nullptr;
+            return theme != nullptr ? theme->_colors._border : Colors::kTransparent;
+        }
+
+        inline Color EditorSecondaryTextColor()
+        {
+            auto *manager = UI::UIManager::Get();
+            auto *theme = manager != nullptr ? manager->GetTheme() : nullptr;
+            if (theme == nullptr)
+                return Colors::kWhite;
+            const auto *style = theme->FindElementVisualStyle("Editor.SecondaryText");
+            return style != nullptr ? style->_visual._content_color : theme->_colors._text_primary;
+        }
+
+        inline UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title)
+        {
+            auto *text = parent->AddChild<EditorText>(title);
+            text->FontSize(10.0f);
+            text->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
+            text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({0.0f, 20.0f}).Margin({4.0f, 8.0f, 4.0f, 2.0f});
+            return text;
+        }
 
         // Property values may contain long asset names or read-only strings. Keep their paint in the value column.
         class EditorPropertyValueBox final : public UI::HorizontalBox
@@ -74,18 +152,18 @@ namespace Ailu
                 text->_color = EditorThemeTextColor(disabled);
         }
 
-        inline void ApplyEditorPropertyLabelLayout(UI::Text *label)
+        inline void ApplyEditorPropertyLabelLayout(UI::Text *label, f32 label_width = kPropLabelWidth)
         {
             const String full_label = label->GetTooltip().empty() ? label->GetText() : label->GetTooltip();
             label->SetTooltip(full_label);
             label->GetSlotAs<UI::LinearSlot>().Margin(kPropLabelMargin)
-                .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto).Size({kPropLabelWidth, 0.0f});
+                .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto).Size({label_width, 0.0f});
             label->FontSize(12.0f);
             label->SetText(full_label, false);
             String shortened_label = full_label;
             const f32 pixel_ratio = label->GetOwningWidget() != nullptr ? label->GetOwningWidget()->ContentScale() : 1.0f;
             while (!shortened_label.empty() && UI::TextRenderer::CalculateTextSize(label->GetText(), label->FontSize(),
-                UI::TextRenderer::GetFont(label->FontRole()), Vector2f::kOne, pixel_ratio).x > kPropLabelWidth)
+                UI::TextRenderer::GetFont(label->FontRole()), Vector2f::kOne, pixel_ratio).x > label_width)
             {
                 size_t last = shortened_label.size() - 1u;
                 while (last > 0u && (static_cast<u8>(shortened_label[last]) & 0xc0u) == 0x80u)
@@ -173,14 +251,48 @@ namespace Ailu
             return std::format("R:{:.2f} G:{:.2f} B:{:.2f}", color.x, color.y, color.z);
         }
 
+        inline void UpdateEditorColorButton(UI::Button *button, const Color &color, bool show_srgb_text = false)
+        {
+            if (button == nullptr)
+                return;
+            const Color srgb = color.ToSrgb();
+            button->SetTooltip(FormatColorButtonText(Vector4f(color), true));
+            if (show_srgb_text)
+                button->SetText(std::format("R {:.2f} G {:.2f} B {:.2f} A {:.2f}", srgb.r, srgb.g, srgb.b, color.a), false);
+            UI::UIControlVisual visual;
+            visual._background._type = UI::EUIBrushType::kColor;
+            visual._background._tint = color;
+            visual._border_color = Colors::kWhite;
+            visual._border_width = Vector4f(1.0f);
+            visual._corner_radius = Vector4f(3.0f);
+            visual._content_color = srgb.r * 0.299f + srgb.g * 0.587f + srgb.b * 0.114f > 0.5f ? Colors::kBlack : Colors::kWhite;
+            auto &style = button->GetStyleOverride();
+            style.SetNormal(visual);
+            style.SetHovered(visual);
+            style.SetPressed(visual);
+            style.SetFocused(visual);
+            button->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
+        }
+
+        inline void ShowEditorColorPicker(UI::UIElement *anchor, const Color &color, const String &name,
+                                          std::function<void(Color)> on_changed)
+        {
+            auto picker = MakeRef<UI::ColorPicker>(color);
+            picker->Name(name);
+            picker->GetSlot()->Size({320.0f, 240.0f});
+            picker->OnValueChanged() += std::move(on_changed);
+            const Vector4f rect = anchor->GetArrangeRect();
+            UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, picker);
+        }
+
         inline UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label,
-                                                 UI::HorizontalBox **out_value_box = nullptr)
+                                                 UI::HorizontalBox **out_value_box = nullptr, f32 label_width = kPropLabelWidth)
         {
             auto row = parent->AddChild<UI::HorizontalBox>();
-            auto *label_text = row->AddChild<UI::Text>(label);
-            ApplyEditorTextColor(label_text, true);
+            auto *label_text = row->AddChild<EditorText>(label);
+            label_text->SetSecondary(true);
             label_text->FontSize(12.0f);
-            ApplyEditorPropertyLabelLayout(label_text);
+            ApplyEditorPropertyLabelLayout(label_text, label_width);
 
             auto value_box = row->AddChild<EditorPropertyValueBox>();
             value_box->GetSlotAs<UI::LinearSlot>().Margin(kPropValueMargin).CrossAlignment(UI::EAlignment::kRight)
@@ -190,6 +302,25 @@ namespace Ailu
             if (out_value_box != nullptr)
                 *out_value_box = value_box;
             return row;
+        }
+
+        inline UI::HorizontalBox *AddAssetPropertyRow(UI::UIElement *parent, const String &label, f32 label_width = 78.0f)
+        {
+            UI::HorizontalBox *value_box = nullptr;
+            auto *row = AddPropertyRow(parent, label, &value_box, label_width);
+            row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({0.0f, 24.0f}).Margin({4.0f, 1.0f, 4.0f, 1.0f});
+            value_box->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            return value_box;
+        }
+
+        inline UI::Text *AddInfoRow(UI::UIElement *parent, const String &label, f32 label_width = 100.0f)
+        {
+            auto *value = AddAssetPropertyRow(parent, label, label_width)->AddChild<EditorText>("-");
+            StyleEditorText(value);
+            value->_horizontal_align = UI::EAlignment::kRight;
+            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            return value;
         }
 
         inline UI::InputBlock *AddFloatInputRow(UI::UIElement *parent, const String &label, const String &initial_text, const std::function<void(f32)> &on_value_changed)

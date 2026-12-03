@@ -265,19 +265,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${AiluBuildPath}/out/test/bin/x64/
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 自定义递归函数
-function(add_source_files_recursive dir)
-    file(GLOB_RECURSE SOURCES RELATIVE ${dir} ${dir}/*.cpp ${dir}/*.h)
-    foreach(source ${SOURCES})
-        if(IS_DIRECTORY ${dir}/${source})
-            add_source_files_recursive(${dir}/${source})
-        else()
-            list(APPEND PROJECT_SOURCES ${dir}/${source})
-        endif()
-    endforeach()
-    set(PROJECT_SOURCES ${PROJECT_SOURCES} PARENT_SCOPE)
-endfunction()
 
-add_source_files_recursive(${TEST_ROOT_PATH}/Src)
+file(GLOB_RECURSE SRC_SOURCES CONFIGURE_DEPENDS "${TEST_ROOT_PATH}/Src/*.cpp" "${TEST_ROOT_PATH}/Src/*.h")
+list(APPEND PROJECT_SOURCES ${SRC_SOURCES})
 #aux_source_directory (${CMAKE_SOURCE_DIR}/Ext/imgui IMGUI_ROOT)
 #set(IMGUI_BACKENDS ${CMAKE_SOURCE_DIR}/Ext/imgui/backends/imgui_impl_dx12.cpp;${CMAKE_SOURCE_DIR}/Ext/imgui/backends/imgui_impl_win32.cpp)
 # aux_source_directory (Src Editor_src_dir)
@@ -292,7 +282,6 @@ function(ailu_configure_test_target target_name)
     target_include_directories(${target_name} PUBLIC ${ENGINE_ROOT_PATH}/Inc)
     target_include_directories(${target_name} PUBLIC ${ENGINE_ROOT_PATH}/Ext/tracy/public)
     target_include_directories(${target_name} PUBLIC ${ENGINE_ROOT_PATH}/Ext/imgui)
-    target_include_directories(${target_name} PUBLIC ${ENGINE_ROOT_PATH}/Ext/ImGuizmo)
     target_include_directories(${target_name} PUBLIC ${ENGINE_ROOT_PATH}/Ext/fbxsdk)
     target_include_directories(${target_name} PUBLIC ${ENGINE_ROOT_PATH}/Ext/fbxsdk/include)
     if (AILU_ENABLE_LUA_SCRIPTING)
@@ -459,7 +448,6 @@ add_executable(Test
     "Src/TestAutomationAdapter.cpp"
     "Src/TestAutomationTransport.cpp"
     "Src/TestAutomationCommand.cpp"
-    "Src/TestAIAssistant.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationTypes.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationRegistry.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationService.cpp"
@@ -469,7 +457,7 @@ add_executable(Test
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationSession.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationPipeServer.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationCommand.cpp"
-    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AIAssistant.cpp")
+)
 set_target_properties(Test PROPERTIES OUTPUT_NAME "Test")
 ailu_configure_test_target(Test)
 
@@ -1838,3 +1826,24 @@ endif()
 set_target_properties(FreeRangeAllocatorSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME FreeRangeAllocatorSmoke COMMAND FreeRangeAllocatorSmoke)
+
+add_executable(CodebaseHygieneSmoke EXCLUDE_FROM_ALL CodebaseHygieneSmoke.cpp)
+ailu_configure_test_target(CodebaseHygieneSmoke)
+add_custom_command(TARGET CodebaseHygieneSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:CodebaseHygieneSmoke>"
+    VERBATIM)
+
+add_executable(TextureExternalDecodeSmoke EXCLUDE_FROM_ALL TextureExternalDecodeSmoke.cpp)
+ailu_configure_test_target(TextureExternalDecodeSmoke)
+target_link_libraries(TextureExternalDecodeSmoke PRIVATE DirectXTex ole32)
+add_custom_command(TARGET TextureExternalDecodeSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TextureExternalDecodeSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets TextureExternalDecodeSmoke)
+
+add_executable(ResourceRegistrationSmoke EXCLUDE_FROM_ALL ResourceRegistrationSmoke.cpp)
+ailu_configure_test_target(ResourceRegistrationSmoke)
+add_custom_command(TARGET ResourceRegistrationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ResourceRegistrationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets ResourceRegistrationSmoke)

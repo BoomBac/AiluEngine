@@ -48,9 +48,7 @@ namespace Ailu
             void SetChannelMode(EAudioChannelMode mode);
             void MarkEdited();
 
-            static UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title);
-            static UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label,
-                                                     f32 label_width = 96.0f);
+
             static String ToString(EAudioLoadMode mode);
             static String ToString(EAudioChannelMode mode);
 

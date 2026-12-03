@@ -12,8 +12,6 @@
 #include "Objects/Object.h"
 #include "Buffer.h"
 #include "Texture.h"
-#include "LegacyTexture.h"
-#include "LegacyBuffer.h"
 #include "ResourcePool.h"
 
 namespace Ailu
@@ -95,8 +93,8 @@ namespace Ailu::Render
     class AILU_API FrameResourceManager
     {
     public:
-        using TexturePool = THashableResourcePool<TextureDesc, Texture, LegacyTexturePoolHasher, LegacyTexturePoolEqual>;
-        using BufferPool = THashableResourcePool<BufferDesc,GPUBuffer>;
+        using TexturePool = THashableResourcePool<TexturePoolKey, Texture, TexturePoolKeyHash, TexturePoolKeyEqual>;
+        using BufferPool = THashableResourcePool<BufferCreateDesc, GPUBuffer, BufferCreateDescHash, BufferCreateDescEqual>;
         using TextureHandle = TexturePool::PoolResourceHandle;
         using BufferHandle = BufferPool::PoolResourceHandle;
         inline static constexpr u32 kMaxResourceStaleFrame = 15u;
@@ -111,6 +109,8 @@ namespace Ailu::Render
         void FrameCleanup();
         TextureHandle AllocTexture(TextureDesc desc);
         BufferHandle AllocBuffer(BufferDesc desc);
+        TextureHandle AllocTexture(const TextureCreateDesc &desc);
+        BufferHandle AllocBuffer(const BufferCreateDesc &desc);
         void FreeTexture(TextureHandle handle);
         void FreeBuffer(BufferHandle handle);
         void CleanupStaleResources();

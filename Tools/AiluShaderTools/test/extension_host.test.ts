@@ -68,9 +68,9 @@ export async function run(): Promise<void> {
         checks.push("actual Pass outline and cross-include F12 provider");
         await vscode.commands.executeCommand("ailuShader.normalizeMetadata");
         await document.save();
-        assert.equal(document.getText().includes("//info bein"), false);
+        assert.equal(document.getText().includes("//info begin"), true);
         assert.equal(document.getText().includes("//Cull: Off"), true);
-        checks.push("legacy alias normalization via real WorkspaceEdit and private file save");
+        checks.push("Cull alias normalization via real WorkspaceEdit and private file save");
         await vscode.workspace.getConfiguration("ailuShader", uri).update("lintSeverity", "off", vscode.ConfigurationTarget.Workspace);
         await WaitUntil(() => !vscode.languages.getDiagnostics(uri).some(item => item.code === "AILU_LINT_001"));
         await vscode.workspace.getConfiguration("ailuShader", uri).update("lintSeverity", "warning", vscode.ConfigurationTarget.Workspace);

@@ -8,7 +8,7 @@
 #include "Framework/Events/WindowEvent.h"
 #include "Framework/Events/KeyEvent.h"
 #include "Framework/Events/MouseEvent.h"
-#include "Framework/Interface/IRuntimeModule.h"
+#include "Framework/Core/CoreMinimal.h"
 #include "Render/RenderPipeline.h"
 #include <thread>
 #include "Framework/Common/Container.hpp"
@@ -71,16 +71,10 @@ namespace Ailu
         bool _ui_only = false;
         WString _launcher_recent_file_path;
         WString _launcher_config_dir;
-        WString _launcher_handoff_smoke_spec;
         WString _ui_only_capture_directory;
-        bool _ui_only_native_input_smoke = false;
-        bool _ui_only_template_create_smoke = false;
         bool _ui_only_template_close_smoke = false;
         WString _ui_only_template_create_parent;
         WString _ui_only_template_root;
-        bool _ui_only_window_smoke = false;
-        bool _ui_only_fail_after_theme = false;
-        bool _ui_only_fail_font_init = false;
         String _ui_only_theme_preset = "Dark";
         bool _enable_audio = true;
         String _audio_device_name;
@@ -169,7 +163,7 @@ namespace Ailu
         std::queue<std::function<void()>> _tasks;
     };
 
-    class AILU_API Application : public IRuntimeModule
+    class AILU_API Application
     {
         DECLARE_DELEGATE(before_update);
         DECLARE_DELEGATE(after_update);
@@ -210,13 +204,13 @@ namespace Ailu
         static Application& Get();
         static Application *Instance() { return sp_instance; }
         static bool IsMainThread();
-        ~Application();
+        virtual ~Application();
         void UpdatePlatformEventState(Event &e);
-        int Initialize() override;
+        virtual int Initialize();
         int Initialize(ApplicationDesc desc) { return Initialize(desc, ApplicationInitContext{}); }
         int Initialize(ApplicationDesc desc,const ApplicationInitContext& init_ctx);
-        void Finalize() override;
-        void Tick(f32 delta_time) override;
+        virtual void Finalize();
+        virtual void Tick(f32 delta_time);
         void ReloadEngineConfig();
         void SetMultiThreadRendering(bool enabled);
 

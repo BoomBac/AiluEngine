@@ -1,5 +1,5 @@
 #include "Graph/GraphEditorWindow.h"
-#include "Common/AssetEditorLayout.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Dock/DockManager.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Graph/GraphCanvas.h"
@@ -281,7 +281,7 @@ namespace Ailu
         void GraphEditorWindow::BuildPalette(UI::VerticalBox *palette)
         {
             palette->ClearChildren();
-            AssetEditorLayout::AddSectionTitle(palette, "Palette");
+            AddSectionTitle(palette, "Palette");
             Vector<const GraphNodeDesc *> nodes = GraphNodeRegistry::Get().FindNodes("");
             std::sort(nodes.begin(), nodes.end(), [](const GraphNodeDesc *lhs, const GraphNodeDesc *rhs)
             {
@@ -376,7 +376,7 @@ namespace Ailu
             if (_details_root == nullptr)
                 return;
             _details_root->ClearChildren();
-            AssetEditorLayout::AddSectionTitle(_details_root, "Details");
+            AddSectionTitle(_details_root, "Details");
             if (_document == nullptr || _canvas == nullptr)
             {
                 AddText(_details_root, "No document");
@@ -394,7 +394,7 @@ namespace Ailu
                     AddValidationPanel();
                     return;
                 }
-                auto *title_input = AssetEditorLayout::AddPropertyRow(_details_root, "Title")
+                auto *title_input = AddAssetPropertyRow(_details_root, "Title")
                     ->AddChild<UI::InputBlock>(comment->_title);
                 title_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 title_input->_on_content_changed += [this, comment_id = comment->_id](String content)
@@ -421,10 +421,10 @@ namespace Ailu
                 return;
             }
 
-            AssetEditorLayout::AddPropertyRow(_details_root, "Type")->AddChild<UI::Text>(node->_node_type)
+            AddAssetPropertyRow(_details_root, "Type")->AddChild<UI::Text>(node->_node_type)
                 ->GetSlotAs<UI::LinearSlot>()
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            auto *property_input = AssetEditorLayout::AddPropertyRow(_details_root, "Property")
+            auto *property_input = AddAssetPropertyRow(_details_root, "Property")
                                             ->AddChild<UI::InputBlock>(node->_property_data);
             property_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             property_input->_on_content_changed += [this, node_id = node->_id](String content)
@@ -435,10 +435,10 @@ namespace Ailu
                 RefreshStatusBar();
             };
 
-            AssetEditorLayout::AddSectionTitle(_details_root, "Pins");
+            AddSectionTitle(_details_root, "Pins");
             for (const GraphPinData &pin : node->_pins)
             {
-                auto *row = AssetEditorLayout::AddPropertyRow(
+                auto *row = AddAssetPropertyRow(
                     _details_root, std::format("{} {}", PinDirectionText(pin._direction), pin._name));
                 auto *input = row->AddChild<UI::InputBlock>(pin._default_value);
                 input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
@@ -459,7 +459,7 @@ namespace Ailu
             if (_details_root == nullptr)
                 return;
 
-            AssetEditorLayout::AddSectionTitle(_details_root, "Validation");
+            AddSectionTitle(_details_root, "Validation");
             if (_document == nullptr)
             {
                 AddText(_details_root, "No document");

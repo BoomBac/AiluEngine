@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "BuildPipeline/PackageManifest.h"
 
 #include "BuildPipeline/CookPipeline.h"
@@ -137,15 +138,6 @@ namespace Ailu::Build
             return message;
         }
 
-        String Lower(String value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char value)
-            {
-                return static_cast<char>(std::tolower(value));
-            });
-            return value;
-        }
-
         WString NormalizePath(const WString &path)
         {
             return PathUtils::FormatFilePath(path);
@@ -153,8 +145,8 @@ namespace Ailu::Build
 
         bool IsWithin(const fs::path &root, const fs::path &path)
         {
-            const String root_text = Lower(ToChar(root.lexically_normal().generic_wstring()));
-            const String path_text = Lower(ToChar(path.lexically_normal().generic_wstring()));
+            const String root_text = StringUtils::ToLowerAscii(ToChar(root.lexically_normal().generic_wstring()));
+            const String path_text = StringUtils::ToLowerAscii(ToChar(path.lexically_normal().generic_wstring()));
             if (path_text == root_text)
                 return true;
             return path_text.size() > root_text.size() &&
@@ -252,8 +244,8 @@ namespace Ailu::Build
             const auto shader = std::find_if(manifest._shaders.begin(), manifest._shaders.end(),
                 [&recipe, &logical_source](const auto &record)
                 {
-                    return Lower(record._logical_path) == Lower(recipe._logical_shader_uri) ||
-                        (!logical_source.empty() && Lower(record._logical_path) == Lower(logical_source));
+                    return StringUtils::ToLowerAscii(record._logical_path) == StringUtils::ToLowerAscii(recipe._logical_shader_uri) ||
+                        (!logical_source.empty() && StringUtils::ToLowerAscii(record._logical_path) == StringUtils::ToLowerAscii(logical_source));
                 });
             if (shader == manifest._shaders.end())
                 return false;
@@ -376,7 +368,7 @@ namespace Ailu::Build
             const size_t separator = text.find("://");
             if (separator == String::npos)
                 return false;
-            domain = Lower(text.substr(0u, separator));
+            domain = StringUtils::ToLowerAscii(text.substr(0u, separator));
             relative = fs::path(ToWChar(text.substr(separator + 3u))).generic_string();
             return (domain == "engine" || domain == "project") &&
                    PackageManifestReader::IsSafeDataPath(relative);
@@ -548,7 +540,7 @@ namespace Ailu::Build
                 AddDiagnostic(result, "MISSING_PAYLOAD", source, "Required package file does not exist");
                 return false;
             }
-            const String key = Lower(destination);
+            const String key = StringUtils::ToLowerAscii(destination);
             auto existing = destinations.find(key);
             if (existing != destinations.end())
             {
@@ -606,7 +598,7 @@ namespace Ailu::Build
         {
             for (const char *relative : kRuntimeInitializationFiles)
             {
-                if (cooked_runtime_inputs.contains(Lower(relative)))
+                if (cooked_runtime_inputs.contains(StringUtils::ToLowerAscii(relative)))
                     continue;
                 const fs::path source = fs::path(engine_root) / relative;
                 if (!AddCopy(result, items, destinations, source.wstring(), String("Engine/") + relative,
@@ -747,22 +739,20 @@ namespace Ailu::Build
 
     String PackageManifestReader::HashFile(const WString &path, u64 *size)
     {
+        if (size != nullptr) *size = 0u;
         std::ifstream input(fs::path(path), std::ios::binary);
         if (!input)
             return {};
-        u64 hash = 14695981039346656037ull;
+        u64 hash = Hash::kFnv1a64OffsetBasis;
         u64 total = 0u;
         char buffer[64 * 1024];
         while (input.read(buffer, sizeof(buffer)) || input.gcount() > 0)
         {
             const std::streamsize count = input.gcount();
             total += static_cast<u64>(count);
-            for (std::streamsize index = 0; index < count; ++index)
-            {
-                hash ^= static_cast<unsigned char>(buffer[index]);
-                hash *= 1099511628211ull;
-            }
+            hash = Hash::Fnv1a64(buffer, static_cast<size_t>(count), hash);
         }
+        if (input.bad()) return {};
         if (size != nullptr)
             *size = total;
         return std::format("fnv1a64:{:016x}", hash);
@@ -895,7 +885,7 @@ namespace Ailu::Build
                 { error = "invalid shader metadata entry"; return false; }
                 shader._logical_path = value["logicalPath"].GetString();
                 String domain, relative;
-                if (!ParseRelativeUri(ToWChar(shader._logical_path), domain, relative) || !shader_paths.insert(Lower(shader._logical_path)).second)
+                if (!ParseRelativeUri(ToWChar(shader._logical_path), domain, relative) || !shader_paths.insert(StringUtils::ToLowerAscii(shader._logical_path)).second)
                 { error = "invalid or duplicate shader logical path"; return false; }
                 std::set<String> variant_ids;
                 for (const auto &entry : value["variants"].GetArray())
@@ -1005,7 +995,7 @@ namespace Ailu::Build
             asset._hash = String(value["hash"].GetString(), value["hash"].GetStringLength());
             if (asset._guid.IsEmpty() || !IsSafeDataPath(asset._payload) ||
                 !ResolveDataPath(data_root, asset._payload).size() || !guids.emplace(asset._guid).second ||
-                !paths.emplace(Lower(asset._payload)).second)
+                !paths.emplace(StringUtils::ToLowerAscii(asset._payload)).second)
             {
                 error = "manifest contains an invalid or duplicate asset path/GUID";
                 return false;
@@ -1096,10 +1086,10 @@ namespace Ailu::Build
                 { error = "invalid packaged Shader document"; return false; }
                 const String relative_source = (fs::path(relative_document).parent_path() /
                     fs::path(ToWChar(shader_document["_file"].GetString()))).lexically_normal().generic_string();
-                const String logical_source = Lower(domain + "://" + relative_source);
+                const String logical_source = StringUtils::ToLowerAscii(domain + "://" + relative_source);
                 const u32 expected_type = is_ray ? 2u : is_compute ? 1u : 0u;
                 const auto shader = std::find_if(manifest._shaders.begin(), manifest._shaders.end(),
-                    [&](const auto &record) { return Lower(record._logical_path) == logical_source; });
+                    [&](const auto &record) { return StringUtils::ToLowerAscii(record._logical_path) == logical_source; });
                 if (!IsSafeDataPath(relative_source) || shader == manifest._shaders.end() ||
                     std::none_of(shader->_variants.begin(), shader->_variants.end(),
                         [&](const auto &variant) { return variant._type == expected_type; }))
@@ -1182,7 +1172,7 @@ namespace Ailu::Build
             AddSuiteDiagnostic(result, suite_record, suite_error);
             return result;
         }
-        if (Lower(player_source.filename().generic_string()) != Lower(runtime_suite._player_path))
+        if (StringUtils::ToLowerAscii(player_source.filename().generic_string()) != StringUtils::ToLowerAscii(runtime_suite._player_path))
         {
             AddDiagnostic(result, "RUNTIME_SUITE_PLAYER_MISMATCH", player_source.wstring(), "--player does not name the Player in RuntimeSuite.json");
             return result;
@@ -1396,7 +1386,7 @@ namespace Ailu::Build
             {
                 if (StringUtils::ToLower(fs::path(input).extension().string()) != ".fbx")
                     continue;
-                cooked_runtime_inputs.emplace(Lower((document_path.parent_path() / fs::path(input)).generic_string()));
+                cooked_runtime_inputs.emplace(StringUtils::ToLowerAscii((document_path.parent_path() / fs::path(input)).generic_string()));
             }
         }
         if (!AddRuntimeSupport(result, items, destinations, request._engine_asset_root, cooked_runtime_inputs, manifest._strict_shaders))

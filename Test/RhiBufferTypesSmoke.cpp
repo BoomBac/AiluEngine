@@ -55,14 +55,12 @@ namespace
         {
             desc._usage = EBufferUsage::kVertex | static_cast<EBufferUsage>(1u << bit);
             Check(ValidateBufferDesc(desc) != nullptr, "unknown usage bits reject before normalization");
-            Check(NormalizeBufferDesc(desc)._usage == desc._usage, "normalization cannot discard unknown usage bits");
         }
         desc._usage = EBufferUsage::kVertex;
         for (const auto memory : {3u, 127u, 255u})
         {
             desc._memory = static_cast<EMemoryUsage>(memory);
             Check(ValidateBufferDesc(desc) != nullptr, "unknown memory classification rejects explicitly");
-            Check(NormalizeBufferDesc(desc)._memory == desc._memory, "normalization cannot hide an invalid memory classification");
         }
     }
 
@@ -169,7 +167,6 @@ namespace
                 {
                     const BufferDesc key{size, usage, memory};
                     Check(pool.at(key) == ++next_value, "each collided resource key returns its own allocation identity");
-                    Check(CanonicalBufferEqual(key, NormalizeBufferDesc(key)), "normalization is identity for every explicit physical field");
                     Check(BufferDescHash{}(key) == CanonicalBufferHash(key), "pool hash functor shares the canonical hash contract");
                 }
     }
@@ -177,6 +174,12 @@ namespace
 
 int main()
 {
+    Check(Hash::Fnv1a64Value(Hash::kFnv1a64OffsetBasis, std::uint32_t{0x01020304u}) == 0xb345225e3644edb5ull,
+          "32-bit serialized FNV retains the pre-cleanup byte width and little-endian order");
+    Check(Hash::Fnv1a64Value(Hash::kFnv1a64OffsetBasis, std::uint64_t{0x0102030405060708ull}) == 0x0c6d4496e17859d5ull,
+          "64-bit serialized FNV retains the pre-cleanup byte width and little-endian order");
+    Check(CanonicalBufferHash({16, EBufferUsage::kVertex, EMemoryUsage::kGpuOnly}) == 0x9d4ebdcac3c5b0d4ull,
+          "canonical physical buffer key retains the pre-cleanup digest");
     CheckMemoryAndUsage();
     CheckRequestedAndAllocatedBytes();
     CheckRanges();

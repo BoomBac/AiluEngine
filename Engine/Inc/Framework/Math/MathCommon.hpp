@@ -57,45 +57,13 @@ namespace Ailu
             }
         }
 
-        static u32 NextPowOfTwo(u32 value)
-        {
-#if __cplusplus >= 202002L
-            return std::bit_ceil(value);
-#else
-            if (value <= 0) return 1u;
-            --value;
-            value |= value >> 1u;
-            value |= value >> 2u;
-            value |= value >> 4u;
-            value |= value >> 8u;
-            value |= value >> 16u;
-            return value + 1u;
-#endif
-        }
-
-        static float LoadFloat(const char *f_str)
-        {
-            float tmp = 0.0f;
-            return sscanf_s(f_str, "%f", &tmp) == 1 ? tmp : 0.0f;
-        }
-
         inline static float ToRadius(const float &angle) { return angle * kDegToRad; }
-        inline static float ToAngle(const float &radius) { return radius * kRadToDeg; }
-
         inline static void Clamp(float &value, const float &min, const float &max)
         {
             value = (value > max) ? max : (value < min) ? min
                                                         : value;
         }
 
-        inline static float NormalizeAngle(float angle)
-        {
-            while (angle > 180.0f)
-                angle -= 360.0f;
-            while (angle < -180.0f)
-                angle += 360.0f;
-            return angle;
-        }
     }
 #pragma warning(pop)
 }

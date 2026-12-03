@@ -15,19 +15,6 @@ namespace Ailu
         {
             using namespace SceneManagement;
 
-            AutomationResult CommandResultToAutomation(const EditorCommandResult &result)
-            {
-                if (result._success)
-                    return AutomationResult::Ok(AutomationValue{});
-                const String code = result._error_code.empty() ? AutomationErrors::kCommandFailed : result._error_code;
-                return AutomationResult::Fail(code, result._message);
-            }
-
-            AutomationResult ExecuteManaged(Scope<IEditorCommand> command)
-            {
-                return CommandResultToAutomation(EditorCommandManager::Get().ExecuteCommand(std::move(command)));
-            }
-
             Guid ActiveSceneGuid()
             {
                 const Scene *scene = SceneMgr::Get().ActiveScene();
@@ -245,7 +232,7 @@ namespace Ailu
         AutomationResult AutomationWriteService::HandleCreateEntity(EditorAutomationContext &, const AutomationObject &arguments)
         {
             const Guid scene_guid = ActiveSceneGuid();
-            const String name = arguments.contains("name") ? arguments.at("name").AsString() : String{};
+            const String name = ReadStringMember(arguments, "name");
             return ExecuteManaged(MakeScope<CreateEntityCommand>(scene_guid, name));
         }
 
@@ -254,7 +241,7 @@ namespace Ailu
             const auto guid_it = arguments.find("entity_guid");
             if (guid_it == arguments.end())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guid is required");
-            const String parent_string = arguments.contains("new_parent_guid") ? arguments.at("new_parent_guid").AsString() : String{};
+            const String parent_string = ReadStringMember(arguments, "new_parent_guid");
             return ExecuteManaged(MakeScope<ReparentEntityCommand>(ActiveSceneGuid(), Guid(guid_it->second.AsString()), Guid(parent_string)));
         }
 

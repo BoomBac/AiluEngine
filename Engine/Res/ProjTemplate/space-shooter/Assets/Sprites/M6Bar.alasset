@@ -6,7 +6,7 @@
         "_asset_name": "M6Bar",
         "_dependencies": [{
                 "_guid": "a06480a9-7074-49c1-8642-08274ffd36de",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "a06480a9-7074-49c1-8642-08274ffd36de",

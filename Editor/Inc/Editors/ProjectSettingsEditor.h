@@ -34,8 +34,7 @@ namespace Ailu::Editor
         void AddTag();
         void SetStatus(const String &status);
 
-        static UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title);
-        static UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label);
+
 
         ProjectSettings _editing;
         UI::VerticalBox *_content = nullptr;

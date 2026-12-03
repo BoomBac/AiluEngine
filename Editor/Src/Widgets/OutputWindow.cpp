@@ -2,7 +2,7 @@
 
 #include "Common/EditorPopup.h"
 #include "Common/EditorIconButton.h"
-#include "Common/EditorUIHelpers.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "EditorApp.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Utils.h"
@@ -15,14 +15,14 @@
 #include "UI/Table/TableRenderer.h"
 #include "UI/UIFramework.h"
 #include "UI/Style/UITheme.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cctype>
 #include <filesystem>
 #include <format>
-#include <imgui.h>
+#include "Platform/Clipboard.h"
 #include <sstream>
 
 namespace Ailu::Editor
@@ -144,18 +144,9 @@ namespace Ailu::Editor
             return kModuleNames[std::clamp(static_cast<i32>(module) + 1, 1, 5)];
         }
 
-        String Lowercase(String value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character)
-            {
-                return static_cast<char>(std::tolower(character));
-            });
-            return value;
-        }
-
         bool ContainsInsensitive(const String &value, const String &query)
         {
-            return Lowercase(value).find(Lowercase(query)) != String::npos;
+            return StringUtils::ToLowerAscii(value).find(StringUtils::ToLowerAscii(query)) != String::npos;
         }
 
         String OneLine(String value)
@@ -182,11 +173,6 @@ namespace Ailu::Editor
             return std::format("{}:{}", record._file, record._line);
         }
 
-        void SetClipboardText(const String &text)
-        {
-            if (ImGui::GetCurrentContext() != nullptr)
-                ImGui::SetClipboardText(text.c_str());
-        }
     }
 
     class OutputLogDataSource final : public UI::TableDataSource
@@ -747,7 +733,7 @@ namespace Ailu::Editor
             {
                 return row._sequence == _selected_sequence;
             });
-            SetClipboardText(FormatRecord(*record, row_it == _visible_rows.end() ? 1u : row_it->_repeat_count));
+            Clipboard::SetText(FormatRecord(*record, row_it == _visible_rows.end() ? 1u : row_it->_repeat_count));
         }
     }
 
@@ -767,7 +753,7 @@ namespace Ailu::Editor
             {
                 return row._sequence == _selected_sequence;
             });
-            SetClipboardText(FormatDetails(*record, row_it == _visible_rows.end() ? 1u : row_it->_repeat_count));
+            Clipboard::SetText(FormatDetails(*record, row_it == _visible_rows.end() ? 1u : row_it->_repeat_count));
         }
     }
 

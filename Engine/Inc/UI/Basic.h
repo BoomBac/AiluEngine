@@ -89,8 +89,9 @@ namespace Ailu
             // ── Style ────────────────────────────────────────────
             UIControlVisualOverride &GetStyleOverride() { return _style_override; }
 
-        private:
+        protected:
             void ResolveStyle(const UIStyleContext &context) override;
+        private:
             const UIControlVisual *GetVisual(EUIVisualState state) const override;
             void OnPropertyChanged(const PropertyInfo& prop) override;
             UIControlVisualOverride *GetPropertyVisualOverride() override { return &_style_override; }

@@ -27,7 +27,6 @@ namespace Ailu::Render
         constexpr f32 kDefaultDebugProbeRadius = 0.12f;
         constexpr f32 kDefaultDebugRayLength = 4.0f;
         constexpr f32 kDefaultRandomRayBackfaceThreshold = 0.10f;
-        constexpr u32 kDefaultDebugMode = 2u;
         constexpr u32 kMaxDispatchX = std::numeric_limits<u16>::max();
 
         struct ProbeDispatchData
@@ -114,62 +113,6 @@ namespace Ailu::Render
             const Transform world_transform(
                 transform.GetRenderPosition(), transform.GetRenderRotation(), transform.GetRenderScale());
             return Transform::ToMatrix(world_transform);
-        }
-
-        template<typename T>
-        f32 ReadMaxRayDistance(const T &volume)
-        {
-            if constexpr (requires { volume._max_ray_distance; })
-                return volume._max_ray_distance;
-            return kDefaultMaxRayDistance;
-        }
-
-        template<typename T>
-        bool ReadDrawProbeRays(const T &volume)
-        {
-            if constexpr (requires { volume._draw_probe_rays; })
-                return volume._draw_probe_rays;
-            return true;
-        }
-
-        template<typename T>
-        bool ReadFreezeRayRotation(const T &volume)
-        {
-            if constexpr (requires { volume._freeze_ray_rotation; })
-                return volume._freeze_ray_rotation;
-            return false;
-        }
-
-        template<typename T>
-        f32 ReadDebugProbeRadius(const T &volume)
-        {
-            if constexpr (requires { volume._debug_probe_radius; })
-                return volume._debug_probe_radius;
-            return kDefaultDebugProbeRadius;
-        }
-
-        template<typename T>
-        f32 ReadDebugRayLength(const T &volume)
-        {
-            if constexpr (requires { volume._debug_ray_length; })
-                return volume._debug_ray_length;
-            return kDefaultDebugRayLength;
-        }
-
-        template<typename T>
-        f32 ReadRandomRayBackfaceThreshold(const T &volume)
-        {
-            if constexpr (requires { volume._random_ray_backface_threshold; })
-                return volume._random_ray_backface_threshold;
-            return kDefaultRandomRayBackfaceThreshold;
-        }
-
-        template<typename T>
-        u32 ReadDebugMode(const T &volume)
-        {
-            if constexpr (requires { volume._debug_mode; })
-                return static_cast<u32>(volume._debug_mode);
-            return kDefaultDebugMode;
         }
 
         bool IsValidPositiveFinite(f32 value)
@@ -1364,7 +1307,7 @@ namespace Ailu::Render
             data._local_to_world = BuildDDGIVolumeTransform(*transform);
             data._probe_count = volume._probe_count;
             data._probe_spacing = volume._probe_spacing;
-            data._max_ray_distance = ReadMaxRayDistance(volume);
+            data._max_ray_distance = volume._max_ray_distance;
             if (!IsValidPositiveFinite(data._max_ray_distance))
             {
                 LOG_ERROR("DDGI volume {} has invalid max ray distance {}; using {}", entity,
@@ -1372,11 +1315,11 @@ namespace Ailu::Render
                 data._max_ray_distance = kDefaultMaxRayDistance;
             }
             data._draw_probes = volume._draw_probes;
-            data._draw_probe_rays = ReadDrawProbeRays(volume);
+            data._draw_probe_rays = volume._draw_probe_rays;
             data._use_probe_relocation = volume._use_probe_relocation;
             data._relocation_backface_threshold = std::isfinite(volume._relocation_backface_threshold)
                 ? std::clamp(volume._relocation_backface_threshold, 0.0f, 1.0f) : 0.25f;
-            data._random_ray_backface_threshold = ReadRandomRayBackfaceThreshold(volume);
+            data._random_ray_backface_threshold = volume._random_ray_backface_threshold;
             if (!std::isfinite(data._random_ray_backface_threshold))
                 data._random_ray_backface_threshold = kDefaultRandomRayBackfaceThreshold;
             data._random_ray_backface_threshold = std::clamp(data._random_ray_backface_threshold, 0.0f, 1.0f);
@@ -1384,10 +1327,10 @@ namespace Ailu::Render
                 std::isfinite(volume._relocation_min_frontface_distance_ratio)
                 ? std::clamp(volume._relocation_min_frontface_distance_ratio, 0.0f, 0.5f) : 0.1f;
             data._draw_relocation_debug = volume._draw_relocation_debug;
-            data._freeze_ray_rotation = ReadFreezeRayRotation(volume);
-            data._debug_probe_radius = ReadDebugProbeRadius(volume);
-            data._debug_ray_length = ReadDebugRayLength(volume);
-            data._debug_mode = ReadDebugMode(volume);
+            data._freeze_ray_rotation = volume._freeze_ray_rotation;
+            data._debug_probe_radius = volume._debug_probe_radius;
+            data._debug_ray_length = volume._debug_ray_length;
+            data._debug_mode = static_cast<u32>(volume._debug_mode);
             CalculateRadianceAtlasLayout(data._probe_count, data._radiance_atlas_tiles_x, data._radiance_atlas_tiles_y,
                                          data._radiance_atlas_width, data._radiance_atlas_height);
             CalculateDistanceAtlasLayout(data._probe_count, data._distance_atlas_tiles_x, data._distance_atlas_tiles_y,

@@ -7690,8 +7690,169 @@
             }
         }
     ],
-    "_element_visual_styles": [],
+    "_element_visual_styles": [
+        {
+            "key": "Editor.SecondaryText",
+            "value": {
+                "_visual": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.5568627450980392,
+                        0.5803921568627451,
+                        0.6352941176470588,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                }
+            }
+        }
+],
     "_border_styles": [
+        {
+            "key": "Editor.AssetPanel",
+            "value": {
+                "_visual": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.09019607843137255,
+                            0.09411764705882353,
+                            0.10980392156862745,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.9254902,
+                        0.92156863,
+                        0.90196078,
+                        1.0
+                    ],
+                    "_border_color": [
+                        0.16470588,
+                        0.17647059,
+                        0.20784314,
+                        1.0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                }
+            }
+        },
+        {
+            "key": "Editor.AssetPreview",
+            "value": {
+                "_visual": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.050980392156862744,
+                            0.054901960784313725,
+                            0.06666666666666667,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.9254902,
+                        0.92156863,
+                        0.90196078,
+                        1.0
+                    ],
+                    "_border_color": [
+                        0.18823529411764706,
+                        0.20392156862745098,
+                        0.23921568627450981,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                }
+            }
+        },
+
         {
             "key": "Editor.FolderTile",
             "value": {

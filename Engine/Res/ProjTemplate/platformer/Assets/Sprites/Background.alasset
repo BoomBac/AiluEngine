@@ -6,7 +6,7 @@
         "_asset_name": "Background",
         "_dependencies": [{
                 "_guid": "01bfd299-3f9d-4481-9fc4-a8bdef95d42e",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "01bfd299-3f9d-4481-9fc4-a8bdef95d42e",

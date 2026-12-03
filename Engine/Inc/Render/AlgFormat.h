@@ -115,7 +115,6 @@ namespace Ailu
     };
 
 
-    AILU_API i8 GetFormatChannel(const EALGFormat &format);
 
     // Zero denotes compressed, unknown or unsupported pixel size; native-only RGB10A2 keeps its legacy four-byte result.
     AILU_API u16 GetPixelByteSize(const EALGFormat &format);

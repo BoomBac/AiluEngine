@@ -6,11 +6,13 @@
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
 #include "Render/ShaderInterop.h"
-#include "Render/ShaderInterop.h"
 #include "Render/Mesh.h"
 #include "Render/ResourcePool.h"
 #include "Render/Shader.h"
 #include "Render/Texture.h"
+
+#include "UI/Basic.h"
+#include "Framework/Common/KeyCode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,24 +27,87 @@ namespace Ailu::Editor
         constexpr f32 kPreviewGridAlpha = 2.0f;
         constexpr f32 kPreviewGridFadeScale = 10.0f;
 
-        bool GetMeshBounds(Render::Mesh *mesh, Vector3f &center, Vector3f &size)
-        {
-            if (mesh == nullptr || mesh->BoundBox().empty())
-                return false;
-            const AABB &bounds = mesh->BoundBox()[0];
-            center = (bounds._min + bounds._max) * 0.5f;
-            size = bounds._max - bounds._min;
-            size.x = std::max(size.x, 0.001f);
-            size.y = std::max(size.y, 0.001f);
-            size.z = std::max(size.z, 0.001f);
-            return true;
-        }
+    }
 
-        bool IsDrawableMesh(Render::Mesh *mesh)
+    bool AssetPreviewViewport3D::GetMeshBounds(Render::Mesh *mesh, Vector3f &center, Vector3f &size)
+    {
+        if (mesh == nullptr || mesh->BoundBox().empty())
+            return false;
+        const AABB &bounds = mesh->BoundBox()[0];
+        center = (bounds._min + bounds._max) * 0.5f;
+        size = bounds._max - bounds._min;
+        size.x = std::max(size.x, 0.001f);
+        size.y = std::max(size.y, 0.001f);
+        size.z = std::max(size.z, 0.001f);
+        return true;
+    }
+
+    bool AssetPreviewViewport3D::IsDrawableMesh(Render::Mesh *mesh)
+    {
+        return mesh != nullptr && mesh->GetVertexBuffer() != nullptr && mesh->SubmeshCount() > 0u &&
+               !mesh->GetIndices(0u).empty();
+    }
+
+    void AssetPreviewViewport3D::BindViewportInput(UI::Image *image, std::function<void(Vector2f)> on_click)
+    {
+        struct DragState
         {
-            return mesh != nullptr && mesh->GetVertexBuffer() != nullptr && mesh->SubmeshCount() > 0u &&
-                   !mesh->GetIndices(0u).empty();
-        }
+            Vector2f _position = Vector2f::kZero;
+            bool _pressed = false;
+            bool _dragged = false;
+        };
+        auto state = MakeRef<DragState>();
+        image->SetWantsMouseEvents(true);
+        image->SetInteractiveEnabled(true);
+        image->OnMouseDown() += [this, image, state](UI::UIEvent &event)
+        {
+            const Vector2f local = event._mouse_position - image->GetArrangeRect().xy;
+            if (event._key_code == EKey::kLBUTTON)
+            {
+                state->_position = event._mouse_position;
+                state->_pressed = true;
+                state->_dragged = false;
+                BeginCameraDrag(local);
+            }
+            else if (event._key_code == EKey::kRBUTTON)
+                BeginCameraPan(local);
+            else
+                return;
+            event._is_handled = true;
+        };
+        image->OnMouseMove() += [this, image, state](UI::UIEvent &event)
+        {
+            if (state->_pressed)
+            {
+                const Vector2f delta = event._mouse_position - state->_position;
+                state->_dragged = state->_dragged || delta.x * delta.x + delta.y * delta.y > 16.0f;
+            }
+            const Vector2f local = event._mouse_position - image->GetArrangeRect().xy;
+            DragCamera(local);
+            PanCamera(local);
+            event._is_handled = true;
+        };
+        image->OnMouseUp() += [this, image, state, on_click = std::move(on_click)](UI::UIEvent &event)
+        {
+            if (event._key_code == EKey::kLBUTTON)
+            {
+                EndCameraDrag();
+                const bool clicked = state->_pressed && !state->_dragged;
+                state->_pressed = false;
+                if (clicked && on_click)
+                    on_click(event._mouse_position - image->GetArrangeRect().xy);
+            }
+            else if (event._key_code == EKey::kRBUTTON)
+                EndCameraPan();
+            else
+                return;
+            event._is_handled = true;
+        };
+        image->OnMouseScroll() += [this](UI::UIEvent &event)
+        {
+            ZoomCamera(event._scroll_delta);
+            event._is_handled = true;
+        };
     }
 
     void AssetPreviewViewport3D::RequestRender()
@@ -237,7 +302,8 @@ namespace Ailu::Editor
         if (material == nullptr)
             return;
         // 材质变体还没编译完时先不画，保持重绘请求，等就绪后再重试
-        if (!material->IsReadyForDraw())
+        const u16 preview_pass = GetPerObjectPreviewPass(material);
+        if (!material->IsReadyForDraw(preview_pass))
         {
             _render_pending = true;
             return;
@@ -270,6 +336,8 @@ namespace Ailu::Editor
         BuildPerspectiveFovLHMatrix(proj, fov, aspect, kPreviewNearPlane, kPreviewFarPlane);
 
         Render::CBufferPerCameraData camera_data{};
+        camera_data._pre_exposure_ev_texture_index = Render::RenderConstants::kInvalidBindlessHandle;
+        camera_data._pre_exposure = 1.0f;
         camera_data._MatrixV = view;
         camera_data._MatrixP = proj;
         camera_data._MatrixVP = view * proj;
@@ -315,7 +383,7 @@ namespace Ailu::Editor
         if (has_mesh)
         {
             for (u16 submesh_index = 0u; submesh_index < _mesh->SubmeshCount(); ++submesh_index)
-                cmd->DrawMesh(_mesh, material, world_matrix, submesh_index);
+                cmd->DrawMesh(_mesh, material, world_matrix, submesh_index, preview_pass, 1u);
         }
         if (_overlay_callback)
             _overlay_callback(cmd.get(), world_matrix, center, extents);

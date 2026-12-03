@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "Automation/AutomationEditorService.h"
 
 #include "Automation/AutomationJson.h"
@@ -21,7 +22,7 @@
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
 #include "UI/Widget.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 #include "Widgets/UIAnimationDemo.h"
 
 #include <algorithm>
@@ -42,18 +43,11 @@ namespace Ailu
 
         namespace
         {
-            String ToLowerAscii(StringView text)
-            {
-                String out(text);
-                std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                return out;
-            }
-
             bool ContainsCaseInsensitive(StringView haystack, StringView needle)
             {
                 if (needle.empty())
                     return true;
-                return ToLowerAscii(haystack).find(ToLowerAscii(needle)) != String::npos;
+                return StringUtils::ToLowerAscii(haystack).find(StringUtils::ToLowerAscii(needle)) != String::npos;
             }
 
             bool IsPathWithinRoot(const std::filesystem::path &root, const std::filesystem::path &target)
@@ -65,7 +59,7 @@ namespace Ailu
                     if (target_it == target.end())
                         return false;
 #if defined(_WIN32)
-                    if (ToLowerAscii(root_it->string()) != ToLowerAscii(target_it->string()))
+                    if (StringUtils::ToLowerAscii(root_it->string()) != StringUtils::ToLowerAscii(target_it->string()))
                         return false;
 #else
                     if (*root_it != *target_it)
@@ -125,7 +119,7 @@ namespace Ailu
                                             raw_path, out_root.string());
                     return false;
                 }
-                if (ToLowerAscii(out_dest.extension().string()) != ".json")
+                if (StringUtils::ToLowerAscii(out_dest.extension().string()) != ".json")
                 {
                     out_error = "output_path must use a .json extension";
                     return false;
@@ -812,15 +806,10 @@ namespace Ailu
                 registry.Register("editor.observe", std::move(desc),
                     [view_capture](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
                     {
-                        const auto arg_int = [&arguments](const char *key, i64 fallback) -> i64
-                        {
-                            const auto it = arguments.find(key);
-                            return it != arguments.end() && it->second.IsInt() ? it->second.AsInt() : fallback;
-                        };
-                        const i64 since_revision = arg_int("since_revision", -1);
-                        const i64 since_log_id = arg_int("since_log_id", -1);
-                        const u32 max_entities = static_cast<u32>(std::clamp<i64>(arg_int("max_entities", 32), 1, 128));
-                        const u32 max_logs = static_cast<u32>(std::clamp<i64>(arg_int("max_logs", 8), 0, 50));
+                        const i64 since_revision = ReadIntMember(arguments, "since_revision", -1);
+                        const i64 since_log_id = ReadIntMember(arguments, "since_log_id", -1);
+                        const u32 max_entities = static_cast<u32>(std::clamp<i64>(ReadIntMember(arguments, "max_entities", 32), 1, 128));
+                        const u32 max_logs = static_cast<u32>(std::clamp<i64>(ReadIntMember(arguments, "max_logs", 8), 0, 50));
 
                         AutomationObject result;
                         const char *mode = Application::Get()._is_playing_mode ? "play" :
@@ -1015,14 +1004,6 @@ namespace Ailu
             }
             {
                 AutomationMethodDesc desc;
-                desc._name = "memory.status";
-                desc._description = "Read bounded O(1) engine memory status summary (alias of memory.stats with freshness, scope, and availability).";
-                desc._permission = EAutomationPermission::kReadOnly;
-                desc._input_schema.AddParam("include_gpu", "Include GPU DXGI/pool/registry telemetry (default true).", EAutomationValueType::kBool, false);
-                registry.Register("memory.status", std::move(desc), HandleMemoryStatsRequest);
-            }
-            {
-                AutomationMethodDesc desc;
                 desc._name = "memory.snapshot";
                 desc._description = "Capture a bounded read-only engine memory snapshot with typed ObjectId summaries and return snapshot_id for consistent inventory pagination.";
                 desc._permission = EAutomationPermission::kReadOnly;
@@ -1164,8 +1145,8 @@ namespace Ailu
                             record = svc.CreateTelemetrySnapshot(true);
                         }
 
-                        const String owner_lower = ToLowerAscii(owner_filter);
-                        const String type_lower = ToLowerAscii(type_filter);
+                        const String owner_lower = StringUtils::ToLowerAscii(owner_filter);
+                        const String type_lower = StringUtils::ToLowerAscii(type_filter);
 
                         Vector<const GpuResourceInventoryEntry *> filtered_gpu;
                         if (domain == "gpu_resource" || domain == "all")
@@ -1178,7 +1159,7 @@ namespace Ailu
                                 if (!owner_lower.empty() && !ContainsCaseInsensitive(e._owner_tag, owner_lower) &&
                                     !ContainsCaseInsensitive(e._name, owner_lower))
                                     continue;
-                                if (!type_lower.empty() && ToLowerAscii(GpuInventoryKindToCString(e._kind)) != type_lower)
+                                if (!type_lower.empty() && StringUtils::ToLowerAscii(GpuInventoryKindToCString(e._kind)) != type_lower)
                                     continue;
                                 filtered_gpu.push_back(&e);
                             }
@@ -1199,7 +1180,7 @@ namespace Ailu
                                         (object._asset_guid && ContainsCaseInsensitive(*object._asset_guid, owner_lower));
                                     if (!owner_match) continue;
                                 }
-                                if (!type_lower.empty() && ToLowerAscii(object._type) != type_lower) continue;
+                                if (!type_lower.empty() && StringUtils::ToLowerAscii(object._type) != type_lower) continue;
                                 filtered_objects.push_back(&object);
                             }
                         }
@@ -1213,7 +1194,7 @@ namespace Ailu
                                 if (!owner_lower.empty() && !ContainsCaseInsensitive(p._name, owner_lower) &&
                                     !ContainsCaseInsensitive(p._backing_group, owner_lower))
                                     continue;
-                                if (!type_lower.empty() && ToLowerAscii(MemoryPoolDomainToCString(p._domain)) != type_lower)
+                                if (!type_lower.empty() && StringUtils::ToLowerAscii(MemoryPoolDomainToCString(p._domain)) != type_lower)
                                     continue;
                                 filtered_pools.push_back(&p);
                             }

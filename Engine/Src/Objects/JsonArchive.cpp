@@ -245,7 +245,7 @@ namespace Ailu
             if (!fp) return false;
 
             char *buffer = AL_ALLOC_TAG(EMemoryTag::kTemporary, char, 65536);
-            rapidjson::FileReadStream is(fp, buffer, sizeof(buffer));
+            rapidjson::FileReadStream is(fp, buffer, 65536u);
             doc.ParseStream(is);
             fclose(fp);
             AL_FREE(buffer);
@@ -256,27 +256,6 @@ namespace Ailu
         {
             doc.Parse(json_text.c_str());
             return !doc.HasParseError();
-        }
-
-        bool Save(const WString &path)
-        {
-            FILE *fp;
-            if (_wfopen_s(&fp, path.c_str(), L"wb") != 0)
-            {
-                LOG_ERROR(L"JsonArchive::Impl open file({}) failed", path)
-                return false;
-            }
-            if (!fp) return false;
-
-            char *buffer = AL_ALLOC_TAG(EMemoryTag::kTemporary, char, 65536);
-            rapidjson::FileWriteStream os(fp, buffer, 65536u);
-            rapidjson::PrettyWriter<rapidjson::FileWriteStream> writer(os);
-            const bool serialized = doc.Accept(writer);
-            os.Flush();
-            const bool written = std::ferror(fp) == 0;
-            const bool closed = std::fclose(fp) == 0;
-            AL_FREE(buffer);
-            return serialized && written && closed;
         }
 
         bool Save(const WString &path, const JsonArchive::JsonObject& root)
@@ -317,205 +296,9 @@ namespace Ailu
             return String(buffer.GetString(), buffer.GetSize());
         }
 
-        const rapidjson::Value *GetNode(const String &path) const
-        {
-            const rapidjson::Value *node = &doc;
-            for (const auto &key: SplitPath(path))
-            {
-                if (!node->IsObject() || !node->HasMember(key.c_str()))
-                    return nullptr;
-                node = &(*node)[key.c_str()];
-            }
-            return node;
-        }
-
-        rapidjson::Value *EnsureNode(const String &path)
-        {
-            rapidjson::Value *node = &doc;
-            for (const auto &key: SplitPath(path))
-            {
-                if (!node->IsObject()) node->SetObject();
-                if (!node->HasMember(key.c_str()))
-                {
-                    rapidjson::Value k(key.c_str(), doc.GetAllocator());
-                    rapidjson::Value v;
-                    v.SetObject();// 默认空对象
-                    node->AddMember(k, v, doc.GetAllocator());
-                }
-                node = &(*node)[key.c_str()];
-            }
-            return node;
-        }
-
-        // 读取
-        String GetString(const String &path, const String &def) const
-        {
-            auto *node = GetNode(path);
-            return (node && node->IsString()) ? node->GetString() : def;
-        }
-
-        i64 GetInt(const String &path, i64 def) const
-        {
-            auto *node = GetNode(path);
-            return (node && node->IsInt()) ? node->GetInt64() : def;
-        }
-
-        u64 GetUInt(const String &path, u64 def) const
-        {
-            auto *node = GetNode(path);
-            return (node && node->IsUint64()) ? node->GetUint64() : def;
-        }
-
-        bool GetBool(const String &path, bool def) const
-        {
-            auto *node = GetNode(path);
-            return (node && node->IsBool()) ? node->GetBool() : def;
-        }
-
-        f64 GetFloat(const String &path, f64 def) const
-        {
-            auto *node = GetNode(path);
-            return (node && node->IsNumber()) ? node->GetDouble() : def;
-        }
-
-        // 写入
-        void SetString(const String &path, const String &val)
-        {
-            auto *node = EnsureNode(path);
-            node->SetString(val.c_str(), doc.GetAllocator());
-        }
-
-        void SetInt(const String &path, i64 val)
-        {
-            auto *node = EnsureNode(path);
-            node->SetInt64(val);
-        }
-
-        void SetUInt(const String &path, u64 val)
-        {
-            auto *node = EnsureNode(path);
-            node->SetUint64(val);
-        }
-
-        void SetBool(const String &path, bool val)
-        {
-            auto *node = EnsureNode(path);
-            node->SetBool(val);
-        }
-
-        void SetFloat(const String &path, f64 val)
-        {
-            auto *node = EnsureNode(path);
-            node->SetDouble(val);
-        }
-
-        template<typename T, typename Func>
-        std::vector<T> GetArray(const String &path, Func convert, const std::vector<T> &def = {}) const
-        {
-            auto *node = GetNode(path);
-            if (!node || !node->IsArray()) return def;
-
-            std::vector<T> result;
-            for (auto &v: node->GetArray())
-            {
-                if (convert(v, result.emplace_back())) continue;
-                result.pop_back();// 转换失败就移除
-            }
-            return result;
-        }
-
-        std::vector<i64> GetIntArray(const String &path, const std::vector<i64> &def = {}) const
-        {
-            return GetArray<i64>(path, [](const rapidjson::Value &v, i64 &out)
-                                 {
-        if (v.IsInt64()) { out = v.GetInt64(); return true; }
-        return false; }, def);
-        }
-
-        std::vector<u64> GetUIntArray(const String &path, const std::vector<u64> &def = {}) const
-        {
-            return GetArray<u64>(path, [](const rapidjson::Value &v, u64 &out)
-                                 {
-        if (v.IsUint64()) { out = v.GetUint64(); return true; }
-        return false; }, def);
-        }
-
-        std::vector<f64> GetFloatArray(const String &path, const std::vector<f64> &def = {}) const
-        {
-            return GetArray<f64>(path, [](const rapidjson::Value &v, f64 &out)
-                                 {
-        if (v.IsNumber()) { out = v.GetDouble(); return true; }
-        return false; }, def);
-        }
-
-        std::vector<String> GetStringArray(const String &path, const std::vector<String> &def = {}) const
-        {
-            return GetArray<String>(path, [](const rapidjson::Value &v, String &out)
-                                    {
-        if (v.IsString()) { out = v.GetString(); return true; }
-        return false; }, def);
-        }
-
-        std::vector<bool> GetArrayBool(const String &path, const std::vector<bool> &def = {}) const
-        {
-            auto *node = GetNode(path);
-            if (!node || !node->IsArray()) return def;
-
-            std::vector<bool> result;
-            for (auto &v: node->GetArray())
-            {
-                if (v.IsBool())
-                    result.emplace_back(v.GetBool());
-            }
-            return result;
-        }
-
-
-        template<typename T, typename Func>
-        void SetArray(const String &path, const std::vector<T> &vec, Func fill)
-        {
-            auto *node = EnsureNode(path);
-            node->SetArray();
-            for (const auto &item: vec)
-            {
-                rapidjson::Value v;
-                fill(item, v, doc.GetAllocator());
-                node->PushBack(v, doc.GetAllocator());
-            }
-        }
-
-        void SetIntArray(const String &path, const std::vector<i64> &vec)
-        {
-            SetArray<i64>(path, vec, [](i64 val, rapidjson::Value &v, rapidjson::Document::AllocatorType &alloc)
-                          { v.SetInt64(val); });
-        }
-
-        void SetUIntArray(const String &path, const std::vector<u64> &vec)
-        {
-            SetArray<u64>(path, vec, [](u64 val, rapidjson::Value &v, rapidjson::Document::AllocatorType &alloc)
-                          { v.SetUint64(val); });
-        }
-
-        void SetFloatArray(const String &path, const std::vector<f64> &vec)
-        {
-            SetArray<f64>(path, vec, [](f64 val, rapidjson::Value &v, rapidjson::Document::AllocatorType &alloc)
-                          { v.SetDouble(val); });
-        }
-
-        void SetStringArray(const String &path, const std::vector<String> &vec)
-        {
-            SetArray<String>(path, vec, [](const String &val, rapidjson::Value &v, rapidjson::Document::AllocatorType &alloc)
-                             { v.SetString(val.c_str(), static_cast<rapidjson::SizeType>(val.size()), alloc); });
-        }
-
-        void SetBoolArray(const String &path, const std::vector<bool> &vec)
-        {
-            SetArray<bool>(path, vec, [](bool val, rapidjson::Value &v, rapidjson::Document::AllocatorType &alloc)
-                           { v.SetBool(val); });
-        }
     };
 
-    // ========== JSONParser 实现 ==========
+    // ========== JsonArchive implementation ==========
 
 
 #pragma region JsonSerializer

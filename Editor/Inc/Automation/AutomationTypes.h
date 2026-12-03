@@ -332,6 +332,12 @@ namespace Ailu
             }
         };
 
+        String ReadStringMember(const AutomationObject &object, const char *key, const String &fallback = {});
+        bool ReadStringMember(const AutomationObject &object, const char *key, String &out, bool required, String &error);
+        i64 ReadIntMember(const AutomationObject &object, const char *key, i64 fallback = 0);
+        f64 ReadFloatMember(const AutomationObject &object, const char *key, f64 fallback = 0.0);
+        bool ReadBoolMember(const AutomationObject &object, const char *key, bool fallback = false);
+
         const char *AutomationPermissionToString(EAutomationPermission permission);
         const char *AutomationValueTypeToString(EAutomationValueType type);
         const char *AutomationRunModeToString(EAutomationRunMode mode);

@@ -17,7 +17,6 @@
 #include "Editors/BlendSpaceAssetEditor.h"
 #include "Editors/InputActionAssetEditor.h"
 #include "Editors/SpriteAssetEditor.h"
-#include "Editors/SpriteAtlasEditor.h"
 #include "Editors/Widget/WidgetEditor.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
@@ -46,12 +45,13 @@ namespace Ailu
 {
     namespace Editor
     {
+        namespace fs = std::filesystem;
         AssetEditorRegistry::AssetEditorRegistry()
         {
             RegisterEditor<GraphAsset, GraphEditorWindow>();
             RegisterEditor<WidgetAsset, WidgetEditor>();
             RegisterEditor<Render::Sprite, SpriteAssetEditor>();
-            RegisterEditor<Render::SpriteAtlas, SpriteAtlasEditor>();
+            RegisterEditor<Render::SpriteAtlas, SpriteAssetEditor>();
             RegisterEditor<Render::Mesh, MeshAssetEditor>();
             RegisterEditor<Render::Texture2D, TextureAssetEditor>();
             RegisterEditor<Render::Material, MaterialAssetEditor>();

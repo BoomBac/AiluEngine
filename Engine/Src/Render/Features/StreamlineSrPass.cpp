@@ -57,11 +57,12 @@ namespace Ailu::Render
         RDG::RGHandle vendor_input = color;
         if (normalize_gpu_pre_exposure)
         {
-            TextureDesc input_desc = graph.GetTextureDesc(color);
-            input_desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
-            input_desc._is_color_target = true;
-            input_desc._is_random_access = false;
-            input_desc._load = ELoadStoreAction::kNotCare;
+            TextureCreateDesc input_desc = graph.GetTextureCreateDesc(color);
+            input_desc._key._resource._format = RHI::EPixelFormat::kRGBA32Float;
+            input_desc._key._resource._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource |
+                RHI::ETextureUsage::kCopyDestination | RHI::ETextureUsage::kColorAttachment;
+            input_desc._lease._is_srgb = RHI::GetFormatInfo(input_desc._key._resource._format)._is_srgb;
+            input_desc._lease._attachment._load = ELoadStoreAction::kNotCare;
             const RDG::RGHandle scene_linear_input = graph.CreateResource(
                 input_desc, "SuperResolutionSceneLinearInput");
             auto scene_linear_output = std::make_shared<RDG::RGHandle>();

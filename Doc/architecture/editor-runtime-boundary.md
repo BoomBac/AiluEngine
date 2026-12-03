@@ -39,7 +39,6 @@ Engine 中的 runtime subsystem 不应 include 或调用 Editor concrete impleme
 
 ```text
 EditorLayer
-InputLayer
 SceneLayer
 Scene camera/controller
 FileWatchService
@@ -50,6 +49,10 @@ Editor config
 ```
 
 Editor-specific lifecycle 应在 Editor 层接入，而不是让 EngineRuntime 知道 Editor UI。
+
+EditorApp 的应用编排保留在 `EditorApp.cpp`；`Launcher/EditorAppLauncher.cpp` 实现 Launcher 控件、最近工程、模板创建和键盘导航，
+`Launcher/EditorAppProjectHandoff.cpp` 实现异步预检、分阶段项目交接、工作区服务与回滚。状态、线程和 delegate 仍由同一个 EditorApp 持有，
+Finalize 继续先取消/join Launcher 工作并退订回调，再退出工作区和 Application；职责拆分没有增加独立 Controller owner。
 
 EditorMain 在没有用户参数的情况下进入 UI-only launcher 启动路径；`--launcher-shell` 是该路径的验证入口。
 基础 Window、图形上下文、Engine/Editor 资源与原生 UI 初始化后，EditorApp 显示项目浏览窗口，不创建 Project、Scene、Camera、
@@ -66,6 +69,24 @@ Editor 默认把布局、主 Widget 实例和 Editor/Engine 配置保存在 `%LO
 Launcher 与项目均支持 `--editor-user-dir <目录>`，用独立的配置、布局、相对日志和最近项目记录启动。项目自身的资产及会话文件仍随项目保存。
 显式 `--dock-layout` 优先。未指定用户目录的 `--e2e-capture` 沿用运行器在可执行文件旁准备的布局。Editor 退出时保留已有 PIX 捕获文件。
 资源管理器退出时的自动场景与材质保存仅作用于项目域。加载引擎内置材质进行预览或运行后关闭工作区时，内置文件仍作为只读输入。
+
+## Test harness boundary
+
+`AILU_ENABLE_EDITOR_TEST_HARNESSES` enables acceptance drivers only in Debug `Editor.exe`. Production Release and RelWithDebInfo Editor builds exclude
+`AutomationBatchRunner`, `E2EGameAcceptance` and the application test driver, and reject their batch/E2E/physics validation CLI modes.
+The explicit `EditorTestHarness` executable is excluded from the default build and supports these CLI modes in every configuration. The optimized
+`build-benchmark` preset targets it; `E2eBenchmark.py` requires that target for optimized Editor runs while still accepting Debug Editor.
+The test executable has its own generated build identity; shared Editor code accesses it through the existing Editor identity contract.
+
+`EditorMain` depends on `Automation/EditorTestHarness.h`, a small application lifecycle interface implemented in `Test/EditorTestHarness.cpp`.
+It creates acceptance observers after Editor initialization, drains captures and removes observers before application finalization, then checks
+shutdown-only telemetry. Production Editor/Engine source does not include files from `Test/`. Debug picking acceptance lives in the Editor automation
+module and is used only by the conditional batch runner. Capture PNG validation uses Engine's CPU-only `TextureImporter::DecodeRgba8`, which preserves
+raw RGBA8 values without sRGB conversion; no second `STB_IMAGE_IMPLEMENTATION` is compiled into Editor.
+
+Automation discovery includes input schemas, trusted permissions and run-mode metadata; the unused output-schema field and unregistered specialized
+adapter table are removed. Resolution uses component descriptors followed by reflection. Request JSON permission flags remain ignored: the host grants
+permissions, and client test payloads do not send legacy `allow_write`/`allow_destructive` fields. Memory summary callers use `memory.stats`.
 
 ## Editor-only data
 
@@ -155,6 +176,9 @@ it reads both files into temporary objects, overlays missing fields on the prese
 to the existing `g_editor_style` and `g_editor_ui_theme`. JSON colors pass through the existing sRGB serializer. Object and
 key/value-array named-style maps are accepted locally without changing Engine serialization.
 
+UITheme 保留全部反射命名样式表，包括当前没有内置调用方的表，以支持旧文件与自定义主题 roundtrip。
+程序化命名样式 setter 只保留实际使用的 Button 与 ElementVisual 两类；其余控件继续通过原有 direct style/local override 和主题 JSON 加载路径取值。
+
 The canonical `Dark` and `Light` presets now use the B1 design. Dark pairs `EditorStyle.json` with `UITheme_Dark.json`;
 Light pairs `EditorStyle_Light.json` with `UITheme_Light.json`. Preferences exposes only these two choices; a missing theme
 configuration starts with Dark. Configurations and automation callers must use Light/Dark and the canonical stock paths
@@ -211,7 +235,7 @@ This list is a compatibility contract for the current eager initialization, not 
 
 ### Static package verification adapter
 
-`Editor/BuildPipeline/BuildVerification` forwards CPU-only package verification to Engine's `PackageVerifier`. Editor Build still launches AiluBuild
+CPU-only package verification uses Engine's `PackageVerifier` directly. `Editor/BuildPipeline/BuildVerification` reads completed reports. Editor Build still launches AiluBuild
 through its existing task service; CLI, candidate and adapter use the same backend and additive verification report. The UI reads that report on
 task completion, requires three passed static phases with runtime `not_run`, and resolves the suite's exact Player.exe. It does not scan arbitrary
 executables or perform another full package hash on the UI thread. Existing status text states runtime remains unverified. Default Build does not

@@ -29,37 +29,27 @@ namespace Ailu
             void SetButtonStyle(const UIStyleId &style_id, const UIButtonStyle &style);
 
             const UISliderStyle *FindSliderStyle(const UIStyleId &style_id) const;
-            void SetSliderStyle(const UIStyleId &style_id, const UISliderStyle &style);
 
             const UICheckBoxStyle *FindCheckBoxStyle(const UIStyleId &style_id) const;
-            void SetCheckBoxStyle(const UIStyleId &style_id, const UICheckBoxStyle &style);
 
             const UIInputStyle *FindInputStyle(const UIStyleId &style_id) const;
-            void SetInputStyle(const UIStyleId &style_id, const UIInputStyle &style);
 
             const UIListViewStyle *FindListViewStyle(const UIStyleId &style_id) const;
-            void SetListViewStyle(const UIStyleId &style_id, const UIListViewStyle &style);
 
             const UIElementVisualStyle *FindElementVisualStyle(const UIStyleId &style_id) const;
             void SetElementVisualStyle(const UIStyleId &style_id, const UIElementVisualStyle &style);
 
             const UIBorderStyle *FindBorderStyle(const UIStyleId &style_id) const;
-            void SetBorderStyle(const UIStyleId &style_id, const UIBorderStyle &style);
 
             const UICollapsibleViewStyle *FindCollapsibleViewStyle(const UIStyleId &style_id) const;
-            void SetCollapsibleViewStyle(const UIStyleId &style_id, const UICollapsibleViewStyle &style);
 
             const UISplitViewStyle *FindSplitViewStyle(const UIStyleId &style_id) const;
-            void SetSplitViewStyle(const UIStyleId &style_id, const UISplitViewStyle &style);
 
             const UIColorPickerStyle *FindColorPickerStyle(const UIStyleId &style_id) const;
-            void SetColorPickerStyle(const UIStyleId &style_id, const UIColorPickerStyle &style);
 
             const UITreeViewStyle *FindTreeViewStyle(const UIStyleId &style_id) const;
-            void SetTreeViewStyle(const UIStyleId &style_id, const UITreeViewStyle &style);
 
             const UITableStyle *FindTableStyle(const UIStyleId &style_id) const;
-            void SetTableStyle(const UIStyleId &style_id, const UITableStyle &style);
 
         public:
             APROPERTY()

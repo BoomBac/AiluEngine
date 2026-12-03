@@ -9,12 +9,24 @@
 #include <Ext/rapidjson/inc/filereadstream.h>
 #include <Ext/rapidjson/inc/reader.h>
 #include <limits>
-#include <limits>
 
 namespace Ailu
 {
     namespace
     {
+        bool ParseDependencyType(StringView name, EAssetDependencyType &type)
+        {
+            if (name == "kRuntime" || name == "kHard" || name == "kSoft" || name == "kEditorOnly")
+                type = EAssetDependencyType::kRuntime;
+            else if (name == "kBuild")
+                type = EAssetDependencyType::kBuild;
+            else if (name == "kBuildAndRuntime")
+                type = EAssetDependencyType::kBuildAndRuntime;
+            else
+                return false;
+            return true;
+        }
+
         class AssetDocumentHeaderHandler final : public rapidjson::BaseReaderHandler<rapidjson::UTF8<>, AssetDocumentHeaderHandler>
         {
         public:
@@ -80,7 +92,7 @@ namespace Ailu
                     if (_key == "_guid")
                         _dependency._guid = Guid(text);
                     else if (_key == "_type")
-                        _dependency._type = ParseDependencyType(text);
+                        ParseDependencyType(text, _dependency._type);
                 }
                 else if (_in_header)
                 {
@@ -105,16 +117,6 @@ namespace Ailu
             bool Finished() const { return _finished; }
 
         private:
-            static EAssetDependencyType ParseDependencyType(const Ailu::String &name)
-            {
-                if (name == "kBuild")
-                    return EAssetDependencyType::kBuild;
-                if (name == "kBuildAndRuntime")
-                    return EAssetDependencyType::kBuildAndRuntime;
-                // Legacy kHard/kSoft/kEditorOnly documents all represented a reference only.
-                return EAssetDependencyType::kRuntime;
-            }
-
             bool SetFormatVersion(unsigned value)
             {
                 if (_in_header && !_in_dependency && _key == "_format_version")
@@ -132,6 +134,17 @@ namespace Ailu
             bool _in_dependency = false;
             bool _finished = false;
         };
+    }
+
+    void AssetDependency::Deserialize(FArchive &archive)
+    {
+        const String guid_key = "_guid", type_key = "_type";
+        SerializerWrapper<Guid>::Deserialize(&_guid, archive, &guid_key);
+        auto *structured = dynamic_cast<FStructedArchive *>(&archive);
+        if (structured != nullptr && !structured->HasField(type_key)) return;
+        String name;
+        SerializerWrapper<String>::Deserialize(&name, archive, &type_key);
+        if (!ParseDependencyType(name, _type)) LOG_ERROR("Unknown asset dependency type: {}", name);
     }
 
     void SceneCameraComponentDocument::ApplyTo(ECS::CCamera &component) const

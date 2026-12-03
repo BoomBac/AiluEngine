@@ -1,6 +1,5 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderGraph/DebugTexturePreviewTypes.h"
-#include "Render/LegacyBuffer.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
 #include "Framework/Common/Hash.hpp"
 #include "Render/GraphicsContext.h"
@@ -272,22 +271,26 @@ namespace Ailu
             if (const auto *error = ResolveRelativeExtent(relative, viewport_width, viewport_height, desc._width, desc._height))
                 throw std::invalid_argument(error);
             // The legacy wrapper stores u16 extents. Reject before narrowing or recording an invalid graph node.
-            RequireRhiTextureDesc(desc);
             desc._fixed_size = true;
-            return CreateResource(desc, name);
+            return CreateResource(MakeTextureCreateDesc(desc), name);
         }
 
         RGHandle RenderGraph::CreateResource(const TextureDesc &desc, const String &name)
         {
+            return CreateResource(MakeTextureCreateDesc(desc), name);
+        }
+
+        RGHandle RenderGraph::CreateResource(const TextureCreateDesc &desc, const String &name)
+        {
+            if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
             std::lock_guard lock(_mutex);
             ResourceNode node(desc,name);
-            node._extern_raw_res = nullptr;
-            node._pool_buffer_handle._key_hash = 0u;
-            node._pool_buffer_handle._res = nullptr;
+            node.TextureRequest()._key = NormalizeTexturePoolKey(desc._key);
+            node._pool_tex_handle = {};
             if (auto it = _transient_tex_handles.find(name); it != _transient_tex_handles.end())
             {
                 auto &existing = _transient_resources[it->second._id];
-                if (!(desc == existing._tex_desc))
+                if (!TextureCreateDescEqual(desc, existing.TextureRequest()))
                 {
                     LOG_WARNING("RenderGraph::CreateResource: same name {} but different texture desc,replace the old one", name);
                     ReleaseTransientResource(existing);
@@ -308,15 +311,19 @@ namespace Ailu
 
         RGHandle RenderGraph::CreateResource(const BufferDesc &desc, const String &name)
         {
+            return CreateResource(MakeBufferCreateDesc(desc), name);
+        }
+
+        RGHandle RenderGraph::CreateResource(const BufferCreateDesc &desc, const String &name)
+        {
+            if (const auto *error = ValidateBufferCreateDesc(desc)) throw std::invalid_argument(error);
             std::lock_guard lock(_mutex);
             ResourceNode node(desc, name);
-            node._extern_raw_res = nullptr;
-            node._pool_buffer_handle._key_hash = 0u;
-            node._pool_buffer_handle._res = nullptr;
+            node._pool_buffer_handle = {};
             if (auto it = _transient_buffer_handles.find(name); it != _transient_buffer_handles.end())
             {
                 auto &existing = _transient_resources[it->second._id];
-                if (!(desc == existing._buffer_desc))
+                if (!BufferCreateDescEqual{}(desc, existing.BufferRequest()))
                 {
                     LOG_WARNING("RenderGraph::CreateResource: same name {} but different texture desc,replace the old one", name);
                     ReleaseTransientResource(existing);
@@ -372,7 +379,7 @@ namespace Ailu
                 auto& node = it->second;
                 if (!node._is_allocated)
                 {
-                    node._pool_tex_handle = FrameResourceManager::Get().AllocTexture(it->second._tex_desc);
+                    node._pool_tex_handle = FrameResourceManager::Get().AllocTexture(node.TextureRequest());
                     if (node._pool_tex_handle._res == nullptr)
                     {
                         LOG_ERROR("RenderGraph::CreatePhysicsTexture: failed to allocate resource {}", node._name);
@@ -394,7 +401,7 @@ namespace Ailu
                 auto &node = it->second;
                 if (!node._is_allocated)
                 {
-                    node._pool_buffer_handle = FrameResourceManager::Get().AllocBuffer(it->second._buffer_desc);
+                    node._pool_buffer_handle = FrameResourceManager::Get().AllocBuffer(node.BufferRequest());
                     if (node._pool_buffer_handle._res == nullptr)
                     {
                         LOG_ERROR("RenderGraph::CreatePhysicsBuffer: failed to allocate resource {}", node._name);
@@ -463,32 +470,27 @@ namespace Ailu
                 node._mip_count = 1u;
                 node._array_slice_count = 1u;
                 node._is_depth_resource = false;
+                if (!is_tex) node._creation = BufferCreateDesc{};
 
                 if (auto *texture = dynamic_cast<Texture *>(external); texture != nullptr)
                 {
                     const auto physical = texture->GetPhysicalTextureDesc();
+                    if (const auto *error = RHI::ValidateTextureDesc(physical)) throw std::invalid_argument(error);
                     node._mip_count = physical._mip_levels;
                     // W slices of a 3D mip are not array subresources.
                     node._array_slice_count = physical._array_layers;
                     node._is_depth_resource = RHI::HasAnyFlags(RHI::GetFormatInfo(physical._format)._aspects, RHI::EFormatAspect::kDepth);
-                    auto &desc = node._tex_desc;
-                    desc._width = physical._extent._width;
-                    desc._height = physical._extent._height;
-                    desc._depth = static_cast<u16>(physical._extent._depth);
-                    desc._mip_num = static_cast<u16>(physical._mip_levels);
-                    desc._array_size = static_cast<u16>(physical._cube_compatible ? physical._array_layers / 6u : physical._array_layers);
-                    if (RHI::FromPixelFormat(physical._format, desc._format) != RHI::EFormatStatus::kSuccess)
-                        throw std::invalid_argument("Imported texture format cannot be represented by the legacy RenderGraph description");
-                    desc._dimension = physical._dimension == RHI::ETextureDimension::k3D ? ETextureDimension::kTex3D :
-                        physical._cube_compatible ? (physical._array_layers == 6u ? ETextureDimension::kCube : ETextureDimension::kCubeArray) :
-                        (physical._array_layers > 1u || texture->Dimension() == ETextureDimension::kTex2DArray
-                            ? ETextureDimension::kTex2DArray : ETextureDimension::kTex2D);
-                    desc._is_color_target = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kColorAttachment);
-                    desc._is_depth_target = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kDepthStencilAttachment);
-                    desc._is_random_access = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kStorage);
-                    desc._is_linear = !RHI::GetFormatInfo(physical._format)._is_srgb;
-                    desc._fixed_size = true;
-                    node._is_render_output = desc._is_color_target || desc._is_depth_target;
+                    TextureCreateDesc request;
+                    request._key = texture->GetTexturePoolKey();
+                    request._key._resource = physical;
+                    request._key = NormalizeTexturePoolKey(request._key);
+                    request._lease._is_readable = texture->Readble();
+                    request._lease._is_srgb = texture->sRGB();
+                    if (const auto *target = dynamic_cast<const RenderTexture *>(texture))
+                        request._lease._attachment = target->GetAttachmentDesc();
+                    node._creation = request;
+                    node._is_render_output = RHI::HasAnyFlags(physical._usage,
+                        RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment);
                 }
             };
             ResourceNode node(external->Name());
@@ -613,14 +615,15 @@ namespace Ailu
                     }
                     if (node->_is_transient)
                     {
-                        const auto &desc = node->_buffer_desc;
-                        if (HasUsage(access._usage, EResourceUsage::kReadSRV) && !desc._is_create_srv)
+                        const auto &desc = node->BufferRequest();
+                        if (HasUsage(access._usage, EResourceUsage::kReadSRV) &&
+                            !RHI::HasAnyFlags(desc._resource._usage, RHI::EBufferUsage::kShaderResource))
                         {
                             LOG_ERROR("RenderGraph validation failed: pass={}, buffer={} has no SRV", pass->_name, node->_name);
                             is_valid = false;
                         }
                         if (HasUsage(access._usage, EResourceUsage::kWriteUAV) &&
-                            (!desc._is_create_uav || !desc._is_random_write))
+                            !RHI::HasAnyFlags(desc._resource._usage, RHI::EBufferUsage::kStorage))
                         {
                             LOG_ERROR("RenderGraph validation failed: pass={}, buffer={} has no UAV capability",
                                       pass->_name, node->_name);
@@ -647,20 +650,20 @@ namespace Ailu
 
                 if (node->_is_transient)
                 {
-                    const auto &desc = node->_tex_desc;
-                    if (HasUsage(access._usage, EResourceUsage::kWriteRTV) && !desc._is_color_target)
+                    const auto &desc = node->TextureRequest()._key._resource;
+                    if (HasUsage(access._usage, EResourceUsage::kWriteRTV) && !RHI::HasAnyFlags(desc._usage, RHI::ETextureUsage::kColorAttachment))
                     {
                         LOG_ERROR("RenderGraph validation failed: pass={}, texture={} is not a color target",
                                   pass->_name, node->_name);
                         is_valid = false;
                     }
-                    if (HasUsage(access._usage, EResourceUsage::kDSV) && !desc._is_depth_target)
+                    if (HasUsage(access._usage, EResourceUsage::kDSV) && !RHI::HasAnyFlags(desc._usage, RHI::ETextureUsage::kDepthStencilAttachment))
                     {
                         LOG_ERROR("RenderGraph validation failed: pass={}, texture={} is not a depth target",
                                   pass->_name, node->_name);
                         is_valid = false;
                     }
-                    if (HasUsage(access._usage, EResourceUsage::kWriteUAV) && !desc._is_random_access)
+                    if (HasUsage(access._usage, EResourceUsage::kWriteUAV) && !RHI::HasAnyFlags(desc._usage, RHI::ETextureUsage::kStorage))
                     {
                         LOG_ERROR("RenderGraph validation failed: pass={}, texture={} has no UAV capability",
                                   pass->_name, node->_name);
@@ -755,8 +758,7 @@ namespace Ailu
 
                 const u32 mip_count = std::max<u32>(1u, access._mip_count);
                 const u32 slice_count = std::max<u32>(1u, access._array_slice_count);
-                RHI::EPixelFormat format = RHI::EPixelFormat::kUnknown;
-                RHI::ToPixelFormat(node->_tex_desc._format, format);
+                const auto format = node->TextureRequest()._key._resource._format;
                 // This compatibility range addresses both depth/stencil aspects, but only the declared mips and layers.
                 const u32 plane_count = RHI::HasAnyFlags(RHI::GetFormatInfo(format)._aspects, RHI::EFormatAspect::kStencil) ? 2u : 1u;
                 for (u32 plane = 0; plane < plane_count; ++plane)
@@ -1059,7 +1061,7 @@ namespace Ailu
                     }
                     else
                     {
-                        texture_snapshot._physical_desc = RequireRhiTextureDesc(node._tex_desc);
+                        texture_snapshot._physical_desc = node.TextureRequest()._key._resource;
                         texture_snapshot._has_physical_desc = true;
                     }
                     debug_snapshot._textures.emplace_back(std::move(texture_snapshot));
@@ -1255,7 +1257,7 @@ namespace Ailu
                     if (node._is_tex)
                     {
                         const auto *texture = dynamic_cast<const Texture *>(node.GetResource());
-                        snapshot._texture_desc = texture != nullptr ? texture->GetPhysicalTextureDesc() : RequireRhiTextureDesc(node._tex_desc);
+                        snapshot._texture_desc = texture != nullptr ? texture->GetPhysicalTextureDesc() : node.TextureRequest()._key._resource;
                         snapshot._has_estimated_size = EstimateTextureBytes(snapshot._texture_desc, snapshot._estimated_size_bytes);
                     }
                     else if (const auto *buffer = dynamic_cast<const GPUBuffer *>(node.GetResource()); buffer != nullptr)
@@ -1266,7 +1268,7 @@ namespace Ailu
                     }
                     else if (!node._is_external)
                     {
-                        snapshot._buffer_desc = RequireRhiBufferDesc(node._buffer_desc);
+                        snapshot._buffer_desc = node.BufferRequest()._resource;
                         snapshot._estimated_size_bytes = snapshot._buffer_desc._size;
                         snapshot._has_estimated_size = true;
                     }
@@ -1352,7 +1354,7 @@ namespace Ailu
             const RGHandle preview_target_handle = Import(preview_target);
             RGHandle preview_output_handle{};
             const RGHandle source_handle = selected_access._handle;
-            const auto source_dimension = GetTextureDesc(source_handle)._dimension;
+            const auto source_dimension = TextureDimensionFromPoolKey(GetTextureCreateDesc(source_handle)._key);
             const bool source_is_array = source_dimension == ETextureDimension::kTex2DArray ||
                 source_dimension == ETextureDimension::kCube || source_dimension == ETextureDimension::kCubeArray;
             const char *source_binding = DebugTexturePreviewBinding(source_desc._format, source_is_array);
@@ -1464,19 +1466,11 @@ namespace Ailu
             }
         }
 
-        TextureDesc RenderGraph::GetTextureDesc(RGHandle handle) const
+        TextureCreateDesc RenderGraph::GetTextureCreateDesc(RGHandle handle) const
         {
-            if (auto *node = const_cast<RenderGraph *>(this)->GetResourceNode(handle); node != nullptr && node->_is_tex)
-            {
-                if (node->_is_external)
-                {
-                    const auto physical = static_cast<Texture *>(node->_extern_raw_res)->GetPhysicalTextureDesc();
-                    if (physical._dimension == RHI::ETextureDimension::k1D || physical._sample_count != 1)
-                        throw std::invalid_argument("The legacy RenderGraph TextureDesc cannot represent physical 1D or multisampled textures");
-                }
-                return node->_tex_desc;
-            }
-            return TextureDesc{};
+            if (const auto *node = const_cast<RenderGraph *>(this)->GetResourceNode(handle); node && node->_is_tex)
+                return node->TextureRequest();
+            return {};
         }
 
         bool RenderGraph::GetPhysicalTextureDesc(RGHandle handle, RHI::TextureDesc &out_desc) const
@@ -1492,7 +1486,7 @@ namespace Ailu
                 out_desc = texture->GetPhysicalTextureDesc();
                 return true;
             }
-            out_desc = RequireRhiTextureDesc(node->_tex_desc);
+            out_desc = node->TextureRequest()._key._resource;
             return true;
         }
 
@@ -1685,15 +1679,16 @@ namespace Ailu
                     }
                     else
                     {
-                        parts.emplace_back(std::format("{}x{}x{}", node._tex_desc._width, node._tex_desc._height, node._tex_desc._depth));
-                        parts.emplace_back(std::format("mip {}", node._tex_desc._mip_num));
-                        if (node._tex_desc._array_size > 0u)
-                            parts.emplace_back(std::format("array {}", node._tex_desc._array_size));
-                        if (node._tex_desc._is_color_target)
+                        const auto &physical = node.TextureRequest()._key._resource;
+                        parts.emplace_back(std::format("{}x{}x{}", physical._extent._width, physical._extent._height, physical._extent._depth));
+                        parts.emplace_back(std::format("mip {}", physical._mip_levels));
+                        if (physical._array_layers > 1u)
+                            parts.emplace_back(std::format("array {}", physical._array_layers));
+                        if (RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kColorAttachment))
                             parts.emplace_back("RT");
-                        if (node._tex_desc._is_depth_target)
+                        if (RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kDepthStencilAttachment))
                             parts.emplace_back("Depth");
-                        if (node._tex_desc._is_random_access)
+                        if (RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kStorage))
                             parts.emplace_back("UAV");
                     }
                 }
@@ -1703,12 +1698,11 @@ namespace Ailu
                         parts.emplace_back("external buffer");
                     else
                     {
-                        parts.emplace_back(std::format("size {}", node._buffer_desc._size));
-                        parts.emplace_back(std::format("elem {}x{}", node._buffer_desc._element_num,
-                                                       node._buffer_desc._element_size));
-                        if (node._buffer_desc._is_create_srv)
+                        parts.emplace_back(std::format("size {}", node.BufferRequest()._resource._size));
+                        parts.emplace_back(std::format("upload stride {}", node.BufferRequest()._upload_stride));
+                        if (node.BufferRequest()._default_views._srv.has_value())
                             parts.emplace_back("SRV");
-                        if (node._buffer_desc._is_create_uav)
+                        if (node.BufferRequest()._default_views._uav.has_value())
                             parts.emplace_back("UAV");
                     }
                 }

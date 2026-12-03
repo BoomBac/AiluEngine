@@ -10,8 +10,7 @@
 #include "Inspector/ComponentEditors/DDGIVolumeComponentEditor.h"
 #include "Inspector/ComponentEditors/SurfelGIComponentEditor.h"
 #include "Inspector/ComponentEditors/EnvironmentComponentEditor.h"
-#include "Inspector/ComponentEditors/RigidBodyComponentEditor.h"
-#include "Inspector/ComponentEditors/ColliderComponentEditor.h"
+#include "Inspector/MultiComponentEditor.h"
 #include "Inspector/ComponentEditors/PersistentIdComponentEditor.h"
 #include "Inspector/ComponentEditors/RigidBody2DComponentEditor.h"
 #include "Inspector/ComponentEditors/Collider2DComponentEditor.h"
@@ -61,9 +60,9 @@ namespace Ailu
 
             registry.RegisterCustom<ECS::CSkeletonMesh, StaticMeshComponentEditor>("Skeleton Mesh", "Rendering", 250);
 
-            registry.RegisterCustom<ECS::CRigidBody, RigidBodyComponentEditor>("Rigid Body", "Physics", 300);
+            registry.RegisterCustom<ECS::CRigidBody, MultiComponentEditor>("Rigid Body", "Physics", 300);
 
-            registry.RegisterCustom<ECS::CCollider, ColliderComponentEditor>("Collider", "Physics", 310);
+            registry.RegisterCustom<ECS::CCollider, MultiComponentEditor>("Collider", "Physics", 310);
             registry.RegisterCustom<ECS::RigidBody2DComponent, RigidBody2DComponentEditor>("Rigid Body 2D", "Physics", 320);
             registry.RegisterCustom<ECS::Collider2DComponent, Collider2DComponentEditor>("Collider 2D", "Physics", 330);
 

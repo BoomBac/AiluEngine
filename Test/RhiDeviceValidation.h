@@ -151,6 +151,46 @@ namespace Ailu::Tests
         auto invalid_texture_view = texture_view_desc;
         invalid_texture_view._range._base_layer = 2;
         check(rejects([&] { (void)device.CreateView(*texture, invalid_texture_view); }), "device-rejects-texture-view-outside-layers");
+
+        // A physical-only texture keeps its immutable creation facts after native Release. The same owner can then be
+        // rematerialized synchronously through the existing GraphicsContext publication/fence path.
+        const auto retained_texture_desc = texture->GetPhysicalTextureDesc();
+        const auto retained_resource_handle = texture->Handle();
+        check(texture->GetBindlessSRVIndex() < 0 && texture->GetBindlessUAVIndex() < 0,
+              "device-texture-does-not-create-legacy-default-bindless-views");
+        texture->Release();
+        const auto after_release_pool_key = texture->GetTexturePoolKey();
+        check(texture->NativeResource()._res == nullptr && !texture->IsTextureViewValid(texture_view) &&
+                  RHI::CanonicalTextureEqual(texture->GetPhysicalTextureDesc(), retained_texture_desc) &&
+                  RHI::CanonicalTextureEqual(after_release_pool_key._resource, retained_texture_desc) &&
+                  !after_release_pool_key._single_group_array && texture->Handle() == retained_resource_handle,
+              "device-texture-release-clears-native-views-but-retains-the-canonical-owner-key-and-registry-identity");
+        context.CreateResourceSync(texture.get());
+        queue.WaitIdle();
+        auto *recreated_native = texture->NativeResource().As<ID3D12Resource>();
+        check(recreated_native != nullptr && RHI::CanonicalTextureEqual(texture->GetPhysicalTextureDesc(), retained_texture_desc) &&
+                  RHI::CanonicalTextureEqual(texture->GetTexturePoolKey()._resource, retained_texture_desc) &&
+                  texture->Handle() == retained_resource_handle,
+              "device-texture-sync-rematerialization-preserves-owner-description-and-registry-identity");
+        if (recreated_native != nullptr)
+        {
+            const auto recreated_desc = recreated_native->GetDesc();
+            DXGI_FORMAT expected_format = DXGI_FORMAT_UNKNOWN;
+            check(RHI::DX12::ToDxgiFormat(retained_texture_desc._format, expected_format) == RHI::EFormatStatus::kSuccess &&
+                      recreated_desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && recreated_desc.Width == retained_texture_desc._extent._width &&
+                      recreated_desc.Height == retained_texture_desc._extent._height && recreated_desc.DepthOrArraySize == retained_texture_desc._array_layers &&
+                      recreated_desc.MipLevels == retained_texture_desc._mip_levels && recreated_desc.Format == expected_format,
+                  "device-texture-rematerialized-native-extent-layers-mips-format-match-retained-physical-description");
+        }
+        check(!texture->IsTextureViewValid(texture_view) && texture->GetBindlessSRVIndex() < 0 && texture->GetBindlessUAVIndex() < 0,
+              "device-texture-recreation-invalidates-old-views-without-adding-bindless-defaults");
+        const auto recreated_texture_view = device.CreateView(*texture, texture_view_desc);
+        RHI::TextureViewDesc recreated_view_desc;
+        check(recreated_texture_view.IsValid() && texture->IsTextureViewValid(recreated_texture_view) &&
+                  texture->TryGetTextureViewDesc(recreated_texture_view, recreated_view_desc) &&
+                  RHI::CanonicalTextureViewEqual(texture_view_desc, recreated_view_desc),
+              "device-texture-rematerialization-accepts-an-explicit-typed-view-again");
+
         // Exercise the new generic Device texture adapter itself, including dimensions unavailable in the legacy Texture2D wrapper.
         const auto texture_case = [&](const char *name, const RHI::TextureDesc &desc, D3D12_RESOURCE_DIMENSION expected_dimension,
                                       DXGI_FORMAT expected_format, RHI::ETextureViewDimension expected_sampled_dimension)

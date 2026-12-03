@@ -16,7 +16,7 @@ namespace Ailu
     {
         namespace
         {
-            // --- Reused property-drawing helpers (same pattern as StyleThemeEditor) ---
+            // ImGui-only reflection view for the retained resource debug panel.
 
             bool DrawFloatField(const char *label, f32 &value)
             {
@@ -237,19 +237,13 @@ namespace Ailu
             }
         } // namespace
 
-        void ShowResourceBrowserWindow(bool *is_show)
+        void ShowResourceBrowserWindow(bool *is_show, ResourceBrowserState &state)
         {
             if (is_show == nullptr || !*is_show)
+            {
+                state = {};
                 return;
-
-            // ---- persistent UI state ----
-            static char s_search_buffer[256] = {};
-            static int s_selected_index = -1;
-            static Asset *s_selected_asset = nullptr;
-            static int s_type_filter_index = -1; // -1 = "All"
-            static std::vector<const Type *> s_cached_types;
-            static bool s_types_dirty = true;
-            static HashMap<Render::Sprite *, Ref<Render::RenderTexture>> s_sprite_previews;
+            }
 
             if (!ImGui::Begin("Resource Browser", is_show))
             {
@@ -261,37 +255,37 @@ namespace Ailu
 
             // --- Top bar: search + type filter ---
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
-            ImGui::InputTextWithHint("##Search", "Filter by name or path...", s_search_buffer, sizeof(s_search_buffer));
+            ImGui::InputTextWithHint("##Search", "Filter by name or path...", state._search_buffer, sizeof(state._search_buffer));
 
             ImGui::SameLine();
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
 
-            if (s_types_dirty)
+            if (state._types_dirty)
             {
-                s_cached_types.clear();
-                CollectAssetTypes(s_cached_types);
-                s_types_dirty = false;
+                state._cached_types.clear();
+                CollectAssetTypes(state._cached_types);
+                state._types_dirty = false;
             }
 
-            if (ImGui::BeginCombo("##TypeFilter", s_type_filter_index < 0 ? "All Types" : s_cached_types[s_type_filter_index]->Name().c_str()))
+            if (ImGui::BeginCombo("##TypeFilter", state._type_filter_index < 0 ? "All Types" : state._cached_types[state._type_filter_index]->Name().c_str()))
             {
-                if (ImGui::Selectable("All Types", s_type_filter_index < 0))
+                if (ImGui::Selectable("All Types", state._type_filter_index < 0))
                 {
-                    s_type_filter_index = -1;
-                    s_selected_index = -1;
-                    s_selected_asset = nullptr;
+                    state._type_filter_index = -1;
+                    state._selected_index = -1;
+                    state._selected_asset = nullptr;
                 }
-                if (s_type_filter_index < 0)
+                if (state._type_filter_index < 0)
                     ImGui::SetItemDefaultFocus();
 
-                for (int i = 0; i < (int)s_cached_types.size(); ++i)
+                for (int i = 0; i < (int)state._cached_types.size(); ++i)
                 {
-                    const bool selected = (i == s_type_filter_index);
-                    if (ImGui::Selectable(s_cached_types[i]->Name().c_str(), selected))
+                    const bool selected = (i == state._type_filter_index);
+                    if (ImGui::Selectable(state._cached_types[i]->Name().c_str(), selected))
                     {
-                        s_type_filter_index = i;
-                        s_selected_index = -1;
-                        s_selected_asset = nullptr;
+                        state._type_filter_index = i;
+                        state._selected_index = -1;
+                        state._selected_asset = nullptr;
                     }
                     if (selected)
                         ImGui::SetItemDefaultFocus();
@@ -303,24 +297,30 @@ namespace Ailu
             ImGui::SameLine();
             if (ImGui::Button("Refresh"))
             {
-                s_types_dirty = true;
-                s_selected_index = -1;
-                s_selected_asset = nullptr;
+                state._types_dirty = true;
+                state._selected_index = -1;
+                state._selected_asset = nullptr;
             }
 
             ImGui::Separator();
 
             // --- Build filtered asset list ---
             AssetFilterQuery query;
-            query.search_text = s_search_buffer;
-            if (s_type_filter_index >= 0 && s_type_filter_index < (int)s_cached_types.size())
-                query.type_filter = s_cached_types[s_type_filter_index];
+            query.search_text = state._search_buffer;
+            if (state._type_filter_index >= 0 && state._type_filter_index < (int)state._cached_types.size())
+                query.type_filter = state._cached_types[state._type_filter_index];
 
             std::vector<Asset *> filtered_assets;
             for (auto it = rm.Begin(); it != rm.End(); ++it)
             {
                 if (PassesFilter(it->second.get(), query))
                     filtered_assets.push_back(it->second.get());
+            }
+
+            if (std::find(filtered_assets.begin(), filtered_assets.end(), state._selected_asset) == filtered_assets.end())
+            {
+                state._selected_asset = nullptr;
+                state._selected_index = -1;
             }
 
             // Sort alphabetically by name
@@ -352,11 +352,11 @@ namespace Ailu
                     char selectable_label[640];
                     snprintf(selectable_label, sizeof(selectable_label), "%s###asset_%d", display_name.c_str(), i);
 
-                    const bool is_selected = (i == s_selected_index && s_selected_asset == asset);
+                    const bool is_selected = (i == state._selected_index && state._selected_asset == asset);
                     if (ImGui::Selectable(selectable_label, is_selected))
                     {
-                        s_selected_index = i;
-                        s_selected_asset = asset;
+                        state._selected_index = i;
+                        state._selected_asset = asset;
                     }
 
                     // Right-click context menu
@@ -396,25 +396,25 @@ namespace Ailu
             // Right panel: detail view
             if (ImGui::BeginChild("AssetDetail", ImVec2(0.0f, -footer_height), ImGuiChildFlags_Border))
             {
-                if (s_selected_asset != nullptr)
+                if (state._selected_asset != nullptr)
                 {
                     // Header info
-                    auto name_str = s_selected_asset->Name();
+                    auto name_str = state._selected_asset->Name();
                     ImGui::TextUnformatted(name_str.c_str());
                     ImGui::SameLine();
-                    ImGui::TextDisabled(" | %s", s_selected_asset->_asset_type ? s_selected_asset->_asset_type->Name().c_str() : "Unknown");
+                    ImGui::TextDisabled(" | %s", state._selected_asset->_asset_type ? state._selected_asset->_asset_type->Name().c_str() : "Unknown");
 
                     ImGui::Separator();
 
                     // Path info
-                    auto path_str = s_selected_asset->_asset_path;
+                    auto path_str = state._selected_asset->_asset_path;
                     ImGui::TextDisabled("Path:");
                     ImGui::SameLine();
                     ImGui::TextUnformatted(path_str.c_str());
 
-                    if (!s_selected_asset->_addi_info.empty())
+                    if (!state._selected_asset->_addi_info.empty())
                     {
-                        auto addi_str = s_selected_asset->_addi_info;
+                        auto addi_str = state._selected_asset->_addi_info;
                         ImGui::TextDisabled("Addi Info:");
                         ImGui::SameLine();
                         ImGui::TextUnformatted(addi_str.c_str());
@@ -422,16 +422,16 @@ namespace Ailu
 
                     ImGui::TextDisabled("Domain:");
                     ImGui::SameLine();
-                    ImGui::Text("%d", (int)s_selected_asset->_domain);
+                    ImGui::Text("%d", (int)state._selected_asset->_domain);
 
                     ImGui::TextDisabled("GUID:");
                     ImGui::SameLine();
-                    ImGui::TextUnformatted(s_selected_asset->GetGuid().ToString().c_str());
+                    ImGui::TextUnformatted(state._selected_asset->GetGuid().ToString().c_str());
 
                     ImGui::TextDisabled("Object ID:");
                     ImGui::SameLine();
-                    if (s_selected_asset->_p_obj)
-                        ImGui::Text("%llu", static_cast<unsigned long long>(s_selected_asset->_p_obj->ID()));
+                    if (state._selected_asset->_p_obj)
+                        ImGui::Text("%llu", static_cast<unsigned long long>(state._selected_asset->_p_obj->ID()));
                     else
                         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "(not loaded)");
 
@@ -445,33 +445,33 @@ namespace Ailu
                         RenderTexture *sprite_preview_rt = nullptr;
                         Texture2D *preview_tex = nullptr;
 
-                        if (s_selected_asset->_asset_type == StaticClass<Sprite>())
+                        if (state._selected_asset->_asset_type == StaticClass<Sprite>())
                         {
                             // Auto-load sprite if not loaded
-                            if (s_selected_asset->_p_obj == nullptr)
-                                s_selected_asset->_p_obj =
-                                    ResourceMgr::Get().Load<Sprite>(s_selected_asset->_asset_path);
+                            if (state._selected_asset->_p_obj == nullptr)
+                                state._selected_asset->_p_obj =
+                                    ResourceMgr::Get().Load<Sprite>(state._selected_asset->_asset_path);
 
-                            sprite = s_selected_asset->As<Sprite>();
+                            sprite = state._selected_asset->As<Sprite>();
                             if (sprite)
                             {
                                 // Generate preview via full rendering pipeline (matches actual render)
-                                if (!s_sprite_previews.contains(sprite))
+                                if (!state._sprite_previews.contains(sprite->ID()))
                                 {
                                     Ref<RenderTexture> preview_rt;
                                     AssetPreviewGenerator::GeneratorSpriteSnapshot(AssetPreviewGenerator::kDynamicPreviewSize,
                                                                                     AssetPreviewGenerator::kDynamicPreviewSize,
                                                                                     sprite, preview_rt);
                                     if (preview_rt)
-                                        s_sprite_previews[sprite] = preview_rt;
+                                        state._sprite_previews[sprite->ID()] = preview_rt;
                                 }
-                                sprite_preview_rt = s_sprite_previews.contains(sprite) ? s_sprite_previews[sprite].get() : nullptr;
+                                sprite_preview_rt = state._sprite_previews.contains(sprite->ID()) ? state._sprite_previews[sprite->ID()].get() : nullptr;
                             }
                         }
-                        else if (s_selected_asset->_p_obj)
+                        else if (state._selected_asset->_p_obj)
                         {
                             // Fallback: if the object itself is a Texture2D, preview it directly
-                            preview_tex = dynamic_cast<Texture2D *>(s_selected_asset->_p_obj.get());
+                            preview_tex = dynamic_cast<Texture2D *>(state._selected_asset->_p_obj.get());
                         }
 
                         if (sprite_preview_rt || preview_tex)
@@ -514,12 +514,12 @@ namespace Ailu
                     }
 
                     // Dependencies
-                    if (!s_selected_asset->_dependencies.empty())
+                    if (!state._selected_asset->_dependencies.empty())
                     {
                         ImGui::SeparatorText("Dependencies");
-                        for (size_t d = 0; d < s_selected_asset->_dependencies.size(); ++d)
+                        for (size_t d = 0; d < state._selected_asset->_dependencies.size(); ++d)
                         {
-                            auto &dep = s_selected_asset->_dependencies[d];
+                            auto &dep = state._selected_asset->_dependencies[d];
                             ImGui::BulletText("[%zu] %s (type:%d)", d,
                                               dep._guid.ToString().c_str(), (int)dep._type);
                         }
@@ -528,12 +528,12 @@ namespace Ailu
                     ImGui::SeparatorText("Object Properties");
 
                     // Object property inspection
-                    if (s_selected_asset->_p_obj != nullptr)
+                    if (state._selected_asset->_p_obj != nullptr)
                     {
-                        const Type *obj_type = s_selected_asset->_p_obj->GetType();
+                        const Type *obj_type = state._selected_asset->_p_obj->GetType();
                         if (obj_type != nullptr)
                         {
-                            DrawProperties(obj_type, s_selected_asset->_p_obj.get());
+                            DrawProperties(obj_type, state._selected_asset->_p_obj.get());
                         }
                         else
                         {

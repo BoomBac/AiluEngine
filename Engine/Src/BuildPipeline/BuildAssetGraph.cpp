@@ -1,3 +1,5 @@
+#include "Framework/Common/Utils.h"
+#include "Framework/Core/FnvHash.h"
 #include "BuildPipeline/BuildAssetGraph.h"
 
 #include "Animation/AnimationControllerAsset.h"
@@ -68,20 +70,6 @@ namespace Ailu::Build
 
         using AssetTable = std::map<Guid, AssetRecord>;
         using SubAssetTable = std::map<Guid, SubAssetRecord>;
-
-        bool IsZeroGuid(const Guid &guid)
-        {
-            return guid.IsEmpty();
-        }
-
-        String ToLower(String value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c)
-            {
-                return static_cast<char>(std::tolower(c));
-            });
-            return value;
-        }
 
         bool HasSuffix(const String &value, const String &suffix)
         {
@@ -193,7 +181,7 @@ namespace Ailu::Build
             const size_t separator = text.find("://");
             if (separator == String::npos)
                 return false;
-            domain = ToLower(text.substr(0u, separator));
+            domain = StringUtils::ToLowerAscii(text.substr(0u, separator));
             relative = text.substr(separator + 3u);
             return (domain == "engine" || domain == "project") && IsSafeRelativePath(relative);
         }
@@ -939,13 +927,7 @@ namespace Ailu::Build
 
         u64 HashBytes(StringView text)
         {
-            u64 hash = 14695981039346656037ull;
-            for (const unsigned char value : text)
-            {
-                hash ^= value;
-                hash *= 1099511628211ull;
-            }
-            return hash;
+            return Hash::Fnv1a64(text);
         }
 
         String HashText(StringView text)

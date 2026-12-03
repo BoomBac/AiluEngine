@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #include "pch.h"
 
 #include <algorithm>
@@ -10,20 +11,12 @@ namespace Ailu::Render
 {
     namespace
     {
-        constexpr u64 kFnvOffset = 14695981039346656037ull;
-        constexpr u64 kFnvPrime = 1099511628211ull;
 
-        void HashByte(u64 &hash, u8 value)
-        {
-            hash ^= value;
-            hash *= kFnvPrime;
-        }
+
 
         void HashBytes(u64 &hash, const void *data, size_t size)
         {
-            const auto *bytes = static_cast<const u8 *>(data);
-            for (size_t index = 0u; index < size; ++index)
-                HashByte(hash, bytes[index]);
+            hash = ::Ailu::Hash::Fnv1a64(data, size, hash);
         }
 
         void HashString(u64 &hash, const String &value)
@@ -125,8 +118,8 @@ namespace Ailu::Render
 
     u64 ShaderArtifactKey::Hash() const
     {
-        u64 hash = kFnvOffset;
-        HashByte(hash, static_cast<u8>(_type));
+        u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
+        hash = ::Ailu::Hash::Fnv1a64Byte(hash, static_cast<u8>(_type));
         HashString(hash, _source_path);
         HashString(hash, _pass_or_kernel_name);
         HashU64(hash, _pass_or_kernel_index);
@@ -150,10 +143,10 @@ namespace Ailu::Render
             return left._definition < right._definition;
         });
 
-        u64 hash = kFnvOffset;
+        u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
         HashString(hash, backend);
         HashString(hash, shader_model);
-        HashByte(hash, static_cast<u8>(compile_mode));
+        hash = ::Ailu::Hash::Fnv1a64Byte(hash, static_cast<u8>(compile_mode));
         for (const auto &macro : sorted_macros)
         {
             HashString(hash, macro._name);
@@ -164,7 +157,7 @@ namespace Ailu::Render
 
     u64 HashArtifactBytes(const Vector<u8> &bytes)
     {
-        u64 hash = kFnvOffset;
+        u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
         HashBytes(hash, bytes.data(), bytes.size());
         return hash;
     }

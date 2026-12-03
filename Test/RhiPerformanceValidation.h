@@ -57,8 +57,7 @@ namespace Ailu::Tests
         auto asset = MakeScope<Asset>(RenderCpuAssetGuid(asset_uri), object->GetType(), asset_uri);
         asset->_domain = EAssetDomain::kProject;
         asset->_p_obj = object;
-        resources.RegisterResource(asset_uri, object, true);
-        Asset *registered = resources.RegisterAsset(std::move(asset), true);
+        Asset *registered = resources.RegisterAsset(std::move(asset));
         RequirePool(registered != nullptr && registered->GetGuid() == RenderCpuAssetGuid(asset_uri),
                     "CPU rendering fixture deterministic asset registration failed");
         registered->MarkDirty();

@@ -94,12 +94,6 @@ export function parseShaderDocument(document: vscode.TextDocument, schema: Shade
             }
             continue;
         }
-        if (schema.markers.info_begin_aliases.some(alias => isMarker(line, alias))) {
-            info_begin_line = info_begin_line < 0 ? line_number : info_begin_line;
-            structural_errors.push({code: "AILU_SHADER_006", message: "Legacy spelling. Prefer \"//info begin\".",
-                line: line_number, severity: vscode.DiagnosticSeverity.Hint});
-            continue;
-        }
         if (isMarker(line, schema.markers.info_end)) {
             if (current_pass) {
                 structural_errors.push({code: "AILU_SHADER_004", message: "Pass block is not closed before info end.",

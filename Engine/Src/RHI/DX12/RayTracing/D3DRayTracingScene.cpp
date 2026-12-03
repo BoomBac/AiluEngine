@@ -4,6 +4,8 @@
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/dxhelper.h"
 
+using namespace Ailu::Render;
+
 namespace Ailu::RHI::DX12
 {
     static void FillTransform(const Matrix4x4f &matrix, D3D12_RAYTRACING_INSTANCE_DESC &instance_desc)

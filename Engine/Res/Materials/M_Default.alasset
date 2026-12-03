@@ -6,13 +6,13 @@
         "_asset_name": "M_Default",
         "_dependencies": [{
                 "_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }, {
                 "_guid": "eb07fa74-875a-467e-bf40-6d14647da7b4",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }, {
                 "_guid": "ea68f293-f49a-45f7-a91d-7ac04bfd3433",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_shader_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",

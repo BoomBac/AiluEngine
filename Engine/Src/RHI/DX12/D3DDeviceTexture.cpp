@@ -7,10 +7,11 @@
 
 namespace Ailu::RHI::DX12
 {
-    D3DDeviceTexture::D3DDeviceTexture(const RHI::TextureDesc &desc) : _physical_desc(NormalizeTextureDesc(desc))
+    D3DDeviceTexture::D3DDeviceTexture(const RHI::TextureDesc &desc)
     {
-        if (const auto *error = ValidateTextureDesc(_physical_desc)) throw std::invalid_argument(error);
-        const auto &physical = _physical_desc;
+        _pool_key._resource = desc;
+        if (const auto *error = ValidateTextureDesc(_pool_key._resource)) throw std::invalid_argument(error);
+        const auto &physical = _pool_key._resource;
         _width = static_cast<u16>(physical._extent._width);
         _height = static_cast<u16>(physical._extent._height);
         _mipmap_count = static_cast<u16>(physical._mip_levels);
@@ -33,13 +34,13 @@ namespace Ailu::RHI::DX12
         auto *context = static_cast<D3DContext *>(ctx);
         auto *device = context->GetDevice();
         ComPtr<ID3D12Resource> replacement;
-        const bool has_attachment = HasAnyFlags(_physical_desc._usage,
+        const bool has_attachment = HasAnyFlags(_pool_key._resource._usage,
                                                 RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment);
-        const bool eligible = !has_attachment && _physical_desc._sample_count == 1u;
+        const bool eligible = !has_attachment && _pool_key._resource._sample_count == 1u;
         auto *allocator_for_creation = context->GpuMemoryAllocatorForCreation();
         const bool allow_placed = eligible && allocator_for_creation != nullptr;
         const auto budget = allow_placed ? context->QueryDxgiVideoMemoryStats() : DxgiVideoMemoryStats{};
-        const auto result = CreateTextureResource(device, _physical_desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+        const auto result = CreateTextureResource(device, _pool_key._resource, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                   context->GpuMemoryAllocator(), identity, allow_placed,
                                                   allow_placed ? &budget : nullptr, replacement.GetAddressOf());
         if (!result)
@@ -76,7 +77,7 @@ namespace Ailu::RHI::DX12
     RHI::ViewHandle D3DDeviceTexture::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
     {
         auto *device = static_cast<D3DContext *>(Render::g_pGfxContext)->GetDevice();
-        return _view_cache.GetOrCreate(device, _resource, _physical_desc, Handle(), desc)->_handle;
+        return _view_cache.GetOrCreate(device, _resource, _pool_key._resource, Handle(), desc)->_handle;
     }
 
     bool D3DDeviceTexture::BindTextureView(Render::RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute)

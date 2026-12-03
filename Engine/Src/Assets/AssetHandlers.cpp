@@ -1,3 +1,5 @@
+#include "Framework/Core/FnvHash.h"
+#include "AssetDocumentHelpers.h"
 #include "Assets/AssetHandlers.h"
 #include <fstream>
 #include "Animation/AnimationControllerAsset.h"
@@ -8,6 +10,7 @@
 #include "Assets/AssetDocument.h"
 #include "Assets/AssetPersistence.h"
 #include "Assets/AssetArtifact.h"
+#include "Assets/DerivedDataCache.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/MeshArtifact.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
@@ -64,13 +67,15 @@
 
 namespace Ailu
 {
+using AssetDocumentInternal::LoadAssetDocument;
+using AssetDocumentInternal::MakeStoredExternalAssetPath;
+
 using namespace Render;
 using namespace SceneManagement;
 
 namespace
 {
     String ResolveExternalAssetPath(const String &asset_path, const String &stored_external_path);
-    String MakeStoredExternalAssetPath(const String &external_asset_path);
 
     u64 ElapsedMicroseconds(const std::chrono::steady_clock::time_point start)
     {
@@ -113,8 +118,7 @@ namespace
             const u64 entry_hash = HashArtifactDependency(uri, fingerprint);
             for (u32 shift = 0u; shift < sizeof(entry_hash); ++shift)
             {
-                dependency_hash ^= static_cast<u8>(entry_hash >> (shift * 8u));
-                dependency_hash *= 1099511628211ull;
+                dependency_hash = Hash::Fnv1a64Byte(dependency_hash, static_cast<u8>(entry_hash >> (shift * 8u)));
             }
         }
         return dependency_hash;
@@ -123,8 +127,6 @@ namespace
 
 template<typename TDocument>
 bool SaveAssetDocument(const Path &sys_path, TDocument &document);
-template<typename TDocument>
-bool LoadAssetDocument(const Path &sys_path, TDocument &document);
 AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset);
 
 // ============================================================
@@ -277,41 +279,6 @@ bool SaveAssetDocument(const Path &sys_path, TDocument &document)
     return SaveAssetArchiveAtomically(ar, sys_path);
 }
 
-template<typename TDocument>
-bool LoadAssetDocument(const Path &sys_path, TDocument &document)
-{
-    JsonArchive ar;
-    ar.Load(sys_path);
-    if (!ar.IsLoaded())
-        return false;
-    const Type *type = document.GetType();
-    if (type == nullptr)
-    {
-        LOG_ERROR("Load asset document from {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
-        return false;
-    }
-    try
-    {
-        if constexpr (Deserializable<TDocument>)
-        {
-            // 文档类自定义 Deserialize 优先（例如 SceneAssetDocument 需守卫缺失的场景格式版本字段）。
-            document.Deserialize(ar);
-        }
-        else
-        {
-            for (auto &prop : type->GetProperties())
-            {
-                prop.Deserialize(&document, ar);
-            }
-        }
-    }
-    catch (const std::exception &error)
-    {
-        LOG_ERROR("Load asset document {} failed: {}", PathUtils::ToUtf8(sys_path), error.what());
-        return false;
-    }
-    return true;
-}
 
 AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset)
 {
@@ -349,13 +316,6 @@ namespace
         }
         asset_dir = asset_dir.substr(0, asset_dir.find_last_of("/") + 1);
         return asset_dir + normalized_stored_path;
-    }
-
-    String MakeStoredExternalAssetPath(const String &external_asset_path)
-    {
-        if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path))
-            return external_asset_path;
-        return PathUtils::GetFileName(external_asset_path, true);
     }
 
     InputProcessorDocument ToInputProcessorDocument(const InputProcessor *processor)
@@ -1735,6 +1695,33 @@ static void CollectMeshMaterialRefs(const Render::Mesh *mesh, MeshAssetDocument 
     }
 }
 
+namespace
+{
+    void PopulateMeshAssetDocument(const AssetSaveContext &context, MeshAssetDocument &doc)
+    {
+        doc._header = MakeAssetDocumentHeader(context._asset);
+        if (doc._file.empty()) doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+        doc._inner_file_name = context._asset->_p_obj->Name();
+
+        if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
+        {
+            if (auto *mesh_setting = dynamic_cast<const MeshImportSetting *>(setting))
+            {
+                doc._import_setting = *mesh_setting;
+            }
+        }
+        if (const auto *skeleton_mesh = dynamic_cast<const SkeletonMesh *>(context._asset->_p_obj.get()))
+        {
+            const Guid &skeleton_guid = skeleton_mesh->GetSkeletonAsset().GetGuid();
+            doc._skeleton = skeleton_guid;
+            if (!skeleton_guid.IsEmpty())
+                doc._header._dependencies.emplace_back(skeleton_guid, EAssetDependencyType::kRuntime);
+        }
+        CollectMeshMaterialRefs(dynamic_cast<const Render::Mesh *>(context._asset->_p_obj.get()), doc);
+
+    }
+}
+
 bool MeshAssetHandler::Save(const AssetSaveContext &context)
 {
     MeshAssetDocument doc;
@@ -1768,23 +1755,7 @@ bool MeshAssetHandler::Save(const AssetSaveContext &context)
         doc._file = MakeStoredExternalAssetPath(sidecar_uri);
     }
     if (doc._file.empty()) doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
-    doc._inner_file_name = context._asset->_p_obj->Name();
-
-    if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
-    {
-        if (auto *mesh_setting = dynamic_cast<const MeshImportSetting *>(setting))
-        {
-            doc._import_setting = *mesh_setting;
-        }
-    }
-    if (const auto *skeleton_mesh = dynamic_cast<const SkeletonMesh *>(context._asset->_p_obj.get()))
-    {
-        const Guid &skeleton_guid = skeleton_mesh->GetSkeletonAsset().GetGuid();
-        doc._skeleton = skeleton_guid;
-        if (!skeleton_guid.IsEmpty())
-            doc._header._dependencies.emplace_back(skeleton_guid, EAssetDependencyType::kRuntime);
-    }
-    CollectMeshMaterialRefs(dynamic_cast<const Render::Mesh *>(context._asset->_p_obj.get()), doc);
+    PopulateMeshAssetDocument(context, doc);
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
@@ -1810,27 +1781,8 @@ Scope<Asset> SkeletonMeshAssetHandler::Load(const AssetLoadContext &context)
 
 bool SkeletonMeshAssetHandler::Save(const AssetSaveContext &context)
 {
-    // Same as MeshAssetHandler::Save - the document is identical
     MeshAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
-    doc._inner_file_name = context._asset->_p_obj->Name();
-
-    if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
-    {
-        if (auto *mesh_setting = dynamic_cast<const MeshImportSetting *>(setting))
-        {
-            doc._import_setting = *mesh_setting;
-        }
-    }
-    if (const auto *skeleton_mesh = dynamic_cast<const SkeletonMesh *>(context._asset->_p_obj.get()))
-    {
-        const Guid &skeleton_guid = skeleton_mesh->GetSkeletonAsset().GetGuid();
-        doc._skeleton = skeleton_guid;
-        if (!skeleton_guid.IsEmpty())
-            doc._header._dependencies.emplace_back(skeleton_guid, EAssetDependencyType::kRuntime);
-    }
-    CollectMeshMaterialRefs(dynamic_cast<const Render::Mesh *>(context._asset->_p_obj.get()), doc);
+    PopulateMeshAssetDocument(context, doc);
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
@@ -2559,7 +2511,7 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     AssetDocumentHeader header;
     const bool has_header = LoadAssetDocumentHeader(sys_path, header);
     AssetArtifactKey artifact_key;
-    artifact_key._importer_version = kTextureImporterVersion;
+    artifact_key._importer_version = kAnimationClipImporterVersion;
     artifact_key._artifact_version = kAnimationClipArtifactVersion;
     SourceFingerprint source_fingerprint;
     const bool has_source_fingerprint = CalculateSourceFingerprint(sys_path, source_fingerprint);

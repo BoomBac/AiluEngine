@@ -1,3 +1,6 @@
+#include <Ext/rapidjson/inc/ostreamwrapper.h>
+#include "BuildPipeline/PackageManifest.h"
+#include "Framework/Core/FnvHash.h"
 #include "BuildPipeline/CookPipeline.h"
 
 #include "Assets/DerivedDataCache.h"
@@ -10,7 +13,6 @@
 #include "Framework/Common/Path.h"
 #include "Framework/Parser/AssetParser.h"
 #include "Framework/Parser/GltfParser.h"
-#include "Framework/Parser/AssetParser.h"
 #include "Objects/JsonArchive.h"
 
 #include "pch.h"
@@ -38,17 +40,12 @@ namespace Ailu::Build
 
         constexpr u32 kCookCacheVersion = 1u;
         constexpr u32 kCookToolVersion = 1u;
-        constexpr u64 kFnvOffset = 14695981039346656037ull;
-        constexpr u64 kFnvPrime = 1099511628211ull;
+        constexpr u64 kFnvOffset = Hash::kFnv1a64OffsetBasis;
+
 
         void HashBytes(u64 &hash, const void *data, size_t size)
         {
-            const auto *bytes = static_cast<const u8 *>(data);
-            for (size_t index = 0u; index < size; ++index)
-            {
-                hash ^= bytes[index];
-                hash *= kFnvPrime;
-            }
+            hash = Hash::Fnv1a64(data, size, hash);
         }
 
         void HashString(u64 &hash, const String &value)
@@ -61,34 +58,6 @@ namespace Ailu::Build
         void HashPath(u64 &hash, const WString &value)
         {
             HashString(hash, ToChar(PathUtils::FormatFilePath(value)));
-        }
-
-        String HashFile(const WString &path, u64 *size = nullptr)
-        {
-            std::ifstream file(path, std::ios::binary);
-            if (!file.is_open())
-            {
-                if (size != nullptr)
-                    *size = 0u;
-                return {};
-            }
-
-            u64 hash = kFnvOffset;
-            u64 total_size = 0u;
-            Vector<u8> buffer(64u * 1024u);
-            while (file.good())
-            {
-                file.read(reinterpret_cast<char *>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
-                const std::streamsize count = file.gcount();
-                if (count > 0)
-                {
-                    HashBytes(hash, buffer.data(), static_cast<size_t>(count));
-                    total_size += static_cast<u64>(count);
-                }
-            }
-            if (size != nullptr)
-                *size = total_size;
-            return std::format("fnv1a64:{:016x}", hash);
         }
 
         bool ReadBytes(const WString &path, Vector<u8> &out_data)
@@ -367,7 +336,7 @@ namespace Ailu::Build
                 setting._mesh_name = mesh_document._inner_file_name;
                 if (!mesh_document._skeleton.IsEmpty())
                     setting._skeleton = mesh_document._skeleton;
-                auto parser = TStaticAssetLoader<EResourceType::kStaticMesh, EMeshLoader>::GetParser(EMeshLoader::kFbx);
+                auto parser = CreateMeshParser(EMeshLoader::kFbx);
                 if (parser == nullptr)
                     return false;
                 parser->Parser(source_path, setting);
@@ -533,11 +502,6 @@ namespace Ailu::Build
                    SerializeAnimationClipArtifact(artifact, key, out_payload);
         }
 
-        String DomainName(const BuildAssetNode &node)
-        {
-            return node._domain == EAssetDomain::kEngine ? "engine" : "project";
-        }
-
         bool ParseLogicalPath(const WString &logical_path, String &domain, WString &relative)
         {
             WString normalized = logical_path;
@@ -619,7 +583,7 @@ namespace Ailu::Build
             if (format == ECookFormat::kAnimationPayload)
             {
                 out_key._source_hash = document_fingerprint._content_hash;
-                out_key._importer_version = kTextureImporterVersion;
+                out_key._importer_version = kAnimationClipImporterVersion;
                 out_key._artifact_version = kAnimationClipArtifactVersion;
                 out_type = EAssetArtifactType::kAnimationClip;
                 return true;
@@ -668,40 +632,44 @@ namespace Ailu::Build
                    text.find(std::format("\"hash\":\"{}\"", expected_hash)) != String::npos;
         }
 
-        String JsonEscape(const String &value)
-        {
-            String escaped;
-            escaped.reserve(value.size());
-            for (const char ch : value)
-            {
-                if (ch == '\\' || ch == '"')
-                    escaped += '\\';
-                escaped += ch;
-            }
-            return escaped;
-        }
-
         bool WriteReport(const CookResult &result)
         {
             std::ofstream file(result._report_path, std::ios::binary | std::ios::trunc);
             if (!file.is_open())
                 return false;
-            file << "{\n  \"version\": " << kCookCacheVersion << ",\n  \"assets\": [\n";
-            for (size_t index = 0u; index < result._records.size(); ++index)
+            rapidjson::OStreamWrapper stream(file);
+            rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
+            const auto write_string = [&writer](StringView value)
             {
-                const auto &record = result._records[index];
-                file << "    {\"guid\":\"" << record._guid.ToString() << "\",\"type\":\""
-                     << JsonEscape(record._type) << "\",\"key\":\"" << record._cook_key << "\",\"requestedFormat\":\""
-                     << CookFormatName(record._requested_format) << "\",\"format\":\"" << CookFormatName(record._format)
-                     << "\",\"reason\":\"" << CookReasonName(record._reason) << "\",\"cacheHit\":"
-                     << (record._cache_hit ? "true" : "false") << ",\"payloadSize\":" << record._payload_size
-                     << ",\"payloadHash\":\"" << record._payload_hash << "\"}" << (index + 1u == result._records.size() ? "\n" : ",\n");
+                writer.String(value.data(), static_cast<rapidjson::SizeType>(value.size()));
+            };
+            writer.StartObject();
+            writer.Key("version"); writer.Uint(kCookCacheVersion);
+            writer.Key("assets"); writer.StartArray();
+            for (const auto &record : result._records)
+            {
+                writer.StartObject();
+                writer.Key("guid"); write_string(record._guid.ToString());
+                writer.Key("type"); write_string(record._type);
+                writer.Key("key"); write_string(record._cook_key);
+                writer.Key("requestedFormat"); writer.String(CookFormatName(record._requested_format));
+                writer.Key("format"); writer.String(CookFormatName(record._format));
+                writer.Key("reason"); writer.String(CookReasonName(record._reason));
+                writer.Key("cacheHit"); writer.Bool(record._cache_hit);
+                writer.Key("payloadSize"); writer.Uint64(record._payload_size);
+                writer.Key("payloadHash"); write_string(record._payload_hash);
+                writer.EndObject();
             }
-            file << "  ],\n  \"stats\": {\"assets\": " << result._stats._asset_count
-                 << ", \"cacheHits\": " << result._stats._cache_hit_count
-                 << ", \"rebuilt\": " << result._stats._rebuilt_count
-                 << ", \"cooked\": " << result._stats._cooked_count
-                 << ", \"compatibility\": " << result._stats._compatibility_count << "}\n}\n";
+            writer.EndArray();
+            writer.Key("stats"); writer.StartObject();
+            writer.Key("assets"); writer.Uint64(result._stats._asset_count);
+            writer.Key("cacheHits"); writer.Uint64(result._stats._cache_hit_count);
+            writer.Key("rebuilt"); writer.Uint64(result._stats._rebuilt_count);
+            writer.Key("cooked"); writer.Uint64(result._stats._cooked_count);
+            writer.Key("compatibility"); writer.Uint64(result._stats._compatibility_count);
+            writer.EndObject();
+            writer.EndObject();
+            stream.Flush();
             return file.good();
         }
     }
@@ -775,7 +743,7 @@ namespace Ailu::Build
             const BuildAssetNode *node = nodes.at(guid);
             const WString source_path = get_source_path(*node);
             u64 document_size = 0u;
-            const String document_hash = HashFile(source_path, &document_size);
+            const String document_hash = PackageManifestReader::HashFile(source_path, &document_size);
             u64 hash = kFnvOffset;
             HashString(hash, guid.ToString());
             HashString(hash, node->_type);
@@ -791,7 +759,7 @@ namespace Ailu::Build
             {
                 const WString input_path = ResolveInputPath(source_path, source_root, input);
                 u64 input_size = 0u;
-                const String input_hash = HashFile(input_path, &input_size);
+                const String input_hash = PackageManifestReader::HashFile(input_path, &input_size);
                 HashPath(hash, input);
                 HashString(hash, input_hash);
                 HashBytes(hash, &input_size, sizeof(input_size));
@@ -865,7 +833,7 @@ namespace Ailu::Build
             }
 
             u64 cached_size = 0u;
-            const String cached_hash = HashFile(record._payload_path, &cached_size);
+            const String cached_hash = PackageManifestReader::HashFile(record._payload_path, &cached_size);
             const bool cached_artifact_valid = !record._has_artifact_key ||
                                                ValidateArtifactFile(record._payload_path, record._artifact_key,
                                                                      typed_artifact_type);
@@ -928,7 +896,7 @@ namespace Ailu::Build
                     continue;
                 }
                 record._payload_size = payload.size();
-                record._payload_hash = HashFile(record._payload_path, &record._payload_size);
+                record._payload_hash = PackageManifestReader::HashFile(record._payload_path, &record._payload_size);
                 const String meta = std::format("{{\"version\":{},\"guid\":\"{}\",\"key\":\"{}\",\"size\":{},\"hash\":\"{}\"}}\n",
                                                 kCookCacheVersion, record._guid.ToString(), record._cook_key,
                                                 record._payload_size, record._payload_hash);

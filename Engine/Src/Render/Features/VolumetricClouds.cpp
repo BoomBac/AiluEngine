@@ -114,7 +114,6 @@ namespace Ailu::Render
         CommandBufferPool::Release(cmd);
         _shape_noise->GenerateMipmap();
         _detail_noise->GenerateMipmap();
-        ResourceMgr::Get().RegisterResource("Runtime/CloudTex", _shape_noise);
         _blue_noise = ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
     }
     VolumetricCloudsPass::~VolumetricCloudsPass()

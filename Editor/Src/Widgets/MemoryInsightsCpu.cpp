@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "Widgets/MemoryInsightsCpu.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Input.h"
@@ -8,7 +9,6 @@
 #include "UI/UIRenderer.h"
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <format>
 #include <functional>
@@ -42,12 +42,6 @@ namespace Ailu::Editor
         {
             Vector<T> empty;
             values.swap(empty);
-        }
-
-        String Lower(String text)
-        {
-            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return text;
         }
 
         const char *CpuBlockName(EAllocatorBlockState state)
@@ -301,7 +295,7 @@ namespace Ailu::Editor
             {
                 if (!lifetime.expired())
                 {
-                    _search = Lower(text);
+                    _search = StringUtils::ToLowerAscii(text);
                     Rebuild();
                 }
             };
@@ -773,7 +767,7 @@ namespace Ailu::Editor
             const auto &object = _owner_inventory._objects[reference._object];
             const String tag_name = reference._tag < object._cpu_tags.size()
                 ? String(MemoryTagToString(object._cpu_tags[reference._tag]._tag)) : "Unavailable";
-            const String searchable = Lower(std::format("{} {} {} {}", object._name, object._type, object._object_id, tag_name));
+            const String searchable = StringUtils::ToLowerAscii(std::format("{} {} {} {}", object._name, object._type, object._object_id, tag_name));
             return searchable.find(_search) != String::npos;
         }
 
@@ -781,7 +775,7 @@ namespace Ailu::Editor
         {
             if (_owner_filter != kInvalidObjectId && owner_id != _owner_filter) return false;
             if ((_thread && thread != _thread) || size < _min_bytes || size > _max_bytes || (!_show_system && bin == kInvalidAllocatorIndex)) return false;
-            return _search.empty() || Lower(std::format("{} {} {}", file ? file : "", function ? function : "", tag ? tag : "")).find(_search) != String::npos;
+            return _search.empty() || StringUtils::ToLowerAscii(std::format("{} {} {}", file ? file : "", function ? function : "", tag ? tag : "")).find(_search) != String::npos;
         }
         void Rebuild()
         {

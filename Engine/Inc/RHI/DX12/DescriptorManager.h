@@ -23,9 +23,9 @@
 描述符range，减少SetDescriptorTable的调用同时也减少heap的切换。
 暂时为了简单起见，直接套用cpu的版本的设计，目前也没有使用描述符表的特性，每个表中只有一个描述符（见D3DShader中根签名生成部分）2024.4.20
 */
-using Microsoft::WRL::ComPtr;
 namespace Ailu::RHI::DX12
 {
+    using Microsoft::WRL::ComPtr;
     // Defined once in Engine, including for allocator fixtures compiled into another module.
     AILU_API u64 AllocateBindlessOwnerIdentity();
 	struct DescriptorId

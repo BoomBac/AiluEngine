@@ -175,16 +175,8 @@ namespace Ailu
             _reflection_adapter = MakeScope<GenericReflectionAdapter>();
         }
 
-        const IAutomationTypeAdapter *AutomationAdapterRegistry::Find(StringView stable_type) const
-        {
-            const auto it = _specialized.find(String(stable_type));
-            return it != _specialized.end() ? it->second.get() : nullptr;
-        }
-
         const IAutomationTypeAdapter *AutomationAdapterRegistry::Resolve(StringView stable_type) const
         {
-            if (const IAutomationTypeAdapter *specialized = Find(stable_type))
-                return specialized;
             if (ComponentDescriptorRegistry::Get().Find(stable_type) != nullptr)
                 return _component_adapter.get();
             if (Type::Find(DenormalizeTypeName(stable_type)) != nullptr)

@@ -1,0 +1,50 @@
+#pragma once
+
+#include "Framework/Common/Log.h"
+#include "Framework/Common/Path.h"
+#include "Objects/JsonArchive.h"
+
+namespace Ailu::AssetDocumentInternal
+{
+    template<typename TDocument>
+    bool LoadAssetDocument(const Path &sys_path, TDocument &document)
+    {
+        JsonArchive ar;
+        ar.Load(sys_path);
+        if (!ar.IsLoaded())
+            return false;
+        const Type *type = document.GetType();
+        if (type == nullptr)
+        {
+            LOG_ERROR("Load asset document from {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
+            return false;
+        }
+        try
+        {
+            if constexpr (Deserializable<TDocument>)
+            {
+                // 文档类自定义 Deserialize 优先（例如 SceneAssetDocument 需守卫缺失的场景格式版本字段）。
+                document.Deserialize(ar);
+            }
+            else
+            {
+                for (auto &prop : type->GetProperties())
+                {
+                    prop.Deserialize(&document, ar);
+                }
+            }
+        }
+        catch (const std::exception &error)
+        {
+            LOG_ERROR("Load asset document {} failed: {}", PathUtils::ToUtf8(sys_path), error.what());
+            return false;
+        }
+        return true;
+    }
+
+    inline String MakeStoredExternalAssetPath(const String &external_asset_path)
+    {
+        if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path)) return external_asset_path;
+        return PathUtils::GetFileName(external_asset_path, true);
+    }
+}

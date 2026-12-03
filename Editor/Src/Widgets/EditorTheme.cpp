@@ -1,4 +1,4 @@
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 #include "Common/EditorStyle.h"
 #include "EditorApp.h"
 #include "Framework/Common/FileManager.h"
@@ -6,6 +6,7 @@
 #include "Render/Font.h"
 #include "Render/Texture.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "UI/Style/UITheme.h"
 #include "UI/UIElement.h"
 #include "UI/UIFramework.h"
@@ -207,7 +208,6 @@ namespace Ailu::Editor
                         settings._generate_mipmap = false;
                         page._texture = ResourceMgr::Get().LoadExternalTexture(page._file, settings);
                         if (!page._texture) throw std::runtime_error("Cannot load UI font atlas");
-                        ResourceMgr::Get().RegisterResource(uri, page._texture);
                     }
                 }
                 return font;
@@ -278,4 +278,32 @@ namespace Ailu::Editor
             ApplyEditorTheme(config._theme_preset, Path(config._theme_style_path), Path(config._theme_ui_path));
         if (!loaded && !ApplyEditorThemePreset("Dark")) ApplyUIThemeChanges();
     }
+
+    Path GetDefaultUIThemePath()
+    {
+        return Path(EditorApp::GetEditorRootPath()) / L"Res/UI/UITheme_Dark.json";
+    }
+
+    Path GetDefaultEditorStylePath()
+    {
+        return Path(EditorApp::GetEditorRootPath()) / L"Res/UI/EditorStyle.json";
+    }
+
+    bool SaveUIThemeToFile(const Path &path)
+    {
+        JsonArchive ar;
+        UI::UITheme theme_for_file = g_editor_ui_theme;
+        for (auto &property : UI::UITheme::StaticType()->GetProperties())
+            property.Serialize(&theme_for_file, ar);
+        return ar.Save(path);
+    }
+
+    bool SaveEditorStyleToFile(const Path &path)
+    {
+        JsonArchive ar;
+        for (auto &property : EditorStyle::StaticType()->GetProperties())
+            property.Serialize(&g_editor_style, ar);
+        return ar.Save(path);
+    }
+
 }

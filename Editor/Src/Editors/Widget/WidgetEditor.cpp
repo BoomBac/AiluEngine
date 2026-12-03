@@ -7,6 +7,7 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Inspector/ReflectedPropertyPanel.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Objects/JsonArchive.h"
 #include "UI/Basic.h"
 #include "UI/ColorPicker.h"
@@ -140,10 +141,10 @@ namespace Ailu
                 return false;
             }
 
-            UI::VerticalBox *AddPanel(UI::UIElement *parent, const String &title, Color background)
+            UI::VerticalBox *AddPanel(UI::UIElement *parent, const String &title, bool inset = false)
             {
                 auto *border = parent->AddChild<UI::Border>();
-                border->_bg_color = background;
+                ApplyEditorSurface(border, inset);
                 auto *panel = border->AddChild<UI::VerticalBox>();
                 panel->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 panel->SetPadding(UI::Padding(8.0f));
@@ -578,7 +579,7 @@ namespace Ailu
                 renderer.PushScissor(content_rect);
                 UI::UIBrush background;
                 background._type = UI::EUIBrushType::kColor;
-                background._tint = Color(0.08f, 0.09f, 0.10f, 1.0f);
+                background._tint = EditorSurfaceColor(true);
                 renderer.DrawQuad(content_rect, background, -0.2f);
                 if (_editor->WorkingAsset() != nullptr)
                 {
@@ -588,7 +589,7 @@ namespace Ailu
                     const Vector4f preview_rect(_editor->DesignToScreen(Vector2f::kZero), size);
                     if (_editor->_preview_render_texture != nullptr)
                         renderer.DrawImage(_editor->_preview_render_texture.get(), preview_rect);
-                    renderer.DrawBox(preview_rect.xy, preview_rect.zw, 1.0f, Color(0.40f, 0.42f, 0.46f, 1.0f), 0.4f);
+                    renderer.DrawBox(preview_rect.xy, preview_rect.zw, 1.0f, EditorBorderColor(), 0.4f);
                     if (!_editor->_is_preview_mode)
                     {
                         DrawElementOutline(renderer, _editor->_hovered_element, Color(0.95f, 0.70f, 0.18f, 1.0f), 0.6f);
@@ -1505,7 +1506,7 @@ namespace Ailu
             auto *left_split = main_area->AddChild<UI::SplitView>();
             left_split->_is_horizontal = false;
             left_split->SetRatio(0.50f);
-            auto *palette_panel = AddPanel(left_split, "Palette", Color(0.16f, 0.17f, 0.19f, 1.0f));
+            auto *palette_panel = AddPanel(left_split, "Palette");
             auto *palette_search = palette_panel->AddChild<UI::InputBlock>("Search Elements...");
             palette_search->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                           .Size({0.0f, 26.0f}).Margin({0.0f, 0.0f, 0.0f, 4.0f});
@@ -1521,7 +1522,7 @@ namespace Ailu
                 BuildPalette(palette_content, filter);
             };
 
-            auto *hierarchy_panel = AddPanel(left_split, "Hierarchy", Color(0.16f, 0.17f, 0.19f, 1.0f));
+            auto *hierarchy_panel = AddPanel(left_split, "Hierarchy");
             _hierarchy_content = hierarchy_panel->AddChild<UI::VerticalBox>();
             _hierarchy_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _hierarchy_tree = _hierarchy_content->AddChild<UI::TreeView>();
@@ -1601,7 +1602,7 @@ namespace Ailu
             content_split->_is_horizontal = true;
             content_split->SetRatio(kCenterPanelRatio);
 
-            auto *designer = AddPanel(content_split, "Designer", Color(0.10f, 0.11f, 0.12f, 1.0f));
+            auto *designer = AddPanel(content_split, "Designer", true);
             _asset_name = designer->AddChild<UI::Text>("No Widget Asset");
             _design_size = designer->AddChild<UI::Text>("Design Size: -");
             _preview_size = designer->AddChild<UI::Text>("Preview Size: -");
@@ -1700,7 +1701,7 @@ namespace Ailu
             _designer_preview = designer->AddChild<WidgetDesignerPreview>(this);
             _designer_preview->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
-            auto *details_panel = AddPanel(content_split, "Details", Color(0.16f, 0.17f, 0.19f, 1.0f));
+            auto *details_panel = AddPanel(content_split, "Details");
             _details_scroll_view = details_panel->AddChild<UI::ScrollView>();
             _details_scroll_view->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _details_content = _details_scroll_view->AddChild<UI::VerticalBox>();

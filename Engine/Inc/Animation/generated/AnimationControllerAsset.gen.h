@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __ANIMATIONCONTROLLERASSET_GEN_H__
 //Class AnimationControllerAsset begin...........................
-#define ANIMATIONCONTROLLERASSET_GEN_H_149_GENERATED_BODY \
+#define ANIMATIONCONTROLLERASSET_GEN_H_144_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationControllerAsset_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::AnimationControll
 //Class AnimationControllerAsset end...........................
 
 //Struct AnimationParameterDesc begin...........................
-#define ANIMATIONCONTROLLERASSET_GEN_H_62_GENERATED_BODY \
+#define ANIMATIONCONTROLLERASSET_GEN_H_57_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationParameterDesc_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::AnimationParamet
 //Struct AnimationParameterDesc end...........................
 
 //Struct AnimationMotion begin...........................
-#define ANIMATIONCONTROLLERASSET_GEN_H_81_GENERATED_BODY \
+#define ANIMATIONCONTROLLERASSET_GEN_H_76_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationMotion_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::AnimationMotion>
 //Struct AnimationMotion end...........................
 
 //Struct AnimationState begin...........................
-#define ANIMATIONCONTROLLERASSET_GEN_H_96_GENERATED_BODY \
+#define ANIMATIONCONTROLLERASSET_GEN_H_91_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationState_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::AnimationState>(
 //Struct AnimationState end...........................
 
 //Struct AnimationCondition begin...........................
-#define ANIMATIONCONTROLLERASSET_GEN_H_113_GENERATED_BODY \
+#define ANIMATIONCONTROLLERASSET_GEN_H_108_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationCondition_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::AnimationConditi
 //Struct AnimationCondition end...........................
 
 //Struct AnimationTransition begin...........................
-#define ANIMATIONCONTROLLERASSET_GEN_H_130_GENERATED_BODY \
+#define ANIMATIONCONTROLLERASSET_GEN_H_125_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationTransition_Type();\
                                 static const Type* GetPrivateStaticClass();\

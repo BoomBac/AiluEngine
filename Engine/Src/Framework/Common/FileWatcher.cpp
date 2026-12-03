@@ -80,7 +80,7 @@ namespace Ailu
                 continue;
             }
             if (it->second != last_write_time)
-                events.emplace_back(FileChangeEvent{FileChangeType::kModified, NormalizePath(file), L""});
+                events.emplace_back(FileChangeEvent{FileChangeType::kModified, PathUtils::FormatFilePath((file).wstring()), L""});
         }
 
         Vector<fs::path> removed_files;
@@ -97,17 +97,17 @@ namespace Ailu
             });
             if (removed_it == removed_files.end())
             {
-                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, NormalizePath(added_file), L""});
+                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, PathUtils::FormatFilePath((added_file).wstring()), L""});
                 continue;
             }
 
-            events.emplace_back(FileChangeEvent{FileChangeType::kRenamed, NormalizePath(added_file),
-                                                NormalizePath(*removed_it)});
+            events.emplace_back(FileChangeEvent{FileChangeType::kRenamed, PathUtils::FormatFilePath((added_file).wstring()),
+                                                PathUtils::FormatFilePath((*removed_it).wstring())});
             removed_files.erase(removed_it);
         }
 
         for (const fs::path &removed_file: removed_files)
-            events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, NormalizePath(removed_file), L""});
+            events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, PathUtils::FormatFilePath((removed_file).wstring()), L""});
 
         _known_files = std::move(current_files);
         return events;
@@ -118,12 +118,12 @@ namespace Ailu
         if (!fs::exists(path))
             return;
 
-        const WString normalized_input = NormalizePath(path);
+        const WString normalized_input = PathUtils::FormatFilePath((path).wstring());
         const fs::file_time_type write_time = fs::last_write_time(path);
 
         for (auto &[known_path, known_time]: _known_files)
         {
-            if (NormalizePath(known_path) == normalized_input)
+            if (PathUtils::FormatFilePath((known_path).wstring()) == normalized_input)
             {
                 known_time = write_time;
                 return;
@@ -154,11 +154,6 @@ namespace Ailu
             if (fs::exists(file) && fs::is_regular_file(file))
                 out_files.insert(file);
         }
-    }
-
-    WString FileWatchService::NormalizePath(const fs::path &path)
-    {
-        return PathUtils::FormatFilePath(path.wstring());
     }
 
     void ResourceReloadService::SetEngineConfigPath(const WString &path)
@@ -334,7 +329,7 @@ namespace Ailu
 
     void FileChangeDispatcher::RegisterPathHandler(const WString &path, Handler handler)
     {
-        _path_handlers[NormalizePath(path)].emplace_back(std::move(handler));
+        _path_handlers[PathUtils::FormatFilePath(path)].emplace_back(std::move(handler));
     }
 
     void FileChangeDispatcher::RegisterExtensionHandler(const WString &ext, Handler handler)
@@ -362,9 +357,9 @@ namespace Ailu
     void FileChangeDispatcher::Dispatch(const FileChangeEvent &event) const
     {
         FileChangeEvent normalized_event = event;
-        normalized_event._path = NormalizePath(event._path);
+        normalized_event._path = PathUtils::FormatFilePath(event._path);
         if (!normalized_event._old_path.empty())
-            normalized_event._old_path = NormalizePath(event._old_path);
+            normalized_event._old_path = PathUtils::FormatFilePath(event._old_path);
 
         if (auto it = _path_handlers.find(normalized_event._path); it != _path_handlers.end())
         {
@@ -384,11 +379,6 @@ namespace Ailu
 
         for (const auto &handler: _post_dispatch_handlers)
             handler(normalized_event);
-    }
-
-    WString FileChangeDispatcher::NormalizePath(const WString &path)
-    {
-        return PathUtils::FormatFilePath(path);
     }
 
     WString FileChangeDispatcher::NormalizeExtension(const fs::path &path)

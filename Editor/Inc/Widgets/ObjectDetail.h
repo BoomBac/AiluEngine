@@ -1,5 +1,5 @@
-#ifndef __COMMON_VIEW__
-#define __COMMON_VIEW__
+#ifndef __OBJECT_DETAIL_H__
+#define __OBJECT_DETAIL_H__
 #include "Dock/DockWindow.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ReflectedPropertyPanel.h"
@@ -69,4 +69,4 @@ namespace Ailu
         };
     }// namespace Editor
 }// namespace Ailu
-#endif// !__COMMON_VIEW__
+#endif// !__OBJECT_DETAIL_H__

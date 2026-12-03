@@ -438,3 +438,10 @@ InputAction can emit the missed press from an unconsumed binding after applying 
 released value; `GetPerformedValue()` carries the instantaneous press to both action and InputSystem listeners.
 Overrides, composites and explicit interactions retain their own evaluation path. Another held binding does not cause a duplicate press.
 This does not change the polling owner or introduce a second input update loop. `InputButtonEdgeSmoke` exercises the actual DLL/backend without a window.
+
+## Concrete lifecycle APIs
+
+Application, TimeMgr and ScriptSystem expose their lifecycle methods directly; the unused IRuntimeModule base was removed.
+Application retains its virtual destructor and overridable Initialize/Finalize/Tick contract for Editor/Player subclasses.
+Lua lifecycle lookup uses only `on_create`, `on_enable`, `on_disable`, `on_fixed_update`, `on_update`, `on_late_update`, `on_destroy`, `on_reload`.
+No PascalCase fallback remains; shipped script fixtures use the snake_case contract.

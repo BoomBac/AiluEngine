@@ -36,10 +36,6 @@ async function normalizeMetadata(index: DocumentIndex, schema: ReturnType<typeof
     const edit = new vscode.WorkspaceEdit();
     for (let line = 0; line < editor.document.lineCount; ++line) {
         const text = editor.document.lineAt(line).text;
-        const trimmed = text.trim().toLowerCase();
-        if (schema.markers.info_begin_aliases.some(alias => trimmed === alias.toLowerCase()))
-            edit.replace(editor.document.uri, new vscode.Range(new vscode.Position(line, 0),
-                new vscode.Position(line, text.length)), text.replace(/info\s+bein/i, "info begin"));
         const field = data.fields.find(item => item.line === line);
         if (!field)
             continue;

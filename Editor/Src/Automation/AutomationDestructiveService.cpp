@@ -8,23 +8,7 @@ namespace Ailu
 {
     namespace Editor
     {
-        namespace
-        {
-            using namespace SceneManagement;
-
-            AutomationResult CommandResultToAutomation(const EditorCommandResult &result)
-            {
-                if (result._success)
-                    return AutomationResult::Ok(AutomationValue{});
-                const String code = result._error_code.empty() ? AutomationErrors::kCommandFailed : result._error_code;
-                return AutomationResult::Fail(code, result._message);
-            }
-
-            AutomationResult ExecuteManaged(Scope<IEditorCommand> command)
-            {
-                return CommandResultToAutomation(EditorCommandManager::Get().ExecuteCommand(std::move(command)));
-            }
-        }// namespace
+        using namespace SceneManagement;
 
         void AutomationDestructiveService::Register(EditorAutomationRegistry &registry)
         {

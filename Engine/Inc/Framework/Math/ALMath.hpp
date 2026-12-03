@@ -15,5 +15,5 @@
 #include "Framework/Math/Vector.hpp"
 #include "Framework/Math/VectorMath.hpp"
 
-using namespace Ailu::Math;
+namespace Ailu { using namespace Math; }
 #endif// __AL_MATH_H__

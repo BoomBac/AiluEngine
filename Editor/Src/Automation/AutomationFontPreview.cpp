@@ -6,7 +6,7 @@
 #include "UI/FontAtlasCache.h"
 #include "UI/UIFramework.h"
 #include "UI/Widget.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 
 namespace Ailu::Editor
 {

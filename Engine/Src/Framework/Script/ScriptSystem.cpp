@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Framework/Math/MatrixMath.h"
 #include "Framework/Math/Transform.h"
@@ -77,28 +78,9 @@ namespace Ailu
             return result;
         }
 
-        String TrimScriptPropertyText(String text)
-        {
-            const auto is_space = [](char character) { return std::isspace(static_cast<unsigned char>(character)) != 0; };
-            while (!text.empty() && is_space(text.front()))
-                text.erase(text.begin());
-            while (!text.empty() && is_space(text.back()))
-                text.pop_back();
-            return text;
-        }
-
-        String NormalizeScriptPropertyType(String type_name)
-        {
-            std::transform(type_name.begin(), type_name.end(), type_name.begin(), [](char character)
-            {
-                return static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-            });
-            return type_name;
-        }
-
         std::optional<ECS::EScriptPropertyType> ResolveScriptPropertyHint(const String &type_hint)
         {
-            const String normalized_hint = NormalizeScriptPropertyType(type_hint);
+            const String normalized_hint = StringUtils::ToLowerAscii(type_hint);
             if (normalized_hint == "bool" || normalized_hint == "boolean") return ECS::EScriptPropertyType::kBool;
             if (normalized_hint == "int" || normalized_hint == "integer") return ECS::EScriptPropertyType::kInt;
             if (normalized_hint == "float" || normalized_hint == "number") return ECS::EScriptPropertyType::kFloat;
@@ -114,7 +96,7 @@ namespace Ailu
 
         bool ParseLiteralNumber(const String &source, f64 &value)
         {
-            const String text = TrimScriptPropertyText(source);
+            const String text = StringUtils::Trim(source);
             if (text.empty() || text.find('\0') != String::npos) return false;
             char *end = nullptr;
             errno = 0;
@@ -138,7 +120,7 @@ namespace Ailu
             const auto type = ResolveScriptPropertyHint(declaration._type_hint);
             if (!type.has_value()) return false;
             property._type = *type;
-            const String literal = TrimScriptPropertyText(declaration._default_value);
+            const String literal = StringUtils::Trim(declaration._default_value);
             if (literal.empty()) return false;
             if (*type == ECS::EScriptPropertyType::kBool)
             {
@@ -171,7 +153,7 @@ namespace Ailu
             if (*type == ECS::EScriptPropertyType::kEntity) return true;
             const size_t open = literal.find('(');
             if (open == String::npos || !literal.ends_with(')')) return false;
-            const String arguments = TrimScriptPropertyText(literal.substr(open + 1u, literal.size() - open - 2u));
+            const String arguments = StringUtils::Trim(literal.substr(open + 1u, literal.size() - open - 2u));
             if (arguments.empty()) return true;
             const u32 dimension = *type == ECS::EScriptPropertyType::kVector2 ? 2u : *type == ECS::EScriptPropertyType::kVector3 ? 3u : 4u;
             size_t begin = 0u;
@@ -896,22 +878,20 @@ namespace Ailu
 
     void ScriptSystem::CacheLifecycleFunctions(ScriptInstance &instance)
     {
-        auto cache_function = [&instance](const char *name, const char *legacy_name, sol::protected_function &function)
+        auto cache_function = [&instance](const char *name, sol::protected_function &function)
         {
             sol::object object = instance._instance[name];
-            if ((!object.valid() || object.get_type() != sol::type::function) && legacy_name != nullptr)
-                object = instance._instance[legacy_name];
             if (object.valid() && object.get_type() == sol::type::function)
                 function = object.as<sol::protected_function>();
         };
-        cache_function("on_create", "OnCreate", instance._on_create);
-        cache_function("on_enable", "OnEnable", instance._on_enable);
-        cache_function("on_disable", "OnDisable", instance._on_disable);
-        cache_function("on_fixed_update", "OnFixedUpdate", instance._on_fixed_update);
-        cache_function("on_update", "OnUpdate", instance._on_update);
-        cache_function("on_late_update", "OnLateUpdate", instance._on_late_update);
-        cache_function("on_destroy", "OnDestroy", instance._on_destroy);
-        cache_function("on_reload", "OnReload", instance._on_reload);
+        cache_function("on_create", instance._on_create);
+        cache_function("on_enable", instance._on_enable);
+        cache_function("on_disable", instance._on_disable);
+        cache_function("on_fixed_update", instance._on_fixed_update);
+        cache_function("on_update", instance._on_update);
+        cache_function("on_late_update", instance._on_late_update);
+        cache_function("on_destroy", instance._on_destroy);
+        cache_function("on_reload", instance._on_reload);
     }
 
     ScriptCollider2D::EventViews ScriptSystem::GetColliderEventViews(SceneManagement::Scene *scene, ECS::Entity entity)

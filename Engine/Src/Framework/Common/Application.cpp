@@ -29,7 +29,6 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/StackTrace.h"
 #include "Framework/Common/ThreadPool.h"
-#include "Framework/Parser/TextParser.h"
 #include "Objects/Type.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Features/VolumetricClouds.h"
@@ -238,7 +237,7 @@ namespace Ailu
         _is_batch_mode = init_ctx._batch;
         _ui_only_mode = init_ctx._ui_only;
         _can_persist_engine_config = !_ui_only_mode && !_is_batch_mode;
-        _ui_only_capture_warmup_frames = init_ctx._ui_only_window_smoke ? 120u : kUiOnlyCaptureWarmupFrames;
+        _ui_only_capture_warmup_frames = kUiOnlyCaptureWarmupFrames;
         _graphics_mode = init_ctx._graphics_mode;
         _fixed_delta_seconds = init_ctx._fixed_delta_seconds;
         if (init_ctx._graphics_mode == EApplicationGraphicsMode::kHiddenCompat)

@@ -1,5 +1,5 @@
 #include "Widgets/PlaceActor.h"
-#include "Common/EditorUIHelpers.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Common/EditorIconButton.h"
 #include "Assets/Asset.h"
 #include "Framework/Common/Input.h"

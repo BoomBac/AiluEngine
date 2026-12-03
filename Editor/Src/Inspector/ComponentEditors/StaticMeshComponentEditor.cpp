@@ -52,28 +52,6 @@ namespace Ailu
                 auto *component = context.GetComponent<ECS::StaticMeshComponent>();
                 return component != nullptr && subindex < component->_p_mats.size() ? component->_p_mats[subindex].get() : nullptr;
             }
-            void UpdateColorButton(Button *button, const Vector4f &color)
-            {
-                if (button == nullptr)
-                    return;
-                button->SetTooltip(FormatColorButtonText(color, true));
-                const Color srgb = Color(color).ToSrgb();
-                UIControlVisual visual;
-                visual._background._type = EUIBrushType::kColor;
-                visual._background._tint = Color(color);
-                visual._border_color = Colors::kWhite;
-                visual._border_width = Vector4f(1.0f);
-                visual._corner_radius = Vector4f(3.0f);
-                visual._content_color = srgb.r * 0.299f + srgb.g * 0.587f + srgb.b * 0.114f > 0.5f ?
-                    Colors::kBlack : Colors::kWhite;
-                auto &style_override = button->GetStyleOverride();
-                style_override.SetNormal(visual);
-                style_override.SetHovered(visual);
-                style_override.SetPressed(visual);
-                style_override.SetFocused(visual);
-                button->InvalidateStyle(EStyleInvalidation::kPaintOnly);
-            }
-
             void RefreshMaterialProperty(Render::Material *material, Render::ShaderPropertyId property_id,
                                          InputBlock *input, Slider *slider, Button *color_button,
                                          ObjectAssetDropdown *texture_dropdown)
@@ -102,7 +80,7 @@ namespace Ailu
                     if (color_button != nullptr)
                     {
                         color_button->SetText(FormatColorButtonText(color, true), false);
-                        UpdateColorButton(color_button, color);
+                        UpdateEditorColorButton(color_button, color);
                     }
                 }
                 else if (property->_type == Render::EShaderPropertyType::kTexture2D && texture_dropdown != nullptr)
@@ -189,25 +167,19 @@ namespace Ailu
                     auto btn = value_box->AddChild<MaterialColorButton>();
                     btn->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
                             .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
-                    UpdateColorButton(btn, prop.GetValue<Vector4f>());
+                    UpdateEditorColorButton(btn, prop.GetValue<Vector4f>());
                     btn->SetText(FormatColorButtonText(prop.GetValue<Vector4f>(), true));
                     btn->OnMouseClick() += [property_id, obj, btn](UIEvent &e)
                     {
                         auto *property = obj->GetShaderProperty(property_id);
                         if (property == nullptr)
                             return;
-                        auto color_picker = MakeRef<ColorPicker>(property->GetValue<Vector4f>());
-                        color_picker->Name(std::format("ColorPicker_{}", property_id));
-                        color_picker->GetSlot()->Size({320.0f, 240.0f});
-                        color_picker->OnValueChanged() += [property_id, obj, btn](Vector4f color)
+                        ShowEditorColorPicker(e._current_target, Color(property->GetValue<Vector4f>()),
+                            std::format("ColorPicker_{}", property_id), [property_id, obj, btn](Color color)
                         {
                             obj->SetVector(property_id, color);
                             ResourceMgr::Get().MarkAssetDirty(obj);
-                        };
-                        auto abs_rect = e._current_target->GetArrangeRect();
-                        Vector2f show_pos = abs_rect.xy;
-                        show_pos.y += abs_rect.w;
-                        UIManager::Get()->ShowPopupAt(show_pos.x, show_pos.y, color_picker);
+                        });
                     };
                     subscribe(nullptr, nullptr, btn, nullptr);
                 }

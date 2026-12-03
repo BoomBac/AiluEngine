@@ -12,7 +12,6 @@ from pathlib import Path
 import BenchmarkMeasurementContractTests as m0_tests
 from AnalyzeRhiPerformance import Analyze as AnalyzeLegacy, Percentile as LegacyPercentile
 from BenchmarkData import Analyze, Percentile, ReadJson, WriteJson
-from CompareRhiPerformance import Compare as CompareLegacy
 from RunBenchmark import BuildInfo, RunProcess, GpuLock, kRepo
 
 
@@ -180,30 +179,6 @@ class BenchmarkCoreTests(unittest.TestCase):
         (directory / "CMakeCache.txt").write_text(f'CMAKE_HOME_DIRECTORY:INTERNAL={kRepo}\nAiluBuildPath:PATH={artifacts}\n'
             'CMAKE_CACHE_MAJOR_VERSION:INTERNAL=4\nCMAKE_CACHE_MINOR_VERSION:INTERNAL=2\nCMAKE_CACHE_PATCH_VERSION:INTERNAL=0\n')
         self.assertEqual(BuildInfo(directory, executable, dict(configuration="Debug"))["compiler"], "current")
-
-    def TestCore05FrozenLegacyComparator(self):
-        directory = Path(tempfile.mkdtemp(prefix="frozen-comparator-", dir=s_artifact_root))
-        prefixes = dict(empty_editor="perf-empty", raster_3d="perf-3d", compute_65_pass="perf-compute", resize_churn_65_pass="perf-resize")
-        baseline = dict(status="PASS", freeze_rule="synthetic max+range", limitations="synthetic contract test", groups={})
-        for group in prefixes:
-            baseline["groups"][group] = dict(warmup=1, golden_sha256="synthetic", cpu_profiler=[None],
-                metrics=dict(cpu_frame_ms=dict(scope="p50", median=1, upper_limit=2)))
-        WriteJson(directory / "baseline.json", baseline)
-        original = (directory / "baseline.json").read_bytes()
-        for mode in ("pass", "regression"):
-            candidate = directory / mode
-            for group, prefix in prefixes.items():
-                for repeat in ("01", "02", "03", "off"):
-                    run = candidate / (prefix + "-" + repeat)
-                    run.mkdir(parents=True)
-                    WriteJson(run / "performance-analysis.json", dict(status="PASS", samples=120, warmup=1, statistics_enabled=repeat != "off",
-                        golden=dict(payload_sha256="synthetic"), cpu_profiler=None,
-                        metrics=dict(pso_compiles_total=dict(minimum=0, maximum=0), cpu_frame_ms=dict(p50=3 if mode == "regression" else 1))))
-                    WriteJson(run / "workspace-integrity.json", [dict(Unchanged=True)])
-                    (run / "FileAppender_log.txt").write_text("")
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(CompareLegacy(directory / "baseline.json", candidate), 0 if mode == "pass" else 1)
-        self.assertEqual((directory / "baseline.json").read_bytes(), original)
 
     def TestCore06ProcessOwnershipAndRestoration(self):
         directory = Path(tempfile.mkdtemp(prefix="process-", dir=s_artifact_root))

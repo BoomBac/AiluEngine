@@ -149,7 +149,7 @@ int main(int argc, char **argv)
             Require(candidate->Name() == "中文_日本_😀", "legacy document name");
             Require(candidate->As<ScriptAsset>()->SourceFile() == "project://源文件_😀.lua", "source URI");
             auto *asset = resources.RegisterAsset(std::move(candidate));
-            Require(asset && resources.GetAsset(uri) == asset && resources.GuidToAssetPath(guid) == uri,
+            Require(asset && resources.GetAsset(uri) == asset && resources.GetAsset(guid) == asset && resources.GuidToAssetPath(guid) == uri,
                     "URI/GUID lookup");
             Require(resources.GetAsset("project://中文_日本_😀.alasset") == asset, "direct UTF-8 URI lookup");
             const ResourceMgr &database = resources;
@@ -224,10 +224,11 @@ int main(int argc, char **argv)
         Require(resources.ReloadAsset(registered) && handle.GetRevision() == 3, "handler reload publishes once");
         Require(resources.GetRef<ScriptAsset>(uri) != nullptr, "pool hit after reload");
         auto runtime_object = MakeRef<ScriptAsset>("runtime");
-        resources.RegisterResource("Runtime/中文_😀", runtime_object);
-        Require(resources.GetRef<ScriptAsset>("Runtime/中文_😀") == runtime_object, "raw runtime key hit");
-        resources.Release("Runtime/中文_😀");
-        Require(!resources.GetRef<ScriptAsset>("Runtime/中文_😀"), "raw runtime key release");
+        const String runtime_id = "runtime://migration/中文_😀";
+        const auto runtime_registration = resources.RegisterRuntimeResource(runtime_id, runtime_object);
+        Require(runtime_registration._success && resources.GetRef<ScriptAsset>(runtime_id) == runtime_object, "runtime identity cache hit");
+        Require(resources.ReleaseRuntimeResource(runtime_registration._guid), "runtime identity releases through its registration owner");
+        Require(!resources.GetRef<ScriptAsset>(runtime_id), "runtime identity cache release");
         bool rejected = false;
         try
         {

@@ -10,12 +10,13 @@
 #include "Framework/Core/Containers/Array.h"
 #include "GpuResource.h"
 #include "PipelineState.h"
-#include "Framework/Common/Misc.h"
+#include "Framework/Common/NonCopyable.h"
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/Types/Buffer.h"
 #include "RHI/Types/BufferView.h"
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 namespace Ailu
@@ -135,6 +136,37 @@ namespace Ailu
                 _is_create_uav = true;
             }
         };
+        struct DefaultBufferViews
+        {
+            std::optional<RHI::BufferViewDesc> _srv;
+            std::optional<RHI::BufferViewDesc> _uav;
+            bool _create_counter = false;
+        };
+        struct BufferCreateDesc
+        {
+            RHI::BufferDesc _resource{};
+            DefaultBufferViews _default_views{};
+            u32 _upload_stride = 0u;
+        };
+
+        [[nodiscard]] AILU_API BufferCreateDesc MakeBufferCreateDesc(const BufferDesc &desc);
+        [[nodiscard]] AILU_API const char *ValidateBufferCreateDesc(const BufferCreateDesc &desc) noexcept;
+        [[nodiscard]] AILU_API bool CanonicalBufferCreateDescEqual(const BufferCreateDesc &left, const BufferCreateDesc &right) noexcept;
+        [[nodiscard]] AILU_API std::size_t CanonicalBufferCreateDescHash(const BufferCreateDesc &desc) noexcept;
+
+        struct BufferCreateDescHash
+        {
+            std::size_t operator()(const BufferCreateDesc &desc) const noexcept { return CanonicalBufferCreateDescHash(desc); }
+        };
+
+        struct BufferCreateDescEqual
+        {
+            bool operator()(const BufferCreateDesc &left, const BufferCreateDesc &right) const noexcept
+            {
+                return CanonicalBufferCreateDescEqual(left, right);
+            }
+        };
+
         inline bool operator==(const BufferDesc &lhs, const BufferDesc &rhs)
         {
             return lhs._size == rhs._size && lhs._element_num == rhs._element_num &&
@@ -146,18 +178,25 @@ namespace Ailu
         public:
             static Ref<GPUBuffer> Create(BufferDesc desc, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
             static Ref<GPUBuffer> CreateSync(BufferDesc desc, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
-            // Physical creation has no implicit SRV/UAV/counter. Legacy bindings retain their DTO until M9.
+            static Ref<GPUBuffer> Create(const BufferCreateDesc &desc, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
+            static Ref<GPUBuffer> CreateSync(const BufferCreateDesc &desc, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
             static Ref<GPUBuffer> Create(const RHI::BufferDesc &desc, const String &name);
             static Ref<GPUBuffer> CreateSync(const RHI::BufferDesc &desc, const String &name);
             static Ref<GPUBuffer> Create(EGPUBufferTarget target, u32 element_size, u32 element_num, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
             GPUBuffer(BufferDesc desc);
+            GPUBuffer(const BufferCreateDesc &desc);
             GPUBuffer(const RHI::BufferDesc &desc);
             virtual ~GPUBuffer();
             virtual void ReadBack(u8 *dst, u32 size) {};
             virtual void ReadBackAsync(u8 *dst, u32 size, std::function<void()> on_complete) {};
             [[nodiscard]] bool IsRandomAccess() const { return RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kStorage); }
             [[nodiscard]] const RHI::BufferDesc &GetResourceDesc() const { return _resource_desc; }
-            [[nodiscard]] const BufferDesc &GetLegacyDesc() const { return _desc; }
+            [[nodiscard]] const RHI::BufferViewDesc *GetDefaultBufferViewDesc(bool storage = false) const
+            {
+                const auto &view = storage ? _default_views._uav : _default_views._srv;
+                return view ? &*view : nullptr;
+            }
+            [[nodiscard]] bool HasCounter() const { return _default_views._create_counter; }
             [[nodiscard]] u64 DataGeneration() const { return _data_generation; }
             [[nodiscard]] u64 GetRequestedSize() const { return _resource_desc._size; }
             virtual RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr)
@@ -177,7 +216,7 @@ namespace Ailu
             {
                 u64 data_size = sizeof(T) * data.size();
                 if (data_size > _resource_desc._size || data_size > UINT32_MAX) throw std::invalid_argument("Buffer upload size exceeds API range");
-                if (_desc._element_size != 0 && sizeof(T) != _desc._element_size) throw std::invalid_argument("Buffer element stride mismatch");
+                if (_upload_stride != 0 && sizeof(T) != _upload_stride) throw std::invalid_argument("Buffer element stride mismatch");
                 SetData(reinterpret_cast<const u8 *>(data.data()), static_cast<u32>(data_size));
             }
             void SetData(const u8 *data, u32 size);
@@ -191,8 +230,9 @@ namespace Ailu
             void SetDataInternal(const u8 *data, u32 size, bool persistent);
 
         protected:
-            BufferDesc _desc;
             RHI::BufferDesc _resource_desc;
+            DefaultBufferViews _default_views;
+            u32 _upload_stride = 0u;
             //for append/consume buffer
             u32 _counter = 0u;
             u8 *_initial_data = nullptr;
@@ -327,7 +367,7 @@ namespace Ailu
             u64 _requested_size = 0u;
         };
 
-        class ConstBufferPool : public Ailu::Core::NonCopyble
+        class ConstBufferPool : public Ailu::NonCopyable
         {
         public:
             static void Init();
@@ -350,6 +390,11 @@ namespace Ailu
 
     namespace Math::ALHash
     {
+        template<>
+        struct Hasher<Render::BufferCreateDesc>
+        {
+            u64 operator()(const Render::BufferCreateDesc &desc) const { return Render::CanonicalBufferCreateDescHash(desc); }
+        };
         template<>
         struct Hasher<Render::BufferDesc>
         {

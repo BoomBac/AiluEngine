@@ -441,6 +441,36 @@ namespace Ailu::RHI::DX12::ShaderReflectionUtils
         }
     }
 
+    void AppendBindlessTables(ShaderBindResourceMap &bind_res_infos, CD3DX12_DESCRIPTOR_RANGE1 *ranges,
+                              CD3DX12_ROOT_PARAMETER1 *root_parameters, u32 &root_param_index)
+    {
+        const auto append_bindless_table = [&](const char* resource_name, D3D12_DESCRIPTOR_RANGE_TYPE range_type, u32 capacity)
+        {
+            auto bindless_it = std::find_if(bind_res_infos.begin(), bind_res_infos.end(), [resource_name](auto it) -> bool
+            {
+                return it.second._name == resource_name;
+            });
+            if (bindless_it == bind_res_infos.end())
+                return;
+
+            if (root_param_index >= kMaxRootParameterCount) throw std::invalid_argument("Too many root parameters");
+            ranges[root_param_index].Init(range_type,
+                                          capacity,
+                                          bindless_it->second._res_slot,
+                                          bindless_it->second._register_space,
+                                          range_type == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER ? D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE :
+                                          D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE);
+            root_parameters[root_param_index].InitAsDescriptorTable(1, &ranges[root_param_index]);
+            bindless_it->second._bind_slot = root_param_index++;
+        };
+
+        append_bindless_table("g_material_samplers", D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, D3DDescriptorMgr::kSamplerCapacity);
+        append_bindless_table("g_bindless_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_SRV, GPUVisibleDescriptorAllocator::kBindlessSRVCapacity);
+        append_bindless_table("g_bindless_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_SRV, GPUVisibleDescriptorAllocator::kBindlessSRVCapacity);
+        append_bindless_table("g_bindless_rw_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, GPUVisibleDescriptorAllocator::kBindlessUAVCapacity);
+        append_bindless_table("g_bindless_rw_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, GPUVisibleDescriptorAllocator::kBindlessUAVCapacity);
+    }
+
     void GenerateRootSignature(ID3D12Device *device, ShaderBindResourceMap& bind_res_infos, ComPtr<ID3D12RootSignature> *root_signature, bool is_local_root_signature,Vector<CD3DX12_STATIC_SAMPLER_DESC> static_samplers)
     {
         ValidateRootBindings(bind_res_infos);
@@ -481,31 +511,7 @@ namespace Ailu::RHI::DX12::ShaderReflectionUtils
             AL_ASSERT_MSG(index < kMaxRootParameterCount, "GenerateRootSignature root parameter count exceeds 32");
         };
 
-        auto append_bindless_table = [&](const char* resource_name, D3D12_DESCRIPTOR_RANGE_TYPE range_type, u32 capacity)
-        {
-            auto bindless_it = std::find_if(bind_res_infos.begin(), bind_res_infos.end(), [resource_name](auto it) -> bool
-            {
-                return it.second._name == resource_name;
-            });
-            if (bindless_it == bind_res_infos.end())
-                return;
-
-            assert_capacity(root_param_index);
-            ranges[root_param_index].Init(range_type,
-                                          capacity,
-                                          bindless_it->second._res_slot,
-                                          bindless_it->second._register_space,
-                                          range_type == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER ? D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE :
-                                          D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE);
-            rootParameters[root_param_index].InitAsDescriptorTable(1, &ranges[root_param_index]);
-            bindless_it->second._bind_slot = root_param_index++;
-        };
-
-        append_bindless_table("g_material_samplers", D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, D3DDescriptorMgr::kSamplerCapacity);
-        append_bindless_table("g_bindless_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_SRV, GPUVisibleDescriptorAllocator::kBindlessSRVCapacity);
-        append_bindless_table("g_bindless_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_SRV, GPUVisibleDescriptorAllocator::kBindlessSRVCapacity);
-        append_bindless_table("g_bindless_rw_texture2d", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, GPUVisibleDescriptorAllocator::kBindlessUAVCapacity);
-        append_bindless_table("g_bindless_rw_buffer", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, GPUVisibleDescriptorAllocator::kBindlessUAVCapacity);
+        AppendBindlessTables(bind_res_infos, ranges, rootParameters, root_param_index);
         for (auto it = bind_res_infos.begin(); it != bind_res_infos.end(); it++)
         {
             auto &desc = it->second;

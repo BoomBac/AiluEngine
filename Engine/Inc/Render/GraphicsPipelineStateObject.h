@@ -70,12 +70,7 @@ namespace Ailu::Render
         }
     };
 
-    struct UploadParamsGPSO : public UploadParams
-    {
-        u16 _pass_index;
-        ShaderVariantHash _variant_hash;
-        UploadParamsGPSO(u16 pass_index, ShaderVariantHash variant_hash) : _pass_index(pass_index), _variant_hash(variant_hash) {}
-    };
+
 
     struct GraphicsPsoRequest
     {

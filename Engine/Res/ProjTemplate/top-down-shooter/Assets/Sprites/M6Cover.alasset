@@ -7,7 +7,7 @@
     "_dependencies": [
       {
         "_guid": "cede1b37-b25b-5cbf-af65-005a39346615",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       }
     ]
   },

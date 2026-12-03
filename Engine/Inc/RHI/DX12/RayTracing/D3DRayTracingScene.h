@@ -9,13 +9,13 @@
 
 namespace Ailu::RHI::DX12
 {
-    using ::Ailu::Render::BindParams;
-    using ::Ailu::Render::UploadParams;
-    using ::Ailu::Render::GraphicsContext;
-    using ::Ailu::Render::RHICommandBuffer;
+    using Render::BindParams;
+    using Render::UploadParams;
+    using Render::GraphicsContext;
+    using Render::RHICommandBuffer;
     using Microsoft::WRL::ComPtr;
 
-    class D3DRayTracingScene : public ::Ailu::Render::RayTracingScene
+    class D3DRayTracingScene : public Render::RayTracingScene
     {
         friend class D3DContext;
     public:
@@ -24,8 +24,8 @@ namespace Ailu::RHI::DX12
         D3D12_GPU_VIRTUAL_ADDRESS GetTLASGpuAddress() const { return _tlas_gpu_address; }
         const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC& GetBuildDesc(bool is_update);
     private:
-        void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
-        void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
+        void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
+        void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
         void OnInstanceTransformChanged(u32 index) final;
         void OnInstanceChanged(u32 index) final;
         bool NeedRecreateBuildResource() const final;

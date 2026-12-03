@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "Graph/GraphCanvas.h"
 #include "UI/Icon.h"
 #include "Framework/Common/Input.h"
@@ -6,7 +7,6 @@
 #include "UI/Style/UIStyleBasic.h"
 #include "UI/UIRenderer.h"
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -67,18 +67,9 @@ namespace Ailu
                 return length > 0.0001f ? value / length : Vector2f(1.0f, 0.0f);
             }
 
-            String ToLowerCopy(String value)
-            {
-                std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c)
-                {
-                    return static_cast<char>(std::tolower(c));
-                });
-                return value;
-            }
-
             bool ContainsSearchText(const String &value, const String &search_text)
             {
-                return ToLowerCopy(value).find(search_text) != String::npos;
+                return StringUtils::ToLowerAscii(value).find(search_text) != String::npos;
             }
 
             Vector4f MakePositiveRect(Vector2f start, Vector2f end)
@@ -1940,7 +1931,7 @@ namespace Ailu
         {
             if (_document == nullptr || search_text.empty())
                 return false;
-            const String search = ToLowerCopy(String(search_text));
+            const String search = StringUtils::ToLowerAscii(String(search_text));
             for (const GraphNodeData &node : _document->Nodes())
             {
                 if (ContainsSearchText(node._display_name, search) || ContainsSearchText(node._node_type, search))

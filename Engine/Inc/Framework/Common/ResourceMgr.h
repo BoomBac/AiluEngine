@@ -5,28 +5,26 @@
 #ifndef __RESOURCE_MGR_H__
 #define __RESOURCE_MGR_H__
 #include "Framework/Common/NonCopyable.h"
-#include "FileManager.h"
+#include "Framework/Common/Path.h"
 #include "Assets/Asset.h"
 #include "Assets/AssetRef.h"
 #include "Assets/AssetRegistry.h"
-#include "Assets/DerivedDataCache.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Common/TaskGroup.h"
 #include "Framework/Interface/IParser.h"
-#include "Animation/SkeletonAsset.h"
-#include "Objects/Type.h"
-#include "Path.h"
-#include "Render/Font.h"
-#include "Render/Mesh.h"
-#include "Render/Shader.h"
-#include "Render/Texture.h"
-#include "Render/2D/SpriteAtlas.h"
-#include "Scene/Scene.h"
+#include "Framework/Core/Containers/List.h"
+#include "Framework/Core/Containers/Map.h"
+#include "Framework/Core/Containers/Queue.h"
+#include "Framework/Core/Containers/Vector.h"
 #include <chrono>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <optional>
-#include <span>
+#include <set>
 #include <shared_mutex>
+#include <span>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
 namespace Ailu
@@ -37,9 +35,20 @@ namespace Ailu
     }
 
     struct CpuAssetPayloadStats;
+    class DerivedDataCache;
+    class SkeletonAsset;
+    class AnimationClip;
     namespace Render
     {
+        struct Font;
+        class Mesh;
+        class SkeletonMesh;
         class Material;
+        class Texture;
+        class Texture2D;
+        class Texture3D;
+        class Shader;
+        class ComputeShader;
     }
 }
 
@@ -242,7 +251,6 @@ namespace Ailu
         //Editor 启动时注入文件监视服务，用于保存后同步 watcher baseline。
         static void SetFileWatchService(FileWatchService *service);
         static FileWatchService *GetFileWatchService();
-        void MigrateLegacyAssetDocuments(const Path &root_asset_dir = {});
         Asset *GetLinkedAsset(Object *obj);
         void RegisterSubAsset(Asset *owner, const Guid &guid, Ref<Object> object, StringView name);
         void UnregisterSubAsset(const Guid &guid);
@@ -274,27 +282,19 @@ namespace Ailu
         [[nodiscard]] AssetRegistry &GetMutableAssetRegistry() { return _asset_registry; }
 
         Asset *GetAsset(StringView asset_uri) const;
+        // Owning-thread lookup; the borrowed Asset follows the same lifetime as URI lookup.
+        Asset *GetAsset(const Guid &guid) const;
+        // Commits persistent metadata, owning cache and registry snapshot together; existing Asset pointers stay stable on replacement.
         Asset *RegisterAsset(Scope<Asset> &&asset, bool override = true);
         void UnRegisterAsset(Asset *asset);
         // Owning-thread transient registration. ID must be runtime://<name>; no document or asset database row is created.
         // Conflicts never replace existing resources. Release invalidates handles; existing Refs/voices retain their own lifetime.
         RuntimeResourceResult RegisterRuntimeResource(const String &runtime_id, Ref<Object> obj, const Guid &guid = Guid::EmptyGuid());
         bool ReleaseRuntimeResource(const Guid &guid);
-        void RegisterResource(const String &asset_path, Ref<Object> obj, bool override = true);
-        void UnRegisterResource(const String &asset_path);
 
         using AssetReloadedCallback = std::function<void(Asset *)>;
         u64 AddAssetReloadedListener(AssetReloadedCallback callback);
         void RemoveAssetReloadedListener(u64 listener_id);
-        void AddAssetChangedListener(std::function<void()> callback) { _asset_changed_callbacks.emplace_back(callback); };
-        void RemoveAssetChangedListener(std::function<void()> callback)
-        {
-            _asset_changed_callbacks.erase(
-                    std::remove_if(_asset_changed_callbacks.begin(), _asset_changed_callbacks.end(),
-                                   [&](const std::function<void()> &fn)
-                                   { return fn.target<void()>() == callback.target<void()>(); }),
-                    _asset_changed_callbacks.end());
-        }
         Ref<Object> Load(const String& p,const ImportSetting* settings,const Type* type);
         template<typename T>
         Ref<T> Load(const String &asset_path, const ImportSetting *setting = nullptr);
@@ -319,25 +319,6 @@ namespace Ailu
         T *Get(ObjectId object_id);
         template<typename T>
         u32 TotalNum() const;
-        void Release(const String &asset_path)
-        {
-            std::lock_guard<std::mutex> lock(_asset_db_mutex);
-            const String resource_path = _global_resources.contains(asset_path) ?
-                asset_path : NormalizeAssetPath(asset_path);
-            const String resource_key = resource_path;
-            if (_global_resources.contains(resource_key))
-            {
-                auto ref_count = _global_resources[resource_key].use_count();
-                if (Asset *asset = GetLinkedAsset(_global_resources[resource_key].get()); asset != nullptr)
-                    UnregisterSubAssets(asset->GetGuid());
-                _global_resources.erase(resource_key);
-                RebuildResourceLookups();
-                LOG_INFO("Release resource: {},and current ref count is {}", resource_path.c_str(), ref_count - 1);
-            }
-        }
-        void Release(Object *obj)
-        {
-        }
         template<typename T>
         auto ResourceBegin();
         template<typename T>
@@ -352,7 +333,6 @@ namespace Ailu
                                          List<Ref<AnimationClip>> &clips,
                                          Ref<SkeletonAsset> *out_skeleton_asset = nullptr);
         Ref<Texture2D> LoadExternalTexture(const Path &asset_path,const ImportSetting& settings);
-        bool LoadExternalTexture(const Path &asset_path,Ref<Texture2D>& tex,const ImportSetting& settings);
         Ref<Shader> LoadExternalShader(const Path &asset_path);
         Ref<ComputeShader> LoadExternalComputeShader(const Path &asset_path);
         void CreateAndRegisterEmbeddedMaterial(Mesh* mesh);
@@ -437,8 +417,6 @@ namespace Ailu
         }
 
         static void CheckResourceKey(StringView path);
-        static void FormatLine(const String &line, String &key, String &value);
-        static void ExtractCommonAssetInfo(const String &asset_path, String &name, Guid &guid, const Type *&type);
 
         bool ExistInAssetDB(const Asset *asset) const;
         bool ExistInAssetDB(const String &asset_path) const;
@@ -450,11 +428,14 @@ namespace Ailu
         void RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root);
         void IndexSubAssets(const Asset *owner, const Path &system_path);
         void RegisterEmbeddedMaterialSubAssets(Asset *owner);
+        // Internal loader/bootstrap cache, including worker-created builtins; public registration must use the asset/runtime owner APIs.
+        void CacheResource(const String &asset_path, Ref<Object> obj, bool override = true);
         void RebuildResourceLookups();
+        void RebuildAssetObjectLookups();
+        void NotifyAssetPublished(const AssetPublishedEvent &event);
 
         //导入外部资源并创建对应的asset
         Ref<void> ImportResourceImpl(const Path &sys_path,const Path& target_dir,const ImportSetting *setting);
-        void OnAssetDataBaseChanged();
 
     private:
         class AssetHandlerRegistry
@@ -497,10 +478,8 @@ namespace Ailu
         inline static Path s_project_asset_database_path;
         inline static Path s_runtime_manifest_path;
 
-        inline static Map<ObjectId, Path> s_object_sys_path_map;
         inline static Queue<Asset *> s_pending_save_assets;
         inline static FileWatchService *s_p_file_watch_service = nullptr;
-        bool _is_watching_directory = true;
         Path _project_root_path;
         std::mutex _asset_db_mutex;
         //<GUID,Asset>
@@ -515,7 +494,6 @@ namespace Ailu
         ResourcePoolContainer _global_resources;
         ResourcePoolLut _lut_global_resources;
         ResourceTypeLut _lut_global_resources_by_type;
-        Vector<std::function<void()>> _asset_changed_callbacks;
         Queue<std::function<void()>> _sync_tasks;
         Queue<std::function<void()>> _async_tasks;
         Queue<Asset *> _pending_delete_assets;

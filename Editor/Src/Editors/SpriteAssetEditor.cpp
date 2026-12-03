@@ -1,4 +1,5 @@
 #include "UI/Icon.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/SpriteAssetEditor.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -113,7 +114,7 @@ namespace Ailu
             main_area->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
             auto* left_border = main_area->AddChild<UI::Border>();
-            left_border->_bg_color = Color(0.16f, 0.17f, 0.19f, 1.0f);
+            ApplyEditorSurface(left_border);
             auto* left_vb = left_border->AddChild<UI::VerticalBox>();
             left_vb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             BuildLeftPanel(left_vb);
@@ -123,11 +124,11 @@ namespace Ailu
             right_split->SetRatio((1000.0f - kLeftPanelWidth - kRightPanelWidth) / (1000.0f - kLeftPanelWidth));
 
             auto* center_border = right_split->AddChild<UI::Border>();
-            center_border->_bg_color = Color(0.12f, 0.13f, 0.14f, 1.0f);
+            ApplyEditorSurface(center_border, true);
             BuildCenterPanel(center_border);
 
             auto* right_border = right_split->AddChild<UI::Border>();
-            right_border->_bg_color = Color(0.16f, 0.17f, 0.19f, 1.0f);
+            ApplyEditorSurface(right_border);
             auto* right_scroll = right_border->AddChild<UI::ScrollView>();
             right_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto* right_vb = right_scroll->AddChild<UI::VerticalBox>();
@@ -815,8 +816,7 @@ namespace Ailu
             root->Thickness(1.0f);
             root->CornerRadius(4.0f);
             root->SetPadding(UI::Padding(6.0f));
-            root->_bg_color = Color(0.095f, 0.10f, 0.11f, 0.98f);
-            root->_border_color = Color(0.45f, 0.50f, 0.56f, 0.85f);
+            root->SetStyleId("Popup");
             auto *layout = root->AddChild<UI::VerticalBox>();
             layout->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
@@ -825,7 +825,7 @@ namespace Ailu
                 auto *row = layout->AddChild<UI::HorizontalBox>();
                 row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, kInputHeight));
-                auto *text = row->AddChild<UI::Text>(label);
+                auto *text = row->AddChild<EditorText>(label);
                 text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(90.0f, 0.0f));
                 auto *input = row->AddChild<UI::InputBlock>(std::to_string(value));
@@ -1227,35 +1227,13 @@ namespace Ailu
             auto* row = parent->AddChild<UI::HorizontalBox>();
             row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, kInputHeight));
-            auto* lbl = row->AddChild<UI::Text>(label);
-            lbl->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            auto* lbl = row->AddChild<EditorText>(label);
+            StyleEditorText(lbl, true);
             lbl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(50.0f, 0.0f));
             auto* input = row->AddChild<UI::InputBlock>(FormatFloat(value));
             input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             return input;
-        }
-
-        UI::Text* SpriteAssetEditor::AddSectionTitle(UI::UIElement* parent, const String& title)
-        {
-            auto* txt = parent->AddChild<UI::Text>(title);
-            txt->_color = Color(0.85f, 0.85f, 0.85f, 1.0f);
-            txt->FontSize(13.0f);
-            txt->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, 20.0f)).Margin(Vector4f(4.0f, 6.0f, 0.0f, 2.0f));
-            return txt;
-        }
-
-        UI::HorizontalBox* SpriteAssetEditor::AddPropertyRow(UI::UIElement* parent, const String& label)
-        {
-            auto* row = parent->AddChild<UI::HorizontalBox>();
-            row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(4.0f, 0.0f, 4.0f, 0.0f));
-            auto* lbl = row->AddChild<UI::Text>(label);
-            lbl->_color = Color(0.65f, 0.65f, 0.65f, 1.0f);
-            lbl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-                    .Size(Vector2f(50.0f, 0.0f));
-            return row;
         }
 
         // =====================================================================
@@ -1324,13 +1302,12 @@ namespace Ailu
             };
 
             auto* sep1 = toolbar->AddChild<UI::Icon>(UI::EUIIcon::Separator, 16.0f);
-            sep1->GetStyleOverride().SetContentColor(Color(0.4f, 0.4f, 0.4f, 1.0f));
             sep1->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(12.0f, 0.0f));
 
             _chk_snap = toolbar->AddChild<UI::CheckBox>(); _chk_snap->SetChecked(true);
             _chk_snap->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(20.0f, 0.0f));
             _chk_snap->OnMouseClick() += [this](UI::UIEvent& e) { _snap_to_pixel = _chk_snap->IsChecked(); e._is_handled = true; };
-            auto* snap_l = toolbar->AddChild<UI::Text>("Snap"); snap_l->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            auto* snap_l = toolbar->AddChild<EditorText>("Snap"); StyleEditorText(snap_l, true);
             snap_l->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(32.0f, 0.0f));
 
             _chk_grid = toolbar->AddChild<UI::CheckBox>(); _chk_grid->SetChecked(true);
@@ -1341,27 +1318,26 @@ namespace Ailu
                 RefreshPreview();
                 e._is_handled = true;
             };
-            auto* grid_l = toolbar->AddChild<UI::Text>("Grid"); grid_l->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            auto* grid_l = toolbar->AddChild<EditorText>("Grid"); StyleEditorText(grid_l, true);
             grid_l->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(28.0f, 0.0f));
 
             _chk_pivot = toolbar->AddChild<UI::CheckBox>(); _chk_pivot->SetChecked(true);
             _chk_pivot->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(20.0f, 0.0f));
             _chk_pivot->OnMouseClick() += [this](UI::UIEvent& e) { _show_pivot = _chk_pivot->IsChecked(); RefreshPreview(); e._is_handled = true; };
-            auto* pvt_l = toolbar->AddChild<UI::Text>("Pivot"); pvt_l->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            auto* pvt_l = toolbar->AddChild<EditorText>("Pivot"); StyleEditorText(pvt_l, true);
             pvt_l->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(34.0f, 0.0f));
 
             _chk_border = toolbar->AddChild<UI::CheckBox>(); _chk_border->SetChecked(true);
             _chk_border->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(20.0f, 0.0f));
             _chk_border->OnMouseClick() += [this](UI::UIEvent& e) { _show_border = _chk_border->IsChecked(); RefreshPreview(); e._is_handled = true; };
-            auto* bdr_l = toolbar->AddChild<UI::Text>("Border"); bdr_l->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            auto* bdr_l = toolbar->AddChild<EditorText>("Border"); StyleEditorText(bdr_l, true);
             bdr_l->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(38.0f, 0.0f));
 
             auto* sep2 = toolbar->AddChild<UI::Icon>(UI::EUIIcon::Separator, 16.0f);
-            sep2->GetStyleOverride().SetContentColor(Color(0.4f, 0.4f, 0.4f, 1.0f));
             sep2->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(12.0f, 0.0f));
 
-            _txt_zoom_label = toolbar->AddChild<UI::Text>("100%");
-            _txt_zoom_label->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            _txt_zoom_label = toolbar->AddChild<EditorText>("100%");
+            StyleEditorText(_txt_zoom_label, true);
             _txt_zoom_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(44.0f, 0.0f));
 
             _btn_fit = toolbar->AddChild<UI::Button>("Fit");
@@ -1372,7 +1348,7 @@ namespace Ailu
             _btn_1to1->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(32.0f, 0.0f));
             _btn_1to1->OnMouseClick() += [this](UI::UIEvent& e) { if (_preview) _preview->ResetZoom(); RefreshPreview(); e._is_handled = true; };
 
-            auto* spacer = toolbar->AddChild<UI::Text>("");
+            auto* spacer = toolbar->AddChild<EditorText>("");
             spacer->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         }
 
@@ -1384,24 +1360,24 @@ namespace Ailu
             left->SetPadding(UI::Padding(4.0f));
 
             AddSectionTitle(left, "Asset Info");
-            _txt_asset_name = left->AddChild<UI::Text>("-");
-            _txt_asset_name->_color = Color(0.8f, 0.8f, 0.8f, 1.0f);
+            _txt_asset_name = left->AddChild<EditorText>("-");
+            StyleEditorText(_txt_asset_name);
             _txt_asset_name->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 16.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
 
-            auto* pl = left->AddChild<UI::Text>("Path:"); pl->_color = Color(0.5f, 0.5f, 0.5f, 1.0f); pl->FontSize(11.0f);
+            auto* pl = left->AddChild<EditorText>("Path:"); StyleEditorText(pl, true); pl->FontSize(11.0f);
             pl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 2.0f, 0.0f, 0.0f));
-            _txt_asset_path = left->AddChild<UI::Text>("-"); _txt_asset_path->_color = Color(0.6f, 0.6f, 0.6f, 1.0f); _txt_asset_path->FontSize(11.0f);
+            _txt_asset_path = left->AddChild<EditorText>("-"); StyleEditorText(_txt_asset_path, true); _txt_asset_path->FontSize(11.0f);
             _txt_asset_path->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
 
-            auto* gl = left->AddChild<UI::Text>("GUID:"); gl->_color = Color(0.5f, 0.5f, 0.5f, 1.0f); gl->FontSize(11.0f);
+            auto* gl = left->AddChild<EditorText>("GUID:"); StyleEditorText(gl, true); gl->FontSize(11.0f);
             gl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 2.0f, 0.0f, 0.0f));
-            _txt_asset_guid = left->AddChild<UI::Text>("-"); _txt_asset_guid->_color = Color(0.5f, 0.5f, 0.5f, 1.0f); _txt_asset_guid->FontSize(10.0f);
+            _txt_asset_guid = left->AddChild<EditorText>("-"); StyleEditorText(_txt_asset_guid, true); _txt_asset_guid->FontSize(10.0f);
             _txt_asset_guid->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
 
-            _txt_asset_type = left->AddChild<UI::Text>("-"); _txt_asset_type->_color = Color(0.6f, 0.6f, 0.6f, 1.0f);
+            _txt_asset_type = left->AddChild<EditorText>("-"); StyleEditorText(_txt_asset_type, true);
             _txt_asset_type->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
 
-            auto* sep = left->AddChild<UI::Border>(); sep->_bg_color = Color(0.3f, 0.3f, 0.3f, 1.0f);
+            auto* sep = left->AddChild<UI::Border>(); ApplyEditorSurface(sep);
             sep->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 1.0f)).Margin(Vector4f(0.0f, 6.0f, 0.0f, 6.0f));
 
             AddSectionTitle(left, "Texture");
@@ -1409,9 +1385,9 @@ namespace Ailu
             auto make_row = [&](const String& lbl, UI::Text*& out) {
                 auto* r = left->AddChild<UI::HorizontalBox>();
                 r->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 16.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
-                auto* l = r->AddChild<UI::Text>(lbl); l->_color = Color(0.5f, 0.5f, 0.5f, 1.0f); l->FontSize(11.0f);
+                auto* l = r->AddChild<EditorText>(lbl); StyleEditorText(l, true); l->FontSize(11.0f);
                 l->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(44.0f, 0.0f));
-                out = r->AddChild<UI::Text>("-"); out->_color = Color(0.6f, 0.6f, 0.6f, 1.0f); out->FontSize(11.0f);
+                out = r->AddChild<EditorText>("-"); StyleEditorText(out, true); out->FontSize(11.0f);
                 out->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             };
             make_row("Name:", _txt_tex_name);
@@ -1425,7 +1401,7 @@ namespace Ailu
         void SpriteAssetEditor::BuildSpriteListSection(UI::VerticalBox* parent)
         {
             auto* sep = parent->AddChild<UI::Border>();
-            sep->_bg_color = Color(0.3f, 0.3f, 0.3f, 1.0f);
+            ApplyEditorSurface(sep);
             sep->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 1.0f)).Margin(Vector4f(0.0f, 6.0f, 0.0f, 6.0f));
 
@@ -1459,7 +1435,6 @@ namespace Ailu
             _sprite_list->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                 .Margin(Vector4f(0.0f, 4.0f, 0.0f, 0.0f));
             _sprite_list->SetStyleId("DropdownPopup");
-            _sprite_list->SetBorder(Color(0.25f, 0.26f, 0.29f, 1.0f), 1.0f);
             _sprite_list->_on_item_clicked += [this](UI::UIElement *, i32 index)
             {
                 SelectSprites(_sprite_list->GetSelectedIndices(), index);
@@ -1487,12 +1462,12 @@ namespace Ailu
         {
             right->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(right, "Sprite");
-            _txt_multi_selection_notice = right->AddChild<UI::Text>("Multiple selection editing is not supported.");
-            _txt_multi_selection_notice->_color = Color(1.0f, 0.75f, 0.25f, 1.0f);
+            _txt_multi_selection_notice = right->AddChild<EditorText>("Multiple selection editing is not supported.");
+            _txt_multi_selection_notice->GetStyleOverride().SetContentColor(Color(1.0f, 0.75f, 0.25f, 1.0f));
             _txt_multi_selection_notice->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 30.0f)).Margin(Vector4f(4.0f, 2.0f, 4.0f, 4.0f));
             _txt_multi_selection_notice->SetVisible(false);
-            auto *name_row = AddPropertyRow(right, "Name");
+            auto *name_row = AddAssetPropertyRow(right, "Name", 50.0f);
             _sprite_name_input = name_row->AddChild<UI::InputBlock>("");
             _sprite_name_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _sprite_name_input->_on_content_changed += [this](String value)
@@ -1525,8 +1500,8 @@ namespace Ailu
             auto* ti = tr->AddChild<UI::VerticalBox>();
             ti->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).Margin(Vector4f(6.0f, 0.0f, 0.0f, 0.0f));
 
-            _txt_tex_field = ti->AddChild<UI::Text>("None");
-            _txt_tex_field->_color = Color(0.8f, 0.8f, 0.8f, 1.0f);
+            _txt_tex_field = ti->AddChild<EditorText>("None");
+            StyleEditorText(_txt_tex_field);
             _txt_tex_field->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 18.0f));
 
             auto* br = ti->AddChild<UI::HorizontalBox>();
@@ -1547,8 +1522,7 @@ namespace Ailu
                 root->Thickness(1.0f);
                 root->CornerRadius(4.0f);
                 root->SetPadding(UI::Padding(5.0f));
-                root->_bg_color = Color(0.095f, 0.10f, 0.11f, 0.98f);
-                root->_border_color = Color(0.45f, 0.50f, 0.56f, 0.85f);
+                root->SetStyleId("Popup");
 
                 auto* layout = root->AddChild<UI::VerticalBox>();
                 layout->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
@@ -1623,11 +1597,11 @@ namespace Ailu
 
                     if (visible_count == 0)
                     {
-                        auto empty = MakeRef<UI::Text>(needle.empty() ? "No textures found" : "No matching textures");
+                        auto empty = MakeRef<EditorText>(needle.empty() ? "No textures found" : "No matching textures");
                         list->AddItem(empty);
                         empty->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                             .Size({0.0f, kItemHeight}).Margin({6.0f, 4.0f, 6.0f, 4.0f});
-                        empty->_color = Color(0.55f, 0.55f, 0.55f, 1.0f);
+                        StyleEditorText(empty.get(), true);
                     }
                 };
 
@@ -1672,8 +1646,8 @@ namespace Ailu
         {
             AddSectionTitle(parent, "UV Rect");
 
-            auto* nl = parent->AddChild<UI::Text>("Normalized");
-            nl->_color = Color(0.5f, 0.5f, 0.5f, 1.0f); nl->FontSize(11.0f);
+            auto* nl = parent->AddChild<EditorText>("Normalized");
+            StyleEditorText(nl, true); nl->FontSize(11.0f);
             nl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 2.0f, 0.0f, 0.0f));
 
             _uv_norm_x = AddLabeledInput(parent, "X", _editing._uv_rect.x);
@@ -1687,8 +1661,8 @@ namespace Ailu
             _uv_norm_w->_on_content_changed += on_norm(_editing._uv_rect.z);
             _uv_norm_h->_on_content_changed += on_norm(_editing._uv_rect.w);
 
-            auto* pl = parent->AddChild<UI::Text>("Pixels");
-            pl->_color = Color(0.5f, 0.5f, 0.5f, 1.0f); pl->FontSize(11.0f);
+            auto* pl = parent->AddChild<EditorText>("Pixels");
+            StyleEditorText(pl, true); pl->FontSize(11.0f);
             pl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size(Vector2f(0.0f, 14.0f)).Margin(Vector4f(4.0f, 6.0f, 0.0f, 0.0f));
 
             _uv_pix_x = AddLabeledInput(parent, "X", 0.0f);
@@ -1807,9 +1781,9 @@ namespace Ailu
         {
             status_bar->SetPadding(UI::Padding(6.0f, 2.0f, 6.0f, 2.0f));
             auto* border = dynamic_cast<UI::Border*>(status_bar->GetParent());
-            if (border) { border->_bg_color = Color(0.14f, 0.15f, 0.16f, 1.0f); border->Thickness(Vector4f(0.0f, 1.0f, 0.0f, 0.0f)); border->_border_color = Color(0.25f, 0.26f, 0.28f, 1.0f); }
-            _status_text = status_bar->AddChild<UI::Text>("Ready");
-            _status_text->_color = Color(0.55f, 0.55f, 0.55f, 1.0f);
+            if (border) { ApplyEditorSurface(border); border->Thickness(Vector4f(0.0f, 1.0f, 0.0f, 0.0f)); }
+            _status_text = status_bar->AddChild<EditorText>("Ready");
+            StyleEditorText(_status_text, true);
             _status_text->FontSize(11.0f);
             _status_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         }
@@ -1871,7 +1845,7 @@ namespace Ailu
             {
                 DrawBackground(r, cr);
                 r.DrawText("No sprite selected.", Vector2f(cr.x + 16.0f, cr.y + cr.w * 0.5f - 8.0f),
-                           Matrix4x4f::Identity(), 14.0f, Color(0.7f, 0.7f, 0.7f, 1.0f));
+                           Matrix4x4f::Identity(), 14.0f, EditorThemeTextColor());
             }
             else if (_editor && _editor->_selected_sprite_indices.size() > 1u)
             {

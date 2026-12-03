@@ -124,9 +124,6 @@ initializer._size = sizeof(Ailu::EAssetDependencyType);
 initializer._str_to_enum_lut["kRuntime"] = 0;
 initializer._str_to_enum_lut["kBuild"] = 1;
 initializer._str_to_enum_lut["kBuildAndRuntime"] = 2;
-initializer._str_to_enum_lut["kHard"] = 0;
-initializer._str_to_enum_lut["kSoft"] = 0;
-initializer._str_to_enum_lut["kEditorOnly"] = 0;
 s_enum_type_EAssetDependencyType = std::make_unique<Ailu::Enum>(initializer);
 Ailu::Enum::RegisterEnum(s_enum_type_EAssetDependencyType.get());
 }

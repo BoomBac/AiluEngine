@@ -6,7 +6,7 @@
         "_asset_name": "Goal",
         "_dependencies": [{
                 "_guid": "3076afcb-412f-4a7d-981b-50de968d7ce7",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "3076afcb-412f-4a7d-981b-50de968d7ce7",

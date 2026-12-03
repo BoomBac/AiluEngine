@@ -1302,10 +1302,18 @@ namespace Ailu
                     std::iota(primitive_data._indices.begin(), primitive_data._indices.end(), 0u);
                 }
 
-                // The renderer uses D3D12's default clockwise front-face convention.
-                // After the glTF right-handed to engine left-handed conversion flips Z,
-                // the imported triangle order already matches the engine's visible side.
-                // Rewriting indices here would invert front faces relative to the mesh normals.
+                // Baking the node transform and flipping Z changes orientation by -det(world).
+                // Keep geometric normals aligned with inverse-transpose transformed glTF normals;
+                // a mirrored node already cancels the Z reflection and must not be flipped twice.
+                const auto &world = instance._world_matrix;
+                const f32 world_determinant = world[0] * (world[5] * world[10] - world[9] * world[6]) -
+                                              world[4] * (world[1] * world[10] - world[9] * world[2]) +
+                                              world[8] * (world[1] * world[6] - world[5] * world[2]);
+                if (world_determinant >= 0.0f)
+                {
+                    for (size_t index = 0u; index + 2u < primitive_data._indices.size(); index += 3u)
+                        std::swap(primitive_data._indices[index + 1u], primitive_data._indices[index + 2u]);
+                }
 
                 if (!primitive_data._positions.empty())
                 {

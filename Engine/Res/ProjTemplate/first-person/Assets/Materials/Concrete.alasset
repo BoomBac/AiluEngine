@@ -7,19 +7,19 @@
     "_dependencies": [
       {
         "_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       },
       {
         "_guid": "541e49c8-4708-51c8-a32e-494b70f58607",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       },
       {
         "_guid": "c44762e5-4d8c-58d2-ad88-6fab1041711d",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       },
       {
         "_guid": "d56611ab-ea60-5012-a657-205783edcf21",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       }
     ]
   },

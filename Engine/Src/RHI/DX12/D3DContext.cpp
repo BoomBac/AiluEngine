@@ -1334,22 +1334,7 @@ namespace Ailu::RHI::DX12
         log_initialize_stage("command_worker");
     }
 
-    void D3DContext::TryReleaseUnusedResources()
-    {
-        if (!_global_tracked_resource.empty())
-        {
-            u64 origin_res_num = _global_tracked_resource.size();
-            auto it = _global_tracked_resource.lower_bound(_frame_count);
-            if (it != _global_tracked_resource.end()) { _global_tracked_resource.erase(_global_tracked_resource.begin(), it); }
-            else
-                _global_tracked_resource.clear();
 
-            origin_res_num -= _global_tracked_resource.size();
-            if (origin_res_num > 0) LOG_MODULE_DEBUG(ELogModule::kRHI, "Release unused upload buffer with num {}.", origin_res_num);
-        }
-        g_pRenderTexturePool->TryCleanUp();
-        if (auto num = D3DDescriptorMgr::Get().ReleaseSpace(); num > 0) { LOG_MODULE_DEBUG(ELogModule::kRHI, "Release GPUVisibleDescriptor at with num {}.", num); }
-    }
 
     void D3DContext::TrackResource(ComPtr<ID3D12Resource> resource)
     { _global_tracked_resource.insert(std::make_pair(GetFrameCount(), resource)); }

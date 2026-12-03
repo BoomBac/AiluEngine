@@ -1,7 +1,7 @@
+#include "Framework/Common/Utils.h"
 #include "Widgets/ResourceLifetimeModel.h"
 #include "Render/CoreType.h"
 #include <algorithm>
-#include <cctype>
 #include <unordered_map>
 
 namespace Ailu::Editor
@@ -9,12 +9,6 @@ namespace Ailu::Editor
     using namespace Render::RDG;
     namespace
     {
-        String Lowercase(String value)
-        {
-            for (auto &character : value)
-                character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-            return value;
-        }
     }
 
     u32 ResourceLifetimeModel::AccessMode(Render::EResourceUsage usage)
@@ -148,7 +142,7 @@ namespace Ailu::Editor
 
     void ResourceLifetimeModel::SetFilter(const String &query, u32 type, u32 group_mask, u32 sort, i32 live_pass)
     {
-        const auto lowered = Lowercase(query);
+        const auto lowered = StringUtils::ToLowerAscii(query);
         if (_query == lowered && _type == type && _group_mask == group_mask && _sort == sort && _live_pass == live_pass)
             return;
         _query = lowered;
@@ -170,7 +164,7 @@ namespace Ailu::Editor
             const auto &resource = _snapshot->_resources[row._resource_index];
             if ((_group_mask & (1u << row._group)) == 0u || (_type == 1u && !resource._is_texture) || (_type == 2u && resource._is_texture))
                 continue;
-            if (!_query.empty() && Lowercase(resource._name).find(_query) == String::npos)
+            if (!_query.empty() && StringUtils::ToLowerAscii(resource._name).find(_query) == String::npos)
                 continue;
             if (_live_pass >= 0 && (row._first_use < 0 || _live_pass < row._first_use || _live_pass > row._last_use))
                 continue;

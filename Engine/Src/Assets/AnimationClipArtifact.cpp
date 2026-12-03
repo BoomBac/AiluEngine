@@ -1,3 +1,4 @@
+#include "BinaryBlob.h"
 #include "Assets/AnimationClipArtifact.h"
 
 #include "Animation/TransformTrack.h"
@@ -7,6 +8,11 @@
 
 namespace Ailu
 {
+    using AssetBinary::AppendValue;
+    using AssetBinary::ReadValue;
+    using AssetBinary::AppendString;
+    using AssetBinary::ReadString;
+
     namespace
     {
         enum : u32
@@ -19,41 +25,6 @@ namespace Ailu
             kSpriteFramesSection = 6u,
             kEventsSection = 7u,
         };
-
-        template<typename T>
-        void AppendValue(Vector<u8> &data, const T &value)
-        {
-            const size_t offset = data.size();
-            data.resize(offset + sizeof(T));
-            std::memcpy(data.data() + offset, &value, sizeof(T));
-        }
-
-        template<typename T>
-        bool ReadValue(std::span<const u8> data, size_t &offset, T &value)
-        {
-            if (offset > data.size() || data.size() - offset < sizeof(T))
-                return false;
-            std::memcpy(&value, data.data() + offset, sizeof(T));
-            offset += sizeof(T);
-            return true;
-        }
-
-        void AppendString(Vector<u8> &data, const String &value)
-        {
-            const u32 size = static_cast<u32>(value.size());
-            AppendValue(data, size);
-            data.insert(data.end(), value.begin(), value.end());
-        }
-
-        bool ReadString(std::span<const u8> data, size_t &offset, String &value)
-        {
-            u32 size = 0u;
-            if (!ReadValue(data, offset, size) || size > data.size() - offset)
-                return false;
-            value.assign(reinterpret_cast<const char *>(data.data() + offset), size);
-            offset += size;
-            return true;
-        }
 
         void AppendGuid(Vector<u8> &data, const Guid &guid)
         {

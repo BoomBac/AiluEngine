@@ -9,27 +9,6 @@ namespace Ailu
 {
     namespace Editor
     {
-        namespace
-        {
-            String EscapeJsonString(StringView value)
-            {
-                String out;
-                for (const char c : value)
-                {
-                    switch (c)
-                    {
-                        case '"': out += "\\\""; break;
-                        case '\\': out += "\\\\"; break;
-                        case '\n': out += "\\n"; break;
-                        case '\r': out += "\\r"; break;
-                        case '\t': out += "\\t"; break;
-                        default: out += c; break;
-                    }
-                }
-                return out;
-            }
-        }// namespace
-
         std::filesystem::path AutomationSession::SessionFilePath(const std::filesystem::path &project_root)
         {
             return project_root / ".ailu" / "editor_session.json";
@@ -48,24 +27,16 @@ namespace Ailu
             if (ec)
                 return false;
 
-            std::ostringstream ss;
-            ss << "{\n";
-            ss << "  \"pid\": " << info._pid << ",\n";
-            ss << "  \"session_id\": \"" << EscapeJsonString(info._session_id) << "\",\n";
-            ss << "  \"pipe_name\": \"" << EscapeJsonString(info._pipe_name) << "\",\n";
-            ss << "  \"project_path\": \"" << EscapeJsonString(info._project_path) << "\",\n";
-            ss << "  \"editor_version\": \"" << EscapeJsonString(info._editor_version) << "\"";
-            if (!component_identity.IsNull())
-                ss << ",\n  \"componentIdentity\": " << AutomationJson::Write(component_identity);
-            if (!engine_identity.IsNull())
-                ss << ",\n  \"engineIdentity\": " << AutomationJson::Write(engine_identity);
-            ss << '\n';
-            ss << "}\n";
+            AutomationObject record{{"pid", AutomationValue(static_cast<u64>(info._pid))},
+                                    {"session_id", AutomationValue(info._session_id)}, {"pipe_name", AutomationValue(info._pipe_name)},
+                                    {"project_path", AutomationValue(info._project_path)}, {"editor_version", AutomationValue(info._editor_version)}};
+            if (!component_identity.IsNull()) record.emplace("componentIdentity", std::move(component_identity));
+            if (!engine_identity.IsNull()) record.emplace("engineIdentity", std::move(engine_identity));
 
             std::ofstream file(SessionFilePath(project_root), std::ios::trunc);
             if (!file)
                 return false;
-            file << ss.str();
+            file << AutomationJson::Write(AutomationValue(std::move(record))) << '\n';
             file.flush();
             return file.good();
         }

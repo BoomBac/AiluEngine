@@ -8,7 +8,7 @@ namespace Ailu
 {
     namespace Editor
     {
-        // Registers the destructive tools (require allow_destructive). They run
+        // Registers destructive tools (require trusted destructive-write permission). They run
         // immediately and are not undoable.
         //   scene.delete_entity
         //   scene.save

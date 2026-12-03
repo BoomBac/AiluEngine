@@ -14,10 +14,10 @@
 #include <vector>
 #include <wrl/client.h>
 
-using Microsoft::WRL::ComPtr;
 
 namespace Ailu::RHI::DX12
 {
+    using Microsoft::WRL::ComPtr;
     class AILU_API D3DPipelineCache
     {
     public:

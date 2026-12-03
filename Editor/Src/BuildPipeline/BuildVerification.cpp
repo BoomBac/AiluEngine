@@ -70,10 +70,7 @@ namespace Ailu::Editor::BuildVerification
         }
     }
 
-    Build::PackageVerificationResult VerifyPackage(const WString &package_directory, Build::IBuildReporter *reporter, const String &build_id)
-    {
-        return Build::PackageVerifier::Verify(package_directory, reporter, build_id);
-    }
+
 
     bool ReadPublishedPackageReport(const WString &report_path, WString &package_path, WString &player_path, String &error)
     {

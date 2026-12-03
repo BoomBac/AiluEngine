@@ -438,9 +438,12 @@ namespace Ailu::Tests
                 RequirePool(!single_import || imported != nullptr, "Single-layer imported array allocation returned no texture");
                 auto source = imported ? graph.Import(imported.get()) : graph.CreateResource(desc, "Subresource source");
                 if (single_import)
-                    RequirePool(graph.GetTextureDesc(source)._dimension == ETextureDimension::kTex2DArray &&
-                        imported->GetPhysicalTextureDesc()._array_layers == 1u,
-                        "Imported single-layer array lost its legacy dimension or has the wrong physical layer count");
+                {
+                    const auto request = graph.GetTextureCreateDesc(source);
+                    RequirePool(TextureDimensionFromPoolKey(request._key) == ETextureDimension::kTex2DArray &&
+                        request._key._resource._array_layers == 1u && imported->GetPhysicalTextureDesc()._array_layers == 1u,
+                        "Imported single-layer array lost its canonical view topology or physical layer count");
+                }
                 std::array<RDG::RGHandle, 2> outputs;
                 for (u32 phase = 0u; phase < 2u; ++phase)
                     graph.AddPass(phase == 0u ? "Subresource initialize" : "Subresource overwrite", RDG::PassDesc{},

@@ -1,6 +1,6 @@
+#include "Framework/Common/Utils.h"
 #include "Widgets/RenderGraphCanvasModel.h"
 #include <algorithm>
-#include <cctype>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -11,14 +11,7 @@ namespace Ailu::Editor
 
     namespace
     {
-        String Lowercase(String value)
-        {
-            for (auto &character : value)
-                character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-            return value;
-        }
-
-        bool Contains(const String &value, const String &query) { return query.empty() || Lowercase(value).find(query) != String::npos; }
+        bool Contains(const String &value, const String &query) { return query.empty() || StringUtils::ToLowerAscii(value).find(query) != String::npos; }
         u64 HandleKey(RGHandle handle) { return (static_cast<u64>(handle._id) << 32u) | handle._version; }
 
         bool SameAccess(const RenderGraphAccessSnapshot &left, const RenderGraphAccessSnapshot &right)
@@ -268,7 +261,7 @@ namespace Ailu::Editor
 
     void RenderGraphCanvasModel::SetFilter(const String &pass_query, const String &resource_query, u32 type_mask, bool show_internal)
     {
-        const String lowered_pass = Lowercase(pass_query), lowered_resource = Lowercase(resource_query);
+        const String lowered_pass = StringUtils::ToLowerAscii(pass_query), lowered_resource = StringUtils::ToLowerAscii(resource_query);
         if (_pass_query == lowered_pass && _resource_query == lowered_resource && _type_mask == type_mask && _show_internal == show_internal)
             return;
         _pass_query = lowered_pass;

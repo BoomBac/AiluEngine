@@ -14,15 +14,7 @@ namespace Ailu
 {
     namespace Editor
     {
-        struct PopupMenuAction
-        {
-            String _label;
-            std::function<void()> _on_click;
-            bool _is_destructive = false;
-            Vector<PopupMenuAction> _children;
-            bool _is_enabled = true;
-            bool _is_separator = false;
-        };
+        using PopupMenuAction = UI::MenuEntry;
 
         struct PopupDialogAction
         {

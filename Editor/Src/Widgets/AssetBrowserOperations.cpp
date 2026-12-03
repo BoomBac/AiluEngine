@@ -36,17 +36,6 @@ namespace Ailu
     {
         namespace
         {
-            String TrimNameCopyInternal(const String &value)
-            {
-                size_t begin = 0;
-                size_t end = value.size();
-                while (begin < end && std::isspace(static_cast<unsigned char>(value[begin])))
-                    ++begin;
-                while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1])))
-                    --end;
-                return value.substr(begin, end - begin);
-            }
-
             bool HasInvalidFileNameChars(const String &value)
             {
                 static const String kInvalidChars = "\\/:*?\"<>|";
@@ -220,12 +209,12 @@ namespace Ailu
 
         String TrimNameCopy(const String &value)
         {
-            return TrimNameCopyInternal(value);
+            return StringUtils::Trim(value);
         }
 
         std::optional<String> ValidateEntryName(const String &value)
         {
-            const String trimmed = TrimNameCopyInternal(value);
+            const String trimmed = TrimNameCopy(value);
             if (trimmed.empty())
                 return String("Name cannot be empty.");
             if (trimmed == "." || trimmed == "..")

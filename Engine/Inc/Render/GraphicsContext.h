@@ -82,7 +82,6 @@ namespace Ailu
             /// @param obj
             virtual void CompileShaderAsync(RayTracingShader *shader) = 0;
 
-            virtual void TakeCapture() = 0;
             virtual void TakePixCapture(bool open_ui = true) = 0;
             virtual void TakeRenderDocCapture() = 0;
             virtual void ResizeSwapChain(void* window_handle,const u32 width, const u32 height) = 0;
@@ -91,7 +90,6 @@ namespace Ailu
             virtual IGPUTimer *GetTimer() = 0;
             //主窗口的后缓index
             virtual const u32 CurBackbufIndex() const = 0;
-            virtual void TryReleaseUnusedResources() = 0;
             virtual void ExecuteRHICommandBuffer(RHICommandBuffer *cmd) = 0;
             virtual u64 ExecuteRHICommandBuffers(const Vector<RHICommandBuffer *> &cmds) = 0;
 

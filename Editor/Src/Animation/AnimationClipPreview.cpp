@@ -36,31 +36,12 @@ namespace Ailu::Editor
             return orientation;
         }
 
-        bool GetMeshBounds(Render::Mesh *mesh, Vector3f &center, Vector3f &size)
-        {
-            if (mesh == nullptr || mesh->BoundBox().empty())
-                return false;
-            const AABB &bounds = mesh->BoundBox()[0];
-            center = (bounds._min + bounds._max) * 0.5f;
-            size = bounds._max - bounds._min;
-            size.x = std::max(size.x, 0.001f);
-            size.y = std::max(size.y, 0.001f);
-            size.z = std::max(size.z, 0.001f);
-            return true;
-        }
-
-        bool IsDrawableMesh(Render::Mesh *mesh)
-        {
-            return mesh != nullptr && mesh->GetVertexBuffer() != nullptr && mesh->SubmeshCount() > 0u &&
-                   !mesh->GetIndices(0u).empty();
-        }
-
         Matrix4x4f MakeJointMatrix(Render::Mesh *mesh, const Vector3f &position, f32 radius,
                                    const Matrix4x4f &world_matrix)
         {
             Vector3f center;
             Vector3f size;
-            if (!GetMeshBounds(mesh, center, size))
+            if (!AssetPreviewViewport3D::GetMeshBounds(mesh, center, size))
                 return world_matrix;
             const Vector3f scale{radius * 2.0f / size.x, radius * 2.0f / size.y, radius * 2.0f / size.z};
             const Vector3f offset{-center.x * scale.x, -center.y * scale.y, -center.z * scale.z};
@@ -72,7 +53,7 @@ namespace Ailu::Editor
         {
             Vector3f center;
             Vector3f size;
-            if (!GetMeshBounds(mesh, center, size))
+            if (!AssetPreviewViewport3D::GetMeshBounds(mesh, center, size))
                 return world_matrix;
             const AABB &bounds = mesh->BoundBox()[0];
             const f32 length = Magnitude(direction);
@@ -271,7 +252,7 @@ namespace Ailu::Editor
 
         Vector3f center;
         Vector3f size;
-        if (!GetMeshBounds(_preview_mesh.get(), center, size))
+        if (!AssetPreviewViewport3D::GetMeshBounds(_preview_mesh.get(), center, size))
             return false;
         Vector<Vector3f> joint_positions;
         if (!BuildJointPositions(MatrixTranslation(-center), joint_positions))
@@ -511,11 +492,11 @@ namespace Ailu::Editor
             return;
         if (_trajectory_cylinder == nullptr)
             _trajectory_cylinder = Render::Mesh::s_cylinder.lock();
-        if (!IsDrawableMesh(_trajectory_cylinder.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
             _trajectory_cylinder = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cylinder.alasset");
-        if (!IsDrawableMesh(_trajectory_cylinder.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
             _trajectory_cylinder = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cylinder.alasset");
-        if (!IsDrawableMesh(_trajectory_cylinder.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
             return;
         if (_trajectory_material == nullptr)
         {
@@ -542,11 +523,11 @@ namespace Ailu::Editor
 
         if (_skeleton_sphere == nullptr)
             _skeleton_sphere = Render::Mesh::s_sphere.lock();
-        if (!IsDrawableMesh(_skeleton_sphere.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
-        if (!IsDrawableMesh(_skeleton_sphere.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
-        if (!IsDrawableMesh(_skeleton_sphere.get()))
+        if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             return;
         const u32 current_index = _clip != nullptr && _clip->Duration() > Math::kFloatEpsilon ?
             std::min(static_cast<u32>(_current_time / _clip->Duration() * (_root_motion_trajectory.size() - 1u)),
@@ -640,7 +621,7 @@ namespace Ailu::Editor
 
     void AnimationClipPreview::RenderPreview()
     {
-        if (_preview_mesh == nullptr || !IsDrawableMesh(_preview_mesh.get()))
+        if (_preview_mesh == nullptr || !AssetPreviewViewport3D::IsDrawableMesh(_preview_mesh.get()))
             return;
         _viewport.SetMesh(_preview_mesh.get());
         _viewport.SetShowGrid(_show_grid);
@@ -660,18 +641,18 @@ namespace Ailu::Editor
                 _skeleton_sphere = Render::Mesh::s_sphere.lock();
             if (_skeleton_cone == nullptr)
                 _skeleton_cone = Render::Mesh::s_cone.lock();
-            if (!IsDrawableMesh(_skeleton_sphere.get()))
+            if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
                 _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
-            if (!IsDrawableMesh(_skeleton_cone.get()))
+            if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
                 _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
-            if (!IsDrawableMesh(_skeleton_sphere.get()))
+            if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
                 _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
-            if (!IsDrawableMesh(_skeleton_cone.get()))
+            if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
                 _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
 
             Render::Mesh *sphere = _skeleton_sphere.get();
             Render::Mesh *cone = _skeleton_cone.get();
-            if (IsDrawableMesh(sphere) && IsDrawableMesh(cone))
+            if (AssetPreviewViewport3D::IsDrawableMesh(sphere) && AssetPreviewViewport3D::IsDrawableMesh(cone))
             {
                 if (_skeleton_joint_material == nullptr)
                 {

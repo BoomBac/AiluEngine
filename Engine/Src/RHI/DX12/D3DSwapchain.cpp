@@ -12,6 +12,8 @@
 
 
 
+using namespace Ailu::Render;
+
 namespace Ailu::RHI::DX12
 {
     namespace

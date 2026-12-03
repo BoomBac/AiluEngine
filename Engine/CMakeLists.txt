@@ -18,17 +18,6 @@ set(OUTPUT_ROOT "${AiluBuildPath}/out/engine/lib/x64")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 自定义递归函数
-function(add_source_files_recursive dir)
-        file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS RELATIVE ${dir} ${dir}/*.cpp ${dir}/*.hpp ${dir}/*.h ${dir}/*.inl)
-    foreach(source ${SOURCES})
-        if(IS_DIRECTORY ${dir}/${source})
-            add_source_files_recursive(${dir}/${source})
-        else()
-            list(APPEND PROJECT_SOURCES ${dir}/${source})
-        endif()
-    endforeach()
-    set(PROJECT_SOURCES ${PROJECT_SOURCES} PARENT_SCOPE)
-endfunction()
 
 set(ENGINE_ROOT_PATH ${CMAKE_SOURCE_DIR}/Engine)
 set(AILU_LUA_SOURCES)
@@ -103,8 +92,10 @@ if (AILU_ENABLE_LUA_SCRIPTING)
         endif()
 endif()
 
-add_source_files_recursive(${ENGINE_ROOT_PATH}/Src)
-add_source_files_recursive(${ENGINE_ROOT_PATH}/Inc)
+file(GLOB_RECURSE SRC_SOURCES CONFIGURE_DEPENDS "${ENGINE_ROOT_PATH}/Src/*.cpp" "${ENGINE_ROOT_PATH}/Src/*.hpp" "${ENGINE_ROOT_PATH}/Src/*.h" "${ENGINE_ROOT_PATH}/Src/*.inl")
+list(APPEND PROJECT_SOURCES ${SRC_SOURCES})
+file(GLOB_RECURSE INC_SOURCES CONFIGURE_DEPENDS "${ENGINE_ROOT_PATH}/Inc/*.cpp" "${ENGINE_ROOT_PATH}/Inc/*.hpp" "${ENGINE_ROOT_PATH}/Inc/*.h" "${ENGINE_ROOT_PATH}/Inc/*.inl")
+list(APPEND PROJECT_SOURCES ${INC_SOURCES})
 list(APPEND PROJECT_SOURCES ${AILU_ENGINE_GENERATED_SOURCES})
 # 文件夹结构映射
 # source_group(TREE "${ENGINE_ROOT_PATH}/Src" PREFIX "Src" FILES ${PROJECT_SOURCES})
@@ -112,65 +103,15 @@ list(APPEND PROJECT_SOURCES ${AILU_ENGINE_GENERATED_SOURCES})
 
 aux_source_directory (${ENGINE_ROOT_PATH}/Ext/imgui IMGUI_ROOT)
 aux_source_directory (${ENGINE_ROOT_PATH}/Ext/implot IMPLOT_ROOT)
-set(CORE_MODULE
-        Src/Objects/Type.cpp
-        Inc/Objects/Type.h
-        Inc/Framework/Common/Container.hpp
-        Inc/Framework/Common/EngineConfig.h
-        Inc/Framework/Common/Allocator.hpp
-        Inc/Framework/Common/Allocator.cpp
-        Inc/Framework/Common/StackTrace.cpp
-)
-set(RENDER_MODULE
-        Inc/Render/Gizmo.h
-        Src/Render/Gizmo.cpp
-        Src/Render/FrameResource.cpp
-        Inc/Render/FrameResource.h
-        Src/Render/Features/VoxelGI.cpp
-        Inc/Render/Features/VoxelGI.h
-        Src/Render/Features/GpuTerrain.cpp
-        Src/Render/GfxCommand.cpp
-)
-set(RHI_DX12
-        Inc/RHI/DX12/D3DResource.h
-        Inc/RHI/DX12/D3DResourceStateTracker.h
-        Src/RHI/DX12/D3DResourceStateTracker.cpp
-        Inc/RHI/DX12/D3DQueueResourceStateTracker.h
-        Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
-        Inc/RHI/DX12/GPUResourceManager.h
-        Src/RHI/DX12/GPUResourceManager.cpp)
-set(UI_MODULE
-        Inc/UI/UIFramework.h
-        Src/UI/UIFramework.cpp
-        Src/UI/UIElement.cpp
-        Inc/UI/UIElement.h
-        Src/UI/UISlot.cpp
-        Inc/UI/UISlot.h
-        Src/UI/UIRenderer.cpp
-        Inc/UI/UIRenderer.h)
 set(IMGUI_BACKENDS ${ENGINE_ROOT_PATH}/Ext/imgui/backends/imgui_impl_dx12.cpp;${ENGINE_ROOT_PATH}/Ext/imgui/backends/imgui_impl_win32.cpp)
-set(IMGUIZMO_SRC ${ENGINE_ROOT_PATH}/Ext/ImGuizmo/ImGuizmo.cpp)
-set(DDS_LOADER ${ENGINE_ROOT_PATH}/Ext/dds_loader/DDSTextureLoader12.cpp)
 set(HDR_LOADER ${ENGINE_ROOT_PATH}/Ext/miniz.cpp)
 set(MINIAUDIO_SRC ${ENGINE_ROOT_PATH}/Ext/miniaudio/miniaudio.c)
-set(ANIM_MODULE
-        Src/Animation/Curve.cpp
-        Inc/Animation/Track.hpp
-        Src/Animation/Track.cpp
-        Inc/Animation/AnimationKeyReducer.h
-        Src/Animation/AnimationKeyReducer.cpp
-        Src/Animation/TransformTrack.cpp
-        Src/Animation/Solver.cpp "Src/Animation/BlendSpace.cpp")
-set(IMNODE Ext/imnodes/imnodes.cpp Ext/imnodes/imnodes.h Ext/imnodes/imnodes_internal.h)
 if(NOT AILU_WITH_IMGUI)
         list(FILTER PROJECT_SOURCES EXCLUDE REGEX "(^|/)(Framework/ImGui/ImGUILayer|Render/ImGuiRenderer)[.]cpp$")
         set(IMGUI_ROOT)
         set(IMPLOT_ROOT)
         set(IMGUI_BACKENDS)
-        set(IMGUIZMO_SRC)
-        set(IMNODE)
 endif()
-# set(IMGUI_PLOT ${ENGINE_ROOT_PATH}/Ext/implot/implot.cpp ${ENGINE_ROOT_PATH}/Ext/implot/implot_items.cpp)
 # 禁用特定文件的预编译头
 # 使用 file(GLOB_RECURSE) 获取所有源文件
 file(GLOB_RECURSE NO_PCH_SOURCES "${ENGINE_ROOT_PATH}/Ext/imgui/*.cpp")
@@ -182,7 +123,6 @@ if (AILU_LUA_SOURCES)
         set_source_files_properties(${AILU_LUA_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
-set_source_files_properties(IMGUIZMO_SRC PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set_source_files_properties(${MINIAUDIO_SRC} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 # set_source_files_properties(IMGUI_BACKENDS PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
@@ -190,30 +130,16 @@ set(ENGINE_THIRD_PARTY_SOURCES
         ${IMGUI_ROOT}
         ${IMPLOT_ROOT}
         ${IMGUI_BACKENDS}
-        ${IMGUIZMO_SRC}
-        ${DDS_LOADER}
         ${HDR_LOADER}
         ${MINIAUDIO_SRC}
-        ${IMNODE}
         ${AILU_LUA_SOURCES}
         ${ENGINE_ROOT_PATH}/Ext/tracy/public/TracyClient.cpp)
 set_source_files_properties(${ENGINE_THIRD_PARTY_SOURCES}
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 set_source_files_properties(${AILU_ENGINE_GENERATED_SOURCES}
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-# aux_source_directory (Src engine_src_dir)
-# 为目标添加 include 目录
-
-# add_library (Engine SHARED ${PROJECT_SOURCES};${IMGUI_ROOT};${IMPLOT_ROOT};${IMGUI_BACKENDS};${IMGUIZMO_SRC};${RENDER_MODULE};${RHI_DX12};${UI_MODULE};${DDS_LOADER} ${IMGUI_PLOT} ${ANIM_MODULE}
-# ${HDR_LOADER}
-# "Inc/Scene/Scene.h" "Src/Scene/Scene.cpp" "Inc/Scene/RenderSystem.h" "Src/Scene/RenderSystem.cpp"
-# "Src/Scene/Component.cpp" "Inc/Framework/Parser/DDSParser.h" "Src/Framework/Parser/DDSParser.cpp" "Inc/Physics/PhysicsSystem.h" "Src/Physics/PhysicsSystem.cpp" "Src/Render/Gizmo.cpp" "Inc/Physics/Collision.h" "Src/Physics/Collision.cpp" "Inc/Animation/AnimationSystem.h" "Src/Animation/AnimationSystem.cpp"
-#         Inc/Framework/Common/JobSystem.h
-#         Src/Framework/Common/JobSystem.cpp
-#         Ext/imnodes/imnodes.cpp
-#         Src/Render/Font.cpp)
-set(SOURCE_LIST ${PROJECT_SOURCES};${IMGUI_ROOT};${IMPLOT_ROOT};${IMGUI_BACKENDS};${IMGUIZMO_SRC};${RENDER_MODULE};${RHI_DX12};${UI_MODULE};${DDS_LOADER} ${IMGUI_PLOT} ${ANIM_MODULE}
-${HDR_LOADER} ${MINIAUDIO_SRC} ${IMNODE} ${AILU_LUA_SOURCES} "Ext/tracy/public/TracyClient.cpp")
+set(SOURCE_LIST ${PROJECT_SOURCES} ${ENGINE_THIRD_PARTY_SOURCES})
+list(REMOVE_DUPLICATES SOURCE_LIST)
 
 # AiluMath owns these implementations; Engine and its consumers share the static target.
 list(FILTER SOURCE_LIST EXCLUDE REGEX "/Src/Framework/Math/(MatrixMath|Projection|QuaternionMatrix|TransformMath|Geometry)\\.cpp$")
@@ -240,7 +166,6 @@ endif()
 target_include_directories(Engine PUBLIC ${AILU_EXT_PACKAGES_DIR}/fbxsdk)
 target_include_directories(Engine PUBLIC ${AILU_EXT_PACKAGES_DIR}/fbxsdk/include)
 if(AILU_WITH_IMGUI)
-        target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/ImGuizmo)
         target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/implot)
 endif()
 target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/rapidjson)

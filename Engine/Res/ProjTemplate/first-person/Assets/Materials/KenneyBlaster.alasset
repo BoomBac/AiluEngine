@@ -7,11 +7,11 @@
     "_dependencies": [
       {
         "_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       },
       {
         "_guid": "b959b09c-48c8-50b7-a112-f4194da89118",
-        "_type": "kSoft"
+        "_type": "kRuntime"
       }
     ]
   },

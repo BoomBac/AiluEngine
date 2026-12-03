@@ -60,7 +60,7 @@ elif variant == 'AlphaTest':
     material['_keywords'] = ['ALPHA_TEST']
     material['_float_properties'] = [prop for prop in material['_float_properties'] if prop['_name'] != '_SamplerMask']
     material['_float_properties'] = [prop for prop in material['_float_properties'] if prop['_name'] != '_SamplerMask']
-    material['_header']['_dependencies'].append({'_guid': texture_guid, '_type': 'kSoft'})
+    material['_header']['_dependencies'].append({'_guid': texture_guid, '_type': 'kRuntime'})
     for prop in material['_uint_properties']:
         if prop['_name'] == '_SamplerMask':
             prop['_value'] = 1

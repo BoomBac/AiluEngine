@@ -5,12 +5,12 @@
 #include "Render/Buffer.h"
 #include "Render/ResourcePool.h"
 #include "Render/Texture.h"
-#include "Render/LegacyTexture.h"
 #include "Render/RenderGraph/RelativeExtent.h"
 #include "RenderGraphFwd.h"
 #include "RenderGraphSnapshot.h"
 
 #include <algorithm>
+#include <variant>
 
 namespace Ailu::Render
 {
@@ -205,6 +205,8 @@ namespace Ailu::Render::RDG
         RGHandle CreateResource(const TextureDesc &desc, const String &name);
         RGHandle CreateResource(TextureDesc desc, const RelativeExtentDesc &relative, u32 viewport_width, u32 viewport_height, const String &name);
         RGHandle CreateResource(const BufferDesc &desc, const String &name);
+        RGHandle CreateResource(const TextureCreateDesc &desc, const String &name);
+        RGHandle CreateResource(const BufferCreateDesc &desc, const String &name);
         // Import borrows the wrapper through graph recording. The existing command/registry protocol retains native resources through their fence.
         RGHandle Import(GpuResource *external);
         // Returns a borrowed physical resource. A transient keeps its graph-owned pool lease until EndFrame; this never transfers ownership.
@@ -215,7 +217,7 @@ namespace Ailu::Render::RDG
         String GetResourceName(RGHandle handle) const;
         // Stable logical role label for this graph only; never renames the physical Texture or weakens access identity checks.
         void SetResourceDebugName(RGHandle handle, StringView name);
-        TextureDesc GetTextureDesc(RGHandle handle) const;
+        TextureCreateDesc GetTextureCreateDesc(RGHandle handle) const;
         bool GetPhysicalTextureDesc(RGHandle handle, RHI::TextureDesc &out_desc) const;
         void SetTextureDebugSemantic(RGHandle handle, EVolumeTextureAlphaInterpretation meaning);
         EVolumeTextureAlphaInterpretation GetTextureDebugSemantic(RGHandle handle) const;
@@ -317,8 +319,8 @@ namespace Ailu::Render::RDG
     private:
     private:
         using PassPool = TResourcePool<RenderPass>;
-        using TexturePool = THashableResourcePool<TextureDesc, Texture, LegacyTexturePoolHasher, LegacyTexturePoolEqual>;
-        using BufferPool = THashableResourcePool<BufferDesc, GPUBuffer>;
+        using TexturePool = THashableResourcePool<TexturePoolKey, Texture, TexturePoolKeyHash, TexturePoolKeyEqual>;
+        using BufferPool = THashableResourcePool<BufferCreateDesc, GPUBuffer, BufferCreateDescHash, BufferCreateDescEqual>;
         struct ResourceVersion
         {
             RGHandle _handle;
@@ -331,19 +333,21 @@ namespace Ailu::Render::RDG
         {
         public:
             ResourceNode() {}
-            ResourceNode(StringView name) : _name(name), _tex_desc(), _extern_raw_res(nullptr), _flag(0u) {};
-            ResourceNode(const TextureDesc &desc, StringView name) : _tex_desc(desc), _name(name), _is_transient(true)
+            ResourceNode(StringView name) : _name(name), _extern_raw_res(nullptr), _flag(0u) {};
+            ResourceNode(const TextureCreateDesc &desc, StringView name) : _name(name), _creation(desc), _flag(0u)
             {
+                _is_transient = true;
                 _is_tex = true;
-                _is_render_output = ((bool) desc._is_color_target) | ((bool) desc._is_depth_target);
+                const auto &physical = desc._key._resource;
+                _is_render_output = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment);
                 _is_external = false;
-                const auto physical = RequireRhiTextureDesc(desc);
                 _mip_count = physical._mip_levels;
                 _array_slice_count = physical._array_layers;
-                _is_depth_resource = desc._is_depth_target;
+                _is_depth_resource = RHI::HasAnyFlags(RHI::GetFormatInfo(physical._format)._aspects, RHI::EFormatAspect::kDepth);
             };
-            ResourceNode(const BufferDesc &desc, StringView name) :_buffer_desc(desc), _name(name), _is_transient(true)
+            ResourceNode(const BufferCreateDesc &desc, StringView name) : _name(name), _creation(desc), _flag(0u)
             {
+                _is_transient = true;
                 _is_tex = false;
                 _is_render_output = false;
                 _is_external = false;
@@ -361,11 +365,11 @@ namespace Ailu::Render::RDG
                     return _pool_buffer_handle._res;
             }
             String _name;
-            union
-            {
-                TextureDesc _tex_desc;
-                BufferDesc _buffer_desc;
-            };
+            std::variant<TextureCreateDesc, BufferCreateDesc> _creation;
+            TextureCreateDesc &TextureRequest() { return std::get<TextureCreateDesc>(_creation); }
+            const TextureCreateDesc &TextureRequest() const { return std::get<TextureCreateDesc>(_creation); }
+            BufferCreateDesc &BufferRequest() { return std::get<BufferCreateDesc>(_creation); }
+            const BufferCreateDesc &BufferRequest() const { return std::get<BufferCreateDesc>(_creation); }
             union
             {
                 TexturePool::PoolResourceHandle _pool_tex_handle;
@@ -537,6 +541,8 @@ namespace Ailu::Render::RDG
         {
             return _graph->CreateResource(desc, name);
         }
+        RGHandle AllocTexture(const TextureCreateDesc &desc, const String &name) { return _graph->CreateResource(desc, name); }
+        RGHandle AllocBuffer(const BufferCreateDesc &desc, const String &name) { return _graph->CreateResource(desc, name); }
 
         void SetGlobalTextureAfterPass(ShaderPropertyId property_id, RGHandle handle)
         {

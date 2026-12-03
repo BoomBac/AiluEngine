@@ -3,6 +3,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Assets/Asset.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Mesh.h"
 #include "Render/GpuResource.h"
@@ -476,7 +477,7 @@ namespace
         service.ClearTelemetrySnapshots();
     }
 
-    int Run(const std::filesystem::path &out_dir)
+    int Run(const std::filesystem::path &out_dir, const std::filesystem::path &engine_root)
     {
         std::filesystem::create_directories(out_dir);
         const auto run_root = out_dir / "runtime";
@@ -486,6 +487,7 @@ namespace
         LogMgr::Init();
 
         ApplicationInitContext init;
+        init._runtime_engine_root = engine_root.wstring();
         init._require_project = false;
         init._graphics_mode = EApplicationGraphicsMode::kOffscreen;
         init._enable_audio = false;
@@ -525,7 +527,11 @@ namespace
                 mesh->AddCacheMaterial(std::move(material));
                 const auto mesh_id = mesh->ID();
                 const String uri = "engine://__memory_accounting_integration/mesh";
-                ResourceMgr::Get().RegisterResource(uri, mesh);
+                auto mesh_asset = MakeScope<Asset>(Mesh::StaticType(), uri);
+                mesh_asset->_domain = EAssetDomain::kEngine;
+                mesh_asset->_p_obj = mesh;
+                auto *registered_mesh = ResourceMgr::Get().RegisterAsset(std::move(mesh_asset));
+                Check(registered_mesh != nullptr, "accounting Mesh fixture registers with its persistent owner");
 
                 mesh->Apply();
                 GraphicsContext::Get().EndFrame();
@@ -646,7 +652,7 @@ namespace
                 Check(service.TelemetrySnapshotCacheCount() == cache_before, "snapshot cache cleanup restores its prior bounded size");
 
                 WriteReport(out_dir, inventory, mesh_id, quick, detailed, inventory_without_objects, inventory_with_objects);
-                ResourceMgr::Get().UnRegisterResource(uri);
+                ResourceMgr::Get().UnRegisterAsset(registered_mesh);
                 mesh.reset();
                 GraphicsContext::Get().WaitForGpu();
                 GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());
@@ -667,9 +673,13 @@ namespace
 int main(int argc, char **argv)
 {
     std::filesystem::path out_dir = L"F:/AiluEngine/TestArtifacts/MemoryAccounting_20261202/M4/integration-smoke";
+    std::filesystem::path engine_root;
     for (int index = 1; index + 1 < argc; ++index)
+    {
         if (std::string_view(argv[index]) == "--out") out_dir = argv[index + 1];
-    const auto result = Run(out_dir);
+        else if (std::string_view(argv[index]) == "--engine-root") engine_root = argv[index + 1];
+    }
+    const auto result = Run(out_dir, engine_root);
     std::cout << "MemoryAccountingIntegrationSmoke checks=" << s_checks << " failures=" << s_failures << '\n';
     return result;
 }

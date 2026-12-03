@@ -1,10 +1,11 @@
 #pragma once
 
 #include "Framework/Common/Application.h"
-#include "Render/LegacyTexture.h"
+#include "Assets/TextureArtifact.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 #include "RhiFramePoolValidation.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -14,6 +15,74 @@ namespace Ailu::Tests
 {
     namespace TextureIntegrationDetail
     {
+        inline void CheckImportedMipBytes(Render::Texture2D *texture, u8 expected_byte, u32 &checks)
+        {
+            using namespace Render;
+            using namespace RHI::DX12;
+            auto &context = GraphicsContext::Get();
+            auto *device = static_cast<D3DContext &>(context).GetDevice();
+            auto *native = texture->NativeResource().As<ID3D12Resource>();
+            RequirePool(native && native->GetDesc().MipLevels == 2u, "Imported texture native mip count changed");
+            const auto native_desc = native->GetDesc();
+            std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 2> footprints{};
+            std::array<UINT, 2> rows{};
+            std::array<UINT64, 2> row_bytes{};
+            UINT64 total_bytes = 0;
+            device->GetCopyableFootprints(&native_desc, 0, 2, 0, footprints.data(), rows.data(), row_bytes.data(), &total_bytes);
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_READBACK;
+            auto readback_desc = CD3DX12_RESOURCE_DESC::Buffer(total_bytes);
+            Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+            RequirePool(SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &readback_desc,
+                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback))), "Imported texture readback allocation failed");
+            auto command = RHICommandBufferPool::Get("TEX imported partial mip readback");
+            try
+            {
+                texture->RequireState(command.get(), EResourceState::kCopySource);
+                auto *native_command = static_cast<D3DCommandBuffer *>(command.get())->NativeCmdList();
+                for (u32 mip = 0; mip < 2u; ++mip)
+                {
+                    D3D12_TEXTURE_COPY_LOCATION destination{};
+                    destination.pResource = readback.Get();
+                    destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                    destination.PlacedFootprint = footprints[mip];
+                    D3D12_TEXTURE_COPY_LOCATION source{};
+                    source.pResource = native;
+                    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    source.SubresourceIndex = mip;
+                    native_command->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+                }
+                const auto fence = context.ExecuteRHICommandBuffers({command.get()});
+                context.WaitForFence(fence);
+                RequirePool(context.GetFenceValueGPU() >= fence, "Imported texture readback mapped before its completion fence");
+                const D3D12_RANGE range{0, static_cast<SIZE_T>(total_bytes)}, no_write{0, 0};
+                u8 *mapped = nullptr;
+                RequirePool(SUCCEEDED(readback->Map(0, &range, reinterpret_cast<void **>(&mapped))), "Imported texture readback Map failed");
+                bool matches = true;
+                for (u32 mip = 0; mip < 2u; ++mip)
+                {
+                    const u32 expected_width = mip == 0u ? 4u : 2u;
+                    const u32 expected_height = mip == 0u ? 2u : 1u;
+                    RequirePool(rows[mip] == expected_height && row_bytes[mip] == expected_width * 4u,
+                                "Imported partial mip readback footprint changed");
+                    for (u32 row = 0; row < expected_height; ++row)
+                        for (u32 byte = 0; byte < expected_width * 4u; ++byte)
+                        {
+                            matches &= mapped[footprints[mip].Offset + static_cast<u64>(row) * footprints[mip].Footprint.RowPitch + byte] == expected_byte;
+                            ++checks;
+                        }
+                }
+                readback->Unmap(0, &no_write);
+                RequirePool(matches, "Imported partial mip bytes differ from the independent source payload");
+                RHICommandBufferPool::Release(command);
+            }
+            catch (...)
+            {
+                RHICommandBufferPool::Release(command);
+                throw;
+            }
+        }
+
         inline void CheckFloatClear(Render::RenderTexture *texture, const std::array<float, 4> &expected, u32 &checks)
         {
             using namespace Render;
@@ -93,24 +162,28 @@ namespace Ailu::Tests
         legacy._is_linear = false;
         legacy._mip_num = 2;
         const auto original = legacy;
-        auto physical = RequireRhiTextureDesc(legacy);
+        auto request = MakeTextureCreateDesc(legacy);
+        auto physical = request._key._resource;
         require(physical._mip_levels == 4 && legacy == original, "Sampled adapter failed full-chain compatibility or mutated authoring input");
         require(physical._format == RHI::EPixelFormat::kRGBA8Unorm, "Adapter reinterpreted an already-resolved format using authoring sRGB");
         legacy._mip_num = 0;
-        require(RequireRhiTextureDesc(legacy)._mip_levels == 1, "Legacy zero mip must preserve the previous single-mip behavior");
+        require(MakeTextureCreateDesc(legacy)._key._resource._mip_levels == 1, "Legacy zero mip must preserve the previous single-mip behavior");
         legacy._array_size = 0;
         legacy._dimension = ETextureDimension::kTex2DArray;
-        RHI::TextureDesc rejected_desc;
-        require(ToRhiTextureDesc(legacy, rejected_desc) != nullptr, "An explicit legacy array with zero layers must reject");
+        bool zero_array_rejected = false;
+        try { (void)MakeTextureCreateDesc(legacy); }
+        catch (const std::invalid_argument &) { zero_array_rejected = true; }
+        require(zero_array_rejected, "An explicit legacy array with zero layers must reject");
         legacy._array_size = 2;
         legacy._is_color_target = true;
         legacy._mip_num = 2;
-        require(RequireRhiTextureDesc(legacy)._mip_levels == 2, "Attachment mip count must remain explicit");
+        require(MakeTextureCreateDesc(legacy)._key._resource._mip_levels == 2, "Attachment mip count must remain explicit");
         legacy._is_color_target = false;
         legacy._dimension = ETextureDimension::kCubeArray;
         legacy._width = legacy._height = 8;
         legacy._array_size = 2;
-        physical = RequireRhiTextureDesc(legacy);
+        request = MakeTextureCreateDesc(legacy);
+        physical = request._key._resource;
         require(physical._cube_compatible && physical._array_layers == 12 && physical._mip_levels == 1,
                 "Legacy CubeArray face count/single-mip compatibility changed");
         legacy = original;
@@ -128,6 +201,67 @@ namespace Ailu::Tests
         context.WaitForGpu();
         require(sampled->sRGB() && sampled->PixelFormat() == legacy._format, "Physical upload overwrote legacy sampled sRGB authoring");
         sampled.reset();
+
+        TextureArtifact partial_artifact;
+        partial_artifact._desc._width = 4u;
+        partial_artifact._desc._height = 2u;
+        partial_artifact._desc._mip_count = 2u;
+        partial_artifact._desc._array_size = 1u;
+        partial_artifact._desc._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
+        partial_artifact._desc._dimension = ETextureDimension::kTex2D;
+        partial_artifact._desc._is_linear = true;
+        partial_artifact._pixel_data.resize(40u);
+        std::fill(partial_artifact._pixel_data.begin(), partial_artifact._pixel_data.end(), 0x6du);
+        partial_artifact._subresources.resize(2u);
+        partial_artifact._subresources[0] = {0u, 32u};
+        partial_artifact._subresources[1] = {32u, 8u};
+        auto partial_texture = CreateTextureFromArtifact(partial_artifact);
+        require(partial_texture && partial_texture->MipmapLevel() == 2u &&
+                    partial_texture->GetPhysicalTextureDesc()._mip_levels == 2u,
+                "Artifact imports preserve an explicit partial physical mip chain");
+        TextureDesc partial_authoring;
+        partial_authoring._width = 4u;
+        partial_authoring._height = 2u;
+        partial_authoring._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
+        partial_authoring._mip_num = 2u;
+        partial_authoring._is_linear = true;
+        partial_texture->ReCreate(MakeTextureCreateDesc(partial_authoring));
+        require(partial_texture->MipmapLevel() == 2u && partial_texture->GetPhysicalTextureDesc()._mip_levels == 2u &&
+                    partial_texture->ImportedSubresources().size() == 2u,
+                "Texture recreation retains imported subresources and their partial mip count");
+        partial_texture->ApplySync();
+        context.WaitForGpu();
+        const auto partial_native = partial_texture->NativeResource().As<ID3D12Resource>();
+        require(partial_native && partial_native->GetDesc().MipLevels == 2u,
+                "Production texture upload allocates the retained imported physical mip chain");
+        TextureIntegrationDetail::CheckImportedMipBytes(partial_texture.get(), 0x6du, checks);
+        const auto first_imported_upload_revision = partial_texture->UploadRevision();
+        partial_texture->ReCreate(MakeTextureCreateDesc(partial_authoring));
+        require(partial_texture->UploadRevision() == first_imported_upload_revision && partial_texture->MipmapLevel() == 2u &&
+                    partial_texture->GetPhysicalTextureDesc()._mip_levels == 2u,
+                "Uploaded imported texture can recreate while preserving its revision and explicit mip chain");
+        partial_texture->ApplySync();
+        context.WaitForGpu();
+        require(partial_texture->UploadRevision() > first_imported_upload_revision &&
+                    partial_texture->NativeResource().As<ID3D12Resource>()->GetDesc().MipLevels == 2u,
+                "Post-upload imported texture recreation publishes a new native version with the partial mip chain");
+        TextureIntegrationDetail::CheckImportedMipBytes(partial_texture.get(), 0x6du, checks);
+        partial_texture.reset();
+
+        TextureDesc implicit_attachment;
+        implicit_attachment._width = 6u;
+        implicit_attachment._height = 4u;
+        implicit_attachment._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
+        implicit_attachment._is_color_target = false;
+        implicit_attachment._is_depth_target = false;
+        const auto implicit_attachment_original = implicit_attachment;
+        auto implicit_render_texture = RenderTexture::Create(implicit_attachment, "TEX integration implicit color target");
+        require(implicit_render_texture &&
+                    RHI::HasAnyFlags(implicit_render_texture->GetPhysicalTextureDesc()._usage, RHI::ETextureUsage::kColorAttachment) &&
+                    !implicit_attachment._is_color_target && !implicit_attachment._is_depth_target &&
+                    implicit_attachment == implicit_attachment_original,
+                "Legacy RenderTexture creation defaults an unclassified valid format to color without mutating authoring data");
+        implicit_render_texture.reset();
 
         const RDG::RelativeExtentDesc relative{.5f, .25f};
         u32 resolved_width = 0, resolved_height = 0;
@@ -195,9 +329,9 @@ namespace Ailu::Tests
             auto imported_backbuffer = graph.Import(backbuffer);
             require(graph.Import(external.get()) == imported, "Repeated external import produced a second logical identity");
             require(external.use_count() == owner_references, "Graph import unexpectedly acquired external ownership");
-            const auto declared = graph.GetTextureDesc(transient);
+            const auto declared = graph.GetTextureCreateDesc(transient)._key._resource;
             const u32 expected_width = (viewport_width + 1u) / 2u, expected_height = (viewport_height + 3u) / 4u;
-            require(declared._width == expected_width && declared._height == expected_height && declared._fixed_size,
+            require(declared._extent._width == expected_width && declared._extent._height == expected_height,
                     "RG relative adapter did not record an absolute physical extent");
             const std::array<float, 4> expected_color = {.125f * static_cast<float>(iteration + 1), .25f, .75f, 1.f};
             const Color clear(expected_color[0], expected_color[1], expected_color[2], expected_color[3]);

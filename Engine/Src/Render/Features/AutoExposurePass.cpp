@@ -85,8 +85,9 @@ namespace Ailu::Render
             _reduce_exposure_kernel == kInvalidComputeShaderKernelId || !source.IsValid())
             return {};
 
-        const TextureDesc source_desc = graph.GetTextureDesc(source);
-        if (source_desc._width == 0u || source_desc._height == 0u)
+        const auto source_request = graph.GetTextureCreateDesc(source);
+        const auto &source_desc = source_request._key._resource;
+        if (source_desc._extent._width == 0u || source_desc._extent._height == 0u)
             return {};
 
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
@@ -121,12 +122,12 @@ namespace Ailu::Render
             (frame_index <= state._last_render_frame || frame_index != state._last_render_frame + 1u);
         const bool reset_history = !state._has_rendered ||
                                    state._view_id != rendering_data._view._view_id ||
-                                   state._source_width != source_desc._width || state._source_height != source_desc._height ||
+                                   state._source_width != source_desc._extent._width || state._source_height != source_desc._extent._height ||
                                    state._camera_reset_revision != camera_reset_revision || skipped_or_duplicate_frame;
         const bool history_valid = state._history_valid && !reset_history;
         state._view_id = rendering_data._view._view_id;
-        state._source_width = source_desc._width;
-        state._source_height = source_desc._height;
+        state._source_width = source_desc._extent._width;
+        state._source_height = source_desc._extent._height;
         state._camera_reset_revision = camera_reset_revision;
         state._history_valid = history_valid;
 
@@ -167,8 +168,8 @@ namespace Ailu::Render
                 cmd->Dispatch(_shader.get(), _clear_histogram_kernel, 1u, 1u, 1u);
             });
 
-        const u32 sample_width = (source_desc._width + kHistogramSampleStep - 1u) / kHistogramSampleStep;
-        const u32 sample_height = (source_desc._height + kHistogramSampleStep - 1u) / kHistogramSampleStep;
+        const u32 sample_width = (source_desc._extent._width + kHistogramSampleStep - 1u) / kHistogramSampleStep;
+        const u32 sample_height = (source_desc._extent._height + kHistogramSampleStep - 1u) / kHistogramSampleStep;
         const u32 dispatch_x = (sample_width + kHistogramGroupSize - 1u) / kHistogramGroupSize;
         const u32 dispatch_y = (sample_height + kHistogramGroupSize - 1u) / kHistogramGroupSize;
         graph.AddPass("AutoExposureBuildHistogram", compute_pass,
@@ -191,8 +192,8 @@ namespace Ailu::Render
                 _shader->SetTexture(_build_histogram_kernel, "_PreviousExposureEV",
                                     pass_graph.Resolve<Texture>(history_read));
                 _shader->SetBuffer(_build_histogram_kernel, "_Histogram", histogram_buffer);
-                _shader->SetVector("_SourceSize", Vector4f(static_cast<f32>(source_desc._width),
-                                                            static_cast<f32>(source_desc._height), 0.0f, 0.0f));
+                _shader->SetVector("_SourceSize", Vector4f(static_cast<f32>(source_desc._extent._width),
+                                                            static_cast<f32>(source_desc._extent._height), 0.0f, 0.0f));
                 _shader->SetInt("_HistoryValid", pre_exposure_valid ? 1 : 0);
                 _shader->SetVector("_LogRange", Vector4f(kLogLuminanceMinimum, kLogLuminanceMaximum,
                                                           0.0f, 0.0f));

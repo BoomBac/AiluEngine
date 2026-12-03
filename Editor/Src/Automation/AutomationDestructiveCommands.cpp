@@ -19,16 +19,7 @@ namespace Ailu
                 return context._scene != nullptr ? context._scene : SceneMgr::Get().ActiveScene();
             }
 
-            const Asset *FindAssetByGuid(const Guid &guid)
-            {
-                for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-                {
-                    const Asset *asset = it->second.get();
-                    if (asset != nullptr && asset->GetGuid() == guid)
-                        return asset;
-                }
-                return nullptr;
-            }
+
         }// namespace
 
         DeleteEntityCommand::DeleteEntityCommand(Guid scene_guid, Guid entity_guid)
@@ -102,14 +93,14 @@ namespace Ailu
         {
             if (!_asset_guid.IsValid() || _asset_guid.IsEmpty())
                 return {false, AutomationErrors::kInvalidGuid, "asset_guid is invalid"};
-            if (FindAssetByGuid(_asset_guid) == nullptr)
+            if (ResourceMgr::Get().GetAsset(_asset_guid) == nullptr)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             return {true, "", ""};
         }
 
         EditorCommandResult AssetDeleteCommand::Execute(EditorCommandContext &)
         {
-            const Asset *asset = FindAssetByGuid(_asset_guid);
+            const Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
             if (asset == nullptr)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             ResourceMgr::Get().DeleteAsset(const_cast<Asset *>(asset));
@@ -129,14 +120,14 @@ namespace Ailu
         {
             if (!_asset_guid.IsValid() || _asset_guid.IsEmpty())
                 return {false, AutomationErrors::kInvalidGuid, "asset_guid is invalid"};
-            if (FindAssetByGuid(_asset_guid) == nullptr)
+            if (ResourceMgr::Get().GetAsset(_asset_guid) == nullptr)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             return {true, "", ""};
         }
 
         EditorCommandResult AssetReimportCommand::Execute(EditorCommandContext &)
         {
-            const Asset *asset = FindAssetByGuid(_asset_guid);
+            const Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
             if (asset == nullptr)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
 

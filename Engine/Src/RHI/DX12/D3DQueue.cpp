@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <unordered_set>
 
+using namespace Ailu::Render;
+
 namespace Ailu::RHI
 {
     std::uint64_t RHIQueue::Submit(std::span<Render::RHICommandBuffer *const> commands)

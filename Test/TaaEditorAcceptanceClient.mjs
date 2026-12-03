@@ -21,7 +21,7 @@ async function Attempt(method, arguments_ = {}) {
     });
     socket.on('connect', () => {
       const body = Buffer.from(JSON.stringify({request_id: ++request_id, method, arguments: arguments_,
-        context: {caller: 'M8 acceptance', allow_write: true, allow_destructive: true, interactive: false}}));
+        context: {caller: 'M8 acceptance', interactive: false}}));
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
       socket.write(Buffer.concat([header, body]));

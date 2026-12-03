@@ -323,51 +323,45 @@ namespace Ailu::Render
 
     FrameResourceManager::TextureHandle FrameResourceManager::AllocTexture(TextureDesc desc)
     {
-        auto it = _texture_pool.Get(desc);
-        Texture *out_texture = nullptr;
-        if (it.has_value())
-        {
-            auto *texture = it->_res;
-            texture->Readble(desc._is_readable);
-            texture->sRGB((desc._is_color_target || desc._is_depth_target) ? RHI::GetFormatInfo(RequireRhiTextureDesc(desc)._format)._is_srgb :
-                          !desc._is_linear && !desc._is_random_access);
-            if (auto *target = dynamic_cast<RenderTexture *>(texture)) target->SetAttachmentDesc(ToAttachmentDesc(desc));
-            return it.value();
-        }
-        else
-        {
-            Ref<Texture> new_res = nullptr;
-            if (desc._is_color_target || desc._is_depth_target)
-            {
-                new_res = RenderTexture::Create(desc);
-            }
-            else
-            {
-                if (desc._dimension == ETextureDimension::kTex2D)
-                {
-                    new_res = Texture2D::Create(desc);
-                }
-                else if (desc._dimension == ETextureDimension::kTex3D)
-                {
-                    new_res = Texture3D::Create(desc);
-                }
-                else
-                {
-                    AL_ASSERT_MSG(false, "Unsupported texture dimension!");
-                }
-                // Publish only a fully created native version; pool textures have no initial CPU upload payload.
-                if (new_res) new_res->ApplySync();
-            }
-            if (new_res)
-            {
-                return _texture_pool.Add(desc, new_res);
-            }
-        }
-        return FrameResourceManager::TextureHandle{0, nullptr};
+        return AllocTexture(MakeTextureCreateDesc(desc));
     }
     FrameResourceManager::BufferHandle FrameResourceManager::AllocBuffer(BufferDesc desc)
     {
-        desc = NormalizeLegacyBufferDesc(desc);
+        return AllocBuffer(MakeBufferCreateDesc(desc));
+    }
+
+    FrameResourceManager::TextureHandle FrameResourceManager::AllocTexture(const TextureCreateDesc &desc)
+    {
+        if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
+        const auto key = NormalizeTexturePoolKey(desc._key);
+        if (auto cached = _texture_pool.Get(key))
+        {
+            cached->_res->ApplyLease(desc._lease);
+            return *cached;
+        }
+        Ref<Texture> texture;
+        const auto &physical = desc._key._resource;
+        if (RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment))
+            texture = RenderTexture::Create(desc);
+        else
+        {
+            if (physical._dimension == RHI::ETextureDimension::k2D && physical._array_layers == 1u && !desc._key._single_group_array)
+                texture = Texture2D::Create(desc);
+            else if (physical._dimension == RHI::ETextureDimension::k3D)
+                texture = Texture3D::Create(desc);
+            else
+                throw std::invalid_argument("Frame texture pool requires a supported sampled 2D/3D or attachment wrapper");
+            // Publish only a fully created native version; pool textures have no initial CPU upload payload.
+            if (texture) texture->ApplySync();
+        }
+        if (!texture) return {0u, nullptr};
+        texture->ApplyLease(desc._lease);
+        return _texture_pool.Add(key, std::move(texture));
+    }
+
+    FrameResourceManager::BufferHandle FrameResourceManager::AllocBuffer(const BufferCreateDesc &desc)
+    {
+        if (const auto *error = ValidateBufferCreateDesc(desc)) throw std::invalid_argument(error);
         auto it = _buffer_pool.Get(desc);
         if (it.has_value())
         {
@@ -378,7 +372,6 @@ namespace Ailu::Render
             Ref<GPUBuffer> new_buf = GPUBuffer::Create(desc);
             return _buffer_pool.Add(desc, new_buf);
         }
-        return FrameResourceManager::BufferHandle{0, nullptr};
     }
     void FrameResourceManager::FreeTexture(TextureHandle handle)
     {

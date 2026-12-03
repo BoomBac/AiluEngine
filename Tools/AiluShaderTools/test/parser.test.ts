@@ -10,7 +10,6 @@ const schema: ShaderMetaSchema = {
     version: 1,
     markers: {
         info_begin: "//info begin",
-        info_begin_aliases: ["//info bein"],
         info_end: "//info end",
         pass_begin: "//pass begin::",
         pass_end: "//pass end::"
@@ -54,7 +53,7 @@ class TestDocument {
 
 export function runParserTests(): void {
     const document = new TestDocument([
-        "//info bein",
+        "//info begin",
         "//pass begin::",
         "//name: Main",
         "//vert: VSMain",
@@ -67,8 +66,17 @@ export function runParserTests(): void {
     assert.equal(parsed.passes.length, 1);
     assert.equal(parsed.passes[0].fields.length, 3);
     assert.equal(parsed.passes[0].fields[2].key, "multi_compile");
-    assert.equal(parsed.structural_errors.some(error => error.code === "AILU_SHADER_006"), true);
+    assert.equal(parsed.structural_errors.length, 0);
     assert.equal(parsed.symbols[0].name, "VSMain");
+
+    const retired_marker = new TestDocument("//info bein\n//pass begin::\n//name: Retired\n//pass end::\n//info end") as unknown as vscode.TextDocument;
+    const retired_data = parseShaderDocument(retired_marker, schema);
+    assert.equal(retired_data.info_begin_line, -1);
+    assert.equal(retired_data.structural_errors.some(error => error.severity === vscode.DiagnosticSeverity.Error), true);
+    for (const [value, valid] of [["Never", true], ["Nevel", false]]) {
+        const comparison = new TestDocument(`//info begin\n//pass begin::\n//name: Main\n//vert: VSMain\n//ZTest: ${value}\n//pass end::\n//info end\nvoid VSMain() {}`) as unknown as vscode.TextDocument;
+        assert.equal(provideDiagnostics(comparison, schema).some(item => item.code === "AILU_SHADER_002"), !valid);
+    }
 
     const incomplete = new TestDocument("//info begin\n//pass begin::\n//name: Main") as unknown as vscode.TextDocument;
     const incomplete_parsed = parseShaderDocument(incomplete, schema);

@@ -14,31 +14,6 @@ namespace Ailu
 {
     namespace Editor
     {
-        namespace
-        {
-            void UpdateColorButton(Button *button, const Vector4f &color)
-            {
-                if (button == nullptr)
-                    return;
-
-                const Color srgb = Color(color).ToSrgb();
-                UIControlVisual visual;
-                visual._background._type = EUIBrushType::kColor;
-                visual._background._tint = Color(color);
-                visual._border_color = Colors::kWhite;
-                visual._border_width = Vector4f(1.0f);
-                visual._corner_radius = Vector4f(3.0f);
-                visual._content_color = srgb.r * 0.299f + srgb.g * 0.587f + srgb.b * 0.114f > 0.5f
-                    ? Colors::kBlack : Colors::kWhite;
-
-                auto &style_override = button->GetStyleOverride();
-                style_override.SetNormal(visual);
-                style_override.SetHovered(visual);
-                style_override.SetPressed(visual);
-                style_override.SetFocused(visual);
-                button->InvalidateStyle(EStyleInvalidation::kPaintOnly);
-            }
-        }
 
         void LightComponentEditor::Build(ComponentEditorContext &context)
         {
@@ -121,27 +96,21 @@ namespace Ailu
                 const Vector4f initial_color(comp->_light._light_color.r, comp->_light._light_color.g,
                                              comp->_light._light_color.b, 1.0f);
                 auto btn = Editor::AddButtonRow(context._content, "Color", FormatColorButtonText(initial_color));
-                UpdateColorButton(btn, initial_color);
+                UpdateEditorColorButton(btn, initial_color);
                 btn->OnMouseClick() += [comp, btn, context](UIEvent &e)
                 {
-                    auto color_picker = MakeRef<ColorPicker>(
-                        Vector4f(comp->_light._light_color.r, comp->_light._light_color.g, comp->_light._light_color.b, 1.0f));
-                    color_picker->Name("LightColor");
-                    color_picker->GetSlot()->Size({320.0f, 240.0f});
-                    color_picker->OnValueChanged() += [comp, btn, context](Vector4f color)
+                    ShowEditorColorPicker(e._current_target,
+                        Color(comp->_light._light_color.r, comp->_light._light_color.g, comp->_light._light_color.b, 1.0f),
+                        "LightColor", [comp, btn, context](Color color)
                     {
                         comp->_light._light_color.r = color.r;
                         comp->_light._light_color.g = color.g;
                         comp->_light._light_color.b = color.b;
                         const Vector4f light_color(color.r, color.g, color.b, 1.0f);
                         btn->SetText(FormatColorButtonText(light_color));
-                        UpdateColorButton(btn, light_color);
+                        UpdateEditorColorButton(btn, light_color);
                         context.MarkSceneDirty();
-                    };
-                    auto abs_rect = e._current_target->GetArrangeRect();
-                    Vector2f show_pos = abs_rect.xy;
-                    show_pos.y += abs_rect.w;
-                    UIManager::Get()->ShowPopupAt(show_pos.x, show_pos.y, color_picker);
+                    });
                 };
             }
 

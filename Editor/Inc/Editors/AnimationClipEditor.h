@@ -69,8 +69,7 @@ namespace Ailu
             auto &Events() { return _clip->Events(); }
             const auto &Events() const { return _clip->Events(); }
 
-            static UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title);
-            static UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label);
+
             static UI::InputBlock *AddTextInput(UI::UIElement *parent, const String &label, const String &value,
                                                 const std::function<void(String)> &on_changed);
             static UI::InputBlock *AddFloatInput(UI::UIElement *parent, const String &label, f32 value,
@@ -119,8 +118,6 @@ namespace Ailu
             bool _show_skeleton = false;
             u16 _selected_joint = Joint::kInvalidJointIndex;
             bool _preview_loop = true;
-            Vector2f _preview_mouse_down_position = Vector2f::kZero;
-            bool _preview_camera_dragged = false;
         };
     }// namespace Editor
 }// namespace Ailu

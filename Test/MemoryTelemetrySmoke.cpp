@@ -4,6 +4,7 @@
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Assets/Asset.h"
 #include "Render/Buffer.h"
 #include "Render/FrameAllocator.h"
 #include "Render/FrameResource.h"
@@ -97,6 +98,21 @@ namespace
         return it == stats._types.end() ? CpuAssetPayloadTypeStats{} : *it;
     }
 
+    void RegisterPayloadFixture(ResourceMgr &resources, const String &uri, Ref<Object> object)
+    {
+        auto asset = MakeScope<Asset>(object->GetType(), uri);
+        asset->_domain = EAssetDomain::kEngine;
+        asset->_p_obj = std::move(object);
+        Check(resources.RegisterAsset(std::move(asset)) != nullptr, "Payload fixture registers through persistent asset ownership");
+    }
+
+    void UnregisterPayloadFixture(ResourceMgr &resources, const String &uri)
+    {
+        auto *asset = resources.GetAsset(uri);
+        Check(asset != nullptr, "Payload fixture metadata remains registered until cleanup");
+        resources.UnRegisterAsset(asset);
+    }
+
     class PayloadFixtureAsset final : public Object, public ICpuPayloadProvider
     {
     public:
@@ -163,12 +179,12 @@ namespace
         const String material_type = material->GetType()->FullName(), compute_type = compute->GetType()->FullName();
         const auto before_material = FindPayloadType(before, material_type), before_compute = FindPayloadType(before, compute_type);
         const String prefix = "engine://__telemetry_payload_test/";
-        resources.RegisterResource(prefix + "material", material);
-        resources.RegisterResource(prefix + "material_alias", material);
-        resources.RegisterResource(prefix + "instance", instance);
-        resources.RegisterResource(prefix + "empty", empty_material);
-        resources.RegisterResource(prefix + "compute", compute);
-        resources.RegisterResource(prefix + "shader_alias", shader->SharedFromThis());
+        RegisterPayloadFixture(resources, prefix + "material", material);
+        RegisterPayloadFixture(resources, prefix + "material_alias", material);
+        RegisterPayloadFixture(resources, prefix + "instance", instance);
+        RegisterPayloadFixture(resources, prefix + "empty", empty_material);
+        RegisterPayloadFixture(resources, prefix + "compute", compute);
+        RegisterPayloadFixture(resources, prefix + "shader_alias", shader->SharedFromThis());
         const auto after = service.CaptureEngineStats(false, kMemoryInventoryMaxExportLimit)._cpu_assets;
         const auto after_material = FindPayloadType(after, material_type), after_compute = FindPayloadType(after, compute_type);
         Check(after_material._object_count == before_material._object_count + 3u &&
@@ -199,16 +215,17 @@ namespace
                   row->_payload_bytes == expected._used_bytes && row->_capacity_bytes == expected._capacity_bytes &&
                   !row->_coverage_note.empty() && row->_unavailable_reason.empty(), "Object/Treemap rows expose used/capacity and coverage, including zero");
         }
-        for (const auto *name : {"material", "material_alias", "instance", "empty", "compute", "shader_alias"}) resources.UnRegisterResource(prefix + name);
+        for (const auto *name : {"material", "material_alias", "instance", "empty", "compute", "shader_alias"})
+            UnregisterPayloadFixture(resources, prefix + name);
         Check(FindPayloadType(service.CaptureEngineStats(false)._cpu_assets, material_type)._used_bytes == before_material._used_bytes,
               "Unregistered assets leave the generic statistics domain");
 
         const auto generic_before = service.CaptureEngineStats(false)._cpu_assets;
         auto extra = MakeRef<PayloadFixtureAsset>();
         auto unsupported = MakeRef<Object>();
-        resources.RegisterResource(prefix + "new_provider", extra);
-        resources.RegisterResource(prefix + "new_provider_alias", extra);
-        resources.RegisterResource(prefix + "unsupported", unsupported);
+        RegisterPayloadFixture(resources, prefix + "new_provider", extra);
+        RegisterPayloadFixture(resources, prefix + "new_provider_alias", extra);
+        RegisterPayloadFixture(resources, prefix + "unsupported", unsupported);
         const auto generic_after = service.CaptureEngineStats(false, kMemoryInventoryMaxExportLimit)._cpu_assets;
         Check(generic_after._object_count == generic_before._object_count + 2u &&
               generic_after._total_tracked_cpu_bytes == generic_before._total_tracked_cpu_bytes + 17u &&
@@ -221,13 +238,13 @@ namespace
         Check(unknown_row != generic_after._objects.end() && unknown_row->_object_id == unsupported->ID() &&
               !unknown_row->_payload_bytes && !unknown_row->_capacity_bytes &&
               !unknown_row->_unavailable_reason.empty(), "Unknown payload remains null with a reason instead of fictitious zero bytes");
-        for (const auto *name : {"new_provider", "new_provider_alias", "unsupported"}) resources.UnRegisterResource(prefix + name);
+        for (const auto *name : {"new_provider", "new_provider_alias", "unsupported"}) UnregisterPayloadFixture(resources, prefix + name);
 
         auto mesh = MakeRef<Mesh>("OwnerPayloadFixture");
         const std::array<Vector3f, 3> vertices{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}};
         mesh->SetVertices(vertices);
-        resources.RegisterResource(prefix + "mesh", mesh);
-        resources.RegisterResource(prefix + "mesh_alias", mesh);
+        RegisterPayloadFixture(resources, prefix + "mesh", mesh);
+        RegisterPayloadFixture(resources, prefix + "mesh_alias", mesh);
         const auto mesh_capture = service.CaptureEngineStats(false, kMemoryInventoryMaxExportLimit)._cpu_assets;
         const auto mesh_rows = std::count_if(mesh_capture._objects.begin(), mesh_capture._objects.end(),
             [&](const auto &row) { return row._object_id == mesh->ID(); });
@@ -239,8 +256,8 @@ namespace
         for (const auto &row : mesh_capture._objects)
             if (row._identity == "resource_mgr:default_font")
                 Check(row._object_id == kInvalidObjectId, "Font provider has no fabricated Object identity");
-        resources.UnRegisterResource(prefix + "mesh");
-        resources.UnRegisterResource(prefix + "mesh_alias");
+        UnregisterPayloadFixture(resources, prefix + "mesh");
+        UnregisterPayloadFixture(resources, prefix + "mesh_alias");
 
         SkeletonMesh skeleton_mesh("PreviousVerticesOwnerFixture");
         skeleton_mesh.SetVertices(vertices);
@@ -336,10 +353,13 @@ int main(int argc, char **argv)
 {
     namespace fs = std::filesystem;
     fs::path out_dir = fs::path(L"F:/AiluEngine/TestArtifacts/MemoryDiagnostics/M4_20261125");
+    fs::path engine_root;
     for (int i = 1; i + 1 < argc; ++i)
     {
         if (std::string_view(argv[i]) == "--out")
             out_dir = fs::path(argv[i + 1]);
+        else if (std::string_view(argv[i]) == "--engine-root")
+            engine_root = fs::path(argv[i + 1]);
     }
     const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path run_root = out_dir / ("smoke-run-" + std::to_string(run_id));
@@ -351,6 +371,7 @@ int main(int argc, char **argv)
     LogMgr::Get().AddAppender(new FileAppender);
 
     ApplicationInitContext context;
+    context._runtime_engine_root = engine_root.wstring();
     context._require_project = false;
     context._graphics_mode = EApplicationGraphicsMode::kOffscreen;
     ApplicationDesc desc;
@@ -411,6 +432,27 @@ int main(int argc, char **argv)
         const u64 gen2 = test_buf->DataGeneration();
         Check(gen2 > gen1, "GPUBuffer DataGeneration increments across updates");
 
+        // Allocation bytes do not imply an element layout. Typed/default raw views own their own geometry.
+        const RHI::BufferDesc physical_desc{128u, RHI::EBufferUsage::kShaderResource | RHI::EBufferUsage::kCopyDestination,
+                                            RHI::EMemoryUsage::kGpuOnly};
+        auto physical_buf = GPUBuffer::CreateSync(physical_desc, "M3TelemetryPhysicalBuffer");
+        Check(physical_buf->GetDefaultBufferViewDesc() == nullptr && physical_buf->GetDefaultBufferViewDesc(true) == nullptr &&
+              !physical_buf->HasCounter(), "Physical creation has no default view or implicit counter");
+        auto typed_desc = buf_desc;
+        typed_desc._target = EGPUBufferTarget::kNone;
+        typed_desc._element_num = 4u;
+        typed_desc._element_size = 1u; // Dormant authoring stride must not describe a float4 typed view.
+        typed_desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
+        auto typed_buf = GPUBuffer::CreateSync(typed_desc, "M3TelemetryTypedBuffer");
+        auto raw_desc = buf_desc;
+        raw_desc._target = EGPUBufferTarget::kRaw;
+        raw_desc._element_size = 1u;
+        raw_desc._element_num = 1u;
+        auto raw_buf = GPUBuffer::CreateSync(raw_desc, "M3TelemetryRawBuffer");
+        auto storage_desc = buf_desc;
+        storage_desc._is_create_srv = false;
+        auto storage_buf = GPUBuffer::CreateSync(storage_desc, "M3TelemetryStorageBuffer");
+
         // 3. Cubemap texture with full mip chain
         Ref<CubeMap> test_cube = CubeMap::Create(32u, true, ETextureFormat::kRGBA32, false, false);
         test_cube->Name("M4TelemetryTestCube");
@@ -444,6 +486,7 @@ int main(int argc, char **argv)
         bool buffer_ok = false;
         bool found_cube = false;
         bool texture_ok = false;
+        u32 view_geometry_checks = 0u;
         for (const auto &e : inv._gpu_resources)
         {
             if (e._name == "M4TelemetryTestBuffer")
@@ -461,12 +504,41 @@ int main(int argc, char **argv)
                               e._array_size == 6u && e._mip_levels > 1u &&
                               e._logical_bytes == expected_cube_bytes && expected_cube_bytes > 32u * 32u * 4u * 6u);
             }
+            if (e._name == "M3TelemetryPhysicalBuffer")
+            {
+                ++view_geometry_checks;
+                Check(e._buffer_size == 128u && e._logical_bytes == 128u && e._buffer_element_count == 0u && e._buffer_element_stride == 0u,
+                      "Physical-only inventory preserves bytes and leaves element geometry unknown");
+            }
+            if (e._name == "M3TelemetryTypedBuffer")
+            {
+                ++view_geometry_checks;
+                Check(e._buffer_size == 128u && e._logical_bytes == 128u && e._buffer_element_count == 4u && e._buffer_element_stride == 16u,
+                      "Typed inventory uses the default view range and format rather than dormant authoring stride");
+            }
+            if (e._name == "M3TelemetryRawBuffer")
+            {
+                ++view_geometry_checks;
+                Check(e._buffer_element_count == 32u && e._buffer_element_stride == 4u,
+                      "Raw inventory describes complete four-byte view elements");
+            }
+            if (e._name == "M3TelemetryStorageBuffer")
+            {
+                ++view_geometry_checks;
+                Check(e._buffer_element_count == 8u && e._buffer_element_stride == 16u,
+                      "Storage-only inventory obtains geometry from the available UAV");
+            }
         }
+        Check(view_geometry_checks == 4u, "Inventory contains all default-view geometry regression fixtures");
         Check(found_buf && buffer_ok, "GPU inventory matched M4TelemetryTestBuffer descriptor, generation, and logical bytes");
         Check(found_cube && texture_ok, "GPU inventory matched M4TelemetryTestCube cubemap+mip logical bytes");
 
         // Release local refs BEFORE GPU idle so GpuResourceRegistry retires cleanly across fence wait
         test_buf.reset();
+        physical_buf.reset();
+        typed_buf.reset();
+        raw_buf.reset();
+        storage_buf.reset();
         test_cube.reset();
 
         Check(app.ResizeOffscreenTarget(400u, 300u), "Offscreen resize succeeded");

@@ -1,4 +1,5 @@
 #include "Common/EditorPopup.h"
+#include "Inspector/ComponentEditorHelpers.h"
 
 #include "Framework/Common/KeyCode.h"
 #include "UI/UIFramework.h"
@@ -10,24 +11,6 @@ namespace Ailu
     {
         namespace
         {
-            inline const Vector4f kPropLabelMargin = {2.0f, 0.0f, 2.0f, 2.0f};
-            inline const Vector4f kPropValueMargin = {10.0f, 0.0f, 2.0f, 2.0f};
-            inline const Vector4f kPropInnerMargin = {2.0f, 0.0f, 2.0f, 2.0f};
-            inline constexpr f32 kPropLabelFill = 1.0f;
-            inline constexpr f32 kPropValueFill = 3.0f;
-
-            UI::MenuEntry ToMenuEntry(const PopupMenuAction &action)
-            {
-                UI::MenuEntry entry;
-                entry._label = action._label;
-                entry._on_click = action._on_click;
-                entry._is_destructive = action._is_destructive;
-                entry._is_enabled = action._is_enabled;
-                entry._is_separator = action._is_separator;
-                for (const PopupMenuAction &child: action._children)
-                    entry._children.push_back(ToMenuEntry(child));
-                return entry;
-            }
 
             void ApplyPopupStyles(UI::UIElement *element)
             {
@@ -68,28 +51,12 @@ namespace Ailu
 
         UI::HorizontalBox *EditorPopup::AddPropertyRow(UI::UIElement *parent, const String &label, UI::HorizontalBox **out_value_box)
         {
-            auto row = parent->AddChild<UI::HorizontalBox>();
-            row->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().Margin(kPropLabelMargin)
-                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(kPropLabelFill);
-
-            auto value_box = row->AddChild<UI::HorizontalBox>();
-            value_box->GetSlotAs<UI::LinearSlot>().Margin(kPropValueMargin).CrossAlignment(UI::EAlignment::kRight)
-                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(kPropValueFill);
-
-            if (out_value_box != nullptr)
-                *out_value_box = value_box;
-            return row;
+            return Editor::AddPropertyRow(parent, label, out_value_box);
         }
 
         UI::CheckBox *EditorPopup::AddCheckBoxRow(UI::UIElement *parent, const String &label, bool initial_state)
         {
-            UI::HorizontalBox *value_box = nullptr;
-            AddPropertyRow(parent, label, &value_box);
-            auto checkbox = value_box->AddChild<UI::CheckBox>();
-            checkbox->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
-                    .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kAuto);
-            checkbox->SetChecked(initial_state);
-            return checkbox;
+            return Editor::AddCheckBoxRow(parent, label, initial_state);
         }
 
         void EditorPopup::ShowActionMenuAt(Vector2f popup_pos, const Vector<PopupMenuAction> &actions)
@@ -97,11 +64,7 @@ namespace Ailu
             if (actions.empty())
                 return;
 
-            Vector<UI::MenuEntry> entries;
-            entries.reserve(actions.size());
-            for (const PopupMenuAction &action: actions)
-                entries.push_back(ToMenuEntry(action));
-            UI::Menu::ShowAt(popup_pos, entries);
+            UI::Menu::ShowAt(popup_pos, actions);
         }
 
         void EditorPopup::BeginInlineTextInput(UI::UIElement *parent, UI::Text *display, const String &initial_value,

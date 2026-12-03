@@ -52,6 +52,13 @@ thread. There are no document/database writes. A retained shared reference remai
 GUID cannot start another voice. Reopening the same ID/GUID yields a fresh handle generation. Detailed ownership and
 failure behavior are in [asset-system.md](asset-system.md#transient-runtime-resources).
 
+For a persistent loaded asset, construct `Asset(guid, AudioClip::StaticType(), "project://Audio/shot.alasset")`, set `_p_obj`
+to the loaded clip and its `_domain` to `kProject`, then call `RegisterAsset` once. That operation installs metadata, cache,
+reverse identity and AssetRegistry publication together; GUID/URI lookup, owning load and handles immediately agree.
+Updating an existing asset retains its `Asset*` identity. `UnRegisterAsset` retires its metadata, cache and handle together.
+Persistence to disk remains an explicit asset save operation. Generated clips without documents use the runtime entry above.
+The public pool-only `RegisterResource`/`UnRegisterResource` methods are removed; no second registration step is supported.
+
 ## Failure evidence
 
 Native hosts can catch C++ exceptions at their top-level boundary, log the exception together with exported
@@ -72,9 +79,10 @@ the executable links only the imported Engine library. `Run.ps1` stages the suit
 separate CPU, handled-exception and fatal-assertion subprocess evidence. Optional `-Audio` and `-Graphics` exercise the real
 audio backend and offscreen scene play; audio is not claimed from a Null backend or from a compile-only result.
 
-The consumer checks identity conflicts, listener-failure rollback/retry, worker mutation rejection, repeated reopen/release,
+The consumer statically rejects a public pool-only registration surface and checks persistent single-registration lookup,
+cache, reverse identity and handle publication/unregistration. It also checks transient identity conflicts, listener-failure rollback/retry, worker mutation rejection, repeated reopen/release,
 old-handle invalidity, database-row isolation, abandoned-resource shutdown, Layer ownership and missing-pipeline diagnostics.
 An owning-reference reader also runs concurrently with 200 registration/release cycles; transient mutation never rebuilds
 the persistent pool lookup tables. Legacy reference-returning identity getters retain their owning-thread/registration-lifetime contract.
-Audio additionally checks real 3D voice playback, stop/reopen, missing-source and metadata-only negative cases, and legacy
-two-step compatibility. These checks do not constitute independent listening, spatial localization, visual or performance acceptance.
+Audio additionally checks persistent single-registration playback, real 3D transient voice playback, stop/reopen and missing-source failure.
+These checks do not constitute independent listening, spatial localization, visual or performance acceptance.

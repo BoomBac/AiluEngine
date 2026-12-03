@@ -3,7 +3,6 @@
 #define __MATERIAL_H__
 #include "Buffer.h"
 #include "Assets/AssetRegistry.h"
-#include "Framework/Common/Reflect.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"

@@ -4,7 +4,7 @@
 #include "BuildPipeline/BuildVerification.h"
 #include "BuildPipeline/BuildProfileStore.h"
 #include "Common/EditorPopup.h"
-#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorTheme.h"
 #include "UI/Style/UITheme.h"
 #include "UI/UIFramework.h"
 #include "UI/Widget.h"

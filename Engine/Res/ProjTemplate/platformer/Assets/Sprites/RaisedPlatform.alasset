@@ -6,7 +6,7 @@
         "_asset_name": "RaisedPlatform",
         "_dependencies": [{
                 "_guid": "312bb06b-5729-4307-bc5b-5b2ba684ee7f",
-                "_type": "kSoft"
+                "_type": "kRuntime"
             }]
     },
     "_texture": "312bb06b-5729-4307-bc5b-5b2ba684ee7f",

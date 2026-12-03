@@ -1,6 +1,7 @@
 const Module = require("node:module");
 const fs = require("node:fs");
 const path = require("node:path");
+const compiled_root = process.env.SHADER_TOOLS_COMPILED_ROOT || path.resolve(__dirname, "../out");
 
 class Position {
     constructor(line, character) { this.line = line; this.character = character; }
@@ -47,10 +48,10 @@ Module._load = function(request, parent, is_main) {
     return load.call(this, request, parent, is_main);
 };
 
-require("../out/test/parser.test.js").runParserTests();
-const {loadSchema} = require("../out/src/schema.js");
-const {parseShaderDocument} = require("../out/src/parser.js");
-const {provideDiagnostics} = require("../out/src/diagnostic_provider.js");
+require(path.join(compiled_root, "test/parser.test.js")).runParserTests();
+const {loadSchema} = require(path.join(compiled_root, "src/schema.js"));
+const {parseShaderDocument} = require(path.join(compiled_root, "src/parser.js"));
+const {provideDiagnostics} = require(path.join(compiled_root, "src/diagnostic_provider.js"));
 
 class FileDocument extends Position {
     constructor(text) { super(0, 0); this.lines = text.split(/\r?\n/); }
@@ -86,9 +87,9 @@ if (errors > 0)
 console.log(`Repository shader regression passed (${shaderFiles(shader_directory).length} files, ${warnings} warnings).`);
 console.log("Ailu Shader Tools parser tests passed.");
 const test_timeout = setTimeout(() => { console.error("Async fixtures timed out."); process.exitCode = 1; }, 60000);
-require("../out/test/output_paths.test.js").RunOutputPathTests()
-    .then(() => require("../out/test/compiler_paths.test.js").RunCompilerPathTests())
-    .then(() => require("../out/test/include_index.test.js").RunIncludeTests()).then(() => require("../out/test/compiler.test.js").RunCompilerTests())
-    .then(() => require("../out/test/analysis.test.js").RunAnalysisTests())
-    .then(() => require("../out/test/workflow.test.js").RunWorkflowTests())
+require(path.join(compiled_root, "test/output_paths.test.js")).RunOutputPathTests()
+    .then(() => require(path.join(compiled_root, "test/compiler_paths.test.js")).RunCompilerPathTests())
+    .then(() => require(path.join(compiled_root, "test/include_index.test.js")).RunIncludeTests()).then(() => require(path.join(compiled_root, "test/compiler.test.js")).RunCompilerTests())
+    .then(() => require(path.join(compiled_root, "test/analysis.test.js")).RunAnalysisTests())
+    .then(() => require(path.join(compiled_root, "test/workflow.test.js")).RunWorkflowTests())
     .catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(test_timeout));

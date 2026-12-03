@@ -98,13 +98,6 @@ namespace Ailu::Editor::AutomationCommandTests
     bool TestPermissionGate();
 }
 
-namespace Ailu::Editor::AIAssistantTests
-{
-    bool TestAILoopReadAndPreview();
-    bool TestAIReject();
-    bool TestAIImmediateFinishForReadOnly();
-}
-
 namespace Ailu::AnimationTests
 {
     bool TestBlendSpace2DSampling();
@@ -2027,7 +2020,7 @@ namespace
         return result._failed == 0u;
     }
 
-    void RunAutomationReadModelTests()
+    bool RunAutomationReadModelTests()
     {
         using namespace Ailu::Editor::AutomationReadModelTests;
         TestResult result;
@@ -2040,9 +2033,10 @@ namespace
         std::cout << "Automation read-model tests passed: " << result._passed << '\n';
         std::cout << "Automation read-model tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
+        return result._failed == 0u;
     }
 
-    void RunAutomationAdapterTests()
+    bool RunAutomationAdapterTests()
     {
         using namespace Ailu::Editor::AutomationAdapterTests;
         TestResult result;
@@ -2054,6 +2048,7 @@ namespace
         std::cout << "Automation adapter tests passed: " << result._passed << '\n';
         std::cout << "Automation adapter tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
+        return result._failed == 0u;
     }
 
     bool RunAutomationTransportTests()
@@ -2089,21 +2084,6 @@ namespace
         std::cout << "========================================\n";
         std::cout << "Automation command tests passed: " << result._passed << '\n';
         std::cout << "Automation command tests failed: " << result._failed << '\n';
-        std::cout << "========================================\n";
-        return result._failed == 0u;
-    }
-
-    bool RunAIAssistantTests()
-    {
-        using namespace Ailu::Editor::AIAssistantTests;
-        TestResult result;
-        RunTest(result, "AI loop read+preview+apply", TestAILoopReadAndPreview);
-        RunTest(result, "AI reject", TestAIReject);
-        RunTest(result, "AI immediate finish (read-only)", TestAIImmediateFinishForReadOnly);
-
-        std::cout << "========================================\n";
-        std::cout << "AI assistant tests passed: " << result._passed << '\n';
-        std::cout << "AI assistant tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
         return result._failed == 0u;
     }
@@ -2756,8 +2736,8 @@ int main(int argc, char **argv)
 
     if (argc == 2 && std::strcmp(argv[1], "--automation-security-tests") == 0)
     {
-        const bool passed = RunAutomationCoreTests() && RunAutomationTransportTests() &&
-                            RunAutomationCommandTests() && RunAIAssistantTests();
+        const bool passed = RunAutomationCoreTests() && RunAutomationReadModelTests() && RunAutomationAdapterTests() &&
+                            RunAutomationTransportTests() && RunAutomationCommandTests();
         Allocator::Shutdown();
         LogMgr::Shutdown();
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -2768,7 +2748,6 @@ int main(int argc, char **argv)
     RunAutomationAdapterTests();
     RunAutomationTransportTests();
     RunAutomationCommandTests();
-    RunAIAssistantTests();
     RunAnimationTests();
     RunEntityGuidUnitTests();
     RunAllocatorTests();// 内部负责 Shutdown

@@ -11,36 +11,25 @@
 #include <mutex>
 #include <unordered_map>
 
-using Microsoft::WRL::ComPtr;
-using Ailu::Render::GPUBuffer;
-using Ailu::Render::VertexBuffer;
-using Ailu::Render::IndexBuffer;
-using Ailu::Render::ConstantBuffer;
-using Ailu::Render::BufferDesc;
-using Ailu::Render::EResourceState;
-using Ailu::Render::BindParams;
-using Ailu::Render::UploadParams;
-using Ailu::Render::GraphicsContext;
-using Ailu::Render::RHICommandBuffer;
-using Ailu::Render::VertexBufferLayout;
 
 namespace Ailu::RHI::DX12
 {
-    class D3DGPUBuffer : public GPUBuffer
+    using Microsoft::WRL::ComPtr;
+    class D3DGPUBuffer : public Render::GPUBuffer
     {
     public:
-        D3DGPUBuffer(Render::BufferDesc desc);
+        D3DGPUBuffer(const Render::BufferCreateDesc &desc);
         D3DGPUBuffer(const RHI::BufferDesc &desc);
         D3DResource ApplyUploadVersion(const Render::BufferDataVersion &version) const;
 		~D3DGPUBuffer();
 		void Name(const String &name) final;
 		ID3D12Resource *GetD3DResource() const { return _p_d3d_res.Get(); }
         AILU_API D3D12_GPU_VIRTUAL_ADDRESS GetGPUVirtualAddress(const class D3DCommandBuffer *command = nullptr) const;
-        AILU_API RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr) final;
+        AILU_API RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, Render::GPUBuffer *counter = nullptr) final;
         [[nodiscard]] AILU_API bool IsBufferViewValid(RHI::ViewHandle handle) const final;
         AILU_API bool TryGetBufferViewDesc(RHI::ViewHandle handle, RHI::BufferViewDesc &desc) const final;
-        AILU_API void BindBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params) final;
-        AILU_API void BindRootConstantBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params);
+        AILU_API void BindBufferView(Render::RHICommandBuffer *command, RHI::ViewHandle handle, const Render::BindParams &params) final;
+        AILU_API void BindRootConstantBufferView(Render::RHICommandBuffer *command, RHI::ViewHandle handle, const Render::BindParams &params);
         AILU_API const GPUVisibleDescriptorAllocation &GetBufferViewDescriptor(RHI::ViewHandle handle) const;
         [[nodiscard]] AILU_API size_t GetBufferViewCount() const;
 #if defined(_DEBUG)
@@ -54,8 +43,8 @@ namespace Ailu::RHI::DX12
 		ID3D12Resource* GetCounterBuffer() { return _counter_buffer.Get(); }
 		const D3DResource &Resource() const { return _p_d3d_res; }
 		const D3DResource &CounterResource() const { return _counter_buffer; }
-		void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
-		void UavBarrier(RHICommandBuffer *rhi_cmd) final;
+		void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
+		void UavBarrier(Render::RHICommandBuffer *rhi_cmd) final;
         // Base allocation for discovery/debug. Recorded CPU-upload versions are resolved through their command list.
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3d_res.Get()}; }
 	protected:
@@ -64,8 +53,8 @@ namespace Ailu::RHI::DX12
 		D3DResource _p_d3d_res;
 		D3DResource _counter_buffer;
 	private:
-        void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
-        void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
+        void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
+        void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
     private:
         struct BufferViewEntry
         {
@@ -77,10 +66,10 @@ namespace Ailu::RHI::DX12
         };
         RHI::ViewHandle GetOrCreateBufferViewInternal(const RHI::BufferViewDesc &desc, const D3DResource &counter,
                                                      const RHI::BufferDesc *counter_desc);
-        RHI::BufferViewDesc LegacyBufferViewDesc(bool storage) const;
+        RHI::BufferViewDesc DefaultBufferViewDesc(bool storage) const;
         void ClearBufferViews();
         const BufferViewEntry *FindBufferView(RHI::ViewHandle handle) const;
-        void BindBufferViewImpl(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params, bool root_constant_buffer);
+        void BindBufferViewImpl(Render::RHICommandBuffer *command, RHI::ViewHandle handle, const Render::BindParams &params, bool root_constant_buffer);
         mutable std::mutex _view_mutex;
         std::vector<std::unique_ptr<BufferViewEntry>> _views;
         std::unordered_map<size_t, std::vector<size_t>> _view_buckets;
@@ -91,37 +80,37 @@ namespace Ailu::RHI::DX12
         void *_mapped_data = nullptr;
     };
 
-	class D3DVertexBuffer : public VertexBuffer
+	class D3DVertexBuffer : public Render::VertexBuffer
 	{
 	public:
-		D3DVertexBuffer(VertexBufferLayout layout);
+		D3DVertexBuffer(Render::VertexBufferLayout layout);
 		~D3DVertexBuffer();
 		void Name(const String& name) final;
-		void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
+		void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _vertex_buffers.empty() ? nullptr : _vertex_buffers[0].Get()}; }
 		Render::NativeHandle NativeResource(u16 stream_idx) { return {Render::RendererAPI::ERenderAPI::kDirectX12, _vertex_buffers.empty() ? nullptr : _vertex_buffers[stream_idx].Get()}; }
 	private:
-        void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
-        void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
+        void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
+        void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
 	private:
 		Vector<D3DResource> _vertex_buffers;
 		Vector<D3D12_HEAP_TYPE> _vertex_buffer_heap_types;
 		Vector<D3D12_VERTEX_BUFFER_VIEW> _buffer_views;
 	};
 
-	class D3DIndexBuffer : public IndexBuffer
+	class D3DIndexBuffer : public Render::IndexBuffer
 	{
 	public:
 		D3DIndexBuffer(u32* indices, u32 count,bool is_dynamic);
 		~D3DIndexBuffer() final;
-        void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
+        void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
 		void Name(const String& name) final;
         void Resize(u32 new_size) final;
-		void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
+		void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _index_buf.Get()}; }
 		const D3DResource &Resource() const { return _index_buf; }
 	private:
-        void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
+        void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
 	private:
 		D3DResource _index_buf;
 		D3D12_HEAP_TYPE _index_heap_type{};
@@ -129,7 +118,7 @@ namespace Ailu::RHI::DX12
         Vector<u8> _resize_data;
 	};
 
-	class D3DConstantBuffer : public ConstantBuffer
+	class D3DConstantBuffer : public Render::ConstantBuffer
 	{
 	public:
 		AILU_API D3DConstantBuffer(u32 size);
@@ -137,7 +126,7 @@ namespace Ailu::RHI::DX12
         void Reset() final;
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _alloc.NativeResource()}; }
 	private:
-        void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
+        void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
 	private:
         bool IsStorageAvailableForReuse() const final { return _alloc.IsExclusivelyOwned(); }
         GpuResourceManager::Allocation _alloc;

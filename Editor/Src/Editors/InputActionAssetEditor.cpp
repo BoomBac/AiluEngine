@@ -1,4 +1,5 @@
 #include "UI/Icon.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/InputActionAssetEditor.h"
 #include "Common/Undo.h"
 #include "Dock/DockManager.h"
@@ -27,11 +28,6 @@ namespace Ailu
             constexpr f32 kLeftPanelWidth = 300.0f;
             constexpr f32 kRightPanelWidth = 250.0f;
             constexpr f32 kInputHeight = 22.0f;
-
-            const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-            const Color kCenterColor = Color(0.12f, 0.13f, 0.14f, 1.0f);
-            const Color kTextColor = Color(0.72f, 0.72f, 0.72f, 1.0f);
-            const Color kMutedTextColor = Color(0.52f, 0.52f, 0.52f, 1.0f);
 
             Vector<String> ActionTypeItems()
             {
@@ -99,7 +95,7 @@ namespace Ailu
             main_area->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
             auto *left_border = main_area->AddChild<UI::Border>();
-            left_border->_bg_color = kPanelColor;
+            ApplyEditorSurface(left_border);
             auto *left_scroll = left_border->AddChild<UI::ScrollView>();
             left_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *left_vb = left_scroll->AddChild<UI::VerticalBox>();
@@ -111,7 +107,7 @@ namespace Ailu
             right_split->SetRatio((1050.0f - kLeftPanelWidth - kRightPanelWidth) / (1050.0f - kLeftPanelWidth));
 
             auto *center_border = right_split->AddChild<UI::Border>();
-            center_border->_bg_color = kCenterColor;
+            ApplyEditorSurface(center_border, true);
             auto *center_scroll = center_border->AddChild<UI::ScrollView>();
             center_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *center_vb = center_scroll->AddChild<UI::VerticalBox>();
@@ -119,7 +115,7 @@ namespace Ailu
             BuildCenterPanel(center_vb);
 
             auto *right_border = right_split->AddChild<UI::Border>();
-            right_border->_bg_color = kPanelColor;
+            ApplyEditorSurface(right_border);
             auto *right_scroll = right_border->AddChild<UI::ScrollView>();
             right_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *right_vb = right_scroll->AddChild<UI::VerticalBox>();
@@ -222,7 +218,7 @@ namespace Ailu
                 e._is_handled = true;
             };
 
-            auto *spacer = toolbar->AddChild<UI::Text>("");
+            auto *spacer = toolbar->AddChild<EditorText>("");
             spacer->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         }
 
@@ -230,12 +226,12 @@ namespace Ailu
         {
             left->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(left, "Asset Info");
-            _txt_asset_name = left->AddChild<UI::Text>("-");
-            _txt_asset_path = left->AddChild<UI::Text>("-");
-            _txt_asset_guid = left->AddChild<UI::Text>("-");
+            _txt_asset_name = left->AddChild<EditorText>("-");
+            _txt_asset_path = left->AddChild<EditorText>("-");
+            _txt_asset_guid = left->AddChild<EditorText>("-");
             for (auto *text : {_txt_asset_name, _txt_asset_path, _txt_asset_guid})
             {
-                text->_color = kMutedTextColor;
+                StyleEditorText(text, true);
                 text->FontSize(11.0f);
                 text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 15.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
@@ -261,13 +257,13 @@ namespace Ailu
                 auto *row = right->AddChild<UI::HorizontalBox>();
                 row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                    .Size(Vector2f(0.0f, 18.0f)).Margin(Vector4f(4.0f, 0.0f, 0.0f, 0.0f));
-                auto *lbl = row->AddChild<UI::Text>(label);
-                lbl->_color = kMutedTextColor;
+                auto *lbl = row->AddChild<EditorText>(label);
+                StyleEditorText(lbl, true);
                 lbl->FontSize(11.0f);
                 lbl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                    .Size(Vector2f(70.0f, 0.0f));
-                out = row->AddChild<UI::Text>("-");
-                out->_color = kTextColor;
+                out = row->AddChild<EditorText>("-");
+                StyleEditorText(out);
                 out->FontSize(11.0f);
                 out->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             };
@@ -284,8 +280,8 @@ namespace Ailu
         void InputActionAssetEditor::BuildStatusBar(UI::HorizontalBox *status_bar)
         {
             status_bar->SetPadding(UI::Padding(6.0f, 2.0f, 6.0f, 2.0f));
-            _txt_status = status_bar->AddChild<UI::Text>("Ready");
-            _txt_status->_color = kMutedTextColor;
+            _txt_status = status_bar->AddChild<EditorText>("Ready");
+            StyleEditorText(_txt_status, true);
             _txt_status->FontSize(11.0f);
             _txt_status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         }
@@ -448,8 +444,8 @@ namespace Ailu
             if (_selection_type == EInputActionEditorSelection::kNone)
             {
                 AddSectionTitle(_detail_root, "Input Action Asset");
-                auto *text = _detail_root->AddChild<UI::Text>("Select an action map, action, binding, or context.");
-                text->_color = kTextColor;
+                auto *text = _detail_root->AddChild<EditorText>("Select an action map, action, binding, or context.");
+                StyleEditorText(text);
                 return;
             }
 
@@ -542,9 +538,9 @@ namespace Ailu
                                      MarkDirty();
                                  });
                 }
-                auto *info = _detail_root->AddChild<UI::Text>(
+                auto *info = _detail_root->AddChild<EditorText>(
                         std::format("Bindings: {}", action->GetBindings().size()));
-                info->_color = kMutedTextColor;
+                StyleEditorText(info, true);
                 info->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 18.0f)).Margin(Vector4f(4.0f, 8.0f, 0.0f, 0.0f));
                 return;
@@ -585,10 +581,10 @@ namespace Ailu
                     binding->_composite_part_name = value;
                     MarkDirty();
                 });
-                auto *counts = _detail_root->AddChild<UI::Text>(std::format("Processors: {}   Interactions: {}",
+                auto *counts = _detail_root->AddChild<EditorText>(std::format("Processors: {}   Interactions: {}",
                                                                              binding->_processors.size(),
                                                                              binding->_interactions.size()));
-                counts->_color = kMutedTextColor;
+                StyleEditorText(counts, true);
                 counts->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                       .Size(Vector2f(0.0f, 18.0f)).Margin(Vector4f(4.0f, 8.0f, 0.0f, 0.0f));
                 return;
@@ -631,8 +627,8 @@ namespace Ailu
                     row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                        .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(4.0f, 0.0f, 4.0f, 1.0f));
                     const auto &map_ref = context->GetActionMaps()[ref_index];
-                    auto *text = row->AddChild<UI::Text>(map_ref ? map_ref->GetName() : String("<null>"));
-                    text->_color = kTextColor;
+                    auto *text = row->AddChild<EditorText>(map_ref ? map_ref->GetName() : String("<null>"));
+                    StyleEditorText(text);
                     text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                     auto *remove = row->AddChild<UI::IconButton>(UI::EUIIcon::Close);
                     remove->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
@@ -921,36 +917,12 @@ namespace Ailu
             return const_cast<InputActionAssetEditor *>(this)->SelectedContext();
         }
 
-        UI::Text *InputActionAssetEditor::AddSectionTitle(UI::UIElement *parent, const String &title)
-        {
-            auto *txt = parent->AddChild<UI::Text>(title);
-            txt->_color = Color(0.85f, 0.85f, 0.85f, 1.0f);
-            txt->FontSize(13.0f);
-            txt->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-               .Size(Vector2f(0.0f, 20.0f)).Margin(Vector4f(4.0f, 6.0f, 0.0f, 2.0f));
-            return txt;
-        }
-
-        UI::HorizontalBox *InputActionAssetEditor::AddPropertyRow(UI::UIElement *parent, const String &label,
-                                                                  f32 label_width)
-        {
-            auto *row = parent->AddChild<UI::HorizontalBox>();
-            row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-               .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(4.0f, 0.0f, 4.0f, 2.0f));
-            auto *lbl = row->AddChild<UI::Text>(label);
-            lbl->_color = kMutedTextColor;
-            lbl->FontSize(12.0f);
-            lbl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-               .Size(Vector2f(label_width, 0.0f));
-            return row;
-        }
-
         UI::InputBlock *InputActionAssetEditor::AddTextInput(UI::UIElement *parent, const String &label,
                                                              const String &value,
                                                              const std::function<void(String)> &on_changed,
                                                              f32 label_width)
         {
-            auto *row = AddPropertyRow(parent, label, label_width);
+            auto *row = AddAssetPropertyRow(parent, label, label_width);
             auto *input = row->AddChild<UI::InputBlock>(value);
             input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             input->_on_content_changed += [on_changed](String content) { on_changed(content); };
@@ -982,7 +954,7 @@ namespace Ailu
                                                           const std::function<void(i32)> &on_changed,
                                                           f32 label_width)
         {
-            auto *row = AddPropertyRow(parent, label, label_width);
+            auto *row = AddAssetPropertyRow(parent, label, label_width);
             auto *dropdown = row->AddChild<UI::Dropdown>(items);
             dropdown->SetSelectedIndex(selected_index);
             dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
@@ -993,13 +965,13 @@ namespace Ailu
         UI::CheckBox *InputActionAssetEditor::AddCheckBox(UI::UIElement *parent, const String &label, bool value,
                                                           const std::function<void(bool)> &on_changed, f32 label_width)
         {
-            auto *row = AddPropertyRow(parent, label, label_width);
+            auto *row = AddAssetPropertyRow(parent, label, label_width);
             auto *checkbox = row->AddChild<UI::CheckBox>();
             checkbox->SetChecked(value);
             checkbox->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(22.0f, 0.0f));
-            auto *text = row->AddChild<UI::Text>(BoolText(value));
-            text->_color = kTextColor;
+            auto *text = row->AddChild<EditorText>(BoolText(value));
+            StyleEditorText(text);
             text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             checkbox->OnMouseClick() += [checkbox, text, on_changed](UI::UIEvent &e)
             {

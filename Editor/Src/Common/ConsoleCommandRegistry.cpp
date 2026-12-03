@@ -1,3 +1,4 @@
+#include "Framework/Common/Utils.h"
 #include "Common/ConsoleCommandRegistry.h"
 
 #include <algorithm>
@@ -17,18 +18,9 @@ namespace Ailu::Editor
             return character == ' ' || character == '\t';
         }
 
-        String LowercaseAscii(String value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character)
-            {
-                return static_cast<char>(std::tolower(character));
-            });
-            return value;
-        }
-
         bool ParseBoolean(StringView value)
         {
-            const String lowered = LowercaseAscii(String(value));
+            const String lowered = StringUtils::ToLowerAscii(value);
             return lowered == "true" || lowered == "false" || lowered == "1" || lowered == "0" ||
                    lowered == "yes" || lowered == "no";
         }

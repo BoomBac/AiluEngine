@@ -20,7 +20,7 @@ python -B $cli status --pid <PID> --json
 ```
 
 - Verify `l0`, `l1`, `l2_umdh`, `l2_frozen`, `l3_vad_snapshot`, `l3_cdb_trace`, and `symbolizer_ready`.
-- If attaching to a running `Editor.exe`, pass `--session-file <project>\.ailu\editor_session.json` (or `--pipe-name`) to include `memory.stats` / `memory.status` telemetry. If disconnected, CLI gracefully falls back to OS-only telemetry.
+- If attaching to a running `Editor.exe`, pass `--session-file <project>\.ailu\editor_session.json` (or `--pipe-name`) to include `memory.stats` telemetry. If disconnected, CLI gracefully falls back to OS-only telemetry.
 
 ### Step 2: Run L0 or L1 Baseline First
 

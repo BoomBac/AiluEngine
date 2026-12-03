@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include "RHI/Types/Format.h"
 #include <cstddef>
 #include <cstdint>
@@ -53,7 +55,6 @@ namespace Ailu::RHI
     }
 
     // No sentinels or dormant fields exist in a physical description. Keep normalization explicit at adapter boundaries.
-    inline TextureDesc NormalizeTextureDesc(TextureDesc desc) noexcept { return desc; }
 
     inline const char *ValidateTextureDesc(const TextureDesc &desc) noexcept
     {
@@ -124,8 +125,8 @@ namespace Ailu::RHI
 
     inline bool CanonicalTextureEqual(const TextureDesc &left, const TextureDesc &right) noexcept
     {
-        const auto a = NormalizeTextureDesc(left);
-        const auto b = NormalizeTextureDesc(right);
+        const auto &a = left;
+        const auto &b = right;
         return a._dimension == b._dimension && a._format == b._format && a._extent._width == b._extent._width &&
                a._extent._height == b._extent._height && a._extent._depth == b._extent._depth && a._array_layers == b._array_layers &&
                a._mip_levels == b._mip_levels && a._sample_count == b._sample_count && a._usage == b._usage &&
@@ -134,15 +135,11 @@ namespace Ailu::RHI
 
     inline std::size_t CanonicalTextureHash(const TextureDesc &input) noexcept
     {
-        const auto desc = NormalizeTextureDesc(input);
-        std::uint64_t hash = 14695981039346656037ull;
+        const auto &desc = input;
+        std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
         const auto combine = [&hash](std::uint32_t value)
         {
-            for (std::uint32_t byte_index = 0; byte_index < 4; ++byte_index)
-            {
-                hash ^= (value >> (byte_index * 8)) & 255u;
-                hash *= 1099511628211ull;
-            }
+            hash = Hash::Fnv1a64Value(hash, value);
         };
         combine(static_cast<std::uint32_t>(desc._dimension));
         combine(static_cast<std::uint32_t>(desc._format));

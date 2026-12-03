@@ -34,6 +34,10 @@ Consumers
 
 `ResourceMgr` 横跨这些层次，当前作为 orchestration facade 存在。
 
+`ResourceMgr.h` 对 Scene、Font、SkeletonAsset 和 DerivedDataCache 等实现类型使用前向声明；需要完整类型或文件操作的调用端自行包含对应头。
+ImportSetting 的公开默认参数仍通过 `IParser.h` 暴露，后者依旧带入 Mesh/Texture 定义，因此该头尚不是完全轻量或 SDK-free 的资产接口。
+头依赖收敛不改变 ResourceMgr 的成员布局、注册/发布所有权或初始化/销毁顺序。
+
 ## Asset document
 
 Asset document 是可持久化的资产描述。
@@ -83,6 +87,13 @@ cache key
 
 因此 importer 行为或二进制布局变化时，应考虑 importer/artifact version，而不是仅删除缓存解决。
 
+glTF static mesh import bakes node transforms, reflects Z into engine coordinates, and reverses each TRIANGLES index triple
+when the node world transform has nonnegative determinant. Negative-determinant nodes already cancel the Z reflection.
+This keeps geometric winding consistent with inverse-transpose transformed normals and the renderer's default clockwise/back-cull contract.
+Missing/requested normals and UV tangents are generated from the converted geometry; tangent handedness includes the reflection.
+TRIANGLE_STRIP/FAN remain explicitly unsupported and skipped. Mesh importer version 5 invalidates cached pre-fix mesh geometry;
+the mesh artifact layout and authoring document format are unchanged.
+
 ## AssetRegistry
 
 `AssetRegistry` 当前提供 runtime stable slot/handle 语义。
@@ -119,6 +130,28 @@ The non-Object Font row keeps invalid ObjectId (0). This identity is process-loc
 Mesh material strings and standard metadata containers remain Payload-only; their bytes are not evidence of allocator Owner coverage.
 See [memory allocation](memory-allocation.md) for exact domains and exclusions. Asset/document/artifact wire formats are unchanged.
 
+### Persistent registration and internal cache
+
+`RegisterAsset` installs a metadata row, its owning loaded-object cache entry and registry snapshot in one operation. Callers do not separately register a pool object.
+Replacing an existing GUID/URI retains the `Asset*` and its Editor modification revisions, while copying object/domain/artifact/source metadata. URI/GUID conflicts
+are rejected or assigned the existing documented fresh-GUID behavior; `override=false` never replaces a registered entry. A null object represents unloaded metadata.
+`UnRegisterAsset` removes that row's cache and handle together. Shared objects may have multiple persistent aliases; reverse lookup selects a live owner, and removing
+one alias retains other aliases and their handles. `CreateAsset` uses this registration path for both new and overwritten objects. `MoveAsset` changes the URI/cache
+key under the owner lock without republishing the snapshot. Registration itself does not save a document or index.
+`UnmountProject` removes project aliases while retaining nonproject cache entries still owned by live assets, then reselects reverse owners. Removed asset,
+subasset and cache references are retained until the owner lock is released before final destruction.
+
+Cache and snapshot commits are serialized by the asset mutation lock. Registry publication can defer an `AssetPublishedEvent`; ResourceMgr dispatches it after
+unlocking so observers can query/register assets. All captured observers run; direct `AssetRegistry::Publish` still propagates the first observer exception after
+dispatch. For a committed persistent registration, ResourceMgr logs observer failures and retains the coherent commit. Runtime registration retains its existing
+failure/rollback contract. Header and ScriptResourceDependencies remain the authoritative registry dependency graph; the legacy `Asset::_dependencies` display
+metadata does not implicitly replace that graph. Reload updates cache/artifact metadata before dispatching its event.
+
+The old public `RegisterResource` / `UnRegisterResource` APIs are removed. ResourceMgr's private `CacheResource` supports existing loader/bootstrap workers and
+ResourceMgr-owned builtins, including GridPlane; it is not another public registration entry. Render-owned Wireframe Shader caches and Cloud textures retain their
+own Refs. Font atlas pages retain texture Refs through their Font owner. Editor Billboard identities use `runtime://editor/billboard/*`, and Gizmo/Pick passes retain
+owning material references through recording/execution. No Engine-to-Editor C++ dependency or new global cache is introduced.
+
 ### Transient runtime resources
 
 `RegisterRuntimeResource("runtime://<name>", shared_object, optional_guid)` is the owning-thread entry for generated objects.
@@ -145,9 +178,8 @@ the asset/runtime locks. No global owner is added.
 
 For a generated AudioClip, set `_runtime_path` to an existing WAV/audio source and register the clip through this entry,
 then pass the returned GUID to `Audio::Play` with `_is_3d=true` and a position. The source file belongs to the caller; the
-registration itself performs no filesystem writes. The existing `RegisterAsset` + `RegisterResource` pair remains supported
-for established clients. Metadata-only audio registration now returns an invalid voice with the clip GUID/path and the
-missing registration step in the log, rather than trying to parse a runtime identity as an asset document.
+registration itself performs no filesystem writes. Persistent audio with an Asset identity needs only `RegisterAsset` with its loaded object;
+metadata-only audio has no playable object and returns an invalid voice. The old pool-only/two-step registration entry points are no longer public.
 
 Native consumption and lifetime examples are documented in [native-sdk.md](native-sdk.md).
 
@@ -295,6 +327,14 @@ cache raw pointer forever
 ## Dependencies
 
 `AssetRegistry` 存储 dependency/dependent 信息。
+
+`EAssetDependencyType` 的公开/反射枚举仅为 `kRuntime`（0）、`kBuild`（1）、`kBuildAndRuntime`（2）。
+旧名称 `kHard`、`kSoft`、`kEditorOnly` 历史上全部映射为 0，不代表三种不同依赖策略。
+`AssetDependency::Deserialize` 和快速 header reader 在读取旧文档时显式将这三个名称映射到 `kRuntime`；
+正常保存只写规范名称，磁盘 document/artifact 版本保持不变。内置资产和项目模板已迁移为规范名称。
+外部项目可用 `Scripts/MigrateAssetSpellings.py <project-root>` 预览，再以 `--apply --backup-dir <new-external-directory>`
+离线迁移；该工具同时修正 Shader metadata 的历史拼写，仅改对应 token，保留 BOM/换行/无关字段并备份原始字节。
+
 
 修改 importer、shader include、material/texture、mesh dependency 等系统时，应尽量让依赖关系显式，而不是通过“全量 reload”解决。
 
@@ -518,7 +558,9 @@ explicitly; strict mode never enters source compilation, including force-compile
 runtime device from portable bytecode and serialized root signatures. DXR still uses DXC reflection interfaces, so
 shader cooking alone does not authorize removing the DXC runtime DLL.
 
-In `manifest_v1` mode, Player strictly validates the manifest named in `player.json` against the package's `Data` directory.
+Player requires explicit `manifest_v1` mode and strictly validates the manifest named in `player.json` against the package's `Data` directory.
+Developer-bin staging and the source benchmark fixture also use this entry. `AiluRuntimeSuite document-manifest` records document-v1 identities and
+file hashes for these mutable source fixtures; source shader compilation remains enabled. This development manifest is not a cooked release package.
 It lends the parsed manifest and its data root to `ResourceMgr` during synchronous initialization. Runtime asset registration and
 shader artifact setup consume the same validated records without reopening the JSON. Path-based `ConfigRuntimeManifest`
 remains available for standalone hosts and retains its runtime-fast read and validation behavior.
@@ -553,3 +595,31 @@ Absent optional fields continue to retain source initializers through Serializer
 Scene tag documents additionally persist the Prefab-local `_prefab_entity` GUID. This additive optional field preserves
 instance row identity across Scene save/load without conflating it with the Scene entity GUID or changing scene format 4.
 Older files lacking the field retain an empty GUID; no name-based membership repair or automatic source rewrite is performed.
+
+## Hygiene consolidation (2026-12-02)
+
+`ResourceMgr::GetAsset(const Guid&)` looks up the existing asset map directly. It returns a borrowed pointer on the owning thread,
+with the same lifetime as URI lookup, and does not include transient runtime registrations without an asset document.
+Asset handlers and ResourceMgr share the private document loader, including custom `Deserialize` and exception-to-failure behavior.
+Binary artifact scalar/string primitives are shared privately within Assets; section layout, order, versions and successful bytes are unchanged.
+Animation clip importer version is independent from texture importer version and remains 2, preserving existing animation cache keys.
+MSDF Font metadata now reads RapidJSON directly; the obsolete TextParser/INIParser layer is removed.
+
+## External texture decoding
+
+`ResourceMgr::LoadExternalTexture` uses `TextureImporter::DecodeExternal`, then the existing `CreateTextureFromArtifact`/`Apply` upload path.
+`TextureImporter` owns source dispatch for DDS, HDR, EXR, TGA and WIC images; its TU owns the TinyEXR implementation. The old
+`ITextureParser`, `TextureLoadData`, Png/HDR/DDS parser classes and their factory are removed. No Engine STB image-reader implementation remains;
+the image writer is unchanged.
+
+External decoding is deliberately separate from authored asset import policy: it does not resize to `_max_size` or apply `_compression`.
+DDS typed formats and authored mip levels are retained byte-for-byte, including partial chains and floating-point LTC tables. When only a base
+level exists, `_generate_mipmap` requests a complete CPU mip chain. Compressed DDS generation retains the original base blocks and compresses
+new levels. Floating-point HDR/data stays linear regardless of default color import settings. Supported UNORM sRGB views follow `_is_srgb`;
+LDR source channels are not gamma-converted during raw decode, and sRGB mip filtering operates in linear light. The caller's sampler settings
+are applied to the resulting runtime texture.
+
+This factory still returns `Texture2D`: cube, array, volume and 1D files are rejected explicitly rather than flattened or partially copied.
+The retired cube overloads had no working callers (DDS/HDR returned null and PNG did not populate its faces). Adding those shapes requires
+an explicit typed texture factory/artifact-upload contract in a later stage. Artifact schema/version and asset importer version are unchanged;
+ordinary authored asset import retains its existing conversion/compression policy. Failed decode clears the output artifact.

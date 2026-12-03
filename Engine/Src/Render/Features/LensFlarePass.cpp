@@ -102,7 +102,8 @@ namespace Ailu::Render
             return source;
         _element_buffer->SetData(elements);
 
-        const TextureDesc source_desc = graph.GetTextureDesc(source);
+        const auto source_request = graph.GetTextureCreateDesc(source);
+        const auto &source_desc = source_request._key._resource;
         const Ref<RDG::RGHandle> output = MakeRef<RDG::RGHandle>();
         const Ref<GPUBuffer> element_buffer = _element_buffer;
         const u32 element_count = static_cast<u32>(elements.size());
@@ -112,9 +113,9 @@ namespace Ailu::Render
         const f32 aperture_rotation = std::isfinite(settings._aperture_rotation_degrees)
             ? std::clamp(settings._aperture_rotation_degrees, -180.0f, 180.0f) * Math::kDegToRad
             : 0.0f;
-        const Vector4f viewport(static_cast<f32>(source_desc._width), static_cast<f32>(source_desc._height),
-                                1.0f / static_cast<f32>(source_desc._width),
-                                1.0f / static_cast<f32>(source_desc._height));
+        const Vector4f viewport(static_cast<f32>(source_desc._extent._width), static_cast<f32>(source_desc._extent._height),
+                                1.0f / static_cast<f32>(source_desc._extent._width),
+                                1.0f / static_cast<f32>(source_desc._extent._height));
         Vector4f sun_screen_pos = Vector4f::kZero;
         if (rendering_data._view._camera != nullptr)
         {

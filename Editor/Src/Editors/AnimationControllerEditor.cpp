@@ -11,7 +11,7 @@
 #include "Framework/Common/Utils.h"
 #include "Graph/GraphCanvas.h"
 #include "Graph/GraphNodeRegistry.h"
-#include "Common/EditorUIHelpers.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/UIFramework.h"
@@ -30,16 +30,6 @@ namespace Ailu
         {
             constexpr f32 kToolbarHeight = 28.0f;
             constexpr f32 kInputHeight = 22.0f;
-            const Color kPanelColor = Color(0.16f, 0.17f, 0.19f, 1.0f);
-            const Color kCenterColor = Color(0.12f, 0.13f, 0.14f, 1.0f);
-            const Color kTextColor = Color(0.75f, 0.75f, 0.75f, 1.0f);
-            const Color kMutedTextColor = Color(0.55f, 0.55f, 0.55f, 1.0f);
-
-            void StyleText(UI::Text *text, Color color = kTextColor, f32 size = 11.0f)
-            {
-                text->_color = color;
-                text->FontSize(size);
-            }
 
             UI::InputBlock *AddInputToRow(UI::HorizontalBox *row, const String &value)
             {
@@ -161,8 +151,8 @@ namespace Ailu
             add_state->OnMouseClick() += [this](UI::UIEvent &e) { AddState(); e._is_handled = true; };
             auto *add_transition = add_button("Transition", 92.0f, UI::EUIIcon::Plus);
             add_transition->OnMouseClick() += [this](UI::UIEvent &e) { AddTransition(); e._is_handled = true; };
-            _txt_status = toolbar->AddChild<UI::Text>("Saved");
-            StyleText(_txt_status, kMutedTextColor);
+            _txt_status = toolbar->AddChild<EditorText>("Saved");
+            StyleEditorText(_txt_status, true);
             _txt_status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                     .Margin(Vector4f(8.0f, 0.0f, 0.0f, 0.0f));
 
@@ -172,7 +162,7 @@ namespace Ailu
             main->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
             auto *left_border = main->AddChild<UI::Border>();
-            left_border->_bg_color = kPanelColor;
+            ApplyEditorSurface(left_border);
             auto *left_scroll = left_border->AddChild<UI::ScrollView>();
             left_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *left = left_scroll->AddChild<UI::VerticalBox>();
@@ -189,7 +179,7 @@ namespace Ailu
             right->_is_horizontal = true;
             right->SetRatio(0.72f);
             auto *graph_border = right->AddChild<UI::Border>();
-            graph_border->_bg_color = kCenterColor;
+            ApplyEditorSurface(graph_border, true);
             _graph_canvas = graph_border->AddChild<GraphCanvas>(_graph_document.get());
             _graph_canvas->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             GraphCanvasPresentation presentation;
@@ -202,7 +192,7 @@ namespace Ailu
             _graph_canvas->SetPresentation(presentation);
 
             auto *inspector_border = right->AddChild<UI::Border>();
-            inspector_border->_bg_color = kPanelColor;
+            ApplyEditorSurface(inspector_border);
             auto *inspector_scroll = inspector_border->AddChild<UI::ScrollView>();
             inspector_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _details_root = inspector_scroll->AddChild<UI::VerticalBox>();
@@ -649,7 +639,7 @@ namespace Ailu
             AddSectionTitle(_details_root, "State Details");
             if (_selected_state < 0 || _selected_state >= static_cast<i32>(_editing_states.size()))
             {
-                StyleText(_details_root->AddChild<UI::Text>("Select a state to edit its motion."), kMutedTextColor);
+                StyleEditorText(_details_root->AddChild<EditorText>("Select a state to edit its motion."), true);
             }
             else
             {
@@ -664,7 +654,7 @@ namespace Ailu
                         RefreshGraphFromController();
                     }
                 });
-                auto *motion_row = AddPropertyRow(_details_root, "Motion");
+                auto *motion_row = AddAssetPropertyRow(_details_root, "Motion", 105.0f);
                 auto *motion = motion_row->AddChild<UI::Dropdown>(MotionTypeNames());
                 motion->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 motion->SetSelectedIndex(static_cast<i32>(state._motion._type));
@@ -699,7 +689,7 @@ namespace Ailu
                         MarkDirty();
                     }
                 });
-                auto *loop_row = AddPropertyRow(_details_root, "Loop");
+                auto *loop_row = AddAssetPropertyRow(_details_root, "Loop", 105.0f);
                 auto *loop = loop_row->AddChild<UI::CheckBox>();
                 loop->SetChecked(state._loop);
                 loop->_on_click += [this](bool value)
@@ -736,7 +726,7 @@ namespace Ailu
             _parameters_root->ClearChildren();
             if (_editing_parameters.empty())
             {
-                StyleText(_parameters_root->AddChild<UI::Text>("None"), kMutedTextColor);
+                StyleEditorText(_parameters_root->AddChild<EditorText>("None"), true);
                 return;
             }
             for (u32 index = 0u; index < _editing_parameters.size(); ++index)
@@ -787,7 +777,7 @@ namespace Ailu
             _states_root->ClearChildren();
             if (_editing_states.empty())
             {
-                StyleText(_states_root->AddChild<UI::Text>("None"), kMutedTextColor);
+                StyleEditorText(_states_root->AddChild<EditorText>("None"), true);
                 return;
             }
             for (u32 index = 0u; index < _editing_states.size(); ++index)
@@ -859,7 +849,7 @@ namespace Ailu
                 from_items.push_back(state._name);
                 to_items.push_back(state._name);
             }
-            auto *from_row = AddPropertyRow(_transitions_root, "From");
+            auto *from_row = AddAssetPropertyRow(_transitions_root, "From", 105.0f);
             auto *from = from_row->AddChild<UI::Dropdown>(from_items);
             from->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             from->SetSelectedIndex(transition._from_state == kInvalidAnimationState ? 0 : static_cast<i32>(transition._from_state) + 1);
@@ -873,7 +863,7 @@ namespace Ailu
                 RefreshGraphFromController();
                 RefreshTransitions();
             };
-            auto *to_row = AddPropertyRow(_transitions_root, "To");
+            auto *to_row = AddAssetPropertyRow(_transitions_root, "To", 105.0f);
             auto *to = to_row->AddChild<UI::Dropdown>(to_items);
             to->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             to->SetSelectedIndex(transition._to_state < _editing_states.size() ? static_cast<i32>(transition._to_state) : -1);
@@ -894,7 +884,7 @@ namespace Ailu
                     MarkDirty();
                 }
             });
-            auto *exit_row = AddPropertyRow(_transitions_root, "Exit Time");
+            auto *exit_row = AddAssetPropertyRow(_transitions_root, "Exit Time", 105.0f);
             auto *exit_check = exit_row->AddChild<UI::CheckBox>();
             exit_check->SetChecked(transition._has_exit_time);
             exit_check->_on_click += [this](bool value)
@@ -927,7 +917,7 @@ namespace Ailu
                 Vector<String> parameter_names;
                 for (const auto &parameter : _editing_parameters)
                     parameter_names.push_back(parameter._name);
-                auto *parameter_row = AddPropertyRow(_transitions_root, "Parameter");
+                auto *parameter_row = AddAssetPropertyRow(_transitions_root, "Parameter", 105.0f);
                 auto *parameter = parameter_row->AddChild<UI::Dropdown>(parameter_names);
                 parameter->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 parameter->SetSelectedIndex(condition._parameter_index < _editing_parameters.size() ? condition._parameter_index : -1);
@@ -970,7 +960,7 @@ namespace Ailu
                                         EAnimationConditionOp::kLess, EAnimationConditionOp::kLessEqual,
                                         EAnimationConditionOp::kTriggered};
                 }
-                auto *operation_row = AddPropertyRow(_transitions_root, "Operation");
+                auto *operation_row = AddAssetPropertyRow(_transitions_root, "Operation", 105.0f);
                 auto *operation = operation_row->AddChild<UI::Dropdown>(operation_names);
                 operation->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 i32 operation_index = 0;
@@ -1228,32 +1218,11 @@ namespace Ailu
             UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, list);
         }
 
-        UI::Text *AnimationControllerEditor::AddSectionTitle(UI::UIElement *parent, const String &title)
-        {
-            auto *text = parent->AddChild<UI::Text>(title);
-            StyleText(text, Color(0.88f, 0.88f, 0.88f, 1.0f), 13.0f);
-            text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, 25.0f)).Margin(Vector4f(3.0f, 4.0f, 0.0f, 2.0f));
-            return text;
-        }
-
-        UI::HorizontalBox *AnimationControllerEditor::AddPropertyRow(UI::UIElement *parent, const String &label)
-        {
-            auto *row = parent->AddChild<UI::HorizontalBox>();
-            row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(0.0f, 1.0f, 0.0f, 1.0f));
-            auto *text = row->AddChild<UI::Text>(label);
-            StyleText(text, kMutedTextColor);
-            text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-                    .Size(Vector2f(105.0f, 0.0f));
-            return row;
-        }
-
         UI::InputBlock *AnimationControllerEditor::AddTextInput(UI::UIElement *parent, const String &label,
                                                                  const String &value,
                                                                  const std::function<void(String)> &on_changed)
         {
-            auto *row = AddPropertyRow(parent, label);
+            auto *row = AddAssetPropertyRow(parent, label, 105.0f);
             auto *input = AddInputToRow(row, value);
             input->_on_content_changed += std::function<void(String)>(on_changed);
             return input;

@@ -34,7 +34,7 @@ $prior_dpi = [RhiGpuCaptureDriver]::SetThreadDpiAwarenessContext([IntPtr](-4))
 function Invoke-Editor([string]$Method) {
     $script:request_index++
     $request = @{request_id=$script:request_index; method=$Method; arguments=@{};
-        context=@{caller='rhi-capture-native-menu-validation'; allow_write=$false; allow_destructive=$false; interactive=$false}}
+        context=@{caller='rhi-capture-native-menu-validation'; interactive=$false}}
     $json = [RhiGpuCaptureDriver]::Invoke($session.pipe_name, ($request | ConvertTo-Json -Depth 5 -Compress))
     $response = $json | ConvertFrom-Json
     $script:rpc += @{Request=$request; Response=$response}

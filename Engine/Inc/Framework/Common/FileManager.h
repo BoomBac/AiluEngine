@@ -20,12 +20,9 @@ namespace Ailu
         static bool CopyFile(const Path &src_file, const Path &dest_file);
         static bool CopyDirectory(const Path &src_file, const Path &dest_file, bool recursive = true);
         static bool Exist(const Path &path);
-        static void BackToParent();
         //系统路径 aa/bb
-        static const fs::path &GetCurSysPath() { return s_cur_path; }
         static void SetCurPath(const fs::path &path);
         //return if a is newer than b
-        static bool IsFileNewer(const Path &a, const Path &b);
         static bool CreateFile(const Path &sys_path, bool override = true);
         static bool WriteFile(const Path &sys_path, bool append, const String &data);
         static bool WriteFile(const Path &sys_path, bool append, const u8 *data, u64 data_size);

@@ -4,7 +4,6 @@
 #include "RHI/DX12/D3DBufferFactory.h"
 #include "RHI/DX12/D3DBufferView.h"
 #include "Render/LegacyFormat.h"
-#include "Render/LegacyBuffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
@@ -26,13 +25,7 @@ namespace Ailu::RHI::DX12
             return name.empty() ? std::format("{}_unnamed", prefix) : std::format("{}_{}", prefix, name);
         }
 
-        inline void NameAndLogResource(ID3D12Resource* resource, const String& name)
-        {
-            if (resource == nullptr)
-                return;
-            SetName(resource, ToWChar(name).c_str());
-            //LOG_INFO("D3D12 resource created: name={}, ptr={}", name, static_cast<const void*>(resource));
-        }
+
 
         inline D3D12_HEAP_TYPE GetResourceHeapType(ID3D12Resource *resource)
         {
@@ -117,7 +110,7 @@ namespace Ailu::RHI::DX12
 
 //----------------------------------------------------------------D3DGPUBuffer------------------------------------------------------------------------
 #pragma region D3DGPUBuffer
-    D3DGPUBuffer::D3DGPUBuffer(Render::BufferDesc desc) : GPUBuffer(desc)
+    D3DGPUBuffer::D3DGPUBuffer(const Render::BufferCreateDesc &desc) : GPUBuffer(desc)
     {
         _mem_size = _resource_desc._size;
     }
@@ -169,7 +162,7 @@ namespace Ailu::RHI::DX12
         memcpy(mapped, version._upload._cpu_ptr, version._size);
         const D3D12_RANGE written{0, version._size};
         resource->Unmap(0, &written);
-        NameAndLogResource(resource.Get(), DebugResourceName("upload", _name));
+        SetDebugResourceName(resource.Get(), DebugResourceName("upload", _name));
         return resource;
     }
     D3DGPUBuffer::~D3DGPUBuffer()
@@ -303,23 +296,11 @@ namespace Ailu::RHI::DX12
         }
         return handle;
     }
-    RHI::BufferViewDesc D3DGPUBuffer::LegacyBufferViewDesc(bool storage) const
+    RHI::BufferViewDesc D3DGPUBuffer::DefaultBufferViewDesc(bool storage) const
     {
-        auto view = RHI::DefaultBufferViewDesc(_resource_desc, storage ? EBufferViewType::kStorage : EBufferViewType::kShaderResource);
-        const bool structured = (_desc._target & (EGPUBufferTarget::kStructured | EGPUBufferTarget::kCounter)) != 0;
-        if (_desc._target & EGPUBufferTarget::kRaytraceAS) view._mode = EBufferViewMode::kAccelerationStructure;
-        else if (structured)
-        {
-            view._mode = EBufferViewMode::kStructured; view._stride = _desc._element_size;
-            view._size = static_cast<u64>(_desc._element_num) * _desc._element_size;
-        }
-        else if (!(_desc._target & EGPUBufferTarget::kRaw))
-        {
-            view._mode = EBufferViewMode::kTyped;
-            if (ToPixelFormat(_desc._format, view._format) != RHI::EFormatStatus::kSuccess)
-                throw std::invalid_argument("Legacy buffer view has no typed format mapping");
-            view._size = static_cast<u64>(_desc._element_num) * RHI::GetFormatInfo(view._format)._bytes_per_block;
-        }
+        const auto *configured = GetDefaultBufferViewDesc(storage);
+        if (configured == nullptr) throw std::invalid_argument("Buffer binding requires an explicit compatible default view");
+        auto view = *configured;
         // Only the legacy adapter identifies its private counter through the owner's registry identity.
         // The cache also compares that counter's independent native version; new public requests pass an explicit GPUBuffer owner.
         if (storage && _counter_buffer) view._counter = {Handle()._index, Handle()._generation, 0};
@@ -335,7 +316,7 @@ namespace Ailu::RHI::DX12
         auto *device = context->GetDevice();
         ClearBufferViews();
         _p_d3d_res = std::move(replacement); _counter_buffer.Reset(); _mem_size = creation._allocated_size;
-        NameAndLogResource(_p_d3d_res.Get(), DebugResourceName("buffer", _name));
+        SetDebugResourceName(_p_d3d_res.Get(), DebugResourceName("buffer", _name));
         _gpu_ptr = _p_d3d_res->GetGPUVirtualAddress();
         ReleaseBindlessSrvIndex(_bindless_srv_index); ReleaseBindlessUavIndex(_bindless_uav_index);
         if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload && _initial_data)
@@ -350,22 +331,24 @@ namespace Ailu::RHI::DX12
             command->UploadDataToBuffer(_initial_data, _initial_data_size, _p_d3d_res);
         const RHI::BufferDesc counter_desc{sizeof(u32), RHI::EBufferUsage::kStorage | RHI::EBufferUsage::kCopySource |
             RHI::EBufferUsage::kCopyDestination | RHI::EBufferUsage::kIndirect, RHI::EMemoryUsage::kGpuOnly};
-        if (_desc._target & EGPUBufferTarget::kCounter)
+        if (HasCounter())
         {
             CreateOwnedBuffer(*context, *this, counter_desc, _counter_buffer);
-            NameAndLogResource(_counter_buffer.Get(), DebugResourceName("counter", _name));
+            SetDebugResourceName(_counter_buffer.Get(), DebugResourceName("counter", _name));
             command->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
-            if (_desc._target & EGPUBufferTarget::kIndirectArguments) command->RequireState(_counter_buffer, EResourceState::kIndirectArgument);
+            if (RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kIndirect))
+                command->RequireState(_counter_buffer, EResourceState::kIndirectArgument);
         }
-        if (_desc._is_create_uav)
+        if (GetDefaultBufferViewDesc(true) != nullptr)
         {
-            GetOrCreateBufferViewInternal(LegacyBufferViewDesc(true), _counter_buffer, _counter_buffer ? &counter_desc : nullptr);
+            GetOrCreateBufferViewInternal(DefaultBufferViewDesc(true), _counter_buffer, _counter_buffer ? &counter_desc : nullptr);
             if (_resource_desc._size % sizeof(u32) == 0) CreateBindlessBufferUav(device, _p_d3d_res.Get(), _resource_desc._size, _bindless_uav_index);
         }
-        if (_desc._is_create_srv)
+        if (GetDefaultBufferViewDesc(false) != nullptr)
         {
-            GetOrCreateBufferView(LegacyBufferViewDesc(false));
-            if (!(_desc._target & EGPUBufferTarget::kRaytraceAS) && _resource_desc._size % sizeof(u32) == 0)
+            GetOrCreateBufferView(DefaultBufferViewDesc(false));
+            if (!RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kAccelerationStructure) &&
+                _resource_desc._size % sizeof(u32) == 0)
                 CreateBindlessBufferSrv(device, _p_d3d_res.Get(), _resource_desc._size, _bindless_srv_index);
         }
         if (_initial_data != nullptr && _resource_desc._memory != RHI::EMemoryUsage::kCpuUpload)
@@ -436,10 +419,10 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams &params)
     {
-        if ((params._is_random_access && !_desc._is_create_uav) || (!params._is_random_access && !_desc._is_create_srv))
-            throw std::invalid_argument("Buffer binding requires an explicit compatible default view");
+        const auto *configured_view = GetDefaultBufferViewDesc(params._is_random_access);
+        if (configured_view == nullptr) throw std::invalid_argument("Buffer binding requires an explicit compatible default view");
         GpuResource::BindImpl(rhi_cmd, params);
-        const auto desc = LegacyBufferViewDesc(params._is_random_access);
+        const auto desc = DefaultBufferViewDesc(params._is_random_access);
         auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
         if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
         {
@@ -676,7 +659,7 @@ namespace Ailu::RHI::DX12
                 if (initial_data) memcpy(mapped, initial_data, _stream_data[i]._size);
                 _stream_data[stream_index]._data = mapped;
             }
-            NameAndLogResource(_vertex_buffers[stream_index].Get(), std::format("vb_{}_{}", _name, stream_index));
+            SetDebugResourceName(_vertex_buffers[stream_index].Get(), std::format("vb_{}_{}", _name, stream_index));
             // Initialize the vertex buffer view.
             _buffer_views[stream_index].BufferLocation = _vertex_buffers[stream_index]->GetGPUVirtualAddress();
             _buffer_views[stream_index].StrideInBytes = _buffer_layout.GetStride(stream_index);
@@ -728,7 +711,7 @@ namespace Ailu::RHI::DX12
             _is_dynamic ? RHI::EMemoryUsage::kCpuUpload : RHI::EMemoryUsage::kGpuOnly};
         CreateOwnedBuffer(*d3d_conetxt, *this, physical, _index_buf);
         _index_heap_type = GetResourceHeapType(_index_buf.Get());
-        NameAndLogResource(_index_buf.Get(), DebugResourceName("ib", _name));
+        SetDebugResourceName(_index_buf.Get(), DebugResourceName("ib", _name));
         if (_is_dynamic)
         {
             const D3D12_RANGE no_read{0, 0};

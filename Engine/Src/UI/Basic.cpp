@@ -14,6 +14,17 @@
 
 namespace Ailu
 {
+    namespace
+    {
+        bool IsNumeric(const String &text)
+        {
+            if (text.empty()) return false;
+            char *end = nullptr;
+            std::strtod(text.c_str(), &end);
+            return end != text.c_str() && *end == '\0';
+        }
+    }
+
     namespace UI
     {
         namespace
@@ -1519,7 +1530,7 @@ namespace Ailu
                 }
                 if (e._key_code == EKey::kLBUTTON)
                 {
-                    if (StringUtils::IsNumeric(_content))
+                    if (IsNumeric(_content))
                     {
                         _is_drag_candidate = true;
                         _drag_start_value = std::stod(_content);
@@ -1587,7 +1598,7 @@ namespace Ailu
                         KeepCursorVisible();
                     }
                 }
-                if (StringUtils::IsNumeric(_content))
+                if (IsNumeric(_content))
                 {
                     Application::Get().SetCursor(ECursorType::kSizeEW);
                 }
@@ -1844,7 +1855,7 @@ namespace Ailu
             }
             _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
             _text_rect_size = layout._size;
-            _is_numeric = StringUtils::IsNumeric(_content);
+            _is_numeric = IsNumeric(_content);
             // A style/font metrics refresh must not discard the user's selection.
             _select_start = ClampUtf8Boundary(_content, _select_start);
             _select_end = ClampUtf8Boundary(_content, _select_end);

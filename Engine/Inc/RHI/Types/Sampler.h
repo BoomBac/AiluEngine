@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -156,14 +158,10 @@ namespace Ailu::RHI
     inline std::size_t CanonicalSamplerHash(const SamplerDesc &input) noexcept
     {
         const auto desc = NormalizeSamplerDesc(input);
-        std::uint64_t hash = 14695981039346656037ull;
+        std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
         const auto combine = [&hash](std::uint32_t value)
         {
-            for (std::uint32_t byte_index = 0; byte_index < 4; ++byte_index)
-            {
-                hash ^= (value >> (byte_index * 8)) & 255u;
-                hash *= 1099511628211ull;
-            }
+            hash = Hash::Fnv1a64Value(hash, value);
         };
         const auto combine_float = [&combine](float value)
         {

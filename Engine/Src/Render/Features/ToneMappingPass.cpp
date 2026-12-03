@@ -21,11 +21,17 @@ namespace Ailu::Render
                                           const ToneMappingSettings &settings, RDG::RGHandle exposure_ev,
                                           f32 scalar_exposure)
     {
-        const TextureDesc source_desc = graph.GetTextureDesc(source);
+        const auto source_request = graph.GetTextureCreateDesc(source);
+        const auto &source_desc = source_request._key._resource;
         const RDG::RGHandle pre_exposure_ev = rendering_data._rg_handles._pre_exposure_ev;
-        TextureDesc desc(source_desc._width, source_desc._height, ERenderTargetFormat::kDefaultHDR);
-        desc._is_color_target = true;
-        desc._load = ELoadStoreAction::kNotCare;
+        TextureCreateDesc desc{};
+        auto &physical = desc._key._resource;
+        physical._extent = {source_desc._extent._width, source_desc._extent._height, 1u};
+        physical._format = RHI::EPixelFormat::kR11G11B10Float;
+        physical._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination |
+            RHI::ETextureUsage::kColorAttachment;
+        desc._lease._is_srgb = RHI::GetFormatInfo(physical._format)._is_srgb;
+        desc._lease._attachment._load = ELoadStoreAction::kNotCare;
         const RDG::RGHandle output = graph.CreateResource(desc, "ToneMappedColor");
         graph.AddPass("ToneMapping", RDG::PassDesc(), [source, output, exposure_ev, pre_exposure_ev]
                       (RDG::RenderGraphBuilder &builder)

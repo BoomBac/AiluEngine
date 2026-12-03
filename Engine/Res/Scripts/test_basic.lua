@@ -15,7 +15,7 @@ test_basic_loaded = true
 local TestBasic = {}
 
 function TestBasic:on_create()
-    engine.log_info("TestBasic:OnCreate called")
+    engine.log_info("TestBasic:on_create called")
     self.init_called = true
 
     if self.entity then
@@ -31,7 +31,7 @@ function TestBasic:on_create()
 end
 
 function TestBasic:on_update(dt)
-    engine.log_info("TestBasic:OnUpdate called, dt=" .. tostring(dt))
+    engine.log_info("TestBasic:on_update called, dt=" .. tostring(dt))
     self.update_called = true
     self.last_dt = dt
 

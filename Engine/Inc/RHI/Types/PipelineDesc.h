@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include "Binding.h"
 #include "Format.h"
 #include <array>
@@ -287,8 +289,8 @@ namespace Ailu::RHI
         };
         inline std::size_t HashBytes(const std::vector<std::uint8_t> &bytes)
         {
-            std::uint64_t hash = 14695981039346656037ull;
-            for (const auto byte : bytes) { hash ^= byte; hash *= 1099511628211ull; }
+            std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
+            for (const auto byte : bytes) hash = Hash::Fnv1a64Byte(hash, byte);
             return static_cast<std::size_t>(hash);
         }
     }

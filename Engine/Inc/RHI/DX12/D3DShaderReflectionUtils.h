@@ -32,6 +32,10 @@ namespace Ailu::RHI::DX12::ShaderReflectionUtils
 
     AILU_API void AppendLibraryResources(ID3D12LibraryReflection *reflection,ShaderBindResourceMap &bind_res_infos,bool apply_cbuffer_bind_flags = true);
     
+    // Caller owns storage for 32 entries and validates the complete binding map before appending.
+    AILU_API void AppendBindlessTables(ShaderBindResourceMap &bindings, CD3DX12_DESCRIPTOR_RANGE1 *ranges,
+                                      CD3DX12_ROOT_PARAMETER1 *parameters, u32 &parameter_index);
+
     //根据bind_res_infos创建根签名，并填充根参数的绑定槽位（_bind_slot）
     void GenerateRootSignature(ID3D12Device *device, ShaderBindResourceMap& bind_res_infos, ComPtr<ID3D12RootSignature> *root_signature, bool is_local_root_signature,Vector<CD3DX12_STATIC_SAMPLER_DESC> static_samplers = {});
 }

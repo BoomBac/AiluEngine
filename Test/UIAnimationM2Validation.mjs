@@ -68,10 +68,9 @@ async function AttemptRpc(method, arguments_) {
     pipe.once('close', () => Finish(Error(`Pipe closed before response: ${method}`)));
     pipe.once('connect', () => {
       connected = true;
-      // The existing service gates theme changes and PNG capture as kExternalEffect through allow_destructive.
       // This client restricts itself to the five methods above; it never saves a scene or invokes destructive operations.
       const body = Buffer.from(JSON.stringify({request_id: id, method, arguments: arguments_,
-        context: {caller: 'UI Animation M2 acceptance', allow_write: true, allow_destructive: true, interactive: false}}));
+        context: {caller: 'UI Animation M2 acceptance', interactive: false}}));
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
       pipe.write(Buffer.concat([header, body]));

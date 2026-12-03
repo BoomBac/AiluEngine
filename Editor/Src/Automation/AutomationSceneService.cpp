@@ -74,12 +74,6 @@ namespace Ailu
                 return guid ? guid->ToString() : String{};
             }
 
-            AutomationValue ToAutomationVector3(const Vector3f &value)
-            {
-                return AutomationValue(AutomationArray{
-                    AutomationValue(value.x), AutomationValue(value.y), AutomationValue(value.z)});
-            }
-
             bool TryReadVector3(const AutomationValue &value, Vector3f &result)
             {
                 if (!value.IsArray() || value.AsArray().size() != 3u)
@@ -500,9 +494,9 @@ namespace Ailu
             const FirstPersonCameraController &controller = editor->GetSceneCameraController();
             const Quaternion &rotation = camera.Rotation();
             AutomationObject result;
-            result.emplace("position", ToAutomationVector3(camera.Position()));
-            result.emplace("target_position", ToAutomationVector3(controller._target_pos));
-            result.emplace("forward", ToAutomationVector3(camera.Forward()));
+            result.emplace("position", ToAutomationValue(camera.Position()));
+            result.emplace("target_position", ToAutomationValue(controller._target_pos));
+            result.emplace("forward", ToAutomationValue(camera.Forward()));
             result.emplace("rotation", AutomationValue(AutomationArray{
                 AutomationValue(rotation.x), AutomationValue(rotation.y),
                 AutomationValue(rotation.z), AutomationValue(rotation.w)}));
@@ -557,7 +551,7 @@ namespace Ailu
             Vector3f lt, lb, rt, rb;
             camera.GetCornerInWorld(lt, lb, rt, rb);
             result.emplace("render_corners", AutomationValue(AutomationArray{
-                ToAutomationVector3(lt), ToAutomationVector3(lb), ToAutomationVector3(rt), ToAutomationVector3(rb)}));
+                ToAutomationValue(lt), ToAutomationValue(lb), ToAutomationValue(rt), ToAutomationValue(rb)}));
             if (const auto it = arguments.find("test_boxes"); it != arguments.end())
             {
                 if (!it->second.IsArray() || it->second.AsArray().size() > 16u)
@@ -725,11 +719,11 @@ namespace Ailu
             if (scene == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
 
-            const String name_filter = arguments.contains("name") ? arguments.at("name").AsString() : String{};
-            const String name_match = arguments.contains("name_match") ? arguments.at("name_match").AsString() : String{"substring"};
-            const String path_prefix = arguments.contains("path_prefix") ? arguments.at("path_prefix").AsString() : String{};
-            const i64 offset = arguments.contains("offset") ? arguments.at("offset").AsInt() : 0;
-            const i64 limit = arguments.contains("limit") ? arguments.at("limit").AsInt() : 20;
+            const String name_filter = ReadStringMember(arguments, "name");
+            const String name_match = ReadStringMember(arguments, "name_match", "substring");
+            const String path_prefix = ReadStringMember(arguments, "path_prefix");
+            const i64 offset = ReadIntMember(arguments, "offset", 0);
+            const i64 limit = ReadIntMember(arguments, "limit", 20);
 
             Vector<String> required_components;
             if (const auto it = arguments.find("required_components"); it != arguments.end() && it->second.IsArray())
@@ -888,7 +882,7 @@ namespace Ailu
             if (scene == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
 
-            const String guid_string = arguments.contains("entity_guid") ? arguments.at("entity_guid").AsString() : String{};
+            const String guid_string = ReadStringMember(arguments, "entity_guid");
             const Guid guid(guid_string);
             if (!guid.IsValid() || guid.IsEmpty())
                 return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "entity_guid is missing or invalid");

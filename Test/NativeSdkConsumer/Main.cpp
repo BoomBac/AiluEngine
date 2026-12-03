@@ -24,6 +24,13 @@ namespace fs = std::filesystem;
 
 namespace
 {
+    template<typename T>
+    concept HasLegacyRegisterResource = requires(T &resources, const String &path, Ref<Object> object) { resources.RegisterResource(path, object); };
+    template<typename T>
+    concept HasLegacyUnRegisterResource = requires(T &resources, const String &path) { resources.UnRegisterResource(path); };
+    static_assert(!HasLegacyRegisterResource<ResourceMgr>, "SDK must expose only complete asset/runtime registration operations");
+    static_assert(!HasLegacyUnRegisterResource<ResourceMgr>, "SDK must not expose pool-only unregistration");
+
     int s_failures = 0;
     int s_detach_count = 0;
     Weak<AudioClip> s_shutdown_probe;
@@ -102,6 +109,41 @@ namespace
     void ExerciseResources(ResourceMgr &resources, const fs::path &wave_path, bool audio)
     {
         const auto asset_count = resources.AssetNum();
+        auto persistent_clip = MakeRef<AudioClip>();
+        persistent_clip->_runtime_path = wave_path.generic_string();
+        const Guid persistent_guid = Guid::Generate();
+        const String persistent_uri = "project://Sdk/registered-tone.alasset";
+        auto persistent = MakeScope<Asset>(persistent_guid, AudioClip::StaticType(), persistent_uri);
+        persistent->_p_obj = persistent_clip;
+        persistent->_domain = EAssetDomain::kProject;
+        auto *persistent_asset = resources.RegisterAsset(std::move(persistent));
+        Check(persistent_asset != nullptr, "persistent asset single registration succeeds");
+        if (persistent_asset == nullptr) throw std::runtime_error("Persistent SDK asset registration failed");
+        auto persistent_handle = resources.GetOrCreateAssetHandle<AudioClip>(persistent_guid);
+        Check(resources.GetAsset(persistent_guid) == persistent_asset && resources.GetAsset(persistent_uri) == persistent_asset &&
+              resources.AssetNum() == asset_count + 1u, "persistent registration installs one metadata row");
+        Check(resources.GetRef<AudioClip>(persistent_guid) == persistent_clip && resources.Load<AudioClip>(persistent_guid) == persistent_clip &&
+              resources.GetRef<AudioClip>(persistent_uri) == persistent_clip && resources.Load<AudioClip>(persistent_uri) == persistent_clip &&
+              persistent_handle.IsValid() && persistent_handle.Resolve().get() == persistent_clip.get(),
+              "persistent single registration publishes GUID URI cache and handle coherently");
+        Check(resources.GetAssetGuid(persistent_clip.get()) == persistent_guid && resources.GetAssetPath(persistent_clip.get()) == persistent_uri,
+              "persistent single registration installs reverse identity");
+        if (audio)
+        {
+            AudioPlayOptions options;
+            options._is_3d = true;
+            options._position = Vector3f(1.0f, 0.0f, 2.0f);
+            options._loop = true;
+            auto voice = Audio::Play(persistent_guid, options);
+            Check(voice.IsValid() && Audio::GetDevice()->IsPlaying(voice), "persistent single registration plays on the real backend");
+            Audio::Stop(voice);
+            Check(!Audio::GetDevice()->IsValid(voice), "persistent audio voice stops before asset release");
+        }
+        resources.UnRegisterAsset(persistent_asset);
+        Check(resources.AssetNum() == asset_count && resources.GetAsset(persistent_guid) == nullptr &&
+              resources.GetRef<AudioClip>(persistent_guid) == nullptr && resources.GetRef<AudioClip>(persistent_uri) == nullptr &&
+              !persistent_handle.IsValid() && !persistent_handle.Resolve(), "persistent unregistration retires metadata cache and handle");
+
         auto clip = MakeRef<AudioClip>();
         clip->_runtime_path = wave_path.generic_string();
         clip->Name("sdk-generated-tone");
@@ -117,11 +159,6 @@ namespace
         Check(resources.GetAssetGuid(clip.get()) == guid && resources.GetAssetPath(clip.get()) == "runtime://sdk/tone", "reverse identity");
         Check(resources.GetRef<Render::Mesh>(guid) == nullptr, "wrong typed lookup rejected");
         Check(resources.AssetNum() == asset_count && resources.GetAsset("runtime://sdk/tone") == nullptr, "transient has no asset database row");
-        auto legacy_pool_only = MakeRef<AudioClip>();
-        resources.RegisterResource("runtime://sdk/legacy-pool-only", legacy_pool_only);
-        Check(resources.GetRef<AudioClip>("runtime://sdk/legacy-pool-only") == legacy_pool_only, "legacy exact runtime key remains queryable");
-        resources.UnRegisterResource("runtime://sdk/legacy-pool-only");
-
         auto other = MakeRef<AudioClip>();
         Check(resources.RegisterRuntimeResource("runtime://sdk/tone", other)._code == "runtime_id_conflict", "ID conflict rejected");
         Check(resources.RegisterRuntimeResource("runtime://sdk/other", other, guid)._code == "runtime_guid_conflict", "GUID conflict rejected");
@@ -222,21 +259,6 @@ namespace
             Check(missing_result._success && !Audio::Play(missing_result._guid).IsValid(), "missing source fails on real backend");
             resources.ReleaseRuntimeResource(missing_result._guid);
 
-            auto metadata_clip = MakeRef<AudioClip>();
-            metadata_clip->_runtime_path = wave_path.generic_string();
-            auto metadata = MakeScope<Asset>(Guid::Generate(), AudioClip::StaticType(), "Runtime/sdk-legacy-tone");
-            metadata->_domain = EAssetDomain::kRuntime;
-            metadata->_p_obj = metadata_clip;
-            auto *asset = resources.RegisterAsset(std::move(metadata));
-            Check(asset != nullptr && !Audio::Play(asset->GetGuid()).IsValid(), "metadata-only legacy registration fails without assertion");
-            if (asset != nullptr)
-            {
-                resources.RegisterResource(asset->_asset_path, metadata_clip);
-                auto voice = Audio::Play(asset->GetGuid());
-                Check(voice.IsValid(), "legacy two-step registration still plays");
-                Audio::Stop(voice);
-                resources.UnRegisterAsset(asset);
-            }
         }
         auto abandoned = MakeRef<AudioClip>();
         s_shutdown_probe = abandoned;

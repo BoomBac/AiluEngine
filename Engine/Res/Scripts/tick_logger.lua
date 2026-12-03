@@ -1,7 +1,7 @@
 local tick_logger = {}
 
 function tick_logger:on_create()
-    engine.log("tick_logger:OnCreate called")
+    engine.log("tick_logger:on_create called")
     local pos = self.entity:get_position()
     self.base_x = pos[1]
     self.base_y = pos[2]
@@ -15,7 +15,7 @@ function tick_logger:on_update(delta_time)
 end
 
 function tick_logger:on_destroy()
-    engine.log("tick_logger:OnDestroy called")
+    engine.log("tick_logger:on_destroy called")
 end
 
 return tick_logger

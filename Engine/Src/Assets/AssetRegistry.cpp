@@ -3,6 +3,7 @@
 #include "Objects/Object.h"
 
 #include <algorithm>
+#include <exception>
 
 namespace Ailu
 {
@@ -197,7 +198,8 @@ namespace Ailu
     }
 
     bool AssetRegistry::Publish(const AssetHandleBase &handle, Ref<const Object> candidate,
-                                const AssetArtifactKey &artifact_key, EAssetUpdateReason reason, u64 requested_revision)
+                                const AssetArtifactKey &artifact_key, EAssetUpdateReason reason, u64 requested_revision,
+                                AssetPublishedEvent *deferred_event)
     {
         AssetSlot *slot = TryGetSlot(handle);
         if (slot == nullptr || candidate == nullptr)
@@ -221,6 +223,15 @@ namespace Ailu
             slot->_last_error.clear();
         }
 
+        if (deferred_event != nullptr)
+            *deferred_event = event;
+        else
+            NotifyPublished(event);
+        return true;
+    }
+
+    void AssetRegistry::NotifyPublished(const AssetPublishedEvent &event)
+    {
         Vector<PublishedListener> listeners;
         {
             std::lock_guard<std::mutex> lock(_listener_mutex);
@@ -228,9 +239,13 @@ namespace Ailu
             for (const auto &[listener_id, listener]: _published_listeners)
                 listeners.emplace_back(listener);
         }
+        std::exception_ptr first_error;
         for (const PublishedListener &listener: listeners)
-            listener(event);
-        return true;
+        {
+            try { listener(event); }
+            catch (...) { if (!first_error) first_error = std::current_exception(); }
+        }
+        if (first_error) std::rethrow_exception(first_error);
     }
 
     u64 AssetRegistry::AddPublishedListener(PublishedListener listener)

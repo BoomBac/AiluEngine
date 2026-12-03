@@ -241,28 +241,12 @@ namespace Ailu
             return it == _slider_styles.end() ? nullptr : &it->second;
         }
 
-        void UITheme::SetSliderStyle(const UIStyleId &style_id, const UISliderStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _slider_styles[style_id] = style;
-            BumpRevision();
-        }
-
         const UICheckBoxStyle *UITheme::FindCheckBoxStyle(const UIStyleId &style_id) const
         {
             if (style_id.empty())
                 return nullptr;
             auto it = _check_box_styles.find(style_id);
             return it == _check_box_styles.end() ? nullptr : &it->second;
-        }
-
-        void UITheme::SetCheckBoxStyle(const UIStyleId &style_id, const UICheckBoxStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _check_box_styles[style_id] = style;
-            BumpRevision();
         }
 
         const UIInputStyle *UITheme::FindInputStyle(const UIStyleId &style_id) const
@@ -273,28 +257,12 @@ namespace Ailu
             return it == _input_styles.end() ? nullptr : &it->second;
         }
 
-        void UITheme::SetInputStyle(const UIStyleId &style_id, const UIInputStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _input_styles[style_id] = style;
-            BumpRevision();
-        }
-
         const UIListViewStyle *UITheme::FindListViewStyle(const UIStyleId &style_id) const
         {
             if (style_id.empty())
                 return nullptr;
             auto it = _list_view_styles.find(style_id);
             return it == _list_view_styles.end() ? nullptr : &it->second;
-        }
-
-        void UITheme::SetListViewStyle(const UIStyleId &style_id, const UIListViewStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _list_view_styles[style_id] = style;
-            BumpRevision();
         }
 
         const UIElementVisualStyle *UITheme::FindElementVisualStyle(const UIStyleId &style_id) const
@@ -321,28 +289,12 @@ namespace Ailu
             return it == _border_styles.end() ? nullptr : &it->second;
         }
 
-        void UITheme::SetBorderStyle(const UIStyleId &style_id, const UIBorderStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _border_styles[style_id] = style;
-            BumpRevision();
-        }
-
         const UICollapsibleViewStyle *UITheme::FindCollapsibleViewStyle(const UIStyleId &style_id) const
         {
             if (style_id.empty())
                 return nullptr;
             auto it = _collapsible_view_styles.find(style_id);
             return it == _collapsible_view_styles.end() ? nullptr : &it->second;
-        }
-
-        void UITheme::SetCollapsibleViewStyle(const UIStyleId &style_id, const UICollapsibleViewStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _collapsible_view_styles[style_id] = style;
-            BumpRevision();
         }
 
         const UISplitViewStyle *UITheme::FindSplitViewStyle(const UIStyleId &style_id) const
@@ -353,28 +305,12 @@ namespace Ailu
             return it == _split_view_styles.end() ? nullptr : &it->second;
         }
 
-        void UITheme::SetSplitViewStyle(const UIStyleId &style_id, const UISplitViewStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _split_view_styles[style_id] = style;
-            BumpRevision();
-        }
-
         const UIColorPickerStyle *UITheme::FindColorPickerStyle(const UIStyleId &style_id) const
         {
             if (style_id.empty())
                 return nullptr;
             auto it = _color_picker_styles.find(style_id);
             return it == _color_picker_styles.end() ? nullptr : &it->second;
-        }
-
-        void UITheme::SetColorPickerStyle(const UIStyleId &style_id, const UIColorPickerStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _color_picker_styles[style_id] = style;
-            BumpRevision();
         }
 
         const UITreeViewStyle *UITheme::FindTreeViewStyle(const UIStyleId &style_id) const
@@ -385,28 +321,12 @@ namespace Ailu
             return it == _tree_view_styles.end() ? nullptr : &it->second;
         }
 
-        void UITheme::SetTreeViewStyle(const UIStyleId &style_id, const UITreeViewStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _tree_view_styles[style_id] = style;
-            BumpRevision();
-        }
-
         const UITableStyle *UITheme::FindTableStyle(const UIStyleId &style_id) const
         {
             if (style_id.empty())
                 return nullptr;
             auto it = _table_styles.find(style_id);
             return it == _table_styles.end() ? nullptr : &it->second;
-        }
-
-        void UITheme::SetTableStyle(const UIStyleId &style_id, const UITableStyle &style)
-        {
-            if (style_id.empty())
-                return;
-            _table_styles[style_id] = style;
-            BumpRevision();
         }
 
         void UITheme::PostDeserialize()

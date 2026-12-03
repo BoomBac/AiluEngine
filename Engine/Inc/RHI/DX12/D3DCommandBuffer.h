@@ -34,7 +34,7 @@ namespace Ailu
 
     namespace RHI::DX12
     {
-        class D3DCommandBuffer : public RHICommandBuffer
+        class D3DCommandBuffer : public Render::RHICommandBuffer
         {
             friend class D3DContext;
 
@@ -169,7 +169,7 @@ namespace Ailu
             void ActivatePlacedResource(ID3D12Resource *resource);
             AILU_API void RequireState(const D3DResource &resource, Render::EResourceState state,
                               u32 sub_res = Render::kTotalSubRes);
-            AILU_API void RequireAccess(GpuResource *resource, const ResourceAccessDesc &access);
+            AILU_API void RequireAccess(Render::GpuResource *resource, const ResourceAccessDesc &access);
             // Backend bridge for retained native snapshots; wrapper callers use the descriptor/range-validating overload above.
             AILU_API void RequireAccess(const D3DResource &resource, const ResourceAccessDesc &access, u32 sub_res = Render::kTotalSubRes);
             AILU_API void RecordQueueTransition(const D3DResource &resource, Render::EResourceState before_state,
@@ -212,8 +212,8 @@ namespace Ailu
             UploadBuffer::Allocation AllocConstBuffer(const u8* data, u32 size);
             void Clear() final;
             void ResetRenderTarget();
-            void SetActiveRenderTarget(GpuResource *resource) { if (resource != nullptr) _active_render_targets.insert(resource); }
-            bool IsActiveRenderTarget(GpuResource *resource) const { return _active_render_targets.contains(resource); }
+            void SetActiveRenderTarget(Render::GpuResource *resource) { if (resource != nullptr) _active_render_targets.insert(resource); }
+            bool IsActiveRenderTarget(Render::GpuResource *resource) const { return _active_render_targets.contains(resource); }
             u16 GetDescriptorHeapId() const { return _cur_cbv_heap_id; }
             void SetDescriptorHeapId(u16 id) { _cur_cbv_heap_id = id; };
             void Finalize();
@@ -640,7 +640,7 @@ namespace Ailu
             };
             // Recording-local immutable CPU-upload versions, retained until cancellation or this list's exact completion Fence.
             Vector<UploadVersionResource> _upload_version_resources;
-            std::unordered_set<GpuResource *> _active_render_targets;
+            std::unordered_set<Render::GpuResource *> _active_render_targets;
             D3DResourceStateTracker _state_tracker;
             Vector<std::function<void(u64)>> _post_submit_callbacks;
             Vector<Render::RTHandle> _released_temp_rts;

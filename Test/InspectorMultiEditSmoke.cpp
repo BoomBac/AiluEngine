@@ -33,6 +33,48 @@ static bool Failure(u32 line)
     return false;
 }
 
+static bool CheckSharedEditorForms()
+{
+    UI::VerticalBox panel;
+    UI::HorizontalBox *inspector_value = nullptr;
+    auto *inspector_row = AddPropertyRow(&panel, "Inspector", &inspector_value);
+    auto *asset_value = AddAssetPropertyRow(&panel, "Asset", 78.0f);
+    auto *asset_label = dynamic_cast<EditorText *>(asset_value->GetParent()->ChildAt(0));
+    if (inspector_row->ChildAt(0)->GetSlotAs<UI::LinearSlot>()._size.x != 120.0f ||
+        asset_label == nullptr || asset_label->GetSlotAs<UI::LinearSlot>()._size.x != 78.0f ||
+        inspector_value == nullptr || inspector_value == inspector_row)
+        return Failure(__LINE__);
+
+    auto *info_value = AddInfoRow(&panel, "Texture width", 78.0f);
+    info_value->SetText("1024");
+    panel.Arrange(0.0f, 0.0f, 360.0f, 160.0f);
+    panel.Update(0.0f);
+    const Vector4f value_rect = info_value->GetArrangeRect();
+    const Vector4f label_rect = info_value->GetParent()->GetParent()->ChildAt(0)->GetArrangeRect();
+    const Vector4f row_rect = info_value->GetParent()->GetParent()->GetArrangeRect();
+    if (value_rect.z < 50.0f || value_rect.w < info_value->FontSize() ||
+        value_rect.x < label_rect.x + label_rect.z || value_rect.x + value_rect.z > row_rect.x + row_rect.z ||
+        value_rect.y < row_rect.y || value_rect.y + value_rect.w > row_rect.y + row_rect.w)
+        return Failure(__LINE__);
+
+    // Secondary text is a semantic theme style, and resolves again when the theme changes.
+    auto theme = UI::UITheme::DefaultDark();
+    UI::UIElementVisualStyle secondary;
+    secondary._visual._content_color = Color(0.2f, 0.3f, 0.4f, 1.0f);
+    theme.SetElementVisualStyle("Editor.SecondaryText", secondary);
+    UI::UIStyleContext context;
+    context._theme = &theme;
+    asset_label->ResolveStyle(context);
+    if (asset_label->_color != secondary._visual._content_color)
+        return Failure(__LINE__);
+    secondary._visual._content_color = Color(0.7f, 0.6f, 0.5f, 1.0f);
+    theme.SetElementVisualStyle("Editor.SecondaryText", secondary);
+    asset_label->ResolveStyle(context);
+    if (asset_label->_color != secondary._visual._content_color)
+        return Failure(__LINE__);
+    return true;
+}
+
 template<typename TControl>
 static TControl *FindCameraControl(UI::UIElement &element, StringView key, bool inside_field = false)
 {
@@ -926,6 +968,7 @@ int main(int argc, char **argv)
     };
     try
     {
+        run("shared_editor_forms", CheckSharedEditorForms);
         run("transform", CheckMultiEdit);
         run("transform_panel", CheckPropertyPanel);
         run("coverage", CheckComponentCoverage);

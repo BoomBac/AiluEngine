@@ -1,6 +1,7 @@
 #include "Automation/AutomationGameplayService.h"
 
 #include "Automation/GameplayProbeSystem.h"
+#include "Automation/AutomationReadModel.h"
 #include "Automation/ViewCaptureService.h"
 #include "Common/EditorLogService.h"
 #include "EditorApp.h"
@@ -116,12 +117,6 @@ namespace Ailu
                 return true;
             }
 
-            AutomationValue Vector3Value(const Vector3f &value)
-            {
-                return AutomationValue(AutomationArray{AutomationValue(static_cast<f64>(value.x)),
-                                                       AutomationValue(static_cast<f64>(value.y)),
-                                                       AutomationValue(static_cast<f64>(value.z))});
-            }
         }// namespace
 
         AutomationGameplayService::AutomationGameplayService(GameplayRunSession &session, ViewCaptureService *view_capture)
@@ -480,18 +475,8 @@ namespace Ailu
             if (_session.HasActiveRun())
                 return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "a gameplay run is already active");
             GameplayRunConfig config;
-            const auto arg_float = [&arguments](const char *key, f32 fallback)
-            {
-                const auto it = arguments.find(key);
-                return it != arguments.end() && it->second.IsNumber() ? static_cast<f32>(it->second.AsFloat()) : fallback;
-            };
-            const auto arg_uint = [&arguments](const char *key, u32 fallback)
-            {
-                const auto it = arguments.find(key);
-                return it != arguments.end() && it->second.IsInt() ? static_cast<u32>(it->second.AsInt()) : fallback;
-            };
-            config._fixed_delta_time = arg_float("fixed_delta_time", 1.0f / 60.0f);
-            config._max_steps = arg_uint("max_steps", 36000u);
+            config._fixed_delta_time = static_cast<f32>(ReadFloatMember(arguments, "fixed_delta_time", 1.0f / 60.0f));
+            config._max_steps = static_cast<u32>(ReadIntMember(arguments, "max_steps", 36000u));
             const auto seed = arguments.find("seed");
             config._seed = seed != arguments.end() ? seed->second.AsUInt() : 0u;
             if (const auto scene = arguments.find("scene_guid"); scene != arguments.end())
@@ -620,13 +605,13 @@ namespace Ailu
                 entry.emplace("entity_guid", AutomationValue(entity._guid));
                 entry.emplace("name", AutomationValue(entity._name));
                 entry.emplace("enabled", AutomationValue(entity._enabled));
-                entry.emplace("position", Vector3Value(entity._local_position));
+                entry.emplace("position", ToAutomationValue(entity._local_position));
                 entry.emplace("rotation", AutomationValue(AutomationArray{
                     AutomationValue(static_cast<f64>(entity._local_rotation.x)),
                     AutomationValue(static_cast<f64>(entity._local_rotation.y)),
                     AutomationValue(static_cast<f64>(entity._local_rotation.z)),
                     AutomationValue(static_cast<f64>(entity._local_rotation.w))}));
-                entry.emplace("scale", Vector3Value(entity._local_scale));
+                entry.emplace("scale", ToAutomationValue(entity._local_scale));
                 entry.emplace("has_rigidbody2d", AutomationValue(entity._has_rigidbody2d));
                 if (entity._has_rigidbody2d)
                 {
@@ -646,7 +631,7 @@ namespace Ailu
                 entry.emplace("step", AutomationValue(event._step));
                 entry.emplace("entity_guid", AutomationValue(event._entity_guid));
                 entry.emplace("other_entity_guid", AutomationValue(event._other_entity_guid));
-                entry.emplace("position", Vector3Value(event._position));
+                entry.emplace("position", ToAutomationValue(event._position));
                 entry.emplace("normal", AutomationValue(AutomationArray{
                     AutomationValue(static_cast<f64>(event._normal.x)),
                     AutomationValue(static_cast<f64>(event._normal.y))}));

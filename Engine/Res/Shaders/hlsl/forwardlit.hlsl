@@ -22,6 +22,18 @@
 //multi_compile _ ALPHA_TEST
 //multi_compile _ CAST_POINT_SHADOW
 //pass end::
+//pass begin::
+//name: forward_standard_lit_preview
+//vert: ForwardVSMain
+//pixel: ForwardPSMain
+//Cull: Back
+//ZWrite: On
+//Queue: Opaque
+//multi_compile _ ALPHA_TEST
+//multi_compile _ EMISSION_TEXTURE_FACTOR
+//multi_compile _ LINEAR_ALPHA
+//multi_compile _ PER_OBJECT_CB
+//pass end::
 //Properties
 //{
 //	_AlphaCulloff("AlphaCulloff",Range(0,1)) = 0

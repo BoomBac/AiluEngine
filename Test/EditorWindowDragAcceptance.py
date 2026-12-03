@@ -39,7 +39,7 @@ def Main():
 
     def Rpc(method, arguments=None):
         request = dict(request_id=len(records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=True, caller='WindowDragAcceptance'))
+                       context=dict(caller='WindowDragAcceptance'))
         for attempt in range(30):
             try:
                 pipe = open(session['pipe_name'], 'r+b', buffering=0)

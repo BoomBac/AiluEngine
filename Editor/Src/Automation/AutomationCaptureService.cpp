@@ -663,7 +663,7 @@ namespace Ailu
                 registry.Register("render.surfel_reference", std::move(desc),
                     [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
                     {
-                        const String action = arguments.contains("action") ? arguments.at("action").AsString() : String("status");
+                        const String action = ReadStringMember(arguments, "action", "status");
                         auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
                         SurfelGIFeature *feature = FindSurfelGIFeature();
                         if (feature == nullptr)
@@ -864,200 +864,10 @@ namespace Ailu
             }
             {
                 AutomationMethodDesc desc;
-                desc._name = "render.surfel_spawn_once";
-                desc._description =
-                    "Deprecated/removed: legacy Surfel GI placement was removed in M2. "
-                    "Use render.surfel_debug_load_fixture (debug-only, produces no GI).";
-                desc._permission = EAutomationPermission::kExternalEffect;
-                desc._input_schema.AddParam("capture_pix", "Unused legacy parameter.",
-                                            EAutomationValueType::kBool);
-                registry.Register("render.surfel_spawn_once", std::move(desc),
-                                  [](EditorAutomationContext &, const AutomationObject &) -> AutomationResult
-                {
-                    return AutomationResult::Fail(AutomationError::Make(
-                        "feature_removed",
-                        "Surfel GI placement algorithm has been removed; use render.surfel_debug_load_fixture "
-                        "(debug-only, produces no GI)."));
-                });
-            }
-            {
-                AutomationMethodDesc desc;
-                desc._name = "render.surfel_debug_load_fixture";
-                desc._description =
-                    "Load, set, or clear isolated Surfel DebugFixture points without DXR (debug-only; produces no GI).";
-                desc._permission = EAutomationPermission::kExternalEffect;
-                desc._input_schema.AddParam("action", "load_default (default), clear, or set_points.",
-                                            EAutomationValueType::kString);
-                desc._input_schema.AddParam("anchor", "Optional [x,y,z] anchor for load_default.",
-                                            EAutomationValueType::kVector);
-                desc._input_schema.AddParam("points", "Array of fixture point objects for set_points.",
-                                            EAutomationValueType::kObject, false, true);
-                registry.Register("render.surfel_debug_load_fixture", std::move(desc),
-                                  [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
-                {
-                    auto *pipeline = RenderPipeline::Instance();
-                    auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr;
-                    SurfelGIFeature *surfel_feature = nullptr;
-                    if (renderer != nullptr)
-                    {
-                        for (auto *feature : renderer->GetFeatures())
-                        {
-                            if (feature != nullptr && feature->Name() == "SurfelGI")
-                            {
-                                surfel_feature = static_cast<SurfelGIFeature *>(feature);
-                                break;
-                            }
-                        }
-                    }
-                    if (surfel_feature == nullptr)
-                        return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "SurfelGIFeature unavailable");
-
-                    if (const auto mode_it = arguments.find("mode");
-                        mode_it != arguments.end() && mode_it->second.IsString() &&
-                        mode_it->second.AsString() != "debug_fixture")
-                    {
-                        return AutomationResult::Fail(AutomationError::Make(
-                            "feature_removed", "Legacy Surfel GI mode has been removed; DebugFixture is the only mode."));
-                    }
-
-                    const String action = arguments.contains("action") && arguments.at("action").IsString()
-                        ? arguments.at("action").AsString()
-                        : String("load_default");
-
-                    if (action == "clear")
-                    {
-                        surfel_feature->ClearDebugFixture();
-                    }
-                    else if (action == "load_default")
-                    {
-                        Vector3f anchor = Vector3f::kZero;
-                        if (const auto anchor_it = arguments.find("anchor");
-                            anchor_it != arguments.end() && anchor_it->second.IsArray() &&
-                            anchor_it->second.AsArray().size() >= 3u)
-                        {
-                            const auto &a = anchor_it->second.AsArray();
-                            anchor = Vector3f(static_cast<f32>(a[0].AsFloat()), static_cast<f32>(a[1].AsFloat()),
-                                              static_cast<f32>(a[2].AsFloat()));
-                        }
-                        surfel_feature->LoadDefaultDebugFixture(anchor);
-                    }
-                    else if (action == "set_points")
-                    {
-                        const auto pts_it = arguments.find("points");
-                        if (pts_it == arguments.end() || !pts_it->second.IsArray())
-                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                                          "points array is required for set_points");
-                        Vector<SurfelDebugData> points;
-                        const u32 current_frame = g_pGfxContext != nullptr
-                            ? static_cast<u32>(g_pGfxContext->GetFrameCount())
-                            : 0u;
-                        for (const auto &item : pts_it->second.AsArray())
-                        {
-                            if (!item.IsObject())
-                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                                              "each point must be an object");
-                            const auto &obj = item.AsObject();
-                            SurfelDebugData pt{};
-                            pt._last_update_frame = current_frame;
-                            if (const auto it = obj.find("position"); it != obj.end() && it->second.IsArray() &&
-                                it->second.AsArray().size() >= 3u)
-                            {
-                                const auto &v = it->second.AsArray();
-                                pt._position = Vector3f(static_cast<f32>(v[0].AsFloat()), static_cast<f32>(v[1].AsFloat()),
-                                                        static_cast<f32>(v[2].AsFloat()));
-                            }
-                            if (const auto it = obj.find("normal"); it != obj.end() && it->second.IsArray() &&
-                                it->second.AsArray().size() >= 3u)
-                            {
-                                const auto &v = it->second.AsArray();
-                                pt._normal = Vector3f(static_cast<f32>(v[0].AsFloat()), static_cast<f32>(v[1].AsFloat()),
-                                                      static_cast<f32>(v[2].AsFloat()));
-                            }
-                            if (const auto it = obj.find("irradiance"); it != obj.end() && it->second.IsArray() &&
-                                it->second.AsArray().size() >= 3u)
-                            {
-                                const auto &v = it->second.AsArray();
-                                pt._irradiance = Vector3f(static_cast<f32>(v[0].AsFloat()), static_cast<f32>(v[1].AsFloat()),
-                                                          static_cast<f32>(v[2].AsFloat()));
-                            }
-                            if (const auto it = obj.find("radius"); it != obj.end() && it->second.IsNumber())
-                                pt._radius = static_cast<f32>(it->second.AsFloat());
-                            if (const auto it = obj.find("cascade_level"); it != obj.end() && it->second.IsInt())
-                                pt._cascade_level = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
-                            if (const auto it = obj.find("sample_count"); it != obj.end() && it->second.IsInt())
-                                pt._sample_count = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
-                            if (const auto it = obj.find("last_update_frame"); it != obj.end() && it->second.IsInt())
-                                pt._last_update_frame = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
-                            if (const auto it = obj.find("age"); it != obj.end() && it->second.IsInt())
-                            {
-                                const u32 age = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
-                                pt._last_update_frame = current_frame - age;
-                            }
-                            if (const auto it = obj.find("flags"); it != obj.end() && it->second.IsInt())
-                                pt._flags = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
-                            points.push_back(pt);
-                        }
-                        // Switching back to a fixture invalidates CPU Static snapshot ownership and checksums.
-                        surfel_feature->ClearDebugFixture();
-                        surfel_feature->DebugSource().SetPoints(points);
-                    }
-                    else
-                    {
-                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                                      "action must be load_default, clear, or set_points");
-                    }
-
-                    const u32 cap = surfel_feature->DebugSource().Capacity();
-                    return AutomationResult::Ok(AutomationValue(AutomationObject{
-                        {"mode", AutomationValue("debug_fixture")},
-                        {"gi_implemented", AutomationValue(false)},
-                        {"point_count", AutomationValue(static_cast<i64>(surfel_feature->DebugSource().PointCount()))},
-                        {"buffer_capacity", AutomationValue(static_cast<i64>(cap))},
-                        {"buffer_bytes", AutomationValue(static_cast<i64>(cap * sizeof(SurfelDebugData)))},
-                        {"max_debug_surfels", AutomationValue(static_cast<i64>(SurfelDebugSource::kMaxDebugSurfels))}}));
-                });
-            }
-            {
-                AutomationMethodDesc desc;
-                desc._name = "render.surfel_debug_clear_fixture";
-                desc._description = "Clear all isolated Surfel DebugFixture points (debug-only; produces no GI).";
-                desc._permission = EAutomationPermission::kExternalEffect;
-                registry.Register("render.surfel_debug_clear_fixture", std::move(desc),
-                                  [](EditorAutomationContext &, const AutomationObject &) -> AutomationResult
-                {
-                    auto *pipeline = RenderPipeline::Instance();
-                    auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr;
-                    SurfelGIFeature *surfel_feature = nullptr;
-                    if (renderer != nullptr)
-                    {
-                        for (auto *feature : renderer->GetFeatures())
-                        {
-                            if (feature != nullptr && feature->Name() == "SurfelGI")
-                            {
-                                surfel_feature = static_cast<SurfelGIFeature *>(feature);
-                                break;
-                            }
-                        }
-                    }
-                    if (surfel_feature == nullptr)
-                        return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "SurfelGIFeature unavailable");
-
-                    surfel_feature->ClearDebugFixture();
-                    return AutomationResult::Ok(AutomationValue(AutomationObject{
-                        {"mode", AutomationValue("debug_fixture")},
-                        {"gi_implemented", AutomationValue(false)},
-                        {"point_count", AutomationValue(static_cast<i64>(0))},
-                        {"buffer_capacity", AutomationValue(static_cast<i64>(0))},
-                        {"buffer_bytes", AutomationValue(static_cast<i64>(0))}}));
-                });
-            }
-            {
-                AutomationMethodDesc desc;
                 desc._name = "render.surfel_debug_settings";
                 desc._description = "Read or modify active SurfelGIComponent debug flags at runtime (debug-only; produces no GI).";
                 desc._permission = EAutomationPermission::kExternalEffect;
                 desc._input_schema.AddParam("enabled", "Component _enabled.", EAutomationValueType::kBool);
-                desc._input_schema.AddParam("lighting_enabled", "Legacy component _lighting_enabled (no effect).", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("debug_draw_surfels", "Draw debug disks.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("debug_opaque_disks", "Opaque debug disks.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("debug_show_irradiance", "Show irradiance in cascade mode.", EAutomationValueType::kBool);
@@ -1069,27 +879,7 @@ namespace Ailu
                 registry.Register("render.surfel_debug_settings", std::move(desc),
                                   [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
                 {
-                    auto *pipeline = RenderPipeline::Instance();
-                    auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr;
-                    SurfelGIFeature *surfel_feature = nullptr;
-                    if (renderer != nullptr)
-                    {
-                        for (auto *feature : renderer->GetFeatures())
-                        {
-                            if (feature != nullptr && feature->Name() == "SurfelGI")
-                            {
-                                surfel_feature = static_cast<SurfelGIFeature *>(feature);
-                                break;
-                            }
-                        }
-                    }
-                    if (const auto mode_it = arguments.find("mode");
-                        mode_it != arguments.end() && mode_it->second.IsString() &&
-                        mode_it->second.AsString() != "debug_fixture")
-                    {
-                        return AutomationResult::Fail(AutomationError::Make(
-                            "feature_removed", "Legacy Surfel GI mode has been removed; DebugFixture is the only mode."));
-                    }
+                    SurfelGIFeature *surfel_feature = FindSurfelGIFeature();
 
                     auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
                     if (scene == nullptr)
@@ -1099,8 +889,6 @@ namespace Ailu
                     {
                         if (const auto it = arguments.find("enabled"); it != arguments.end() && it->second.IsBool())
                             component._enabled = it->second.AsBool();
-                        if (const auto it = arguments.find("lighting_enabled"); it != arguments.end() && it->second.IsBool())
-                            component._lighting_enabled = it->second.AsBool();
                         if (const auto it = arguments.find("debug_draw_surfels"); it != arguments.end() && it->second.IsBool())
                             component._debug_draw_surfels = it->second.AsBool();
                         if (const auto it = arguments.find("debug_opaque_disks"); it != arguments.end() && it->second.IsBool())
@@ -1122,7 +910,6 @@ namespace Ailu
                             {"mode", AutomationValue("debug_fixture")},
                             {"gi_implemented", AutomationValue(false)},
                             {"enabled", AutomationValue(component._enabled)},
-                            {"lighting_enabled", AutomationValue(component._lighting_enabled)},
                             {"debug_draw_surfels", AutomationValue(component._debug_draw_surfels)},
                             {"debug_opaque_disks", AutomationValue(component._debug_opaque_disks)},
                             {"debug_show_irradiance", AutomationValue(component._debug_show_irradiance)},
@@ -1248,7 +1035,6 @@ namespace Ailu
                             {"gpu_registry_max_pending_add_count", counter(registry_sync._max_pending_add_count)},
                             {"gpu_registry_max_pending_retire_count", counter(registry_sync._max_pending_retire_count)},
                             // Compatibility: the legacy _ms field has always contained integer microseconds.
-                            {"cpu_render_recording_ms", cpu_render_recording_us},
                             {"cpu_render_recording_us", cpu_render_recording_us},
                             {"cpu_render_recording_graph_count", counter(ds.CpuRenderRecordingFrameCount)},
                         };
@@ -1470,36 +1256,6 @@ namespace Ailu
             }
             {
                 AutomationMethodDesc desc;
-                desc._name = "render.texture_sampling";
-                desc._permission = EAutomationPermission::kExternalEffect;
-                desc._description = "Get or set global manual and SceneView automatic texture mip bias.";
-                desc._input_schema.AddParam("manual_bias", "Global material mip bias (-16 to 15.99).", EAutomationValueType::kFloat);
-                desc._input_schema.AddParam("auto_bias", "Apply automatic DLSS/FSR bias in SceneView.", EAutomationValueType::kBool);
-                registry.Register("render.texture_sampling", std::move(desc), [](EditorAutomationContext &, const AutomationObject &arguments)
-                {
-                    auto *pipeline = RenderPipeline::Instance();
-                    auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr;
-                    auto *editor = EditorApp::GetEditor();
-                    auto *camera = editor != nullptr ? editor->GetSceneCamera() : nullptr;
-                    if (renderer == nullptr || camera == nullptr)
-                        return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "Renderer or SceneView camera is unavailable");
-                    if (const auto it = arguments.find("manual_bias"); it != arguments.end() &&
-                        (!it->second.IsNumber() || !std::isfinite(it->second.AsFloat())))
-                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "manual_bias must be finite");
-                    if (const auto it = arguments.find("auto_bias"); it != arguments.end() && !it->second.IsBool())
-                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "auto_bias must be boolean");
-                    if (const auto it = arguments.find("manual_bias"); it != arguments.end()) renderer->SetTextureMipBias(static_cast<f32>(it->second.AsFloat()));
-                    if (const auto it = arguments.find("auto_bias"); it != arguments.end()) camera->SetAutoTextureMipBiasEnabled(it->second.AsBool());
-                    AutomationObject result;
-                    result.emplace("manual_bias", AutomationValue(renderer->GetTextureMipBias()));
-                    result.emplace("auto_bias", AutomationValue(camera->IsAutoTextureMipBiasEnabled()));
-                    result.emplace("automatic_bias", AutomationValue(camera->GetAutoTextureMipBias()));
-                    result.emplace("effective_bias", AutomationValue(std::clamp(renderer->GetTextureMipBias() + camera->GetAutoTextureMipBias(), -16.0f, 15.99f)));
-                    return AutomationResult::Ok(AutomationValue(std::move(result)));
-                });
-            }
-            {
-                AutomationMethodDesc desc;
                 desc._name = "render.path_tracer_settings";
                 desc._description = "Read or change runtime PathTracer settings and SceneView output size for render validation; does not save the scene.";
                 desc._permission = EAutomationPermission::kExternalEffect;
@@ -1685,30 +1441,14 @@ namespace Ailu
         AutomationResult AutomationCaptureService::HandleCapturePass(EditorAutomationContext &,
                                                                      const AutomationObject &arguments)
         {
-            const auto arg_string = [&arguments](const char *key, const String &fallback = String{}) -> String
-            {
-                const auto it = arguments.find(key);
-                return it != arguments.end() && it->second.IsString() ? it->second.AsString() : fallback;
-            };
-            const auto arg_int = [&arguments](const char *key, i64 fallback) -> i64
-            {
-                const auto it = arguments.find(key);
-                return it != arguments.end() && it->second.IsInt() ? it->second.AsInt() : fallback;
-            };
-            const auto arg_bool = [&arguments](const char *key, bool fallback) -> bool
-            {
-                const auto it = arguments.find(key);
-                return it != arguments.end() && it->second.IsBool() ? it->second.AsBool() : fallback;
-            };
-
-            const String pass_name = arg_string("pass_name");
+            const String pass_name = ReadStringMember(arguments, "pass_name");
             if (pass_name.empty())
             {
                 return AutomationResult::Fail(AutomationError::Make(
                     AutomationErrors::kInvalidArgument, "pass_name is required"));
             }
 
-            const String output_format = arg_string("output_format", "png");
+            const String output_format = ReadStringMember(arguments, "output_format", "png");
             if (output_format != "png" && output_format != "dds_native")
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
                                                           "output_format must be png or dds_native");
@@ -1721,9 +1461,9 @@ namespace Ailu
                 session = {};
             }
 
-            const i64 frame_count = std::max<i64>(1, arg_int("frame_count", 8));
-            const String file_prefix = arg_string("file_prefix", "capture");
-            const String output_directory = arg_string("output_directory", "Saved/RenderCapture/Automation");
+            const i64 frame_count = std::max<i64>(1, ReadIntMember(arguments, "frame_count", 8));
+            const String file_prefix = ReadStringMember(arguments, "file_prefix", "capture");
+            const String output_directory = ReadStringMember(arguments, "output_directory", "Saved/RenderCapture/Automation");
 
             ImageCaptureSequenceDesc desc;
             desc._frame_count = static_cast<u32>(frame_count);
@@ -1740,16 +1480,16 @@ namespace Ailu
 
             RenderGraphCaptureSelector selector;
             selector._pass_name = pass_name;
-            selector._pass_name_ordinal = static_cast<u32>(std::max<i64>(0, arg_int("pass_ordinal", 0)));
-            selector._resource_name = arg_string("resource_name");
-            selector._input_access_index = static_cast<u32>(std::max<i64>(0, arg_int("access_index", 0)));
-            selector._capture_output = arg_bool("capture_output", true);
-            selector._camera_ordinal = static_cast<u32>(std::max<i64>(0, arg_int("camera_ordinal", 0)));
+            selector._pass_name_ordinal = static_cast<u32>(std::max<i64>(0, ReadIntMember(arguments, "pass_ordinal", 0)));
+            selector._resource_name = ReadStringMember(arguments, "resource_name");
+            selector._input_access_index = static_cast<u32>(std::max<i64>(0, ReadIntMember(arguments, "access_index", 0)));
+            selector._capture_output = ReadBoolMember(arguments, "capture_output", true);
+            selector._camera_ordinal = static_cast<u32>(std::max<i64>(0, ReadIntMember(arguments, "camera_ordinal", 0)));
             RenderGraphImageCaptureBridge::SetSelector(session_id, std::move(selector));
 
             session._session_id = session_id;
             session._pass_name = pass_name;
-            session._resource_name = arg_string("resource_name");
+            session._resource_name = ReadStringMember(arguments, "resource_name");
             session._frame_count = static_cast<u32>(frame_count);
             {
                 const WString root = desc._output_directory.empty() ? L"Saved/RenderCapture" : desc._output_directory;

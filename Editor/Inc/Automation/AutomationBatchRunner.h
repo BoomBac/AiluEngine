@@ -15,12 +15,13 @@
 
 namespace Ailu
 {
-    namespace Render { class RenderTexture; class Shader; class Material; }
+    namespace Render { class RenderTexture; class Shader; class Material; class Mesh; }
     namespace Editor
     {
         class EditorApp;
         class E2EGameAcceptance;
         class EditorPickingAcceptance;
+        class AssetPreviewViewport3D;
 
         struct AutomationBatchOptions
         {
@@ -29,9 +30,6 @@ namespace Ailu
             String _graphics_mode = "hidden-compat";
             WString _report_path;
             WString _run_id;
-            WString _m1_plugin_path;
-            WString _m5_plugin_path;
-            WString _m6_fixture_path;
             u32 _timeout_seconds = 60u;
         };
 
@@ -85,7 +83,6 @@ namespace Ailu
                 kOffscreenFrameStress,
                 kOffscreenCapture,
                 kOffscreenCapturePending,
-                kOffscreenSceneCapture,
                 kOffscreenResize,
                 kOffscreenGraphCapture,
                 kOffscreenGraphFinalCapture,
@@ -137,6 +134,8 @@ namespace Ailu
         private:
             EditorApp &_app;
             AutomationBatchOptions _options;
+            WString _m1_plugin_path;
+            WString _m5_plugin_path;
             Vector<TestDesc> _selected_tests;
             Vector<TestResult> _results;
             std::optional<std::future<AutomationResult>> _pending_request;
@@ -149,11 +148,14 @@ namespace Ailu
             Ref<Render::RenderTexture> _pso_preview_target;
             Ref<Render::Shader> _pso_reload_shader;
             Ref<Render::Material> _pso_reload_material;
+            Ref<AssetPreviewViewport3D> _asset_preview_viewport;
+            Ref<Render::Mesh> _preview_mesh;
             Ref<EditorPickingAcceptance> _picking_acceptance;
             u8 _pso_reload_stage = 0;
             u64 _pso_recipe_processed = 0u;
             u64 _graph_capture_session = 0u;
             WString _graph_capture_output_directory;
+            u64 _graph_mode_ready_frame = 0u;
             size_t _offscreen_resize_stage = 0u;
             u64 _offscreen_resize_wait_frame = 0u;
             u32 _m0_stage = 0u;

@@ -1,5 +1,9 @@
 #include "pch.h"
 #include "Platform/Clipboard.h"
+#include "Framework/Core/StringEncoding.h"
+#include <Windows.h>
+#include <algorithm>
+#include <cstring>
 
 namespace Ailu
 {
@@ -8,10 +12,10 @@ namespace Ailu
         HWND owner_window = GetActiveWindow();
         if (owner_window == nullptr)
             return false;
-        const int character_count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, nullptr, 0);
-        if (character_count == 0)
+        WString wide_text;
+        if (!Utf8ToWide(text, wide_text))
             return false;
-        const SIZE_T byte_count = static_cast<SIZE_T>(character_count) * sizeof(wchar_t);
+        const SIZE_T byte_count = (wide_text.size() + 1u) * sizeof(wchar_t);
         HGLOBAL text_memory = GlobalAlloc(GMEM_MOVEABLE, byte_count);
         if (text_memory == nullptr)
             return false;
@@ -21,7 +25,7 @@ namespace Ailu
             GlobalFree(text_memory);
             return false;
         }
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, characters, character_count);
+        std::memcpy(characters, wide_text.c_str(), byte_count);
         GlobalUnlock(text_memory);
         if (!OpenClipboard(owner_window))
         {
@@ -44,13 +48,10 @@ namespace Ailu
         String text;
         if (characters != nullptr)
         {
-            const int byte_count = WideCharToMultiByte(CP_UTF8, 0, characters, -1, nullptr, 0, nullptr, nullptr);
-            if (byte_count > 0)
-            {
-                text.resize(static_cast<size_t>(byte_count));
-                WideCharToMultiByte(CP_UTF8, 0, characters, -1, text.data(), byte_count, nullptr, nullptr);
-                text.pop_back();
-            }
+            const size_t capacity = GlobalSize(text_memory) / sizeof(wchar_t);
+            const auto *end = std::find(characters, characters + capacity, L'\0');
+            if (end != characters + capacity)
+                WideToUtf8(WStringView(characters, static_cast<size_t>(end - characters)), text);
             GlobalUnlock(text_memory);
         }
         CloseClipboard();

@@ -10,13 +10,10 @@ kIdentityFields = (
 
 
 def RecordingTimeMs(stats):
-    # Both wire fields contain truncated integer microseconds, including the legacy name ending in _ms.
-    values = [float(stats[key]) for key in ("cpu_render_recording_us", "cpu_render_recording_ms") if key in stats]
-    if not values or any(not math.isfinite(value) or value < 0 for value in values):
+    value = float(stats.get("cpu_render_recording_us", float("nan")))
+    if not math.isfinite(value) or value < 0:
         raise ValueError("Missing or invalid render recording time")
-    if any(value != values[0] for value in values[1:]):
-        raise ValueError("Conflicting legacy/current render recording units")
-    return values[0] / 1000.0
+    return value / 1000.0
 
 
 def CompareIdentity(baseline, candidate):

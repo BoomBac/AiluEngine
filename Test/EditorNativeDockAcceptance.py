@@ -90,7 +90,7 @@ def Main():
 
     def Rpc(method='editor.chrome', arguments=None):
         request = dict(request_id=len(records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=True, caller='NativeDockAcceptance'))
+                       context=dict(caller='NativeDockAcceptance'))
         for attempt in range(30):
             try:
                 pipe = open('\\\\.\\pipe\\' + session['session_id'], 'r+b', buffering=0)

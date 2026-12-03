@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Hash.h"
+
 #include "ResourceView.h"
 #include "Sampler.h"
 #include <algorithm>
@@ -132,10 +134,10 @@ namespace Ailu::RHI
     }
     inline std::uint64_t CanonicalBindingLayoutHash(const BindingLayoutDesc &desc)
     {
-        std::uint64_t hash = 14695981039346656037ull;
+        std::uint64_t hash = Hash::kFnv1a64OffsetBasis;
         const auto append = [&](std::uint64_t value)
         {
-            for (unsigned byte = 0; byte < 8; ++byte) { hash ^= (value >> (byte * 8)) & 255; hash *= 1099511628211ull; }
+            hash = Hash::Fnv1a64Value(hash, value);
         };
         const auto normalized = NormalizeBindingLayout(desc);
         append(1); // Schema version; no pointers, native descriptors or object padding enter layout identity.

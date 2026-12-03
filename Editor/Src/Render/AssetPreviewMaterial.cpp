@@ -31,11 +31,19 @@ namespace Ailu::Editor
             return nullptr;
         }
 
-        //场景绘制走 scene primitive 缓冲，预览只提供 per-object cbuffer，需切到对应变体
         preview_material->SetActiveShader(forward_lit_shader);
         preview_material->EnableKeyword(kPerObjectCBKeyword);
         preview_material->SetCullMode(source_material->GetCullMode());
         return preview_material;
+    }
+
+    u16 GetPerObjectPreviewPass(Render::Material *preview_material)
+    {
+        if (preview_material == nullptr || preview_material->SurfaceType() == Render::ESurfaceType::kTransparent)
+            return 0u;
+        auto *shader = preview_material->GetActiveShader();
+        const i16 preview_pass = shader != nullptr ? shader->FindPass("forward_standard_lit_preview") : -1;
+        return preview_pass >= 0 ? static_cast<u16>(preview_pass) : 0u;
     }
 
     Ref<Render::Material> CreatePerObjectPreviewWireframeMaterial()

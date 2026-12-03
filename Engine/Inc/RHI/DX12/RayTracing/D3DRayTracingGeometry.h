@@ -6,23 +6,23 @@
 #include "RHI/DX12/D3DResource.h"
 #include "Render/RayTracing/RayTracingGeometry.h"
 
-using Microsoft::WRL::ComPtr;
 
 namespace Ailu::RHI::DX12
 {
-    using ::Ailu::Render::BindParams;
-    using ::Ailu::Render::UploadParams;
-    using ::Ailu::Render::GraphicsContext;
-    using ::Ailu::Render::RHICommandBuffer;
-    class D3DRayTracingGeometry : public ::Ailu::Render::RayTracingGeometry
+    using Microsoft::WRL::ComPtr;
+    using Render::BindParams;
+    using Render::UploadParams;
+    using Render::GraphicsContext;
+    using Render::RHICommandBuffer;
+    class D3DRayTracingGeometry : public Render::RayTracingGeometry
     {
         friend class D3DContext;
     public:
-        D3DRayTracingGeometry(const ::Ailu::Render::RayTracingGeometryDesc &desc);
+        D3DRayTracingGeometry(const Render::RayTracingGeometryDesc &desc);
         ~D3DRayTracingGeometry();
         D3D12_GPU_VIRTUAL_ADDRESS GetBLASGpuAddress() const { return _blas_gpu_address; }
     private:
-        void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
+        void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
     private:
         D3DResource _scratch_resource;
         D3DResource _blas_resource;

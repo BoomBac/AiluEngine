@@ -1,4 +1,5 @@
 #include "Framework/Common/Application.h"
+#include "Assets/Asset.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/Features/TemporalAA.h"
 #include <fstream>
@@ -470,9 +471,17 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
     const auto grid_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/plane_grid.alasset");
     if (!grid_shader)
         return false;
-    auto grid_material = MakeRef<Material>(grid_shader.get(), "GridPlane");
-    grid_material->SetFloat("_grid_alpha", 1.0f);
-    ResourceMgr::Get().RegisterResource("Runtime/Material/GridPlane", grid_material);
+    auto grid_material = ResourceMgr::Get().GetRef<Material>("Runtime/Material/GridPlane");
+    if (grid_material == nullptr)
+    {
+        grid_material = MakeRef<Material>(grid_shader.get(), "GridPlane");
+        grid_material->SetFloat("_grid_alpha", 1.0f);
+        auto grid_asset = MakeScope<Asset>(Material::StaticType(), "Runtime/Material/GridPlane");
+        grid_asset->_domain = EAssetDomain::kRuntime;
+        grid_asset->_p_obj = grid_material;
+        if (ResourceMgr::Get().RegisterAsset(std::move(grid_asset)) == nullptr)
+            return false;
+    }
 
     const auto volume_entity = scene.AddObject("Feature policy DDGI volume");
     auto &volume = scene.GetRegister().AddComponent<ECS::DDGIVolumeComponent>(volume_entity);

@@ -76,8 +76,6 @@ namespace Ailu
             UI::Text *_txt_bind_rotation = nullptr;
             UI::Text *_txt_bind_scale = nullptr;
             u16 _selected_joint = Joint::kInvalidJointIndex;
-            Vector2f _preview_mouse_down_position = Vector2f::kZero;
-            bool _preview_camera_dragged = false;
         };
     }
 }

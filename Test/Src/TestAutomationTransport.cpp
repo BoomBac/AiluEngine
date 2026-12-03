@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <limits>
 
 using namespace Ailu;
 
@@ -30,11 +31,21 @@ namespace Ailu::Editor::AutomationTransportTests
         list.emplace_back(AutomationValue("two"));
         object.emplace("list", AutomationValue(std::move(list)));
 
+        String controls = "\"\\中文";
+        for (u32 value = 0u; value < 32u; ++value) controls += static_cast<char>(value);
+        object.emplace("controls", AutomationValue(controls));
+        object.emplace("id", AutomationValue(std::numeric_limits<u64>::max()));
+
         const String json = AutomationJson::Write(AutomationValue(object));
         AutomationValue parsed;
         if (!AutomationJson::Read(json, parsed) || !parsed.IsObject())
             return false;
         const AutomationObject &out = parsed.AsObject();
+        if (out.at("controls").AsString() != controls || out.at("id").AsUInt() != std::numeric_limits<u64>::max())
+            return false;
+        for (const unsigned char character : json)
+            if (character < 32u) return false;
+
         if (out.at("name").AsString() != "Bob")
             return false;
         if (out.at("hp").AsInt() != 100)

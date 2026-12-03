@@ -23,17 +23,12 @@ namespace Ailu::Editor
             auto *button = AddButtonRow(parent, label, FormatColorButtonText(Vector4f(color)));
             button->OnMouseClick() += [&color, context, button](UI::UIEvent &event)
             {
-                auto picker = MakeRef<UI::ColorPicker>(Vector4f(color));
-                picker->Name("EnvironmentColorPicker");
-                picker->GetSlot()->Size({320.0f, 240.0f});
-                picker->OnValueChanged() += [&color, context, button](Vector4f value)
+                ShowEditorColorPicker(event._current_target, color, "EnvironmentColorPicker", [&color, context, button](Color value)
                 {
                     color = Color(value);
                     button->SetText(FormatColorButtonText(value));
                     context.MarkSceneDirty();
-                };
-                const Vector4f rect = event._current_target->GetArrangeRect();
-                UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, picker);
+                });
                 event._is_handled = true;
             };
         }

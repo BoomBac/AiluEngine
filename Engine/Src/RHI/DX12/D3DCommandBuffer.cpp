@@ -9,12 +9,13 @@
 #include "RHI/DX12/dxhelper.h"
 #include "Render/Gizmo.h"
 #include "Render/GraphicsPipelineStateObject.h"
-#include "Render/RenderQueue.h"
 #include "Render/RenderingData.h"
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureWriter.h"
 #endif
 #include "pch.h"
+
+using namespace Ailu::Render;
 
 namespace Ailu::RHI::DX12
 {

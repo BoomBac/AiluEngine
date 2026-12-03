@@ -10,6 +10,7 @@ from pathlib import Path
 
 from BenchmarkData import ReadJson, WriteJson
 from RunBenchmark import Hash, GpuLock, kProtected, kRepo
+from PlayerBenchmarkManifest import StagePlayerData
 
 
 def Stage(options):
@@ -36,18 +37,14 @@ def Stage(options):
     for name in ("dxcompiler.dll", "dxil.dll"):
         shutil.copy2(kRepo / "Engine/Ext/Packages/dxc/bin/x64" / name, runtime / name)
     shutil.copy2(kRepo / "Engine/Ext/Packages/fbxsdk/lib/vs2019/x64/debug/libfbxsdk.dll", runtime / "libfbxsdk.dll")
-    shutil.copytree(fixture / "Engine/Res", runtime / "Data/Engine")
-    shutil.copytree(fixture / "Assets", runtime / "Data/Project")
-    shutil.copy2(fixture / "Library/AssetDatabase.json", runtime / "Data/Project/AssetDatabase.json")
-    (runtime / "Data/Inc/Render").mkdir(parents=True)
-    shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInterop.h", runtime / "Data/Inc/Render/ShaderInterop.h")
-    shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInterop.h", runtime / "Data/Engine/Shaders/ShaderInterop.h")
+    manifest_tool = Path(entries["AiluBuildPath:PATH"]) / "out/tools/runtime-suite/x64/debug/AiluRuntimeSuite.exe"
+    StagePlayerData(runtime, fixture / "Engine/Res", fixture / "Assets", "project://Scenes/Baseline3D.almap", kRepo, manifest_tool)
     config = ReadJson(kRepo / "Editor/EngineConfig.json")
     config.update(isMultiThreadRender=False, enable_graphics_job=False, _enable_vsync=False,
                   _enable_d3d12_debug_layer=True, _enable_pix=False, _enable_rdc=False,
                   _enable_async_pso_compilation=False, PrewarmRecipe=False, CaptureRecipe=False)
     WriteJson(runtime / "EngineConfig.json", config)
-    WriteJson(runtime / "player.json", dict(version=1, assetMode="loose_compat", engineRoot="Data/Engine",
+    WriteJson(runtime / "player.json", dict(version=1, assetMode="manifest_v1", manifest="Data/Manifest.json", engineRoot="Data/Engine",
               projectRoot="Data/Project", startupScene="project://Scenes/Baseline3D.almap", windowWidth=704,
               windowHeight=384, developmentMode=True, userDataRoot=str(output / "user-data")))
     fingerprints = {str(path.relative_to(runtime)): Hash(path) for path in runtime.rglob("*") if path.is_file()}

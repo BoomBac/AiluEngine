@@ -22,7 +22,6 @@ export interface ShaderMetaSchema {
     version: number;
     markers: {
         info_begin: string;
-        info_begin_aliases: string[];
         info_end: string;
         pass_begin: string;
         pass_end: string;

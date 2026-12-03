@@ -26,11 +26,10 @@ def Fingerprint(path):
 
 
 class RpcClient:
-    def __init__(self, session, output, allow_destructive=False, caller='M3WidgetAuthoringAcceptance'):
+    def __init__(self, session, output, caller='M3WidgetAuthoringAcceptance'):
         self.session = session
         self.output = output
         self.records = []
-        self.allow_destructive = allow_destructive
         self.caller = caller
         self.kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
         self.kernel32.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
@@ -39,7 +38,7 @@ class RpcClient:
 
     def Call(self, method, arguments=None, expect_success=True):
         request = dict(request_id=len(self.records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=self.allow_destructive, caller=self.caller))
+                       context=dict(caller=self.caller))
         record = dict(request=request)
         self.records.append(record)
         SaveJson(self.output / 'rpc.json', self.records)

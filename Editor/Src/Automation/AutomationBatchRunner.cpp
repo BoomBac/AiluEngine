@@ -27,11 +27,13 @@
 #include "Render/AssetPreviewMaterial.h"
 #include "Project/ProjectManager.h"
 #include "Scene/Scene.h"
-#include "../../../Test/EditorPickingAcceptance.h"
+#include "Automation/EditorPickingAcceptance.h"
+#include "Animation/AssetPreviewViewport3D.h"
+#include "Render/Mesh.h"
+#include "Render/Renderer.h"
+#include "Render/RenderPipeline.h"
 
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#include "Ext/stb/stb_image.h"
+#include "Assets/TextureImporter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +49,12 @@ namespace Ailu
         namespace
         {
             using Clock = std::chrono::steady_clock;
+
+            bool LoadCapturePixels(const std::filesystem::path &path, TextureArtifact &image)
+            {
+                return TextureImporter::DecodeRgba8(path.wstring(), image) && image._desc._width > 0u && image._desc._height > 0u &&
+                    image._pixel_data.size() >= static_cast<u64>(image._desc._width) * image._desc._height * 4u;
+            }
 
             u64 ElapsedMilliseconds(Clock::time_point start)
             {
@@ -487,14 +495,14 @@ return script
         AutomationBatchRunner::AutomationBatchRunner(EditorApp &app, AutomationBatchOptions options)
             : _app(app), _options(std::move(options))
         {
-            if (_options._m1_plugin_path.empty())
-                _options._m1_plugin_path = ResolveM1ProbePluginPath().wstring();
-            if (_options._m5_plugin_path.empty())
-                _options._m5_plugin_path = ResolveAgentPluginPath().wstring();
-            if (!_options._m1_plugin_path.empty())
-                LOG_INFO("[Batch] M1 probe plugin: {}", ToChar(_options._m1_plugin_path));
-            if (!_options._m5_plugin_path.empty())
-                LOG_INFO("[Batch] M5 agent plugin: {}", ToChar(_options._m5_plugin_path));
+            if (_m1_plugin_path.empty())
+                _m1_plugin_path = ResolveM1ProbePluginPath().wstring();
+            if (_m5_plugin_path.empty())
+                _m5_plugin_path = ResolveAgentPluginPath().wstring();
+            if (!_m1_plugin_path.empty())
+                LOG_INFO("[Batch] M1 probe plugin: {}", ToChar(_m1_plugin_path));
+            if (!_m5_plugin_path.empty())
+                LOG_INFO("[Batch] M5 agent plugin: {}", ToChar(_m5_plugin_path));
         }
 
         Vector<AutomationBatchRunner::TestDesc> AutomationBatchRunner::BuildTests()
@@ -542,10 +550,14 @@ return script
                 {"Rendering.OffscreenSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 45u},
                 {"Rendering.PsoRecipeBudget", "Rendering", "offscreen", ETestKind::kPsoRecipeBudget, 60u},
                 {"Rendering.PsoPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
+                {"Rendering.MeshViewportPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
+                {"Rendering.MeshSnapshotPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.PsoWireframePreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.PsoHotReloadPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.OffscreenResize", "Rendering", "offscreen", ETestKind::kOffscreenResize, 45u},
                 {"Rendering.OffscreenGraphCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 45u},
+                {"Rendering.WireframeSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 60u},
+                {"Rendering.LitWireframeSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 60u},
                 {"Rendering.PsoComputeCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 45u},
                 {"Runner.DeliberateFailure", "Runner", "hidden-compat", ETestKind::kDeliberateFailure, 5u},
                 {"Runner.DeliberateTimeout", "Runner", "hidden-compat", ETestKind::kDeliberateTimeout, 1u},
@@ -604,8 +616,6 @@ return script
 
         std::filesystem::path AutomationBatchRunner::ResolveM6FixtureDirectory() const
         {
-            if (!_options._m6_fixture_path.empty())
-                return std::filesystem::path(_options._m6_fixture_path);
             // E2E fixtures carry downloaded/derived art, so they live outside the engine checkout.
             // AILU_E2E_FIXTURES points at the directory that contains "space-shooter" / other fixtures.
             if (const char *fixture_root = std::getenv("AILU_E2E_FIXTURES"); fixture_root != nullptr &&
@@ -617,13 +627,7 @@ return script
                 if (std::filesystem::is_directory(candidate, error))
                     return candidate;
             }
-#ifdef AILU_PROJECT_SOURCE_ROOT
-            const std::filesystem::path checkout_fixture =
-                std::filesystem::path(AILU_PROJECT_SOURCE_ROOT) / "Test" / "E2E" / "space-shooter";
-            std::error_code checkout_error;
-            if (std::filesystem::is_directory(checkout_fixture, checkout_error))
-                return checkout_fixture;
-#endif
+
             return {};
         }
 
@@ -708,15 +712,14 @@ return script
         bool AutomationBatchRunner::ValidateSceneCapturePng(const std::filesystem::path &path, String &error)
         {
             const String path_string = ToChar(path.wstring());
-            int width = 0;
-            int height = 0;
-            int channels = 0;
-            u8 *pixels = stbi_load(path_string.data(), &width, &height, &channels, 4);
-            if (pixels == nullptr)
+            TextureArtifact image;
+            if (!LoadCapturePixels(path, image))
             {
-                error = std::format("failed to decode PNG {}: {}", path_string, stbi_failure_reason());
+                error = std::format("failed to decode capture PNG {}", path_string);
                 return false;
             }
+            const auto width = image._desc._width, height = image._desc._height;
+            const auto *pixels = image._pixel_data.data();
 
             const u64 pixel_count = static_cast<u64>(width) * static_cast<u64>(height);
             u64 non_black_pixels = 0u;
@@ -732,7 +735,6 @@ return script
                 min_channel = std::min(min_channel, min_rgb);
                 max_channel = std::max(max_channel, max_rgb);
             }
-            stbi_image_free(pixels);
 
             const f64 non_black_ratio = pixel_count == 0u ? 0.0 :
                 static_cast<f64>(non_black_pixels) / static_cast<f64>(pixel_count);
@@ -754,7 +756,7 @@ return script
                 if (_options._list_tests || Matches(test._name, _options._test_filter))
                 {
                     if (!_options._list_tests && test._kind == ETestKind::kM1PluginAutomation &&
-                        _options._m1_plugin_path.empty())
+                        _m1_plugin_path.empty())
                     {
                         TestResult result;
                         result._name = test._name;
@@ -906,7 +908,7 @@ return script
                 case ETestKind::kM1PluginAutomation:
                 {
                     PluginManager *manager = _app.GetPluginManager();
-                    if (manager == nullptr || _options._m1_plugin_path.empty())
+                    if (manager == nullptr || _m1_plugin_path.empty())
                     {
                         TestResult result;
                         result._name = test._name;
@@ -918,7 +920,7 @@ return script
                     }
                     _m1_stage = 0u;
                     _m1_revision_before = _app.GetAutomationService()->Registry().Revision();
-                    if (!manager->LoadPlugin(_options._m1_plugin_path))
+                    if (!manager->LoadPlugin(_m1_plugin_path))
                     {
                         TestResult result;
                         result._name = test._name;
@@ -1189,7 +1191,7 @@ return script
                     };
                     PluginManager *manager = _app.GetPluginManager();
                     EditorAutomationService *automation = _app.GetAutomationService();
-                    if (manager == nullptr || automation == nullptr || _options._m5_plugin_path.empty())
+                    if (manager == nullptr || automation == nullptr || _m5_plugin_path.empty())
                     {
                         fail("agent_plugin_unavailable", "batch needs an available PluginManager and --m5-plugin <DLL>");
                         break;
@@ -1201,7 +1203,7 @@ return script
                         break;
                     }
                     const u64 revision_before = registry.Revision();
-                    if (!manager->LoadPlugin(_options._m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
+                    if (!manager->LoadPlugin(_m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
                         registry.Find("agent.session.state") == nullptr || registry.Revision() <= revision_before)
                     {
                         fail("agent_plugin_load_failed", "the M5 plugin did not register its methods");
@@ -1250,7 +1252,7 @@ return script
                         fail("agent_plugin_unload_failed", "plugin methods survived unload");
                         break;
                     }
-                    if (!manager->LoadPlugin(_options._m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
+                    if (!manager->LoadPlugin(_m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
                         registry.Find("agent.session.state") == nullptr)
                     {
                         fail("agent_plugin_reload_failed", "plugin methods did not return after reload");
@@ -1296,7 +1298,7 @@ return script
                     EditorAutomationService *automation = _app.GetAutomationService();
                     SceneManagement::Scene *scene = BatchScene();
                     if (manager == nullptr || automation == nullptr || scene == nullptr ||
-                        _options._m5_plugin_path.empty())
+                        _m5_plugin_path.empty())
                     {
                         fail("agent_plugin_unavailable", "approval test needs a scene, PluginManager and --m5-plugin");
                         break;
@@ -1312,7 +1314,7 @@ return script
                     const Guid throwaway_guid = scene->GetEntityGuid(throwaway);
                     const String original_name = target_name;
                     EditorAutomationRegistry &registry = automation->Registry();
-                    if (!manager->LoadPlugin(_options._m5_plugin_path) || !manager->IsLoaded("com.ailu.agent"))
+                    if (!manager->LoadPlugin(_m5_plugin_path) || !manager->IsLoaded("com.ailu.agent"))
                     {
                         fail("agent_plugin_load_failed", "the M5 plugin did not load");
                         break;
@@ -1484,7 +1486,7 @@ return script
                     };
                     PluginManager *manager = _app.GetPluginManager();
                     EditorAutomationService *automation = _app.GetAutomationService();
-                    if (manager == nullptr || automation == nullptr || _options._m5_plugin_path.empty())
+                    if (manager == nullptr || automation == nullptr || _m5_plugin_path.empty())
                     {
                         fail("agent_plugin_unavailable", "isolation test needs a PluginManager and --m5-plugin");
                         break;
@@ -1509,7 +1511,7 @@ return script
                     }
                     for (u32 iteration = 0u; iteration < 3u; ++iteration)
                     {
-                        if (!manager->LoadPlugin(_options._m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
+                        if (!manager->LoadPlugin(_m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
                             registry.Find("agent.session.state") == nullptr)
                         {
                             fail("agent_isolation_load", std::format("load cycle {} failed", iteration));
@@ -1528,7 +1530,7 @@ return script
                         }
                     }
                     _putenv_s("AILU_AGENT_PLUGIN_FAIL_ON_LOAD", "1");
-                    const bool failed_load = manager->LoadPlugin(_options._m5_plugin_path);
+                    const bool failed_load = manager->LoadPlugin(_m5_plugin_path);
                     _putenv_s("AILU_AGENT_PLUGIN_FAIL_ON_LOAD", "");
                     if (failed_load || manager->IsLoaded("com.ailu.agent") ||
                         registry.Find("agent.session.state") != nullptr)
@@ -1541,7 +1543,7 @@ return script
                         fail("agent_failed_load_core", "core broke after failed plugin load");
                         break;
                     }
-                    if (!manager->LoadPlugin(_options._m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
+                    if (!manager->LoadPlugin(_m5_plugin_path) || !manager->IsLoaded("com.ailu.agent") ||
                         registry.Find("agent.session.state") == nullptr || !manager->UnloadPlugin("com.ailu.agent"))
                     {
                         fail("agent_recovery_failed", "plugin could not load after a failed attempt");
@@ -1697,7 +1699,7 @@ return script
                         break;
                     }
                     EditorAutomationRegistry &registry = automation->Registry();
-                    for (const char *name : {"memory.stats", "memory.status", "memory.snapshot", "memory.inventory"})
+                    for (const char *name : {"memory.stats", "memory.snapshot", "memory.inventory"})
                     {
                         const AutomationMethodDesc *desc = registry.Find(name);
                         if (desc == nullptr || desc->_permission != EAutomationPermission::kReadOnly)
@@ -1711,7 +1713,7 @@ return script
 
                     const bool track_before = MemoryDebugService::Get().IsTrackLeaksEnabled();
                     const AutomationResult stats_res = InvokeRegistryMethod(
-                        registry, "memory.status", {{"include_gpu", AutomationValue(false)}},
+                        registry, "memory.stats", {{"include_gpu", AutomationValue(false)}},
                         AutomationPermissionSet::ReadOnly());
                     if (!stats_res._success || !stats_res._data.IsObject() ||
                         !stats_res._data.AsObject().contains("freshness") ||
@@ -1723,7 +1725,7 @@ return script
                     }
                     if (MemoryDebugService::Get().IsTrackLeaksEnabled() != track_before)
                     {
-                        fail("side_effect_detected", "memory.status mutated IsTrackLeaksEnabled");
+                        fail("side_effect_detected", "memory.stats mutated IsTrackLeaksEnabled");
                         break;
                     }
 
@@ -1836,8 +1838,16 @@ return script
                 }
                 case ETestKind::kDeliberateTimeout:
                     break;
-                case ETestKind::kOffscreenGraphCapture:
                 case ETestKind::kOffscreenGraphFinalCapture:
+                    if (test._name == "Rendering.WireframeSceneCapture" || test._name == "Rendering.LitWireframeSceneCapture")
+                    {
+                        // The isolated batch starts in Lit; restore it in FinishCurrentTest on success, failure or timeout.
+                        Render::RenderPipeline::Get().GetRenderer()->SetShadingMode(test._name == "Rendering.WireframeSceneCapture"
+                            ? Render::EShadingMode::kWireframe : Render::EShadingMode::kLitWireframe);
+                        _graph_mode_ready_frame = _app.GetFrameCount() + 30u;
+                    }
+                    break;
+                case ETestKind::kOffscreenGraphCapture:
                 case ETestKind::kPsoPreviewCapture:
                 case ETestKind::kPsoRecipeBudget:
                 case ETestKind::kPickingSceneSwitch:
@@ -1851,6 +1861,8 @@ return script
             _pso_preview_target.reset();
             _pso_reload_material.reset();
             _pso_reload_shader.reset();
+            _asset_preview_viewport.reset();
+            _preview_mesh.reset();
             _pso_reload_stage = 0;
             _m6_run.reset();
             result._duration_ms = ElapsedMilliseconds(_test_started);
@@ -1898,7 +1910,7 @@ return script
                 }
                 if (kind == ETestKind::kOffscreenCapture ||
                     kind == ETestKind::kOffscreenCapturePending ||
-                    kind == ETestKind::kOffscreenSceneCapture || kind == ETestKind::kPsoPreviewCapture)
+                    kind == ETestKind::kPsoPreviewCapture)
                 {
                     _capture_session = 0u;
                     _capture_output_path.clear();
@@ -1906,6 +1918,9 @@ return script
                 }
                 if (kind == ETestKind::kOffscreenGraphCapture || kind == ETestKind::kOffscreenGraphFinalCapture)
                 {
+                    if (_graph_mode_ready_frame != 0u)
+                        Render::RenderPipeline::Get().GetRenderer()->SetShadingMode(Render::EShadingMode::kLit);
+                    _graph_mode_ready_frame = 0u;
                     _graph_capture_session = 0u;
                     _graph_capture_output_directory.clear();
                 }
@@ -2038,6 +2053,8 @@ return script
             {
                 if (_app.GetFrameCount() < 12u) return;
                 const bool reload = test._name == "Rendering.PsoHotReloadPreviewCapture";
+                const bool mesh_viewport = test._name == "Rendering.MeshViewportPreviewCapture";
+                const bool mesh_snapshot = test._name == "Rendering.MeshSnapshotPreviewCapture";
                 const auto fixture = std::filesystem::path(_options._report_path).parent_path() / "pso_reload.hlsl";
                 const auto write_fixture = [&](bool blue)
                 {
@@ -2069,8 +2086,43 @@ return script
                         }
                         material = _pso_reload_material;
                     }
-                    if (material == nullptr || !AssetPreviewGenerator::GeneratorMaterialSnapshot(
-                        256, 256, material.get(), _pso_preview_target)) return;
+                    Render::RenderTexture *capture_target = nullptr;
+                    if (mesh_viewport || mesh_snapshot)
+                    {
+                        if (_preview_mesh == nullptr && BatchScene() != nullptr)
+                        {
+                            // A supplied scene fixture owns the asset; keep the most detailed mesh alive for both preview paths.
+                            for (const auto &component : BatchScene()->GetRegister().View<ECS::StaticMeshComponent>())
+                                if (component._p_mesh != nullptr && (_preview_mesh == nullptr ||
+                                    component._p_mesh->GetVertexCount() > _preview_mesh->GetVertexCount()))
+                                    _preview_mesh = component._p_mesh;
+                        }
+                        if (_preview_mesh == nullptr) return;
+                        if (mesh_viewport)
+                        {
+                            if (_asset_preview_viewport == nullptr)
+                            {
+                                _asset_preview_viewport = MakeRef<AssetPreviewViewport3D>();
+                                _asset_preview_viewport->SetViewportSize({256.0f, 256.0f});
+                                _asset_preview_viewport->SetShowGrid(false);
+                                _asset_preview_viewport->SetMesh(_preview_mesh.get());
+                            }
+                            _asset_preview_viewport->Render();
+                            if (_asset_preview_viewport->IsRenderPending()) return;
+                            capture_target = _asset_preview_viewport->GetRenderTexture();
+                        }
+                        else
+                        {
+                            if (!AssetPreviewGenerator::GeneratorMeshSnapshot(256, 256, _preview_mesh.get(), _pso_preview_target)) return;
+                            capture_target = _pso_preview_target.get();
+                        }
+                    }
+                    else
+                    {
+                        if (material == nullptr || !AssetPreviewGenerator::GeneratorMaterialSnapshot(
+                            256, 256, material.get(), _pso_preview_target)) return;
+                        capture_target = _pso_preview_target.get();
+                    }
                     Render::ImageCaptureSequenceDesc capture;
                     capture._output_format = Render::EImageCaptureOutputFormat::kPng;
                     capture._output_directory = (std::filesystem::path(_options._report_path).parent_path() /
@@ -2080,7 +2132,7 @@ return script
                     Render::ImageCaptureTextureDesc source;
                     source._debug_name = test._name;
                     _capture_session = Render::ImageCaptureService::CaptureOnce(
-                        *cmd, _pso_preview_target.get(), source, capture);
+                        *cmd, capture_target, source, capture);
                     _capture_output_path = std::filesystem::path(capture._output_directory) /
                         std::format("session_{}", _capture_session) / (capture._file_prefix + "_0000.png");
                     Render::g_pGfxContext->ExecuteCommandBuffer(cmd);
@@ -2095,17 +2147,33 @@ return script
                 String error;
                 bool valid = status._state == Render::EImageCaptureState::kCompleted &&
                     ValidateSceneCapturePng(_capture_output_path, error);
+                if (status._state == Render::EImageCaptureState::kCompleted && (mesh_viewport || mesh_snapshot))
+                {
+                    TextureArtifact image;
+                    valid = LoadCapturePixels(_capture_output_path, image);
+                    u64 lit_pixels = 0u;
+                    const u64 pixel_count = static_cast<u64>(image._desc._width) * image._desc._height;
+                    for (u64 pixel = 0u; valid && pixel < pixel_count; ++pixel)
+                        if (std::max({image._pixel_data[pixel * 4u], image._pixel_data[pixel * 4u + 1u],
+                                      image._pixel_data[pixel * 4u + 2u]}) > 12u)
+                            ++lit_pixels;
+                    const f64 lit_ratio = pixel_count == 0u ? 0.0 : static_cast<f64>(lit_pixels) / pixel_count;
+                    valid = valid && lit_ratio > 0.02;
+                    auto material = Render::Material::s_standard_forward_lit.lock();
+                    const Vector4f albedo = material == nullptr ? Vector4f::kZero : material->GetVector("_AlbedoValue");
+                    result._actual = std::format("mesh={} lit_ratio={:.6f} source_albedo={},{},{},{}",
+                        _preview_mesh->Name(), lit_ratio, albedo.x, albedo.y, albedo.z, albedo.w);
+                    if (!valid) error = "default mesh preview is black or contains only sparse highlights: " + result._actual;
+                }
                 if (valid && reload)
                 {
-                    int width = 0, height = 0, channels = 0;
-                    auto *pixels =
-                        stbi_load(ToChar(_capture_output_path.wstring()).c_str(), &width, &height, &channels, 4);
-                    const auto center = (height / 2 * width + width / 2) * 4;
+                    TextureArtifact image;
+                    valid = LoadCapturePixels(_capture_output_path, image);
+                    const auto width = image._desc._width, height = image._desc._height;
+                    const u64 center = (static_cast<u64>(height / 2u) * width + width / 2u) * 4u;
                     const bool blue = _pso_reload_stage != 0;
                     // HDR preview PNG conversion maps unit radiance below 255; require strong channel dominance.
-                    valid = pixels != nullptr && pixels[center + (blue ? 2 : 0)] > 128 &&
-                        pixels[center + (blue ? 0 : 2)] < 16;
-                    stbi_image_free(pixels);
+                    valid = valid && image._pixel_data[center + (blue ? 2 : 0)] > 128 && image._pixel_data[center + (blue ? 0 : 2)] < 16;
                     if (!valid) error = "hot-reload preview pixel did not match the active shader payload";
                     if (valid && !blue)
                     {
@@ -2162,7 +2230,7 @@ return script
             if (test._kind == ETestKind::kOffscreenGraphCapture ||
                 test._kind == ETestKind::kOffscreenGraphFinalCapture)
             {
-                if (_app.GetFrameCount() < 8u)
+                if (_app.GetFrameCount() < std::max<u64>(8u, _graph_mode_ready_frame))
                     return;
                 if (!_pending_request.has_value())
                 {
@@ -2176,7 +2244,8 @@ return script
                     {
                         const bool final_capture = test._kind == ETestKind::kOffscreenGraphFinalCapture;
                         const bool compute_capture = test._name == "Rendering.PsoComputeCapture";
-                        request._arguments.emplace("pass_name", AutomationValue(compute_capture ? "SSAO Final" :
+                        const bool wireframe_capture = _graph_mode_ready_frame != 0u;
+                        request._arguments.emplace("pass_name", AutomationValue(wireframe_capture ? "WireFramePass" : compute_capture ? "SSAO Final" :
                             final_capture ? "FinalBlit" : "ToneMapping"));
                         request._arguments.emplace("capture_output", AutomationValue(true));
                         request._arguments.emplace("access_index", AutomationValue(0));
@@ -2184,7 +2253,7 @@ return script
                         request._arguments.emplace("file_prefix", AutomationValue(compute_capture ? "pso_compute" :
                             final_capture ? "offscreen_graph_final" : "offscreen_graph"));
                         const auto output_directory = std::filesystem::path(_options._report_path).parent_path() /
-                            L"graph_capture";
+                            (wireframe_capture ? test._name : String("graph_capture"));
                         _graph_capture_output_directory = output_directory.wstring();
                         request._arguments.emplace("output_directory", AutomationValue(output_directory.string()));
                         request._arguments.emplace("output_format",
@@ -2248,6 +2317,41 @@ return script
                     const auto files_it = data.find("files");
                     result._actual = files_it != data.end() ? files_it->second.Dump() :
                         ToChar(_graph_capture_output_directory);
+                    if (_graph_mode_ready_frame != 0u)
+                    {
+                        u64 wire_pixels = 0u;
+                        u64 lit_pixels = 0u;
+                        if (files_it != data.end())
+                        {
+                            for (const auto &file : files_it->second.AsArray())
+                            {
+                                TextureArtifact image;
+                                if (!LoadCapturePixels(std::filesystem::path(file.AsString()), image)) continue;
+                                const u64 pixel_count = static_cast<u64>(image._desc._width) * image._desc._height;
+                                for (u64 pixel = 0u; pixel < pixel_count; ++pixel)
+                                {
+                                    const u8 *rgb = image._pixel_data.data() + pixel * 4u;
+                                    const u8 lowest = std::min({rgb[0], rgb[1], rgb[2]});
+                                    const u8 highest = std::max({rgb[0], rgb[1], rgb[2]});
+                                    if (lowest > 128u && highest - lowest < 8u) ++wire_pixels;
+                                    if (highest > 32u && highest - lowest > 16u) ++lit_pixels;
+                                }
+                            }
+                        }
+                        result._actual += std::format(" wire_pixels={} lit_pixels={}", wire_pixels, lit_pixels);
+                        if (wire_pixels < 32u)
+                        {
+                            result._status = "failed";
+                            result._error_code = "wireframe_output_empty";
+                            result._error_message = "production WireFramePass captured no visible white geometry; inspect the supplied scene fixture";
+                        }
+                        else if (test._name == "Rendering.LitWireframeSceneCapture" && lit_pixels < 32u)
+                        {
+                            result._status = "failed";
+                            result._error_code = "wireframe_lit_background_empty";
+                            result._error_message = "production LitWireframe output lost the colored Lit scene beneath the white geometry";
+                        }
+                    }
                 }
                 FinishCurrentTest(std::move(result));
                 return;
@@ -2306,17 +2410,11 @@ return script
             }
 
             if (test._kind == ETestKind::kOffscreenCapture ||
-                test._kind == ETestKind::kOffscreenCapturePending ||
-                test._kind == ETestKind::kOffscreenSceneCapture)
+                test._kind == ETestKind::kOffscreenCapturePending)
             {
                 if (_capture_session == 0u)
                 {
-                    const bool scene_capture = test._kind == ETestKind::kOffscreenSceneCapture;
-                    // BatchRunner ticks before RenderFrame; defer scene capture until one rendered scene frame
-                    // has completed so the direct target readback cannot observe the initial black texture.
-                    const u64 required_frames = scene_capture ? 11u : 2u;
-                    if (_app.GetFrameCount() < required_frames)
-                        return;
+                    if (_app.GetFrameCount() < 2u) return;
                     if (!_app.IsOffscreen() || _app.GetOffscreenTarget() == nullptr || Render::g_pGfxContext == nullptr)
                     {
                         TestResult result;
@@ -2327,63 +2425,17 @@ return script
                         FinishCurrentTest(std::move(result));
                         return;
                     }
-                    if (scene_capture)
-                    {
-                        auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
-                        if (active_scene == nullptr || active_scene->EntityNum() == 0u)
-                        {
-                            TestResult result;
-                            result._name = test._name;
-                            result._status = "failed";
-                            result._error_code = "scene_not_loaded";
-                            result._error_message = "the requested scene has no active entities";
-                            FinishCurrentTest(std::move(result));
-                            return;
-                        }
-                        if (active_scene->FindMainCamera() == nullptr)
-                        {
-                            TestResult result;
-                            result._name = test._name;
-                            result._status = "failed";
-                            result._error_code = "scene_camera_unavailable";
-                            result._error_message = "the requested scene has no enabled MainCamera entity";
-                            FinishCurrentTest(std::move(result));
-                            return;
-                        }
-                        bool has_ready_mesh = false;
-                        for (const auto &component : active_scene->GetAllStaticRenderable())
-                        {
-                            if (component._p_mesh != nullptr && component._p_mesh->GetVertexBuffer() != nullptr)
-                            {
-                                has_ready_mesh = true;
-                                break;
-                            }
-                        }
-                        if (!has_ready_mesh)
-                        {
-                            if (_app.GetFrameCount() < 60u)
-                                return;
-                            TestResult result;
-                            result._name = test._name;
-                            result._status = "failed";
-                            result._error_code = "scene_resources_not_ready";
-                            result._error_message = "no enabled StaticMesh has a ready GPU VertexBuffer after 60 frames";
-                            FinishCurrentTest(std::move(result));
-                            return;
-                        }
-                    }
                     Render::ImageCaptureSequenceDesc capture_desc;
                     capture_desc._output_format = Render::EImageCaptureOutputFormat::kPng;
                     capture_desc._output_directory = std::filesystem::path(_options._report_path).parent_path().wstring() + L"/captures";
-                    capture_desc._file_prefix = scene_capture ? "offscreen_scene" : "offscreen";
+                    capture_desc._file_prefix = "offscreen";
                     _capture_output_path = std::filesystem::path(capture_desc._output_directory) / L"session_1" /
-                        (scene_capture ? L"offscreen_scene_0000.png" : L"offscreen_0000.png");
+                        L"offscreen_0000.png";
                     auto cmd = Render::CommandBufferPool::Get("OffscreenCapture");
                     Render::ImageCaptureTextureDesc source;
                     source._debug_name = "OffscreenOutput";
                     cmd->SetRenderTarget(_app.GetOffscreenTarget());
-                    if (!scene_capture)
-                        cmd->ClearRenderTarget(Colors::kCyan);
+                    cmd->ClearRenderTarget(Colors::kCyan);
                     _capture_session = Render::ImageCaptureService::CaptureOnce(*cmd, _app.GetOffscreenTarget(), source,
                                                                                  capture_desc);
                     Render::g_pGfxContext->ExecuteCommandBuffer(cmd);
@@ -2406,16 +2458,6 @@ return script
                     result._status = "failed";
                     result._error_code = "capture_pending_not_observed";
                     result._error_message = "capture reached a terminal state before the runner observed pending";
-                }
-                if (test._kind == ETestKind::kOffscreenSceneCapture && result._status == "passed")
-                {
-                    String validation_error;
-                    if (!ValidateSceneCapturePng(_capture_output_path, validation_error))
-                    {
-                        result._status = "failed";
-                        result._error_code = "scene_capture_empty";
-                        result._error_message = validation_error;
-                    }
                 }
                 if (result._status != "passed")
                 {

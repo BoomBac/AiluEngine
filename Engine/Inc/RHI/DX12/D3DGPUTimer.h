@@ -35,12 +35,12 @@ namespace Ailu::RHI::DX12
         ~D3DGPUTimer() { ReleaseDevice(); }
 
         // Indicate beginning & end of frame
-        void BeginFrame(RHICommandBuffer * cmd) final;
+        void BeginFrame(Render::RHICommandBuffer * cmd) final;
         void EndFrame() final;
 
         // Start/stop a particular performance timer (don't start same index more than once in a single frame)
-        void Start(RHICommandBuffer * cmd, u32 timerid = 0) final;
-        void Stop(RHICommandBuffer * cmd, u32 timerid = 0) final;
+        void Start(Render::RHICommandBuffer * cmd, u32 timerid = 0) final;
+        void Stop(Render::RHICommandBuffer * cmd, u32 timerid = 0) final;
 
         // Reset running average
         void Reset() final;

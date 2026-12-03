@@ -51,19 +51,10 @@
 #include "Render/FrameDebugger/FrameCaptureTypes.h"
 #endif
 
-using Microsoft::WRL::ComPtr;
-using Ailu::Render::GpuResource;
-using Ailu::Render::GfxCommand;
-using Ailu::Render::Shader;
-using Ailu::Render::ComputeShader;
-using Ailu::Render::RayTracingShader;
-using Ailu::Render::CommandBuffer;
-using Ailu::Render::RHICommandBuffer;
-using Ailu::Render::UploadParams;
-using Ailu::Render::BuildParams;
 
 namespace Ailu::RHI::DX12
 {
+    using Microsoft::WRL::ComPtr;
     struct SubmitParams
     {
         String _name;
@@ -81,7 +72,7 @@ namespace Ailu::RHI::DX12
     public:
         GpuCommandWorker(Render::GraphicsContext* context);
         ~GpuCommandWorker();
-        void Push(Vector<GfxCommand *>&& cmds, SubmitParams&& params);
+        void Push(Vector<Render::GfxCommand *>&& cmds, SubmitParams&& params);
         void RunSync();
         //async scope
         void Start();
@@ -94,11 +85,11 @@ namespace Ailu::RHI::DX12
     private:
         struct CommandGroup
         {
-            Vector<GfxCommand *> _cmds;
+            Vector<Render::GfxCommand *> _cmds;
             SubmitParams _params;
             u32 _submission_index = 0u;
             CommandGroup() = default;
-            CommandGroup(Vector<GfxCommand *>&& cmds, SubmitParams&& params, u32 submission_index)
+            CommandGroup(Vector<Render::GfxCommand *>&& cmds, SubmitParams&& params, u32 submission_index)
                 : _cmds(std::move(cmds)), _params(std::move(params)), _submission_index(submission_index){}
             ~CommandGroup()
             {
@@ -142,10 +133,10 @@ namespace Ailu::RHI::DX12
                 other._cmds.clear();
             }
         };
-        void RecordCommandGroup(CommandGroup& group,Ref<RHICommandBuffer>& cmd);
+        void RecordCommandGroup(CommandGroup& group,Ref<Render::RHICommandBuffer>& cmd);
         u32 EstimateRecordCost(const CommandGroup& group) const;
         bool HasResourceUpload(const CommandGroup& group) const;
-        void SubmitRecordedCommandBuffers(Vector<Ref<RHICommandBuffer>>& cmds);
+        void SubmitRecordedCommandBuffers(Vector<Ref<Render::RHICommandBuffer>>& cmds);
         void RunAsync();
         void EndFrame();
     private:
@@ -189,7 +180,6 @@ namespace Ailu::RHI::DX12
         u64 GetFenceValueCPU() const final;
         void RegisterWindow(Window *window);
         void UnRegisterWindow(Window *window);
-        void TakeCapture() final;
         void TakePixCapture(bool open_ui = true) final;
         void TakeRenderDocCapture() final;
         void ResizeSwapChain(void *window_handle, const u32 width, const u32 height) final;
@@ -197,7 +187,6 @@ namespace Ailu::RHI::DX12
         void ApplyPendingSwapChainResizes() final;
         virtual u64 GetFrameCount() const final { return _frame_count.load(std::memory_order_acquire); };
         IGPUTimer* GetTimer() final { return _graphics_services.Timer(); }
-        void TryReleaseUnusedResources() final;
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
         D3DGpuMemoryAllocator &GpuMemoryAllocator() { return *_gpu_memory_allocator; }
@@ -293,27 +282,27 @@ namespace Ailu::RHI::DX12
             _queue_state_tracker.SetExternalState(resource, state, sub_res);
         }
 
-        void ReadBack(GpuResource* res,u8* data,u32 size);
+        void ReadBack(Render::GpuResource* res,u8* data,u32 size);
 
         AILU_API void ReadBack(const D3DResource &resource, u8 *data, u32 size);
         void ReadBackAsync(const D3DResource &resource, u32 size, std::function<void(const u8*)> callback);
-        void ReadBackAsync(GpuResource* res,std::function<void(u8*)> callback);
-        void ReadBackAsync(GpuResource *res, u64 size, std::function<void(u8 *)> callback);
-        void CreateResource(GpuResource* res) final;
-        void CreateResource(GpuResource* res,UploadParams* params) final;
-        void ProcessGpuCommand(GfxCommand * cmd,RHICommandBuffer* cmd_buffer) final;
-        void SubmitGpuCommandSync(GfxCommand * cmd) final;
-        void CompileShaderAsync(Shader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
+        void ReadBackAsync(Render::GpuResource* res,std::function<void(u8*)> callback);
+        void ReadBackAsync(Render::GpuResource *res, u64 size, std::function<void(u8 *)> callback);
+        void CreateResource(Render::GpuResource* res) final;
+        void CreateResource(Render::GpuResource* res,Render::UploadParams* params) final;
+        void ProcessGpuCommand(Render::GfxCommand * cmd,Render::RHICommandBuffer* cmd_buffer) final;
+        void SubmitGpuCommandSync(Render::GfxCommand * cmd) final;
+        void CompileShaderAsync(Render::Shader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
         void CompileShaderAsync(Render::ComputeShader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
         void CompileShaderAsync(Render::RayTracingShader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
         const u32 CurBackbufIndex() const;
-        void ExecuteCommandBuffer(Ref<CommandBuffer>& cmd) final;
-        void ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd) final;
-        void ExecuteRHICommandBuffer(RHICommandBuffer* cmd) final;
-        u64 ExecuteRHICommandBuffers(const Vector<RHICommandBuffer *> &cmds) final;
+        void ExecuteCommandBuffer(Ref<Render::CommandBuffer>& cmd) final;
+        void ExecuteCommandBufferSync(Ref<Render::CommandBuffer> &cmd) final;
+        void ExecuteRHICommandBuffer(Render::RHICommandBuffer* cmd) final;
+        u64 ExecuteRHICommandBuffers(const Vector<Render::RHICommandBuffer *> &cmds) final;
         void WaitForGpu() final;
-        void CreateResourceSync(GpuResource* res) final;
-        void CreateResourceSync(GpuResource* res,UploadParams* params) final;
+        void CreateResourceSync(Render::GpuResource* res) final;
+        void CreateResourceSync(Render::GpuResource* res,Render::UploadParams* params) final;
         void WaitForFence(u64 fence_value) final;
 
         bool IsHardwareRayTracingSupported() const final;
@@ -326,7 +315,7 @@ namespace Ailu::RHI::DX12
         void ReportDeviceRemoved(HRESULT operation_hr, const char *operation);
         static void ReportLiveObjects();
     private:
-        u64 SubmitCommandBuffersImpl(std::span<RHICommandBuffer *const> cmds);
+        u64 SubmitCommandBuffersImpl(std::span<Render::RHICommandBuffer *const> cmds);
         void WaitForGpuImpl();
         void WaitForFenceImpl(u64 fence_value);
         void RegisterWindowImpl(Window *window);

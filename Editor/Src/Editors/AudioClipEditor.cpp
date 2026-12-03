@@ -1,4 +1,5 @@
 #include "Editors/AudioClipEditor.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Audio/Audio.h"
 #include "Audio/AudioClip.h"
 #include "Common/Undo.h"
@@ -16,7 +17,6 @@ namespace Ailu
         namespace
         {
             constexpr f32 kToolbarHeight = 28.0f;
-            constexpr f32 kInputHeight = 22.0f;
             constexpr f32 kLeftPanelWidth = 300.0f;
 
             void StyleModeButton(UI::Button *button, bool active)
@@ -44,13 +44,13 @@ namespace Ailu
             main_area->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
             auto *left_border = main_area->AddChild<UI::Border>();
-            left_border->_bg_color = Color(0.16f, 0.17f, 0.19f, 1.0f);
+            ApplyEditorSurface(left_border);
             auto *left = left_border->AddChild<UI::VerticalBox>();
             left->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             BuildInfoPanel(left);
 
             auto *right_border = main_area->AddChild<UI::Border>();
-            right_border->_bg_color = Color(0.12f, 0.13f, 0.14f, 1.0f);
+            ApplyEditorSurface(right_border);
             auto *right = right_border->AddChild<UI::VerticalBox>();
             right->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             BuildImportPanel(right);
@@ -226,28 +226,6 @@ namespace Ailu
                 GetAsset()->MarkModified();
         }
 
-        UI::Text *AudioClipEditor::AddSectionTitle(UI::UIElement *parent, const String &title)
-        {
-            auto *txt = parent->AddChild<UI::Text>(title);
-            txt->_color = Color(0.85f, 0.85f, 0.85f, 1.0f);
-            txt->FontSize(13.0f);
-            txt->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, 22.0f)).Margin(Vector4f(8.0f, 8.0f, 0.0f, 2.0f));
-            return txt;
-        }
-
-        UI::HorizontalBox *AudioClipEditor::AddPropertyRow(UI::UIElement *parent, const String &label, f32 label_width)
-        {
-            auto *row = parent->AddChild<UI::HorizontalBox>();
-            row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(8.0f, 1.0f, 8.0f, 1.0f));
-            auto *lbl = row->AddChild<UI::Text>(label);
-            lbl->_color = Color(0.65f, 0.65f, 0.65f, 1.0f);
-            lbl->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-                    .Size(Vector2f(label_width, 0.0f));
-            return row;
-        }
-
         String AudioClipEditor::ToString(EAudioLoadMode mode)
         {
             return mode == EAudioLoadMode::kStreaming ? "Streaming" : "Memory";
@@ -283,12 +261,12 @@ namespace Ailu
                     .Size(Vector2f(48.0f, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 8.0f, 0.0f));
             _btn_stop->OnMouseClick() += [this](UI::UIEvent &e) { StopPreview(); e._is_handled = true; };
 
-            _txt_status = toolbar->AddChild<UI::Text>("Saved");
-            _txt_status->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
+            _txt_status = toolbar->AddChild<EditorText>("Saved");
+            StyleEditorText(_txt_status, true);
             _txt_status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(72.0f, 0.0f));
 
-            auto *spacer = toolbar->AddChild<UI::Text>("");
+            auto *spacer = toolbar->AddChild<EditorText>("");
             spacer->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         }
 
@@ -298,9 +276,9 @@ namespace Ailu
             AddSectionTitle(panel, "Asset Info");
 
             auto add_text_row = [panel](const String &label, UI::Text *&out) {
-                auto *row = AddPropertyRow(panel, label);
-                out = row->AddChild<UI::Text>("-");
-                out->_color = Color(0.75f, 0.75f, 0.75f, 1.0f);
+                auto *row = AddAssetPropertyRow(panel, label, 96.0f);
+                out = row->AddChild<EditorText>("-");
+                StyleEditorText(out);
                 out->FontSize(11.0f);
                 out->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             };
@@ -321,7 +299,7 @@ namespace Ailu
             panel->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(panel, "Import Settings");
 
-            auto *load_row = AddPropertyRow(panel, "Load Mode");
+            auto *load_row = AddAssetPropertyRow(panel, "Load Mode", 96.0f);
             _btn_memory = load_row->AddChild<UI::Button>("Memory");
             _btn_memory->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed,
                                                                 UI::ESizePolicy::kFill)
@@ -339,7 +317,7 @@ namespace Ailu
                 e._is_handled = true;
             };
 
-            auto *channel_row = AddPropertyRow(panel, "Channel");
+            auto *channel_row = AddAssetPropertyRow(panel, "Channel", 96.0f);
             _btn_auto = channel_row->AddChild<UI::Button>("Auto");
             _btn_auto->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed,
                                                               UI::ESizePolicy::kFill)
@@ -365,7 +343,7 @@ namespace Ailu
                 e._is_handled = true;
             };
 
-            auto *mono_row = AddPropertyRow(panel, "Force Mono");
+            auto *mono_row = AddAssetPropertyRow(panel, "Force Mono", 96.0f);
             _chk_force_mono = mono_row->AddChild<UI::CheckBox>();
             _chk_force_mono->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed,
                                                                     UI::ESizePolicy::kFill)

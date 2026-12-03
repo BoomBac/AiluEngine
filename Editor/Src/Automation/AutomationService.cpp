@@ -1,4 +1,4 @@
-﻿#include "Automation/AutomationService.h"
+#include "Automation/AutomationService.h"
 
 #include "Framework/Common/Log.h"
 
@@ -87,7 +87,6 @@ namespace Ailu
                                            entry.emplace("permission", AutomationValue(AutomationPermissionToString(method._permission)));
                                            entry.emplace("run_mode", AutomationValue(AutomationRunModeToString(method._run_mode)));
                                            entry.emplace("input_schema", SchemaToValue(method._input_schema));
-                                           entry.emplace("output_schema", SchemaToValue(method._output_schema));
                                            methods.emplace_back(AutomationValue(std::move(entry)));
                                        });
                                    }

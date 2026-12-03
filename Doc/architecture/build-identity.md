@@ -11,6 +11,8 @@ do not promise C++ ABI compatibility.
 revision and dirty state when that component is built; it never updates another component's embedded identity. Generated files are written only
 when their contents change. No timestamp header or runtime service is involved. Strings returned by `GetEngineBuildIdentity` and each executable's
 own accessor belong to that module and remain valid until it unloads. Engine has no Editor dependency.
+Each Git provenance query has a 15-second timeout. An unavailable or stalled query retains `unknown` for its field;
+it must never report a failed dirty-state query as clean or block component builds indefinitely.
 
 ## Static and runtime queries
 

@@ -13,7 +13,6 @@
 #include "Render/RenderConstants.h"
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
-#include "Render/RenderQueue.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
 #include "pch.h"
@@ -1010,8 +1009,11 @@ namespace Ailu::Render
                 builder.Read(rendering_data._rg_handles._environment_background);
                 if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
                     builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
-                builder.Read(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
-                builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
+                if (!_is_clear)
+                {
+                    builder.Read(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
+                    builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
+                }
                 rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                 rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
             }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
@@ -1023,8 +1025,8 @@ namespace Ailu::Render
                     data._scene_data._environment->_background_latlong != nullptr);
                 _p_texture_material->SetFloat("_EnvironmentIntensity", data._scene_data._environment->_intensity);
                 _p_texture_material->SetFloat("_EnvironmentRotation", data._scene_data._environment->_rotation);
-                cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
-                cmd->SetRenderTargetLoadAction(data._rg_handles._depth_target, ELoadStoreAction::kNotCare);
+                cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, _is_clear ? ELoadStoreAction::kClear : ELoadStoreAction::kLoad);
+                cmd->SetRenderTargetLoadAction(data._rg_handles._depth_target, _is_clear ? ELoadStoreAction::kClear : ELoadStoreAction::kLoad);
                 cmd->SetRenderTarget(data._rg_handles._color_target, data._rg_handles._depth_target);
                 if (_is_clear)
                 {
@@ -1041,8 +1043,11 @@ namespace Ailu::Render
                           builder.Read(rendering_data._rg_handles._environment_transmittance_lut);
                           if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
                               builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
-                          builder.Read(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
-                          builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
+                          if (!_is_clear)
+                          {
+                              builder.Read(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
+                              builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
+                          }
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                           rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
                       }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
@@ -1055,8 +1060,8 @@ namespace Ailu::Render
                         _p_skybox_material->SetFloat("_EnvironmentRotation", rendering_data._scene_data._environment->_rotation);
                         _p_skybox_material->SetVector("_SkyColor", rendering_data._scene_data._environment->_sky_color);
                         _p_skybox_material->SetVector("_GroundColor", rendering_data._scene_data._environment->_ground_color);
-                        cmd->SetRenderTargetLoadAction(rendering_data._rg_handles._color_target, ELoadStoreAction::kNotCare);
-                        cmd->SetRenderTargetLoadAction(rendering_data._rg_handles._depth_target, ELoadStoreAction::kNotCare);
+                        cmd->SetRenderTargetLoadAction(rendering_data._rg_handles._color_target, _is_clear ? ELoadStoreAction::kClear : ELoadStoreAction::kLoad);
+                        cmd->SetRenderTargetLoadAction(rendering_data._rg_handles._depth_target, _is_clear ? ELoadStoreAction::kClear : ELoadStoreAction::kLoad);
                         cmd->SetRenderTarget(rendering_data._rg_handles._color_target, rendering_data._rg_handles._depth_target);
                         if (_is_clear)
                         {
@@ -1139,14 +1144,13 @@ namespace Ailu::Render
 
     void Ailu::Render::GizmoPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
-        static auto mat_directional_light =
-                ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
-        static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
-        static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
-        static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
-        static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
-        static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
+        auto mat_point_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/point-light");
+        auto mat_directional_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/directional-light");
+        auto mat_spot_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/spot-light");
+        auto mat_area_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/area-light");
+        auto mat_camera = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/camera");
+        auto mat_gird_plane = ResourceMgr::Get().GetRef<Material>("Runtime/Material/GridPlane");
+        auto mat_lightprobe = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/light-probe");
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                 { 
                     // Gizmo 叠加在后处理结果之上，不再读写场景颜色。
@@ -1157,7 +1161,8 @@ namespace Ailu::Render
                     builder.Read(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
                     color_target = builder.Write(color_target);
                     rendering_data.FinalDepthHandle() = builder.Write(rendering_data.FinalDepthHandle(),EResourceUsage::kDSV);
-                },[this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
+                }, [this, mat_point_light, mat_directional_light, mat_spot_light, mat_area_light, mat_camera, mat_lightprobe, mat_gird_plane]
+                (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                 {
                     Vector4f axis[3];
                     if (rendering_data._rg_handles._volumetric_fog_accum.IsValid())
@@ -1174,16 +1179,17 @@ namespace Ailu::Render
                     else
                         cmd->SetRenderTarget(rendering_data.FinalColorHandle(), rendering_data.FinalDepthHandle());
 
-                    const TextureDesc color_desc = graph.GetTextureDesc(rendering_data.FinalColorHandle());
-                    cmd->SetViewport(Rect(0, 0, color_desc._width, color_desc._height));
-                    cmd->SetScissorRect(Rect(0, 0, color_desc._width, color_desc._height));
+                    const auto color_request = graph.GetTextureCreateDesc(rendering_data.FinalColorHandle());
+                    const auto &color_desc = color_request._key._resource;
+                    cmd->SetViewport(Rect(0, 0, color_desc._extent._width, color_desc._extent._height));
+                    cmd->SetScissorRect(Rect(0, 0, color_desc._extent._width, color_desc._extent._height));
 
                     Matrix4x4f grid_plane_pos = GetGridPlaneMatrix(rendering_data);
-                    SetGridPlaneAxisMode(mat_gird_plane, rendering_data);
+                    SetGridPlaneAxisMode(mat_gird_plane.get(), rendering_data);
                     const i16 grid_pass_index = is_2d_grid ? mat_gird_plane->GetActiveShader()->FindPass("plane_grid_2d") : 0;
                     if (grid_pass_index < 0)
                         throw std::invalid_argument("2D grid requires the color-only plane_grid_2d pass");
-                    cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane, grid_plane_pos, 0, static_cast<u16>(grid_pass_index), 1);
+                    cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane.get(), grid_plane_pos, 0, static_cast<u16>(grid_pass_index), 1);
                     if (is_2d_grid)
                         cmd->SetRenderTarget(rendering_data.FinalColorHandle(), rendering_data.FinalDepthHandle());
                     u16 entity_index = 0;
@@ -1198,22 +1204,22 @@ namespace Ailu::Render
                         {
                             case ECS::ELightType::kDirectional:
                             {
-                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_directional_light, m);
+                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_directional_light.get(), m);
                             }
                             break;
                             case ECS::ELightType::kPoint:
                             {
-                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_point_light, m);
+                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_point_light.get(), m);
                             }
                             break;
                             case ECS::ELightType::kSpot:
                             {
-                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_spot_light, m);
+                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_spot_light.get(), m);
                             }
                             break;
                             case ECS::ELightType::kArea:
                             {
-                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_area_light, m);
+                                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_area_light.get(), m);
                             }
                             break;
                         }
@@ -1226,7 +1232,7 @@ namespace Ailu::Render
                         auto m = MatrixTranslation(world_pos);
                         f32 scale = 2.0f;
                         m = MatrixScale(scale, scale, scale) * m;
-                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_lightprobe, m);
+                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_lightprobe.get(), m);
                     }
                     entity_index = 0;
                     for (auto &light_comp: rendering_data._scene_data._scene->GetRegister().View<ECS::CCamera>())
@@ -1236,7 +1242,7 @@ namespace Ailu::Render
                         auto m = MatrixTranslation(world_pos);
                         f32 scale = 2.0f;
                         m = MatrixScale(scale, scale, scale) * m;
-                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_camera, m);
+                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_camera.get(), m);
                     }
                     Gizmo::Submit(cmd, &rendering_data); 
                 });
@@ -1249,10 +1255,6 @@ namespace Ailu::Render
 #pragma region CopyColorPass
     CopyColorPass::CopyColorPass() : RenderPass("CopyColor")
     {
-        _p_blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
-        _p_obj_cb = ConstantBuffer::Create(256);
-        memcpy(_p_obj_cb->GetData(), &BuildIdentityMatrix(), sizeof(Matrix4x4f));
-        _p_quad_mesh = ResourceMgr::Get().Get<Mesh>("Runtime/Mesh/FullScreenQuad");
         _event = ERenderPassEvent::kAfterTransparent;
     }
     CopyColorPass::~CopyColorPass()
@@ -1277,7 +1279,6 @@ namespace Ailu::Render
     //-------------------------------------------------------------CopyDepthPass-------------------------------------------------------------
     CopyDepthPass::CopyDepthPass() : RenderPass("CopyDepthPass")
     {
-        _p_blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
         _event = ERenderPassEvent::kAfterGbuffer;
     }
     CopyDepthPass::~CopyDepthPass()
@@ -1302,7 +1303,6 @@ namespace Ailu::Render
     WireFramePass::WireFramePass() : RenderPass("WireFramePass")
     {
 
-        _wireframe_mat = ResourceMgr::Get().GetRef<Material>("Runtime/Material/Wireframe");
         _event = ERenderPassEvent::kAfterPostprocess;
     }
     WireFramePass::~WireFramePass()
@@ -1312,14 +1312,20 @@ namespace Ailu::Render
     {
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
-                    builder.Read(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
-                    builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
-                    rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
-                    rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
+                    builder.Read(rendering_data.FinalColorHandle(), EResourceUsage::kWriteRTV);
+                    builder.Read(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
+                    rendering_data.FinalColorHandle() = builder.Write(rendering_data.FinalColorHandle(), EResourceUsage::kWriteRTV);
+                    rendering_data.FinalDepthHandle() = builder.Write(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
                       }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
                           auto &all_renderable = *rendering_data._view._cull_results;
-                        cmd->SetRenderTarget(rendering_data._view._camera_color_target_handle, rendering_data._view._camera_depth_target_handle);
+                        cmd->SetRenderTargetLoadAction(rendering_data.FinalColorHandle(), ELoadStoreAction::kLoad);
+                        cmd->SetRenderTargetLoadAction(rendering_data.FinalDepthHandle(), ELoadStoreAction::kLoad);
+                        cmd->SetRenderTarget(rendering_data.FinalColorHandle(), rendering_data.FinalDepthHandle());
+                        const auto color_request = graph.GetTextureCreateDesc(rendering_data.FinalColorHandle());
+                        const auto &color_desc = color_request._key._resource;
+                        cmd->SetViewport(Rect(0, 0, color_desc._extent._width, color_desc._extent._height));
+                        cmd->SetScissorRect(Rect(0, 0, color_desc._extent._width, color_desc._extent._height));
                         for (auto &it: all_renderable)
                         {
                             auto &[queue, objs] = it;
@@ -1336,11 +1342,10 @@ namespace Ailu::Render
                                         auto &pass = obj._material->GetShader()->GetPassInfo(0);
                                         wireframe_shader->SetVertexShader(0, pass._vert_src_file, pass._vert_entry);
                                         wireframe_shader->Compile();
-                                        ResourceMgr::Get().RegisterResource(shader_name, wireframe_shader);
-                                        _wireframe_shaders.insert(shader_name);
+                                        _wireframe_shaders.emplace(shader_name, std::move(wireframe_shader));
                                     }
                                     auto mat = MakeRef<Material>(*obj._material);
-                                    mat->ChangeShader(ResourceMgr::Get().Get<Shader>(shader_name));
+                                    mat->ChangeShader(_wireframe_shaders.at(shader_name).get());
                                     _wireframe_mats[obj._material->Name()] = mat;
                                 }
                                 cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, _wireframe_mats[obj._material->Name()].get(),

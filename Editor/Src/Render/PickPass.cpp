@@ -238,14 +238,13 @@ namespace Ailu
             // Selection and physics debug state belong to the active Editor scene. Never interpret their entity IDs in another View's scene.
             if (rendering_data._scene_data._scene == nullptr || rendering_data._scene_data._scene != SceneMgr::Get().ActiveScene())
                 return;
-            static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
-            static auto mat_directional_light =
-                    ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
-            static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
-            static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
-            static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
+            auto mat_point_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/point-light");
+            auto mat_directional_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/directional-light");
+            auto mat_spot_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/spot-light");
+            auto mat_area_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/area-light");
+            auto mat_camera = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/camera");
             static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
-            static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
+            auto mat_lightprobe = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/light-probe");
             const auto read_sprite_resources = [this](RDG::RenderGraphBuilder &builder)
             {
                 if (auto *instance_buffer = _sprite_batcher->InstanceBuffer(); instance_buffer != nullptr)
@@ -302,7 +301,8 @@ namespace Ailu
                                      read_sprite_resources(builder);
                                      read_light_probe_resources(builder);
                                      read_environment_resources(builder);
-                }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
+                }, [this, mat_point_light, mat_directional_light, mat_spot_light, mat_area_light, mat_camera, mat_lightprobe]
+                (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                 {
                 ECS::Register &r = SceneMgr::Get().ActiveScene()->GetRegister();
                 cmd->SetRenderTargetLoadAction(rendering_data.FinalColorHandle(), ELoadStoreAction::kLoad);
@@ -367,22 +367,22 @@ namespace Ailu
                     {
                         case ECS::ELightType::kDirectional:
                         {
-                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_directional_light, obj_data, 0, 1, 1);
+                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_directional_light.get(), obj_data, 0, 1, 1);
                         }
                         break;
                         case ECS::ELightType::kPoint:
                         {
-                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_point_light, obj_data, 0, 1, 1);
+                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_point_light.get(), obj_data, 0, 1, 1);
                         }
                         break;
                         case ECS::ELightType::kSpot:
                         {
-                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_spot_light, obj_data, 0, 1, 1);
+                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_spot_light.get(), obj_data, 0, 1, 1);
                         }
                         break;
                         case ECS::ELightType::kArea:
                         {
-                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_area_light, obj_data, 0, 1, 1);
+                            cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_area_light.get(), obj_data, 0, 1, 1);
                         }
                         break;
                     }
@@ -398,7 +398,7 @@ namespace Ailu
                     obj_data._MatrixWorld = MatrixTranslation(world_pos);
                     f32 scale = 2.0f;
                     obj_data._MatrixWorld = MatrixScale(scale, scale, scale) * obj_data._MatrixWorld;
-                    cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_lightprobe, obj_data, 0, 1, 1);
+                    cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_lightprobe.get(), obj_data, 0, 1, 1);
                 }
                 entity_index = 0;
                 for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::CCamera>())
@@ -410,7 +410,7 @@ namespace Ailu
                     obj_data._MatrixWorld = MatrixTranslation(world_pos);
                     f32 scale = 2.0f;
                     obj_data._MatrixWorld = MatrixScale(scale, scale, scale) * obj_data._MatrixWorld;
-                    cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_camera, obj_data, 0, 1, 1);
+                    cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_camera.get(), obj_data, 0, 1, 1);
                     ++entity_index;
                 }
             });

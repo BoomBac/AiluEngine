@@ -30,14 +30,7 @@ namespace Ailu
         kObj,
         kGltf
     };
-    enum class EImageLoader : u8
-    {
-        kPNG = 0,
-        kJPEG,
-        kTGA,
-        kHDR,
-        kDDS
-    };
+
     ASTRUCT()
     struct AILU_API ImportSetting
     {
@@ -220,30 +213,6 @@ namespace Ailu
         virtual Ref<SkeletonAsset> GetSkeletonAsset() const { return nullptr; }
     };
 
-    struct TextureLoadData
-    {
-        u16 _width;
-        u16 _height;
-        Vector<u8*> _data;
-        Render::ETextureFormat _format;
-        ~TextureLoadData()
-        {
-            for (auto &d : _data)
-            {
-                AL_FREE(d);
-            }
-        }
-    };
-    class ITextureParser
-    {
-    public:
-        virtual ~ITextureParser() = default;
-        virtual Ref<CubeMap> Parser(Vector<String> &paths,const TextureImportSetting& import_settings) = 0;
-        virtual Ref<Texture2D> Parser(const WString &sys_path,const TextureImportSetting& import_settings) = 0;
-        virtual bool Parser(const WString &sys_path,Ref<Texture2D>& texture,const TextureImportSetting& import_settings) = 0;
-    protected:
-        virtual bool LoadTextureData(const WString &sys_path,TextureLoadData& data) = 0;
-    };
 }// namespace Ailu
 
 

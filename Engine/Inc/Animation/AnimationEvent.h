@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/FnvHash.h"
 #ifndef __ANIMATION_EVENT_H__
 #define __ANIMATION_EVENT_H__
 
@@ -11,13 +12,7 @@ namespace Ailu
 {
     inline u32 AnimationEventNameHash(StringView name)
     {
-        u32 hash = 2166136261u;
-        for (const char ch : name)
-        {
-            hash ^= static_cast<u8>(ch);
-            hash *= 16777619u;
-        }
-        return hash;
+        return Hash::Fnv1a32(name);
     }
 
     enum class EAnimationEventKind : u8

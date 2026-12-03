@@ -1,3 +1,4 @@
+#include "Framework/Core/FnvHash.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -679,13 +680,12 @@ namespace Ailu::Render
     {
         if (!_static_stats._has_result)
             return 0u;
-        u64 hash = 14695981039346656037ull;
+        u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
         auto append = [&hash](u32 value)
         {
             for (u32 byte = 0u; byte < 4u; ++byte)
             {
-                hash ^= (value >> (byte * 8u)) & 255u;
-                hash *= 1099511628211ull;
+                hash = ::Ailu::Hash::Fnv1a64Byte(hash, static_cast<u8>(value >> (byte * 8u)));
             }
         };
         append(_debug_source.PointCount());
@@ -708,13 +708,12 @@ namespace Ailu::Render
     {
         if (!_reference_result._success)
             return 0u;
-        u64 hash = 14695981039346656037ull;
+        u64 hash = ::Ailu::Hash::kFnv1a64OffsetBasis;
         auto append = [&hash](u32 value)
         {
             for (u32 byte = 0u; byte < 4u; ++byte)
             {
-                hash ^= (value >> (byte * 8u)) & 255u;
-                hash *= 1099511628211ull;
+                hash = ::Ailu::Hash::Fnv1a64Byte(hash, static_cast<u8>(value >> (byte * 8u)));
             }
         };
         for (const auto &point : _reference_result._points)
@@ -975,9 +974,10 @@ namespace Ailu::Render
                     cmd->SetRenderTargetLoadAction(data.FinalColorHandle(), ELoadStoreAction::kLoad);
                     cmd->SetRenderTargetLoadAction(data.FinalDepthHandle(), ELoadStoreAction::kLoad);
                     cmd->SetRenderTarget(data.FinalColorHandle(), data.FinalDepthHandle());
-                    const TextureDesc color_desc = graph.GetTextureDesc(data.FinalColorHandle());
-                    cmd->SetViewport(Rect(0, 0, color_desc._width, color_desc._height));
-                    cmd->SetScissorRect(Rect(0, 0, color_desc._width, color_desc._height));
+                    const auto color_request = graph.GetTextureCreateDesc(data.FinalColorHandle());
+                    const auto &color_desc = color_request._key._resource;
+                    cmd->SetViewport(Rect(0, 0, color_desc._extent._width, color_desc._extent._height));
+                    cmd->SetScissorRect(Rect(0, 0, color_desc._extent._width, color_desc._extent._height));
                     cmd->DrawProcedural(mat, 0u, 48u, point_count);
                 }
 

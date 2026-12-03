@@ -11,9 +11,9 @@
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GraphicsPipelineStateObject.h"
-#include "Render/RenderQueue.h"
 #include "Render/Renderer.h"
 #include "Render/Shader.h"
+#include "Framework/Common/FileManager.h"
 #include "Render/ShaderDependencyPath.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RayTracing/RayTracingScene.h"
@@ -22,6 +22,29 @@ namespace Ailu::Render
 {
     namespace
     {
+        void GeneratePermutations(const Vector<Vector<String>> &input, Vector<String> &current, Vector<Vector<String>> &result, size_t index)
+        {
+            if (index == input.size())
+            {
+                result.push_back(current);
+                return;
+            }
+            for (const auto &element : input[index])
+            {
+                current.push_back(element);
+                GeneratePermutations(input, current, result, index + 1);
+                current.pop_back();
+            }
+        }
+
+        Vector<Vector<String>> Permutations(const Vector<Vector<String>> &input)
+        {
+            Vector<Vector<String>> result;
+            Vector<String> current;
+            GeneratePermutations(input, current, result, 0);
+            return result;
+        }
+
         // Shader loading and registry retirement can run on different threads. Keep membership and
         // keyword traversal under the same lock so neither tree nodes nor borrowed Shader pointers retire during traversal.
         std::mutex s_live_shader_mutex;
@@ -105,41 +128,41 @@ namespace Ailu::Render
     }
     static ECompareFunc StringToCompareFunc(const String &str,bool is_z_test)
     {
-        if (su::Equal(str, ShaderCommand::Comparison::kNevel, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kNever, true))
             return ECompareFunc::kNever;
-        if (su::Equal(str, ShaderCommand::Comparison::kLess, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kLess, true))
         {
             if (is_z_test)
                 return SystemInfo::kReverseZ? ECompareFunc::kGreater : ECompareFunc::kLess;
             else
                 return ECompareFunc::kLess;
         }
-        if (su::Equal(str, ShaderCommand::Comparison::kEqual, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kEqual, true))
             return ECompareFunc::kEqual;
-        if (su::Equal(str, ShaderCommand::Comparison::kLEqual, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kLEqual, true))
         {
             if (is_z_test)
                 return SystemInfo::kReverseZ? ECompareFunc::kGreaterEqual : ECompareFunc::kLessEqual;
             else
                 return ECompareFunc::kLessEqual;
         }
-        if (su::Equal(str, ShaderCommand::Comparison::kGreater, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kGreater, true))
         {
             if (is_z_test)
                 return SystemInfo::kReverseZ? ECompareFunc::kLess : ECompareFunc::kGreater;
             else
                 return ECompareFunc::kGreater;
         }
-        if (su::Equal(str, ShaderCommand::Comparison::kNotEqual, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kNotEqual, true))
             return ECompareFunc::kNotEqual;
-        if (su::Equal(str, ShaderCommand::Comparison::kGEqual, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kGEqual, true))
         {
             if (is_z_test)
                 return SystemInfo::kReverseZ? ECompareFunc::kLessEqual : ECompareFunc::kGreaterEqual;
             else
                 return ECompareFunc::kGreaterEqual;
         }
-        if (su::Equal(str, ShaderCommand::Comparison::kAlways, false) || su::Equal(str, ShaderCommand::Comparison::kOff, false))
+        if (su::Equal(str, ShaderCommand::Comparison::kAlways, true) || su::Equal(str, ShaderCommand::Comparison::kOff, true))
             return ECompareFunc::kAlways;
         AL_ASSERT(false);
         return ECompareFunc::kNever;
@@ -850,27 +873,27 @@ namespace Ailu::Render
                     su::RemoveSpaces(k);
                     v = line.substr(line.find_first_of(":") + 1);
                     su::RemoveSpaces(v);
-                    if (su::Equal(k, ShaderCommand::kName, false))
+                    if (su::Equal(k, ShaderCommand::kName, true))
                     {
                         cur_pass._name = v;
                     }
-                    else if (su::Equal(k, ShaderCommand::kVSEntry, false))
+                    else if (su::Equal(k, ShaderCommand::kVSEntry, true))
                     {
                         cur_pass._vert_entry = v;
                     }
-                    else if (su::Equal(k, ShaderCommand::kPSEntry, false))
+                    else if (su::Equal(k, ShaderCommand::kPSEntry, true))
                     {
                         cur_pass._pixel_entry = v;
                     }
-                    else if (su::Equal(k, ShaderCommand::kGSEntry, false))
+                    else if (su::Equal(k, ShaderCommand::kGSEntry, true))
                         cur_pass._geometry_entry = v;
-                    else if (su::Equal(k, ShaderCommand::kCull, false))
+                    else if (su::Equal(k, ShaderCommand::kCull, true))
                     {
-                        if (su::Equal(v, ShaderCommand::kCullValue.kBack, false))
+                        if (su::Equal(v, ShaderCommand::kCullValue.kBack, true))
                         {
                             pass_pipeline_raster_state._cull_mode = ECullMode::kBack;
                         }
-                        else if (su::Equal(v, ShaderCommand::kCullValue.kFront, false))
+                        else if (su::Equal(v, ShaderCommand::kCullValue.kFront, true))
                         {
                             pass_pipeline_raster_state._cull_mode = ECullMode::kFront;
                         }
@@ -879,57 +902,57 @@ namespace Ailu::Render
                             pass_pipeline_raster_state._cull_mode = ECullMode::kNone;
                         }
                     }
-                    else if (su::Equal(k, ShaderCommand::kTopology, false))
+                    else if (su::Equal(k, ShaderCommand::kTopology, true))
                     {
-                        if (su::Equal(v, ShaderCommand::kTopologyValue.kLine))
+                        if (su::Equal(v, ShaderCommand::kTopologyValue.kLine, true))
                         {
                             pass_pipeline_topology = ETopology::kLine;
                         }
-                        else if (su::Equal(v, ShaderCommand::kTopologyValue.kTriangleStrip))
+                        else if (su::Equal(v, ShaderCommand::kTopologyValue.kTriangleStrip, true))
                         {
                             pass_pipeline_topology = ETopology::kTriangleStrip;
                         }
                         _topology = pass_pipeline_topology;
                     }
-                    else if (su::Equal(k, ShaderCommand::kBlend, false))
+                    else if (su::Equal(k, ShaderCommand::kBlend, true))
                     {
                         blend_info = v;
                     }
-                    else if (su::Equal(k, ShaderCommand::kConservative, false))
+                    else if (su::Equal(k, ShaderCommand::kConservative, true))
                     {
-                        if (su::Equal(v, ShaderCommand::kConservativeValue.kOn, false))
+                        if (su::Equal(v, ShaderCommand::kConservativeValue.kOn, true))
                             pass_pipeline_raster_state._is_conservative = true;
                     }
-                    else if (su::Equal(k, ShaderCommand::kQueue, false))
+                    else if (su::Equal(k, ShaderCommand::kQueue, true))
                     {
-                        if (su::Equal(v, ShaderCommand::kQueueValue.kTransplant, false))
+                        if (su::Equal(v, ShaderCommand::kQueueValue.kTransplant, true))
                         {
                             pass_render_queue = kRenderQueueTransparent;
                             is_transparent = true;
                         }
                     }
-                    else if (su::Equal(k, ShaderCommand::KFill, false))
+                    else if (su::Equal(k, ShaderCommand::KFill, true))
                     {
-                        if (su::Equal(v, ShaderCommand::kFillValue.kWireframe))
+                        if (su::Equal(v, ShaderCommand::kFillValue.kWireframe, true))
                         {
                             pass_pipeline_raster_state._fill_mode = EFillMode::kWireframe;
                         }
                     }
-                    else if (su::Equal(k, ShaderCommand::kZTest, false))
+                    else if (su::Equal(k, ShaderCommand::kZTest, true))
                     {
                         pass_pipeline_ds_state._depth_test_func = StringToCompareFunc(v,true);
                         if (pass_pipeline_ds_state._depth_test_func == ECompareFunc::kAlways)
                             need_zbuf_count--;
                     }
-                    else if (su::Equal(k, ShaderCommand::kZWrite, false))
+                    else if (su::Equal(k, ShaderCommand::kZWrite, true))
                     {
-                        if (su::Equal(v, ShaderCommand::kZWriteValue.kOff))
+                        if (su::Equal(v, ShaderCommand::kZWriteValue.kOff, true))
                         {
                             need_zbuf_count--;
                             pass_pipeline_ds_state._b_depth_write = false;
                         }
                     }
-                    else if (su::Equal(k, ShaderCommand::kStencil, false))
+                    else if (su::Equal(k, ShaderCommand::kStencil, true))
                     {
                         pass_pipeline_ds_state._b_front_stencil = true;
                         //v = {Ref 5,Comp Always,Pass Replace}
@@ -963,19 +986,19 @@ namespace Ailu::Render
                                 if (stencil_values.contains(ShaderCommand::kStencilStateValue.kStencilPass))
                                 {
                                     auto &pass_str = stencil_values[ShaderCommand::kStencilStateValue.kStencilPass];
-                                    if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kReplace, false))
+                                    if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kReplace, true))
                                     {
                                         pass_pipeline_ds_state._stencil_test_pass_op = EStencilOp::kReplace;
                                     }
-                                    else if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kKeep, false))
+                                    else if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kKeep, true))
                                     {
                                         pass_pipeline_ds_state._stencil_test_pass_op = EStencilOp::kKeep;
                                     }
-                                    else if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kIncr, false))
+                                    else if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kIncr, true))
                                     {
                                         pass_pipeline_ds_state._stencil_test_pass_op = EStencilOp::kIncrementAndClamp;
                                     }
-                                    else if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kDecr, false))
+                                    else if (su::Equal(pass_str, ShaderCommand::kStencilStateValue.StencilPassValue.kDecr, true))
                                     {
                                         pass_pipeline_ds_state._stencil_test_pass_op = EStencilOp::kDecrementAndClamp;
                                     }
@@ -987,7 +1010,7 @@ namespace Ailu::Render
                             }
                         }
                     }
-                    else if (su::Equal(k, ShaderCommand::kColorMask, false))
+                    else if (su::Equal(k, ShaderCommand::kColorMask, true))
                     {
                         u32 mask = 0u;
                         if (v.find("R") != String::npos)
@@ -1023,12 +1046,12 @@ namespace Ailu::Render
                         auto blend_factors = su::Split(blend_info, ",");
                         static auto get_ailu_blend_factor = [](const String &s) -> EBlendFactor
                         {
-                            if (su::Equal(s, ShaderCommand::kBlendFactorValue.kOne)) return EBlendFactor::kOne;
-                            else if (su::Equal(s, ShaderCommand::kBlendFactorValue.kZero))
+                            if (su::Equal(s, ShaderCommand::kBlendFactorValue.kOne, true)) return EBlendFactor::kOne;
+                            else if (su::Equal(s, ShaderCommand::kBlendFactorValue.kZero, true))
                                 return EBlendFactor::kZero;
-                            else if (su::Equal(s, ShaderCommand::kBlendFactorValue.kSrc))
+                            else if (su::Equal(s, ShaderCommand::kBlendFactorValue.kSrc, true))
                                 return EBlendFactor::kSrcAlpha;
-                            else if (su::Equal(s, ShaderCommand::kBlendFactorValue.kOneMinusSrc))
+                            else if (su::Equal(s, ShaderCommand::kBlendFactorValue.kOneMinusSrc, true))
                                 return EBlendFactor::kOneMinusSrcAlpha;
                             else
                                 return EBlendFactor::kOne;
@@ -1075,7 +1098,7 @@ namespace Ailu::Render
                 }
                 if (!kw_permutation_in.empty())
                 {
-                    auto all_kw_seq = Algorithm::Permutations(kw_permutation_in);
+                    auto all_kw_seq = Permutations(kw_permutation_in);
                     for (auto &kw_seq: all_kw_seq)
                     {
                         std::set<String> kw_set;
@@ -1200,10 +1223,6 @@ namespace Ailu::Render
     {
         return RDG::RenderGraph::ValidatePersistentGlobalResource(texture, "ComputeShader::SetGlobalTexture");
     }
-    void ComputeShader::Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel)
-    {
-    }
-
     void ComputeShader::SetTexture(const String &name, Texture *texture)
     {
         SetTexture(ShaderPropertyRegistry::Get().Intern(name), texture);
@@ -2075,7 +2094,7 @@ namespace Ailu::Render
             }
             if (!kw_permutation_in.empty())
             {
-                auto all_kw_seq = Algorithm::Permutations(kw_permutation_in);
+                auto all_kw_seq = Permutations(kw_permutation_in);
                 for (auto &kw_seq: all_kw_seq)
                 {
                     std::set<String> kw_set;

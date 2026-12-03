@@ -57,8 +57,10 @@ namespace Ailu
 
         // Failure-path fixture for M5: registration rollback must remove methods
         // before the host destroys the instance.
+#if defined(_DEBUG)
         if (std::getenv("AILU_AGENT_PLUGIN_FAIL_ON_LOAD") != nullptr)
             return false;
+#endif
 
         _host->LogInfo("AiluAgentPlugin loaded");
         return true;

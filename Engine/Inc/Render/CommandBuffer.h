@@ -172,8 +172,6 @@ namespace Ailu
         void SetViewport(Rect iewport);
         void SetScissorRect(Rect rect,u16 index = 0u);
         void SetStencilReference(u8 reference);
-        void SetViewports(const std::initializer_list<Rect> &viewports);
-        void SetScissorRects(const std::initializer_list<Rect> &rects);
 
         RTHandle GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, bool mipmap_chain, bool linear, bool random_access);
         void ReleaseTempRT(RTHandle handle);
@@ -202,7 +200,6 @@ namespace Ailu
         void DrawMesh(Mesh *mesh, Material *material, const Matrix4x4f &world_mat, u16 sub_mesh, u16 pass_index, u32 instance_count);
         void DrawMesh(Mesh *mesh, Material *material, const CBufferPerObjectData &per_obj_data, u16 sub_mesh, u16 pass_index, u32 instance_count);
         void DrawProcedural(Material *material, u16 pass_index, u32 vertex_count, u32 instance_count = 1u);
-        void DrawMeshIndirect(Mesh *mesh,u16 sub_mesh, Material *material ,u16 pass_index,GPUBuffer* arg_buffer,u32 arg_offset = 0u);
         void DrawProceduralIndirect(Material *material, u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset = 0u);
 
         void Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, u16 thread_group_x, u16 thread_group_y);

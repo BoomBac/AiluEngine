@@ -2,7 +2,7 @@
 #ifndef __SCRIPT_SYSTEM_H__
 #define __SCRIPT_SYSTEM_H__
 
-#include "Framework/Interface/IRuntimeModule.h"
+#include "Framework/Core/CoreMinimal.h"
 #include "Framework/Math/Guid.h"
 #include "Animation/AnimationEvent.h"
 #include "Framework/Script/ScriptCamera.h"
@@ -38,7 +38,7 @@ namespace Ailu
     struct PhysicsContact2D;
     class AILU_API Physics2DWorld;
 
-    class AILU_API ScriptSystem final : public IRuntimeModule
+    class AILU_API ScriptSystem final
     {
 #if AILU_ENABLE_LUA_SCRIPTING
         struct ScriptInstanceKey;
@@ -58,9 +58,9 @@ namespace Ailu
         ScriptSystem();
         ~ScriptSystem();
 
-        int Initialize() final;
-        void Finalize() final;
-        void Tick(f32 delta_time) final;
+        int Initialize();
+        void Finalize();
+        void Tick(f32 delta_time);
 
         bool RunFile(const String &path);
         bool RunString(const String &code, const String &chunk_name = "runtime_chunk");

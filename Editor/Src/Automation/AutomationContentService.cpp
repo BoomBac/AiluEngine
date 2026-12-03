@@ -1,10 +1,12 @@
+#include "Framework/Core/FnvHash.h"
 #include "Automation/AutomationContentService.h"
 
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationTransaction.h"
-#include "Automation/AutomationBuildProfileService.h"
+#include "BuildPipeline/BuildProfileStore.h"
+#include "Project/ProjectManager.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
@@ -38,27 +40,60 @@ namespace Ailu
     {
         namespace
         {
+            void RegisterBuildProfileMethods(EditorAutomationRegistry &registry)
+            {
+                for (bool write : {false, true})
+                {
+                    AutomationMethodDesc desc;
+                    desc._name = write ? "build.profile_roots.set" : "build.profile_roots.get";
+                    desc._description = write ? "Replace one profile's supplemental roots; ordinary references remain owned by assets."
+                                              : "Read a profile's supplemental asset URI/GUID roots.";
+                    desc._permission = write ? EAutomationPermission::kSafeWrite : EAutomationPermission::kReadOnly;
+                    desc._run_mode = write ? EAutomationRunMode::kEdit : EAutomationRunMode::kAny;
+                    desc._input_schema.AddParam("profile", "Existing BuildProfiles.json profile name.", EAutomationValueType::kString, true);
+                    if (write)
+                        desc._input_schema.AddParam("assets", "Additional asset URI/GUID roots. Empty removes only this profile's supplements.",
+                                                    EAutomationValueType::kString, true, true);
+                    const String method = desc._name;
+                    registry.Register(method, std::move(desc), [write](EditorAutomationContext &, const AutomationObject &arguments)
+                    {
+                        const auto &scene_manager = SceneManagement::SceneMgr::Get();
+                        if (write && (scene_manager.IsPlaying() || scene_manager.IsSimulating()))
+                            return AutomationResult::Fail(AutomationErrors::kEditorInPlayMode, "Build profile roots cannot change during Play or Simulate mode");
+                        if (!ProjectManager::Get().HasOpenedProject())
+                            return AutomationResult::Fail("project_not_open", "Open a project before editing build profiles");
+                        const auto &project = ProjectManager::Get().CurrentProject();
+                        if (write && project.IsReadOnly())
+                            return AutomationResult::Fail("project_read_only", "Build profile roots cannot change in a read-only project");
+                        const String name = arguments.at("profile").AsString();
+                        const Path path = Path(project.ConfigDirectory()) / L"BuildProfiles.json";
+                        Vector<String> assets;
+                        String error;
+                        if (write)
+                        {
+                            for (const auto &entry : arguments.at("assets").AsArray()) assets.push_back(entry.AsString());
+                            if (!Build::BuildProfileStore::WriteAdditionalAssets(path, name, assets, error))
+                                return AutomationResult::Fail("build_profile_write_failed", error);
+                        }
+                        if (!Build::BuildProfileStore::ReadAdditionalAssets(path, name, assets, error))
+                            return AutomationResult::Fail("build_profile_read_failed", error);
+                        AutomationArray roots;
+                        for (const auto &asset : assets) roots.emplace_back(AutomationValue(asset));
+                        return AutomationResult::Ok(AutomationValue(AutomationObject{{"profile", AutomationValue(name)},
+                                                                                    {"assets", AutomationValue(std::move(roots))}}));
+                    });
+                }
+            }
+
             using namespace SceneManagement;
 
             constexpr u64 kFnvOffset = 1469598103934665603ull;
-            constexpr u64 kFnvPrime = 1099511628211ull;
             constexpr u32 kMaxRecipeAssets = 64u;
             constexpr u32 kMaxRecipeEntities = 256u;
 
-            u64 HashText(StringView text)
-            {
-                u64 hash = kFnvOffset;
-                for (const char character : text)
-                {
-                    hash ^= static_cast<u8>(character);
-                    hash *= kFnvPrime;
-                }
-                return hash;
-            }
-
             String HashHex(StringView text)
             {
-                return std::format("{:016x}", HashText(text));
+                return std::format("{:016x}", Hash::Fnv1a64(text.data(), text.size(), kFnvOffset));
             }
 
             bool LooksLikeGuid(StringView text)
@@ -195,17 +230,6 @@ namespace Ailu
                 return asset != nullptr && asset->_asset_type != nullptr
                            ? NormalizeTypeName(asset->_asset_type->FullName())
                            : String{};
-            }
-
-            Asset *FindAssetByGuid(const Guid &guid)
-            {
-                for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-                {
-                    Asset *asset = it->second.get();
-                    if (asset != nullptr && asset->GetGuid() == guid)
-                        return asset;
-                }
-                return nullptr;
             }
 
             const ComponentEditorInfo *FindComponentInfo(StringView component_type)
@@ -407,24 +431,7 @@ return script
                 bool _valid = true;
             };
 
-            bool ReadStringMember(const AutomationObject &object, const char *key, String &out, bool required,
-                                  String &error)
-            {
-                const auto it = object.find(key);
-                if (it == object.end())
-                {
-                    if (required)
-                        error = std::format("'{}' is required", key);
-                    return !required;
-                }
-                if (!it->second.IsString())
-                {
-                    error = std::format("'{}' must be a string", key);
-                    return false;
-                }
-                out = it->second.AsString();
-                return true;
-            }
+
 
             bool ReadVector3Member(const AutomationObject &object, const char *key, Vector3f &out, bool &present,
                                    String &error)
@@ -1245,7 +1252,7 @@ return script
                 {
                     Asset *asset = nullptr;
                     if (LooksLikeGuid(reference))
-                        asset = FindAssetByGuid(Guid(reference));
+                        asset = ResourceMgr::Get().GetAsset(Guid(reference));
                     else
                         asset = ResourceMgr::Get().GetAsset(reference);
                     if (asset == nullptr)
@@ -2517,7 +2524,7 @@ return script
                 const Guid guid(guid_it->second.AsString());
                 if (!guid.IsValid() || guid.IsEmpty())
                     return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "asset_guid is invalid");
-                asset = FindAssetByGuid(guid);
+                asset = ResourceMgr::Get().GetAsset(guid);
             }
             else if (const auto path_it = arguments.find("asset_path"); path_it != arguments.end())
             {

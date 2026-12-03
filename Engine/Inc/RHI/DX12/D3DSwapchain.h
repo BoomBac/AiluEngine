@@ -8,7 +8,6 @@
 #include <wrl/client.h>
 #include <dxgi1_6.h>
 
-using Microsoft::WRL::ComPtr;
 
 namespace Ailu
 {
@@ -36,7 +35,7 @@ namespace Ailu
             D3DSwapchainTexture(D3DSwapchainInitializer &initializer);
             virtual ~D3DSwapchainTexture();
             RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
-            bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
+            bool BindTextureView(Render::RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
             bool IsTextureViewValid(RHI::ViewHandle handle) const final;
             RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
             Render::NativeHandle NativeResource() final
@@ -45,21 +44,21 @@ namespace Ailu
                         _back_buffers.empty() ? nullptr : _back_buffers[_cur_backbuf_index].Get()};
             }
             void Resize(u16 w, u16 h) final;
-            void PreparePresent(RHICommandBuffer *cmd) final;
+            void PreparePresent(Render::RHICommandBuffer *cmd) final;
             void Present() final;
             void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state,
                               u32 sub_res = Render::kTotalSubRes) final;
             void UavBarrier(Render::RHICommandBuffer *rhi_cmd) final;
-            D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(RHICommandBuffer *cmd);
-            D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(RHICommandBuffer *cmd, RHI::ViewHandle handle);
+            D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(Render::RHICommandBuffer *cmd);
+            D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(Render::RHICommandBuffer *cmd, RHI::ViewHandle handle);
             u8 GetCurrentBackBufferIndex() final
             { 
                 _cur_backbuf_index = (u8) _swapchain->GetCurrentBackBufferIndex();
                 return _cur_backbuf_index;
             };
         private:
-            ComPtr<IDXGISwapChain3> _swapchain;
-            ComPtr<IDXGISwapChain3> _native_swapchain;
+            Microsoft::WRL::ComPtr<IDXGISwapChain3> _swapchain;
+            Microsoft::WRL::ComPtr<IDXGISwapChain3> _native_swapchain;
             bool _is_streamline_proxy = false;
             Vector<D3DResource> _back_buffers;
             Vector<D3D12_CPU_DESCRIPTOR_HANDLE> _rtvs;

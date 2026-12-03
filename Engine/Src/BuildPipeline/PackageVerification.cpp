@@ -25,17 +25,11 @@ namespace Ailu::Build
         using JsonDocument = rapidjson::Document;
         using JsonValue = rapidjson::Value;
 
-        String Lower(String value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-            return value;
-        }
-
         WString NormalizeResourceUri(const String &value)
         {
             const size_t separator = value.find("://");
             if (separator == String::npos) return {};
-            const String domain = Lower(value.substr(0u, separator));
+            const String domain = StringUtils::ToLowerAscii(value.substr(0u, separator));
             const String relative = value.substr(separator + 3u);
             const fs::path path(ToWChar(relative));
             if ((domain != "engine" && domain != "project") || relative.empty() || relative.find('\0') != String::npos || path.is_absolute() ||
@@ -200,7 +194,7 @@ namespace Ailu::Build
                 fs::path path;
                 if (!SafePackageFile(root, "Data/" + file._path, path, result))
                     return false;
-                const String key = Lower(file._path);
+                const String key = StringUtils::ToLowerAscii(file._path);
                 const auto [found, inserted] = declarations.emplace(key, file);
                 if (!inserted && (found->second._size != file._size || found->second._hash != file._hash))
                     return Error(result, "PACKAGE_FILE_DECLARATION_MISMATCH", path, "Two manifest entries declare different bytes for the same file");
@@ -213,7 +207,7 @@ namespace Ailu::Build
                 const String scheme = scheme_end == String::npos ? String{} : uri.substr(0u, scheme_end);
                 const String relative = scheme_end == String::npos ? String{} : uri.substr(scheme_end + 3u);
                 const String expected_payload = (scheme == "engine" ? "Engine/" : "Project/") + relative;
-                if ((scheme != "engine" && scheme != "project") || !SafeRelative(relative) || Lower(expected_payload) != Lower(asset._payload))
+                if ((scheme != "engine" && scheme != "project") || !SafeRelative(relative) || StringUtils::ToLowerAscii(expected_payload) != StringUtils::ToLowerAscii(asset._payload))
                     return Error(result, "PACKAGE_ASSET_PATH_MISMATCH", root / L"Data" / ToWChar(asset._payload),
                                  "Logical asset URI and declared payload path differ: " + uri, asset._guid);
                 bool primary = false;
@@ -254,9 +248,9 @@ namespace Ailu::Build
                 logical_assets.emplace(asset._logical_path, asset._guid);
                 available_types.emplace(asset._guid, asset._type);
                 available.emplace(asset._guid);
-                for (const auto &file : asset._files) declared_files.emplace(Lower(file._path));
+                for (const auto &file : asset._files) declared_files.emplace(StringUtils::ToLowerAscii(file._path));
             }
-            for (const auto &file : manifest._runtime_support_files) declared_files.emplace(Lower(file._path));
+            for (const auto &file : manifest._runtime_support_files) declared_files.emplace(StringUtils::ToLowerAscii(file._path));
             for (const auto &sub_asset : manifest._sub_assets)
             {
                 available_types.emplace(sub_asset._guid, sub_asset._type);
@@ -269,13 +263,13 @@ namespace Ailu::Build
             {
                 if (Canceled(result, reporter, result._dependencies, root)) return false;
                 const String relative = String("Engine/") + required;
-                if (declared_files.contains(Lower(relative))) continue;
+                if (declared_files.contains(StringUtils::ToLowerAscii(relative))) continue;
                 bool cooked_source = false;
                 if (relative.ends_with(".fbx"))
                 {
                     const String document = relative.substr(0u, relative.size() - 4u) + ".alasset";
                     for (const auto &asset : manifest._assets)
-                        if (Lower(asset._payload) == Lower(document) && asset._has_artifact_key &&
+                        if (StringUtils::ToLowerAscii(asset._payload) == StringUtils::ToLowerAscii(document) && asset._has_artifact_key &&
                             (asset._type.ends_with("::Mesh") || asset._type.ends_with("::SkeletonMesh")))
                             cooked_source = true;
                 }
@@ -345,8 +339,8 @@ namespace Ailu::Build
                     {
                         const auto parent_relative = fs::path(asset._payload).parent_path() / fs::path(input);
                         const auto root_relative = fs::path(domain) / fs::path(input);
-                        if (!declared_files.contains(Lower(ToChar(parent_relative.generic_wstring()))) &&
-                            !declared_files.contains(Lower(ToChar(root_relative.generic_wstring()))))
+                        if (!declared_files.contains(StringUtils::ToLowerAscii(ToChar(parent_relative.generic_wstring()))) &&
+                            !declared_files.contains(StringUtils::ToLowerAscii(ToChar(root_relative.generic_wstring()))))
                             return Error(result, "PACKAGE_STATIC_INPUT_MISSING", path,
                                          "Uncooked runtime input is absent from the package manifest: " + ToChar(input), asset._guid);
                     }
@@ -379,7 +373,7 @@ namespace Ailu::Build
             return result;
         }
         const String manifest_relative = JsonString(config, "manifest");
-        if (!SafeRelative(manifest_relative) || !Lower(manifest_relative).starts_with("data/"))
+        if (!SafeRelative(manifest_relative) || !StringUtils::ToLowerAscii(manifest_relative).starts_with("data/"))
         {
             Error(result, "PACKAGE_MANIFEST_PATH_INVALID", config_path, "Expected a safe manifest path within package Data; actual=" + manifest_relative);
             return result;

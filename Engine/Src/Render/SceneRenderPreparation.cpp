@@ -523,10 +523,6 @@ namespace Ailu::Render
         }
         for (const auto &vxgi: s.GetRegister().View<ECS::CVXGI>())
         {
-            _scene_render_data._vxgi_data._center = vxgi._center;
-            _scene_render_data._vxgi_data._grid_num = vxgi._grid_num;
-            _scene_render_data._vxgi_data._grid_size = vxgi._grid_size;
-            _scene_render_data._vxgi_data._size = vxgi._size;
             _scene_render_data._is_debug_voxel = vxgi._is_draw_voxel;
             _scene_render_data._vxgi_debug_mipmap = vxgi._mipmap;
             per_scene_cbuf_data->g_VXGI_Center.xyz = vxgi._center;

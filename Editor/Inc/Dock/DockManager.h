@@ -1,4 +1,4 @@
-﻿#ifndef __DOCK_MGR_H__
+#ifndef __DOCK_MGR_H__
 #define __DOCK_MGR_H__
 #include "DockWindow.h"
 #include "Framework/Core/Delegate.h"
@@ -251,9 +251,6 @@ namespace Ailu
             bool _is_any_floating = false;
 
             HashMap<Window *, Vector<Ref<DockNode>>> _float_nodes;
-            bool _is_any_docked = false;//标记起始状态，false表示所有窗口都在浮动状态 
-            Color _dock_quad_normal_color = {1.0f,1.0f,1.0f,0.2f};
-            Color _dock_quad_hover_color = {1.0f,1.0f,1.0f,0.8f};
             EDockArea _dock_quad_hover_area = EDockArea::kFloat;
             DockNode *_dock_quad_hover_node = nullptr;
             Window *_dock_preview_window = nullptr;

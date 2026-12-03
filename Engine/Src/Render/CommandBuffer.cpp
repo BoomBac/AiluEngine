@@ -596,36 +596,8 @@ namespace Ailu::Render
             cmd->_num = 1u;
             _commands.push_back(cmd);
         }
-        void SetViewports(const std::initializer_list<Rect> &viewports)
-        {
-            u16 count = std::min((u16) viewports.size(), RenderConstants::kMaxMRTNum);
-            u16 index = 0u;
-            for (auto it = viewports.begin(); it != viewports.end(); ++it)
-            {
-                _viewports[index++] = *it;
-            }
-            if (_commands.back()->GetCmdType() == EGpuCommandType::kSetTarget)
-            {
-                auto cmd = static_cast<CommandSetTarget *>(_commands.back());
-                for (u16 i = 0; i < count; ++i)
-                {
-                    cmd->_viewports[i] = _viewports[i];
-                    _viewports[i] = Rect();
-                }
-            }
-        }
-        void SetScissorRects(const std::initializer_list<Rect> &rects)
-        {
-            auto cmd = CommandPool::Get().Alloc<CommandScissor>();
-            u16 count = std::min((u16) rects.size(), RenderConstants::kMaxMRTNum);
-            u16 index = 0u;
-            for (auto it = rects.begin(); it != rects.end() && index < count; ++it, ++index)
-            {
-                cmd->_rects[index] = *it;
-            }
-            cmd->_num = count;
-            _commands.push_back(cmd);
-        }
+
+
         RTHandle GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, bool mipmap_chain, bool linear, bool random_access)
         {
             RTHandle handle = RenderTexture::GetTempRT(width, height, name, format, mipmap_chain, linear, random_access);
@@ -827,18 +799,7 @@ namespace Ailu::Render
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
         }
-        void DrawMeshIndirect(Mesh *mesh, u16 sub_mesh, Material *material, u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset)
-        {
-            auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
-            cmd->_sub_mesh = sub_mesh;
-            cmd->_pass_index = pass_index;
-            cmd->_arg_buffer = GetBufferHandle(arg_buffer);
-            cmd->_arg_offset = arg_offset;
-            PushMaterialState(cmd, material);
-            _commands.emplace_back(cmd);
-        }
+
 
         void DrawProcedural(Material *material, u16 pass_index, u32 vertex_count, u32 instance_count)
         {
@@ -1229,16 +1190,8 @@ namespace Ailu::Render
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->_stencil_reference = reference;
     }
-    void CommandBuffer::SetViewports(const std::initializer_list<Rect> &viewports)
-    {
-        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
-        _impl->SetViewports(viewports);
-    }
-    void CommandBuffer::SetScissorRects(const std::initializer_list<Rect> &rects)
-    {
-        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
-       _impl->SetScissorRects(rects);
-    }
+
+
     RTHandle CommandBuffer::GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, bool mipmap_chain, bool linear, bool random_access)
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
@@ -1354,11 +1307,7 @@ namespace Ailu::Render
                              variant_override_hash);
     }
     
-    void CommandBuffer::DrawMeshIndirect(Mesh *mesh,u16 sub_mesh, Material *material ,u16 pass_index,GPUBuffer* arg_buffer,u32 arg_offset)
-    {
-        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
-        _impl->DrawMeshIndirect(mesh, sub_mesh, material, pass_index, arg_buffer, arg_offset);
-    }
+
 
     void CommandBuffer::DrawProceduralIndirect(Material *material, u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset)
     {

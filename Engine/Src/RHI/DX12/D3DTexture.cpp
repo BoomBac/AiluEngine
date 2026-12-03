@@ -25,13 +25,7 @@ namespace Ailu::RHI::DX12
             return name.empty() ? std::format("{}_unnamed", prefix) : std::format("{}_{}", prefix, name);
         }
 
-        inline void NameAndLogTextureResource(ID3D12Resource* resource, const String& name)
-        {
-            if (resource == nullptr)
-                return;
-            SetName(resource, ToWChar(name).c_str());
-            //LOG_INFO("D3D12 resource created: name={}, ptr={}", name, static_cast<const void*>(resource));
-        }
+
 
     }
 
@@ -47,15 +41,6 @@ namespace Ailu::RHI::DX12
         }
     }
 
-    static TextureViewDesc LegacyDefaultTextureViewDesc(const RHI::TextureDesc &resource, Render::ETextureDimension dimension,
-                                                        EViewType type = EViewType::kSampled)
-    {
-        auto desc = DefaultTextureViewDesc(resource, type);
-        if (dimension == Render::ETextureDimension::kTex2DArray) desc._dimension = ETextureViewDimension::k2DArray;
-        if (type == EViewType::kSampled && dimension == Render::ETextureDimension::kCubeArray) desc._dimension = ETextureViewDimension::kCubeArray;
-        return desc;
-    }
-
     static void BindMipmapOutputs(ComputeShader *shader, ComputeShaderKernelId kernel, Texture *texture, const char *prefix,
                                   u16 first_mip, u16 mip_count, ECubemapFace face = ECubemapFace::kUnknown)
     {
@@ -67,7 +52,7 @@ namespace Ailu::RHI::DX12
 
     ViewHandle D3DTexture2D::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
     {
-        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc)->_handle;
     }
 
     bool D3DTexture2D::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
@@ -92,7 +77,7 @@ namespace Ailu::RHI::DX12
 
     ViewHandle D3DCubeMap::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
     {
-        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc)->_handle;
     }
 
     bool D3DCubeMap::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
@@ -117,7 +102,7 @@ namespace Ailu::RHI::DX12
 
     ViewHandle D3DTexture3D::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
     {
-        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc)->_handle;
     }
 
     bool D3DTexture3D::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
@@ -142,7 +127,7 @@ namespace Ailu::RHI::DX12
 
     ViewHandle D3DRenderTexture::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
     {
-        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc)->_handle;
     }
 
     bool D3DRenderTexture::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
@@ -177,12 +162,6 @@ namespace Ailu::RHI::DX12
         return format;
     }
 
-    static const Render::TextureDesc &RequireLegacyTextureFormat(const Render::TextureDesc &desc)
-    {
-        RequirePixelFormat(desc._format);
-        return desc;
-    }
-
     static ETextureFormat RequireLegacyTextureFormat(ETextureFormat format)
     {
         RequirePixelFormat(ConvertTextureFormatToPixelFormat(format));
@@ -205,22 +184,6 @@ namespace Ailu::RHI::DX12
         return native_format;
     }
 
-    static RHI::TextureDesc PhysicalTextureDesc(EALGFormat format, u32 width, u32 height, u32 depth, u32 layers, u32 mips,
-                                                RHI::ETextureDimension dimension, bool storage, bool cube = false, bool attachment = false,
-                                                bool depth_attachment = false)
-    {
-        RHI::TextureDesc desc;
-        desc._format = RequirePixelFormat(format);
-        desc._extent = {width, height, depth};
-        desc._dimension = dimension;
-        desc._array_layers = layers;
-        desc._mip_levels = mips;
-        desc._cube_compatible = cube;
-        desc._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination;
-        if (storage) desc._usage |= RHI::ETextureUsage::kStorage;
-        if (attachment) desc._usage |= depth_attachment ? RHI::ETextureUsage::kDepthStencilAttachment : RHI::ETextureUsage::kColorAttachment;
-        return desc;
-    }
 
     static D3D12_RESOURCE_DESC CreateOwnedTextureResource(D3DContext &context, const Render::GpuResource &owner,
                                                           const RHI::TextureDesc &desc, const D3D12_CLEAR_VALUE *clear,
@@ -278,16 +241,20 @@ namespace Ailu::RHI::DX12
     }
 #pragma region D3DTexture2D
     //----------------------------------------------------------------------------D3DTexture2DNew-----------------------------------------------------------------------
-    D3DTexture2D::D3DTexture2D(const Render::TextureDesc &initializer) : Texture2D(RequireLegacyTextureFormat(initializer))
+    D3DTexture2D::D3DTexture2D(const Render::TextureDesc &initializer) : D3DTexture2D(Render::MakeTextureCreateDesc(initializer))
     {
-        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, 1, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access);
+    }
+    D3DTexture2D::D3DTexture2D(const Render::TextureCreateDesc &initializer) : Texture2D(initializer)
+    {
     }
 
     void D3DTexture2D::ReCreate(const Render::TextureDesc &initializer)
     {
-        RequireLegacyTextureFormat(initializer);
+        ReCreate(Render::MakeTextureCreateDesc(initializer));
+    }
+    void D3DTexture2D::ReCreate(const Render::TextureCreateDesc &initializer)
+    {
         Texture2D::ReCreate(initializer);
-        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, 1, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access);
     }
 
     D3DTexture2D::~D3DTexture2D() { Release(); }
@@ -301,7 +268,7 @@ namespace Ailu::RHI::DX12
         auto p_cmdlist = d3dcmd->NativeCmdList();
         //ComPtr<ID3D12Resource> pTextureGPU;
 
-        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, 1, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access);
+        const auto physical_desc = _pool_key._resource;
         D3D12_RESOURCE_DESC textureDesc = {};
         bool is_data_filed = false;
         for (const auto &fill: _is_data_filled)
@@ -316,8 +283,7 @@ namespace Ailu::RHI::DX12
         textureDesc = CreateOwnedTextureResource(*d3d_ctx, *this, physical_desc, nullptr, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
-        _physical_desc = physical_desc;
-        NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("tex2d", _name));
+        SetDebugResourceName(_p_d3dres.Get(), DebugTextureName("tex2d", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, textureDesc);
         _p_d3dres.ResetStateId();
         if (is_data_filed)
@@ -329,7 +295,7 @@ namespace Ailu::RHI::DX12
             auto upload_buf_desc = CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize);
             ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &upload_buf_desc, D3D12_RESOURCE_STATE_GENERIC_READ,
                                                             nullptr, IID_PPV_ARGS(pTextureUpload.GetAddressOf())));
-            NameAndLogTextureResource(pTextureUpload.Get(), DebugTextureName("tex2d_upload", _name));
+            SetDebugResourceName(pTextureUpload.Get(), DebugTextureName("tex2d_upload", _name));
             Vector<D3D12_SUBRESOURCE_DATA> subres_datas = {};
             const auto &imported_pixel_data = ImportedPixelData();
             const auto &imported_subresources = ImportedSubresources();
@@ -371,7 +337,7 @@ namespace Ailu::RHI::DX12
             d3d_ctx->TrackResource(pTextureUpload);
         }
         {
-            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(), Render::DefaultTextureViewDesc(_pool_key));
             _views[kMainSRVIndex] = main_view;
             auto &desc_mgr = D3DDescriptorMgr::Get();
             const auto &srv_desc = main_view->_native._srv;
@@ -441,13 +407,13 @@ namespace Ailu::RHI::DX12
     void D3DTexture2D::CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice)
     {
         if (!_p_d3dres) return;
-        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        auto desc = Render::DefaultTextureViewDesc(_pool_key, LegacyTextureViewType(view_type));
         desc._range._base_mip = mipmap;
         desc._range._mip_count = 1;
         desc._range._base_layer = array_slice;
         desc._range._layer_count = 1;
         const auto index = CalculateViewIndex(view_type, mipmap, array_slice);
-        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc);
     }
 
     TextureHandle D3DTexture2D::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
@@ -534,7 +500,6 @@ namespace Ailu::RHI::DX12
     D3DCubeMap::D3DCubeMap(u16 width, bool mipmap_chain, ETextureFormat format, bool linear, bool random_access)
         : CubeMap(width, mipmap_chain, RequireLegacyTextureFormat(format), linear, random_access)
     {
-        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _width, 1, 6, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access, true);
     }
 
     D3DCubeMap::~D3DCubeMap() = default;
@@ -548,21 +513,20 @@ namespace Ailu::RHI::DX12
         auto p_cmdlist = d3dcmd->NativeCmdList();
         //ComPtr<ID3D12Resource> pTextureGPU;
         ComPtr<ID3D12Resource> pTextureUpload;
-        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _width, 1, 6, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access, true);
+        const auto physical_desc = _pool_key._resource;
         D3D12_RESOURCE_DESC textureDesc = {};
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
         textureDesc = CreateOwnedTextureResource(*d3d_ctx, *this, physical_desc, nullptr, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
-        _physical_desc = physical_desc;
-        NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("cubemap", _name));
+        SetDebugResourceName(_p_d3dres.Get(), DebugTextureName("cubemap", _name));
         const u32 subresourceCount = textureDesc.DepthOrArraySize * textureDesc.MipLevels;
         const UINT64 uploadBufferSize = GetRequiredIntermediateSize(_p_d3dres.Get(), 0, subresourceCount);
         heap_prop.Type = D3D12_HEAP_TYPE_UPLOAD;
         auto upload_buf_desc = CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize);
         ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &upload_buf_desc, D3D12_RESOURCE_STATE_GENERIC_READ,
                                                         nullptr, IID_PPV_ARGS(pTextureUpload.GetAddressOf())));
-        NameAndLogTextureResource(pTextureUpload.Get(), DebugTextureName("cubemap_upload", _name));
+        SetDebugResourceName(pTextureUpload.Get(), DebugTextureName("cubemap_upload", _name));
         Vector<D3D12_SUBRESOURCE_DATA> cubemap_datas;
         cubemap_datas.reserve(subresourceCount);
         for (int j = 0; j < 6; ++j)
@@ -591,7 +555,7 @@ namespace Ailu::RHI::DX12
         d3d_ctx->TrackResource(pTextureUpload);
         //Main srv
         {
-            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(), Render::DefaultTextureViewDesc(_pool_key));
             _views[kMainSRVIndex] = main_view;
         }
         for (u16 face = 1; face <= 6; face++)
@@ -607,7 +571,7 @@ namespace Ailu::RHI::DX12
     void D3DCubeMap::CreateView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice)
     {
         if (!_p_d3dres) return;
-        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        auto desc = Render::DefaultTextureViewDesc(_pool_key, LegacyTextureViewType(view_type));
         desc._range._base_mip = mipmap;
         desc._range._mip_count = 1;
         if (face == ECubemapFace::kUnknown) return;
@@ -615,7 +579,7 @@ namespace Ailu::RHI::DX12
         desc._range._base_layer = array_slice * 6u + static_cast<u16>(face) - 1u;
         desc._range._layer_count = 1;
         const auto index = CalculateViewIndex(view_type, face, mipmap, array_slice);
-        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc);
     }
 
     TextureHandle D3DCubeMap::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
@@ -660,9 +624,18 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DTexture3D
     //----------------------------------------------------------------------------D3D3DTexture-----------------------------------------------------------------------------
-    D3DTexture3D::D3DTexture3D(const Render::TextureDesc &initializer) : Texture3D(RequireLegacyTextureFormat(initializer))
+    D3DTexture3D::D3DTexture3D(const Render::TextureDesc &initializer) : Texture3D(initializer)
     {
-        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, _depth, 1, _mipmap_count, RHI::ETextureDimension::k3D, _is_random_access);
+        InitializeMipmapShader();
+    }
+
+    D3DTexture3D::D3DTexture3D(const Render::TextureCreateDesc &initializer) : Texture3D(initializer)
+    {
+        InitializeMipmapShader();
+    }
+
+    void D3DTexture3D::InitializeMipmapShader()
+    {
         if (_p_mipmapgen_cs0 == nullptr)
         {
             _p_mipmapgen_cs0 =
@@ -684,15 +657,14 @@ namespace Ailu::RHI::DX12
         auto p_cmdlist = d3dcmd->NativeCmdList();
         //ComPtr<ID3D12Resource> pTextureGPU;
 
-        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, _depth, 1, _mipmap_count, RHI::ETextureDimension::k3D, _is_random_access);
+        const auto physical_desc = _pool_key._resource;
         D3D12_RESOURCE_DESC textureDesc = {};
         const bool is_data_filed = std::any_of(_is_data_filled.begin(), _is_data_filled.end(), [](bool filled) { return filled; });
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
         textureDesc = CreateOwnedTextureResource(*d3d_ctx, *this, physical_desc, nullptr, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
-        _physical_desc = physical_desc;
-        NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("tex3d", _name));
+        SetDebugResourceName(_p_d3dres.Get(), DebugTextureName("tex3d", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, textureDesc);
         _p_d3dres.ResetStateId();
         if (is_data_filed)
@@ -717,7 +689,7 @@ namespace Ailu::RHI::DX12
                 D3D12_RESOURCE_STATE_GENERIC_READ,
                 nullptr,
                 IID_PPV_ARGS(&uploadBuffer)));
-            NameAndLogTextureResource(uploadBuffer.Get(), DebugTextureName("tex3d_upload", _name));
+            SetDebugResourceName(uploadBuffer.Get(), DebugTextureName("tex3d_upload", _name));
             UINT8 *mappedData = nullptr;
             const D3D12_RANGE readRange{0, 0};
             ThrowIfFailed(uploadBuffer->Map(0, &readRange, reinterpret_cast<void **>(&mappedData)));
@@ -754,7 +726,7 @@ namespace Ailu::RHI::DX12
             d3d_ctx->TrackResource(uploadBuffer);
         }
         {
-            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(), Render::DefaultTextureViewDesc(_pool_key));
             _views[kMainSRVIndex] = main_view;
         }
         CreateView(ETextureViewType::kSRV, 0, UINT16_MAX);
@@ -778,18 +750,18 @@ namespace Ailu::RHI::DX12
     void D3DTexture3D::CreateView(Texture::ETextureViewType view_type, u16 mipmap, u16 dpeth_slice)
     {
         if (!_p_d3dres) return;
-        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        auto desc = Render::DefaultTextureViewDesc(_pool_key, LegacyTextureViewType(view_type));
         desc._range._base_mip = mipmap;
         desc._range._mip_count = 1;
-        if (mipmap >= _physical_desc._mip_levels) throw std::invalid_argument("Texture view mip exceeds resource");
+        if (mipmap >= _pool_key._resource._mip_levels) throw std::invalid_argument("Texture view mip exceeds resource");
         if (view_type == ETextureViewType::kUAV)
         {
-            const auto mip_depth = std::max(1u, _physical_desc._extent._depth >> mipmap);
+            const auto mip_depth = std::max(1u, _pool_key._resource._extent._depth >> mipmap);
             desc._first_w_slice = dpeth_slice == UINT16_MAX ? 0u : dpeth_slice;
             desc._w_slice_count = dpeth_slice == UINT16_MAX ? mip_depth : 1u;
         }
         const auto index = CalculateViewIndex(view_type, mipmap, dpeth_slice == UINT16_MAX ? _depth : dpeth_slice);
-        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc);
     }
 
     void D3DTexture3D::ReleaseView(Texture::ETextureViewType view_type, u16 mipmap, u16 dpeth_slice)
@@ -869,13 +841,13 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DRenderTexture
     //--------------------------------------------------------------------------D3DRenderTexture---------------------------------------------------------------------------
-    D3DRenderTexture::D3DRenderTexture(const Render::TextureDesc &desc) : RenderTexture(RequireLegacyTextureFormat(desc))
+    D3DRenderTexture::D3DRenderTexture(const Render::TextureDesc &desc)
+        : RenderTexture(desc)
     {
-        const bool cube = _dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray;
-        const u32 layers = cube ? (_dimension == Render::ETextureDimension::kCube ? 6u : _slice_num * 6u) :
-            (_dimension == Render::ETextureDimension::kTex2DArray ? _slice_num : 1u);
-        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, layers, _mipmap_count,
-            RHI::ETextureDimension::k2D, _is_random_access, cube, true, _depth_bit > 0);
+    }
+
+    D3DRenderTexture::D3DRenderTexture(const Render::TextureCreateDesc &desc) : RenderTexture(desc)
+    {
     }
 
     D3DRenderTexture::~D3DRenderTexture() 
@@ -888,31 +860,9 @@ namespace Ailu::RHI::DX12
     void D3DRenderTexture::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        D3D12_SRV_DIMENSION main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        u32 texture_num = 1u;
-        if (_dimension == Render::ETextureDimension::kCube)
-        {
-            main_view_dimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-            texture_num = 6u;
-        }
-        else if (_dimension == Render::ETextureDimension::kTex2DArray)
-        {
-            main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-            texture_num = _slice_num;
-        }
-        else if (_dimension == Render::ETextureDimension::kCubeArray)
-        {
-            main_view_dimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
-            texture_num = _slice_num * 6;
-            _mipmap_count = 1;
-            LOG_WARNING("Cubemap array not support multi mipmap");
-        }
-        else {}
-        bool is_for_depth = _depth_bit > 0;
+        const bool is_for_depth = RHI::HasAnyFlags(_pool_key._resource._usage, RHI::ETextureUsage::kDepthStencilAttachment);
         auto p_device = static_cast<D3DContext *>(ctx)->GetDevice();
-        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, texture_num, _mipmap_count,
-            RHI::ETextureDimension::k2D, _is_random_access,
-            _dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray, true, is_for_depth);
+        const auto physical_desc = _pool_key._resource;
         D3D12_CLEAR_VALUE clear_value{};
         clear_value.Format = TextureViewFormat(_pixel_format, is_for_depth ? EFormatViewKind::kDepthStencil : EFormatViewKind::kRenderTarget);
         if (is_for_depth) clear_value.DepthStencil = {_clear_depth, 0};
@@ -922,14 +872,14 @@ namespace Ailu::RHI::DX12
         _tex_desc = CreateOwnedTextureResource(*static_cast<D3DContext *>(ctx), *this, physical_desc, &clear_value, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
-        _physical_desc = physical_desc;
-        NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("rt", _name));
+        SetDebugResourceName(_p_d3dres.Get(), DebugTextureName("rt", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, _tex_desc);
         _p_d3dres.ResetStateId();
         u16 view_slice_count = std::max<u16>(1, _slice_num);
         //Main srv
         {
-            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(),
+                                                       Render::DefaultTextureViewDesc(_pool_key, EViewType::kSampled));
             _views[kMainSRVIndex] = main_view;
         }
         if (_dimension == Render::ETextureDimension::kTex2D || _dimension == Render::ETextureDimension::kTex2DArray)
@@ -998,13 +948,13 @@ namespace Ailu::RHI::DX12
     void D3DRenderTexture::CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice)
     {
         if (!_p_d3dres) return;
-        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        auto desc = Render::DefaultTextureViewDesc(_pool_key, LegacyTextureViewType(view_type));
         desc._range._base_mip = mipmap;
         desc._range._mip_count = 1;
         desc._range._base_layer = array_slice;
         desc._range._layer_count = 1;
         const auto index = CalculateViewIndex(view_type, mipmap, array_slice);
-        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc);
     }
 
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
@@ -1023,7 +973,7 @@ namespace Ailu::RHI::DX12
     void D3DRenderTexture::CreateView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice)
     {
         if (!_p_d3dres) return;
-        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        auto desc = Render::DefaultTextureViewDesc(_pool_key, LegacyTextureViewType(view_type));
         desc._range._base_mip = mipmap;
         desc._range._mip_count = 1;
         if (face == ECubemapFace::kUnknown) return;
@@ -1031,7 +981,7 @@ namespace Ailu::RHI::DX12
         desc._range._base_layer = array_slice * 6u + static_cast<u16>(face) - 1u;
         desc._range._layer_count = 1;
         const auto index = CalculateViewIndex(view_type, face, mipmap, array_slice);
-        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _pool_key._resource, Handle(), desc);
     }
 
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
@@ -1113,8 +1063,8 @@ namespace Ailu::RHI::DX12
         }
         context->SyncGpuResourcesForImmediateRecording();
         if (!_p_d3dres || mipmap >= _mipmap_count || _tex_desc.SampleDesc.Count != 1u ||
-            HasAnyFlags(GetFormatInfo(_physical_desc._format)._aspects, EFormatAspect::kDepth | EFormatAspect::kStencil) ||
-            !HasAnyFlags(_physical_desc._usage, ETextureUsage::kCopySource))
+            HasAnyFlags(GetFormatInfo(_pool_key._resource._format)._aspects, EFormatAspect::kDepth | EFormatAspect::kStencil) ||
+            !HasAnyFlags(_pool_key._resource._usage, ETextureUsage::kCopySource))
         {
             LOG_ERROR("RenderTexture readback requires a live single-sample copy-source color texture and a valid mip");
             return nullptr;

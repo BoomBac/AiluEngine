@@ -8,81 +8,52 @@
 #include "Framework/Common/Hash.hpp"
 #include "Render/GraphicsPipelineStateObject.h"
 
-using Microsoft::WRL::ComPtr;
 
-namespace Ailu::Math::ALHash
-{
-    template<>
-    static u32 HashFunc(const D3D12_PRIMITIVE_TOPOLOGY_TYPE &obj)
-    {
-        switch (obj)
-        {
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED:
-                return 0;
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT:
-                return 0;
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE:
-                return 1;
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE:
-                return 2;
-            case D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH:
-                return 3;
-        }
-        return 0;
-    }
-}// namespace Ailu::Math::ALHash
-using Ailu::Render::EShaderDateType;
-using Ailu::Render::VertexBufferLayout;
-using Ailu::Render::GraphicsPipelineStateObject;
-using Ailu::Render::GraphicsPipelineStateInitializer;
-using Ailu::Render::GraphicsContext;
-using Ailu::Render::BindParams;
-using Ailu::Render::PipelineResource;
-using Ailu::Render::ETopology;
-using Ailu::Render::UploadParams;
+
 
 namespace Ailu::RHI::DX12
 {
-    static DXGI_FORMAT ShaderDataTypeToDGXIFormat(EShaderDateType type)
+    using Microsoft::WRL::ComPtr;
+    static DXGI_FORMAT ShaderDataTypeToDGXIFormat(Render::EShaderDateType type)
     {
         switch (type)
         {
-            case EShaderDateType::kFloat:
+            case Render::EShaderDateType::kFloat:
                 return DXGI_FORMAT_R32_FLOAT;
-            case EShaderDateType::kFloat2:
+            case Render::EShaderDateType::kFloat2:
                 return DXGI_FORMAT_R32G32_FLOAT;
-            case EShaderDateType::kFloat3:
+            case Render::EShaderDateType::kFloat3:
                 return DXGI_FORMAT_R32G32B32_FLOAT;
-            case EShaderDateType::kFloat4:
+            case Render::EShaderDateType::kFloat4:
                 return DXGI_FORMAT_R32G32B32A32_FLOAT;
-            case EShaderDateType::kMat3:
+            case Render::EShaderDateType::kMat3:
                 return DXGI_FORMAT_UNKNOWN;
-            case EShaderDateType::kMat4:
+            case Render::EShaderDateType::kMat4:
                 return DXGI_FORMAT_UNKNOWN;
-            case EShaderDateType::kInt:
+            case Render::EShaderDateType::kInt:
                 return DXGI_FORMAT_R32_SINT;
-            case EShaderDateType::kInt2:
+            case Render::EShaderDateType::kInt2:
                 return DXGI_FORMAT_R32G32_SINT;
-            case EShaderDateType::kInt3:
+            case Render::EShaderDateType::kInt3:
                 return DXGI_FORMAT_R32G32B32_SINT;
-            case EShaderDateType::kInt4:
+            case Render::EShaderDateType::kInt4:
                 return DXGI_FORMAT_R32G32B32A32_SINT;
-            case EShaderDateType::kuInt:
+            case Render::EShaderDateType::kuInt:
                 return DXGI_FORMAT_R32_UINT;
-            case EShaderDateType::kuInt2:
+            case Render::EShaderDateType::kuInt2:
                 return DXGI_FORMAT_R32G32_UINT;
-            case EShaderDateType::kuInt3:
+            case Render::EShaderDateType::kuInt3:
                 return DXGI_FORMAT_R32G32B32_UINT;
-            case EShaderDateType::kuInt4:
+            case Render::EShaderDateType::kuInt4:
                 return DXGI_FORMAT_R32G32B32A32_UINT;
-            case EShaderDateType::kBool:
+            case Render::EShaderDateType::kBool:
                 return DXGI_FORMAT_R8_UINT;
         }
         AL_ASSERT_MSG(false, "Unknown ShaderDateType or DGXI format");
         return DXGI_FORMAT_UNKNOWN;
     }
 
-    static std::tuple<D3D12_INPUT_ELEMENT_DESC *, u32> ConvertToD3DInputLayout(const VertexBufferLayout &layout)
+    static std::tuple<D3D12_INPUT_ELEMENT_DESC *, u32> ConvertToD3DInputLayout(const Render::VertexBufferLayout &layout)
     {
         static D3D12_INPUT_ELEMENT_DESC cache_desc[10]{};
         if (layout.GetDescCount() > 10)
@@ -111,11 +82,11 @@ namespace Ailu::RHI::DX12
         D3D12_GRAPHICS_PIPELINE_STATE_DESC _native{};
     };
 
-    class D3DGraphicsPipelineState : public GraphicsPipelineStateObject
+    class D3DGraphicsPipelineState : public Render::GraphicsPipelineStateObject
     {
     public:
         static Ref<const Render::GraphicsPsoRequest> BuildRequest(
-            const GraphicsPipelineStateInitializer &initializer, u16 pass_index,
+            const Render::GraphicsPipelineStateInitializer &initializer, u16 pass_index,
             Render::ShaderVariantHash variant_hash,
             Ref<const D3DGraphicsShaderSnapshot> snapshot = nullptr,
             const RHI::GraphicsPipelineDesc *pipeline_desc = nullptr);
@@ -130,9 +101,9 @@ namespace Ailu::RHI::DX12
         }
 
     private:
-        void BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params) final;
-        void UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params) final;
-        void BindResource(RHICommandBuffer *cmd, const Render::ResolvedPipelineBinding &res);
+        void BindImpl(Render::RHICommandBuffer *rhi_cmd, const Render::BindParams& params) final;
+        void UploadImpl(Render::GraphicsContext *ctx, Render::RHICommandBuffer *rhi_cmd, Render::UploadParams *params) final;
+        void BindResource(Render::RHICommandBuffer *cmd, const Render::ResolvedPipelineBinding &res);
 
     private:
         D3D12_GRAPHICS_PIPELINE_STATE_DESC _d3d_pso_desc;
