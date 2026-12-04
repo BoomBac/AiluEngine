@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M1 · FAIL / BLOCKED (native CPU PASS121; independent Automation child still fails; shared bundle pending), not PASS** — 2026-12-04.
+**M1 · BLOCKED (integrated CPU PASS with normal child exit; Editor shutdown recheck/shared bundle pending; binding fixture NOT_RUN), not PASS** — 2026-12-04.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | Asset authoring, validation, patch and Animator binding | FAIL / BLOCKED | S2 candidate + pending shared bundle; integrated native PASS121, Automation child FAIL, Editor workflow pending |
+| M1 | Asset authoring, validation, patch and Animator binding | FAIL / BLOCKED | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
 | M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
 | M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
 
@@ -188,6 +188,25 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   Editor's 183 successful assertions still do not prove normal exit; its separate AV remains FAIL until revalidated.
 - M1 still has the full entity binding, Scene persistence/Clone/Prefab/closure and final Debug gates; current local TestAnimator covers only descriptor values.
   Those acceptance checks are not waived by native PASS121 or fixture-body Editor PASS. M2/M3 remain untouched.
+
+## Integrated CPU third run and binding fixture · 2026-12-04
+
+- Integration applied the official Clear call at ResourceMgr::ReleaseRuntimeResources in shared candidate `af3f2f8f` (not independently applied here).
+  Domain source context is `2955a86ad520849809056095a0d5bcc1695c54e8`, plus Integration-owned shared IR001/002/003/004/006/007 changes.
+- Independently read authorized `integration-shared/m1-shared-20261204-03/animation-authoring.log`: **PASS127**, native exit0.
+  `animation-automation.log`: **parent PASS146 / real reload child PASS29**, raw CHILD exit0 and native exit0.
+  This confirms the cold-child process termination repair in that combination context; no fixture-exit Clear was added.
+- Integration is waiting for the Desktop lock to re-run Editor's 183 checks and natural exit. Overall Editor shutdown is still not PASS;
+  complete shared-only bundle is unreleased, no shared source is applied here, and own final Debug/public workflow gates remain pending.
+- A separate new parent binding fixture is now prepared in AnimationAutomationSmoke, **NOT_RUN**, not included in PASS127/146/29:
+  real CPU Scene/entity/Animator setup, public scene.set_property four fields, wrong-type/stale-revision atomic rejection, public asset.save;
+  actual Scene handler disk reopen, Clone persistent identity and started-bit reset; actual Prefab handler save/reopen/instantiate.
+- Its production source-collector BFS starts only at the saved Scene/Prefab. A dedicated publicly authored Controller refers to a direct Clip and both real 1D/2D BlendSpaces;
+  assertions follow Controller -> Blend -> sampled Clip -> Sprite -> Texture, including typed Animator edges. It is not a package or Player check.
+- The dedicated Controller is appended after the original six assets in the independent child expected list; their order and unloaded-metadata/public-cold-load/full-body oracles remain.
+  Scene/Prefab handler reopens are independent same-process disk loads, not new-process Scene/Prefab or public scene.add_component/Recipe asset_refs/visual validation.
+- RAII clears commands, closes the temporary Scene, and explicitly shuts down local Scenes before releasing their owners. No Update/Play/render or fabricated live handle.
+  Source review/whitespace/160-column checks pass; all new binding assertions still require compilation and execution after shared delivery.
 
 ## Next Step
 

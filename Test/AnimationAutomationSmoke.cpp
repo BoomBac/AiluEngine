@@ -3,6 +3,9 @@
 #include "Animation/Clip.h"
 #include "Assets/Asset.h"
 #include "Assets/AssetDocument.h"
+#include "Assets/AssetHandlers.h"
+#include "Assets/PrefabAsset.h"
+#include "BuildPipeline/BuildAssetGraph.h"
 #include "Assets/AssetRegistry.h"
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationAssetService.h"
@@ -20,8 +23,11 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Texture.h"
+#include "Objects/JsonArchive.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
+#include "Scene/EntitySerializer.h"
+#include "Scene/PrefabSystem.h"
 
 #include <Windows.h>
 #include <process.h>
@@ -35,6 +41,7 @@
 #include <utility>
 #include <limits>
 #include <map>
+#include <memory>
 #include <stdexcept>
 
 namespace Ailu::Editor
@@ -445,6 +452,250 @@ namespace
                 "Animator bool writer updates native component");
     }
 
+    String TestAnimatorEntityPersistence(EditorAutomationService &service, const fs::path &root,
+                                       const String &clip_uri, const String &blend1_uri, const String &blend2_uri)
+    {
+        using namespace SceneManagement;
+        // Owner-thread CPU authoring only. Keep every Scene alive through command cleanup and its explicit Shutdown.
+        struct SceneOwners
+        {
+            Vector<Ref<Scene>> _scenes;
+            ~SceneOwners()
+            {
+                EditorCommandManager::Get().Clear();
+                SceneMgr::Get().CloseTemporaryScene();
+                SceneShutdownContext context;
+                for (const auto &scene : _scenes)
+                    scene->Shutdown(context);
+            }
+        } owners;
+        auto &resources = ResourceMgr::Get();
+        owners._scenes.push_back(MakeRef<Scene>("AnimatorBinding", false));
+        const auto scene = owners._scenes.back();
+        const String scene_uri = "project://Animation/Binding.almap";
+        const String prefab_uri = "project://Animation/Binding.alprefab";
+        Require(resources.GetAsset(scene_uri) == nullptr && resources.GetAsset(prefab_uri) == nullptr,
+                "Animator persistence fixtures have fresh private asset paths");
+        const auto created = resources.CreateAndSaveAsset(scene_uri, scene);
+        Require(created._success && created._asset != nullptr, "real handler creates CPU Animator Scene asset");
+        scene->SetAssetGuid(created._asset->GetGuid());
+        const ECS::Entity entity = scene->AddObject("AnimatorBinding");
+        scene->GetRegister().AddComponent<ECS::AnimatorComponent>(entity);
+        const Guid entity_guid = scene->GetEntityGuid(entity);
+        const String controller_uri = "project://Animation/BindingController.alasset";
+        Array states{Value(Body{{"name", Value("Direct")}, {"motion", Motion(clip_uri)}})};
+        for (const auto &[name, uri] : Body{{"Blend1D", Value(blend1_uri)}, {"Blend2D", Value(blend2_uri)}})
+        {
+            Body motion{{"kind", Value("blend_space")}, {"asset", uri}, {"parameter", Value("BlendX")}};
+            if (name == "Blend2D")
+                motion.emplace("parameter_y", Value("BlendY"));
+            states.emplace_back(Value(Body{{"name", Value(name)}, {"motion", Value(std::move(motion))}}));
+        }
+        Create(service, "animation_controller", controller_uri,
+               Value(Body{{"parameters", Json(R"json([{"name":"BlendX","type":"float"},{"name":"BlendY","type":"float"}])json")},
+                          {"states", Value(std::move(states))}, {"entry", Value("Direct")}, {"transitions", Value(Array{})}}));
+        const Guid controller_guid = resources.GetAsset(controller_uri)->GetGuid();
+        const Guid clip_guid = resources.GetAsset(clip_uri)->GetGuid();
+        SceneMgr::Get().OpenTemporaryScene(scene);
+        const Value target(Body{{"kind", Value("component")}, {"scene_guid", Value(scene->AssetGuid().ToString())},
+                                {"entity_guid", Value(entity_guid.ToString())},
+                                {"component_type", Value(String(ECS::AnimatorComponent::StaticTypeName()))}});
+        const auto set_property = [&](const String &path, Value value, u64 revision)
+        {
+            return Invoke(service, "scene.set_property", {{"target", target}, {"property_path", Value(path)},
+                          {"value", std::move(value)}, {"expected_scene_revision", Value(revision)}}, AutomationPermissionSet::All());
+        };
+        for (const auto &[path, value] : Body{{"_controller", Value(controller_uri)}, {"_clip", Value(clip_uri)},
+                                             {"_speed", Value(0.625f)}, {"_play_on_awake", Value(false)}})
+        {
+            const u64 previous_revision = scene->EditRevision();
+            const auto result = set_property(path, value, previous_revision);
+            Require(result._success && scene->EditRevision() > previous_revision,
+                    "public scene.set_property updates real Animator " + path + " code=" + result._error._code);
+        }
+        const auto assert_component = [&](const Scene &actual_scene, ECS::Entity actual_entity, StringView phase)
+        {
+            const auto *actual = actual_scene.GetRegister().GetComponent<ECS::AnimatorComponent>(actual_entity);
+            Require(actual != nullptr && actual->_controller == controller_guid && actual->_clip == clip_guid &&
+                        std::abs(actual->_speed - 0.625f) < 0.0001f && !actual->_play_on_awake &&
+                        actual->_root_motion_mode == ERootMotionMode::kDisabled,
+                    String(phase) + " preserves real Animator configuration and persistent GUID bindings");
+            Require(actual->_instance == kInvalidAnimationInstanceHandle && !actual->_started,
+                    String(phase) + " has no copied or deserialized runtime instance");
+        };
+        assert_component(*scene, entity, "public entity write");
+        const auto snapshot = [&]()
+        {
+            const auto *actual = scene->GetRegister().GetComponent<ECS::AnimatorComponent>(entity);
+            return Value(Body{{"controller", Value(actual->_controller.ToString())}, {"clip", Value(actual->_clip.ToString())},
+                              {"speed", Value(actual->_speed)}, {"awake", Value(actual->_play_on_awake)},
+                              {"scene_revision", Value(scene->EditRevision())}, {"asset_revision", Value(created._asset->GetRevision())}});
+        };
+        const Value before_rejection = snapshot();
+        const auto wrong_type = set_property("_controller", Value(clip_uri), scene->EditRevision());
+        Require(!wrong_type._success && snapshot() == before_rejection,
+                "public Animator wrong asset type rejects without component or Scene/asset revision mutation");
+        const auto stale = set_property("_speed", Value(9.0f), scene->EditRevision() - 1u);
+        Require(!stale._success && stale._error._code == AutomationErrors::kSceneRevisionConflict && snapshot() == before_rejection,
+                "public Animator stale Scene revision rejects atomically");
+        const auto saved = Invoke(service, "asset.save", {{"asset_path", Value(scene_uri)},
+                                  {"expected_revision", Value(created._asset->GetRevision())}}, AutomationPermissionSet::All());
+        Require(saved._success && !created._asset->IsDirty(), "public asset.save persists bound Animator Scene");
+        SceneAssetDocument scene_document;
+        JsonArchive scene_archive;
+        Require(scene_archive.LoadFromString(Read(ResourceMgr::GetResSysPath(scene_uri))), "saved Animator Scene JSON independently parses");
+        scene_document.Deserialize(scene_archive);
+        bool found_entity = false;
+        for (const auto &document_entity : scene_document._entities)
+        {
+            if (document_entity._has_animator_component)
+            {
+                const auto &animator = document_entity._animator_component;
+                Require(document_entity._entity_guid == entity_guid, "saved Animator retains real persistent entity identity");
+                Require(animator._controller_guid == controller_guid.ToString() && animator._clip_guid == clip_guid.ToString() &&
+                            std::abs(animator._speed - 0.625f) < 0.0001f && !animator._play_on_awake,
+                        "saved Scene document stores actual Animator GUIDs and authored fields");
+                found_entity = true;
+            }
+        }
+        Require(found_entity, "saved Scene contains a real serialized Animator component");
+        AssetLoadContext load_context;
+        load_context._resource_mgr = &resources;
+        load_context._asset_path = scene_uri;
+        load_context._system_path = ResourceMgr::GetResSysPath(scene_uri);
+        SceneAssetHandler scene_handler;
+        auto reopened_asset = static_cast<IAssetHandler &>(scene_handler).Load(load_context);
+        Require(reopened_asset != nullptr && reopened_asset->As<Scene>() != nullptr, "real Scene handler reopens CPU Scene independently");
+        const auto reopened_scene = std::dynamic_pointer_cast<Scene>(reopened_asset->_p_obj);
+        owners._scenes.push_back(reopened_scene);
+        Require(reopened_scene.get() != scene.get() && reopened_scene->AssetGuid() == scene->AssetGuid(),
+                "reopened Scene is a different owner with the saved asset identity");
+        assert_component(*reopened_scene, reopened_scene->FindEntity(entity_guid), "Scene handler reload");
+
+        // Exercise clone reset of the started bit; the instance handle remains invalid throughout this CPU authoring fixture.
+        auto *source = scene->GetRegister().GetComponent<ECS::AnimatorComponent>(entity);
+        source->_started = true;
+        ECS::Entity cloned = ECS::kInvalidEntity;
+        try
+        {
+            cloned = EntitySerializer::CloneEntity(*scene, entity);
+        }
+        catch (...)
+        {
+            source = scene->GetRegister().GetComponent<ECS::AnimatorComponent>(entity);
+            source->_started = false;
+            throw;
+        }
+        source = scene->GetRegister().GetComponent<ECS::AnimatorComponent>(entity);
+        source->_started = false;
+        Require(cloned != ECS::kInvalidEntity && cloned != entity && scene->GetEntityGuid(cloned) != entity_guid,
+                "CloneEntity creates distinct persistent entity identity");
+        assert_component(*scene, cloned, "CloneEntity");
+        assert_component(*scene, entity, "clone source");
+
+        const auto prefab = PrefabSystem::CreatePrefabDocument(*scene, entity);
+        Require(prefab != nullptr && !prefab->_root.IsEmpty(), "real Prefab capture serializes Animator subtree");
+        const auto prefab_created = resources.CreateAndSaveAsset(prefab_uri, prefab);
+        Require(prefab_created._success && prefab_created._asset != nullptr, "real Prefab handler saves bound Animator document");
+        load_context._asset_path = prefab_uri;
+        load_context._system_path = ResourceMgr::GetResSysPath(prefab_uri);
+        PrefabAssetHandler prefab_handler;
+        // Handler Load invokes production LoadAssetDocument, which is an internal helper, not a public test API.
+        auto reopened_prefab_asset = static_cast<IAssetHandler &>(prefab_handler).Load(load_context);
+        const auto *reopened_prefab = reopened_prefab_asset ? reopened_prefab_asset->As<PrefabAssetDocument>() : nullptr;
+        Require(reopened_prefab != nullptr && reopened_prefab != prefab.get() &&
+                    reopened_prefab->_header._guid == prefab_created._asset->GetGuid().ToString(),
+                "real Prefab handler independently loads document and preserves saved asset identity");
+        owners._scenes.push_back(MakeRef<Scene>("AnimatorPrefabInstance", false));
+        const auto prefab_scene = owners._scenes.back();
+        const auto instantiated = PrefabSystem::Instantiate(*prefab_scene, *reopened_prefab);
+        Require(instantiated._root != ECS::kInvalidEntity && prefab_scene->GetEntityGuid(instantiated._root) != entity_guid,
+                "real Prefab instantiate creates a new Scene entity identity");
+        assert_component(*prefab_scene, instantiated._root, "Prefab document instantiate");
+
+        // Reuse the production typed source collector, following only runtime references; this is closure evidence, not a package build.
+        std::map<String, Build::BuildAssetNode> nodes;
+        Vector<Guid> pending{created._asset->GetGuid(), prefab_created._asset->GetGuid()};
+        for (size_t index = 0u; index < pending.size(); ++index)
+        {
+            const Guid guid = pending[index];
+            if (nodes.contains(guid.ToString()))
+                continue;
+            Asset *asset = resources.GetAsset(guid);
+            Require(asset != nullptr && asset->_asset_type != nullptr, "Animator source closure resolves registered identity " + guid.ToString());
+            Build::BuildAssetNode node;
+            node._guid = guid;
+            node._type = asset->_asset_type->FullName();
+            node._logical_path = ResourceMgr::GetResSysPath(asset->_asset_path).wstring();
+            Vector<Build::BuildDiagnostic> diagnostics;
+            Require(Build::BuildAssetGraphCollector::CollectDocumentReferences(node._logical_path, node, diagnostics),
+                    "production source collector reads Animator closure document " + asset->_asset_path);
+            for (const auto &diagnostic : diagnostics)
+                Require(diagnostic._severity != Build::EBuildDiagnosticSeverity::kError, "Animator closure: " + diagnostic._code);
+            for (const auto &reference : node._references)
+            {
+                if (reference._kind == Build::EBuildReferenceKind::kRuntimeRequired)
+                    pending.push_back(reference._guid);
+            }
+            nodes.emplace(guid.ToString(), std::move(node));
+        }
+        const auto has_reference = [&](const Guid &owner, const Guid &target_guid, StringView origin)
+        {
+            const auto &node = nodes.at(owner.ToString());
+            return std::any_of(node._references.begin(), node._references.end(), [&](const auto &reference)
+            {
+                return reference._guid == target_guid && reference._kind == Build::EBuildReferenceKind::kRuntimeRequired &&
+                       reference._origin_field.find(origin) != String::npos;
+            });
+        };
+        for (const Guid &root_guid : {created._asset->GetGuid(), prefab_created._asset->GetGuid()})
+        {
+            Require(has_reference(root_guid, controller_guid, ".Animator.Controller") && has_reference(root_guid, clip_guid, ".Animator.Clip"),
+                    "Scene and Prefab typed collectors retain runtime Animator controller and direct Clip edges");
+        }
+        const Guid blend1_guid = resources.GetAsset(blend1_uri)->GetGuid();
+        const Guid blend2_guid = resources.GetAsset(blend2_uri)->GetGuid();
+        Require(has_reference(controller_guid, clip_guid, "States[") && has_reference(controller_guid, blend1_guid, "States[") &&
+                    has_reference(controller_guid, blend2_guid, "States["),
+                "bound Controller closure reaches direct Clip and both real BlendSpace motions");
+        for (const Guid &blend_guid : {blend1_guid, blend2_guid})
+        {
+            const auto inspected = Inspect(service, resources.GetAsset(blend_guid)->_asset_path);
+            const auto &samples = inspected.at("animation").AsObject().at("samples").AsArray();
+            Require(!samples.empty(), "bound BlendSpace has real persisted samples");
+            for (const auto &sample : samples)
+            {
+                const Guid sampled_clip(sample.AsObject().at("clip").AsString());
+                Require(nodes.contains(sampled_clip.ToString()) && has_reference(blend_guid, sampled_clip, "Samples["),
+                        "production BlendSpace sample edge reaches its actual Clip in the transitive closure");
+            }
+        }
+        bool found_motion = false, found_sprite = false;
+        const Guid texture_guid = resources.GetAsset("project://Sprites/Sheet.alasset")->GetGuid();
+        for (const auto &[guid, node] : nodes)
+        {
+            for (const auto &reference : node._references)
+            {
+                if (reference._kind != Build::EBuildReferenceKind::kRuntimeRequired)
+                    continue;
+                if (node._guid == controller_guid && reference._origin_field.starts_with("States["))
+                    found_motion = true;
+                if (reference._origin_field.starts_with("SpriteFrames["))
+                {
+                    Require(has_reference(reference._guid, texture_guid, "Texture"), "Clip runtime Sprite edge reaches its real Texture identity");
+                    found_sprite = true;
+                }
+            }
+        }
+        Require(found_motion && found_sprite && nodes.contains(texture_guid.ToString()),
+                "production source closure reaches Controller motion, Clip frames, Sprite and Texture from persisted Animator roots");
+        Write(root / "animator-binding.json", AutomationJson::Write(Value(Body{{"scene_asset_guid", Value(scene->AssetGuid().ToString())},
+              {"entity_guid", Value(entity_guid.ToString())}, {"prefab_asset_guid", Value(prefab_created._asset->GetGuid().ToString())},
+              {"controller_guid", Value(controller_guid.ToString())}, {"clip_guid", Value(clip_guid.ToString())},
+              {"source_closure_nodes", Value(static_cast<u64>(nodes.size()))}})));
+        return controller_uri;
+    }
+
     void RecordExpected(EditorAutomationService &service, const fs::path &root, const Vector<String> &uris)
     {
         Array records;
@@ -641,9 +892,10 @@ int main(int argc, char **argv)
                 TestControllerPatch(service, controller, clips);
                 TestClipBlendPatch(service, clips[0], blend1, sprites, clips);
                 TestAnimator(controller, clips[0]);
+                const String binding_controller = TestAnimatorEntityPersistence(service, root, clips[0], blend1, blend2);
                 TestPreviewDependencyHeader(service, sprites);
                 Vector<String> uris = clips;
-                uris.insert(uris.end(), {controller, blend1, blend2});
+                uris.insert(uris.end(), {controller, blend1, blend2, binding_controller});
                 RecordExpected(service, root, uris);
             }
             service.Finalize();
