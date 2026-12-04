@@ -146,3 +146,8 @@ Shared production repair and private validation now complete for initial S1/S2 p
 ### User iteration policy update · 2026-12-04
 
 User explicitly requests all three AI Native chats reduce intermediate builds, run only necessary correctness tests and accelerate iteration. Integration broadcast this to Physics/Animation/UI and applies it to shared work: batch source/test repairs, do static checks first, run only defect-specific/affected checks; do not repeat full Debug, Editor/capture or passed unaffected tests. A new change/failure/unresolved concrete risk may justify a targeted rerun. Milestone evidence remains honest; untested is not PASS. Owners record the same policy in their own progress. Existing wrapper/isolation/build-debug/ownership rules remain.
+
+
+### S3 M1 review closure
+
+S3 **M1 PASS (approved_glue)** at270b7c5a aboveab52b7b5 after both review findings fixed and minimal120/42/69+naturalexit/defaultDebug validation. Final25 source/6binary/6patch freeze independently matched; details S3-M1.md. S3 may enter its ownM2 under protocol. S1/S2 M1 remain pending; S4 NOT_STARTED. No branch has been integrated into main/master or pushed.
