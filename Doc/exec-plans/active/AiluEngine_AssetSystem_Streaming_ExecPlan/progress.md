@@ -2,8 +2,9 @@
 
 ## Current Milestone
 
-**M2 — Single Registry, NOT STARTED. M0 and M1 PASS (2026-12-04).** Next contract: m2-single-registry.md.
-User scope is M0–M6. Stop after the M6 asset-system acceptance report; M7/M8 require a new confirmation.
+**M2 — PAUSED / NOT ACCEPTED (explicit user stop, 2026-12-05).** Latest accepted checkpoint: M1 `7a6e663c`.
+M2 WIP is frozen and unbuilt; current source is not a runnable checkpoint. Handoff: handoff-2026-12-05.md.
+Do not resume without a new user instruction. The earlier stop-after-M2 boundary remains; M3+ stays on user hold.
 
 ## Baseline
 
@@ -25,12 +26,12 @@ User scope is M0–M6. Stop after the M6 asset-system acceptance report; M7/M8 r
 |---|---|---|
 | M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
 | M1 | PASS | m1-validation.md; final build/native evidence and root diff review passed |
-| M2 | NOT STARTED | — |
-| M3 | NOT STARTED | — |
-| M4 | NOT STARTED | — |
-| M5 | NOT STARTED | — |
-| M6 | NOT STARTED | Asset-system delivery and user stop boundary |
-| M7 | USER HOLD | Wait for explicit user after M6 |
+| M2 | PAUSED / NOT ACCEPTED | User stop; partial source migration, no M2 build/test; handoff-2026-12-05.md |
+| M3 | USER HOLD | Stop after M2; wait for new user instruction |
+| M4 | USER HOLD | Stop after M2 |
+| M5 | USER HOLD | Stop after M2 |
+| M6 | USER HOLD | Stop boundary revised to M2 |
+| M7 | USER HOLD | Future work only; current stop boundary is M2 |
 | M8 | USER HOLD | — |
 
 ## Decision Log
@@ -122,14 +123,15 @@ Historical failures and rejected preflight evidence were preserved:
 ## Blockers
 
 No remaining M0 acceptance blocker after the two explicitly approved prerequisite fixes.
+Current M2 is paused and source-incoherent: new headers/handlers versus old facade cpp, missing authoring implementation and partial consumers/tests. See handoff-2026-12-05.md; do not build or resume without user instruction.
 Future gate owners: M3 must validate candidate/worker affinity and upload-before-consume semantics; M4 must prove pins/raw-borrow ownership, lock-free final retirement and
 actual last-pin/old-Ref/fence convergence; M5 must prove no-side-effect document load and independent instances. Audit details remain in m0-audit.md.
 
 ## Next Step
 
-M1 is accepted after all six criteria, necessary CPU/native checks, full Debug build and root diff/source/document review passed.
-Commit this M1 checkpoint, then read only README.md, this progress.md and m2-single-registry.md to begin M2.
-Keep local build redirection and all new test artifacts on the task F-drive root; batch implementation before necessary validation.
+STOPPED at user request. Deliver the handoff; do not continue implementation, builds or tests.
+If the user later resumes M2, follow handoff-2026-12-05.md and complete the partial migration before any acceptance build.
+Latest accepted source remains M1 7a6e663c. Preserve all M2 WIP and local environment adaptations; never reset them to create an apparent clean checkpoint.
 
 ## Known Follow-ups
 
@@ -140,13 +142,13 @@ work, not optional deferred changes. M7/M8 remain user-held.
 
 M0 PASS: evidence-backed ownership/handler/thread/GPU audit and repeatable real baselines established. Two existing asset lifetime/URI delivery defects were repaired with
 explicit approval. M1 Catalog/Storage/adapter/shared extraction migration is implemented; all required build/test/native gates pass, and root final review/sign-off passed.
-Evidence is consolidated in m1-validation.md and M1/final-native-acceptance.json; M2 cache convergence, M3 prepare, M4 pin/residency and Entity Streaming implementation have not started.
+Evidence is consolidated in m1-validation.md and M1/final-native-acceptance.json. M2 source migration started and was paused at explicit user request; no M2 validation or acceptance. M3+ was not read or started.
 
 ## Resume Protocol
 
-Read README.md, this file and current m2-single-registry.md; consult m0-audit.md only for its explicit prior-stage ownership evidence as needed.
-Check git HEAD/status, local presets and the accepted evidence locations; do not use main dirty source or rejected preflights as baseline.
-After each milestone: implementation → minimum relevant tests → build-debug → acceptance → progress update → diff/commit review → next milestone.
+Wait for explicit user resumption. Then read README.md, this file, current m2-single-registry.md, handoff-2026-12-05.md and relevant source/architecture only.
+M2-interface-contract.md contains agreed but partly unimplemented interfaces; actual source and the handoff determine what exists.
+Do not read/start M3+. Finish M2 implementation → necessary verification → diff review → progress/sign-off/report → STOP after M2.
 
 ## M1 decisions and outcome
 
@@ -168,4 +170,14 @@ After each milestone: implementation → minimum relevant tests → build-debug 
 - Temporary strong caches/payload adapters remain listed in m1-validation.md for the next stage, not claimed complete. Recovery evidence and local AHT/plugin
   output junctions/build redirection remain as recorded; local environment changes stay uncommitted.
 - Root review PASS: staged source/tests diff, new files, architecture consistency and diff --check; generated-code edits0. Source hashes: M1/accepted-source-hashes.json.
-  Commit the checkpoint, then begin M2. User stop boundary after M6 remains unchanged.
+  Commit the checkpoint, then begin M2. User later requested immediate pause; see Current Milestone and handoff.
+
+## M2 frozen WIP
+
+- Latest user instruction: stop at the nearest checkpoint and prepare handoff. All implementation and agents are frozen; no M2 build or test was started.
+- Latest accepted checkpoint: M1 7a6e663c. M2 remains unaccepted, with no checked Acceptance Criteria.
+- Registry/Material,22 handlers and actual non-asset owners have partial source migrations; Editor/Undo/tests are incomplete.
+- Root ResourceMgr.h has the new contract, while ResourceMgr.cpp remains M1. Engine AssetEditor.cpp does not exist. Current source is expected not to compile.
+- Exact state, blockers, file inventory and recovery order: handoff-2026-12-05.md; frozen source copy and hashes under M2/handoff-20261205/.
+- Source WIP stays uncommitted. Only handoff/status documents are committed; local CMake preset adaptations remain outside the commit.
+- Preservation snapshot:86 code files including4 new files, all copied hashes verified; tracked source diff --check exit0, no NUL/CRCRLF. This is not M2 functional validation.
