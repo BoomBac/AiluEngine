@@ -1,5 +1,7 @@
 # M1 shared repair and validation
 
+> **历史实施日志。当前停止状态、最新交付与未解决项以 [HANDOFF-20261205.md](HANDOFF-20261205.md) 和 progress.md 为准。下文各 Current/Next/NOT_RUN 属于其记录时点，不能据此重复执行或恢复旧候选。**
+
 ## Purpose / Scope / Non-goals
 Unblock S1/S2 M1 with shared commits; review S3 exact temporary glue and required tests. Do not accept domain WIP or start S4.
 

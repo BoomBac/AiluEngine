@@ -1,5 +1,7 @@
 # Integration Agent Handoff · AI Native Gameplay
 
+> **最新协调者入口：[HANDOFF-20261205.md](HANDOFF-20261205.md)。三个领域已按用户要求停止；本文后续全部是早期历史快照，不作为当前执行指令。**
+
 > **Historical handoff snapshot. Current state now lives in [progress.md](progress.md), [shared-m1-repair.md](shared-m1-repair.md) and current integration-reviews. S3 M1 has since passed at270b7c5a; S1/S2 remain pending. Shared bundles have been released. The earlier missing-controls visual claim below was withdrawn after raw PNG review. Do not restore this snapshot or replay superseded patches.**
 
 > 2026-12-04 交接快照。用户要求本轮审批完成后交给更强模型协调，不再扩展实现。先读本文件，再按链接只加载需要的细节。
