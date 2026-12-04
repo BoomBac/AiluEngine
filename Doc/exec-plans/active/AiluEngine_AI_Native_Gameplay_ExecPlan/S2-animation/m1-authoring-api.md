@@ -99,3 +99,20 @@ Per-field Prefab override/revert and richer root-motion descriptor coverage rema
 
 Native source and fixture are implemented; shared service registration/CMake target/preview dependency/editor notification requests remain PROPOSED.
 Consult progress.md for actual build/test receipts. No API, Editor behavior, Cook closure or milestone PASS is claimed by this document alone.
+
+## Additional M1 regression preparation (not executed)
+
+AnimationAutomationSmoke now independently reads a newly saved Clip header and full document after two handler saves:
+PreviewMesh is kBuild, three distinct Sprite GUIDs remain kRuntime, persistent GUID/PreviewMesh/frame identity and dependency cardinality stay stable.
+The fixture's preview mesh is registered SkeletonMesh metadata solely for dependency classification; it is not rendering or Cook evidence.
+
+AnimationEditorLifecycleSmoke supplies a joined owner-thread Run(EditorApp &, fresh_output) function for Integration's existing real Editor harness.
+It uses the task's actual project and production Automation registry, three actual native editors, and guarded test-friend access to their existing cached pointers.
+An independent AssetEditor Probe counts base notifications. Cached-pointer/content/Controller working-copy checks and Probe counts are separate oracles;
+no production listener counters or fake UI state are introduced. Same-asset Open is idempotent; dirty working copies survive Open and reject external patch.
+The fixture covers clean publication, native Save, explicit reload exactly once, Close/Open, failed Open, destruction, post-close publication,
+and a copied notification invalidated by an earlier fixture-owned callback. No frame advancement, capture, native input or visual acceptance is claimed.
+
+The three Debug-only friend declarations contain no runtime data or generated-code edits. BlendSpaceAssetEditor.h test access was explicitly approved
+by Integration document commit 3bcdbd27dae13af4d3cb821b34fa63969afe35e3; this is not a shared implementation commit.
+All new fixture code remains NOT_RUN pending the approved shared source/harness SHA. No new build was launched for this preparation.

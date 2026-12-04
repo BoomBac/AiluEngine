@@ -14,6 +14,9 @@
 
 namespace Ailu
 {
+#if defined(AILU_ENABLE_EDITOR_TEST_HARNESSES) && AILU_ENABLE_EDITOR_TEST_HARNESSES
+    namespace Tests { struct AnimationEditorLifecycleAccess; }
+#endif
     namespace Render
     {
         class Sprite;
@@ -38,6 +41,9 @@ namespace Ailu
     {
         class AnimationClipEditor final : public AssetEditor
         {
+#if defined(AILU_ENABLE_EDITOR_TEST_HARNESSES) && AILU_ENABLE_EDITOR_TEST_HARNESSES
+            friend struct Tests::AnimationEditorLifecycleAccess;
+#endif
         public:
             AnimationClipEditor();
             ~AnimationClipEditor() override = default;

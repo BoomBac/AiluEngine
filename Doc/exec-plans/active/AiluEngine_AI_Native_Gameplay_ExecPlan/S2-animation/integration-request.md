@@ -186,7 +186,7 @@ Status: PROPOSED
 
 Target files / owner: `Engine/Src/Assets/AssetHandlers.cpp`, `Engine/Src/BuildPipeline/BuildAssetGraph.cpp` (shared; Integration).
 Evidence: Clip Save writes `_preview_mesh_guid` as runtime at AssetHandlers.cpp:2709-2710;
-BuildAssetGraph adds header runtime edges before the Clip PreviewMesh build-input edge, so adding build input cannot cancel the earlier runtime requirement.
+BuildAssetGraph adds separate body PreviewMesh build-input and header runtime edges; the build-input edge does not cancel the runtime requirement.
 
 Exact new-save hunk:
 
@@ -199,24 +199,81 @@ Exact new-save hunk:
 +        doc._header._dependencies.push_back(AssetDependency{doc._preview_mesh_guid, EAssetDependencyType::kBuild});
 ```
 
-Existing-document graph correction, insert immediately before `read_guid_field("_skeleton", "Skeleton")` in the Clip branch:
-
-```cpp
-                if (document.HasMember("_preview_mesh_guid") && document["_preview_mesh_guid"].IsString())
-                {
-                    const Guid preview_guid = ParseGuid(String(document["_preview_mesh_guid"].GetString(), document["_preview_mesh_guid"].GetStringLength()));
-                    for (auto &reference : node._references)
-                    {
-                        if (reference._guid == preview_guid && reference._origin_field == "Header.Dependencies")
-                            reference._kind = EBuildReferenceKind::kBuildInput;
-                    }
-                }
-```
-
-Field spellings verified against Engine/Inc/BuildPipeline/BuildAssetGraph.h (BuildAssetReference::_guid/_origin_field/_kind).
-Following this block, existing Skeleton and SpriteFrames extraction adds authoritative runtime edges, so a genuine runtime use of the same GUID remains required.
-No source document rewrite or GUID change. Header fallback is corrected only for AnimationClip preview refs.
+Existing-document graph correction: **the original Clip-branch insertion draft is superseded by Integration review**.
+CollectDocumentReferences runs before AddHeaderReferences, so lowering a not-yet-added header edge in the Clip branch cannot fix the later runtime header edge.
+Integration will instead classify only AnimationClip header-origin references matching an already-collected PreviewMesh/kBuildInput edge inside AddHeaderReferences.
+Keep independently collected Skeleton/SpriteFrames runtime edges, even if their GUID happens to match preview identity. No source document rewrite/GUID migration.
+Both collector entry points and actual package-required closure need separate runtime checks. Final exact shared diff/SHA comes from Integration; do not apply the old draft.
 Test: existing BuildAssetGraphSmoke plus a native fixture with legacy runtime preview header; preview-only mesh must not be runtime required,
 while skeleton and Sprite/Texture/Controller/BlendSpace closure stays required. S2 cannot claim M1 closure PASS without this test.
 Rollback: revert these two local hunks; old cook behavior restored; no format migration or artifact payload change.
 Approval / SHA / hash: none. Local glue: none. Integration resolution: pending.
+
+## Review coordination — 2026-12-04 (no shared SHA supplied yet)
+
+Integration ownership moved to chat `01a24117-c99d-7863-9dda-89df4b0fa64b`; user authorized S2 to message Integration directly.
+Review requirements were received through chat; S2 did not read another Agent worktree.
+The shared-commit route remains selected. No draft glue is applied and no request is self-approved.
+
+For IR002, Integration will scope publication handling to Clip/Controller/BlendSpace or explicit opt-in, cache the stable asset handle only after Open succeeds,
+and deduplicate published/legacy reload callbacks by published revision. External patch makes the asset dirty; dirty status must not suppress cache refresh.
+Repeated Open(same asset), Open failure, Close and destructor need symmetric listener cleanup. WidgetEditor working-copy behavior must remain unaffected.
+
+S2 domain fixtures in preparation (NOT_RUN):
+
+- AnimationAutomationSmoke: new-save header PreviewMesh=kBuild, distinct Sprite refs=kRuntime, identity/typed refs stable across two actual handler saves.
+- AnimationEditorLifecycleSmoke: actual three editor caches/Controller working copies after clean public patch, native Save/reopen, real dirty edit then patch rejection,
+  plus base AssetEditor observer counts for reload de-duplication/repeated Open/Close/failure/destruction. Report the two oracle scopes separately.
+- Proposed safe invocation: bool Ailu::Tests::AnimationEditorLifecycleSmoke::Run(Editor::EditorApp &, const std::filesystem::path &fresh_output),
+  called only in initialized real Editor on its owner-thread stable update boundary, under wrapper Desktop/Gpu ownership.
+  Test source is in Test; any CMake/harness hook is Integration-owned. No production test method or alternate registry is added by S2.
+
+New-save fixture uses real registered SkeletonMesh metadata solely for PreviewMesh identity/header classification; it does not claim renderability/import/Cook.
+Existing handler emits duplicate dependency GUIDs if several sprite frames reuse one Sprite; distinct-frame regression does not cover that independent issue.
+Integration has been notified for a scope decision; S2 has not modified the shared handler.
+### S2-IR-004 — real Editor lifecycle fixture hook / narrow test-access scope
+
+Status: PROPOSED for shared harness/source hook; BlendSpace header test-access scope APPROVED by Integration document commit 3bcdbd27dae13af4d3cb821b34fa63969afe35e3. Shared source SHA remains pending.
+
+Targets / owner: `Editor/CMakeLists.txt`, existing `Editor/Inc/Automation/EditorTestHarness.h`, `Test/EditorTestHarness.cpp`,
+`Editor/Src/EditorMain.cpp` invocation/options plumbing are Integration-owned. S2 owns the new `Test/AnimationEditorLifecycleSmoke.h/.cpp`.
+Do not add a second app/bootstrap/test registry; no new production Automation test method.
+
+Exact CMake source addition to the existing Debug acceptance-harness source list:
+
+```diff
+--- a/Editor/CMakeLists.txt
++++ b/Editor/CMakeLists.txt
+@@
+-    "${CMAKE_SOURCE_DIR}/Test/VfxPreviewLifecycleSmoke.cpp")
++    "${CMAKE_SOURCE_DIR}/Test/VfxPreviewLifecycleSmoke.cpp"
++    "${CMAKE_SOURCE_DIR}/Test/AnimationEditorLifecycleSmoke.cpp")
+```
+
+Invocation contract: `bool Ailu::Tests::AnimationEditorLifecycleSmoke::Run(Editor::EditorApp &, const std::filesystem::path &fresh_output)`.
+The shared existing harness must call it on its owner-thread stable update boundary, after the isolated project/Automation/UI initialization;
+propagate false to the existing harness exit result. Require a fresh output directory under native-animation manifest.tests and the actual task project.
+No Scene/render advancement, capture, fake input or implicit runtime setup. Run only with wrapper Desktop/Gpu resource ownership.
+EditorMain/options must use the same existing test-mode guards and reject incompatible lifecycle modes; Integration chooses that exact plumbing.
+
+Test access: the two Animation* domain headers are already allowlisted. S2 proposes only a guarded friend declaration in
+`Editor/Inc/Editors/BlendSpaceAssetEditor.h` for the same Debug-harness accessor, so the fixture can inspect the actual cached `_blend_space`.
+This header is absent from the literal Animation* glob. Integration explicitly approved only this test namespace/Debug friend delta in 3bcdbd27dae13af4d3cb821b34fa63969afe35e3; S2 now maintains it in the domain test commit. No shared CMake/harness write permission is implied.
+No runtime fields, listener counters, serialization or control geometry changes are needed in the three domain headers.
+
+Review semantics received from Integration: same-asset Open is idempotent and must not call OnOpen/OnClose or lose the working copy;
+publication/reload revision de-duplication is exact once; dirty post-publication must still refresh; close/destruction expires a weak guard before unregister,
+including callbacks already copied for dispatch. A Probe subclass supplies base-notification counts; real domain caches/content are checked separately.
+Tests will not claim actual three-domain callback counters, visual appearance, native mouse/keyboard acceptance or general UAF proof from one successful run.
+
+Expected validation: build the existing approved Debug Editor/harness target after shared commit; wrapper-owned real Editor run writes structured report.json.
+Verify three types: clean patch -> fresh actual cached pointer/working copy -> native Save/reopen; dirty patch reject without loss;
+ordinary reload once; repeated Open/Close; failed open; post-close/destruction publication; already-copied callback invalidation.
+Rollback: remove shared hook/source entry and the guarded domain test friends; public animation behavior is unaffected.
+Approval / SHA / glue: no SHA supplied, no temporary glue. M1 stays BLOCKED until all required oracles execute and pass.
+Integration clarified Open semantics: repeated Open(same Asset) is idempotent success, does not call OnOpen/OnClose and preserves existing working copies.
+A new/switching Open that fails OnOpen must clean up; same-asset idempotence is not used to simulate OnOpen failure.
+Shared listener closures capture per-Open weak guards, invalidated before close/destructor unregistration, protecting copied pending-dispatch callbacks.
+S2 fixture includes a temporary earlier registry listener that closes/destroys its own Probe during publication so this copied-callback path is exercised.
+
+The approval document SHA is provenance for the narrow domain header ownership only. It is not a shared implementation SHA and has not been cherry-picked.
