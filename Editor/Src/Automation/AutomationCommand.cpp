@@ -285,7 +285,9 @@ namespace Ailu
             if (result._success)
                 return AutomationResult::Ok(AutomationValue{});
             const String code = result._error_code.empty() ? AutomationErrors::kCommandFailed : result._error_code;
-            return AutomationResult::Fail(code, result._message, result._details);
+            auto error = AutomationError::Make(code, result._message);
+            error._details = result._details;
+            return AutomationResult::Fail(std::move(error));
         }
 
         AutomationResult ExecuteManaged(Scope<IEditorCommand> command)
