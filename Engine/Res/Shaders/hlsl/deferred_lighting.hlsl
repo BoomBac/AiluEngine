@@ -57,6 +57,8 @@ PerMaterialCBufferBegin
     float _DDGI_DebugMode;
     float _DDGI_Enabled;
     uint _SurfelCount;
+    uint _override_background;
+    float4 _background_color;
 PerMaterialCBufferEnd
 
 bool SampleSurfelIrradiance(float3 world_position, float3 normal_ws, out float3 irradiance)
@@ -230,6 +232,10 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
     float3 environment_irradiance = environment_data.rgb;
 	float3 diffuse_irradiance = environment_irradiance;
 	float depth = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture,g_LinearWrapSampler,input.uv,0).r;
+    if (_override_background != 0u && depth == kZFar)
+    {
+        return float4(_background_color.rgb * GetPreExposure(), _background_color.a);
+    }
 	float3 world_pos = ComputeWorldSpacePosition(input.uv,depth,_MatrixIVP);
 	//float3 world_pos = _CameraPos.xyz + UnprojectByCameraRay(input.uv,depth);
 	SurfaceData surface_data;

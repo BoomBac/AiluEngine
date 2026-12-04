@@ -68,6 +68,22 @@ namespace Ailu::Render
         return sequence;
     }
 
+    u64 RenderPipeline::SubmitCapture(Ref<const Scene> scene, const Camera &camera, const RenderRequest &settings,
+                                     CaptureGraphCompletion completion, std::function<bool()> is_current, std::function<void(bool)> on_recorded)
+    {
+        AL_ASSERT(Application::IsMainThread());
+        if (scene == nullptr)
+        {
+            if (on_recorded)
+                on_recorded(false);
+            return 0u;
+        }
+        const u64 sequence = SubmitCapture(*scene, camera, settings, std::move(completion), std::move(is_current), std::move(on_recorded));
+        if (sequence != 0u)
+            _capture_jobs.back()._scene_owner = std::move(scene);
+        return sequence;
+    }
+
     bool RenderPipeline::AddOutputPass(const Ref<RenderPass> &pass)
     {
         AL_ASSERT(Application::IsMainThread());
@@ -123,10 +139,11 @@ namespace Ailu::Render
         }
         Camera *current_camera = Camera::sCurrent != nullptr ? Camera::sCurrent : Camera::GetDefaultCamera();
         _cameras.emplace_back(current_camera);
-        if (_preview_camera != nullptr && _preview_target != nullptr)
+        if (_preview_camera != nullptr && _preview_camera != current_camera && _preview_target != nullptr)
         {
             const auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-            if (scene != nullptr && (_is_preview_dirty || scene->ID() != _preview_scene_id ||
+            if (scene != nullptr && (SceneManagement::SceneMgr::Get().IsPlaying() || SceneManagement::SceneMgr::Get().IsSimulating() ||
+                                     _is_preview_dirty || scene->ID() != _preview_scene_id ||
                                      scene->EditRevision() != _preview_edit_revision))
             {
                 _preview_camera->TargetTexture(_preview_target);
@@ -278,13 +295,14 @@ namespace Ailu::Render
         _capture_jobs.clear();
         for (const auto &job : capture_jobs)
         {
-            if (job._scene_identity != scene.ID() || (job._is_current && !job._is_current()))
+            const Scene &capture_scene = job._scene_owner != nullptr ? *job._scene_owner : scene;
+            if (job._scene_identity != capture_scene.ID() || (job._is_current && !job._is_current()))
             {
                 if (job._on_recorded)
                     job._on_recorded(false);
                 continue;
             }
-            auto *output = RenderCameraViews(*job._camera, scene, job._settings, job._sequence, job._record_completion);
+            auto *output = RenderCameraViews(*job._camera, capture_scene, job._settings, job._sequence, job._record_completion);
             if (job._on_recorded)
                 job._on_recorded(output != nullptr);
         }

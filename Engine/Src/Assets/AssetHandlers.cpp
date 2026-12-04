@@ -21,6 +21,8 @@
 #include "Assets/TextureArtifact.h"
 #include "Assets/TextureImporter.h"
 #include "Assets/WidgetAsset.h"
+#include "Vfx/VfxAsset.h"
+#include "Vfx/VfxCodec.h"
 #include "Assets/WidgetAssetValidation.h"
 #include "Audio/AudioClip.h"
 #include "Audio/AudioClipDocument.h"
@@ -2214,6 +2216,19 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
             component._grid_num = entity_doc._vxgi_component._grid_num;
             component._distance = entity_doc._vxgi_component._distance;
         }
+        if (entity_doc._has_vfx_component)
+        {
+            auto &component = reg.AddComponent<ECS::VfxComponent>(entity);
+            const SceneVfxComponentDocument &document = entity_doc._vfx_component;
+            component._asset_guid = document._asset_guid.empty() ? Guid::EmptyGuid() : Guid(document._asset_guid);
+            component._seed_override = document._seed_override;
+            component._has_seed_override = document._has_seed_override;
+            component._play_on_awake = document._play_on_awake;
+            component._playback_speed = document._playback_speed;
+            component._auto_destroy = document._auto_destroy;
+            component._visible = document._visible;
+            reg.SetComponentEnabled<ECS::VfxComponent>(entity, !is_component_disabled(entity_doc, "VfxComponent"));
+        }
         if (entity_doc._has_sprite_renderer_component)
         {
             auto &component = reg.AddComponent<ECS::SpriteRendererComponent>(entity);
@@ -2475,11 +2490,25 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
             doc._header._dependencies.emplace_back(texture_guid, EAssetDependencyType::kRuntime);
         }
     }
+    for (const auto &entity : doc._entities)
+    {
+        if (!entity._has_vfx_component || entity._vfx_component._asset_guid.empty()) continue;
+        const Guid vfx_guid(entity._vfx_component._asset_guid);
+        if (vfx_guid.IsEmpty() || std::any_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                                              [&vfx_guid](const AssetDependency &dependency) { return dependency._guid == vfx_guid; }))
+            continue;
+        doc._header._dependencies.emplace_back(vfx_guid, EAssetDependencyType::kRuntime);
+    }
+
     if (!scene->GameUIAssetGuid().IsEmpty() &&
         std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
                      [&scene](const AssetDependency &dependency)
                      { return dependency._guid == scene->GameUIAssetGuid(); }))
         doc._header._dependencies.emplace_back(scene->GameUIAssetGuid(), EAssetDependencyType::kRuntime);
+
+    std::sort(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+              [](const AssetDependency &left, const AssetDependency &right) { return left._guid.ToString() < right._guid.ToString(); });
+
 
     // 按 GUID 字符串排序，减少 ECS dense storage 调整导致的无意义文件 diff。
     std::sort(doc._entities.begin(), doc._entities.end(),
@@ -3081,6 +3110,48 @@ bool WidgetAssetHandler::Save(const AssetSaveContext &context)
     }
     LOG_INFO("Save widget asset to {}", PathUtils::ToUtf8(context._system_path));
     return true;
+}
+
+const Type *VfxAssetHandler::AssetType() const
+{
+    return VfxAsset::StaticType();
+}
+
+Scope<Asset> VfxAssetHandler::Load(const AssetLoadContext &context)
+{
+    VfxAssetDocument document;
+    if (!LoadAssetDocument(context._system_path, document)) return nullptr;
+    VfxEffectDesc description;
+    VfxCodecResult validation;
+    if (!DecodeVfxEffect(document._body, description, &validation))
+    {
+        for (const auto &diagnostic : validation._diagnostics)
+            LOG_ERROR("VFX {} at {}: {}", diagnostic._code, diagnostic._path, diagnostic._message);
+        return nullptr;
+    }
+    auto object = MakeRef<VfxAsset>(document._header._asset_name);
+    object->SetDescription(std::move(description));
+    auto asset = MakeScope<Asset>(Guid(document._header._guid), VfxAsset::StaticType(), context._asset_path);
+    asset->_p_obj = std::move(object);
+    asset->_domain = context._resource_mgr->GetAssetPathDomain(context._asset_path);
+    return asset;
+}
+
+bool VfxAssetHandler::Save(const AssetSaveContext &context)
+{
+    const auto *object = context._asset->As<VfxAsset>();
+    if (object == nullptr || !ValidateVfxEffect(object->GetDescription())) return false;
+    VfxAssetDocument document;
+    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header._dependencies.clear();
+    for (const auto &emitter : object->GetDescription()._emitters)
+        for (const auto &renderer : emitter._renderers)
+            for (const auto &guid : {renderer._material_guid, renderer._texture_guid})
+                if (!guid.IsEmpty() && std::none_of(document._header._dependencies.begin(), document._header._dependencies.end(),
+                    [&](const AssetDependency &dependency) { return dependency._guid == guid; }))
+                    document._header._dependencies.push_back({guid, EAssetDependencyType::kRuntime});
+    document._body = EncodeVfxEffect(object->GetDescription());
+    return SaveAssetDocument(context._system_path, document);
 }
 
 } // namespace Ailu

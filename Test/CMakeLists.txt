@@ -1902,3 +1902,86 @@ add_custom_command(TARGET ResourceRegistrationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ResourceRegistrationSmoke>"
     VERBATIM)
 add_dependencies(ailu_test_targets ResourceRegistrationSmoke)
+
+# VFX M1 CPU simulation and production Automation/Authoring acceptance (no graphics device).
+add_executable(VfxSimulationSmoke EXCLUDE_FROM_ALL VfxSimulationSmoke.cpp)
+ailu_configure_test_target(VfxSimulationSmoke)
+add_executable(VfxAuthoringSmoke EXCLUDE_FROM_ALL VfxAuthoringSmoke.cpp)
+foreach(source IN ITEMS
+    Automation/AutomationVfxService Automation/AutomationContentService Automation/AutomationAssetService
+    Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
+    Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
+    Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
+    Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields
+    Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
+    Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
+    target_sources(VfxAuthoringSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
+endforeach()
+ailu_configure_test_target(VfxAuthoringSmoke)
+foreach(target IN ITEMS VfxSimulationSmoke VfxAuthoringSmoke)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_test(NAME VfxSimulationSmoke COMMAND VfxSimulationSmoke)
+# VfxAuthoringSmoke requires an explicit, fresh test-artifact directory and is run by the milestone procedure.
+
+add_executable(VfxCodecSmoke EXCLUDE_FROM_ALL VfxCodecSmoke.cpp)
+ailu_configure_test_target(VfxCodecSmoke)
+add_custom_command(TARGET VfxCodecSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:VfxCodecSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets VfxCodecSmoke)
+add_test(NAME VfxCodecSmoke COMMAND VfxCodecSmoke)
+
+foreach(target IN ITEMS VfxSimulationSmoke VfxCodecSmoke VfxAuthoringSmoke)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+endforeach()
+
+# VFX M2: one dependency graph for the milestone build; all runtime evidence is launched separately in isolated fixtures.
+add_executable(VfxSceneSmoke EXCLUDE_FROM_ALL VfxSceneSmoke.cpp)
+add_executable(VfxRenderDataSmoke EXCLUDE_FROM_ALL VfxRenderDataSmoke.cpp)
+add_executable(VfxRuntimeAutomationSmoke EXCLUDE_FROM_ALL VfxRuntimeAutomationSmoke.cpp)
+get_target_property(vfx_authoring_sources VfxAuthoringSmoke SOURCES)
+list(FILTER vfx_authoring_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
+target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
+add_executable(VfxRenderSmoke EXCLUDE_FROM_ALL VfxRenderSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
+add_executable(VfxPipelineSmoke EXCLUDE_FROM_ALL VfxPipelineSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
+target_link_libraries(VfxPipelineSmoke PRIVATE d3d12 dxgi dxguid)
+target_link_libraries(VfxRenderSmoke PRIVATE d3d12 dxgi dxguid)
+foreach(target IN ITEMS VfxSceneSmoke VfxRenderDataSmoke VfxRuntimeAutomationSmoke VfxRenderSmoke VfxPipelineSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_test(NAME VfxRenderDataSmoke COMMAND VfxRenderDataSmoke)
+# Scene/Registry/GPU smokes require explicit fresh artifact/project paths; the milestone runner owns them.
+set(vfx_m2_build_targets VfxCodecSmoke VfxSimulationSmoke VfxAuthoringSmoke VfxSceneSmoke VfxRenderDataSmoke
+    VfxRuntimeAutomationSmoke VfxRenderSmoke VfxPipelineSmoke)
+foreach(target IN ITEMS Engine Editor Player)
+    if(TARGET ${target})
+        list(APPEND vfx_m2_build_targets ${target})
+    endif()
+endforeach()
+add_custom_target(vfx_m2_acceptance_targets DEPENDS ${vfx_m2_build_targets})
+
+# M3 adds native Editor RPC coverage and extends CPU/Scene regression cases; retain every accepted M1/M2 build target.
+add_custom_target(vfx_m3_acceptance_targets DEPENDS vfx_m2_acceptance_targets)

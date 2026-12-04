@@ -98,13 +98,16 @@ float3 world_pos = center + camera_right * rotated_pos.x + camera_up * rotated_p
 
 ## Validation / Acceptance Criteria
 
-- [ ] 创建场景资产，添加 VfxComponent，Play on Awake、Pause/Resume、StopEmitting、StopClear、Restart、速度、AutoDestroy 均正确；保存/加载与 PIE clone 后状态隔离，禁用/删除/卸载无 crash/悬挂引用。
-- [ ] 场景 A：喷泉（gravity、alpha/additive）、爆炸（Burst + fade）、持续火焰（rate/loop）；验证 CPU 模拟 tick/粒子数与 M1 一致。SceneView+GameView 同时打开、加第三相机/捕获时，给定 N scene steps 后 tick 增量仍为 N；0 View 时生命周期照常完成。
-- [ ] Billboard 朝向、正交/透视、零速度拉伸、local/world 移动、旋转/缩放、HDR Bloom、三种 blend、Flipbook、SoftParticle 与深度交界；保存截图与 render pass capture（现有工具）。至少两种深度相交案例验证 reverse-Z。
-- [ ] 同帧两个 emitter 使用不同材质/数据、两相机同时渲染，确保 upload/参数没有最后一次覆盖；粒子数为 0 时不 draw；离屏 cull 不影响 simulation。
-- [ ] DX12 debug layer 与实际 renderer 无新增 resource state/lifetime 错误；反复创建/销毁特效与切换场景，内存回落到稳定区间（区分 allocator retained capacity，不凭工作集判泄漏）。记录 baseline/after 数据。
-- [ ] `vfx.control`/`vfx.inspect_runtime` 经真实 Automation 调用，权限/无效目标/状态转换有测试。GPU simulation 仍不可用；检查 VfxRenderFeature 不依赖每粒子 CPU 模拟内部结构。
+- [x] 创建场景资产，添加 VfxComponent，Play on Awake、Pause/Resume、StopEmitting、StopClear、Restart、速度、AutoDestroy 均正确；保存/加载与 PIE clone 后状态隔离，禁用/删除/卸载无 crash/悬挂引用。
+- [x] 场景 A：喷泉（gravity、alpha/additive）、爆炸（Burst + fade）、持续火焰（rate/loop）；验证 CPU 模拟 tick/粒子数与 M1 一致。SceneView+GameView 同时打开、加第三相机/捕获时，给定 N scene steps 后 tick 增量仍为 N；0 View 时生命周期照常完成。
+- [x] Billboard 朝向、正交/透视、零速度拉伸、local/world 移动、旋转/缩放、HDR Bloom、三种 blend、Flipbook、SoftParticle 与深度交界；保存截图与 render pass capture（现有工具）。至少两种深度相交案例验证 reverse-Z。
+- [x] 同帧两个 emitter 使用不同材质/数据、两相机同时渲染，确保 upload/参数没有最后一次覆盖；粒子数为 0 时不 draw；离屏 cull 不影响 simulation。
+- [x] DX12 debug layer 与实际 renderer 无新增 resource state/lifetime 错误；反复创建/销毁特效与切换场景，内存回落到稳定区间（区分 allocator retained capacity，不凭工作集判泄漏）。记录 baseline/after 数据。
+- [x] `vfx.control`/`vfx.inspect_runtime` 经真实 Automation 调用，权限/无效目标/状态转换有测试。GPU simulation 仍不可用；检查 VfxRenderFeature 不依赖每粒子 CPU 模拟内部结构。
 
 ## Outcomes / Next Step / Resume
 
-记录三种测试场景资产、截图、日志、CPU/GPU 绘制统计、多 View tick 证据、透明排序/TAA 限制，更新 progress.md；通过后进入 M3，不能把独立预览用用户当前 scene 临时修改来冒充。
+记录三种测试场景资产、截图、日志、CPU/GPU 绘制统计、多 View tick 证据、透明排序/TAA 限制，更新 progress.md；本轮通过后在M2停止；后续明确请求M3时再进入，不使用用户当前scene冒充独立预览。
+
+
+M2 automated acceptance PASS (2026-12-03): build-17, runtime-10 all8 tests, native-editor-run-03 real dual-view pixels/RPC/tick and exact GPU recovery. See m2-validation-report.md. Stop at M2; M3 has not started.

@@ -42,6 +42,7 @@ namespace Ailu::Render
             u32 _width = 0u;
             u32 _height = 0u;
             EALGFormat _format = EALGFormat::kALGFormatUNKOWN;
+            u64 _last_used_frame = 0u;
             u64 _last_render_frame = 0u;
             u64 _view_id = 0u;
             u64 _camera_reset_revision = 0u;

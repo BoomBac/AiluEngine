@@ -110,6 +110,7 @@ namespace Ailu
         class EditorPluginAutomationHost;
         class AutomationPipeServer;
         class ViewCaptureService;
+        class AutomationVfxPreviewService;
         class AutomationGameplayService;
         class AgentDockService;
 
@@ -277,6 +278,7 @@ namespace Ailu
             FileChangeDispatcher _file_change_dispatcher;
             ResourceReloadService _resource_reload_service;
             Scope<ViewCaptureService> _view_capture_service;
+            Scope<AutomationVfxPreviewService> _vfx_preview_service;
             Scope<GameplayRunSession> _gameplay_session;
             Scope<AutomationGameplayService> _gameplay_service;
             Scope<AgentDockService> _agent_dock_service;

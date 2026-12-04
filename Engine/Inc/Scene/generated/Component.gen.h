@@ -132,6 +132,22 @@ template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::SurfelGIComponent>();
 //Struct SurfelGIComponent end...........................
 
+//Struct VfxComponent begin...........................
+#define COMPONENT_GEN_H_786_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_VfxComponent_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu::ECS{
+struct VfxComponent ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::VfxComponent>();
+//Struct VfxComponent end...........................
+
 //Enum EMotionVectorType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EMotionVectorType_Type();
 namespace Ailu::ECS {

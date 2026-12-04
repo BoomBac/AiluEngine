@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "6cfc9a9e-69c4-4fcc-9405-e060c49f5907",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "vfx_particle",
+        "_dependencies": []
+    },
+    "_file": "vfx_particle.hlsl",
+    "_vs_entry": "VfxParticleVS",
+    "_ps_entry": "VfxParticlePS"
+}

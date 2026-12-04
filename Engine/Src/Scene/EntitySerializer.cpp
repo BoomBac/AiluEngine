@@ -375,6 +375,19 @@ namespace Ailu::SceneManagement
             mark_disabled.template operator()<ECS::SpriteRendererComponent>("SpriteRendererComponent");
         }
 
+        if (const auto *vfx = registry.GetComponent<ECS::VfxComponent>(entity); vfx != nullptr)
+        {
+            entity_doc._has_vfx_component = true;
+            entity_doc._vfx_component._asset_guid = vfx->_asset_guid.IsEmpty() ? String{} : vfx->_asset_guid.ToString();
+            entity_doc._vfx_component._seed_override = vfx->_seed_override;
+            entity_doc._vfx_component._has_seed_override = vfx->_has_seed_override;
+            entity_doc._vfx_component._play_on_awake = vfx->_play_on_awake;
+            entity_doc._vfx_component._playback_speed = vfx->_playback_speed;
+            entity_doc._vfx_component._auto_destroy = vfx->_auto_destroy;
+            entity_doc._vfx_component._visible = vfx->_visible;
+            mark_disabled.template operator()<ECS::VfxComponent>("VfxComponent");
+        }
+
         const Vector<ECS::ComponentTypeId> handled_component_types{
             ECS::TagComponent::StaticComponentTypeId(),
             ECS::PersistentIdComponent::StaticComponentTypeId(),
@@ -398,7 +411,8 @@ namespace Ailu::SceneManagement
             ECS::CSkeletonMesh::StaticComponentTypeId(),
             ECS::AnimatorComponent::StaticComponentTypeId(),
             ECS::CVXGI::StaticComponentTypeId(),
-            ECS::SpriteRendererComponent::StaticComponentTypeId()};
+            ECS::SpriteRendererComponent::StaticComponentTypeId(),
+            ECS::VfxComponent::StaticComponentTypeId()};
         for (const ECS::ComponentTypeId component_type : registry.GetEntityComponentTypes(entity))
         {
             if (std::find(handled_component_types.begin(), handled_component_types.end(), component_type) !=

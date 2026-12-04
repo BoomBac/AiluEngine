@@ -168,6 +168,12 @@ struct ResolvedRenderViewConfig
         u32 _feature_flags = kDefaultRenderFeatures;
         bool _enable_shadows = true;
         f32 _probe_shadow_distance = 40.0f;
+        // Optional per-view authoring policy; default camera/scene rendering keeps its own environment and exposure.
+        bool _force_deferred_lit = false;
+        bool _override_background = false;
+        Vector4f _background_color{0.0f, 0.0f, 0.0f, 1.0f};
+        bool _override_exposure = false;
+        f32 _exposure_ev = 0.0f;
     };
 
     inline RenderRequest MakeCameraRenderRequest()

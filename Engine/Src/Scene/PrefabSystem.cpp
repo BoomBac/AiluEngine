@@ -63,6 +63,7 @@ namespace Ailu::SceneManagement
             if (component_name == ECS::Collider2DComponent::StaticTypeName()) return entity_doc._has_collider_2d_component;
             if (component_name == ECS::CVXGI::StaticTypeName()) return entity_doc._has_vxgi_component;
             if (component_name == ECS::SpriteRendererComponent::StaticTypeName()) return entity_doc._has_sprite_renderer_component;
+            if (component_name == ECS::VfxComponent::StaticTypeName()) return entity_doc._has_vfx_component;
             return true;
         }
 
@@ -444,6 +445,19 @@ namespace Ailu::SceneManagement
                 component._grid_num = entity_doc._vxgi_component._grid_num;
                 component._distance = entity_doc._vxgi_component._distance;
                 registry.SetComponentEnabled<ECS::CVXGI>(entity, !is_component_disabled(entity_doc, "CVXGI"));
+            }
+            if (entity_doc._has_vfx_component)
+            {
+                auto &component = registry.AddComponent<ECS::VfxComponent>(entity);
+                const SceneVfxComponentDocument &document = entity_doc._vfx_component;
+                component._asset_guid = document._asset_guid.empty() ? Guid::EmptyGuid() : Guid(document._asset_guid);
+                component._seed_override = document._seed_override;
+                component._has_seed_override = document._has_seed_override;
+                component._play_on_awake = document._play_on_awake;
+                component._playback_speed = document._playback_speed;
+                component._auto_destroy = document._auto_destroy;
+                component._visible = document._visible;
+                registry.SetComponentEnabled<ECS::VfxComponent>(entity, !IsComponentDisabled(entity_doc, "VfxComponent"));
             }
             if (entity_doc._has_sprite_renderer_component)
             {
@@ -1000,6 +1014,20 @@ namespace Ailu::SceneManagement
                 component._grid_num = entity_doc._vxgi_component._grid_num;
                 component._distance = entity_doc._vxgi_component._distance;
                 registry.SetComponentEnabled<ECS::CVXGI>(entity, !IsComponentDisabled(entity_doc, "CVXGI"));
+                refreshed = true;
+            }
+            if (entity_doc._has_vfx_component && registry.GetComponent<ECS::VfxComponent>(entity) == nullptr)
+            {
+                auto &component = registry.AddComponent<ECS::VfxComponent>(entity);
+                const SceneVfxComponentDocument &document = entity_doc._vfx_component;
+                component._asset_guid = document._asset_guid.empty() ? Guid::EmptyGuid() : Guid(document._asset_guid);
+                component._seed_override = document._seed_override;
+                component._has_seed_override = document._has_seed_override;
+                component._play_on_awake = document._play_on_awake;
+                component._playback_speed = document._playback_speed;
+                component._auto_destroy = document._auto_destroy;
+                component._visible = document._visible;
+                registry.SetComponentEnabled<ECS::VfxComponent>(entity, !IsComponentDisabled(entity_doc, "VfxComponent"));
                 refreshed = true;
             }
             if (entity_doc._has_sprite_renderer_component && registry.GetComponent<ECS::SpriteRendererComponent>(entity) == nullptr)

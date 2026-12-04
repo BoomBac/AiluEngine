@@ -38,6 +38,8 @@ namespace Ailu
             {
                 switch (param._type)
                 {
+                    case EAutomationValueType::kAny:
+                        break;
                     case EAutomationValueType::kBool:
                         if (!value.IsBool()) error = std::format("argument '{}' must be boolean", path);
                         break;
@@ -396,6 +398,7 @@ namespace Ailu
             switch (type)
             {
                 case EAutomationValueType::kNull: return "null";
+                case EAutomationValueType::kAny: return "any";
                 case EAutomationValueType::kBool: return "bool";
                 case EAutomationValueType::kInteger: return "integer";
                 case EAutomationValueType::kFloat: return "float";

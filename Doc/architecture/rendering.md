@@ -1013,3 +1013,24 @@ matrix preparation; manual RenderScale applies to spatial fallback and does not 
 The WaterTest water shader uses the existing scene primitive root constants and primitive buffer for world transforms.
 Its PER_OBJECT_CB variant retains the non-scene preview path. Forward and shadow vertices share the same world-space wave;
 the shader does not generate deformation motion vectors or an FSR reactive mask.
+
+
+## Live Editor views and temporal cache lifetime
+
+During PIE, GameView keeps the main camera as the current view. A visible SceneView owns a separate render target and submits the Editor Scene
+camera through the existing preview-camera path; both views consume the same completed Scene data. Play/Simulate previews render continuously,
+while Edit-mode selected-camera previews retain dirty/revision-based refresh. If a capture temporarily makes the preview camera current, the
+pipeline does not enqueue that same camera twice. Play-mode SceneView rendering does not enable authoring gizmos or Scene mutation.
+
+TAA history is keyed by the camera's process-local RuntimeId. Setup tracks the last global render frame in which each camera was used and evicts
+non-current entries idle for more than 120 frames, matching the existing frame-resource retention scale. Erasing the four history texture owners
+uses normal native submission/fence retirement; active camera history and contiguous-frame reprojection rules are unchanged. A discarded PIE
+camera therefore cannot leave a permanent history set in the persistent Renderer.
+
+## Independent authoring view policy
+
+RenderRequest can explicitly select Deferred Lit rendering and override uncovered background color and legacy manual exposure for an isolated
+authoring view. Defaults preserve the current scene/environment/shading policy. The background is selected by opaque device depth in deferred
+lighting, so actual meshes still provide occlusion and soft-particle depth. The exposure override supplies `exp2(exposure_ev)` to the existing
+ToneMapping stage; it does not multiply VFX color in a separate preview shader. VFX preview uses an owned-Scene capture request through the
+same Renderer/RenderFeature/RenderGraph path, with camera, seed, exposure, AA and resolution fixed in the capture metadata.

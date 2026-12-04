@@ -4,6 +4,7 @@
 #include "E2eFrameCapture.h"
 #include "GpuMemoryAllocatorBaselineProbe.h"
 #include "Physics3DDeliveryRun.h"
+#include "VfxPreviewLifecycleSmoke.h"
 
 namespace Ailu::Editor
 {
@@ -12,9 +13,11 @@ namespace Ailu::Editor
         Options _options;
         std::unique_ptr<Tests::E2eFrameCapture> _frames;
         std::unique_ptr<Tests::Physics3DDelivery::ApplicationRun> _physics;
+        std::unique_ptr<Tests::VfxPreviewLifecycleSmoke::ApplicationRun> _vfx_preview_lifecycle;
         std::unique_ptr<Tests::GpuMemoryAllocatorBaselineProbe> _creation_probe;
         bool _e2e_passed = true;
         bool _physics_passed = true;
+        bool _vfx_preview_lifecycle_passed = true;
     };
 
     EditorTestHarness::EditorTestHarness(EditorApp &app, Options options) : _impl(std::make_unique<Impl>())
@@ -22,6 +25,9 @@ namespace Ailu::Editor
         _impl->_options = std::move(options);
         const auto &config = _impl->_options;
         if (config._physics_output) _impl->_physics = std::make_unique<Tests::Physics3DDelivery::ApplicationRun>(app, *config._physics_output);
+        if (config._vfx_preview_lifecycle_output)
+            _impl->_vfx_preview_lifecycle =
+                std::make_unique<Tests::VfxPreviewLifecycleSmoke::ApplicationRun>(app, *config._vfx_preview_lifecycle_output);
         if (!config._e2e_output) return;
         if (!config._background) Tests::E2eFrameCapture::AwaitForeground(app, config._e2e_output->parent_path() / "ready.json");
         auto &controller = app.GetSceneCameraController();
@@ -53,6 +59,12 @@ namespace Ailu::Editor
         _impl->_physics_passed = !config._physics_output ||
             (_impl->_physics->Passed() && Tests::E2eFrameCapture::CaptureScene(*config._physics_output / "final-frame"));
         _impl->_physics.reset();
+        if (_impl->_vfx_preview_lifecycle)
+        {
+            _impl->_vfx_preview_lifecycle->FinishCapture();
+            _impl->_vfx_preview_lifecycle_passed = _impl->_vfx_preview_lifecycle->FinishShutdown();
+            _impl->_vfx_preview_lifecycle.reset();
+        }
         _impl->_e2e_passed = !config._e2e_output ||
             (_impl->_frames->Write(*config._e2e_output) && Tests::E2eFrameCapture::CaptureScene(config._e2e_output->parent_path() / "golden"));
         _impl->_frames.reset();
@@ -77,6 +89,6 @@ namespace Ailu::Editor
             std::ofstream(*_impl->_options._physics_output / "lifecycle.json") << "{\"natural_exit\":true,\"sdk_allocations\":" << allocations
                 << ",\"sdk_errors\":" << errors << ",\"passed\":" << (_impl->_physics_passed ? "true" : "false") << "}\n";
         }
-        return _impl->_e2e_passed && _impl->_physics_passed;
+        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed;
     }
 }

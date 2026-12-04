@@ -114,6 +114,12 @@ namespace Ailu
         String _message;
     };
 
+    struct AssetEditPublication
+    {
+        u64 _revision = 0u;
+        u64 _snapshot_revision = 0u;
+    };
+
     struct AILU_API RuntimeResourceResult
     {
         bool _success = false;
@@ -236,6 +242,9 @@ namespace Ailu
         bool RenameAsset(Asset *p_asset, const String &new_name);
         bool MoveAsset(Asset *p_asset, const String &new_asset_path);
         bool SaveAsset(Asset *asset);
+        // Main-thread copy-on-edit publication. Both editing and published snapshot revisions must still match.
+        bool PublishEditedAsset(Asset *asset, Ref<Object> candidate, u64 expected_revision, u64 expected_generation, String &error,
+                                const Vector<AssetDependency> &dependencies = {}, AssetEditPublication *publication = nullptr);
         // Persist only this domain index; a borrowed candidate contributes metadata without registration/runtime publication.
         bool SaveAssetDB(EAssetDomain domain, const Asset *pending_asset = nullptr);
         bool ReloadAsset(Asset *asset);

@@ -37,7 +37,7 @@ const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::SceneView>();
 //Class SceneView end...........................
 
 //Class GameView begin...........................
-#define RENDERVIEW_GEN_H_197_GENERATED_BODY \
+#define RENDERVIEW_GEN_H_198_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_GameView_Type();\
                                 static const Type* GetPrivateStaticClass();\

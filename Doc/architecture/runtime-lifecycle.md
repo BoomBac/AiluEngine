@@ -446,3 +446,14 @@ Application, TimeMgr and ScriptSystem expose their lifecycle methods directly; t
 Application retains its virtual destructor and overridable Initialize/Finalize/Tick contract for Editor/Player subclasses.
 Lua lifecycle lookup uses only `on_create`, `on_enable`, `on_disable`, `on_fixed_update`, `on_update`, `on_late_update`, `on_destroy`, `on_reload`.
 No PascalCase fallback remains; shipped script fixtures use the snake_case contract.
+
+### VFX authoring preview owner
+
+EditorApp's project services own AutomationVfxPreviewService. Its existing update/render subscriptions drive bounded independent previews;
+ShutdownEditorServices unsubscribes those hooks, drains rendering, cancels capture work and closes previews before deleting the render pipeline
+or runtime project services. Readback jobs retain owned image/resource data and generation guards, never a borrowed Editor widget or active Scene.
+The existing `--exit-after-frames` lifecycle option requests application exit when no native Window exists, so offscreen validation can shut down normally.
+
+ImageCaptureService::ReleaseSession requests retirement of either file or memory session metadata. Existing Tick cleanup still requires a
+terminal state, no in-flight readbacks and ready encoding futures. VFX capture owners copy final metadata before release; read APIs use only
+their bounded retained manifest and internally generated artifact paths. ReleaseMemorySession keeps its memory-sink-only compatibility behavior.

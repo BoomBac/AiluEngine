@@ -9,6 +9,7 @@
 #include "Automation/AutomationService.h"
 #include "Automation/PluginAutomationHost.h"
 #include "Automation/ViewCaptureService.h"
+#include "Automation/AutomationVfxPreviewService.h"
 #include "Common/Undo.h"
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Allocator.hpp"

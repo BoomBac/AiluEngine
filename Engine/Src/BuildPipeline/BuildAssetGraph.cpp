@@ -18,6 +18,7 @@
 #include "Render/2D/Sprite.h"
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
+#include "Vfx/VfxCodec.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/istreamwrapper.h>
@@ -508,6 +509,8 @@ namespace Ailu::Build
                 AddReference(node, entity._animator_component._controller_guid, prefix + ".Animator.Controller");
                 AddReference(node, entity._animator_component._clip_guid, prefix + ".Animator.Clip");
             }
+            if (entity._has_vfx_component)
+                AddReference(node, entity._vfx_component._asset_guid, prefix + ".Vfx.Asset");
             if (entity._has_sprite_renderer_component)
             {
                 AddReference(node, entity._sprite_renderer_component._sprite_guid, prefix + ".Sprite.Sprite");
@@ -896,6 +899,18 @@ namespace Ailu::Build
                 if (document.HasMember("_source_file") && document["_source_file"].IsString())
                     node._build_inputs.emplace_back(ToWChar(String(document["_source_file"].GetString(),
                                                                     document["_source_file"].GetStringLength())));
+            }
+            else if (HasSuffix(node._type, "::VfxAsset") || HasSuffix(node._type, "::VfxAssetDocument"))
+            {
+                JsonDocument document;
+                String body;
+                VfxEffectDesc description;
+                if (!ReadJsonFile(system_path, document) || !ReadRequiredString(document, "_body", body) || !DecodeVfxEffect(body, description))
+                    return false;
+                for (const auto &emitter : description._emitters)
+                    for (const auto &renderer : emitter._renderers)
+                        for (const auto &guid : {renderer._material_guid, renderer._texture_guid})
+                            if (!guid.IsEmpty()) AddReference(node, guid, "Vfx.Renderer");
             }
             else if (HasSuffix(node._type, "::WidgetAsset") || HasSuffix(node._type, "::WidgetAssetDocument"))
             {

@@ -472,6 +472,7 @@ int WINAPI WinMain(
     std::optional<ProfileCaptureOptions> e2e_capture;
     std::optional<std::filesystem::path> e2e_render_cpu_config;
     std::optional<std::filesystem::path> physics_validation;
+    std::optional<std::filesystem::path> vfx_preview_lifecycle;
     std::optional<std::filesystem::path> startup_dock_layout;
     Editor::AutomationPermissionSet automation_grant;
     bool automation_grant_specified = false;
@@ -677,6 +678,15 @@ int WINAPI WinMain(
                 startup_dock_layout = path;
                 continue;
             }
+            if (argument == L"--vfx-preview-lifecycle")
+            {
+                if (++argument_index == context._arguments.size())
+                    throw std::invalid_argument("Missing VFX lifecycle validation output directory");
+                vfx_preview_lifecycle = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
+                std::filesystem::create_directories(*vfx_preview_lifecycle);
+                Application::SetAppCachePath((*vfx_preview_lifecycle / "cache").wstring());
+                continue;
+            }
             if (argument == L"--physics-validation")
             {
                 if (++argument_index == context._arguments.size()) throw std::invalid_argument("Missing physics validation output directory");
@@ -751,11 +761,11 @@ int WINAPI WinMain(
             throw std::invalid_argument("Unknown Editor option");
         }
 #if !AILU_ENABLE_EDITOR_TEST_HARNESSES
-        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation)
+        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle)
             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
 #endif
         if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() || submission_profile_capture.has_value() ||
-            benchmark_capture.has_value() || e2e_capture.has_value() || physics_validation.has_value() ||
+            benchmark_capture.has_value() || e2e_capture.has_value() || physics_validation.has_value() || vfx_preview_lifecycle.has_value() ||
             !smoke_plugin_path.empty() ||
             (graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kWindowed)))
             throw std::invalid_argument("launcher-shell cannot be combined with batch, test, capture, or non-windowed options");
@@ -779,6 +789,9 @@ int WINAPI WinMain(
             throw std::invalid_argument("e2e-dynamic cannot be combined with e2e-render-cpu-config");
         if (physics_validation && (e2e_capture || benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty()))
             throw std::invalid_argument("physics-validation cannot be combined with other lifecycle modes");
+        if (vfx_preview_lifecycle && (is_batch || e2e_capture || physics_validation || benchmark_capture || profile_capture ||
+                                      exit_after_frames || !smoke_plugin_path.empty() || launcher_shell))
+            throw std::invalid_argument("vfx-preview-lifecycle cannot be combined with other lifecycle modes");
         if (rhi_baseline && !profile_capture)
             throw std::invalid_argument("rhi-baseline requires profile-capture");
         if (list_tests && run_tests)
@@ -834,6 +847,12 @@ int WINAPI WinMain(
         run_id = startup_batch._run_id;
         if (report_path.empty())
             report_path = startup_batch._report_path;
+    }
+    if (vfx_preview_lifecycle)
+    {
+        context._batch = true;
+        context._graphics_mode = EApplicationGraphicsMode::kOffscreen;
+        context._fixed_delta_seconds = 1.0f / 60.0f;
     }
     if (e2e_background)
         context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
@@ -926,6 +945,7 @@ int WINAPI WinMain(
     }
     test_options._render_cpu_config = e2e_render_cpu_config;
     test_options._physics_output = physics_validation;
+    test_options._vfx_preview_lifecycle_output = vfx_preview_lifecycle;
     test_options._dynamic = e2e_dynamic;
     test_options._background = e2e_background;
     Editor::EditorTestHarness test_harness(app, std::move(test_options));
@@ -997,7 +1017,12 @@ int WINAPI WinMain(
         exit_handle = app._before_update.Subscribe([&]
         {
             if (++observed_frames == exit_after_frames)
-                PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+            {
+                if (app.GetWindowPtr() != nullptr)
+                    PostMessageW(static_cast<HWND>(app.GetWindowPtr()->GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                else
+                    app.RequestExit();
+            }
         });
     }
 

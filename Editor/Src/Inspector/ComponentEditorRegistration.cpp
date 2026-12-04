@@ -67,6 +67,7 @@ namespace Ailu
             registry.RegisterCustom<ECS::Collider2DComponent, Collider2DComponentEditor>("Collider 2D", "Physics", 330);
 
             registry.Register<ECS::LocalFogVolumeComponent>("Local Fog Volume", "Rendering", 236);
+            registry.Register<ECS::VfxComponent>("VFX", "Rendering", 237);
 
             registry.Register<ECS::CVXGI>("VXGI", "Rendering", 260);
 

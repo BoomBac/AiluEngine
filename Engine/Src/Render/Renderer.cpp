@@ -17,6 +17,7 @@
 #include "Render/Features/DDGI.h"
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/2D/SpriteRenderFeature.h"
+#include "Render/Vfx/VfxRenderFeature.h"
 #include "Render/Features/StreamlineSrPass.h"
 #include "Render/RenderPipeline.h"
 #include "Render/RenderingData.h"
@@ -95,6 +96,7 @@ namespace Ailu::Render
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, DDGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VfxRenderFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));
     }
 
@@ -303,6 +305,8 @@ namespace Ailu::Render
     {
         rendering_data._scene_data._scene = &s;
         rendering_data._view._postprocess_settings = ResolvePostprocessSettings(s);
+        if (rendering_data._view._request._override_exposure)
+            rendering_data._view._postprocess_settings._tone_mapping._exposure = std::exp2(rendering_data._view._request._exposure_ev);
         rendering_data._view._pre_exposure = 1.0f;
         rendering_data._rg_handles._pre_exposure_ev = {};
         rendering_data._rg_handles._previous_pre_exposure_ev = {};
@@ -347,11 +351,18 @@ namespace Ailu::Render
         view_config._is_cubemap = rendering_data._view._is_cubemap;
         view_config._is_lit = (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kLit)) != 0u;
         view_config._is_wireframe = (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kWireframe)) != 0u;
-        view_config._enable_postprocess = view_config._enable_postprocess && view_config._is_lit;
         view_config._is_debug_voxel = rendering_data._scene_data._is_debug_voxel;
 
         const bool is_probe = request._purpose != ERenderPurpose::kCamera;
-        const bool path_tracing_requested = !is_probe && view_config._is_lit && _is_use_raytracing.load() && _raytrace_gi->IsActive();
+        if (request._force_deferred_lit)
+        {
+            view_config._is_lit = true;
+            view_config._is_wireframe = false;
+            view_config._is_debug_voxel = false;
+        }
+        view_config._enable_postprocess = view_config._enable_postprocess && view_config._is_lit;
+        const bool path_tracing_requested = !request._force_deferred_lit && !is_probe && view_config._is_lit &&
+                                            _is_use_raytracing.load() && _raytrace_gi->IsActive();
         const bool path_tracing_ready = path_tracing_requested && _raytrace_gi->PrepareForView(rendering_data._view._view_id, _p_context->GetFrameCount());
         view_config._path = ResolveRenderPath(request._purpose, path_tracing_requested, path_tracing_ready);
         if (!is_probe)

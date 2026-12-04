@@ -9,6 +9,8 @@
 #include "Automation/AutomationDestructiveService.h"
 #include "Automation/AgentDockService.h"
 #include "Automation/AutomationContentService.h"
+#include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationEditorService.h"
 #include "Automation/AutomationGameplayService.h"
 #include "Automation/AutomationPipeServer.h"
@@ -754,16 +756,21 @@ namespace Ailu
             if (!_console_registry)
                 _console_registry = MakeScope<ConsoleCommandRegistry>();
 
+            _vfx_preview_service = MakeScope<AutomationVfxPreviewService>();
             _view_capture_service = MakeScope<ViewCaptureService>();
             _view_capture_tick_handle = _before_update.Subscribe([this]
             {
                 if (_view_capture_service)
                     _view_capture_service->Tick();
+                if (_vfx_preview_service)
+                    _vfx_preview_service->Tick();
             });
             _view_capture_render_handle = _before_render.Subscribe([this]
             {
                 if (_view_capture_service)
                     _view_capture_service->BeforeRender();
+                if (_vfx_preview_service)
+                    _vfx_preview_service->BeforeRender();
             });
 
             _automation_service = MakeScope<EditorAutomationService>();
@@ -794,6 +801,12 @@ namespace Ailu
                 AutomationSceneService::Register(_automation_service->Registry());
                 AutomationAssetService::Register(_automation_service->Registry());
                 AutomationContentService::Register(_automation_service->Registry());
+                AutomationVfxService::Register(_automation_service->Registry(),
+                                               [this](EditorAutomationContext &context, const AutomationObject &arguments)
+                                               {
+                                                   return _vfx_preview_service->InspectRuntime(context, arguments);
+                                               });
+                _vfx_preview_service->Register(_automation_service->Registry());
                 AutomationWriteService::Register(_automation_service->Registry());
                 AutomationDestructiveService::Register(_automation_service->Registry());
                 AutomationCaptureService::Register(_automation_service->Registry(), *_view_capture_service);
@@ -950,6 +963,11 @@ namespace Ailu
             }
             if (_gameplay_session)
                 _gameplay_session.reset();
+            if (_vfx_preview_service)
+            {
+                _vfx_preview_service->Shutdown();
+                _vfx_preview_service.reset();
+            }
             if (_view_capture_service)
             {
                 _view_capture_service->Shutdown();

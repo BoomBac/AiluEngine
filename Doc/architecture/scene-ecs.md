@@ -287,3 +287,10 @@ SceneMgr owns its raw retired runtime Scene until ReleaseRetiredRuntimeScene del
 after joining any previous render recording and clearing the temporary scene reference. Clearing the pointer alone would leak
 the runtime Scene and its component/material owners. CPU scene deletion does not imply GPU completion: existing RHI packets
 and resource retirement retain native allocations until their submission fences complete.
+
+## Independent Scene render preparation
+
+Scene::PrepareForRender is an owner-thread boundary for an independently owned Scene. It executes zero-delta transform, post-animation and
+render-data phases, refreshes render transforms/bounds/acceleration data, and flushes completed entity work. It does not run scripts, advance
+the application/game clock, update Scene cameras or change Camera statics. VFX preview uses this boundary after bounded fixed-step simulation;
+ordinary SceneMgr gameplay scheduling retains its existing LateUpdate order. The owner keeps completed Scene state stable through capture recording.

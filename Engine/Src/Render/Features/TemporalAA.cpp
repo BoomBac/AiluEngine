@@ -17,6 +17,7 @@ namespace Ailu::Render
         constexpr f32 kCameraCutOrientationDot = 0.5f;
         constexpr f32 kProjectionCutFovDegrees = 1.0f;
         constexpr f32 kProjectionCutRelativeRange = 0.1f;
+        constexpr u64 kHistoryIdleEvictionFrames = 120u;
 
     }
 
@@ -142,7 +143,15 @@ namespace Ailu::Render
         _current_pre_exposure = std::isfinite(pre_exposure) && pre_exposure > 0.0f ? pre_exposure : 1.0f;
         _current_exposure_mode = static_cast<u8>(camera.PhysicalSettings()._exposure_mode);
 
+        std::erase_if(_infos, [frame_index, current_camera_hash = _cur_camera_hash](const auto &entry)
+        {
+            const TAAHistoryState &history = entry.second;
+            return entry.first != current_camera_hash && frame_index > history._last_used_frame &&
+                   frame_index - history._last_used_frame > kHistoryIdleEvictionFrames;
+        });
+
         TAAHistoryState &history = _infos[_cur_camera_hash];
+        history._last_used_frame = frame_index;
         const Vector3f current_position = camera.Position();
         const Vector3f current_forward = camera.Forward();
         const Vector3f current_up = camera.Up();

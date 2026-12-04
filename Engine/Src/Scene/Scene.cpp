@@ -14,6 +14,7 @@
 #include "Scene/RenderSystem.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/TransformSystem.h"
+#include "Vfx/VfxSystem.h"
 #include "Render/Material.h"
 //#include "pch.h"
 #include <regex>
@@ -145,6 +146,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::AnimatorComponent>();
         _register.RegisterComponent<ECS::CVXGI>();
         _register.RegisterComponent<ECS::SpriteRendererComponent>();
+        _register.RegisterComponent<ECS::VfxComponent>();
         _register.RegisterComponent<ECS::AudioSourceComponent>();
         _register.RegisterComponent<ECS::AudioListenerComponent>();
         _scene_root = _register.Create();
@@ -152,12 +154,17 @@ namespace Ailu::SceneManagement
         scene_root_tag._name = "SceneRoot";
         _register.AddComponent<ECS::TransformComponent>(_scene_root);
         _register.AddComponent<ECS::CHierarchy>(_scene_root);
-        if (!create_render_resources)
-            return;
 
         ECS::Signature transf_sig;
         transf_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
         _register.RegisterSystem<ECS::TransformSystem>(transf_sig);
+        ECS::Signature vfx_sig;
+        vfx_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
+        vfx_sig.set(_register.GetComponentTypeID<ECS::VfxComponent>(), true);
+        auto *vfx_system = _register.RegisterSystem<ECS::VfxSystem>(vfx_sig);
+        vfx_system->BindScene(this);
+        if (!create_render_resources)
+            return;
         ECS::Signature ls_sig;
         ls_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
         ls_sig.set(_register.GetComponentTypeID<ECS::LightComponent>(), true);
@@ -207,6 +214,11 @@ namespace Ailu::SceneManagement
         _lifetime_stopped = true;
         if (_lifetime_reference && _lifetime_reference->_scene == this) _lifetime_reference->_scene = nullptr;
         _register.WaitForSystems();
+        if (auto *vfx = _register.GetSystem<ECS::VfxSystem>())
+        {
+            vfx->Reset();
+            vfx->BindScene(nullptr);
+        }
         if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>()) physics->Clear(_register);
         if (context._scripts != nullptr)
             context._scripts->OnSceneDestroyed(this);
@@ -1246,6 +1258,19 @@ namespace Ailu::SceneManagement
         _register.ExecutePhase(ECS::ESystemPhase::kGameplay, dt);
     }
 
+    void Scene::PrepareForRender()
+    {
+        AL_ASSERT(Application::Instance() == nullptr || Application::IsMainThread());
+        _register.ExecutePhase(ECS::ESystemPhase::kTransform, 0.0f);
+        _register.ExecutePhase(ECS::ESystemPhase::kPostAnimation, 0.0f);
+        UpdateRenderTransforms(0.0f);
+        UpdateBounds();
+        _register.ExecutePhase(ECS::ESystemPhase::kRenderData, 0.0f);
+        EndUpdate();
+        UpdateAccelerationStructures();
+        UpdateGpuSceneIfNeeded();
+    }
+
     void Scene::LateUpdate(f32 delta_time, f32 render_alpha)
     {
         BeginLateUpdate();
@@ -1662,6 +1687,12 @@ namespace Ailu::SceneManagement
         _runtime_scene->RebuildEntityGuidIndex();
         InstantiateRuntimeMaterials(*_runtime_scene);
         _runtime_scene_src = _p_current;
+        if (auto *vfx = _runtime_scene->GetRegister().GetSystem<ECS::VfxSystem>())
+        {
+            vfx->BindScene(_runtime_scene);
+            vfx->SetRuntimeScene(true);
+            vfx->SetAutoDestroyAllowed(true);
+        }
         _p_current = _runtime_scene;
         MemoryDebugService::Get().RecordLifecycleMarker("play_start", _runtime_scene->Name());
         if (_physics3d)
@@ -1737,6 +1768,7 @@ namespace Ailu::SceneManagement
             physics->SetSimulating(true);
         }
         _is_simulating = true;
+        if (auto *vfx = _simulated_scene->GetRegister().GetSystem<ECS::VfxSystem>()) vfx->SetRuntimeScene(true);
         _physics3d_paused = _physics3d_single_step = false;
         if (Application::Instance()) Application::Get()._is_simulate_mode = true;
     }
@@ -1746,6 +1778,11 @@ namespace Ailu::SceneManagement
         if (!_is_simulating || !_simulated_scene) return;
         if (Application::Instance() && Application::Get().GetWindowPtr()) Application::Get().GetWindow().SetRelativeMouseMode(false);
         auto &r = _simulated_scene->GetRegister();
+        if (auto *vfx = r.GetSystem<ECS::VfxSystem>())
+        {
+            vfx->Reset();
+            vfx->SetRuntimeScene(false);
+        }
         for (const auto &[entity, initial] : _transform_cache)
         {
             if (!r.IsAlive(entity)) continue;

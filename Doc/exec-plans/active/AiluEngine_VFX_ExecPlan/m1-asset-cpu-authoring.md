@@ -163,14 +163,17 @@ Patch 示例：
 
 在真实 checkout 用现有测试框架或小型独立 CPU 测试入口（避免引入新框架）验收：
 
-- [ ] 保存、重新加载、相同 GUID/Emitter ID/曲线/资源引用，inspect round-trip 等价；两个运行时实例共享资产但状态互不影响；asset 不包含运行时字段。
-- [ ] 通过真实 automation.list_methods 发现方法，经 Registry 调用 create/inspect/describe/validate/patch；至少一份多 Emitter JSON 无需 GUI 或手写资产；错误路径、非法值、未知字段、只读权限、revision conflict、错误类型资源、非法 backend=gpu 全部拒绝。
-- [ ] 两操作 patch 第二项非法时第一项不生效；成功 patch 只产生一次 Undo，undo/redo 内容一致且 revision 不回退成旧可写 token；保存/重载后修改仍存在；跨资产/场景事务如实现需失败回滚测试。
-- [ ] 固定 seed/step/同一输入重复运行结果一致（同 build/平台数值容差）；不同实例、不同 emitter 互不干扰。Rate=60/s、120 steps、lifetime 足够长，累计发射 120（明确边界）；零时刻 Burst、跨边界 Burst、循环 Burst、容量满、死亡 SwapRemove、Pause/Resume/Stop/Restart、预热上限全覆盖。
-- [ ] gravity-only 离散公式、drag 衰减、age 曲线非累乘、shape range/distribution（固定 seed 多样本均值/范围）、local/world 变换测试；无 NaN/Inf、寿命/容量越界。
-- [ ] CPU 模拟热路径无逐粒子分配或虚函数；预分配容量稳定；记录粒子 sizeof、capacity memory 和一次简单压力测试。无需达到任意 FPS 指标。
-- [ ] 新增文件和依赖满足 README，未创建 GPU 模拟代码、空类或 runtime Editor 依赖。
+- [x] 保存、重新加载、相同 GUID/Emitter ID/曲线/资源引用，inspect round-trip 等价；两个运行时实例共享资产但状态互不影响；asset 不包含运行时字段。
+- [x] 通过真实 automation.list_methods 发现方法，经 Registry 调用 create/inspect/describe/validate/patch；至少一份多 Emitter JSON 无需 GUI 或手写资产；错误路径、非法值、未知字段、只读权限、revision conflict、错误类型资源、非法 backend=gpu 全部拒绝。
+- [x] 两操作 patch 第二项非法时第一项不生效；成功 patch 只产生一次 Undo，undo/redo 内容一致且 revision 不回退成旧可写 token；保存/重载后修改仍存在；跨资产/场景事务如实现需失败回滚测试。
+- [x] 固定 seed/step/同一输入重复运行结果一致（同 build/平台数值容差）；不同实例、不同 emitter 互不干扰。Rate=60/s、120 steps、lifetime 足够长，累计发射 120（明确边界）；零时刻 Burst、跨边界 Burst、循环 Burst、容量满、死亡 SwapRemove、Pause/Resume/Stop/Restart、预热上限全覆盖。
+- [x] gravity-only 离散公式、drag 衰减、age 曲线非累乘、shape range/distribution（固定 seed 多样本均值/范围）、local/world 变换测试；无 NaN/Inf、寿命/容量越界。
+- [x] CPU 模拟热路径无逐粒子分配或虚函数；预分配容量稳定；记录粒子 sizeof、capacity memory 和一次简单压力测试。无需达到任意 FPS 指标。
+- [x] 新增文件和依赖满足 README，未创建 GPU 模拟代码、空类或 runtime Editor 依赖。
 
 ## Outcomes / Next Step / Resume
 
 交付 canonical schema 和真实 tool 示例、模拟测试日志、保存的测试资产、失败验证样例，写入 progress.md。确认 M1 完成后再进入 M2；此阶段不以截图作为通过条件。
+
+
+2026-12-03 M1 automated acceptance: PASS. Grouped Debug build-04 and Authoring-only build-05 passed; all three executables passed in run-05. Exact evidence, retained failures and deliberate limits: [m1-validation-report.md](m1-validation-report.md). M2 NOT STARTED. Cross Scene/asset transactions remain explicitly unsupported as allowed above; no rendering/visual/FPS acceptance is claimed.

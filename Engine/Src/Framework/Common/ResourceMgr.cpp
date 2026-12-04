@@ -17,6 +17,7 @@
 #include "Assets/AssetDocument.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
+#include "Vfx/VfxAsset.h"
 #include "Audio/AudioClip.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/FileWatcher.h"
@@ -619,6 +620,7 @@ namespace Ailu
 		_asset_handler_registry.Register(MakeScope<AudioClipAssetHandler>());
 		_asset_handler_registry.Register(MakeScope<GraphAssetHandler>());
                 _asset_handler_registry.Register(MakeScope<WidgetAssetHandler>());
+                _asset_handler_registry.Register(MakeScope<VfxAssetHandler>());
                 _asset_handler_registry.Register(MakeScope<StaticDiffuseProbeDataAssetHandler>());
 		log_initialize_stage("asset_handlers");
 		if (ShouldInjectInitializationFailure("after_handlers"))
@@ -656,6 +658,7 @@ namespace Ailu
 				"Shaders/hlsl/motion_vector.alasset",
 				"Shaders/hlsl/terrain.alasset",
 				"Shaders/hlsl/default_sprite.alasset",
+                "Shaders/hlsl/vfx_particle.alasset",
 				"Shaders/hlsl/water.alasset"};
 		Vector<String> shader_pathes = {
 				"Shaders/hlsl/debug.alasset",
@@ -1294,6 +1297,60 @@ namespace Ailu
 
 		return true;
 	}
+
+    bool ResourceMgr::PublishEditedAsset(Asset *asset, Ref<Object> candidate, u64 expected_revision, u64 expected_generation, String &error,
+                                         const Vector<AssetDependency> &dependencies, AssetEditPublication *publication)
+    {
+        error.clear();
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            error = "Asset editing must run on the main thread";
+            return false;
+        }
+        if (asset == nullptr || candidate == nullptr)
+        {
+            error = "An asset and a complete candidate snapshot are required";
+            return false;
+        }
+        AssetPublishedEvent event;
+        Ref<Object> retired_object;
+        {
+            std::lock_guard asset_lock(_asset_db_mutex);
+            const auto owner = _asset_db.find(asset->GetGuid());
+            if (owner == _asset_db.end() || owner->second.get() != asset || _read_only || asset->_domain != EAssetDomain::kProject)
+            {
+                error = "Asset is not a registered writable project asset";
+                return false;
+            }
+            if (candidate.get() == asset->_p_obj.get() || candidate->GetType() != asset->_asset_type)
+            {
+                error = "Editing requires a fresh snapshot of the same asset type";
+                return false;
+            }
+            const auto handle = _asset_registry.GetOrCreateHandle<Object>(asset->GetGuid());
+            if (asset->GetRevision() != expected_revision || handle.GetRevision() != expected_generation)
+            {
+                error = "Asset editing or published snapshot revision has changed";
+                return false;
+            }
+            if (!_asset_registry.Publish(handle, candidate, {}, EAssetUpdateReason::kArtifactChanged, 0u, &event))
+            {
+                error = "Asset registry rejected the candidate snapshot";
+                return false;
+            }
+            retired_object = std::move(asset->_p_obj);
+            asset->_p_obj = std::move(candidate);
+            asset->_artifact_key = {};
+            const u64 edit_revision = asset->MarkModified();
+            _asset_registry.SetDependencies(handle, dependencies);
+            if (publication != nullptr) *publication = {edit_revision, event._new_revision};
+            _global_resources[asset->_asset_path] = asset->_p_obj;
+            RebuildResourceLookups();
+            RebuildAssetObjectLookups();
+        }
+        NotifyAssetPublished(event);
+        return true;
+    }
 
         bool ResourceMgr::ReloadAsset(Asset *asset)
         {

@@ -32,6 +32,8 @@ namespace Ailu::Render
         std::function<bool()> _is_current;
         CaptureGraphCompletion _record_completion;
         std::function<void(bool)> _on_recorded;
+        // Independent previews retain their Scene through graph recording; ordinary captures stay bound to the active Scene.
+        Ref<const SceneManagement::Scene> _scene_owner;
     };
 
     AILU_API RenderViewRequest MakeRenderViewRequest(const SceneManagement::Scene &scene, const Camera &camera,

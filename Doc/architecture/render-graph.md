@@ -416,3 +416,11 @@ external GPU owners must use explicit lifetime/fence records beyond the graph fr
 
 WireFramePass binds the declared RenderGraph color/depth handles directly. It does not rely on the removed, never-initialized Renderer RTHandle cache.
 The inactive VolumetricFog MaxZ shader is no longer loaded or retained; active fog passes and their graph access declarations are unchanged.
+
+### Owned Scene captures
+
+`RenderPipeline::SubmitCapture(Ref<const Scene>, ...)` queues an independent Scene owner alongside the camera/output snapshots. Recording uses
+that retained Scene rather than the active Scene; the request generation predicate still guards cancellation. The reference overload continues
+to reject jobs after the active Scene identity changes. Callers collect on the owner thread and keep the Scene's completed state stable until
+recording, then use existing command packet and GPU fence ownership for submitted resources. VFX authoring preview uses this path and the same
+RenderGraph feature as game playback, without installing a temporary active Scene or a second renderer.

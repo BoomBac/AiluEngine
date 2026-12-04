@@ -1798,6 +1798,188 @@ return Ailu::ECS::SurfelGIComponent::StaticType();
 return Ailu::ECS::SurfelGIComponent::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_SurfelGIComponent(&Ailu::ECS::SurfelGIComponent::StaticType, "Ailu::ECS::SurfelGIComponent");
+const Ailu::Type* Ailu::ECS::Z_Construct_VfxComponent_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "VfxComponent";
+initializer._size = sizeof(Ailu::ECS::VfxComponent);
+initializer._full_name = "Ailu::ECS::VfxComponent";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::ECS";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::ECS::VfxComponent* {return new Ailu::ECS::VfxComponent;};
+Meta meta_asset_guid;
+meta_asset_guid.Set("Category","");
+meta_asset_guid.Set("IsColor",false);
+meta_asset_guid.Set("IsRange",false);
+meta_asset_guid.Set("IsFloatRange",true);
+meta_asset_guid.Set("RangeMin",(f32)0);
+meta_asset_guid.Set("RangeMax",(f32)1);
+MemberBuilder builder_asset_guid;
+builder_asset_guid._name = "_asset_guid";
+builder_asset_guid._type_name = "Ailu::Guid";
+builder_asset_guid._offset = offsetof(VfxComponent,_asset_guid);
+builder_asset_guid._is_const = false;
+builder_asset_guid._is_static = false;
+builder_asset_guid._is_public = false;
+builder_asset_guid._is_pointer = false;
+builder_asset_guid._is_ref = false;
+builder_asset_guid._is_template = false;
+builder_asset_guid._meta = meta_asset_guid;
+builder_asset_guid._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Guid>);
+builder_asset_guid._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Guid>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_asset_guid));
+Meta meta_seed_override;
+meta_seed_override.Set("Category","");
+meta_seed_override.Set("IsColor",false);
+meta_seed_override.Set("IsRange",false);
+meta_seed_override.Set("IsFloatRange",true);
+meta_seed_override.Set("RangeMin",(f32)0);
+meta_seed_override.Set("RangeMax",(f32)1);
+MemberBuilder builder_seed_override;
+builder_seed_override._name = "_seed_override";
+builder_seed_override._type_name = "u64";
+builder_seed_override._offset = offsetof(VfxComponent,_seed_override);
+builder_seed_override._is_const = false;
+builder_seed_override._is_static = false;
+builder_seed_override._is_public = false;
+builder_seed_override._is_pointer = false;
+builder_seed_override._is_ref = false;
+builder_seed_override._is_template = false;
+builder_seed_override._meta = meta_seed_override;
+builder_seed_override._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u64>);
+builder_seed_override._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u64>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_seed_override));
+Meta meta_has_seed_override;
+meta_has_seed_override.Set("Category","");
+meta_has_seed_override.Set("IsColor",false);
+meta_has_seed_override.Set("IsRange",false);
+meta_has_seed_override.Set("IsFloatRange",true);
+meta_has_seed_override.Set("RangeMin",(f32)0);
+meta_has_seed_override.Set("RangeMax",(f32)1);
+MemberBuilder builder_has_seed_override;
+builder_has_seed_override._name = "_has_seed_override";
+builder_has_seed_override._type_name = "bool";
+builder_has_seed_override._offset = offsetof(VfxComponent,_has_seed_override);
+builder_has_seed_override._is_const = false;
+builder_has_seed_override._is_static = false;
+builder_has_seed_override._is_public = false;
+builder_has_seed_override._is_pointer = false;
+builder_has_seed_override._is_ref = false;
+builder_has_seed_override._is_template = false;
+builder_has_seed_override._meta = meta_has_seed_override;
+builder_has_seed_override._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_has_seed_override._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_has_seed_override));
+Meta meta_play_on_awake;
+meta_play_on_awake.Set("Category","");
+meta_play_on_awake.Set("IsColor",false);
+meta_play_on_awake.Set("IsRange",false);
+meta_play_on_awake.Set("IsFloatRange",true);
+meta_play_on_awake.Set("RangeMin",(f32)0);
+meta_play_on_awake.Set("RangeMax",(f32)1);
+MemberBuilder builder_play_on_awake;
+builder_play_on_awake._name = "_play_on_awake";
+builder_play_on_awake._type_name = "bool";
+builder_play_on_awake._offset = offsetof(VfxComponent,_play_on_awake);
+builder_play_on_awake._is_const = false;
+builder_play_on_awake._is_static = false;
+builder_play_on_awake._is_public = false;
+builder_play_on_awake._is_pointer = false;
+builder_play_on_awake._is_ref = false;
+builder_play_on_awake._is_template = false;
+builder_play_on_awake._meta = meta_play_on_awake;
+builder_play_on_awake._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_play_on_awake._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_play_on_awake));
+Meta meta_playback_speed;
+meta_playback_speed.Set("Category","");
+meta_playback_speed.Set("IsColor",false);
+meta_playback_speed.Set("IsRange",true);
+meta_playback_speed.Set("IsFloatRange",true);
+meta_playback_speed.Set("RangeMin",(f32)0);
+meta_playback_speed.Set("RangeMax",(f32)64);
+MemberBuilder builder_playback_speed;
+builder_playback_speed._name = "_playback_speed";
+builder_playback_speed._type_name = "f32";
+builder_playback_speed._offset = offsetof(VfxComponent,_playback_speed);
+builder_playback_speed._is_const = false;
+builder_playback_speed._is_static = false;
+builder_playback_speed._is_public = false;
+builder_playback_speed._is_pointer = false;
+builder_playback_speed._is_ref = false;
+builder_playback_speed._is_template = false;
+builder_playback_speed._meta = meta_playback_speed;
+builder_playback_speed._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_playback_speed._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_playback_speed));
+Meta meta_auto_destroy;
+meta_auto_destroy.Set("Category","");
+meta_auto_destroy.Set("IsColor",false);
+meta_auto_destroy.Set("IsRange",false);
+meta_auto_destroy.Set("IsFloatRange",true);
+meta_auto_destroy.Set("RangeMin",(f32)0);
+meta_auto_destroy.Set("RangeMax",(f32)1);
+MemberBuilder builder_auto_destroy;
+builder_auto_destroy._name = "_auto_destroy";
+builder_auto_destroy._type_name = "bool";
+builder_auto_destroy._offset = offsetof(VfxComponent,_auto_destroy);
+builder_auto_destroy._is_const = false;
+builder_auto_destroy._is_static = false;
+builder_auto_destroy._is_public = false;
+builder_auto_destroy._is_pointer = false;
+builder_auto_destroy._is_ref = false;
+builder_auto_destroy._is_template = false;
+builder_auto_destroy._meta = meta_auto_destroy;
+builder_auto_destroy._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_auto_destroy._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_auto_destroy));
+Meta meta_visible;
+meta_visible.Set("Category","");
+meta_visible.Set("IsColor",false);
+meta_visible.Set("IsRange",false);
+meta_visible.Set("IsFloatRange",true);
+meta_visible.Set("RangeMin",(f32)0);
+meta_visible.Set("RangeMax",(f32)1);
+MemberBuilder builder_visible;
+builder_visible._name = "_visible";
+builder_visible._type_name = "bool";
+builder_visible._offset = offsetof(VfxComponent,_visible);
+builder_visible._is_const = false;
+builder_visible._is_static = false;
+builder_visible._is_public = false;
+builder_visible._is_pointer = false;
+builder_visible._is_ref = false;
+builder_visible._is_template = false;
+builder_visible._meta = meta_visible;
+builder_visible._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_visible._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_visible));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::ECS::VfxComponent::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_VfxComponent_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::ECS::VfxComponent>()
+{
+return Ailu::ECS::VfxComponent::StaticType();
+}
+    const Type *Ailu::ECS::VfxComponent::GetType()
+{
+return Ailu::ECS::VfxComponent::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_VfxComponent(&Ailu::ECS::VfxComponent::StaticType, "Ailu::ECS::VfxComponent");
 static std::unique_ptr<Ailu::Enum> s_enum_type_EMotionVectorType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EMotionVectorType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EMotionVectorType_Type()

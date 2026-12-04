@@ -1,5 +1,6 @@
 #include "Framework/Core/FnvHash.h"
 #include "Automation/AutomationContentService.h"
+#include "Automation/AutomationVfxService.h"
 
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
@@ -2013,14 +2014,15 @@ return script
                 desc._name = "asset.create";
                 desc._description =
                     "Create a project asset document from structured data: script (with optional Lua source), "
-                    "sprite (texture reference), material, prefab, imported texture, input action or WidgetAsset. "
+                    "sprite (texture reference), material, prefab, imported texture, input action, WidgetAsset or VfxAsset. "
                     "Never overwrites existing assets; identical Widget requests reuse their stable GUID.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("asset_path", "Target project:// asset path (.alasset; scripts may use .lua).",
                                             EAutomationValueType::kString, true);
                 AutomationParamDesc &kind_param = desc._input_schema.AddParam(
-                    "kind", "script, sprite, material, prefab, texture, input_action or widget.", EAutomationValueType::kEnum, true);
-                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget"};
+                    "kind", "script, sprite, material, prefab, texture, input_action, widget or vfx.", EAutomationValueType::kEnum, true);
+                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx"};
+                desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; no asset Header or runtime state.", EAutomationValueType::kObject);
                 desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
                                             EAutomationValueType::kObject);
                 desc._input_schema.AddParam("register_existing", "For kind=widget: register a valid existing .alasset at asset_path, preserving its GUID.",
@@ -2085,7 +2087,7 @@ return script
             }
         }
 
-        AutomationResult AutomationContentService::HandleAssetCreate(EditorAutomationContext &,
+        AutomationResult AutomationContentService::HandleAssetCreate(EditorAutomationContext &context,
                                                                       const AutomationObject &arguments)
         {
             const auto path_it = arguments.find("asset_path");
@@ -2099,6 +2101,7 @@ return script
                                               "asset.create never overwrites; use asset.write_script or asset.set_property");
 
             const String kind = kind_it->second.AsString();
+            if (kind == "vfx") return AutomationVfxService::Create(context, arguments);
             const String name = UriStem(path_it->second.AsString());
             String error;
 
@@ -2508,7 +2511,7 @@ return script
             }
 
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                          "kind must be script, sprite, material, prefab, texture, input_action or widget");
+                                          "kind must be script, sprite, material, prefab, texture, input_action, widget or vfx");
         }
 
         AutomationResult AutomationContentService::HandleWriteScript(EditorAutomationContext &,

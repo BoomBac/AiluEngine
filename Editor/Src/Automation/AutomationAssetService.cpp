@@ -1,4 +1,6 @@
 #include "Automation/AutomationAssetService.h"
+#include "Automation/AutomationVfxService.h"
+#include "Vfx/VfxAsset.h"
 
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationReadModel.h"
@@ -35,6 +37,32 @@ namespace Ailu
 
         void AutomationAssetService::Register(EditorAutomationRegistry &registry)
         {
+            {
+                AutomationMethodDesc desc;
+                desc._name = "asset.save";
+                desc._description = "Persist a registered project asset at the expected editing revision. Destructive, not undoable.";
+                desc._permission = EAutomationPermission::kDestructiveWrite;
+                desc._input_schema.AddParam("asset_guid", "Persistent asset GUID (or supply asset_path).", EAutomationValueType::kGuid);
+                desc._input_schema.AddParam("asset_path", "Registered project asset URI (or supply asset_guid).", EAutomationValueType::kString);
+                desc._input_schema.AddParam("expected_revision", "Required editing revision from asset.inspect.", EAutomationValueType::kInteger, true);
+                registry.Register("asset.save", std::move(desc), [](EditorAutomationContext &, const AutomationObject &arguments)
+                {
+                    const bool by_guid = arguments.contains("asset_guid"), by_path = arguments.contains("asset_path");
+                    if (by_guid == by_path || !arguments.at("expected_revision").IsInt() || arguments.at("expected_revision").AsInt() < 0)
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Supply one asset GUID or path and a nonnegative revision");
+                    auto &resources = ResourceMgr::Get();
+                    Asset *asset = by_guid ? resources.GetAsset(Guid(arguments.at("asset_guid").AsString()))
+                                           : resources.GetAsset(arguments.at("asset_path").AsString());
+                    if (asset == nullptr || asset->_domain != EAssetDomain::kProject)
+                        return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Registered project asset not found");
+                    if (asset->GetRevision() != arguments.at("expected_revision").AsUInt())
+                        return AutomationResult::Fail("asset_revision_conflict", "Asset changed before save");
+                    if (!resources.SaveAsset(asset))
+                        return AutomationResult::Fail("asset_save_failed", "Asset could not be persisted; it remains unsaved");
+                    return AutomationResult::Ok(AutomationValue(AutomationObject{{"saved", AutomationValue(true)},
+                        {"asset_guid", AutomationValue(asset->GetGuid().ToString())}, {"revision", AutomationValue(asset->GetRevision())}}));
+                });
+            }
             {
                 AutomationMethodDesc desc;
                 desc._name = "asset.query";
@@ -131,6 +159,7 @@ namespace Ailu
             }
 
             AutomationObject result;
+            if (asset->As<VfxAsset>() != nullptr) return AutomationVfxService::Inspect(asset);
             result.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
             result.emplace("revision", AutomationValue(static_cast<u64>(asset->GetRevision())));
             result.emplace("name", AutomationValue(AssetName(asset)));

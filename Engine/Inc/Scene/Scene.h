@@ -108,6 +108,8 @@ namespace Ailu
             void SetPhysics3DSimulating(bool simulating);
             void FixedUpdate(f32 fixed_delta_time);
             void UpdateRenderTransforms(f32 render_alpha);
+            // Owner-thread preparation for independent scenes; does not run scripts, advance time or select a global camera.
+            void PrepareForRender();
             const Vector<PrefabInstance> &PrefabInstances() const { return _prefab_instances; }
             Vector<PrefabInstance> &MutablePrefabInstances() { return _prefab_instances; }
             u32 EntityNum() const { return _register.EntityNum() - (_scene_root != ECS::kInvalidEntity ? 1u : 0u); }

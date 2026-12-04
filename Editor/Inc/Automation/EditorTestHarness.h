@@ -18,6 +18,7 @@ namespace Ailu::Editor
             std::optional<std::filesystem::path> _e2e_output;
             std::optional<std::filesystem::path> _render_cpu_config;
             std::optional<std::filesystem::path> _physics_output;
+            std::optional<std::filesystem::path> _vfx_preview_lifecycle_output;
             u32 _warmup_frames = 0;
             u32 _sample_frames = 0;
             bool _dynamic = false;

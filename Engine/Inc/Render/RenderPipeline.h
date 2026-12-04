@@ -24,6 +24,9 @@ namespace Ailu::Render
         // Collect on the main thread during Scene update; execute after this frame's resource slot is established.
         u64 SubmitCapture(const Scene &scene, const Camera &camera, const RenderRequest &settings,
                           CaptureGraphCompletion completion = {}, std::function<bool()> is_current = {}, std::function<void(bool)> on_recorded = {});
+        // Independent preview owner; uses the same renderer without changing SceneMgr's active Scene or cameras.
+        u64 SubmitCapture(Ref<const Scene> scene, const Camera &camera, const RenderRequest &settings,
+                          CaptureGraphCompletion completion = {}, std::function<bool()> is_current = {}, std::function<void(bool)> on_recorded = {});
         // Configure before rendering starts; Editor keeps texture presentation by default.
         void SetWindowPresentation(bool enabled) { _present_to_window = enabled; }
         bool IsPresentingToWindow() const { return _present_to_window; }

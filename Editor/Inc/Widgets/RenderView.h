@@ -80,7 +80,7 @@ namespace Ailu
                 SceneManagement::Scene *_scene = nullptr;
             };
 
-            void UpdateCameraOutputSize(f32 dt);
+            void UpdateCameraOutputSize(f32 dt, Render::Camera *camera = nullptr);
             void ProcessPendingPlaceActorSpawns();
             void BuildSceneToolbar();
             void BuildSceneCameraSettings();
@@ -189,6 +189,7 @@ namespace Ailu
             Ref<Render::Mesh> _drag_preview_mesh = nullptr;
             Ref<Render::Material> _drag_preview_material = nullptr;
             Ref<Render::RenderTexture> _camera_preview_texture = nullptr;
+            Ref<Render::RenderTexture> _play_mode_scene_texture = nullptr;
         };
 
         ACLASS()

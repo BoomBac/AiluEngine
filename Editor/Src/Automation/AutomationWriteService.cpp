@@ -38,7 +38,7 @@ namespace Ailu
                 target.AddField("component_type", "Stable component type name.", EAutomationValueType::kString);
                 target.AddField("object_type", "Stable object type name.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("property_path", "Stable property path (e.g. _local_transform._position).", EAutomationValueType::kString, true);
-                desc._input_schema.AddParam("value", "New property value.", EAutomationValueType::kObject, true);
+                desc._input_schema.AddParam("value", "New JSON value, validated by the target property writer.", EAutomationValueType::kAny, true);
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
                 registry.Register("scene.set_property", std::move(desc), HandleSetProperty);
             }

@@ -125,7 +125,10 @@ namespace Ailu
             EditorCommandContext context = MakeContext();
             EditorCommandResult result = command->Undo(context);
             if (!result._success)
+            {
+                _undo_stack.push(std::move(command));
                 return result;
+            }
 
             AutomationPropertyChangedEvent event;
             if (command->GetPropertyChange(event))
@@ -145,7 +148,10 @@ namespace Ailu
             EditorCommandContext context = MakeContext();
             EditorCommandResult result = command->Execute(context);
             if (!result._success)
+            {
+                _redo_stack.push(std::move(command));
                 return result;
+            }
 
             AutomationPropertyChangedEvent event;
             if (command->GetPropertyChange(event))

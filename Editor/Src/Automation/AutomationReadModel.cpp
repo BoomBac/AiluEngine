@@ -1165,6 +1165,7 @@ namespace Ailu
                 case EAutomationValueType::kAssetReference: return "asset_ref";
                 case EAutomationValueType::kObjectReference: return "object_ref";
                 case EAutomationValueType::kNull: return "null";
+                case EAutomationValueType::kAny: return "any";
             }
             return "string";
         }

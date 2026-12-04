@@ -71,13 +71,18 @@ Preview creation/controls/capture 属于 ephemeral state change，遵循已有�
 
 ## Validation / Acceptance Criteria
 
-- [ ] 真实 Agent 通过 registry/mcp 发现并调用 create→preview→capture→read，获得实际图像和统计，不操作 GUI、不读写源码、不临时修改用户场景。
-- [ ] 同一 revision/seed/tick/camera 两次 capture 的模拟摘要一致，图像在可解释容差内一致；从 t=2.0 seek 回 0.3 与直接 seek 0.3 一致。零时刻 Burst、pause/step、多个采样时间与统计一一对应。
-- [ ] 先创建故意错误的烟雾（alpha=0 / 容量不足），Agent 能通过 capture + inspect 定位原因，patch、重新预览后截图正确；前后图像都能读取，revision 与旧/新 snapshot 一致。
-- [ ] 透明、HDR、flipbook、scene depth 等使用真实 M2 shader/render path；Preview 和 scene 中相同配置结果匹配（记录曝光/TAA 差异）。
-- [ ] 并发/超限/取消/关闭 session/切换 project/资产 reload/PSO pending 不崩溃，不发布过时结果；active scene、camera、selection、scene revision 无副作用；preview sessions 不污染真实游戏实例。
-- [ ] 日志包含 schema、tool calls、capture manifest 与至少 2 组实际图像。若 Agent 客户端不能读取图像，M3 blocked，不能用“文件已保存”代替端到端反馈。
+- [x] 真实 Agent 通过 registry/mcp 发现并调用 create→preview→capture→read，获得实际图像和统计，不操作 GUI、不读写源码、不临时修改用户场景。
+- [x] 同一 revision/seed/tick/camera 两次 capture 的模拟摘要一致，图像在可解释容差内一致；从 t=2.0 seek 回 0.3 与直接 seek 0.3 一致。零时刻 Burst、pause/step、多个采样时间与统计一一对应。
+- [x] 先创建故意错误的烟雾（alpha=0 / 容量不足），Agent 能通过 capture + inspect 定位原因，patch、重新预览后截图正确；前后图像都能读取，revision 与旧/新 snapshot 一致。
+- [x] 透明、HDR、flipbook、scene depth 等使用真实 M2 shader/render path；Preview 和 scene 中相同配置结果匹配（记录曝光/TAA 差异）。
+- [x] 并发/超限/取消/关闭 session/切换 project/资产 reload/PSO pending 不崩溃，不发布过时结果；active scene、camera、selection、scene revision 无副作用；preview sessions 不污染真实游戏实例。
+- [x] 日志包含 schema、tool calls、capture manifest 与至少 2 组实际图像。若 Agent 客户端不能读取图像，M3 blocked，不能用“文件已保存”代替端到端反馈。
 
 ## Outcomes / Next Step / Resume
 
 保存 capture 示例、统计/错误返回与 A/B 证据，写入 progress.md。通过后 M4 直接复用 preview/authoring，不再实现新的 UI-only 编辑通道。
+
+
+## Accepted outcome (2026-12-04)
+
+M3 automated gates complete; detailed evidence and limitations: [m3-validation-report.md](m3-validation-report.md). Final build-08 and GPU/native regressions include the discovered projection and forced-Lit postprocess fixes. Matching Scene/Preview original whole-frame PNGs differ by at most1/255; Agent image feedback, deterministic replay, real pending readback lifecycle and explicit asset reimport/version rebinding all passed. No M4 work, commit, merge or push. The parent ExecPlan remains active.

@@ -588,7 +588,20 @@ namespace Ailu
             }
             if (Application::Get()._is_playing_mode)
             {
-                Render::RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
+                auto &pipeline = Render::RenderPipeline::Get();
+                if (auto *scene_camera = Camera::sScene)
+                {
+                    UpdateCameraOutputSize(dt, scene_camera);
+                    const auto output_size = scene_camera->OutputSize();
+                    if (_play_mode_scene_texture == nullptr || _play_mode_scene_texture->Width() != output_size.x ||
+                        _play_mode_scene_texture->Height() != output_size.y)
+                        _play_mode_scene_texture = Render::RenderTexture::Create(static_cast<u16>(output_size.x), static_cast<u16>(output_size.y),
+                                                                                 "PlayModeSceneView");
+                    pipeline.SetPreviewCamera(scene_camera, _play_mode_scene_texture.get());
+                    SetSource(_play_mode_scene_texture.get());
+                }
+                else
+                    pipeline.SetPreviewCamera(nullptr, nullptr);
                 _camera_preview->SetTexture(nullptr);
                 _camera_preview_frame->_visibility = UI::EVisibility::kHide;
                 _camera_preview_frame->SetVisible(false);
@@ -1796,9 +1809,10 @@ namespace Ailu
             _camera_preview_frame->SetVisible(true);
         }
 
-        void SceneView::UpdateCameraOutputSize(f32 dt)
+        void SceneView::UpdateCameraOutputSize(f32 dt, Render::Camera *camera)
         {
-            if (!Render::Camera::sCurrent)
+            if (camera == nullptr) camera = Render::Camera::sCurrent;
+            if (camera == nullptr)
                 return;
 
             if (_pending_output_size == Vector2UInt::kZero)
@@ -1828,7 +1842,7 @@ namespace Ailu
             if (desired_output_size != _committed_output_size)
             {
                 _committed_output_size = desired_output_size;
-                Render::Camera::sCurrent->OutputSize(
+                camera->OutputSize(
                         static_cast<u16>(std::min<u32>(_committed_output_size.x, UINT16_MAX)),
                         static_cast<u16>(std::min<u32>(_committed_output_size.y, UINT16_MAX)));
             }

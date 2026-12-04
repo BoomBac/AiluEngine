@@ -17,6 +17,8 @@ public:
     static void Cancel(ImageCaptureSessionId session_id);
     // Memory-only sessions remain queryable until explicitly released; cleanup waits for all readbacks and background jobs.
     static void ReleaseMemorySession(ImageCaptureSessionId session_id);
+    // Owners may retire file or memory session metadata after copying status; cleanup still waits for readbacks and encoders.
+    static void ReleaseSession(ImageCaptureSessionId session_id);
     static ImageCaptureStatus GetStatus(ImageCaptureSessionId session_id);
     static void Tick();
     static void Shutdown();

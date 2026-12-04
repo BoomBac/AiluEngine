@@ -926,6 +926,8 @@ namespace Ailu::Render
                                  CommandBuffer *cmd,
                                  const RenderPassContext &data)
                       {
+                            _p_lighting_material->SetInt("_override_background", data._view._request._override_background ? 1 : 0);
+                            _p_lighting_material->SetVector("_background_color", data._view._request._background_color);
                             _p_lighting_material->SetTexture("_GBuffer0", graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                             _p_lighting_material->SetTexture("_GBuffer1", graph.Resolve<Texture>(data._rg_handles._gbuffers[1]));
                             _p_lighting_material->SetTexture("_GBuffer2", graph.Resolve<Texture>(data._rg_handles._gbuffers[2]));

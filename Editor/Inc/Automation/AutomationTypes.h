@@ -86,6 +86,7 @@ namespace Ailu
             kEntityReference,
             kAssetReference,
             kObjectReference,
+            kAny, // Schema-only: the target property writer validates the concrete JSON value.
         };
 
         class AutomationValue

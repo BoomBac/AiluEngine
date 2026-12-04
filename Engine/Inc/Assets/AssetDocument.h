@@ -1261,6 +1261,26 @@ namespace Ailu
     };
 
     ASTRUCT()
+    struct AILU_API SceneVfxComponentDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        String _asset_guid;
+        APROPERTY()
+        u64 _seed_override = 0u;
+        APROPERTY()
+        bool _has_seed_override = false;
+        APROPERTY()
+        bool _play_on_awake = true;
+        APROPERTY()
+        f32 _playback_speed = 1.0f;
+        APROPERTY()
+        bool _auto_destroy = false;
+        APROPERTY()
+        bool _visible = true;
+    };
+
+    ASTRUCT()
     struct AILU_API SceneEntityDocument
     {
         GENERATED_BODY()
@@ -1304,6 +1324,8 @@ namespace Ailu
         inline static const String kAnimatorComponent = "_animator_component";
         inline static const String kHasSpriteRendererComponent = "_has_sprite_renderer_component";
         inline static const String kSpriteRendererComponent = "_sprite_renderer_component";
+        inline static const String kHasVfxComponent = "_has_vfx_component";
+        inline static const String kVfxComponent = "_vfx_component";
         inline static const String kHasVxgiComponent = "_has_vxgi_component";
         inline static const String kVxgiComponent = "_vxgi_component";
         inline static const String kLocalFogVolumeComponent = "_local_fog_volume_component";
@@ -1367,6 +1389,8 @@ namespace Ailu
                                                                                         &kPostprocessVolumeComponent);
             if (_has_sprite_renderer_component)
                 SerializerWrapper<SceneSpriteRendererComponentDocument>::Serialize(&_sprite_renderer_component, ar, &kSpriteRendererComponent);
+            if (_has_vfx_component)
+                SerializerWrapper<SceneVfxComponentDocument>::Serialize(&_vfx_component, ar, &kVfxComponent);
         }
 
         void Deserialize(FArchive &ar)
@@ -1429,6 +1453,7 @@ namespace Ailu
             deserialize_component(_has_skeleton_mesh_component, _skeleton_mesh_component, kHasSkeletonMeshComponent, kSkeletonMeshComponent);
             deserialize_component(_has_animator_component, _animator_component, kHasAnimatorComponent, kAnimatorComponent);
             deserialize_component(_has_sprite_renderer_component, _sprite_renderer_component, kHasSpriteRendererComponent, kSpriteRendererComponent);
+            deserialize_component(_has_vfx_component, _vfx_component, kHasVfxComponent, kVfxComponent);
             deserialize_component(_has_vxgi_component, _vxgi_component, kHasVxgiComponent, kVxgiComponent);
             deserialize_component(_has_local_fog_volume_component, _local_fog_volume_component,
                                   kHasLocalFogVolumeComponent, kLocalFogVolumeComponent);
@@ -1527,6 +1552,10 @@ namespace Ailu
         bool _has_sprite_renderer_component = false;
         APROPERTY()
         SceneSpriteRendererComponentDocument _sprite_renderer_component;
+        APROPERTY()
+        bool _has_vfx_component = false;
+        APROPERTY()
+        SceneVfxComponentDocument _vfx_component;
     };
 
     ACLASS()

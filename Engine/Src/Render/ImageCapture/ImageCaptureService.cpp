@@ -491,6 +491,13 @@ void ImageCaptureService::ReleaseMemorySession(ImageCaptureSessionId session_id)
         iter->second->_release_requested = true;
 }
 
+void ImageCaptureService::ReleaseSession(ImageCaptureSessionId session_id)
+{
+    std::lock_guard lock(s_mutex);
+    if (const auto iter = s_sessions.find(session_id); iter != s_sessions.end())
+        iter->second->_release_requested = true;
+}
+
 void ImageCaptureService::Tick()
 {
     // Readback callback registration borrows a session under this lock while adding its future.

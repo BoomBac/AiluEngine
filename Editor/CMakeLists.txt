@@ -19,7 +19,8 @@ file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS
 option(AILU_ENABLE_EDITOR_TEST_HARNESSES "Compile Editor acceptance harnesses in Debug only" ON)
 set(EDITOR_TEST_HARNESSES
     "${EDITOR_ROOT_PATH}/Src/Automation/AutomationBatchRunner.cpp"
-    "${EDITOR_ROOT_PATH}/Src/Automation/E2EGameAcceptance.cpp")
+    "${EDITOR_ROOT_PATH}/Src/Automation/E2EGameAcceptance.cpp"
+    "${CMAKE_SOURCE_DIR}/Test/VfxPreviewLifecycleSmoke.cpp")
 list(REMOVE_ITEM PROJECT_SOURCES ${EDITOR_TEST_HARNESSES})
 list(APPEND PROJECT_SOURCES ${AILU_EDITOR_GENERATED_SOURCES})
 list(REMOVE_DUPLICATES PROJECT_SOURCES)
