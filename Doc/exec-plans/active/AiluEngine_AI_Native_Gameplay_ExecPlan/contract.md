@@ -59,6 +59,10 @@ Omitting `domains` preserves the old response. With domains, add only `schema_ve
 
 Available domains supply `available:true`, their typed payload, `diagnostics`, `truncated`. No cursor/pagination in v1; selectors are bounded GUID/Widget handle
 whitelists and caller-requested domains. A truncated or not-ready result cannot prove absence. Retain IDs/hashes as strings, not JSON doubles.
+Payload collection names are `physics.bodies`, `animation.animators`, `ui.widgets`. Physics/Animation reuse `entity_guids`; UI accepts optional
+`widget_handles: [{"index":0,"generation":1}]` (both u32; full live handle required), at most 128 selectors. Omission selects up to `max_items` active-run objects;
+an empty whitelist selects none. Reject duplicate/unknown domains and malformed handles rather than broadening the selection. UI includes `layout_revision` and
+`frame_index` from its last completed layout; returned widget/element identities include generation and authored element GUID.
 The authoritative run/scene/step identity stays in `status`; do not invent duplicate top-level clocks. Assertions must reject mismatched/stale identities,
 missing or truncated data, and require finite numeric comparators/tolerances with units. Extend existing typed assertions; no expression interpreter.
 
@@ -79,6 +83,7 @@ Existing event fields: `type`, `step`, `entity_guid`, `other_entity_guid`, `posi
 New events may add `domain`, `sequence`, `dimension` and `normal3`; never change the old normal or payload type.
 `step` is the recording step (`run_start` = 0); Tick increments before inputs. `sequence` is monotonic within the run and identifies the emission order,
 including dropped events. New domain payloads use explicitly versioned typed fields, without reinterpreting the legacy string payload.
+Use additive `data` (object) and `schema_version:1` for new typed domain event data; old `payload` remains a string.
 
 Existing queue retains the earliest 128 events and drops new entries when full; `events_truncated` exposes loss. Snapshot reads do not consume events.
 Keep those old semantics and make new domain overflow visible. No always-on recording/stringification without an observer.
@@ -121,7 +126,7 @@ validation patch per request. Approved temporary glue must stay out of the domai
   `Physics3DGameplaySmoke all`, `WidgetAuthoringSmoke <new-output> <template-root>`, `AssetPersistenceSmoke <new-output> <template-root>`,
   `GameUIRuntimeSmoke <output>`; run graphics tests with Desktop/Gpu locks. One representative default build-debug plus actual per-task Editor/MCP connections.
 - MCP smoke: initialize, tools/list, live automation.list_methods/schema, project identity, create/save/read/step/assert/stop on a disposable project;
-  explicitly match project/session/PID/pipe. No global MCP config. Keep logs/test/cache/captures under the task artifact root on F:.
+  explicitly match project/session/PID/pipe. Editor retains its last session record after exit; the S0 runner archives/removes only its own record after normal exit and full identity checks. No global MCP config. Keep logs/test/cache/captures under the task artifact root on F:.
 - Baseline failures block the affected gate until resolved or explicitly scoped by the maintainer. Compilation, connection, numeric checks and visual acceptance are separate evidence levels.
   S0 does not claim domain visual acceptance, Cook/Player E2E or global production-feature coverage; S4 owns final integration/E2E.
 

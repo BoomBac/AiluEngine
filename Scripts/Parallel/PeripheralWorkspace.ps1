@@ -194,13 +194,20 @@ function NewTask($suite) {
         foreach ($file in (FileInventory $doc_destination).GetEnumerator()) { $manifest.managed_files["$doc_relative/$($file.Key)"] = $file.Value }
     }
     foreach ($directory in @('runtime', 'project', 'temp', 'dotnet-home', 'nuget', 'reports')) { NewDirectory (Join-Path $tests $directory) }
-    foreach ($directory in @('Assets', 'Config', 'Library\Artifacts', 'Intermediate\BuildCache', 'Saved', 'Build', '.ailu')) {
+    foreach ($directory in @('Assets', 'Assets\Scenes', 'Config', 'Library\Artifacts', 'Intermediate\BuildCache', 'Saved', 'Build', '.ailu')) {
         NewDirectory (Join-Path $manifest.project $directory)
     }
+    $scene_template = Join-Path $worktree 'Engine\Res\ProjTemplate\empty\Assets\Scenes\Main.almap'
+    $startup_scene = if (Test-Path -LiteralPath $scene_template -PathType Leaf) { 'project://Scenes/Main.almap' } else { '' }
     WriteJson (Join-Path $manifest.project 'Peripheral.ailuproject') @{
         _file_version = 1; _project_name = "Peripheral-$task"; _engine_version = ''; _project_guid = [guid]::NewGuid().ToString();
-        _company_name = 'LocalValidation'; _startup_scene = ''; _asset_directory = 'Assets'; _config_directory = 'Config';
+        _company_name = 'LocalValidation'; _startup_scene = $startup_scene; _asset_directory = 'Assets'; _config_directory = 'Config';
         _library_directory = 'Library'; _intermediate_directory = 'Intermediate'; _saved_directory = 'Saved'; _build_directory = 'Build'
+    }
+    if ($startup_scene) {
+        $scene = ReadJson $scene_template
+        $scene._header._guid = [guid]::NewGuid().ToString()
+        WriteJson (Join-Path $manifest.project 'Assets\Scenes\Main.almap') $scene
     }
     foreach ($file in @('EngineConfig.json', 'EditorConfig.json', 'dock_layout.json', 'imgui.ini')) {
         Copy-Item -LiteralPath (Join-Path $worktree "Editor\$file") -Destination (Join-Path $manifest.runtime $file)
@@ -241,7 +248,7 @@ PowerShell:
 
 Configure uses cmake --preset debug; Build uses cmake --build --preset build-debug in the Worktree.
 Build may select -targets @('AiluHeadTool','RhiDeviceCapsSmoke') for environment verification.
-Editor uses the private runtime cwd AND --dock-layout to avoid writing Editor/dock_layout.json.
+Editor uses the private runtime cwd, --editor-user-dir AND --dock-layout to avoid writing Editor/dock_layout.json.
 Mcp requires a live matching session and uses explicit --project. Configure the client with the Mcp command; do not edit a global MCP config.
 "@
     [IO.File]::WriteAllText((Join-Path $tests 'START-HERE.md'), $launch, [Text.UTF8Encoding]::new($false))
@@ -371,7 +378,7 @@ switch ($action) {
         if ($command_args.Count) { throw 'Editor arguments are fixed; use an audited task runner via Invoke for custom acceptance tests' }
         $editor = Join-Path $manifest.binaries 'out\editor\bin\x64\debug\Editor.exe'
         InvokeTaskProcess $suite $manifest Desktop $editor @((Join-Path $manifest.project 'Peripheral.ailuproject'),
-            '--dock-layout', (Join-Path $manifest.runtime 'dock_layout.json'))
+            '--editor-user-dir', $manifest.runtime, '--dock-layout', (Join-Path $manifest.runtime 'dock_layout.json'))
     }
     'PrepareMcp' {
         # Existing NuGet packages are an input-only fallback. All restored/new state stays under the task's NUGET_PACKAGES.

@@ -46,7 +46,7 @@ Integration resolution:
 
 复用 `Scripts/Parallel/PeripheralWorkspace.ps1` 和 `Peripheral.Common.ps1`，禁止另建一套 workspace 管理器。当前脚本要求 suite 是 `F:\AiluEngine\Parallel` 的直属子目录、PS 7.2+、可用本地 SDK/Jolt 版本及 FreeType 2.13.3 provider；初始化会复制共享只读 provider。实际命令以本地脚本为准。
 
-**特别注意**：当前实现会复制旧 `AiluEngine_AI_Peripheral_Sprint` 文档并生成其 task name 映射。为避免启动旧任务，使用 `native-physics` 等非 `s1/s2/s3` 前缀任务名，在各 worktree 直接打开本计划中已提交的 README。`START-HERE.md` 只当环境指引；其旧任务文档/权限不适用于本任务。如果本地旧文档目录不存在，集成者做最小参数化（plan relative path + task→README 映射，默认保持旧行为），不改 SDK/锁/清理机制；必须验证旧用法没有被破坏。不要伪造旧目录以让脚本通过。
+**特别注意**：当前实现会复制旧 `AiluEngine_AI_Peripheral_Sprint` 文档并生成其 task name 映射。为避免启动旧任务，使用 `native-physics` 等非 `s1/s2/s3` 前缀任务名，在各 worktree 直接打开本计划中已提交的 README。`START-HERE.md` 只当环境指引；其旧任务文档/权限不适用于本任务。S0 已提供 `-plan_relative_path` / `-task_readmes` 最小参数化（默认保持旧行为），不改 SDK/锁/清理机制；必须验证旧用法没有被破坏。不要伪造旧目录以让脚本通过。
 
 S0 完成源码契约、文档 commit 后，由主会话运行（PowerShell，示例以 F 盘现有布局为准；替换实际 repo/provider，先确认路径和空间）：
 
@@ -56,7 +56,7 @@ $tool = Join-Path $repo 'Scripts\Parallel\PeripheralWorkspace.ps1'
 $suite = 'F:\AiluEngine\Parallel\ai-native-gameplay-01'
 $base = (git -C $repo rev-parse HEAD).Trim()
 # HEAD 必须是选定的 S0 共同基线；不得隐式纳入未提交用户修改
-& $tool -action Initialize -repo $repo -suite_root $suite -baseline $base
+& $tool -action Initialize -repo $repo -suite_root $suite -baseline $base -plan_relative_path 'Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan' -task_readmes @{ 'native-physics'='S1-physics/README.md'; 'native-animation'='S2-animation/README.md'; 'native-ui'='S3-ui/README.md' }
 $tasks = @('native-physics', 'native-animation', 'native-ui')
 foreach ($task in $tasks) {
     & $tool -action New -suite_root $suite -task $task
@@ -85,6 +85,8 @@ foreach ($task in $tasks) {
 构建 wrapper 内部为 `cmake --build --preset build-debug`；测试 target 和 executable/args 需从实际 CMake 与 manifest 解析，不照抄占位。不得使用 build-develop。未经确认不要从主仓库直接运行 worktree Editor；MCP 必须明确连接自己的 project/session/PID。不能使用共享的 AiluTestProj、默认布局/配置、全局 MCP session。禁止并行改写 SDK、FetchContent provider、生成文件或同一 build/bin。生成的 `CMakePresets.json` bridge/CMakeUserPresets.json 是本地环境，不入 commit；git add 必须按实际 allowlist，不用 `git add -A`。
 
 现有 wrapper 的 artifact root 为 `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\<suite-id>\<task>\`，即使本任务名字不同也沿用该路径（不要直接改校验硬编码）。每个 milestone/run 建子目录；所有产物不入 Git。S4 集成证据单独写 `F:\AiluEngine\TestArtifacts\AI-Native-Gameplay\integration\<run-id>\`。
+
+S0 已针对当前 Editor 补齐 wrapper 的 `--editor-user-dir <runtime>`，仅 cwd 不足以隔离用户状态；New 在基线含 Empty 模板时为项目准备独立 startup scene。现有 suite 的等价修正及来源记录在根 progress。
 
 S0 要核对 worktree/index、submodule revision、CMakeCache/preset、生成代码、bin、project GUID/AssetDB、Cook/DDC、日志、MCP pipe/session、TEMP、runtime config 实际绝对路径。共享 SDK 只读，禁止修改依赖或在线 setup。脚本默认关闭部分可选渲染设施（Streamline/FSR/OIDN GPU/Tracy），若影响验收由集成者明确补充配置，不能声称所有生产配置已验收。
 

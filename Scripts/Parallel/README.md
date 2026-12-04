@@ -25,7 +25,9 @@ $suite = 'F:\AiluEngine\Parallel\my-sprint'
 只复制必要依赖到全新快照，再设置仅该快照的只读 ACL；原 SDK、主 checkout 和旧 build 的 ACL/文件不变。
 FreeType 禁止联网下载；Jolt 强制检查固定 commit。Streamline、FSR、OIDN GPU、Tracy 默认关闭，不继承旧缓存的 ON。
 
-Sprint 文档单独快照到 `instructions`，记录来源和 SHA256；它可能含协调者尚未提交的计划，与共同源码基线分开标注。
+可通过 Initialize 的 `-plan_relative_path` 和 `-task_readmes`（任务名到计划内 README 的 hashtable）选择其他已存在的计划；省略时保留旧 Sprint 映射。参数写入 suite，New 从 suite 读取，旧 suite 自动回退旧行为。自定义计划不继承旧 S1–S7 权限。
+
+计划文档单独快照到 `instructions`，记录来源和 SHA256；它可能含协调者尚未提交的计划，与共同源码基线分开标注。
 若共同基线已包含计划，任务保留其已提交版本。
 
 ## 为指定任务创建 Worktree
@@ -59,6 +61,8 @@ Git 创建/初始化操作应串行执行，CPU 编写与运行可在创建后�
 | Editor config/layout/log/cwd | `<证据根>\<task>\runtime` |
 | TEMP、.NET home、NuGet、报告 | `<证据根>\<task>\temp` / `dotnet-home` / `nuget` / `reports` |
 | MCP obj、bin、session | `<build>\mcp-obj` / `<artifacts>\mcp` / `<project>\.ailu\editor_session.json` |
+
+Editor wrapper 显式传 `--editor-user-dir <runtime>` 和私有 `--dock-layout`，仅设置 cwd 不足以隔离新版 Editor 配置。New 在基线含 Empty 模板时复制其 Main 场景并分配独立 GUID/启动 URI；旧基线缺模板时保留空项目行为。
 
 AHT 根据目录层数找源码，不能把它的 exe 直接移到任意 staging 目录。不要把整个 Engine/Ext、AHT、源码或测试项目 Junction 到其他 Worktree。
 允许读取 OneDrive Cloud Reparse 来源；可写环境拒绝路径别名。
