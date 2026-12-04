@@ -2,6 +2,8 @@
 
 ## Current Milestone
 
+**Execution STOPPED_BY_USER / handoff-only (2026-12-05):** 用户要求三个领域在最近安全检查点停止、整理交接与恢复提示词。三者已确认停止新增工作。此前继续推进/构建窗口通知不再生效；恢复须用户明确指示。当前只收集各owner交接，不新增实现、编译、测试或Editor启动。Gate历史成绩保持原状，不因停止而补记PASS。
+
 S0-M0 **PASS**。当前：S1/S2 的 M1 交付验证与领域修复；S3 M1 **PASS (approved_glue)**，已允许其独立 M2。S4 未启动。已发布共享 SHA、当前 blocker 和证据见 [shared-m1-repair.md](shared-m1-repair.md) 及 integration-reviews。用户最新要求：合批修改、减少中间编译、只做必要正确性测试。
 
 ## Progress
