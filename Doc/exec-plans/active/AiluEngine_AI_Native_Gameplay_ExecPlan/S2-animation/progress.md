@@ -164,6 +164,19 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   Every unloaded-metadata, public cold-load, full structure and new-process oracle is retained. No fallback to parent caches or reference prewarming.
 - Diagnostics source is uncompiled/unexecuted in this worktree; no new full build. Shared Editor lifecycle validation remains Integration-owned and pending.
 
+## Integrated Editor lifecycle run · 2026-12-04
+
+- Authorized evidence `integration-shared/m1-shared-20261204-02/editor-lifecycle-01/animation-editor-02/report.json` was independently read:
+  `result=PASS`, `phase=complete`, 183 checks, zero failed assertions. This records fixture-body checks only.
+- Integration reports the real Editor process subsequently exited with `0xC0000005` after Allocator::PrintLeaks. Overall lifecycle validation remains **FAIL**;
+  it is not M1 acceptance, normal shutdown, visual acceptance, or UAF proof. Integration is capturing a native stack with its installed CDB.
+- Domain audit: previous/retained Clip Refs and actual editors/probes are stack-local; the earlier publication listener has an RAII unsubscribe guard.
+  UI refresh can transfer old nodes and raw-this closures to UIManager's deferred-destroy queue, cleared by its normal update/destruction.
+  No fixture-owned UI/render advancement was added to mask the failure.
+- Separate candidate owner chain: AnimationClipLibrary keeps static strong Clip Refs from all handler-load paths; ResourceMgr runtime release does not clear it.
+  Clip HeapVectors deallocate through the engine allocator. This is an observed lifetime risk, not a confirmed crash cause; await the native stack.
+  No shared lifecycle or library semantics have been changed. The CPU-child failure is recorded separately until evidence establishes its cause.
+
 ## Next Step
 
 1. Integration reviews the WIP branch and S2-IR-001/002/003/004, provides its shared source commit SHA (including dedicated new test target links).
@@ -197,7 +210,8 @@ Preview/3D import/trim, runtime snapshots/events/assertions remain later S2 gate
 ## Outcomes
 
 S2 M1 implementation WIP is reviewable; baseline and Debug receipts are available. M1 **not PASS**, M2/M3 untouched.
-Only S2 source/tests/docs are committed; no shared implementation, generated edits, presets, logs, SDK or temporary glue.
+Only S2 source/tests/docs and the normal AHT-generated AnimationEvent reflection outputs are committed.
+No shared implementation, manually edited generated files, presets, logs, SDK or temporary glue are committed.
 No merge/push, main/other worktree edits, Editor/Player process termination or dependency setup/update.
 
 ## Resume Protocol
