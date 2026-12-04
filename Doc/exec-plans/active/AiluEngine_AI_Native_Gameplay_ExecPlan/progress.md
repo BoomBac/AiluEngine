@@ -137,3 +137,7 @@ S1/S2 M1 owner checkpoints and shared requests received: 2c913265 / 069a8c98. Bo
 Successor verified actual HEADs/branches/dirty state and manifests. Shared prerequisite repair is now IMPLEMENTING; see [shared-m1-repair.md](shared-m1-repair.md). S1/S2 remain BLOCKED; S3 M1 remains unaccepted. No M2/S4 started. Owners received authorized coordination messages; no domain worktree was edited.
 
 共享修复已保存候选提交并纳入 integration-shared 私有验证上下文；未构建、未发布 owner 应用许可。新增 UI 测试批准见 3bcdbd27 / integration-reviews/S3-IR-003.md。各领域最新测试检查点与真实失败记录见 shared-m1-repair.md。
+
+### Current M1 coordination · 2026-12-04 22:35 HKT
+
+Shared production repair and private validation now complete for initial S1/S2 prerequisites. S1 bundle574d owner applied/CPU463/defaultDebug PASS; new public placement/bridge IR004/005 in progress. S2 bundle4ac5f634 approved after CPU/cold child/native lifecycle183 AND exit0/defaultDebug PASS; owner remaining binding/public M1 acceptance required. S3 ab52b7b5 review NEEDS_CHANGE for two concrete lifetime/input-validation bugs; M1 reopened and M2 waits. Current evidence and release provenance: shared-m1-repair.md and integration-reviews/S1-M1.md, S2-M1.md, S3-M1.md. S4 NOT_STARTED. Earlier handoff-only statements are historical.
