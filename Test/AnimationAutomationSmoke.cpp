@@ -2,6 +2,7 @@
 #include "Animation/BlendSpace.h"
 #include "Animation/Clip.h"
 #include "Assets/Asset.h"
+#include "Assets/AssetDocument.h"
 #include "Assets/AssetRegistry.h"
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationAssetService.h"
@@ -19,6 +20,7 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Texture.h"
+#include "Render/Mesh.h"
 #include "Scene/Scene.h"
 
 #include <Windows.h>
@@ -246,6 +248,52 @@ namespace
         return sprites;
     }
 
+    void TestPreviewDependencyHeader(EditorAutomationService &service, const Vector<String> &sprites)
+    {
+        auto &resources = ResourceMgr::Get();
+        // An empty real SkeletonMesh supplies registered preview metadata only. This does not claim renderability, import validity or Cook acceptance.
+        const auto preview = resources.CreateAndSaveAsset("project://Animation/PreviewHeaderMetadata.alasset",
+                                                        MakeRef<Render::SkeletonMesh>("PreviewHeaderMetadata"));
+        Require(preview._success && preview._asset != nullptr && preview._asset->_asset_type == Render::SkeletonMesh::StaticType(),
+                "CPU handler persists real SkeletonMesh preview identity metadata for header classification only");
+        const Guid preview_guid = preview._asset->GetGuid();
+        const String uri = "project://Animation/PreviewDependency.alasset";
+        Create(service, "animation_clip", uri, ClipBody(sprites));
+        Asset *asset = resources.GetAsset(uri);
+        auto *clip = asset != nullptr ? asset->As<AnimationClip>() : nullptr;
+        Require(clip != nullptr && !preview_guid.IsEmpty(), "dedicated Sprite Clip and nonempty registered preview identity exist");
+        const Guid clip_guid = asset->GetGuid();
+        clip->PreviewMeshGuid(preview_guid);
+        asset->MarkModified();
+        for (u32 save_index = 0u; save_index < 2u; ++save_index)
+        {
+            Save(service, uri);
+            const Path path = ResourceMgr::GetResSysPath(uri);
+            AssetDocumentHeader header;
+            Require(LoadAssetDocumentHeader(path.wstring(), header) && header._guid == clip_guid.ToString() &&
+                        header._asset_type == AnimationClip::StaticType()->FullName(), "independent saved Clip header retains its original GUID and type");
+            JsonArchive archive;
+            Require(archive.LoadFromString(Read(path)), "independent full Clip document parses after handler save");
+            AnimationClipAssetDocument document;
+            archive >> document;
+            Require(document._header._guid == clip_guid.ToString() && document._preview_mesh_guid == preview_guid &&
+                        document._sprite_frames.size() == sprites.size(), "saved document retains PreviewMesh GUID separately from Sprite frames");
+            std::map<Guid, EAssetDependencyType> dependencies;
+            for (const auto &dependency : header._dependencies)
+                Require(dependencies.emplace(dependency._guid, dependency._type).second, "handler save does not duplicate Clip header dependency identities");
+            Require(dependencies.size() == sprites.size() + 1u, "first and repeated saves retain exactly three Sprite dependencies and one preview dependency");
+            for (size_t index = 0u; index < sprites.size(); ++index)
+            {
+                const Guid sprite_guid(sprites[index]);
+                const auto dependency = dependencies.find(sprite_guid);
+                Require(document._sprite_frames[index]._sprite == sprite_guid && dependency != dependencies.end() &&
+                            dependency->second == EAssetDependencyType::kRuntime, "real Sprite frame reference remains a runtime dependency after every save");
+            }
+            const auto preview_dependency = dependencies.find(preview_guid);
+            Require(preview_dependency != dependencies.end() && preview_dependency->second == EAssetDependencyType::kBuild,
+                    "AnimationClip handler saves PreviewMesh as build-only dependency (S2-IR-003 regression)");
+        }
+    }
     void TestCreation(EditorAutomationService &service, const fs::path &root, const Vector<String> &sprites, const Vector<String> &clips)
     {
         RejectCreate(service, root, CreateArgs("animation_clip", "project://Animation/ReadOnly.alasset", ClipBody(sprites)), "read-only creation",
@@ -544,6 +592,7 @@ int main(int argc, char **argv)
                 TestControllerPatch(service, controller, clips);
                 TestClipBlendPatch(service, clips[0], blend1, sprites, clips);
                 TestAnimator(controller, clips[0]);
+                TestPreviewDependencyHeader(service, sprites);
                 Vector<String> uris = clips;
                 uris.insert(uris.end(), {controller, blend1, blend2});
                 RecordExpected(service, root, uris);

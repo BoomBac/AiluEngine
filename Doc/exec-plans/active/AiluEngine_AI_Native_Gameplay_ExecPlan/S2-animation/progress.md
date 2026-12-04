@@ -43,13 +43,22 @@ Implemented in S2 allowlist:
   Await an explicit approved SHA; no shared patch, cherry-pick or temporary glue applied.
 - D007: Diagnostics retain at most 128 items with diagnostics_truncated; a separate error state prevents omitted errors from being interpreted as success.
 
+- D008: User authorized direct messages to Integration. New coordinator chat 01a24117-c99d-7863-9dda-89df4b0fa64b supplied detailed IR002/003 review semantics through chat;
+  S2 did not read other Agent worktrees. Shared SHA still pending; no new full build while only preparing domain fixtures.
+- D009: New-save header fixture classifies real PreviewMesh identity separately from renderability/Cook; editor lifecycle tests separate actual cached-pointer/content oracles
+  from AssetEditor probe notification counts. No compiler/test/visual PASS may be inferred from prepared test source.
+
+- D010: Integration approved only the BlendSpaceAssetEditor.h test namespace + Debug-harness friend delta in document commit
+  3bcdbd27dae13af4d3cb821b34fa63969afe35e3. Verified the commit identity in the common Git object store; no other worktree was read and no document cherry-pick was made.
+  This approval is not the shared source SHA; source/harness integration and M1 acceptance remain pending.
+
 ## Surprises & Discoveries
 
 - Existing handlers already persist Clip/Sprite frames/events/root motion, Controller structure, Blend samples and real asset references.
   No new asset handler or format is needed for creation.
 - Controller Editor replaced Idle/Run/Attack names with motion names during ReadFromAsset. Removed the six-line overwrite block in S2 scope;
   runtime open/save confirmation still pending.
-- Existing Clip handler classifies preview mesh as runtime dependency; BuildAssetGraph then adds an additional build edge without canceling the runtime edge.
+- Existing Clip handler classifies preview mesh as runtime dependency; BuildAssetGraph retains both body build-input and header runtime edges.
   S2-IR-003 proposes the minimal correction for new and legacy documents.
 - AssetEditor listens to reload only. PublishEditedAsset replaces its object and only emits registry publication, leaving cached domain editor pointers stale.
   S2-IR-002 is necessary before production patch registration. Existing animation editor changes already mark Asset dirty, so current dirty rejection is usable.
@@ -81,6 +90,7 @@ Validation context: `domain_only_no_shared_glue`. No approved glue hash exists, 
 | Missing-DLL initial attempt | FAIL before test entry; baseline.err.log. Runtime-only correction receipt: test-runtime-deployment.json |
 | AnimationAuthoringSmoke | Source prepared; NOT_RUN, needs approved shared CMake target S2-IR-001 |
 | AnimationAutomationSmoke / public asset.create workflow | Source prepared; NOT_RUN, needs approved dispatch/registration/target and lifecycle fix |
+| AnimationEditorLifecycleSmoke | Source prepared, NOT_RUN; requires approved shared source and existing harness hook; three Debug-only domain friends, BlendSpace approval 3bcdbd27 |
 | Real Editor asset open/save/reopen / Animator / Prefab / dependency closure | NOT_RUN; shared patches pending, not satisfied by Debug compilation or baseline tests |
 | Screenshot / numerical preview / visual acceptance | NOT_RUN; no Editor/GPU launched; preview depth belongs to M3 after prior gates PASS |
 
@@ -96,11 +106,18 @@ No baseline test run is proof of the new domain authoring oracle; new fixture ex
 - Approval/provenance: user chose shared-commit route; no approved commit supplied yet. No temporary glue. Do not apply shared hunks yourself.
 - These block M1 public-workflow/editor/closure acceptance. Existing unit regressions and compilation do not satisfy that gate.
 
+- Integration owner: **S2-IR-004** existing Editor test-harness source/invocation hook. BlendSpace header test-access scope is separately approved by 3bcdbd27 (documentation only).
+
 Requests and reviewable exact shared hunks: [integration-request.md](integration-request.md).
+
+- Follow-up preparation complete: new-save Clip header regression and real-editor lifecycle fixture sources are prepared on top of WIP 069a8c98.
+  Current shared SHA is still absent; these new tests are NOT_RUN and no new full compilation was started.
+  Repeated Sprite GUIDs in one Clip can duplicate existing header dependencies; Integration records that independent behavior as a follow-up, outside this patch scope.
+  Integration review supersedes the original IR003 Clip-branch placement; classification must happen in AddHeaderReferences after body refs exist.
 
 ## Next Step
 
-1. Integration reviews the WIP branch and S2-IR-001/002/003, provides its shared commit SHA (including dedicated new test target links).
+1. Integration reviews the WIP branch and S2-IR-001/002/003/004, provides its shared source commit SHA (including dedicated new test target links).
 2. Confirm approval/provenance and coordinate explicit application of that shared commit; preserve task presets and all existing S2 code.
 3. Run wrapper Check; wrapper Build -targets AnimationAuthoringSmoke,AnimationAutomationSmoke and applicable shared regression targets.
 4. Invoke native/Automation fixtures through wrapper Cpu with fresh evidence directories under manifest.tests; fix actual failures in S2 scope.
@@ -114,6 +131,19 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
 See README for out-of-scope features. Current M1 candidate does not claim live Controller hot reload, per-field Animator Prefab revert,
 root-motion descriptor completeness, inferred condition satisfiability, Editor visual acceptance, Cook/Player or S4 integration.
 Preview/3D import/trim, runtime snapshots/events/assertions remain later S2 gates, not completed by this handoff.
+
+## Follow-up source handoff
+
+- AnimationAutomationSmoke adds TestPreviewDependencyHeader: two actual saves and independent header/document reads, PreviewMesh=kBuild and distinct Sprite runtime refs.
+- AnimationEditorLifecycleSmoke.h/.cpp implements Run(EditorApp &, fresh_output) for the existing Integration-owned joined Editor test harness.
+  Three real editor cached-pointer/content and Controller working-copy assertions are distinct from independent base AssetEditor Probe notification counts.
+- Guards cover same-asset idempotent Open (without losing dirty edits), clean dirty-after-publication refresh, exactly-once explicit reload, Save/reopen,
+  repeated Close/Open, failed Open, destruction/post-close publication and earlier-callback destruction of an already-copied later observer.
+- BlendSpace clean patch replaces a sample with a distinct AlternateClip GUID; the content check is not a same-reference no-op.
+- Output is a structured per-operation/check report.json in a fresh manifest.tests directory; visual/input/capture/UAF-proof limits are explicit.
+- Only Debug test-forward/friend declarations were added to the three domain headers; no runtime state, listener counters, generated or shared files were edited.
+- All new checks are NOT_RUN; source preparation/static checks do not replace compilation, execution, Editor acceptance or M1 PASS.
+- No new full build was started after Integration requested fixture-only preparation. Prior 16/16 + 31/31 and Debug receipts describe the earlier candidate context.
 
 ## Outcomes
 
