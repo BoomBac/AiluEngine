@@ -63,6 +63,8 @@ namespace Ailu
             bool SetEntityEnabled(ECS::Entity entity, bool enabled);
             bool IsDescendantOf(ECS::Entity entity, ECS::Entity potential_ancestor) const;
             bool Reparent(ECS::Entity child, ECS::Entity new_parent, bool keep_world_transform = true);
+            // Restore a same-Scene command snapshot, including an unparented entity and its exact sibling position.
+            bool RestoreHierarchy(ECS::Entity child, const ECS::CHierarchy &before, const Transform *local_transform);
             bool Detach(ECS::Entity child, bool keep_world_transform = true);
             bool RenameEntity(ECS::Entity entity, const String& new_name);
             u64 StructureRevision() const { return _structure_revision; }
