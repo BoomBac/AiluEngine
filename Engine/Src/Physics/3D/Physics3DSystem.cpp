@@ -1,4 +1,5 @@
 #include "Physics/3D/Physics3DSystem.h"
+#include "Physics/3D/Physics3DAuthoring.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include <algorithm>
@@ -46,41 +47,64 @@ namespace Ailu::ECS
                    a._layer == b._layer && a._mask == b._mask && a._continuous == b._continuous;
         }
         Physics3DResult Invalid(const char *message) { return {EPhysics3DError::kInvalidArgument, message}; }
-        Physics3DResult Describe(Register &r, Entity entity, Entity root, Physics3DBodyDesc &desc)
+        Physics3DResult DescribeCandidate(Register &r, Entity entity, Entity root, Physics3DBodyDesc &desc,
+                                          Physics3DConfigurationDiagnostic &diagnostic, const Physics3DAuthoringConfiguration *candidate)
         {
-            if (!r.IsAlive(entity) || !r.IsEntityEnabled(entity) || !r.IsComponentEnabled<TransformComponent>(entity) ||
-                !r.IsComponentEnabled<CCollider>(entity) || (r.HasComponent<CRigidBody>(entity) && !r.IsComponentEnabled<CRigidBody>(entity)))
-                return {EPhysics3DError::kInvalidState, "inactive entity or missing/disabled 3D component"};
+            const auto fail = [&](const char *code, const char *path, const char *suggestion, const char *message,
+                                  EPhysics3DError error = EPhysics3DError::kInvalidArgument)
+            {
+                diagnostic = {code, path, suggestion};
+                return Physics3DResult{error, message};
+            };
+            if (!r.IsAlive(entity))
+                return fail("entity_not_found", "", "Resolve a live entity GUID.", "Entity is not alive", EPhysics3DError::kInvalidState);
+            if (!r.HasComponent<TransformComponent>(entity))
+                return fail("missing_transform", "Transform", "Add Transform.", "Missing Transform", EPhysics3DError::kInvalidState);
+            if (!candidate && !r.HasComponent<CCollider>(entity))
+                return fail("missing_collider", "CCollider", "Add a supported Collider.", "Missing Collider", EPhysics3DError::kInvalidState);
+            if (!r.IsEntityEnabled(entity) || !r.IsComponentEnabled<TransformComponent>(entity) ||
+                (r.HasComponent<CCollider>(entity) && !r.IsComponentEnabled<CCollider>(entity)) ||
+                (r.HasComponent<CRigidBody>(entity) && !r.IsComponentEnabled<CRigidBody>(entity)))
+                return fail("disabled", "enabled", "Enable entity and physics components.", "Disabled physics configuration", EPhysics3DError::kInvalidState);
             if ((r.HasComponent<Collider2DComponent>(entity) && r.IsComponentEnabled<Collider2DComponent>(entity)) ||
                 (r.HasComponent<RigidBody2DComponent>(entity) && r.IsComponentEnabled<RigidBody2DComponent>(entity)))
-                return Invalid("enabled 2D and 3D physics on the same entity");
+                return fail("dimension_conflict", "components", "Disable/remove either 2D or 3D physics.", "enabled 2D and 3D physics on the same entity");
             const auto *transform = r.GetComponent<TransformComponent>(entity);
             if (const auto *hierarchy = r.GetComponent<CHierarchy>(entity); hierarchy && hierarchy->_parent != kInvalidEntity)
             {
-                if (hierarchy->_parent != root || !r.IsAlive(root)) return Invalid("3D bodies require scene-root children or no parent");
+                if (hierarchy->_parent != root || !r.IsAlive(root))
+                    return fail("unsupported_parent", "CHierarchy._parent", "Use no parent or the identity scene root.",
+                                "3D bodies require scene-root children or no parent");
                 const auto *root_transform = r.GetComponent<TransformComponent>(root);
                 if (!root_transform || !SamePosition(root_transform->GetLocalPosition(), Vector3f(0)) ||
                     !SameRotation(root_transform->GetLocalRotation(), Quaternion()) || !UnitRotation(root_transform->GetLocalRotation()) ||
                     root_transform->GetLocalScale() != Vector3f(1))
-                    return Invalid("3D bodies require an identity scene-root transform");
+                    return fail("unsupported_parent", "CHierarchy._parent", "Use an identity scene root.",
+                                "3D bodies require an identity scene-root transform");
             }
             const auto scale = transform->GetLocalScale();
             if (!Finite(scale) || scale.x <= 0 || scale.y <= 0 || scale.z <= 0)
-                return Invalid("3D bodies require finite positive scale on every axis");
+                return fail("invalid_scale", "Transform._scale", "Use finite positive local scale.", "3D bodies require finite positive scale on every axis");
             desc._pose = {transform->GetLocalPosition(), transform->GetLocalRotation()};
             const auto &rotation = desc._pose._rotation;
             const double norm = double(rotation.x) * rotation.x + double(rotation.y) * rotation.y +
                                 double(rotation.z) * rotation.z + double(rotation.w) * rotation.w;
             if (!Finite(desc._pose._position) || std::abs(desc._pose._position.x) > 1.0e6f ||
                 std::abs(desc._pose._position.y) > 1.0e6f || std::abs(desc._pose._position.z) > 1.0e6f || !std::isfinite(norm) || norm == 0)
-                return Invalid("invalid finite origin pose/quaternion");
-            if (!UnitRotation(rotation)) return Invalid("3D Transform requires a normalized quaternion");
-            const auto *collider = r.GetComponent<CCollider>(entity);
-            if (!Finite(collider->_param) || !Finite(collider->_center)) return Invalid("non-finite collider dimensions/center");
+                return fail("invalid_pose", "Transform", "Use a finite bounded position and normalized rotation.", "invalid finite origin pose/quaternion");
+            if (!UnitRotation(rotation))
+                return fail("invalid_rotation", "Transform._rotation", "Normalize the quaternion.", "3D Transform requires a normalized quaternion");
+            const auto *collider = candidate ? &candidate->_collider : r.GetComponent<CCollider>(entity);
+            if (!Finite(collider->_param) || !Finite(collider->_center))
+                return fail("invalid_collider", "CCollider", "Use finite local dimensions/center.", "non-finite collider dimensions/center");
             if (std::abs(collider->_center.x) > 10000 || std::abs(collider->_center.y) > 10000 || std::abs(collider->_center.z) > 10000)
-                return Invalid("local Collider center requires -10000..10000 metres");
-            if (!InRange(collider->_param.x, 0.0001f, 10000)) return Invalid("local Collider half extent/radius requires 0.0001..10000 metres");
-            if (collider->_layer > 31) return Invalid("Collider layer must be 0..31");
+                return fail("invalid_collider", "_center", "Keep local center within -10000..10000 metres.",
+                            "local Collider center requires -10000..10000 metres");
+            if (!InRange(collider->_param.x, 0.0001f, 10000))
+                return fail("invalid_collider", "_param.x", "Use a local radius/half extent in 0.0001..10000 metres.",
+                            "local Collider half extent/radius requires 0.0001..10000 metres");
+            if (collider->_layer > 31)
+                return fail("invalid_collider", "_layer", "Choose a layer in 0..31.", "Collider layer must be 0..31");
             desc._friction = collider->_friction;
             desc._restitution = collider->_restitution;
             desc._is_trigger = collider->_is_trigger;
@@ -92,7 +116,8 @@ namespace Ailu::ECS
             {
                 desc._shape = EPhysics3DShape::kBox;
                 if (!InRange(collider->_param.y, 0.0001f, 10000) || !InRange(collider->_param.z, 0.0001f, 10000))
-                    return Invalid("local Box half extents require 0.0001..10000 metres");
+                    return fail("invalid_collider", "_param", "Use local half extents in 0.0001..10000 metres.",
+                                "local Box half extents require 0.0001..10000 metres");
                 desc._half_extents = collider->_param * scale;
             }
             else if (collider->_type == EColliderType::kSphere)
@@ -104,8 +129,10 @@ namespace Ailu::ECS
             else if (collider->_type == EColliderType::kCapsule)
             {
                 if (collider->_param.z < 0 || collider->_param.z > 2 || std::floor(collider->_param.z) != collider->_param.z)
-                    return Invalid("capsule axis must be 0 (X), 1 (Y) or 2 (Z)");
-                if (!InRange(collider->_param.y, 0, 20000)) return Invalid("local Capsule cylinder height requires 0..20000 metres");
+                    return fail("invalid_collider", "_param.z", "Choose integer axis 0/1/2.", "capsule axis must be 0 (X), 1 (Y) or 2 (Z)");
+                if (!InRange(collider->_param.y, 0, 20000))
+                    return fail("invalid_collider", "_param.y", "Use cylinder segment length in 0..20000 metres.",
+                                "local Capsule cylinder height requires 0..20000 metres");
                 desc._shape = EPhysics3DShape::kCapsule;
                 const auto axis = static_cast<uint8_t>(collider->_param.z);
                 desc._capsule_axis = static_cast<EPhysics3DAxis>(axis);
@@ -116,17 +143,28 @@ namespace Ailu::ECS
                 desc._cylinder_half_height = scale.x == scale.y && scale.y == scale.z ? collider->_param.y * 0.5f * scale.x :
                     static_cast<float>(std::max(0.0, half_height - desc._radius));
             }
-            else return Invalid("unknown collider type");
-            if (const auto *rigid = r.GetComponent<CRigidBody>(entity))
+            else
+                return fail("invalid_collider", "_type", "Choose kBox, kSphere or kCapsule.", "unknown collider type");
+            if (const auto *rigid = candidate ? (candidate->_has_rigidbody ? &candidate->_rigidbody : nullptr) : r.GetComponent<CRigidBody>(entity))
             {
-                if (!Finite(rigid->_velocity) || !Finite(rigid->_angular_velocity)) return Invalid("non-finite Rigidbody velocity/angular velocity");
+                if (!Finite(rigid->_velocity) || !Finite(rigid->_angular_velocity))
+                    return fail("invalid_velocity", "CRigidBody._velocity", "Use finite velocities.", "non-finite Rigidbody velocity/angular velocity");
                 desc._motion = rigid->_motion;
                 desc._mass = rigid->_mass;
                 desc._gravity_scale = rigid->_gravity_scale;
                 desc._allow_sleeping = rigid->_allow_sleeping;
                 desc._continuous = rigid->_continuous;
             }
-            return {};
+            std::string property_path;
+            const auto result = Physics3DWorld::ValidateDescription(desc, &property_path);
+            if (!result)
+                diagnostic = {"invalid_body_description", property_path, "Correct the reported authored/scaled field within Physics3D limits."};
+            return result;
+        }
+        Physics3DResult Describe(Register &r, Entity entity, Entity root, Physics3DBodyDesc &desc)
+        {
+            Physics3DConfigurationDiagnostic diagnostic;
+            return Physics3DAuthoring::Describe(r, entity, root, desc, diagnostic);
         }
     }
 
@@ -705,6 +743,86 @@ namespace Ailu::ECS
         auto applied = it->second._config;
         const auto result = _impl->_world.ReadPose(it->second._handle, applied._pose);
         if (result) description = applied;
+        return result;
+    }
+}
+
+namespace Ailu
+{
+    Physics3DResult Physics3DAuthoring::Describe(ECS::Register &registry, ECS::Entity entity, ECS::Entity scene_root,
+                                               Physics3DBodyDesc &description, Physics3DConfigurationDiagnostic &diagnostic,
+                                               const Physics3DAuthoringConfiguration *candidate)
+    {
+        diagnostic = {};
+        Physics3DBodyDesc proposed;
+        const auto result = ECS::DescribeCandidate(registry, entity, scene_root, proposed, diagnostic, candidate);
+        if (result)
+            description = proposed;
+        return result;
+    }
+
+    Physics3DResult Physics3DAuthoring::FitCollider(const Vector3f &minimum, const Vector3f &maximum, ECS::EColliderType shape,
+                                                  float padding, int axis, ECS::CCollider &collider)
+    {
+        const auto invalid = [](const char *message) { return Physics3DResult{EPhysics3DError::kInvalidArgument, message}; };
+        if (!ECS::Finite(minimum) || !ECS::Finite(maximum) || !std::isfinite(padding) || padding < 0 || axis < -1 || axis > 2)
+            return invalid("Fit requires finite local bounds, nonnegative padding and axis -1/0/1/2");
+        Vector3f half_extents;
+        Vector3f center;
+        bool nonempty = false;
+        for (int component = 0; component < 3; ++component)
+        {
+            if (minimum[component] > maximum[component])
+                return invalid("Fit bounds are inverted");
+            nonempty |= minimum[component] < maximum[component];
+            center[component] = static_cast<float>((double(minimum[component]) + maximum[component]) * 0.5);
+            half_extents[component] = static_cast<float>((double(maximum[component]) - minimum[component]) * 0.5 + padding);
+            // Flat mesh bounds are useful; preserve them conservatively within the native minimum dimension.
+            half_extents[component] = std::max(half_extents[component], 0.0001f);
+        }
+        if (!nonempty)
+            return invalid("Fit requires nonempty local geometry bounds");
+        ECS::CCollider proposed = collider;
+        proposed._type = shape;
+        proposed._center = center;
+        if (shape == ECS::EColliderType::kBox)
+            proposed._param = half_extents;
+        else if (shape == ECS::EColliderType::kSphere)
+            proposed._param = Vector3f(static_cast<float>(std::sqrt(double(half_extents.x) * half_extents.x +
+                double(half_extents.y) * half_extents.y + double(half_extents.z) * half_extents.z)), 0, 0);
+        else if (shape == ECS::EColliderType::kCapsule)
+        {
+            if (axis == -1)
+            {
+                axis = 0;
+                for (int component = 1; component < 3; ++component)
+                {
+                    if (half_extents[component] > half_extents[axis])
+                        axis = component;
+                }
+            }
+            const double first = half_extents[(axis + 1) % 3];
+            const double second = half_extents[(axis + 2) % 3];
+            proposed._param = Vector3f(static_cast<float>(std::sqrt(first * first + second * second)), 2 * half_extents[axis], float(axis));
+        }
+        else
+            return invalid("Fit shape must be Box, Sphere or Capsule");
+        Physics3DBodyDesc local;
+        local._center = proposed._center;
+        local._friction = proposed._friction;
+        local._restitution = proposed._restitution;
+        if (proposed._layer > 31)
+            return invalid("Collider layer must be 0..31");
+        local._layer = static_cast<uint8_t>(proposed._layer);
+        local._shape = shape == ECS::EColliderType::kBox ? EPhysics3DShape::kBox :
+                       shape == ECS::EColliderType::kSphere ? EPhysics3DShape::kSphere : EPhysics3DShape::kCapsule;
+        local._half_extents = proposed._param;
+        local._radius = proposed._param.x;
+        local._cylinder_half_height = shape == ECS::EColliderType::kCapsule ? proposed._param.y * 0.5f : 0;
+        local._capsule_axis = shape == ECS::EColliderType::kCapsule ? static_cast<EPhysics3DAxis>(int(proposed._param.z)) : EPhysics3DAxis::kY;
+        const auto result = Physics3DWorld::ValidateDescription(local);
+        if (result)
+            collider = proposed;
         return result;
     }
 }

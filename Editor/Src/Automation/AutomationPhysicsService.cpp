@@ -1,0 +1,618 @@
+#include "Automation/AutomationPhysicsService.h"
+#include "Assets/AssetDocument.h"
+#include "Automation/AutomationReadModel.h"
+#include "Automation/AutomationTransaction.h"
+#include "Physics/3D/Physics3DAuthoring.h"
+#include "Physics/3D/Physics3DSystem.h"
+#include "Render/Mesh.h"
+#include "Scene/Scene.h"
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <set>
+
+namespace Ailu::Editor
+{
+    namespace
+    {
+        using namespace ECS;
+        using namespace SceneManagement;
+        constexpr size_t kMaxEntities = 128;
+
+        bool Fields(const AutomationObject &arguments, std::initializer_list<StringView> allowed)
+        {
+            return std::all_of(arguments.begin(), arguments.end(),
+                               [&](const auto &entry) { return std::find(allowed.begin(), allowed.end(), entry.first) != allowed.end(); });
+        }
+
+        bool EntityGuids(const AutomationObject &arguments, Vector<Guid> &guids)
+        {
+            const auto it = arguments.find("entity_guids");
+            if (it == arguments.end() || !it->second.IsArray() || it->second.AsArray().empty() || it->second.AsArray().size() > kMaxEntities)
+                return false;
+            std::set<String> unique;
+            for (const auto &value: it->second.AsArray())
+            {
+                if (!value.IsString())
+                    return false;
+                const auto text = value.AsString();
+                if (text.size() != 36 || text[8] != '-' || text[13] != '-' || text[18] != '-' || text[23] != '-')
+                    return false;
+                for (size_t index = 0; index < text.size(); ++index)
+                {
+                    if (index == 8 || index == 13 || index == 18 || index == 23)
+                        continue;
+                    const char value_char = text[index];
+                    if (!((value_char >= '0' && value_char <= '9') || (value_char >= 'a' && value_char <= 'f') || (value_char >= 'A' && value_char <= 'F')))
+                        return false;
+                }
+                Guid guid(text);
+                if (!guid.IsValid() || !unique.insert(guid.ToString()).second)
+                    return false;
+                guids.push_back(guid);
+            }
+            return true;
+        }
+
+        bool Number(const AutomationValue &value, double minimum, double maximum, float &out)
+        {
+            if (!value.IsNumber())
+                return false;
+            const double number = value.AsFloat();
+            if (!std::isfinite(number) || number < minimum || number > maximum)
+                return false;
+            out = static_cast<float>(number);
+            return std::isfinite(out);
+        }
+
+        bool VectorValue(const AutomationValue &value, Vector3f &out)
+        {
+            if (!value.IsArray() || value.AsArray().size() != 3)
+                return false;
+            const auto &array = value.AsArray();
+            return Number(array[0], -1e30, 1e30, out.x) && Number(array[1], -1e30, 1e30, out.y) && Number(array[2], -1e30, 1e30, out.z);
+        }
+
+        String MotionName(EPhysics3DMotion motion)
+        {
+            switch (motion)
+            {
+                case EPhysics3DMotion::kStatic:
+                    return "kStatic";
+                case EPhysics3DMotion::kDynamic:
+                    return "kDynamic";
+                case EPhysics3DMotion::kKinematic:
+                    return "kKinematic";
+                default:
+                    return "invalid";
+            }
+        }
+
+        String ShapeName(EColliderType shape)
+        {
+            switch (shape)
+            {
+                case EColliderType::kBox:
+                    return "kBox";
+                case EColliderType::kSphere:
+                    return "kSphere";
+                case EColliderType::kCapsule:
+                    return "kCapsule";
+                default:
+                    return "invalid";
+            }
+        }
+
+        AutomationValue ColliderValue(const CCollider &collider)
+        {
+            return AutomationValue(AutomationObject{{"_type", AutomationValue(ShapeName(collider._type))},
+                                                    {"_center", ToAutomationValue(collider._center)},
+                                                    {"_param", ToAutomationValue(collider._param)},
+                                                    {"_is_trigger", AutomationValue(collider._is_trigger)},
+                                                    {"_friction", AutomationValue(collider._friction)},
+                                                    {"_restitution", AutomationValue(collider._restitution)},
+                                                    {"_layer", AutomationValue(collider._layer)},
+                                                    {"_mask", AutomationValue(collider._mask)}});
+        }
+
+        AutomationValue Diagnostic(const Guid &guid, const String &code, const String &path, const String &message, const String &suggestion,
+                                   const char *severity = "error")
+        {
+            return AutomationValue(AutomationObject{{"code", AutomationValue(code)},
+                                                    {"severity", AutomationValue(severity)},
+                                                    {"target", AutomationValue(guid.ToString())},
+                                                    {"property_path", AutomationValue(path)},
+                                                    {"message", AutomationValue(message)},
+                                                    {"suggestion", AutomationValue(suggestion)}});
+        }
+
+        template<typename T, typename Read, typename Write>
+        void Field(ComponentDescriptor &descriptor, const char *path, EAutomationValueType type, Read reader, Write writer, Vector<String> enum_values = {})
+        {
+            descriptor._fields.push_back({path, path, type, "Physics3D", std::move(enum_values), true});
+            descriptor._readers.emplace(path, [reader](const void *instance) { return reader(*static_cast<const T *>(instance)); });
+            descriptor._writers.emplace(path,
+                                        [writer](void *instance, const AutomationValue &value)
+                                        {
+                                            T candidate = *static_cast<T *>(instance);
+                                            if (!writer(candidate, value))
+                                                return false;
+                                            *static_cast<T *>(instance) = candidate;
+                                            return true;
+                                        });
+        }
+
+        template<typename T>
+        void FloatField(ComponentDescriptor &descriptor, const char *path, float T::*member, float minimum, float maximum)
+        {
+            Field<T>(
+                    descriptor, path, EAutomationValueType::kFloat, [member](const T &value) { return AutomationValue(value.*member); },
+                    [=](T &component, const AutomationValue &value) { return Number(value, minimum, maximum, component.*member); });
+        }
+
+        template<typename T>
+        void BoolField(ComponentDescriptor &descriptor, const char *path, bool T::*member)
+        {
+            Field<T>(
+                    descriptor, path, EAutomationValueType::kBool, [member](const T &value) { return AutomationValue(value.*member); },
+                    [member](T &component, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        component.*member = value.AsBool();
+                        return true;
+                    });
+        }
+
+        void RegisterDescriptors()
+        {
+            auto &registry = ComponentDescriptorRegistry::Get();
+            if (!registry.Find("Ailu.ECS.CRigidBody"))
+            {
+                ComponentDescriptor body;
+                body._stable_type = "Ailu.ECS.CRigidBody";
+                body._display_name = "Rigid Body 3D";
+                // Cross-field motion/mass/CCD validation belongs at the final transaction boundary, not each scalar write.
+                FloatField(body, "_mass", &CRigidBody::_mass, 0, 1e8f);
+                FloatField(body, "_gravity_scale", &CRigidBody::_gravity_scale, -100, 100);
+                BoolField(body, "_allow_sleeping", &CRigidBody::_allow_sleeping);
+                BoolField(body, "_continuous", &CRigidBody::_continuous);
+                Field<CRigidBody>(
+                        body, "_motion", EAutomationValueType::kEnum, [](const CRigidBody &value) { return AutomationValue(MotionName(value._motion)); },
+                        [](CRigidBody &component, const AutomationValue &value)
+                        {
+                            if (!value.IsString())
+                                return false;
+                            const String name = value.AsString();
+                            if (name == "kStatic")
+                                component._motion = EPhysics3DMotion::kStatic;
+                            else if (name == "kDynamic")
+                                component._motion = EPhysics3DMotion::kDynamic;
+                            else if (name == "kKinematic")
+                                component._motion = EPhysics3DMotion::kKinematic;
+                            else
+                                return false;
+                            return true;
+                        },
+                        {"kStatic", "kDynamic", "kKinematic"});
+                registry.Register(std::move(body));
+            }
+            if (!registry.Find("Ailu.ECS.CCollider"))
+            {
+                ComponentDescriptor collider;
+                collider._stable_type = "Ailu.ECS.CCollider";
+                collider._display_name = "Collider 3D";
+                FloatField(collider, "_friction", &CCollider::_friction, 0, 10);
+                FloatField(collider, "_restitution", &CCollider::_restitution, 0, 1);
+                BoolField(collider, "_is_trigger", &CCollider::_is_trigger);
+                for (const auto &[path, member]: {std::pair{"_center", &CCollider::_center}, std::pair{"_param", &CCollider::_param}})
+                {
+                    Field<CCollider>(
+                            collider, path, EAutomationValueType::kVector, [member](const CCollider &value) { return ToAutomationValue(value.*member); },
+                            [member](CCollider &component, const AutomationValue &value) { return VectorValue(value, component.*member); });
+                }
+                for (const auto &[path, member]: {std::pair{"_layer", &CCollider::_layer}, std::pair{"_mask", &CCollider::_mask}})
+                {
+                    Field<CCollider>(
+                            collider, path, EAutomationValueType::kInteger, [member](const CCollider &value) { return AutomationValue(value.*member); },
+                            [member](CCollider &component, const AutomationValue &value)
+                            {
+                                if (!value.IsInt() || value.AsInt(-1) < 0 || value.AsUInt() > (member == &CCollider::_layer ? 31u : 0xffffffffu))
+                                    return false;
+                                component.*member = static_cast<u32>(value.AsUInt());
+                                return true;
+                            });
+                }
+                Field<CCollider>(
+                        collider, "_type", EAutomationValueType::kEnum, [](const CCollider &value) { return AutomationValue(ShapeName(value._type)); },
+                        [](CCollider &component, const AutomationValue &value)
+                        {
+                            if (!value.IsString())
+                                return false;
+                            const String name = value.AsString();
+                            if (name == "kBox")
+                                component._type = EColliderType::kBox;
+                            else if (name == "kSphere")
+                                component._type = EColliderType::kSphere;
+                            else if (name == "kCapsule")
+                                component._type = EColliderType::kCapsule;
+                            else
+                                return false;
+                            return true;
+                        },
+                        {"kBox", "kSphere", "kCapsule"});
+                registry.Register(std::move(collider));
+            }
+        }
+
+        void Operation(AutomationArray &operations, const char *operation, AutomationObject arguments)
+        {
+            operations.emplace_back(
+                    AutomationValue(AutomationObject{{"operation", AutomationValue(operation)}, {"arguments", AutomationValue(std::move(arguments))}}));
+        }
+
+        void SetField(AutomationArray &operations, const String &guid, const char *type, const char *path, AutomationValue value)
+        {
+            AutomationObject target{{"kind", AutomationValue("component")}, {"entity_guid", AutomationValue(guid)}, {"component_type", AutomationValue(type)}};
+            Operation(operations, "scene.set_property",
+                      {{"target", AutomationValue(std::move(target))}, {"property_path", AutomationValue(path)}, {"value", std::move(value)}});
+        }
+    }// namespace
+
+    bool AutomationPhysicsService::AffectsPhysics(StringView component_type)
+    {
+        return component_type == "Ailu.ECS.CRigidBody" || component_type == "Ailu.ECS.CCollider" || component_type == "Ailu.ECS.TransformComponent" ||
+               component_type == "Ailu.ECS.CHierarchy" || component_type == "Ailu.ECS.RigidBody2DComponent" || component_type == "Ailu.ECS.Collider2DComponent";
+    }
+
+    AutomationResult AutomationPhysicsService::ValidateEntity(Scene &scene, u64 entity)
+    {
+        auto &registry = scene.GetRegister();
+        const auto validate = [&](Entity target) -> AutomationResult
+        {
+            const auto *rigid = registry.GetComponent<CRigidBody>(target);
+            const auto *collider = registry.GetComponent<CCollider>(target);
+            Physics3DResult result;
+            Physics3DConfigurationDiagnostic diagnostic;
+            if (rigid)
+            {
+                SceneRigidBodyComponentDocument document;
+                document.CaptureFrom(*rigid);
+                CRigidBody checked;
+                result = document.ApplyTo(checked);
+                diagnostic = {"invalid_rigidbody", "CRigidBody", "Correct motion/mass/gravity configuration."};
+            }
+            if (result && collider)
+            {
+                SceneColliderComponentDocument document;
+                document.CaptureFrom(*collider);
+                CCollider checked;
+                result = document.ApplyTo(checked);
+                diagnostic = {"invalid_collider", "CCollider", "Correct local shape/material/layer configuration."};
+            }
+            if (result && collider)
+            {
+                Physics3DBodyDesc description;
+                result = Physics3DAuthoring::Describe(registry, target, scene.SceneRoot(), description, diagnostic);
+                if (!result && diagnostic._code == "disabled")
+                    return AutomationResult::Ok(AutomationValue{});// Disabled authored values remain valid, with no body promised.
+            }
+            if (result)
+                return AutomationResult::Ok(AutomationValue{});
+            auto error = AutomationError::Make(AutomationErrors::kInvalidArgument, result._message);
+            error._details.emplace("diagnostics",
+                                   AutomationValue(AutomationArray{Diagnostic(scene.GetEntityGuid(target), diagnostic._code, diagnostic._property_path,
+                                                                              result._message, diagnostic._suggestion)}));
+            return AutomationResult::Fail(std::move(error));
+        };
+        if (!registry.IsAlive(entity))
+            return AutomationResult::Ok(AutomationValue{});
+        auto result = validate(entity);
+        if (!result._success)
+            return result;
+        // A Transform/hierarchy edit may invalidate descendant bodies, including direct children of the Scene root.
+        for (Entity child: registry.EntityView<CCollider>())
+        {
+            if (child != entity && scene.IsDescendantOf(child, entity))
+            {
+                result = validate(child);
+                if (!result._success)
+                    return result;
+            }
+        }
+        return AutomationResult::Ok(AutomationValue{});
+    }
+
+    AutomationResult AutomationPhysicsService::ValidateTransaction(Scene &scene, const AutomationTransaction &transaction,
+                                                                   const HashMap<String, AutomationValue> &temporary_results)
+    {
+        std::set<Guid> targets;
+        for (const auto &operation: transaction._operations)
+        {
+            const auto arguments = ResolveTransactionTempRefs(operation._arguments, temporary_results);
+            if (operation._operation == "scene.set_property")
+            {
+                const auto target_it = arguments.find("target");
+                if (target_it != arguments.end() && target_it->second.IsObject())
+                {
+                    const auto target = ParseTarget(target_it->second.AsObject());
+                    if (target._kind == EAutomationTargetKind::kComponent && AffectsPhysics(target._component_type))
+                        targets.insert(target._entity_guid);
+                }
+            }
+            else if (operation._operation == "scene.reparent_entity" ||
+                     ((operation._operation == "scene.add_component" || operation._operation == "scene.remove_component") &&
+                      arguments.contains("component_type") && AffectsPhysics(arguments.at("component_type").AsString())))
+            {
+                if (arguments.contains("entity_guid"))
+                    targets.insert(Guid(arguments.at("entity_guid").AsString()));
+            }
+        }
+        for (const auto &guid: targets)
+        {
+            const auto result = ValidateEntity(scene, scene.FindEntity(guid));
+            if (!result._success)
+                return result;
+        }
+        return AutomationResult::Ok(AutomationValue{});
+    }
+
+    void AutomationPhysicsService::Register(EditorAutomationRegistry &registry)
+    {
+        RegisterDescriptors();
+        for (const char *name: {"physics.inspect", "physics.validate", "physics.fit_collider", "physics.apply_collider_fit"})
+        {
+            const String method(name);
+            const bool fit = method == "physics.fit_collider" || method == "physics.apply_collider_fit";
+            const bool apply = method == "physics.apply_collider_fit";
+            AutomationMethodDesc desc;
+            desc._name = method;
+            desc._description = fit ? "Fit real mesh local bounds; preview is read-only, apply rechecks revision and uses an Undo transaction."
+                                    : "Inspect authored 3D physics and applied availability without synchronizing or creating bodies.";
+            desc._permission = apply ? EAutomationPermission::kSafeWrite : EAutomationPermission::kReadOnly;
+            desc._run_mode = EAutomationRunMode::kEdit;
+            desc._input_schema.AddParam("entity_guids", "Explicit unique entity GUIDs (1..128).", EAutomationValueType::kArray, true);
+            if (fit)
+            {
+                desc._input_schema.AddParam("shape", "box/sphere/capsule", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("motion", "static/dynamic/kinematic (explicit intent)", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("padding", "Nonnegative local metres.", EAutomationValueType::kFloat);
+                desc._input_schema.AddParam("axis", "-1=longest, 0=X, 1=Y, 2=Z.", EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("overwrite", "Default false: skip existing Collider.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("is_trigger", "Explicit sensor intent; default false.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("scene_guid", "Apply requires the previewed scene asset identity.", EAutomationValueType::kString, apply);
+                desc._input_schema.AddParam("expected_scene_revision", "Apply requires the previewed scene revision.", EAutomationValueType::kInteger, apply);
+            }
+            registry.Register(method, std::move(desc), [fit, apply](EditorAutomationContext &context, const AutomationObject &arguments)
+                              { return fit ? Fit(context, arguments, apply) : Inspect(context, arguments); });
+        }
+    }
+
+    AutomationResult AutomationPhysicsService::Inspect(EditorAutomationContext &, const AutomationObject &arguments)
+    {
+        if (SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating())
+            return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "M1 authoring requires Edit mode; stop Play/Simulate first");
+        Vector<Guid> guids;
+        if (!Fields(arguments, {"entity_guids"}) || !EntityGuids(arguments, guids))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Expected unique valid entity_guids (1..128), with no unknown fields");
+        Scene *scene = SceneMgr::Get().ActiveScene();
+        if (!scene)
+            return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "No active scene");
+        auto &registry = scene->GetRegister();
+        const auto *physics = registry.GetSystem<Physics3DSystem>();
+        AutomationArray bodies;
+        for (const Guid &guid: guids)
+        {
+            const Entity entity = scene->FindEntity(guid);
+            Physics3DBodyDesc description;
+            Physics3DConfigurationDiagnostic diagnostic;
+            const auto result = Physics3DAuthoring::Describe(registry, entity, scene->SceneRoot(), description, diagnostic);
+            const bool created = physics && physics->HasBody(entity);
+            AutomationObject body{{"entity_guid", AutomationValue(guid.ToString())},
+                                  {"configured", AutomationValue(bool(result))},
+                                  {"body_created", AutomationValue(created)},
+                                  {"availability", AutomationValue(created ? "available" : "not_ready")}};
+            AutomationObject authored;
+            if (const auto *collider = registry.GetComponent<CCollider>(entity))
+                authored.emplace("collider", ColliderValue(*collider));
+            if (const auto *rigid = registry.GetComponent<CRigidBody>(entity))
+                authored.emplace("rigidbody", AutomationValue(AutomationObject{{"_motion", AutomationValue(MotionName(rigid->_motion))},
+                                                                               {"_mass", AutomationValue(rigid->_mass)},
+                                                                               {"_gravity_scale", AutomationValue(rigid->_gravity_scale)},
+                                                                               {"_allow_sleeping", AutomationValue(rigid->_allow_sleeping)},
+                                                                               {"_continuous", AutomationValue(rigid->_continuous)}}));
+            body.emplace("authored", AutomationValue(std::move(authored)));
+            AutomationArray diagnostics;
+            if (!result)
+                diagnostics.emplace_back(Diagnostic(guid, diagnostic._code, diagnostic._property_path, result._message, diagnostic._suggestion));
+            AutomationValue applied;
+            if (created)
+            {
+                Physics3DBodyDesc actual;
+                const auto read = physics->ReadBodyDescription(entity, actual);
+                if (read)
+                {
+                    const char *shape = actual._shape == EPhysics3DShape::kBox ? "kBox" : actual._shape == EPhysics3DShape::kSphere ? "kSphere" : "kCapsule";
+                    applied = AutomationValue(AutomationObject{{"shape", AutomationValue(shape)},
+                                                               {"motion", AutomationValue(MotionName(actual._motion))},
+                                                               {"center", ToAutomationValue(actual._center)},
+                                                               {"half_extents", ToAutomationValue(actual._half_extents)},
+                                                               {"radius", AutomationValue(actual._radius)},
+                                                               {"cylinder_half_height", AutomationValue(actual._cylinder_half_height)},
+                                                               {"capsule_axis", AutomationValue(static_cast<u32>(actual._capsule_axis))},
+                                                               {"position", ToAutomationValue(actual._pose._position)},
+                                                               {"rotation", ToAutomationValue(actual._pose._rotation)},
+                                                               {"mass", AutomationValue(actual._mass)}});
+                }
+                else
+                    diagnostics.emplace_back(Diagnostic(guid, "applied_read_unavailable", "applied", read._message, "Retry at the owner safe point."));
+            }
+            body.emplace("applied", std::move(applied));
+            // M1 does not infer creation failure from a stale diagnostic string, nor perform implicit synchronization.
+            body.emplace("diagnostics", AutomationValue(std::move(diagnostics)));
+            bodies.emplace_back(AutomationValue(std::move(body)));
+        }
+        return AutomationResult::Ok(AutomationValue(AutomationObject{{"schema_version", AutomationValue(1u)},
+                                                                     {"source", AutomationValue("authored")},
+                                                                     {"scene_guid", AutomationValue(scene->AssetGuid().ToString())},
+                                                                     {"scene_revision", AutomationValue(scene->EditRevision())},
+                                                                     {"bodies", AutomationValue(std::move(bodies))},
+                                                                     {"truncated", AutomationValue(false)}}));
+    }
+
+    AutomationResult AutomationPhysicsService::Fit(EditorAutomationContext &context, const AutomationObject &arguments, bool apply)
+    {
+        if (SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating())
+            return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "M1 authoring requires Edit mode; stop Play/Simulate first");
+        Vector<Guid> guids;
+        if (!Fields(arguments, {"entity_guids", "shape", "motion", "padding", "axis", "overwrite", "is_trigger", "expected_scene_revision", "scene_guid"}) ||
+            !EntityGuids(arguments, guids) || !arguments.contains("shape") || !arguments.at("shape").IsString() || !arguments.contains("motion") ||
+            !arguments.at("motion").IsString())
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Expected shape, explicit motion and unique entity_guids (1..128)");
+        const String shape_name = arguments.at("shape").AsString(), motion_name = arguments.at("motion").AsString();
+        if ((shape_name != "box" && shape_name != "sphere" && shape_name != "capsule") ||
+            (motion_name != "static" && motion_name != "dynamic" && motion_name != "kinematic"))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unsupported shape or motion intent");
+        const auto shape = shape_name == "box" ? EColliderType::kBox : shape_name == "sphere" ? EColliderType::kSphere : EColliderType::kCapsule;
+        const auto motion = motion_name == "static"    ? EPhysics3DMotion::kStatic
+                            : motion_name == "dynamic" ? EPhysics3DMotion::kDynamic
+                                                       : EPhysics3DMotion::kKinematic;
+        float padding = 0;
+        if (arguments.contains("padding") && !Number(arguments.at("padding"), 0, 10000, padding))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "padding must be finite nonnegative local metres (max 10000)");
+        int axis = -1;
+        if (arguments.contains("axis"))
+        {
+            const auto &value = arguments.at("axis");
+            if (!value.IsInt() || value.AsInt() < -1 || value.AsInt() > 2)
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "axis must be -1/0/1/2");
+            axis = static_cast<int>(value.AsInt());
+        }
+        for (const char *field: {"overwrite", "is_trigger"})
+        {
+            if (arguments.contains(field) && !arguments.at(field).IsBool())
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "overwrite/is_trigger must be booleans");
+        }
+        const bool overwrite = arguments.contains("overwrite") && arguments.at("overwrite").AsBool();
+        const bool trigger = arguments.contains("is_trigger") && arguments.at("is_trigger").AsBool();
+        Scene *scene = SceneMgr::Get().ActiveScene();
+        if (!scene)
+            return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "No active scene");
+        const auto scene_it = arguments.find("scene_guid");
+        if ((apply && scene_it == arguments.end()) || (scene_it != arguments.end() && !scene_it->second.IsString()))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Apply requires scene_guid from preview");
+        if (scene_it != arguments.end() && scene_it->second.AsString() != scene->AssetGuid().ToString())
+            return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "Active scene identity changed since preview");
+        const auto revision_it = arguments.find("expected_scene_revision");
+        if (revision_it != arguments.end() && (!revision_it->second.IsInt() || revision_it->second.AsInt(-1) < 0))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "expected_scene_revision must be a nonnegative integer");
+        if (apply && revision_it == arguments.end())
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Apply requires expected_scene_revision from preview");
+        if (revision_it != arguments.end() && revision_it->second.AsUInt() != scene->EditRevision())
+            return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "Scene changed since preview");
+        AutomationArray proposals, diagnostics, operations;
+        bool valid = true;
+        auto &registry = scene->GetRegister();
+        for (const Guid &guid: guids)
+        {
+            const Entity entity = scene->FindEntity(guid);
+            const auto *existing = registry.GetComponent<CCollider>(entity);
+            AutomationObject proposal{{"entity_guid", AutomationValue(guid.ToString())},
+                                      {"existing_collider", existing ? ColliderValue(*existing) : AutomationValue{}}};
+            if (existing && !overwrite)
+            {
+                proposal.emplace("skipped", AutomationValue(true));
+                proposals.emplace_back(AutomationValue(std::move(proposal)));
+                continue;
+            }
+            const auto *mesh = registry.GetComponent<StaticMeshComponent>(entity);
+            if (entity == kInvalidEntity || !mesh || !mesh->_p_mesh || mesh->_p_mesh->BoundBox().empty())
+            {
+                valid = false;
+                diagnostics.emplace_back(Diagnostic(guid, "missing_mesh_bounds", "StaticMeshComponent", "No loaded mesh local bounds",
+                                                    "Assign/load a mesh with valid local bounds."));
+                continue;
+            }
+            Physics3DAuthoringConfiguration candidate;
+            if (existing)
+                candidate._collider = *existing;
+            if (const auto *rigid = registry.GetComponent<CRigidBody>(entity))
+            {
+                candidate._has_rigidbody = true;
+                candidate._rigidbody = *rigid;
+            }
+            candidate._has_rigidbody |= motion != EPhysics3DMotion::kStatic;
+            candidate._rigidbody._motion = motion;
+            candidate._collider._is_trigger = trigger;
+            const auto &bounds = mesh->_p_mesh->GetBoundBox();
+            auto result = Physics3DAuthoring::FitCollider(bounds._min, bounds._max, shape, padding, axis, candidate._collider);
+            Physics3DConfigurationDiagnostic diagnostic{"invalid_bounds", "StaticMeshComponent", "Correct mesh bounds/padding or choose a supported shape."};
+            Physics3DBodyDesc description;
+            if (result)
+                result = Physics3DAuthoring::Describe(registry, entity, scene->SceneRoot(), description, diagnostic, &candidate);
+            if (!result)
+            {
+                valid = false;
+                diagnostics.emplace_back(Diagnostic(guid, diagnostic._code, diagnostic._property_path, result._message, diagnostic._suggestion));
+                continue;
+            }
+            proposal.emplace("collider", ColliderValue(candidate._collider));
+            proposal.emplace("motion", AutomationValue(MotionName(motion)));
+            proposal.emplace("fit", AutomationValue(shape == EColliderType::kCapsule ? "conservative_local_capsule" : "local_bounds"));
+            if (shape == EColliderType::kCapsule)
+                proposal.emplace("warning", AutomationValue("Capsule encloses local bounds; nonuniform scale retains round-cap semantics "
+                                                            "and may not enclose stretched mesh."));
+            proposals.emplace_back(AutomationValue(std::move(proposal)));
+            const auto *current_rigid = registry.GetComponent<CRigidBody>(entity);
+            if (existing && existing->_type == candidate._collider._type && existing->_center == candidate._collider._center &&
+                existing->_param == candidate._collider._param && existing->_is_trigger == trigger &&
+                ((!candidate._has_rigidbody && !current_rigid) || (current_rigid && current_rigid->_motion == motion)))
+            {
+                proposals.back().SetMember("skipped", AutomationValue(true));
+                proposals.back().SetMember("reason", AutomationValue("unchanged"));
+                continue;
+            }
+            const String entity_guid = guid.ToString();
+            if (!existing)
+                Operation(operations, "scene.add_component",
+                          {{"entity_guid", AutomationValue(entity_guid)}, {"component_type", AutomationValue("Ailu.ECS.CCollider")}});
+            SetField(operations, entity_guid, "Ailu.ECS.CCollider", "_type", AutomationValue(ShapeName(shape)));
+            SetField(operations, entity_guid, "Ailu.ECS.CCollider", "_center", ToAutomationValue(candidate._collider._center));
+            SetField(operations, entity_guid, "Ailu.ECS.CCollider", "_param", ToAutomationValue(candidate._collider._param));
+            SetField(operations, entity_guid, "Ailu.ECS.CCollider", "_is_trigger", AutomationValue(trigger));
+            if (candidate._has_rigidbody)
+            {
+                if (!registry.HasComponent<CRigidBody>(entity))
+                    Operation(operations, "scene.add_component",
+                              {{"entity_guid", AutomationValue(entity_guid)}, {"component_type", AutomationValue("Ailu.ECS.CRigidBody")}});
+                SetField(operations, entity_guid, "Ailu.ECS.CRigidBody", "_motion", AutomationValue(MotionName(motion)));
+            }
+        }
+        if (!valid)
+            operations.clear();// Invalid previews never expose a partially applicable batch.
+        AutomationObject transaction{{"label", AutomationValue("Fit 3D colliders")},
+                                     {"expected_scene_revision", AutomationValue(scene->EditRevision())},
+                                     {"operations", AutomationValue(std::move(operations))}};
+        if (apply)
+        {
+            if (!valid)
+            {
+                auto error = AutomationError::Make(AutomationErrors::kInvalidArgument, "Fit batch invalid; no changes applied");
+                error._details.emplace("diagnostics", AutomationValue(std::move(diagnostics)));
+                return AutomationResult::Fail(std::move(error));
+            }
+            if (transaction.at("operations").AsArray().empty())
+                return AutomationResult::Ok(AutomationValue(AutomationObject{{"applied", AutomationValue(false)}, {"reason", AutomationValue("all_skipped")}}));
+            if (!context._registry)
+                return AutomationResult::Fail(AutomationErrors::kInternalError, "Missing owning Automation registry");
+            return context._registry->Invoke("editor.apply_transaction", context, transaction);
+        }
+        return AutomationResult::Ok(AutomationValue(AutomationObject{{"source", AutomationValue("authored")},
+                                                                     {"valid", AutomationValue(valid)},
+                                                                     {"scene_guid", AutomationValue(scene->AssetGuid().ToString())},
+                                                                     {"scene_revision", AutomationValue(scene->EditRevision())},
+                                                                     {"proposals", AutomationValue(std::move(proposals))},
+                                                                     {"diagnostics", AutomationValue(std::move(diagnostics))},
+                                                                     {"transaction", AutomationValue(std::move(transaction))}}));
+    }
+}// namespace Ailu::Editor
