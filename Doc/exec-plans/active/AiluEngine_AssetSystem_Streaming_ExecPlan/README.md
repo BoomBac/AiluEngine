@@ -1,9 +1,9 @@
 # AiluEngine — Asset System Convergence & Entity Streaming ExecPlan
 
-> Status: NOT STARTED / M0 pending  
-> Scope: 大型基础设施重构，顺序执行，不进行多工作树并行合并。  
-> Baseline: GitHub `BoomBac/AiluEngine`，2026-12-04 审阅；可定位的代码搜索索引提交 `34fc58931e60c8319943f78ff38a4d0e016ff35b`。核心文件另经 master 读取；执行者必须记录实际 checkout SHA。  
-> Delivery: Windows x64 / 现有 RHI；Editor、Player、CPU-only Build Tool。  
+> Status: ACTIVE; milestone state is maintained in progress.md
+> Scope: 大型基础设施重构，顺序执行，不进行多工作树并行合并。
+> Baseline: GitHub `BoomBac/AiluEngine`，2026-12-04 审阅；可定位的代码搜索索引提交 `34fc58931e60c8319943f78ff38a4d0e016ff35b`。核心文件另经 master 读取；执行者必须记录实际 checkout SHA。
+> Delivery: Windows x64 / 现有 RHI；Editor、Player、CPU-only Build Tool。
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
 ## Purpose

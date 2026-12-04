@@ -9,7 +9,7 @@ User scope is M0–M6. Stop after the M6 asset-system acceptance report; M7/M8 r
 
 - Branch: `codex/asset-system-streaming`.
 - Worktree: `C:/Users/BoomBac/.codex/worktrees/asset-system-streaming/AiluEngine`.
-- Starting HEAD: `974fa4a2fed7ed33bf9318813ef369d72138f5bf`. M0 commit recorded below after commit creation.
+- Starting HEAD: `974fa4a2fed7ed33bf9318813ef369d72138f5bf`. M0 source/tests/plan commit: `a4ab93c8`.
 - Task root: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_20261204_01/`; each milestone uses its own M#/ directory.
 - Main checkout unrelated dirty edits were preserved, not copied. Full source inventory: M0/source-dirty-status.txt.
   Overlap includes pending streaming-render M3 changes to Application/GpuCommandWorker/GraphicsContext/RenderPipeline and their architecture docs.
@@ -23,7 +23,7 @@ User scope is M0–M6. Stop after the M6 asset-system acceptance report; M7/M8 r
 
 | Milestone | Status | Commit / evidence |
 |---|---|---|
-| M0 | PASS | m0-audit.md; M0 evidence listed below; commit pending record |
+| M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
 | M1 | NOT STARTED | Current |
 | M2 | NOT STARTED | — |
 | M3 | NOT STARTED | — |
@@ -126,7 +126,7 @@ actual last-pin/old-Ref/fence convergence; M5 must prove no-side-effect document
 
 ## Next Step
 
-Commit reviewed M0 code/tests/plan, record commit, then read README.md, this progress.md and m1-asset-database.md. Implement only M1, with related architecture/source.
+M0 is committed and reviewed. Read README.md, this progress.md and m1-asset-database.md. Implement only M1, with related architecture/source.
 M1 must independently pass its complete acceptance before M2 begins. Keep local build redirection and all new test artifacts on the task F-drive root.
 
 ## Known Follow-ups
