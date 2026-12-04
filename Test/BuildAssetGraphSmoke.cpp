@@ -201,7 +201,7 @@ namespace
             "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
 
         MeshAssetDocument preview_mesh;
-        preview_mesh._header._guid = Guid(kBuildInputGuid);
+        preview_mesh._header._guid = kBuildInputGuid;
         preview_mesh._header._asset_type = "Ailu::Render::Mesh";
         preview_mesh._header._asset_name = "PreviewMesh";
         SaveDocument(root / "Assets/Meshes/preview.almesh", preview_mesh);
