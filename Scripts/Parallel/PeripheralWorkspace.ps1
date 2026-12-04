@@ -6,6 +6,8 @@ param(
     [string] $suite_root = 'F:\AiluEngine\Parallel\ai-peripheral',
     [string] $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
     [string] $baseline = 'HEAD',
+    [string] $plan_relative_path = 'Doc/exec-plans/active/AiluEngine_AI_Peripheral_Sprint',
+    [hashtable] $task_readmes = @{},
     [string] $task,
     [string] $packages,
     [string] $freetype = 'F:\AiluEngine\build\debug\_deps\ailu_freetype-src',
@@ -17,9 +19,54 @@ param(
 )
 . (Join-Path $PSScriptRoot 'Peripheral.Common.ps1')
 
+function ValidatePlanRelativePath([string] $path) {
+    if ([string]::IsNullOrWhiteSpace($path) -or [IO.Path]::IsPathRooted($path) -or $path -match '[:*?<>|"\x00-\x1f]' -or
+        $path -match '(^|[\\/])\.\.?([\\/]|$)' -or $path -match '^[\\/]|[. \\/]$|[. ][\\/]') {
+        throw "Invalid plan-relative path: $path"
+    }
+    return $path.Replace('\', '/')
+}
+
+function ResolvePlanSettings([string] $relative_path, [hashtable] $readmes) {
+    $relative_path = ValidatePlanRelativePath $relative_path
+    $resolved = @{}
+    if ($readmes.Count -eq 0 -and $relative_path -eq 'Doc/exec-plans/active/AiluEngine_AI_Peripheral_Sprint') {
+        foreach ($entry in @{ s1 = 'S1-test-platform'; s2 = 'S2-shader-tools'; s3 = 'S3-asset-editors'; s4 = 'S4-asset-doctor';
+            s5 = 'S5-game-samples'; s6 = 'S6-build-release'; s7 = 'S7-diagnostics' }.GetEnumerator()) {
+            $resolved[$entry.Key] = "$($entry.Value)/README.md"
+        }
+    }
+    foreach ($entry in $readmes.GetEnumerator()) {
+        if ($entry.Key -notmatch '^[a-z][a-z0-9-]{0,39}$') {
+            throw "Invalid task README key: $($entry.Key)"
+        }
+        $resolved[$entry.Key] = ValidatePlanRelativePath $entry.Value
+    }
+    return @{ relative_path = $relative_path; readmes = $resolved }
+}
+
+function ResolveTaskReadme($settings, [string] $task_name, [string] $destination) {
+    $task_key = if ($settings.readmes.ContainsKey($task_name)) { $task_name } else { ($task_name -split '-')[0] }
+    if ($settings.readmes.ContainsKey($task_key)) {
+        return Join-Path $destination $settings.readmes[$task_key]
+    }
+    return 'Environment validation only; no implementation is assigned'
+}
+
 function InitializeSuite {
     $suite_root = FullPath $suite_root
     $repo = FullPath $repo
+    $plan_settings = ResolvePlanSettings $plan_relative_path $task_readmes
+    $plan_source = Join-Path $repo $plan_settings.relative_path
+    if (-not (Test-Path -LiteralPath $plan_source -PathType Container)) {
+        throw "Plan directory missing: $plan_source"
+    }
+    foreach ($readme in $plan_settings.readmes.Values) {
+        if (-not (Test-Path -LiteralPath (Join-Path $plan_source $readme) -PathType Leaf)) {
+            throw "Task README missing: $readme"
+        }
+    }
+    $plan_snapshot = 'instructions/' + (Split-Path $plan_source -Leaf)
     if ([IO.Path]::GetDirectoryName($suite_root) -ne 'F:\AiluEngine\Parallel') { throw 'Suite must be a direct child of F:\AiluEngine\Parallel' }
     if (Test-Path -LiteralPath $suite_root) { throw 'Suite already exists; no files were replaced. Use Status or a new suite_root.' }
     NoReparse $suite_root
@@ -42,6 +89,7 @@ function InitializeSuite {
     foreach ($directory in @('tasks', 'worktrees', 'build', 'artifacts', 'deps', 'instructions')) { NewDirectory (Join-Path $suite_root $directory) }
     NewDirectory $artifact_root
     $suite = @{ schema = 1; id = $suite_id; root = $suite_root; repo = $repo; git_common = $common; baseline = $base_sha;
+        plan_relative_path = $plan_settings.relative_path; task_readmes = $plan_settings.readmes; plan_snapshot = $plan_snapshot;
         artifact_root = $artifact_root; deps = Join-Path $suite_root 'deps'; created_utc = [DateTime]::UtcNow.ToString('o'); state = 'preparing' }
     WriteJson (Join-Path $suite_root 'suite.json') $suite
     WriteJson (Join-Path $artifact_root 'baseline-status.json') @{
@@ -57,11 +105,10 @@ function InitializeSuite {
     if ($jolt_sha -ne 'e77f175595e64cb44218cc9d9d56fc365ad0e36a') { throw 'Unexpected Jolt revision' }
     WriteJson (Join-Path $artifact_root 'dependencies-sha256.json') (FileInventory $suite.deps)
     MakeReadOnly $suite.deps
-    $plan_source = Join-Path $repo 'Doc\exec-plans\active\AiluEngine_AI_Peripheral_Sprint'
-    CopyFresh $plan_source (Join-Path $suite_root 'instructions\AiluEngine_AI_Peripheral_Sprint')
+    CopyFresh $plan_source (Join-Path $suite_root $plan_snapshot)
     WriteJson (Join-Path $suite_root 'instructions\provenance.json') @{
         source = $plan_source; baseline = $base_sha; note = 'Documentation snapshot from coordinator working tree; not committed source baseline';
-        sha256 = FileInventory (Join-Path $suite_root 'instructions\AiluEngine_AI_Peripheral_Sprint')
+        sha256 = FileInventory (Join-Path $suite_root $plan_snapshot)
     }
     $suite.state = 'ready'
     WriteJson (Join-Path $suite_root 'suite.json') $suite
@@ -129,14 +176,20 @@ function NewTask($suite) {
     WriteJson (Join-Path $worktree 'CMakeUserPresets.json') @{ version = 6;
         configurePresets = @(@{ name = 'debug'; inherits = 'upstream-debug'; binaryDir = $build.Replace('\', '/'); cacheVariables = $cache });
         buildPresets = @(@{ name = 'build-debug'; configurePreset = 'debug'; configuration = 'Debug'; jobs = 2 }) }
-    $doc_relative = 'Doc/exec-plans/active/AiluEngine_AI_Peripheral_Sprint'
+    $doc_relative = if ($suite.ContainsKey('plan_relative_path')) { $suite.plan_relative_path }
+        else { 'Doc/exec-plans/active/AiluEngine_AI_Peripheral_Sprint' }
+    $readmes = if ($suite.ContainsKey('task_readmes')) { $suite.task_readmes } else { @{} }
+    $plan_settings = ResolvePlanSettings $doc_relative $readmes
+    $doc_relative = $plan_settings.relative_path
+    $snapshot = if ($suite.ContainsKey('plan_snapshot')) { ValidatePlanRelativePath $suite.plan_snapshot }
+        else { 'instructions/AiluEngine_AI_Peripheral_Sprint' }
     $doc_destination = Join-Path $worktree $doc_relative
     if (Test-Path -LiteralPath $doc_destination) {
         # A committed plan wins; do not overwrite it with the coordinator's snapshot.
         $manifest.plan_source = 'committed baseline'
     }
     else {
-        CopyFresh (Join-Path $suite.root 'instructions\AiluEngine_AI_Peripheral_Sprint') $doc_destination
+        CopyFresh (Join-Path $suite.root $snapshot) $doc_destination
         $manifest.plan_source = 'coordinator documentation snapshot; see suite instructions/provenance.json'
         foreach ($file in (FileInventory $doc_destination).GetEnumerator()) { $manifest.managed_files["$doc_relative/$($file.Key)"] = $file.Value }
     }
@@ -161,11 +214,7 @@ function NewTask($suite) {
     $manifest.state = 'ready'
     WriteJson $manifest_path $manifest
     $tool = Join-Path $PSScriptRoot 'PeripheralWorkspace.ps1'
-    $task_plans = @{ s1 = 'S1-test-platform'; s2 = 'S2-shader-tools'; s3 = 'S3-asset-editors'; s4 = 'S4-asset-doctor';
-        s5 = 'S5-game-samples'; s6 = 'S6-build-release'; s7 = 'S7-diagnostics' }
-    $task_key = ($task -split '-')[0]
-    $task_plan = if ($task_plans.ContainsKey($task_key)) { Join-Path $doc_destination "$($task_plans[$task_key])\README.md" }
-        else { 'Environment validation only; no S1-S7 implementation is assigned' }
+    $task_plan = ResolveTaskReadme $plan_settings $task $doc_destination
     $launch = @"
 # Task: $task
 Baseline: $($suite.baseline)
@@ -174,8 +223,8 @@ Branch: $branch
 Plan provenance: $($manifest.plan_source)
 Task README: $task_plan
 
-Environment preparation only. S1-S7 have NOT been started.
-When separately authorized to implement, read AGENTS.md, the Sprint PARALLEL_PROTOCOL.md, your task README/progress and current milestone.
+Environment preparation only. Implementation has NOT been started.
+When separately authorized to implement, read AGENTS.md, the plan PARALLEL_PROTOCOL.md, your task README/progress and current milestone.
 Use only this Worktree and task write allowlist. Do not commit the managed CMakePresets bridge, user presets or copied plan snapshot.
 Shared SDK snapshots are read-only. Do not run setup or build-develop. Do not launch Editor/Player/GPU tests outside the resource wrapper.
 
