@@ -4,6 +4,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "UI/UIFramework.h"
+#include "Render/Shader.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -49,7 +50,8 @@ int main(int argc, char **argv)
     const bool job_lifecycle_mode = argc > 1 && std::string_view(argv[1]) == "--job-lifecycle";
     namespace fs = std::filesystem;
     const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path run_parent = job_lifecycle_mode && argc > 2 ? fs::path(argv[2]) : fs::path(L"F:/AiluEngine/TestArtifacts/EditorProjectLauncher/EngineRuntimeBaseSmoke");
+    const fs::path run_parent = argc > 2 && (job_lifecycle_mode || failure_argument == "--artifact-root") ? fs::path(argv[2]) :
+        fs::path(L"F:/AiluEngine/TestArtifacts/EditorProjectLauncher/EngineRuntimeBaseSmoke");
     const fs::path run_root = run_parent / ("run-" + std::to_string(run_id));
     fs::create_directories(run_root);
     fs::current_path(run_root);

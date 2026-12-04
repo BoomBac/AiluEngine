@@ -11,6 +11,7 @@
 #include "Assets/AssetDocument.h"
 
 #include "Framework/Common/Path.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
 #include "Project/Project.h"
@@ -222,20 +223,42 @@ namespace Ailu::Build
             const String relative = logical_uri.substr(scheme_end + 3u);
             if (!PackageManifestReader::IsSafeDataPath(relative))
                 return {};
-            const fs::path root = scheme == "engine://" ? engine_root : project_root;
-            const fs::path document_path = root / ToWChar(relative);
+            const fs::path root = fs::absolute(scheme == "engine://" ? engine_root : project_root).lexically_normal();
+            const fs::path document_path = root / PathUtils::FromUtf8(relative);
             JsonDocument document;
             if (!ReadJson(document_path.wstring(), document) || !document.IsObject() ||
                 !document.HasMember("_file") || !document["_file"].IsString())
                 return {};
-            const fs::path input(ToWChar(String(document["_file"].GetString(), document["_file"].GetStringLength())));
-            fs::path source = document_path.parent_path() / input;
-            if (!fs::is_regular_file(source))
-                source = root / input;
-            const String source_relative = PathUtils::FormatFilePath(PathUtils::ToUtf8(source.lexically_relative(root)));
-            if (!PackageManifestReader::IsSafeDataPath(source_relative))
+            const String input_text(document["_file"].GetString(), document["_file"].GetStringLength());
+            String source_scheme = scheme;
+            fs::path source_root = root;
+            fs::path source;
+            if (input_text.find("://") != String::npos)
+            {
+                String source_uri;
+                if (!ResourceMgr::TryNormalizeAssetUri(input_text, source_uri) ||
+                    (!source_uri.starts_with("engine://") && !source_uri.starts_with("project://")))
+                    return {};
+                source_scheme = source_uri.starts_with("engine://") ? "engine://" : "project://";
+                source_root = fs::absolute(source_scheme == "engine://" ? engine_root : project_root).lexically_normal();
+                source = source_root / PathUtils::FromUtf8(source_uri.substr(source_scheme.size()));
+            }
+            else
+            {
+                fs::path input;
+                if (!PathUtils::TryPathFromUtf8(input_text, input))
+                    return {};
+                source = (document_path.parent_path() / input).lexically_normal();
+                if (!fs::is_regular_file(source))
+                    source = source_root / input;
+            }
+            source = source.lexically_normal();
+            const String source_relative = PathUtils::FormatFilePath(PathUtils::ToUtf8(source.lexically_relative(source_root)));
+            const fs::path physical_relative = fs::weakly_canonical(source).lexically_relative(fs::weakly_canonical(source_root));
+            if (!PackageManifestReader::IsSafeDataPath(source_relative) ||
+                !PackageManifestReader::IsSafeDataPath(PathUtils::FormatFilePath(PathUtils::ToUtf8(physical_relative))))
                 return {};
-            return scheme + source_relative;
+            return source_scheme + source_relative;
         }
 
         bool RecipeVariantInManifest(const Render::PsoRecipeArtifact &recipe, const PackageManifest &manifest,
@@ -369,7 +392,7 @@ namespace Ailu::Build
             if (separator == String::npos)
                 return false;
             domain = StringUtils::ToLowerAscii(text.substr(0u, separator));
-            relative = fs::path(ToWChar(text.substr(separator + 3u))).generic_string();
+            relative = PathUtils::FormatFilePath(PathUtils::ToUtf8(PathUtils::FromUtf8(text.substr(separator + 3u))));
             return (domain == "engine" || domain == "project") &&
                    PackageManifestReader::IsSafeDataPath(relative);
         }
@@ -1084,9 +1107,30 @@ namespace Ailu::Build
                     !shader_document.HasMember("_file") || !shader_document["_file"].IsString() ||
                     !ParseRelativeUri(asset._logical_path, domain, relative_document))
                 { error = "invalid packaged Shader document"; return false; }
-                const String relative_source = (fs::path(relative_document).parent_path() /
-                    fs::path(ToWChar(shader_document["_file"].GetString()))).lexically_normal().generic_string();
-                const String logical_source = StringUtils::ToLowerAscii(domain + "://" + relative_source);
+                const String input_text(shader_document["_file"].GetString(), shader_document["_file"].GetStringLength());
+                const bool has_source_uri = input_text.find("://") != String::npos;
+                String source_uri = input_text;
+                if (!has_source_uri)
+                {
+                    fs::path input;
+                    if (!PathUtils::TryPathFromUtf8(input_text, input) || input.is_absolute() || input.has_root_name() || input.has_root_directory())
+                    {
+                        error = "PACKAGE_SHADER_KEY_MISSING: invalid source path";
+                        return false;
+                    }
+                    source_uri = domain + "://" + PathUtils::FormatFilePath(
+                        PathUtils::ToUtf8(PathUtils::FromUtf8(relative_document).parent_path() / input));
+                }
+                String normalized_uri, logical_source;
+                if (!ResourceMgr::TryNormalizeAssetUri(source_uri, normalized_uri) ||
+                    !PathUtils::NormalizeLogicalAssetUri(normalized_uri, logical_source) ||
+                    (!logical_source.starts_with("engine://") && !logical_source.starts_with("project://")))
+                {
+                    error = "PACKAGE_SHADER_KEY_MISSING: invalid source URI";
+                    return false;
+                }
+                logical_source = StringUtils::ToLowerAscii(logical_source);
+                const String relative_source = logical_source.substr(logical_source.find("://") + 3u);
                 const u32 expected_type = is_ray ? 2u : is_compute ? 1u : 0u;
                 const auto shader = std::find_if(manifest._shaders.begin(), manifest._shaders.end(),
                     [&](const auto &record) { return StringUtils::ToLowerAscii(record._logical_path) == logical_source; });

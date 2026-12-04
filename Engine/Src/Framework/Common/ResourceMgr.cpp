@@ -1,6 +1,7 @@
 #include "Src/Assets/AssetDocumentHelpers.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Animation/SkeletonAsset.h"
+#include "Animation/Clip.h"
 #include "Assets/DerivedDataCache.h"
 #include "Framework/Parser/AssetParser.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
@@ -1163,6 +1164,8 @@ namespace Ailu
                 while (!_pending_artifact_cleanup_guids.empty())
                         _pending_artifact_cleanup_guids.pop();
 
+                // Runtime drains resource/worker jobs before this boundary; release legacy clip owners before Allocator shutdown.
+                AnimationClipLibrary::Clear();
                 _default_font.reset();
                 {
                     std::unique_lock runtime_lock(_runtime_resources_mutex);

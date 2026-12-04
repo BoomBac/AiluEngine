@@ -1902,6 +1902,12 @@ add_custom_command(TARGET ResourceRegistrationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ResourceRegistrationSmoke>"
     VERBATIM)
 add_dependencies(ailu_test_targets ResourceRegistrationSmoke)
+add_executable(ShaderCookUriSmoke EXCLUDE_FROM_ALL ShaderCookUriSmoke.cpp)
+ailu_configure_test_target(ShaderCookUriSmoke)
+add_custom_command(TARGET ShaderCookUriSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderCookUriSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets ShaderCookUriSmoke)
 
 # VFX M1 CPU simulation and production Automation/Authoring acceptance (no graphics device).
 add_executable(VfxSimulationSmoke EXCLUDE_FROM_ALL VfxSimulationSmoke.cpp)

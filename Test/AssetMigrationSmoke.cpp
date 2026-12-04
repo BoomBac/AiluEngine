@@ -1,4 +1,5 @@
 #include "Assets/AssetHandlers.h"
+#include "Assets/DerivedDataCache.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/PrefabAsset.h"
 #include "Scene/PrefabSystem.h"

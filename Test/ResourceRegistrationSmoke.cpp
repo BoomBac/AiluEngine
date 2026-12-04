@@ -1,3 +1,4 @@
+#include "Animation/Clip.h"
 #include "Assets/Asset.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/ScriptAsset.h"
@@ -285,6 +286,24 @@ namespace
         Require(!engine_handle.IsValid() && !resources.GetRef<ScriptAsset>(engine_uri) && resources.GetAssetGuid(shared.get()).IsEmpty(),
                 "surviving engine alias unregisters cleanly after project unmount");
     }
+    void CheckClipShutdown(ResourceMgr &resources)
+    {
+        auto clip = MakeRef<AnimationClip>();
+        clip->Name("AssetStreamingShutdown");
+        clip->SpriteTrack().AddFrame({0.0f, Guid("11234567-89ab-cdef-0123-456789abcdef")});
+        Weak<AnimationClip> clip_observer = clip;
+        AnimationClipLibrary::AddClip(clip);
+        clip.reset();
+        Require(!clip_observer.expired(), "legacy library retains the clip before runtime resource release");
+        resources.BeginShutdown();
+        resources.Drain();
+        resources.ReleaseRuntimeResources();
+        Require(clip_observer.expired(), "runtime release destroys legacy clip payload before Allocator shutdown");
+        Require(AnimationClipLibrary::Begin() == AnimationClipLibrary::End(), "runtime release empties every legacy clip owner");
+        clip_observer.reset();
+        resources.ReleaseRuntimeResources();
+        Require(AnimationClipLibrary::Begin() == AnimationClipLibrary::End(), "repeated runtime resource release remains safe");
+    }
 }
 
 int wmain(int argc, wchar_t **argv)
@@ -332,6 +351,7 @@ int wmain(int argc, wchar_t **argv)
         CheckReentrantNotification(ResourceMgr::Get());
         CheckThrowingNotifications(ResourceMgr::Get());
         CheckUnmountAliases(ResourceMgr::Get());
+        CheckClipShutdown(ResourceMgr::Get());
         std::cout << "ResourceRegistrationSmoke PASS checks=" << s_checks << '\n';
     }
     catch (const std::exception &error)

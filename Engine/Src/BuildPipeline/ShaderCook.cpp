@@ -2,6 +2,7 @@
 #include "BuildPipeline/BuildPipeline.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Common/Utils.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/D3DShaderCompiler.h"
@@ -162,18 +163,46 @@ namespace Ailu::Build
             {
                 if (!node._package_required || (!node._type.ends_with("::Shader") && !node._type.ends_with("::ComputeShader") &&
                     !node._type.ends_with("::RayTracingShader"))) continue;
-                const fs::path root = node._domain == EAssetDomain::kEngine ? engine_root : project_root;
+                const fs::path root = fs::absolute(node._domain == EAssetDomain::kEngine ? engine_root : project_root).lexically_normal();
                 const String uri = ToChar(node._logical_path);
                 const fs::path document = root / ToWChar(uri.substr(uri.find("://") + 3));
                 for (const auto &input : node._build_inputs)
                 {
-                    fs::path source = document.parent_path() / input;
-                    if (!fs::is_regular_file(source)) source = root / input;
-                    const String relative = source.lexically_relative(root).generic_string();
-                    if (!PackageManifestReader::IsSafeDataPath(relative)) throw std::runtime_error("shader input escapes root");
-                    const String logical_source = (node._domain == EAssetDomain::kEngine ? "engine://" : "project://") + relative;
+                    fs::path source_root = root;
+                    String source_scheme = node._domain == EAssetDomain::kEngine ? "engine://" : "project://";
+                    const String input_text = PathUtils::ToUtf8(fs::path(input));
+                    fs::path source;
+                    if (input_text.find("://") != String::npos)
+                    {
+                        String source_uri;
+                        if (!ResourceMgr::TryNormalizeAssetUri(input_text, source_uri) ||
+                            (!source_uri.starts_with("engine://") && !source_uri.starts_with("project://")))
+                            throw std::runtime_error("invalid shader input URI");
+                        source_scheme = source_uri.starts_with("engine://") ? "engine://" : "project://";
+                        const String source_relative = source_uri.substr(source_scheme.size());
+                        source_root = fs::absolute(source_scheme == "engine://" ? engine_root : project_root).lexically_normal();
+                        source = source_root / PathUtils::FromUtf8(source_relative);
+                    }
+                    else
+                    {
+                        source = (document.parent_path() / input).lexically_normal();
+                        if (!fs::is_regular_file(source))
+                            source = root / input;
+                    }
+                    source = source.lexically_normal();
+                    String relative = PathUtils::ToUtf8(source.lexically_relative(source_root));
+                    std::replace(relative.begin(), relative.end(), '\\', '/');
+                    // Physical resolution only validates containment; logical shader keys retain the source alias used by runtime lookup.
+                    const fs::path physical_source = fs::weakly_canonical(source);
+                    const fs::path physical_root = fs::weakly_canonical(source_root);
+                    String physical_relative = PathUtils::ToUtf8(physical_source.lexically_relative(physical_root));
+                    std::replace(physical_relative.begin(), physical_relative.end(), '\\', '/');
+                    if (!PackageManifestReader::IsSafeDataPath(relative) || !PackageManifestReader::IsSafeDataPath(physical_relative))
+                        throw std::runtime_error("shader input escapes root");
+                    const String logical_source = source_scheme + relative;
                     inputs.emplace(logical_source, source);
-                    if (node._type.ends_with("::RayTracingShader")) ray_inputs.insert(logical_source);
+                    if (node._type.ends_with("::RayTracingShader"))
+                        ray_inputs.insert(logical_source);
                 }
             }
             wchar_t compiler_path[32768]{};
