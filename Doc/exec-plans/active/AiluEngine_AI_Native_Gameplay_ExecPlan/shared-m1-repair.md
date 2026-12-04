@@ -1,0 +1,71 @@
+# M1 shared repair and validation
+
+## Purpose / Scope / Non-goals
+Unblock S1/S2 M1 with shared commits; review S3 exact temporary glue and required tests. Do not accept domain WIP or start S4.
+
+## Architecture Constraints
+Integration owns shared code. Domain owners alone edit their worktrees. Use PeripheralWorkspace integration-shared, build-debug, private F: artifacts and wrapper locks.
+No public writer relaxation, copied SDK ownership, blanket AssetEditor publication refresh, SDK changes or shared presets commits.
+
+## Baseline / Relevant Files
+Integration 8abe11a52d81c1e33583d52bc7247137d0dda6e9, clean. S1 2c913265; S2 069a8c98; S3 8d2c21e7 with 21 dirty/untracked entries.
+Integration-shared 187c0ffd; only managed presets dirty. All suite/task manifests ready and preserve baseline ef805796.
+Shared entry points: AutomationCommand/SceneCommands/Transaction/WriteService, AssetEditor, AssetHandlers, BuildAssetGraph, Test/CMakeLists.
+
+## Target Outcome / Milestones / Current Milestone
+Current: shared M1 prerequisite IMPLEMENTING. Independently validate generic recovery, S1 registration/final validation/source closure, S2 publication/dependency/dispatch/source closure.
+Supply exact common and domain-specific shared SHAs; owners apply and record provenance. Domain M1 remains blocked until all required acceptance passes.
+
+## Progress
+- Re-read handoff, global protocol/contract and current three reviews. Actual HEADs unchanged; S3 shared dirty files grew since handoff.
+- Requested owners update provenance/tests; S1/S2 asked to defer new full builds while shared batch is prepared.
+- Generic transaction recovery/details and 3D component snapshot restoration implementation in progress; NOT BUILT/NOT VALIDATED.
+
+## Decision Log
+- Failed rollback preserves actual revision and original cause plus rollback_failures, state_restored and undone_operation_indices.
+- Undo retries only pending children. A failed execute with residual state retains a recovery-only history entry; successful recovery cannot redo the failed transaction.
+- CRigidBody/CCollider contain numerical values, no SDK ownership. Capture exact prior value and enabled state; do not run strict new-authoring validation during removal restoration.
+- A historical scalar value rejected by its strict writer remains a reported partial rollback; do not loosen writers or falsely claim restoration.
+- Domain WIP may be imported only into private integration-shared validation context. Shared commit deltas must exclude domain code; this is not S4 integration.
+
+## Surprises & Discoveries
+UI progress still says A/B unapplied while actual shared source is dirty; owner must reconcile, no external overwrite.
+
+## Validation
+Read-only HEAD/branch/dirty/manifests checked. Runtime/build tests NOT_RUN. Wrapper integration-shared Check exit0; durable state/approval receipt: F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/resume-20261204-01/receipt.json.
+
+## Blockers / Next Step
+Complete shared code and focused failure oracles, stage private WIP context, then minimum explicit target links/tests and default build-debug. Update reviews with exact SHAs only after verification.
+
+## Known Follow-ups / Outcomes
+S3 HUD lifetime tests and Button false foreground negative remain required. All three M1 gates unaccepted; no M2 or S4.
+
+## Resume Protocol
+Read README/progress/current reviews/this file, then actual status and current owner requests. Preserve all existing dirty state and failed evidence.
+
+## Shared implementation checkpoints (not yet released)
+
+- Generic recovery: `4811d23d02de5af76836cea4fbf55e8c0e738024`; existing AutomationError overload correction: `d7ca554d77c381df1eeb19a4d6060ec914b47f9c`.
+- Animation scoped publication + preview collection: `8de9cb00c839d6c2d5c1934ab8352312cc7eb7df`.
+- Private validation tree has explicit staging merges of S1 `2c913265`, S2 `069a8c98`, updated S1 test checkpoint `b905dc56` and S2 tests `4efd3ec4`.
+- Shared-only staging deltas: S1 registration/final-validation/CMake `d2737ca9b178844ea8aa89e68c3959022ab70d7e`; S2 dispatch/targets `f25c85a2573b30eb9885b38babea07bd4052f3a8`.
+- None of these candidates is an M1 PASS or S4 merge. Do not apply an individual registration commit without common prerequisites.
+- Integration-shared has validation-only S3 B + negative dirty hunks in BuildAssetGraph.cpp/BuildAssetGraphSmoke.cpp, recorded in m1-shared-20261204-01/context.json; keep them out of S1/S2 shared commit deltas.
+- Current additional uncommitted staging source: Debug-only Animation lifecycle CLI/harness/CMake, awaiting owner 3-argument Run(app, fresh_output, expected_project) correction.
+- Owner task manifests isolate native-animation vs integration-shared projects. The lifecycle fixture will strictly compare an explicit manifest.project; do not connect another task's project to satisfy a hardcoded test guard.
+- Shared build driver prepared at integration-shared/m1-shared-20261204-01/build_shared.py; not launched yet. It Configure/Builds through PeripheralWorkspace and records complete logs/exit codes.
+
+## Additional approvals and owner facts
+
+`3bcdbd27dae13af4d3cb821b34fa63969afe35e3` approves S3 B-negative and IR003 exact temporary test glue and scoped S2 BlendSpaceAssetEditor.h test friend. See S3-IR-003 review.
+S3 owner applied both with provenance, linked incremental targets, and reported native owner fixture failing at Scene Save; later lifecycle checks have not passed.
+S3 actual preview loses nontext controls; a trial ObjectId cache change was reverted. Visual M1 gate remains FAIL, not waived.
+S2 repeated-sprite header dependency dedup is a known independent follow-up; current new-save fixture deliberately uses three distinct Sprite GUIDs and two saves.
+
+## Validation checkpoint · first shared build
+
+All four task wrapper Check calls PASS; receipt: resume-20261204-01/workspace-checks.json. The earlier coordinator appended d5fef698 after the initial 8abe snapshot; that documentation commit was preserved as an ancestor of new work.
+Private Configure PASS. First target batch FAIL at Physics3DAuthoringAutomationSmoke link: MultiComponentEditor.obj unresolved g_pCommandMgr (LNK2001/LNK1120). Engine and shared Automation sources compiled; no new CPU fixture ran. S1 was asked to supply its own minimal standalone-test host symbol, matching existing VFX/Animation/UI smokes. Full log retained in m1-shared-20261204-01/target-build.log.
+S2 test updates 5a72f638 and fb939c72 remove hardcoded-owner output/project assumptions with explicit expected_project/expected_tests guards; must apply fb939c72 before running Integration CPU fixtures.
+Shared Debug lifecycle entry is 03d4cd79e6cf5fc3e35c70cfe47638c8f1a2ecd1; requires owner test source and paired --animation-editor-lifecycle / --animation-editor-project.
+Delivery verification uses task-artifact temporary indices, not owner worktrees. Physics candidate chain applies cleanly. Animation chain had an adjacent registration include conflict because private staging also contains Physics; resolved only in the temporary delivery index by replaying exact Animation include/Register on its own parent. Final delivery will be a shared-only bundle per owner with no cross-domain service source dependency. No owner application authorization issued yet.

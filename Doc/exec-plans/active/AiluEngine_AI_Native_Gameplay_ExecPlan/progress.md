@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-S0-M0 · **PASS**（2026-12-04）。本轮 S1/S2/S3 M1 请求审批已结束，按用户要求交接给新 Integration 协调者；接手入口 [HANDOFF.md](HANDOFF.md)。所有领域 M1 仍未通过。
+S0-M0 · **PASS**（2026-12-04）。接任协调者正在实施和验证 M1 共享前置修复，当前执行记录见 [shared-m1-repair.md](shared-m1-repair.md)。所有领域 M1 仍未通过；M2/S4 未启动。
 
 ## Progress
 
@@ -131,3 +131,9 @@ S1/S2 M1 owner checkpoints and shared requests received: 2c913265 / 069a8c98. Bo
 ### Post-handoff S3 update
 
 仅记录待接手消息：integration-reviews/S3-post-handoff.md。negative test delta hash 3584d560...尚未审批；owner 报告 Dark preview 非文字控件缺失，UIRenderer ObjectId guard 配对验证中，未确认修复。M1 仍不放行，本会话不继续新审批/实现。
+
+### Integration resumed · 2026-12-04
+
+Successor verified actual HEADs/branches/dirty state and manifests. Shared prerequisite repair is now IMPLEMENTING; see [shared-m1-repair.md](shared-m1-repair.md). S1/S2 remain BLOCKED; S3 M1 remains unaccepted. No M2/S4 started. Owners received authorized coordination messages; no domain worktree was edited.
+
+共享修复已保存候选提交并纳入 integration-shared 私有验证上下文；未构建、未发布 owner 应用许可。新增 UI 测试批准见 3bcdbd27 / integration-reviews/S3-IR-003.md。各领域最新测试检查点与真实失败记录见 shared-m1-repair.md。
