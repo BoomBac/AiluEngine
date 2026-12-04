@@ -344,3 +344,12 @@ without that membership, a reloaded instance cannot resolve property overrides. 
 Packaged Player enters SceneMgr Play mode after loading its startup scene and before its first tick/camera bind. This ordinary startup
 path drives scripts and Physics3D; the opt-in shared delivery runner asserts the mode instead of being its only activator. Player stops
 render recording and waits for GPU completion before releasing its own pipeline, then uses normal Application/EngineRuntime shutdown.
+
+
+## Current creation-failure observation
+
+`Physics3DSystem::ReadCreationFailure(Register&, Entity, Physics3DResult&)` is an owner-thread, read-only observation of a completed failed body-creation/setup attempt. It never synchronizes or creates a World/Body. Success requires the same Register identity, full live Entity handle, no pending deletion or existing Body, and a freshly described configuration matching the saved canonical creation description. Dynamic initial velocity/angular velocity inputs must still match. A miss leaves the output unchanged; an old diagnostic log string is not evidence of a current failure.
+
+The existing System owner retains native World-initialization/CreateBody/initial-velocity failure results. Synchronization prunes changed/removed configurations; success clears the failure. Changed owner/runtime/root binding, Stop and Clear discard it; Clone starts without failures. Repeated unchanged Initialize calls do not erase the last valid observation. This is runtime observation, not serialized component state or a second physics validation implementation.
+
+`physics.inspect` preserves configured/body_created/authored/applied distinctions. A valid configuration not yet synchronized remains `not_ready` without a creation-failure claim. A matching failed native attempt reports `availability:creation_failed` with diagnostic `body_creation_failed` and stable `physics_error` category (for example capacity or sdk). Once configuration changes, the old failure is unavailable until a new attempt; a successful normal synchronization restores available Body state. Public reads never trigger that attempt themselves.
