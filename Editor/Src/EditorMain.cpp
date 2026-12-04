@@ -817,6 +817,8 @@ int WINAPI WinMain(
                                             benchmark_capture || profile_capture || submission_profile_capture || exit_after_frames ||
                                             !smoke_plugin_path.empty() || launcher_shell || rhi_baseline))
             throw std::invalid_argument("animation-editor-lifecycle cannot be combined with other lifecycle modes");
+        if (animation_editor_lifecycle && graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kHiddenCompat)
+            throw std::invalid_argument("animation-editor-lifecycle requires hidden-compat graphics");
         if (rhi_baseline && !profile_capture)
             throw std::invalid_argument("rhi-baseline requires profile-capture");
         if (list_tests && run_tests)
@@ -872,6 +874,11 @@ int WINAPI WinMain(
         run_id = startup_batch._run_id;
         if (report_path.empty())
             report_path = startup_batch._report_path;
+    }
+    if (animation_editor_lifecycle)
+    {
+        context._batch = true;
+        context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
     }
     if (vfx_preview_lifecycle)
     {
