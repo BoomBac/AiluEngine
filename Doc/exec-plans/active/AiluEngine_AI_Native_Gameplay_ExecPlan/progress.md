@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-S0-M0 · **PASS**（2026-12-04）。当前处理共享接口协调：已收到 S3 M1 开始及 S3-IR-001/002 请求；M1 尚未验收。其他领域以各自 owner 最新交接为准。
+S0-M0 · **PASS**（2026-12-04）。本轮 S1/S2/S3 M1 请求审批已结束，按用户要求交接给新 Integration 协调者；接手入口 [HANDOFF.md](HANDOFF.md)。所有领域 M1 仍未通过。
 
 ## Progress
 
@@ -86,7 +86,7 @@ SDK inventory 文件 SHA256：`89D53E09769EFCEBAC588B3973F551A9277A0A18D2ABF6641
 
 ## Next Step
 
-当前 S3：按 [integration-decisions.md](integration-decisions.md) 完成 001 的真实 adapter/本地 glue 验证，并提交 002-A/B 的可审查 diff；更新领域进度。其余独立会话启动提示仍见 [agent-start.md](agent-start.md)，下表保留环境实际路径。
+按用户要求交接：新协调者先读 [HANDOFF.md](HANDOFF.md) 和最新 integration-reviews，核对各领域当前状态后继续。下表保留实际路径；原始独立会话提示见 agent-start.md。
 每个 Agent 先读取根契约/进度及自己的当前 milestone，检查 manifest/HEAD/Check，再开始自己的 M1。
 
 | Task | 实际 Worktree | 分支 |
@@ -125,3 +125,5 @@ S1/S2 M1 owner checkpoints and shared requests received: 2c913265 / 069a8c98. Bo
 ### User handoff request
 
 用户要求本轮审批结束后交接给更强模型。当前审批详见 integration-reviews/S1-M1.md、S2-M1.md、S3-IR-002.md；无生产共享源码修改、无新 shared production SHA。Integration 自有 integration-shared 工作树仅 New/Configure 完成，未构建。下一协调者从 HANDOFF.md 恢复；本轮不继续扩展共享实现。
+
+交接入口已生成：HANDOFF.md。审批固定点 6721ac8c3b9966bcb44ae5ef5595cad926433869；本文/交接文档随后纯文档提交。新的协调者核对真实 HEAD 后继续，共享修复尚未实现，无后台构建运行。

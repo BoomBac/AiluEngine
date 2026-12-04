@@ -101,6 +101,10 @@ Mesh/Compound/Convex Collider、PhysicsMaterialAsset 持久化扩展、复杂 Jo
 - 领域 Agent：读 AGENTS → 本 README（只需全局契约）→ PARALLEL_PROTOCOL → 自己的 README + progress + 当前 milestone → 相关 architecture 与源码。不要加载其它领域的完整里程碑。
 - Context compaction 前记录实际 SHA、当前检查点、已完成变更、下一条可执行命令、证据和 blocker。恢复后核对工作树、suite manifest、前置 PASS；不得凭聊天记忆跳过 gate。
 
+## Coordinator handoff
+
+2026-12-04 接任 Integration Agent 从 [HANDOFF.md](HANDOFF.md) 开始；当前审批索引见 [integration-decisions.md](integration-decisions.md)。S0 PASS 不代表各领域 M1 PASS。
+
 ## Start Here
 
 1. 将本目录放到 `Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/`，在干净集成分支上提交文档。用户已有 dirty changes 不得自动纳入。
