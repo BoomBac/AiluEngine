@@ -27,6 +27,7 @@
 #include <process.h>
 #include <algorithm>
 #include <cmath>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -481,6 +482,8 @@ namespace
 
 int main(int argc, char **argv)
 {
+    std::cout << std::unitbuf;
+    std::cerr << std::unitbuf;
     bool allocator_started = false, log_started = false, time_started = false, jobs_started = false, scene_started = false;
     const auto cleanup = [&]()
     {
@@ -582,12 +585,15 @@ int main(int argc, char **argv)
         const DWORD executable_size = GetModuleFileNameW(nullptr, executable, MAX_PATH);
         if (executable_size == 0u || executable_size == MAX_PATH)
             throw std::runtime_error("Cannot resolve owned smoke executable.");
+        std::cout << "PHASE allocator initialization\n";
         Allocator::Init();
         allocator_started = true;
         LogMgr::Init();
         log_started = true;
+        std::cout << "PHASE time initialization\n";
         TimeMgr::Init();
         time_started = true;
+        std::cout << "PHASE enum registration\n";
         Enum::InitTypeInfo();
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initializes");
         JobSystem::Init(2u);
@@ -604,6 +610,7 @@ int main(int argc, char **argv)
         config._mount_editor = false;
         config._cpu_only = true;
         config._validate_builtin_roots = true;
+        std::cout << "PHASE ResourceMgr initialization\n";
         Require(ResourceMgr::Get().Initialize(config) == 0, "private CPU ResourceMgr initializes");
         SceneManagement::SceneMgr::Init();
         scene_started = true;
@@ -657,8 +664,13 @@ int main(int argc, char **argv)
             const WString root_argument = quote_path(root);
             const WString tests_argument = quote_path(allowed);
             const wchar_t *arguments[] = {executable, L"--reload", root_argument.c_str(), L"--expected-tests", tests_argument.c_str(), nullptr};
+            errno = 0;
             const intptr_t result = _wspawnv(_P_WAIT, executable, arguments);
-            Require(result == 0, "independent child process reopens all persisted animation assets");
+            const int spawn_errno = errno;
+            std::cout << "CHILD exit=" << result << " hex=0x" << std::hex << static_cast<uintptr_t>(result) << std::dec
+                      << " spawn_errno=" << spawn_errno << '\n';
+            Require(result == 0, "independent child process reopens all persisted animation assets; exit=" + std::to_string(result) +
+                                     " spawn_errno=" + std::to_string(spawn_errno));
         }
         std::cout << "AnimationAutomationSmoke checks=" << s_checks << " result=PASS mode=" << (reload ? "reload" : "authoring") << '\n';
         return 0;

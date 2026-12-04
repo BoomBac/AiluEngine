@@ -345,3 +345,31 @@ or full AnimationClipAssetDocument/handler path, not a misleading direct-struct 
 S2 prepares positive missing/empty-object and strict negative fixtures while preserving the failed original Clip/document and independent cold-child oracles.
 After shared combination, run them with real handlers. Do not treat newly rejected legacy Clip assets as a compatibility PASS.
 Rollback: Integration reverts document-local handling; if reverting domain reflection too, retain the original failure record rather than weakening expectations.
+
+### S2-IR-007 — release the existing Clip library at runtime teardown
+
+Status: APPROVED through Integration chat 01a24117-c99d-7863-9dda-89df4b0fa64b (2026-12-04); shared call pending its released commit.
+
+Confirmed evidence: `integration-shared/m1-shared-20261204-02/cold-debug-02/cdb.log` shows the actual cold child AV at process exit:
+AnimationClipLibrary::s_clips dynamic atexit destructor -> map/shared_ptr<AnimationClip> destruction -> Clip HeapVector release after allocator shutdown.
+This supersedes the earlier unresolved bootstrap-versus-shutdown question. It does not independently prove the Editor AV has the same cause.
+
+Domain paths / minimal diff:
+
+- `Engine/Inc/Animation/Clip.h`: add public static `AnimationClipLibrary::Clear()`.
+- `Engine/Src/Animation/Clip.cpp`: implement only `s_clips.clear()`; no Get/Add/name-cache semantics change, new manager or weak ownership.
+- `Test/AnimationAuthoringSmoke.cpp`: allocate actual event HeapVectors, drop caller owner, assert library holds it, Clear releases last owner,
+  repeated Clear is empty and same-name re-add works/releases. CPU Automation and real Editor fixtures do not call Clear to mask product cleanup.
+
+Integration-owned real path / minimum shared change:
+`Engine/Src/Framework/Common/ResourceMgr.cpp`, `ResourceMgr::ReleaseRuntimeResources`: call `AnimationClipLibrary::Clear()` at the official drained cleanup point,
+before allocator shutdown and while dependent runtime assets are still valid. Integration owns exact placement and include reuse.
+
+Ownership/lifetime/threading: the existing library is a static strong owner independent of ResourceMgr maps; Clear releases that owner while allocator pages live.
+The owner must first stop/drain asset/import jobs and other users, as for existing runtime resource cleanup. This adds no worker call, queue, lock or live mutation API.
+No persistent asset layout, GUID, serializer, event-kind values or evaluator changes. Data flow remains handler Load -> existing library cache; cleanup now empties it.
+
+Validation: minimal native oracle, real cold parent/child normal process exit, real Editor lifecycle report plus successful process shutdown, then current M1 Debug gate.
+No new compilation was started in S2 during Integration/S1's build window. Rollback: revert the shared call and domain API/test together, retain failing exit evidence.
+No temporary glue was applied. Shared provenance/validation_context will be recorded when Integration releases its source commit.
+Known follow-up: AddClip still keeps the first snapshot for a name; same-name live reload/cache replacement semantics are unchanged and not claimed here.

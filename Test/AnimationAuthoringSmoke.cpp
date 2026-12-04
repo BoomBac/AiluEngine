@@ -14,6 +14,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -40,6 +41,33 @@ namespace
     {
         return std::any_of(result._diagnostics.begin(), result._diagnostics.end(),
                            [code](const Diagnostic &item) { return item._code == code; });
+    }
+
+    void TestClipLibraryRelease()
+    {
+        const String name = "AnimationAuthoringSmoke.LibraryLifetime";
+        Require(AnimationClipLibrary::Begin() == AnimationClipLibrary::End(), "isolated native fixture begins with an empty Clip library");
+        auto clip = MakeRef<AnimationClip>();
+        clip->Name(name);
+        clip->AddEvent({0.0f, 42u, EAnimationEventKind::kGameplay}); // Allocate a real Clip HeapVector while the allocator is alive.
+        std::weak_ptr<AnimationClip> retired = clip;
+        AnimationClipLibrary::AddClip(name, clip);
+        clip.reset();
+        Require(!retired.expired() && AnimationClipLibrary::GetClip(name) != nullptr, "Clip library owns its registered Clip after caller release");
+        AnimationClipLibrary::Clear();
+        Require(retired.expired() && AnimationClipLibrary::GetClip(name) == nullptr && AnimationClipLibrary::Begin() == AnimationClipLibrary::End(),
+                "Clip library Clear releases its last Clip owner and HeapVector before allocator shutdown");
+        AnimationClipLibrary::Clear();
+        Require(AnimationClipLibrary::Begin() == AnimationClipLibrary::End(), "Clip library Clear is idempotent");
+        clip = MakeRef<AnimationClip>();
+        clip->Name(name);
+        clip->AddEvent({0.0f, 43u, EAnimationEventKind::kCosmetic});
+        std::weak_ptr<AnimationClip> replacement = clip;
+        AnimationClipLibrary::AddClip(clip);
+        clip.reset();
+        Require(!replacement.expired() && AnimationClipLibrary::GetClip(name) != nullptr, "Clip library accepts the same name again after Clear");
+        AnimationClipLibrary::Clear();
+        Require(replacement.expired(), "re-added Clip is released by the next owner cleanup");
     }
 
     struct Fixture
@@ -573,6 +601,7 @@ int main(int argc, char **argv)
         truncated.Error("overflow_error", "fixture", "An error beyond diagnostic storage must still fail.");
         Require(!truncated.Succeeded() && truncated._truncated && truncated._diagnostics.size() == 128u,
                 "diagnostic truncation cannot hide an error after 128 warnings");
+        TestClipLibraryRelease();
         Fixture fixture;
         const auto controller = TestController(fixture);
         TestEventsAndFrames(fixture);
