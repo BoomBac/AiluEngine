@@ -719,6 +719,73 @@ namespace
         std::cout << "PASS group=property_events_and_2d_compatibility\n";
     }
 
+    void RunStaticBatch()
+    {
+        ResourceMgr resources;
+        SceneMgr scenes;
+        Physics3DRuntime runtime;
+        Check(bool(runtime.Initialize()), "Static batch runtime initialization failed");
+        auto scene = MakeRef<Scene>("StaticBatchAuthoring", false);
+        scene->SetAssetGuid(Guid::Generate());
+        scenes.OpenTemporaryScene(scene);
+        auto &r = scene->GetRegister();
+        auto *physics = scene->EnablePhysics3D(runtime);
+        RegisterDefaultComponentDescriptors();
+        AutomationAdapterRegistry::Get().Initialize();
+        ComponentEditorRegistry::Get().Register<CCollider>("Collider 3D");
+        EditorAutomationRegistry registry;
+        AutomationWriteService::Register(registry);
+        AutomationPhysicsService::Register(registry);
+        const auto all = AutomationPermissionSet::All();
+        EditorAutomationContext context;
+        context._registry = &registry;
+        context._policy = &all;
+        auto mesh = MakeRef<Mesh>("StaticBatchCpuBounds");
+        const std::array<AABB, 1> bounds{AABB(Vector3f(-3, -1, 2), Vector3f(1, 5, 4))};
+        mesh->SetBounds(bounds);
+        std::array<Entity, 2> entities;
+        AutomationArray guids;
+        for (u32 index = 0; index < entities.size(); ++index)
+        {
+            entities[index] = scene->AddObject("StaticFitTarget", Guid::Generate(), false);
+            r.AddComponent<StaticMeshComponent>(entities[index])._p_mesh = mesh;
+            r.GetComponent<TransformComponent>(entities[index])->SetLocalScale(Vector3f(static_cast<float>(index + 1u), 1, 2));
+            guids.emplace_back(AutomationValue(scene->GetEntityGuid(entities[index]).ToString()));
+        }
+        auto &manager = EditorCommandManager::Get();
+        manager.Clear();
+        const auto revision = scene->EditRevision();
+        AutomationObject arguments{{"entity_guids", AutomationValue(guids)}, {"shape", AutomationValue("box")}, {"motion", AutomationValue("static")}};
+        const auto preview = registry.Invoke("physics.fit_collider", context, arguments);
+        Check(preview._success && preview._data.AsObject().at("valid").AsBool() &&
+              preview._data.AsObject().at("proposals").AsArray().size() == entities.size(), "Positive static batch preview failed");
+        Check(scene->EditRevision() == revision && manager.UndoCount() == 0 && runtime.GetWorldCount() == 0, "Static batch preview mutated state");
+        arguments["scene_guid"] = AutomationValue(scene->AssetGuid().ToString());
+        arguments["expected_scene_revision"] = AutomationValue(revision);
+        Check(registry.Invoke("physics.apply_collider_fit", context, arguments)._success && manager.UndoCount() == 1,
+              "Static batch apply was not one real transaction");
+        for (Entity entity: entities)
+        {
+            const auto *collider = r.GetComponent<CCollider>(entity);
+            Check(collider && collider->_center == Vector3f(-1, 2, 3) && collider->_param == Vector3f(2, 3, 1) &&
+                  !r.HasComponent<CRigidBody>(entity), "Static batch scaled authored values or invented Rigidbody");
+        }
+        Check(manager.Undo()._success, "Static batch Undo failed");
+        for (Entity entity: entities)
+        {
+            Check(!r.HasComponent<CCollider>(entity), "Static batch Undo left a partial collider");
+        }
+        Check(manager.Redo()._success, "Static batch Redo failed");
+        for (Entity entity: entities)
+        {
+            Check(r.HasComponent<CCollider>(entity) && !r.HasComponent<CRigidBody>(entity), "Static batch Redo left a partial result");
+        }
+        Check(runtime.GetWorldCount() == 0 && physics->GetBodyCount() == 0, "Static authoring batch implicitly synchronized or allocated a World");
+        manager.Clear();
+        scenes.CloseTemporaryScene();
+        std::cout << "PASS group=two_entity_static_box_batch_preview_apply_single_history_undo_redo\n";
+    }
+
     void RunReviewFixes()
     {
         ResourceMgr resources;
@@ -1022,9 +1089,10 @@ namespace
 int main(int argc, char **argv)
 {
     const bool review_only = argc == 2 && String(argv[1]) == "review-fixes";
-    if (argc > 1 && !review_only)
+    const bool static_batch = argc == 2 && String(argv[1]) == "static-batch";
+    if (argc > 1 && !review_only && !static_batch)
     {
-        std::cerr << "Usage: Physics3DAuthoringAutomationSmoke [review-fixes]\n";
+        std::cerr << "Usage: Physics3DAuthoringAutomationSmoke [review-fixes|static-batch]\n";
         return 2;
     }
     Allocator::Init();
@@ -1034,7 +1102,11 @@ int main(int argc, char **argv)
     int exit_code = 0;
     try
     {
-        if (review_only)
+        if (static_batch)
+        {
+            RunStaticBatch();
+        }
+        else if (review_only)
         {
             RunReviewFixes();
         }
