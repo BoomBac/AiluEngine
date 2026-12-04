@@ -344,3 +344,13 @@ without that membership, a reloaded instance cannot resolve property overrides. 
 Packaged Player enters SceneMgr Play mode after loading its startup scene and before its first tick/camera bind. This ordinary startup
 path drives scripts and Physics3D; the opt-in shared delivery runner asserts the mode instead of being its only activator. Player stops
 render recording and waits for GPU completion before releasing its own pipeline, then uses normal Application/EngineRuntime shutdown.
+
+## Native authoring validation
+
+`Physics3DWorld::ValidateDescription` exposes the same numeric checks used before body creation, without initializing an SDK owner, allocating a World or creating a body.
+`Physics3DAuthoring::Describe` reads ECS configuration (or an explicit candidate value copy), reuses the Scene bridge's parent/scale/shape rules and returns structured
+code/property/suggestion diagnostics. It never synchronizes. Success describes a valid candidate; it does not promise an actual body or successful SDK inertia allocation.
+`FitCollider` fits actual local bounds to Box/Sphere/Capsule, preserves unrelated Collider fields, and leaves the input unchanged on failure. Padding is in local metres.
+Sphere uses the bounds half diagonal. Capsule uses the longest (or explicit) axis, a cylinder covering the full axial bounds, and a radius covering the transverse corners.
+This is conservative in local space; existing nonuniform capsule scaling still retains round caps and does not guarantee enclosure of a stretched mesh. Authoring values
+never contain pre-applied Transform scale. Physics3DSceneSmoke's authoring group checks corner enclosure, no preview World/mutation, and real applied geometry agreement.

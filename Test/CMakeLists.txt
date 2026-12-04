@@ -1912,6 +1912,7 @@ foreach(source IN ITEMS
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
+    Automation/AutomationPhysicsService
     Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields
     Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
     Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
@@ -1985,3 +1986,25 @@ add_custom_target(vfx_m2_acceptance_targets DEPENDS ${vfx_m2_build_targets})
 
 # M3 adds native Editor RPC coverage and extends CPU/Scene regression cases; retain every accepted M1/M2 build target.
 add_custom_target(vfx_m3_acceptance_targets DEPENDS vfx_m2_acceptance_targets)
+
+# S1 native physics authoring Automation acceptance; CPU-only, explicit shared-integration gate.
+add_executable(Physics3DAuthoringAutomationSmoke EXCLUDE_FROM_ALL Physics3DAuthoringAutomationSmoke.cpp)
+foreach(source IN ITEMS
+    Automation/AutomationPhysicsService Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes
+    Automation/AutomationJson Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
+    Automation/AutomationTransaction Automation/AutomationSceneCommands Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor
+    Inspector/ComponentInspectorFields Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
+    Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
+    target_sources(Physics3DAuthoringAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
+endforeach()
+ailu_configure_test_target(Physics3DAuthoringAutomationSmoke)
+add_custom_command(TARGET Physics3DAuthoringAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:Physics3DAuthoringAutomationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:Physics3DAuthoringAutomationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets Physics3DAuthoringAutomationSmoke)

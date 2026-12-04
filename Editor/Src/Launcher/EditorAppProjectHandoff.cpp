@@ -10,6 +10,7 @@
 #include "Automation/AgentDockService.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationEditorService.h"
 #include "Automation/AutomationGameplayService.h"
@@ -808,6 +809,7 @@ namespace Ailu
                                                });
                 _vfx_preview_service->Register(_automation_service->Registry());
                 AutomationWriteService::Register(_automation_service->Registry());
+                AutomationPhysicsService::Register(_automation_service->Registry());
                 AutomationDestructiveService::Register(_automation_service->Registry());
                 AutomationCaptureService::Register(_automation_service->Registry(), *_view_capture_service);
                 RegisterEditorAutomationMethods(_automation_service->Registry(), _view_capture_service.get());
