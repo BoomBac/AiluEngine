@@ -9,9 +9,9 @@ S0-M0 · **PASS**（2026-12-04）。当前处理共享接口协调：已收到 S
 | Gate | State | Commit / Evidence |
 | --- | --- | --- |
 | S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
-| S1-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 2c913265；IR-001/002/003 已收到，审查中 |
-| S2-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 069a8c98；IR-001/002/003 已收到，审查中 |
-| S3-M1/M2/M3 | M1 IN_PROGRESS / M2-M3 NOT_STARTED | owner 交接；001/002-A 批准本地 hashed glue，002-B NEEDS_CHANGE；见 integration-decisions.md |
+| S1-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 2c913265；IR-001 条件认可，002/003 NEEDS_CHANGE；见 integration-reviews |
+| S2-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 069a8c98；IR-001 条件认可，002/003 NEEDS_CHANGE；见 integration-reviews |
+| S3-M1/M2/M3 | M1 IN_PROGRESS / M2-M3 NOT_STARTED | owner 交接；001/002-A/修订 002-B 批准本地 hashed glue，M1 未验收；见 integration-decisions.md |
 | S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
 | S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
 
@@ -82,7 +82,7 @@ SDK inventory 文件 SHA256：`89D53E09769EFCEBAC588B3973F551A9277A0A18D2ABF6641
 
 ## Blockers
 
-无 S0 blocker。S3 M1 的 002 共享请求仍阻塞该领域 gate；001 仅批准临时 glue 验证，未作实现或构建验收。见 [integration-decisions.md](integration-decisions.md)。
+无 S0 blocker。所有领域 M1 尚未通过。S1/S2 的共享修正与 commit 仍待接手协调者；S3 001/A/修订B 仅批准本地 glue 验证，A 边界测试和 B 负例等验收仍待完成。见 [integration-decisions.md](integration-decisions.md)。
 
 ## Next Step
 
@@ -121,3 +121,7 @@ S0 交付完成：contract.md、三树隔离 suite、运行证据、公共所有
 S3-IR-001 APPROVED（owner 已报告应用并记录 provenance）；S3-IR-002-A APPROVED（精确 temporary glue，仅本地验证）；002-B NEEDS_CHANGE（Button 虚构 _foreground 字段需修正）。仅审查和文档/补丁交付，未修改 S3 源码，未运行新的编译或 runtime 验证。审批细节见 integration-decisions.md。
 
 S1/S2 M1 owner checkpoints and shared requests received: 2c913265 / 069a8c98. Both remain BLOCKED, not milestone accepted. S3 latest patch decisions: integration-reviews/S3-IR-002.md. All domain worktrees remain owner-exclusive.
+
+### User handoff request
+
+用户要求本轮审批结束后交接给更强模型。当前审批详见 integration-reviews/S1-M1.md、S2-M1.md、S3-IR-002.md；无生产共享源码修改、无新 shared production SHA。Integration 自有 integration-shared 工作树仅 New/Configure 完成，未构建。下一协调者从 HANDOFF.md 恢复；本轮不继续扩展共享实现。

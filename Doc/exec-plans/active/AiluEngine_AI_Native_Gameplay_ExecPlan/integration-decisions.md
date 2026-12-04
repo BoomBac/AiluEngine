@@ -100,3 +100,10 @@ The owner now reports AutomationUIService implemented in its allowlist and Edito
 ## Latest S3 patch decisions
 
 See [integration-reviews/S3-IR-002.md](integration-reviews/S3-IR-002.md): 002-A APPROVED exact temporary glue for local validation; 002-B NEEDS_CHANGE because Button states have no serialized _foreground. No M1 PASS. S1/S2 owner requests have also arrived and are under separate review; no approval is implied by receipt.
+
+## Current decision index · handoff round
+
+- [S1 M1](integration-reviews/S1-M1.md): 001 conditional APPROVED scope; 002/003 NEEDS_CHANGE; no application/shared SHA yet.
+- [S2 M1](integration-reviews/S2-M1.md): 001 conditional APPROVED scope; 002/003 NEEDS_CHANGE; shared-commit route, no supplied SHA yet.
+- [S3 002](integration-reviews/S3-IR-002.md): A and revised B now APPROVED exact temporary glue for local validation only; original B hash remains rejected. 001 approval unchanged.
+- No domain M1 is PASS. Earlier decisions in this log are historical when explicitly superseded by the patch-specific reviews.
