@@ -22,6 +22,7 @@
 #include <Objects/Type.h>
 #include <Render/2D/SpriteBatcher.h>
 #include <Render/2D/Sprite.h>
+#include <Render/2D/SpriteAtlas.h>
 #include <Scene/EntityReference.h>
 #include <Assets/WidgetAsset.h>
 #include <UI/Basic.h>
