@@ -80,8 +80,10 @@ namespace Ailu
             Guid _scene_guid;
             Guid _entity_guid;
             Guid _new_parent_guid;
-            Guid _old_parent_guid;
-            bool _has_old_parent = false;
+            ECS::CHierarchy _old_hierarchy;
+            std::optional<Transform> _old_local_transform;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
+            bool _has_old_state = false;
         };
     }// namespace Editor
 }// namespace Ailu
