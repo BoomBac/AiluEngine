@@ -330,14 +330,14 @@ namespace
         const String uri = "project://Animation/BlendPriority.alasset";
         const String legacy_uri = "project://Animation/BlendPriorityLegacy.alasset";
         Array samples;
-        const Vector<Vector2f> near = {{-13.0f, 0.0f}, {-12.0f, -5.0f}, {-12.0f, 5.0f}, {-5.0f, -12.0f}, {-5.0f, 12.0f}};
+        const Vector<Vector2f> near_points = {{-13.0f, 0.0f}, {-12.0f, -5.0f}, {-12.0f, 5.0f}, {-5.0f, -12.0f}, {-5.0f, 12.0f}};
         const auto add = [&](Vector2f position, size_t clip_index)
         {
             samples.emplace_back(Value(Body{{"clip", Value(resources.GetAsset(clips[clip_index])->GetGuid().ToString())},
                                             {"position", Value(Array{Value(position.x), Value(position.y)})}}));
         };
-        for (size_t index = 0u; index < near.size(); ++index)
-            add(near[index], index == 0u ? 0u : (index % 2u == 0u ? 2u : 1u));
+        for (size_t index = 0u; index < near_points.size(); ++index)
+            add(near_points[index], index == 0u ? 0u : (index % 2u == 0u ? 2u : 1u));
         for (size_t index = 0u; index < 40u; ++index)
             add(Vector2f(10.0f, 100.0f + static_cast<f32>(index)), (index + 5u) % 3u);
         const Body body{{"dimensions", Value(2u)}, {"x_range", Value(Array{Value(-13.0f), Value(11.0f)})},
@@ -1006,7 +1006,7 @@ int main(int argc, char **argv)
     };
     try
     {
-        bool reload = false, expected_supplied = false;
+        bool reload = false, expected_supplied = false, blend_priority_only = false;
         fs::path requested_root;
         fs::path expected_tests = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation";
         for (int index = 1; index < argc; ++index)
@@ -1018,6 +1018,12 @@ int main(int argc, char **argv)
                     throw std::invalid_argument("--reload cannot repeat");
                 reload = true;
             }
+            else if (argument == "--blend-priority-only")
+            {
+                if (blend_priority_only)
+                    throw std::invalid_argument("--blend-priority-only cannot repeat");
+                blend_priority_only = true;
+            }
             else if (argument == "--expected-tests")
             {
                 if (expected_supplied || index + 1 >= argc)
@@ -1026,7 +1032,8 @@ int main(int argc, char **argv)
                 expected_tests = argv[++index];
             }
             else if (!requested_root.empty() || argument.starts_with("--"))
-                throw std::invalid_argument("usage: AnimationAutomationSmoke [--reload] <run> [--expected-tests <task-manifest.tests>]");
+                throw std::invalid_argument("usage: AnimationAutomationSmoke [--reload] [--blend-priority-only] <run> "
+                                            "[--expected-tests <task-manifest.tests>]");
             else
                 requested_root = argv[index];
         }
@@ -1048,7 +1055,7 @@ int main(int argc, char **argv)
             (!reload && fs::exists(root)) || (reload && (!fs::is_directory(root) || !fs::is_regular_file(root / "expected.json"))))
             throw std::invalid_argument("Run must stay below expected-tests outside project; reload requires its existing completed authoring fixture");
         std::cout << "AnimationAutomationSmoke expected_tests=" << allowed.generic_string() << " run_root=" << root.generic_string()
-                  << " mode=" << (reload ? "reload" : "authoring") << '\n';
+                  << " mode=" << (reload ? "reload" : "authoring") << " group=" << (blend_priority_only ? "blend-priority" : "full") << '\n';
         if (!reload)
         {
             fs::create_directories(root / "Engine");
@@ -1108,8 +1115,11 @@ int main(int argc, char **argv)
             {
                 TestReopened(service, root);
                 TestBlendPriorityReopened(service, root);
-                TestSpritePreservationReopened(service, root);
-                Ailu::Tests::AnimationImportedClipSmoke::CheckReopened(service, root, allowed, Require);
+                if (!blend_priority_only)
+                {
+                    TestSpritePreservationReopened(service, root);
+                    Ailu::Tests::AnimationImportedClipSmoke::CheckReopened(service, root, allowed, Require);
+                }
             }
             else
             {
@@ -1117,25 +1127,33 @@ int main(int argc, char **argv)
                 const Vector<String> clips = {"project://Animation/Idle.alasset", "project://Animation/Run.alasset", "project://Animation/Attack.alasset"};
                 for (const auto &uri : clips)
                     Create(service, "animation_clip", uri, ClipBody(sprites));
-                const String controller = "project://Animation/Controller.alasset";
-                const String blend1 = "project://Animation/Blend1.alasset";
-                const String blend2 = "project://Animation/Blend2.alasset";
-                Create(service, "animation_controller", controller, ControllerBody(clips));
-                Create(service, "blend_space", blend1, BlendBody(clips, false));
-                Create(service, "blend_space", blend2, BlendBody(clips, true));
-                TestCreation(service, root, sprites, clips);
-                TestControllerPatch(service, controller, clips);
-                TestClipBlendPatch(service, clips[0], blend1, sprites, clips);
-                TestAnimator(controller, clips[0]);
-                const String binding_controller = TestAnimatorEntityPersistence(service, root, clips[0], blend1, blend2);
-                TestPreviewDependencyHeader(service, sprites);
-                TestSpritePatchPreservation(service, root, sprites);
-                TestBlendSamplePriority(service, root, clips);
-                Vector<String> uris = clips;
-                uris.insert(uris.end(), {controller, blend1, blend2, binding_controller,
-                                         "project://Animation/BlendPriority.alasset", "project://Animation/BlendPriorityLegacy.alasset"});
-                RecordExpected(service, root, uris);
-                Ailu::Tests::AnimationImportedClipSmoke::Run(service, root, allowed, Require);
+                if (blend_priority_only)
+                {
+                    TestBlendSamplePriority(service, root, clips);
+                    RecordExpected(service, root, {"project://Animation/BlendPriority.alasset", "project://Animation/BlendPriorityLegacy.alasset"});
+                }
+                else
+                {
+                    const String controller = "project://Animation/Controller.alasset";
+                    const String blend1 = "project://Animation/Blend1.alasset";
+                    const String blend2 = "project://Animation/Blend2.alasset";
+                    Create(service, "animation_controller", controller, ControllerBody(clips));
+                    Create(service, "blend_space", blend1, BlendBody(clips, false));
+                    Create(service, "blend_space", blend2, BlendBody(clips, true));
+                    TestCreation(service, root, sprites, clips);
+                    TestControllerPatch(service, controller, clips);
+                    TestClipBlendPatch(service, clips[0], blend1, sprites, clips);
+                    TestAnimator(controller, clips[0]);
+                    const String binding_controller = TestAnimatorEntityPersistence(service, root, clips[0], blend1, blend2);
+                    TestPreviewDependencyHeader(service, sprites);
+                    TestSpritePatchPreservation(service, root, sprites);
+                    TestBlendSamplePriority(service, root, clips);
+                    Vector<String> uris = clips;
+                    uris.insert(uris.end(), {controller, blend1, blend2, binding_controller,
+                                             "project://Animation/BlendPriority.alasset", "project://Animation/BlendPriorityLegacy.alasset"});
+                    RecordExpected(service, root, uris);
+                    Ailu::Tests::AnimationImportedClipSmoke::Run(service, root, allowed, Require);
+                }
             }
             service.Finalize();
         }
@@ -1154,7 +1172,8 @@ int main(int argc, char **argv)
             };
             const WString root_argument = quote_path(root);
             const WString tests_argument = quote_path(allowed);
-            const wchar_t *arguments[] = {executable, L"--reload", root_argument.c_str(), L"--expected-tests", tests_argument.c_str(), nullptr};
+            const wchar_t *arguments[] = {executable, L"--reload", root_argument.c_str(), L"--expected-tests", tests_argument.c_str(),
+                                          blend_priority_only ? L"--blend-priority-only" : nullptr, nullptr};
             errno = 0;
             const intptr_t result = _wspawnv(_P_WAIT, executable, arguments);
             const int spawn_errno = errno;

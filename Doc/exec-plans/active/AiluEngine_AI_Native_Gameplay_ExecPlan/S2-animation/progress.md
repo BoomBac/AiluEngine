@@ -306,6 +306,14 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   CLI host authority, game.recipe.preview/apply, true add-component/property transaction, independent Scene save inspection and wrong-type rollback.
   It posts normal WM_CLOSE only to the session-verified owned root window and records natural exit/runtime restore; no capture or old183 replay.
 
+## Focused Blend build correction · 2026-12-05
+
+- First IR008 build reached the new test and failed because the variable `near` collides with the existing Windows macro, causing parse cascades at line333.
+  It is renamed near_points; no production behavior was changed to accommodate the test. Failed build log/receipt are retained.
+- Added test-only --blend-priority-only selection with explicit child propagation. It prepares only real Sprite/Clip dependencies and the normal/legacy Blend cases;
+  default full mode and original cold assertions remain intact. The final targeted run will skip unaffected 3D/binding/event cases per latest user policy.
+- Resume the same necessary target batch after static checks; no extra full Debug/Script/native170/Editor183/capture runs.
+
 ## Next Step
 
 1. Integration reviews IR008 and supplies an approved shared-only stable-sort commit; record its provenance and apply without draft glue.
