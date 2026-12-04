@@ -9,9 +9,9 @@ S0-M0 · **PASS**（2026-12-04）。当前处理共享接口协调：已收到 S
 | Gate | State | Commit / Evidence |
 | --- | --- | --- |
 | S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
-| S1-M1/M2/M3 | NOT_STARTED | 见 S1-physics/progress.md |
-| S2-M1/M2/M3 | NOT_STARTED | 见 S2-animation/progress.md |
-| S3-M1/M2/M3 | M1 IN_PROGRESS / M2-M3 NOT_STARTED | owner 交接；001 批准本地 hashed glue，002 NEEDS_CHANGE；见 integration-decisions.md |
+| S1-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 2c913265；IR-001/002/003 已收到，审查中 |
+| S2-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 069a8c98；IR-001/002/003 已收到，审查中 |
+| S3-M1/M2/M3 | M1 IN_PROGRESS / M2-M3 NOT_STARTED | owner 交接；001/002-A 批准本地 hashed glue，002-B NEEDS_CHANGE；见 integration-decisions.md |
 | S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
 | S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
 
@@ -118,4 +118,6 @@ S0 交付完成：contract.md、三树隔离 suite、运行证据、公共所有
 
 ### Integration review · 2026-12-04
 
-S3-IR-001 APPROVED（精确 hashed temporary glue，未应用）；S3-IR-002 NEEDS_CHANGE（范围认可，需 concrete diff/test proposal）。仅审查和文档/补丁交付，未修改 S3 源码，未运行新的编译或 runtime 验证。审批细节见 integration-decisions.md。
+S3-IR-001 APPROVED（owner 已报告应用并记录 provenance）；S3-IR-002-A APPROVED（精确 temporary glue，仅本地验证）；002-B NEEDS_CHANGE（Button 虚构 _foreground 字段需修正）。仅审查和文档/补丁交付，未修改 S3 源码，未运行新的编译或 runtime 验证。审批细节见 integration-decisions.md。
+
+S1/S2 M1 owner checkpoints and shared requests received: 2c913265 / 069a8c98. Both remain BLOCKED, not milestone accepted. S3 latest patch decisions: integration-reviews/S3-IR-002.md. All domain worktrees remain owner-exclusive.

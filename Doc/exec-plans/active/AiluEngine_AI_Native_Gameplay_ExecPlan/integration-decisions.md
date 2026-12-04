@@ -48,7 +48,7 @@ Reverse only these owned hunks after reviewing the actual diff; never reset/clea
 
 ## S3-IR-002
 
-Status: **NEEDS_CHANGE**. Both requirements are valid M1 scope, but **no shared code/glue is approved yet**.
+Initial status: **NEEDS_CHANGE**. The later [patch-specific review](integration-reviews/S3-IR-002.md) now approves exact 002-A temporary glue for local validation; 002-B remains NEEDS_CHANGE. The original behavior-only request was not application authorization.
 The request contains behavioral boundaries rather than an applicable implementation diff. PARALLEL_PROTOCOL section 2 requires a reviewable minimal diff and a selected commit/patch provenance.
 This is not a scope reduction or permission for S3 to directly edit shared files. M1 remains blocked on this request.
 
@@ -96,3 +96,7 @@ No M2 advance until all M1 acceptance checks and both shared dependencies have p
 ### S3 owner follow-up received
 
 The owner now reports AutomationUIService implemented in its allowlist and Editor Debug compiled, plus native validation smoke 97 checks. These are owner reports, not Integration verification or M1 acceptance. The real symbols satisfy 001 application prerequisites once S3 confirms its local definitions; the approved patch itself is unchanged. S3 also confirmed it will only apply explicitly hashed shared glue for 002. The schema and boundaries above answer that coordination request; 002 still needs an applicable diff before any shared application approval.
+
+## Latest S3 patch decisions
+
+See [integration-reviews/S3-IR-002.md](integration-reviews/S3-IR-002.md): 002-A APPROVED exact temporary glue for local validation; 002-B NEEDS_CHANGE because Button states have no serialized _foreground. No M1 PASS. S1/S2 owner requests have also arrived and are under separate review; no approval is implied by receipt.
