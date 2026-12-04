@@ -1,0 +1,21 @@
+--- a/Test/BuildAssetGraphSmoke.cpp
++++ b/Test/BuildAssetGraphSmoke.cpp
+@@ -542,7 +542,8 @@
+                 "_fill":{"_type":"kTexture","_texture_guid":"10000000-0000-0000-0000-00000000001f"},"_children":[]},
+                 {"_type_name":"Ailu::UI::Button","_name":"Pause","_guid":"10000000-0000-0000-0000-0000000000fc",
+                  "_style_override":{"_override_mask":0,"_hovered":{"_background":{"_type":"kTexture",
+-                     "_texture_guid":"10000000-0000-0000-0000-00000000001e"}}},"_children":[]}]}})");
++                     "_texture_guid":"10000000-0000-0000-0000-00000000001e"},
++                     "_foreground":{"_type":"kTexture","_texture_guid":"10000000-0000-0000-0000-0000000000ad"}}},"_children":[]}]}})");
+     const auto brush_graph = Build::BuildAssetGraphCollector::Collect(request);
+     Require(brush_graph._success && FindNode(brush_graph, style_guid) != nullptr && FindNode(brush_graph, progress_guid) != nullptr,
+             "style-only and ProgressBar-only textures independently enter the closure");
+@@ -558,6 +559,8 @@
+                 "element and arbitrary metadata GUIDs are excluded");
+     }
+     Require(style_origin && progress_origin && button_origin, "all real brush fields preserve exact origin paths even when masked/inactive");
++    Require(FindNode(brush_graph, "10000000-0000-0000-0000-0000000000ad") == nullptr,
++            "unknown Button state foreground is not a serialized resource field and cannot enter the closure");
+     const auto brush_bytes = ReadText(root / "Assets/Widgets/main.alwidget");
+     auto missing_brush = brush_bytes;
+     missing_brush.replace(missing_brush.find(progress_guid), std::strlen(progress_guid), "10000000-0000-0000-0000-0000000000ac");

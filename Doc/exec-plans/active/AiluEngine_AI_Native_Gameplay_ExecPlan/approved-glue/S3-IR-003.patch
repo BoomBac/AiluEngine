@@ -1,0 +1,19 @@
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@ -1918,6 +1918,16 @@
+     target_sources(VfxAuthoringSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
+ endforeach()
+ ailu_configure_test_target(VfxAuthoringSmoke)
++# S3 M1 owner/lifetime fixture reuses the existing production Automation support sources, never the VFX smoke main.
++get_target_property(native_ui_editor_sources VfxAuthoringSmoke SOURCES)
++list(REMOVE_ITEM native_ui_editor_sources VfxAuthoringSmoke.cpp)
++add_executable(NativeUIAuthoringSmoke EXCLUDE_FROM_ALL NativeUIAuthoringSmoke.cpp ${native_ui_editor_sources}
++    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationUIService.cpp")
++ailu_configure_test_target(NativeUIAuthoringSmoke)
++add_custom_command(TARGET NativeUIAuthoringSmoke POST_BUILD
++    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:NativeUIAuthoringSmoke>"
++    VERBATIM)
++# Requires an explicit fresh directory under manifest.tests; invoke through the task CPU wrapper.
+ foreach(target IN ITEMS VfxSimulationSmoke VfxAuthoringSmoke)
+     add_custom_command(TARGET ${target} POST_BUILD
+         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
