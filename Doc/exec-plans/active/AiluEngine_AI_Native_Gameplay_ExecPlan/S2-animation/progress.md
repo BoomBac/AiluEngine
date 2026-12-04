@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M1 · BLOCKED (review found Clip metadata/transition priority/event ordering defects; batching domain fixes), not PASS** — 2026-12-04.
+**M1 · BLOCKED (three preservation fixes PASS; equal-X BlendSpace priority IR008 and public Recipe evidence pending), not PASS** — 2026-12-04.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
@@ -278,17 +278,32 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
 - Correct the test spelling only, retain build-preservation-batch log/receipt, review the remaining new fixture API names, and resume the same necessary target batch.
   This is a compile failure, not product correctness or M1 PASS. No unaffected suites/default build/Editor lifecycle rerun.
 
+## Preservation batch result and remaining priority finding
+
+- Freeze `03b326d46dbead80f879f8a01f9b4bc83e08edf5` resumed the single necessary target batch after the test-enum correction.
+  AnimationAuthoringSmoke, AnimationAutomationSmoke, current Editor link, ScriptSmoke and ScriptRegression Debug targets all PASS.
+- Fresh native **PASS170** and expanded public Automation **parent PASS315 / independent child PASS54 / raw exit0** cover the three reviewed fixes.
+  The real copied Walking FBX produced **78 joints / 78 skeletal tracks / duration 1.0333333015441895 seconds**;
+  query/bind, stable mixed-kind event patch, source-owner/motion preservation and handler/cold bytes all passed. Source FBX hash/timestamp remained unchanged.
+- Affected runtime animation baseline **16/16**, ScriptSmoke PASS and first ScriptRegression **13/13** PASS. CPU was explicitly released.
+  No unaffected full Debug/Graph/security/Editor183/capture repeats were performed.
+- Self-review found another same-priority defect: BlendSpace lower_bound(X) reverses equal-X entries during rebuild; handler std::sort(X-only) cannot preserve ties.
+  Runtime distance ties are stable and capped at four, making this observable. S2-IR-008 requests Integration's one-word handler stable_sort repair.
+- Domain upper_bound insertion and a public 45-sample fixture are prepared, NOT_RUN: five exact radius13 points pin the fourth winner;
+  changing a farther sample must preserve ordered peers/weights, and an ordinary-serializer interleaved-X legacy file must load stably without source rewrite.
+  Both normal/legacy assets are appended after the original seven independent cold checks. No shared file was edited.
+- Public Recipe asset_refs / real scene.add_component positive/negative evidence remains the final independent real-Editor check;
+  prepare only this targeted pipe session, never rerun the old183/capture merely for a new count. M1/M2 gate remains closed.
+
 ## Next Step
 
-1. Complete source/static review of the batched Clip metadata, Controller priority and stable-event repairs; freeze the domain checkpoint.
-2. After Integration releases the queued CPU window, use one wrapper build-debug invocation for affected AnimationAuthoringSmoke/AnimationAutomationSmoke/Editor
-   plus previously unbuilt ScriptSmoke/ScriptRegression. No repeated full default build or unrelated suites.
-3. Run fresh native/public animation regressions (including nonuniform Sprite and true FBX-derived Skeleton cold load), existing animation evaluator baseline,
-   and the two Script checks. Keep every earlier failed artifact and record exact source/executable hashes.
-4. Resolve the remaining public Recipe asset_refs / scene.add_component evidence with the smallest real-Editor public-method check under its Desktop lock;
-   existing lifecycle183 is already PASS and will not be repeated without a specific affected risk.
-5. Review all M1 requirements and source/index/untracked files, update exact receipts and commit only S2 files.
-   M1 must actually PASS before loading m2-runtime-observation.md or beginning M2.
+1. Integration reviews IR008 and supplies an approved shared-only stable-sort commit; record its provenance and apply without draft glue.
+2. Build only the changed Engine/AnimationAutomationSmoke/current Editor runtime targets once in the coordinated CPU window,
+   then run the focused expanded public/cold regression including the new BlendSpace tie/legacy cases. Do not repeat unaffected completed suites.
+3. Under own Desktop wrapper lock, use the existing public pipe to preview/apply a minimal Animator Recipe with $asset_refs,
+   inspect the real added component, verify wrong-type rollback, save and independently inspect the Scene document, then naturally close the owned Editor.
+4. Review all M1 required evidence, exact source/binary hashes, approvals, source/index/untracked files and limitations; commit only S2 files.
+   M1 must actually PASS before reading m2-runtime-observation.md or starting M2.
 
 ## Known Follow-ups
 

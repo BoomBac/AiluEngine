@@ -386,3 +386,28 @@ No temporary glue or draft patch was applied. Common Scene/transaction safety hu
 Integration validation context: own integration-shared project/runtime/binaries, third-round native127, Automation parent146/child29 with natural exit0,
 real hidden Editor183/natural exit0 and default full build-debug PASS. Evidence root `integration-shared/m1-shared-20261204-03`.
 S2 must still validate its own current source (including the later binding fixture) using its manifest/tests/runtime and wrapper; integration PASS is not M1 acceptance.
+
+
+### S2-IR-008 — preserve equal-X BlendSpace sample priority on handler load
+
+Status: REQUESTED; no shared edit or draft glue applied by S2.
+
+Confirmed source chain: BlendSpaceAsset::AddSample uses lower_bound(x), so rebuilding an already sorted valid 2D description reverses equal-X entries.
+2D AddSamples stable-sorts by distance then consumes at most four candidates. Five points (-13,0), (-12,-5), (-12,5), (-5,-12), (-5,12)
+all have squared distance169 from origin; reversing the last equal-X group changes which Clip receives the fourth weight.
+The existing handler additionally std::sort's loaded samples by X alone, which does not guarantee persistent equal-X priority for valid unsorted legacy documents.
+
+Domain minimum fix: `Engine/Src/Animation/BlendSpace.cpp`, AddSample uses upper_bound with (x,sample) comparator, preserving equal-X input order.
+No interpolation/evaluation rewrite, format or public schema change. 1D unique-X behavior is unchanged; new 2D creation and read/build preserve caller priority.
+
+Integration-owned real path/minimum diff: `Engine/Src/Assets/AssetHandlers.cpp`, BlendSpaceAssetHandler::Load, replace only std::sort with std::stable_sort;
+retain the current X comparator and ascending normalization. No other handler/source hunk, serialization migration or source rewrite.
+
+Ownership/lifetime/threading: sorting acts on a newly loaded local candidate before publication, with the same existing load owner/thread/lifetime.
+No new global state, locks, worker scheduling or callbacks. Save still persists the native ordered samples; load now preserves equal-key document order.
+
+Tests: public 2D creation / far-sample replacement / real 4-nearest evaluation must retain non-target sample order and weights;
+normal save/reload, a normal-serializer legacy interleaved-X document, and independent child loading must retain complete ordered bodies and evaluations.
+Use >32 entries to exercise meaningful equal-X order, with the five exact integer-distance points defining the winner boundary.
+The requested regression is source-prepared, NOT_RUN until a coordinated affected-target Debug batch. Existing unrelated checks will not be repeated.
+Rollback: revert handler keyword and domain insertion policy together, retaining the failing order oracle/evidence; no temporary glue is planned.

@@ -14,9 +14,10 @@ namespace Ailu
 
     void BlendSpaceAsset::AddSample(BlendSpaceSample sample)
     {
-        const auto iter = std::lower_bound(_samples.begin(), _samples.end(), sample._position.x,
-                                           [](const BlendSpaceSample &item, f32 position)
-                                           { return item._position.x < position; });
+        // Equal-X order is a real 2D nearest-sample tie priority; retain it across authoring rebuilds.
+        const auto iter = std::upper_bound(_samples.begin(), _samples.end(), sample._position.x,
+                                           [](f32 position, const BlendSpaceSample &item)
+                                           { return position < item._position.x; });
         _samples.insert(iter, std::move(sample));
     }
 

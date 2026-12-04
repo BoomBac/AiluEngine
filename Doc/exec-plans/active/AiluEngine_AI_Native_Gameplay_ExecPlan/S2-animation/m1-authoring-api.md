@@ -147,3 +147,7 @@ Reading/editing/rebuilding retains canonical cross-source interleaving while pre
 
 These preservation/priority regressions and the real FBX-derived 3D query/bind/cold fixture are source-prepared, NOT_RUN until the next coordinated batch.
 They add no import/trim public operation, new asset format or alternate animation evaluator.
+
+
+Equal-X BlendSpace samples retain input order. This is observable priority for the existing stable distance sort and four-nearest limit;
+patch/rebuild and normal/legacy document loading must not silently change that order. S2-IR-008 supplies the shared handler load counterpart.

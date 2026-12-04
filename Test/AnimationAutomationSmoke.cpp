@@ -1,4 +1,5 @@
 #include "Animation/AnimationControllerAsset.h"
+#include "Animation/AnimationEvaluation.h"
 #include "AnimationImportedClipSmoke.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Clip.h"
@@ -306,6 +307,105 @@ namespace
                     "AnimationClip handler saves PreviewMesh as build-only dependency (S2-IR-003 regression)");
         }
     }
+    Value BlendPriorityEvaluation(const BlendSpaceAsset &blend)
+    {
+        AnimationEvaluation evaluated;
+        blend.AddSamples(Vector2f(0.0f, 0.0f), 0.25f, 1.0f, false, evaluated, true);
+        Require(evaluated._sample_count == 4u, "real 2D evaluation selects exactly four equal-distance samples");
+        Array result;
+        for (u32 index = 0u; index < evaluated._sample_count; ++index)
+        {
+            const auto &sample = evaluated._samples[index];
+            Require(std::abs(sample._weight - 0.25f) < 0.000001f, "exact integer-radius blend fixture has independent quarter-weight oracle");
+            result.emplace_back(Value(Body{{"clip", Value(sample._clip.ToString())}, {"weight", Value(sample._weight)},
+                                          {"time", Value(sample._time)}, {"loop", Value(sample._loop)},
+                                          {"normalized", Value(sample._normalized_time)}}));
+        }
+        return Value(std::move(result));
+    }
+
+    void TestBlendSamplePriority(EditorAutomationService &service, const fs::path &root, const Vector<String> &clips)
+    {
+        auto &resources = ResourceMgr::Get();
+        const String uri = "project://Animation/BlendPriority.alasset";
+        const String legacy_uri = "project://Animation/BlendPriorityLegacy.alasset";
+        Array samples;
+        const Vector<Vector2f> near = {{-13.0f, 0.0f}, {-12.0f, -5.0f}, {-12.0f, 5.0f}, {-5.0f, -12.0f}, {-5.0f, 12.0f}};
+        const auto add = [&](Vector2f position, size_t clip_index)
+        {
+            samples.emplace_back(Value(Body{{"clip", Value(resources.GetAsset(clips[clip_index])->GetGuid().ToString())},
+                                            {"position", Value(Array{Value(position.x), Value(position.y)})}}));
+        };
+        for (size_t index = 0u; index < near.size(); ++index)
+            add(near[index], index == 0u ? 0u : (index % 2u == 0u ? 2u : 1u));
+        for (size_t index = 0u; index < 40u; ++index)
+            add(Vector2f(10.0f, 100.0f + static_cast<f32>(index)), (index + 5u) % 3u);
+        const Body body{{"dimensions", Value(2u)}, {"x_range", Value(Array{Value(-13.0f), Value(11.0f)})},
+                        {"y_range", Value(Array{Value(-140.0f), Value(140.0f)})}, {"samples", Value(samples)}};
+        Create(service, "blend_space", uri, Value(body));
+        auto inspected = Inspect(service, uri);
+        Require(inspected.at("animation").AsObject().at("samples") == Value(samples), "public Blend creation preserves equal-X input order");
+        const Value original_evaluation = BlendPriorityEvaluation(*resources.GetAsset(uri)->As<BlendSpaceAsset>());
+        const auto &chosen = original_evaluation.AsArray();
+        Require(chosen[0].AsObject().at("clip").AsString() == resources.GetAsset(clips[0])->GetGuid().ToString() &&
+                    chosen[1].AsObject().at("clip").AsString() == resources.GetAsset(clips[1])->GetGuid().ToString() &&
+                    chosen[2].AsObject().at("clip").AsString() == resources.GetAsset(clips[2])->GetGuid().ToString() &&
+                    chosen[3].AsObject().at("clip").AsString() == resources.GetAsset(clips[1])->GetGuid().ToString(),
+                "five exact radius13 points independently pin the fourth winning Clip before patch");
+        samples.back().Object()["clip"] = Value(resources.GetAsset(clips[0])->GetGuid().ToString());
+        const auto patched = Invoke(service, "animation.patch", PatchArgs(inspected,
+            {Value(Body{{"op", Value("replace_sample")}, {"position", Value(Array{Value(10.0f), Value(139.0f)})},
+                        {"sample", samples.back()}})}), AutomationPermissionSet::All());
+        Require(patched._success, "public Blend patch changes only a farther sample outside the selected four");
+        inspected = Inspect(service, uri);
+        Require(inspected.at("animation").AsObject().at("samples") == Value(samples) &&
+                    BlendPriorityEvaluation(*resources.GetAsset(uri)->As<BlendSpaceAsset>()) == original_evaluation,
+                "far-sample patch retains every other equal-X priority and real selected weights");
+        Save(service, uri);
+        const Value animation = inspected.at("animation");
+        Require(resources.ReloadAsset(resources.GetAsset(uri)) && Inspect(service, uri).at("animation") == animation &&
+                    BlendPriorityEvaluation(*resources.GetAsset(uri)->As<BlendSpaceAsset>()) == original_evaluation,
+                "normal handler reload preserves ordered Blend samples and real evaluation");
+
+        const auto *source = resources.GetAsset(uri)->As<BlendSpaceAsset>();
+        auto legacy = MakeRef<BlendSpaceAsset>("BlendPriorityLegacy");
+        legacy->Is2D(true);
+        legacy->XRange(source->XRange());
+        legacy->YRange(source->YRange());
+        legacy->Samples() = source->Samples();
+        const auto saved = resources.CreateAndSaveAsset(legacy_uri, legacy);
+        Require(saved._success, "legacy Blend fixture starts with a real saved handler document");
+        const Path path = ResourceMgr::GetResSysPath(legacy_uri);
+        BlendSpaceAssetDocument document;
+        JsonArchive reader;
+        Require(reader.LoadFromString(Read(path)), "legacy Blend document independently parses before input interleave");
+        reader >> document;
+        const auto ordered = document._samples;
+        document._samples.clear();
+        document._samples.insert(document._samples.end(), ordered.begin() + 5, ordered.begin() + 25);
+        document._samples.insert(document._samples.end(), ordered.begin(), ordered.begin() + 5);
+        document._samples.insert(document._samples.end(), ordered.begin() + 25, ordered.end());
+        JsonArchive writer;
+        writer << document; // Normal serializer emits an existing-format interleaved-X legacy fixture; equal-X relative order is unchanged.
+        const String legacy_bytes = writer.SaveToString();
+        Write(path, legacy_bytes);
+        Require(resources.ReloadAsset(saved._asset) && Read(path) == legacy_bytes && Inspect(service, legacy_uri).at("animation") == animation &&
+                    BlendPriorityEvaluation(*saved._asset->As<BlendSpaceAsset>()) == original_evaluation,
+                "legacy handler stable-sorts X without rewriting source or changing any equal-X sample/weight priority");
+        Write(root / "blend-priority.expected.json", AutomationJson::Write(Value(Body{{"animation", animation}, {"evaluation", original_evaluation}})));
+    }
+
+    void TestBlendPriorityReopened(EditorAutomationService &service, const fs::path &root)
+    {
+        const auto expected = Json(Read(root / "blend-priority.expected.json")).AsObject();
+        for (const String uri : {String("project://Animation/BlendPriority.alasset"), String("project://Animation/BlendPriorityLegacy.alasset")})
+        {
+            Require(Inspect(service, uri).at("animation") == expected.at("animation") &&
+                        BlendPriorityEvaluation(*ResourceMgr::Get().GetAsset(uri)->As<BlendSpaceAsset>()) == expected.at("evaluation"),
+                    "independent child handler preserves complete equal-X sample order and real four-nearest evaluation: " + uri);
+        }
+    }
+
     Vector<u8> SpriteClipBytes(const AnimationClip &clip)
     {
         AnimationClipArtifact artifact;
@@ -1007,6 +1107,7 @@ int main(int argc, char **argv)
             if (reload)
             {
                 TestReopened(service, root);
+                TestBlendPriorityReopened(service, root);
                 TestSpritePreservationReopened(service, root);
                 Ailu::Tests::AnimationImportedClipSmoke::CheckReopened(service, root, allowed, Require);
             }
@@ -1029,8 +1130,10 @@ int main(int argc, char **argv)
                 const String binding_controller = TestAnimatorEntityPersistence(service, root, clips[0], blend1, blend2);
                 TestPreviewDependencyHeader(service, sprites);
                 TestSpritePatchPreservation(service, root, sprites);
+                TestBlendSamplePriority(service, root, clips);
                 Vector<String> uris = clips;
-                uris.insert(uris.end(), {controller, blend1, blend2, binding_controller});
+                uris.insert(uris.end(), {controller, blend1, blend2, binding_controller,
+                                         "project://Animation/BlendPriority.alasset", "project://Animation/BlendPriorityLegacy.alasset"});
                 RecordExpected(service, root, uris);
                 Ailu::Tests::AnimationImportedClipSmoke::Run(service, root, allowed, Require);
             }
