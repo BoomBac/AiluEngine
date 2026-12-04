@@ -429,9 +429,16 @@ namespace Ailu::Build
             {
                 // Script runtime edges are a cache. Latest source is authoritative, including removal of a former default.
                 if (script && dependency._type == EAssetDependencyType::kRuntime) continue;
-                AddReference(node, dependency._guid, "Header.Dependencies",
-                             script || dependency._type == EAssetDependencyType::kBuild ? EBuildReferenceKind::kBuildInput
-                                                                                       : EBuildReferenceKind::kRuntimeRequired);
+                const bool preview_mesh = HasSuffix(node._type, "::AnimationClip") &&
+                    std::any_of(node._references.begin(), node._references.end(), [&](const BuildAssetReference &reference)
+                    {
+                        return reference._guid == dependency._guid && reference._origin_field == "PreviewMesh" &&
+                               reference._kind == EBuildReferenceKind::kBuildInput;
+                    });
+                // Correct legacy Clip headers only. Independent Skeleton/SpriteFrames/runtime consumers retain their own edges.
+                const auto kind = script || preview_mesh || dependency._type == EAssetDependencyType::kBuild
+                    ? EBuildReferenceKind::kBuildInput : EBuildReferenceKind::kRuntimeRequired;
+                AddReference(node, dependency._guid, "Header.Dependencies", kind);
             }
         }
 

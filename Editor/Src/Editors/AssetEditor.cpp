@@ -22,25 +22,63 @@ namespace Ailu
 
         AssetEditor::~AssetEditor()
         {
+            RemoveAssetListeners();
+        }
+
+        void AssetEditor::RemoveAssetListeners()
+        {
+            // Dispatchers copy callbacks. Expire their guards before unregistering, including Close during another callback.
+            _asset_listener_lifetime.reset();
             if (_asset_reload_listener_id != 0u)
                 ResourceMgr::Get().RemoveAssetReloadedListener(_asset_reload_listener_id);
+            if (_asset_published_listener_id != 0u)
+                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
+            _asset_reload_listener_id = 0u;
+            _asset_published_listener_id = 0u;
+            _publication_handle = {};
+            _publication_revision = 0u;
         }
 
         bool AssetEditor::Open(Asset *asset)
         {
             if (asset == nullptr)
                 return false;
-            if (_asset != nullptr && _asset != asset)
+            if (_asset == asset)
+                return true;
+            if (_asset != nullptr)
                 Close();
 
             _asset = asset;
             if (!OnOpen())
             {
-                _asset = nullptr;
+                Close();
                 return false;
             }
-            _asset_reload_listener_id = ResourceMgr::Get().AddAssetReloadedListener(
-                [this](Asset *reloaded_asset) { HandleAssetReloaded(reloaded_asset); });
+            _asset_listener_lifetime = std::make_shared<u8>(0u);
+            const std::weak_ptr<u8> lifetime = _asset_listener_lifetime;
+            auto &resources = ResourceMgr::Get();
+            const String type = _asset->_asset_type != nullptr ? _asset->_asset_type->FullName() : String{};
+            // These editors cache animation snapshots. Other working-copy editors keep their existing publication policy.
+            if (type == "Ailu::AnimationClip" || type == "Ailu::AnimationControllerAsset" || type == "Ailu::BlendSpaceAsset")
+            {
+                _publication_handle = resources.GetOrCreateAssetHandle<Object>(_asset->GetGuid());
+                _publication_revision = _publication_handle.GetRevision();
+                _asset_published_listener_id = resources.GetMutableAssetRegistry().AddPublishedListener(
+                    [this, lifetime](const AssetPublishedEvent &event)
+                    {
+                        if (lifetime.expired())
+                            return;
+                        if (event._asset._index == _publication_handle._index &&
+                            event._asset._slot_generation == _publication_handle._slot_generation)
+                            HandleAssetReloaded(_asset);
+                    });
+            }
+            _asset_reload_listener_id = resources.AddAssetReloadedListener(
+                [this, lifetime](Asset *reloaded_asset)
+                {
+                    if (!lifetime.expired())
+                        HandleAssetReloaded(reloaded_asset);
+                });
             RefreshTitle();
             RefreshEditor();
             return true;
@@ -48,12 +86,9 @@ namespace Ailu
 
         void AssetEditor::Close()
         {
-            if (_asset_reload_listener_id != 0u)
-            {
-                ResourceMgr::Get().RemoveAssetReloadedListener(_asset_reload_listener_id);
-                _asset_reload_listener_id = 0u;
-            }
-            OnClose();
+            RemoveAssetListeners();
+            if (_asset != nullptr)
+                OnClose();
             _editor_import_setting.emplace<std::monostate>();
             _asset = nullptr;
             RefreshTitle();
@@ -196,6 +231,14 @@ namespace Ailu
         {
             if (asset == nullptr || asset != _asset)
                 return;
+            if (_publication_handle.IsValid())
+            {
+                const u64 revision = _publication_handle.GetRevision();
+                if (revision == _publication_revision)
+                    return;
+                // Reload publishes first, then emits the legacy callback. Mark before refreshing to handle reentry.
+                _publication_revision = revision;
+            }
 
             OnAssetReloaded();
             RefreshTitle();
