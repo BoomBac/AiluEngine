@@ -103,3 +103,15 @@ S1 applied574d, own Physics463/regressions/defaultDebug PASS, actual four-body p
 S2 production ClipLibrary clear hook af3f2f8f, owner Clear API2955 and diagnostic1384 are now built/tested. Round03 all6 CPU groups PASS, parent146/cold29 exit0; native127. Actual Editor lifecycle183 PASS with natural exit0, runtime restored/no session. Defaultbuild-debug PASS. Normal AHT AssetDocument header macros committed a35db3d1. Shared-only bundle **4ac5f63428100cb84f9fb38b353768b4f25aba76** approved; S2 newer binding/Prefab fixture650fa remains NOT_RUN and M1 unaccepted.
 S3 submitted ab52b7b5 (13 domain files). Frozen source/binaries and existing native/CPU/cold results verified, but review found copied publication callback lifetime and invalid-parent/anonymous-node batch failures. See S3-M1.md: NEEDS_CHANGE, M1 reopened; M2 implementation waits. All earlier false missing-controls claims remain withdrawn.
 Resources currently released after Integration default build and hidden Editor. No S4 acceptance or owner directory edits; no push/worktree cleanup.
+
+
+## Public placement / bridge validation queue
+
+Shared candidate20bb6021 adds strict `scene.place_mesh` via existing WriteService/EditorCommandManager and full MCP error-details projection. Includes real Application/Graphics MeshPlacementAutomationSmoke and real DLL/private-pipe bridge regression. Main source static diff/160-column checks PASS; runtime NOT_RUN. Private stage1258d0ad retains both existing Physics include and new ReadModel include, and both Animation and Mesh target blocks after adjacent-addition conflicts. No owner directory edited. Stage still has only managed presets + exact S3 graph temporary hunks outside committed source.
+
+Evidence/runner: integration-shared/m1-placement-20261204-01/context.json + build_verify.py + run_mesh.py. Wait for sequential CPU queue: S2 own fullDebug/regressions released, S3 review-repair incremental targets running, then Integration shared targets/MCP. Actual Mesh smoke requires Gpu wrapper; there is no CPU Scene-loader bypass. All logs for this round are captured via an outer process file handle.
+
+S2 applied released4ac5f634 as84ee2686 above650fa and corrected one test-only adapter bootstrap in a7e8da68; owner native127/parent224/cold33/graph and fullDebug/animation16/security31 PASS. Script regression target not located yet, explicitly NOT_RUN; owner hidden Editor validation pending.
+S3 exact IR004 temporary harness approved8bd01854/hash81ec4395..., owner applied with provenance and rebuilt six-patch/ten-shared-file state via artifact temporary index. Source review of token/parent fixes PASS, actual new lifecycle/negative tests pending; M1 remains reopened.
+
+Default shared build receipt round03 is valid exit0; native wrapper console output bypassed PowerShell redirection, leaving its build-debug.log empty. Receipt now explicitly records this limitation. No full local default-build log is claimed; no redundant rerun was done solely to create a log.
