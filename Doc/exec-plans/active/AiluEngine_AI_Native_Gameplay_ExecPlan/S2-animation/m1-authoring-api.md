@@ -127,3 +127,8 @@ AnimationAutomationSmoke --reload <existing-run> --expected-tests <same-task-man
 The default remains native-animation for existing S2 calls. Integration supplies its own explicit expected root; no outputs are written into S2's task.
 Each run is canonically confined to its selected standard suite task-root and outside that task's project source tree. The Automation parent always forwards
 its validated root to the reload child; it never falls back to native-animation in the child of an Integration run.
+Event kind persistence repair: EAnimationEventKind uses the existing normal reflected enum string serialization (kGameplay / kCosmetic), preserving u8 0/1
+and the binary Clip artifact layout. A historical _kind:{} already lost its original value; Integration's document-local decoder retains Cosmetic for that exact
+legacy empty object and for missing default fields, while rejecting malformed nonempty objects/unknown strings/wrong types. It does not reconstruct Gameplay.
+The adapter loads a cold registered asset using its actual registered type/handler; parent in-memory inspection is not new-process acceptance.
+Original failed roundtrip and independent child oracles remain required; repair codegen alone is not a runtime PASS.

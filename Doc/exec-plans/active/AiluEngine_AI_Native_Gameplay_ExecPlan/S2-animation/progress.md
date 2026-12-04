@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M1 · BLOCKED (shared integration approval/commit pending), not PASS** — 2026-12-04.
+**M1 · FAIL / BLOCKED (first integrated CPU oracles failed; domain repairs prepared, shared bundle pending), not PASS** — 2026-12-04.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | Asset authoring, validation, patch and Animator binding | BLOCKED | S2 candidate + S2-IR-001/002/003; Debug build PASS, new smoke/public workflow NOT_RUN |
+| M1 | Asset authoring, validation, patch and Animator binding | FAIL / BLOCKED | S2 candidate + S2-IR-001/002/003; Debug build PASS, new smoke/public workflow NOT_RUN |
 | M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
 | M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
 
@@ -61,6 +61,11 @@ Implemented in S2 allowlist:
   Canonical standard suite task-root validation confines fresh runs outside the task project source tree; Automation --reload explicitly inherits the same root.
   Integration requested this test-only revision for its isolated combination checks. No production/shared files changed and no new compilation/run was started.
 
+- D013: First real Integration CPU runs exposed two product defects, not fixture expectations to relax: unreflected EventKind writes {}, and adapter Load<Object>
+  hits parent cache but cannot select an actual handler during a cold child load. Fix domain metadata/load dispatch; preserve strong oracles and add failure detail.
+- D014: Integration approved normal private AHT codegen for EventKind, plus document-local legacy {} handling in its shared owner files.
+  Historical {} kind is irrecoverable; retaining known Cosmetic fallback is compatibility, not recovered Gameplay. Wrong typed/nonempty/unknown values remain strict.
+
 ## Surprises & Discoveries
 
 - Existing handlers already persist Clip/Sprite frames/events/root motion, Controller structure, Blend samples and real asset references.
@@ -97,8 +102,8 @@ Validation context: `domain_only_no_shared_glue`. No approved glue hash exists, 
 | Existing animation regression | Test --animation-tests, 16 passed / 0 failed, exit0; final candidate rerun baseline-final.log confirms 16/16 |
 | Existing Automation security | Test --automation-security-tests, 11+4+3+7+6 = 31 passed / 0 failed, exit0; final candidate rerun baseline-final.log confirms 31/31 |
 | Missing-DLL initial attempt | FAIL before test entry; baseline.err.log. Runtime-only correction receipt: test-runtime-deployment.json |
-| AnimationAuthoringSmoke | Source prepared; NOT_RUN, needs approved shared CMake target S2-IR-001 |
-| AnimationAutomationSmoke / public asset.create workflow | Source prepared; NOT_RUN, needs approved dispatch/registration/target and lifecycle fix |
+| AnimationAuthoringSmoke | First fb939c72 combined run FAIL (check68); repaired source/codegen prepared, repaired runtime NOT_RUN |
+| AnimationAutomationSmoke / public asset.create workflow | First combined run FAIL at cold child first inspect; parent/new-save header checks passed; repaired child NOT_RUN |
 | AnimationEditorLifecycleSmoke | Source prepared, NOT_RUN; requires approved shared source and existing harness hook; three Debug-only domain friends, BlendSpace approval 3bcdbd27 |
 | Real Editor asset open/save/reopen / Animator / Prefab / dependency closure | NOT_RUN; shared patches pending, not satisfied by Debug compilation or baseline tests |
 | Screenshot / numerical preview / visual acceptance | NOT_RUN; no Editor/GPU launched; preview depth belongs to M3 after prior gates PASS |
@@ -106,6 +111,29 @@ Validation context: `domain_only_no_shared_glue`. No approved glue hash exists, 
 Initial build-domain-initial.log is empty because wrapper child processes inherited stdout outside PowerShell's stream redirection.
 Do not use it as a log receipt; the recorded targeted Editor and default Debug logs capture real child stdout/stderr through ProcessStartInfo.
 No baseline test run is proof of the new domain authoring oracle; new fixture execution remains pending.
+
+## First real combined CPU failures / repair checkpoint
+
+Evidence is read-only, explicitly coordinated by Integration:
+`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/m1-shared-20261204-01/`.
+No other worktree source was read, and S2 did not write into Integration artifacts.
+
+- AnimationAuthoringSmoke: **FAIL**, checks=68, original Sprite Clip document frame/event/duration compound oracle.
+  Actual files show _kind:{} because EAnimationEventKind lacked normal enum reflection; prior deserialization retained Cosmetic instead of Gameplay.
+- AnimationAutomationSmoke: **FAIL**, independent --reload child first public inspect of Idle. Parent publication/save/inspect was not accepted as new-process proof.
+  Project AssetDatabase.json and saved asset exist with matching GUID; adapter used Load<Object>, whose uncached path has no Object handler.
+- New-save PreviewMesh=kBuild and three distinct Sprite runtime dependency checks passed for both saves in the combination; this is not Cook/package acceptance.
+- Integration separately reports VFX pair and combined Graph PASS; their receipts do not turn the S2 failed gate into PASS.
+- Domain repair uses registered actual asset type for both Resolver and FindAsset cold loads; FindAsset rejects non-animation type before loading.
+- EventKind now uses normal AENUM/generated specialization; only its two domain generated files were created by the normal tool.
+- Generated formatting review: non-generated staged diff check passed. The untouched AHT output emits trailing whitespace at gen.h:4 and an extra EOF blank line in gen.cpp;
+  generated-only diff check exit2 is recorded in event-kind-repair/generated-review.json. Do not hand-edit output or claim that generated whitespace check passed.
+- Codegen: first Configure failed on missing generated source. Wrapper Invoke own prebuilt AHT + Configure + Build ailu_reflection_codegen succeeded exit0.
+  Evidence in native-animation/m1/event-kind-repair/. No Engine/Editor/full build or repaired test run yet.
+- New regression sources include canonical scalar + both-kind document/artifact values, missing kind, precise failed-field diagnostics and strict cold metadata-to-loaded assertions.
+  Integration's approved shared local legacy decoder and its new positive/negative checks remain unbuilt/unreleased in S2 context.
+
+These failures are retained. Earlier 16/16 and 31/31 baseline receipts were not new authoring oracles and are not proof of the repairs.
 
 ## Blockers
 

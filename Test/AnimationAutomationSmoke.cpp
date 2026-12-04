@@ -109,7 +109,8 @@ namespace
     Body Inspect(EditorAutomationService &service, const String &uri)
     {
         const auto result = Invoke(service, "animation.inspect", {{"asset_path", Value(uri)}}, AutomationPermissionSet::ReadOnly());
-        Require(result._success && result._data.IsObject(), "public animation.inspect resolves " + uri);
+        Require(result._success && result._data.IsObject(),
+                "public animation.inspect resolves " + uri + " code=" + result._error._code + " message=" + result._error._message);
         return result._data.AsObject();
     }
 
@@ -461,7 +462,12 @@ namespace
         for (const auto &record : expected.AsArray())
         {
             const auto &fields = record.AsObject();
-            const auto inspected = Inspect(service, fields.at("asset_path").AsString());
+            const String uri = fields.at("asset_path").AsString();
+            Asset *metadata = ResourceMgr::Get().GetAsset(uri);
+            Require(metadata != nullptr && metadata->_p_obj == nullptr, "child starts with unloaded registered metadata for its requested asset: " + uri);
+            const auto inspected = Inspect(service, uri);
+            Require(ResourceMgr::Get().GetAsset(uri) == metadata && metadata->_p_obj != nullptr,
+                    "public inspect cold-loads the requested registered asset without test-side reference prewarming: " + uri);
             Require(inspected.at("asset_guid") == fields.at("asset_guid") && inspected.at("kind") == fields.at("kind") &&
                         inspected.at("animation") == fields.at("animation") && !inspected.at("dirty").AsBool() && inspected.at("valid").AsBool(),
                     "new process loads same GUID and complete authored structure through existing handlers");

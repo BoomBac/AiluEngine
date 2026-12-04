@@ -147,7 +147,8 @@ namespace Ailu::Editor
             return [](const Guid &guid) -> Ref<Ailu::Object>
             {
                 auto &resources = ResourceMgr::Get();
-                return resources.GetAsset(guid) != nullptr ? resources.Load<Ailu::Object>(guid) : nullptr;
+                const Asset *asset = resources.GetAsset(guid);
+                return asset != nullptr && asset->_asset_type != nullptr ? resources.Load(asset->_asset_path, nullptr, asset->_asset_type) : nullptr;
             };
         }
 
@@ -460,10 +461,13 @@ namespace Ailu::Editor
             auto &resources = ResourceMgr::Get();
             Asset *asset = by_guid ? resources.GetAsset(Identity(Required(arguments,
                         "asset_guid"))) : resources.GetAsset(Text(Required(arguments, "asset_path")));
-            if (asset == nullptr || resources.Load<Ailu::Object>(asset->GetGuid()) == nullptr)
-                throw InvalidInput("asset", "Animation asset is not registered or could not load.");
-            if (asset->As<AnimationClip>() == nullptr && asset->As<AnimationControllerAsset>() == nullptr && asset->As<BlendSpaceAsset>() == nullptr)
+            if (asset == nullptr)
+                throw InvalidInput("asset", "Animation asset is not registered.");
+            if (asset->_asset_type != AnimationClip::StaticType() && asset->_asset_type != AnimationControllerAsset::StaticType() &&
+                asset->_asset_type != BlendSpaceAsset::StaticType())
                 throw InvalidInput("asset", "Expected Clip, Controller or BlendSpace.");
+            if (resources.Load(asset->_asset_path, nullptr, asset->_asset_type) == nullptr)
+                throw InvalidInput("asset", "Registered animation asset could not load through its declared handler.");
             return asset;
         }
 
