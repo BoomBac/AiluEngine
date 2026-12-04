@@ -49,6 +49,7 @@ namespace Ailu
             bool _success = false;
             String _error_code;
             String _message;
+            AutomationObject _details{};
         };
 
         struct EditorCommandContext
@@ -78,6 +79,8 @@ namespace Ailu
             // Destructive commands (delete, save, reimport) are not pushed to the
             // undo stack; the manager executes them immediately.
             virtual bool AllowUndo() const { return true; }
+            // A failed execution may retain only recovery work, which must never become a redo entry.
+            virtual bool AllowRedo() const { return true; }
         };
 
         // Resolved target pointing at live scene/asset data (only valid during the call).
