@@ -60,12 +60,12 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] 本地实际基线和变动已记录；所有文档/公共契约 commit 已进入三个 worktree 同一 HEAD。
-- [ ] `contract.md` 含实际方法、字段、版本、权限、资产引用/冲突、snapshot 生命周期/同步点、事件 schema、测试目标、glue 策略；各领域无未决必需契约。
-- [ ] 现有 Automation/Gameplay/Scene/Asset 相关最小 smoke 和 build-debug 有真实退出码；既有失败已处置/记录，无假 PASS。
-- [ ] 三个 worktree `Check` 成功；build/cache/SDK/生成代码/runtime/项目/MCP 验证按路径和实际运行证据确认，无跨任务写入。
-- [ ] 共享接口如有新增，旧调用行为和错误语义保持，unsupported 不返回虚假成功；Engine 不依赖 Editor。
-- [ ] 根 progress 记录 S0-M0 PASS、共同 SHA、suite/manifest、证据路径和 3 个任务启动路径。全部完成后才释放并行开发。
+- [x] 本地实际基线和变动已记录；所有文档/公共契约 commit 已进入三个 worktree 同一 HEAD。
+- [x] `contract.md` 含实际方法、字段、版本、权限、资产引用/冲突、snapshot 生命周期/同步点、事件 schema、测试目标、glue 策略；各领域无未决必需契约。
+- [x] 现有 Automation/Gameplay/Scene/Asset 相关最小 smoke 和 build-debug 有真实退出码；既有失败已处置/记录，无假 PASS。
+- [x] 三个 worktree `Check` 成功；build/cache/SDK/生成代码/runtime/项目/MCP 验证按路径和实际运行证据确认，无跨任务写入。
+- [x] 共享接口如有新增，旧调用行为和错误语义保持，unsupported 不返回虚假成功；Engine 不依赖 Editor。
+- [x] 根 progress 记录 S0-M0 PASS、共同 SHA、suite/manifest、证据路径和 3 个任务启动路径。全部完成后才释放并行开发。
 
 ## Outcomes / Resume Protocol
 

@@ -2,52 +2,116 @@
 
 ## Current Milestone
 
-S0-M0 · IN_PROGRESS。已完成已提交源码审计和 contract.md，正在准备隔离 suite；S1/S2/S3 未开始。
+S0-M0 · **PASS**（2026-12-04）。公共契约、隔离环境及基线验证完成。S1/S2/S3 尚未开始；由用户在三个工作树开启独立 Codex 会话。
 
 ## Progress
 
 | Gate | State | Commit / Evidence |
 | --- | --- | --- |
-| S0-M0 | IN_PROGRESS | 源码基线 974fa4a2；契约与隔离环境验证中 |
+| S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
 | S1-M1/M2/M3 | NOT_STARTED | 见 S1-physics/progress.md |
 | S2-M1/M2/M3 | NOT_STARTED | 见 S2-animation/progress.md |
 | S3-M1/M2/M3 | NOT_STARTED | 见 S3-ui/progress.md |
-| S4-M1 | NOT_STARTED | 待集成 |
-| S4-M2 | NOT_STARTED | 待 E2E |
+| S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
+| S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
+
+共同已提交源码起点：`974fa4a2fed7ed33bf9318813ef369d72138f5bf`。主树 master 有其他任务 dirty changes，本任务未纳入、stash、回退或提交它们。
+
+- 固定环境/计划基线：`ef80579663a948b9a581e9a509fd10f51fcb86af`。
+- 必需共享测试编译修复：`005b88504ad15d6edbeefbc6662e7ec2f20b614a`（仅 Test/Test.cpp 增加 SpriteAtlas 直接 include）。
+- 最终公共契约与工具提交：`afb443e2d64188b0b9115ee015332b52b3d7e0ed`。
+- 编译/原生运行二进制来自 `005b8850`；其后交付只改文档和 PowerShell 验证/启动脚本，无待编译 C++ 改动。
+- suite 原始 baseline 保持不变；三个领域分支快进至相同的 S0 release 文档提交，完整 SHA 与共享提交序列记录在 `s0-release.json`。
 
 ## Decision Log
 
-- D001：三条领域开发线使用独立 Worktree + 独立 Agent，集成者独占共享文件。
-- D002：沿用现有 Engine/Editor API 和 Automation/GameplayRunSession；不创建 AI runtime 层。
-- D003：优先功能闭环；每个 milestone 必须独立验收，集成后还需联合验证。
-- D004：沿用现有 PeripheralWorkspace 环境隔离；旧任务指引不等于新任务权限，使用本计划路径显式启动。
-- D005：本文中的接口示例为设计建议，S0 锁定具体字段与现有兼容方式，差异在此记录。
+- D001：三个独立 Worktree + 独立实现会话；Integration 独占共享文件，具体清单和签名见 contract.md / PARALLEL_PROTOCOL.md。
+- D002：Engine 不依赖 Automation/MCP/AI；沿用现有原生 API、资产、反射、Automation、GameplayRunSession，不新增框架或 fake stub。
+- D003：每个领域 milestone 独立 PASS 后推进；Integration 逐分支审查/集成，S4 才验联合 E2E。
+- D004：复用 PeripheralWorkspace；最小新增 plan_relative_path/task_readmes，旧默认/旧 suite fallback 保留，新计划不继承旧任务权限。
+- D005：Automation 协议仍 v2；domain snapshot v1 是可选扩展，省略 domains 保持旧响应及 2D normal。完整公共接口、同步/事件/权限/冲突约定见 contract.md。
+- D006：widget/vfx 创建已存在，不重复实现；recipe 不扩 kind，新资产先创建再以 asset_refs 引用。领域接入按 Sx-IR-nnn 审批。
+- D007：原始环境基线固定；共享测试修复及后续 release 以明确 commit 同步，不重写 suite baseline。仅工具管理 presets 预期为 dirty，不包含未提交生产源码。
+- D008：实际启动证明旧 wrapper 仅 cwd 无法隔离新版 Editor；补齐已有 --editor-user-dir 参数。New 在基线有 Empty 模板时准备独立 startup scene/GUID，缺模板时保留旧空项目行为。
+- D009：三个已创建测试项目按同一 Empty 模板逻辑补入 Main.almap/startup URI；未重建/覆盖 suite。实际 Editor/MCP 验证通过，SDK/锁/清理机制未改变。
+- D010：当前 Editor 正常退出仍保留 session 记录。S0 runner 仅在 exit0、PID 不存在且 PID/session/pipe/project 全匹配后归档并删除自己的记录，不改变生产生命周期。
 
 ## Surprises & Discoveries
 
-- 静态审查发现现有 `asset.create` 未直接覆盖动画/Widget，GameplayRunSession 主要记录 2D 物理。部分历史 Game UI 缺口已由后续实现填补。
-- 并行脚本含旧 Sprint 路径、任务名映射及生成指引，不能把它当作新任务计划自动下发器。
+- 审查基线后已实现 widget/vfx authoring；根 README 的远端历史描述不再代表当前能力，contract.md 为本次实际约定。
+- Test target 因缺 SpriteAtlas include 编译失败；005b8850 修正。没有将失败跳过或计为 PASS。
+- 首次隔离 Editor 读取全局旧场景 Highcourt，随后因私有项目无对应场景退出。修正 user-dir 和 Empty startup 后真实启动通过；全局配置原时间戳及后续哈希均未变化。
+- 隐藏窗口不能通过 Process.CloseMainWindow 关闭。验证脚本改为只向自己 PID 的窗口投递 WM_CLOSE，并保存私有场景以清除 dirty；StrictMode 默认清理字段已补齐。
+- 一次外部 AssetSystemStreaming Editor 占用导致 wrapper 拒绝重叠启动，曾记录 WAITING_FOR_RESOURCE；等待其完成后继续，无结束其他任务进程。
+- Gameplay seed 是 metadata/hash 输入，非已证明的全局随机控制。固定步不保证 UI layout ready；动画事件需下一次 Update 前复制。见 contract.md。
 
 ## Validation
 
-源码审计依据 974fa4a2fed7ed33bf9318813ef369d72138f5bf；不包含主工作树 dirty 改动。集成分支 codex/ai-native-gameplay-integration，位于 F:\AiluEngine\Worktrees\ai-native-gameplay-integration。S0 实测待填：基线 SHA、dirty status、SDK hash、worktree/build/runtime/project/MCP 路径、真实 `build-debug` 命令/退出码、相关 smoke baseline、已有失败项、各任务 `Check` 结果与证据路径。
+证据根：`F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\ai-native-gameplay-20261204\`。全部产物在 F 盘，不入 Git。
+
+| 检查 | 实际结果 / 证据 |
+| --- | --- |
+| 旧/新计划路由与路径校验 | 19 PASS；s0-final-checks.log |
+| 三树 New/Check/Configure | 全部成功；tasks/*.json，*-new.log，最终 isolation JSON 验证真实 CMakeCache |
+| 三树实际隔离 target | AiluHeadTool / ailu_reflection_codegen / RhiDeviceCapsSmoke；三个 smoke 各 46 checks、0 failures；s0-build-retry.log |
+| 索引/生成源码/输出隔离 | 每树独立 Git/index、submodule index、AHT exe/config/cache、build/bin/runtime/project/Player/MCP 路径；实际 source/generated 写入探针无串写 |
+| guard | 伪造 presets hash / 跨项目 session 被拒；SDK nested 文件无法写；最终 environment-validation/s0-ff3d6186bdf5435f858e49994bf81f71.json PASS |
+| Animation | Test --animation-tests：exit0，16 passed / 0 failed |
+| Automation | Test --automation-security-tests 全组 0 failed；AutomationSessionSmoke exit0 |
+| 3D Physics/Scene | Physics3DGameplaySmoke all：exit0、8 groups、worlds/allocations/sdk_errors=0 |
+| Asset/Widget | WidgetAuthoringSmoke 76 checks；AssetPersistenceSmoke 67 checks；均 exit0 |
+| Game UI | GameUIRuntimeSmoke exit0，原生 ownership/isolation/scene/output composite 自动化通过；未另做人工视觉验收 |
+| 最小测试汇总 | native-physics/reports/baseline-20261204T112720/results.json；s0-baseline.log |
+| 完整 Debug | wrapper Build(native-physics) -> cmake --build --preset build-debug：exit0 |
+| 另外两树 Editor | wrapper Build -targets Editor：Animation/UI 各 exit0；s0-editors.log；未重复三份全量构建 |
+| 私有 MCP 构建 | 三树 PrepareMcp 离线 build：各 exit0，私有 NuGet/obj/bin/temp |
+| 三树实际 MCP | initialize / tools/list / automation.list_methods(schema v2, 90 tools) / editor.get_state 项目身份匹配；三个 Editor/MCP 均 exit0，session 清理完成 |
+| 旧行为实测 | Physics 私有项目 Widget create/inspect/save、拒绝未实现 animation_clip、recipe preview 无副作用、apply、60 步、step28 的真实 2D contact normal=vec2、4 assertions、stop/undo/save 全 PASS |
+| SDK / 主环境保护 | 全依赖 inventory SHA256 不变；全局 Editor/Launcher 配置、主树 presets/script 和 F 盘原 CMakeCache 哈希不变；s0-final-integrity.json |
+| 范围检查 | git diff --check / PS parser 通过；共享提交无领域实现、无 SDK/presets/日志；只修改选定的 S0 范围 |
+
+实际 MCP receipts：
+
+- Physics：`native-physics/reports/s0-mcp/run-20261204T1143347096/receipt.json`。
+- Animation：`native-animation/reports/s0-mcp/run-20261204T1143459072/receipt.json`。
+- UI：`native-ui/reports/s0-mcp/run-20261204T1144149358/receipt.json`。
+
+SDK inventory 文件 SHA256：`89D53E09769EFCEBAC588B3973F551A9277A0A18D2ABF664193D523ADE1E5500`。
+首次编译/启动/验证脚本失败及资源等待日志均保留，最终 PASS 以上述最终 receipts 为准。
+可选 Streamline/FSR/OIDN GPU/Tracy 使用 wrapper 的 OFF 配置；本阶段未宣称全部生产组合、Cook/Player E2E 或人工视觉通过。
 
 ## Blockers
 
-已找到本地 FBX/DXC/Jolt 和 FreeType provider；F 盘初始剩余约 349 GB。环境和运行检查尚未完成，不标 PASS。
+无 S0 blocker。后续领域实现只等待用户开启独立 Codex 会话，不自动启动。
 
 ## Next Step
 
-提交 S0 公共契约和环境脚本最小参数化，初始化 ai-native-gameplay-20261204 suite；逐个 New/Check/Configure、生成隔离 target，再运行代表性基线测试、build-debug 与三个实际 MCP 连接。
+在下面实际路径开启三个独立会话，分别复制 [agent-start.md](agent-start.md) 的 Physics / Animation / UI 完整提示词。
+每个 Agent 先读取根契约/进度及自己的当前 milestone，检查 manifest/HEAD/Check，再开始自己的 M1。
+
+| Task | 实际 Worktree | 分支 |
+| --- | --- | --- |
+| Physics | F:\AiluEngine\Parallel\ai-native-gameplay-20261204\worktrees\native-physics | codex/ai-peripheral/ai-native-gameplay-20261204/native-physics |
+| Animation | F:\AiluEngine\Parallel\ai-native-gameplay-20261204\worktrees\native-animation | codex/ai-peripheral/ai-native-gameplay-20261204/native-animation |
+| UI | F:\AiluEngine\Parallel\ai-native-gameplay-20261204\worktrees\native-ui | codex/ai-peripheral/ai-native-gameplay-20261204/native-ui |
+
+Suite：`F:\AiluEngine\Parallel\ai-native-gameplay-20261204\suite.json`；每任务实际 build/bin/runtime/project/MCP 路径见 `tasks/<task>.json`。
+Integration：`F:\AiluEngine\Worktrees\ai-native-gameplay-integration`，分支 `codex/ai-native-gameplay-integration`。
 
 ## Known Follow-ups
 
-见 README；执行中新增事项记录 owner、原因、是否阻塞、证据。非本轮阻塞项不临时扩大范围。
+- S1/S2/S3 仍须执行自身全部 milestones；其最终 snapshot/authoring 能力在 S0 中没有实现或伪装成功。
+- 公共 CMake/注册/Session/serializer 等改动使用 integration-request；本契约无需预造三套领域实现。
+- S4 才负责联合动作游戏、独立重开进程及 Cook/Player E2E。历史 USER_SKIPPED 或旧模板限制不继承为 PASS。
+- 原生 Editor 退出日志存在反射 TypeInfo 分配警告，保留基线日志；S0 未进行进程内存归零验收，后续若改变生命周期需重新检查。
 
 ## Outcomes
 
-未交付。最终填写合入 SHA、能力矩阵、真实 PASS/FAIL、剩余缺口、证据与维护者指南位置。
+S0 交付完成：contract.md、三树隔离 suite、运行证据、公共所有权和三份可复制启动提示词。未自行实施 S1/S2/S3；未合并到 dirty master，未 push，未删除工作树。
+所有分支保持相同 S0 release HEAD；该文档提交本身的完整 SHA 由外部 `s0-release.json` 记录，避免文档自引用 SHA。
 
 ## Resume Protocol
 
-从根 README、协议、本文件和当前 gate 恢复。检查 `git status --short`、`git worktree list --porcelain` 与任务 manifest；只在上一个 gate PASS 后推进。集成者读取各领域 progress 摘要/交接，不加载全部领域历史。
+读根 README / PARALLEL_PROTOCOL / contract / 本文件及当前 milestone；核对 suite.json、s0-release.json、task manifest、git status 和实际 HEAD。
+原始 baseline 是共同祖先；显式共享提交不可漏。预期仅有工具管理的 CMakePresets bridge / CMakeUserPresets 未提交改动。
+恢复领域任务只读自身进度/当前 milestone；Integration 接收 SHA、验证、integration requests/glue provenance 后逐分支处理，不依据聊天记忆跳过 gate。
