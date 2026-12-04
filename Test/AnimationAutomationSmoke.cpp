@@ -1,4 +1,5 @@
 #include "Animation/AnimationControllerAsset.h"
+#include "AnimationImportedClipSmoke.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Clip.h"
 #include "Assets/Asset.h"
@@ -305,6 +306,133 @@ namespace
                     "AnimationClip handler saves PreviewMesh as build-only dependency (S2-IR-003 regression)");
         }
     }
+    Vector<u8> SpriteClipBytes(const AnimationClip &clip)
+    {
+        AnimationClipArtifact artifact;
+        Require(BuildAnimationClipArtifact(clip, artifact), "Sprite preservation builds the official Clip artifact");
+        AssetArtifactKey key;
+        key._importer_version = kAnimationClipImporterVersion;
+        key._artifact_version = kAnimationClipArtifactVersion;
+        Vector<u8> bytes;
+        Require(SerializeAnimationClipArtifact(artifact, key, bytes), "Sprite preservation serializes the existing artifact format");
+        return bytes;
+    }
+
+    void TestSpritePatchPreservation(EditorAutomationService &service, const fs::path &root, const Vector<String> &sprites)
+    {
+        auto &resources = ResourceMgr::Get();
+        const String uri = "project://Animation/SpritePreservation.alasset";
+        Create(service, "animation_clip", uri, ClipBody(sprites));
+        Asset *asset = resources.GetAsset(uri);
+        const Guid guid = asset->GetGuid();
+        auto *source = asset->As<AnimationClip>();
+        const Asset *preview = resources.GetAsset("project://Animation/PreviewHeaderMetadata.alasset");
+        Require(source != nullptr && preview != nullptr, "Sprite preservation fixture uses existing Clip and registered preview identity");
+        source->Name("PreservedSprite");
+        source->PreviewMeshGuid(preview->GetGuid());
+        source->Duration(1.75f);
+        source->FrameRate(8.0f);
+        source->FrameDuration(0.125f);
+        source->StartTime(0.25f);
+        source->EndTime(2.0f);
+        source->IsLooping(false);
+        source->SpriteTrack().Frames()[1]._time = 0.3f;
+        source->SpriteTrack().Frames()[2]._time = 1.1f;
+        RootMotionSettings root_motion;
+        root_motion._enabled = true;
+        root_motion._root_bone_name = "PreservedRoot";
+        root_motion._translation_mode = ERootMotionTranslationMode::kXYZ;
+        root_motion._rotation_mode = ERootMotionRotationMode::kFull;
+        source->SetRootMotionSettings(root_motion);
+        asset->MarkModified();
+        Save(service, uri);
+        source = asset->As<AnimationClip>();
+        Require(source != nullptr, "saved Sprite preservation fixture retains its current Clip owner");
+        auto expected = MakeRef<AnimationClip>();
+        expected->CopyFrom(*source);
+        expected->Events().clear();
+        for (const AnimationEvent &event : {AnimationEvent{0.25f, 31u, EAnimationEventKind::kGameplay},
+                                           AnimationEvent{0.125f, 32u, EAnimationEventKind::kCosmetic},
+                                           AnimationEvent{0.125f, 33u, EAnimationEventKind::kGameplay}})
+            expected->AddEvent(event);
+        const auto assert_preserved = [&](const AnimationClip &wanted, const String &target_uri, const String &phase)
+        {
+            const auto *actual = resources.GetAsset(target_uri)->As<AnimationClip>();
+            Require(actual != nullptr && SpriteClipBytes(*actual) == SpriteClipBytes(wanted),
+                    phase + " changes only its target; all official Clip metadata, frames and events match independently expected content");
+            Require(actual->GetStartTime() == wanted.GetStartTime() && actual->GetEndTime() == wanted.GetEndTime(),
+                    phase + " preserves native start/end values unless FPS explicitly retimes them");
+        };
+        Array events{Value(Body{{"time", Value(0.25f)}, {"event_id", Value(31u)}, {"kind", Value("gameplay")}}),
+                     Value(Body{{"time", Value(0.125f)}, {"event_id", Value(32u)}, {"kind", Value("cosmetic")}}),
+                     Value(Body{{"time", Value(0.125f)}, {"event_id", Value(33u)}, {"kind", Value("gameplay")}})};
+        const auto event_patch = Invoke(service, "animation.patch", PatchArgs(Inspect(service, uri),
+            {Value(Body{{"op", Value("set_events")}, {"events", Value(std::move(events))}})}), AutomationPermissionSet::All());
+        Require(event_patch._success && asset->GetGuid() == guid, "event-only Sprite patch succeeds without changing persistent identity");
+        assert_preserved(*expected, uri, "event-only Sprite patch");
+        const auto &ordered = asset->As<AnimationClip>()->Events();
+        Require(ordered.size() == 3u && ordered[0]._event_id == 32u && ordered[1]._event_id == 33u && ordered[2]._event_id == 31u &&
+                    ordered[0]._kind == EAnimationEventKind::kCosmetic && ordered[1]._kind == EAnimationEventKind::kGameplay,
+                "Sprite event patch uses ascending times and stable equal-time identities/kinds");
+        Save(service, uri);
+        expected->SpriteTrack().Frames()[1]._sprite = Guid(sprites[2]);
+        const auto frame_patch = Invoke(service, "animation.patch", PatchArgs(Inspect(service, uri),
+            {Value(Body{{"op", Value("replace_frame")}, {"frame", Value(1u)}, {"sprite", Value(sprites[2])}})}), AutomationPermissionSet::All());
+        Require(frame_patch._success && asset->GetGuid() == guid, "replace_frame Sprite patch retains asset identity");
+        assert_preserved(*expected, uri, "replace_frame Sprite patch");
+        Save(service, uri);
+        AnimationClipAssetDocument document;
+        JsonArchive archive;
+        Require(archive.LoadFromString(Read(ResourceMgr::GetResSysPath(uri))), "nonuniform Sprite saved document independently parses");
+        archive >> document;
+        Require(document._preview_mesh_guid == preview->GetGuid() && document._duration == 1.75f && !document._is_looping &&
+                    document._sprite_frames.size() == 3u && document._sprite_frames[1]._time == 0.3f && document._sprite_frames[2]._time == 1.1f &&
+                    document._root_motion._enabled && document._root_motion._root_bone_name == root_motion._root_bone_name,
+                "saved Sprite document preserves nonuniform frame times, original duration, preview and RootMotion after local patches");
+        const auto baseline = SpriteClipBytes(*expected);
+        std::ofstream output(root / "sprite-preservation.expected.bin", std::ios::binary | std::ios::trunc);
+        output.write(reinterpret_cast<const char *>(baseline.data()), static_cast<std::streamsize>(baseline.size()));
+        Require(output.good(), "nonuniform Sprite official artifact baseline is written only under manifest.tests");
+        output.close();
+
+        auto retimed = MakeRef<AnimationClip>();
+        retimed->CopyFrom(*expected);
+        retimed->Name("SpriteRetime");
+        const String retime_uri = "project://Animation/SpriteRetime.alasset";
+        const auto created = resources.CreateAndSaveAsset(retime_uri, retimed);
+        Require(created._success, "retime regression uses a separate real Clip so nonuniform source remains available to cold child");
+        auto retime_expected = MakeRef<AnimationClip>();
+        retime_expected->CopyFrom(*retimed);
+        retime_expected->FrameRate(6.0f);
+        retime_expected->FrameDuration(1.0f / 6.0f);
+        retime_expected->Duration(0.5f);
+        retime_expected->StartTime(0.0f);
+        retime_expected->EndTime(0.5f);
+        for (size_t index = 0u; index < retime_expected->SpriteTrack().Frames().size(); ++index)
+            retime_expected->SpriteTrack().Frames()[index]._time = static_cast<f32>(index) / 6.0f;
+        const auto fps_patch = Invoke(service, "animation.patch", PatchArgs(Inspect(service, retime_uri),
+            {Value(Body{{"op", Value("set_fps")}, {"fps", Value(6.0f)}})}), AutomationPermissionSet::All());
+        Require(fps_patch._success, "set_fps explicitly retimes only the separate Sprite candidate");
+        assert_preserved(*retime_expected, retime_uri, "explicit FPS retime");
+        Save(service, retime_uri);
+        Require(resources.ReloadAsset(created._asset), "existing handler reloads explicit Sprite retime");
+        assert_preserved(*retime_expected, retime_uri, "saved/reloaded FPS retime");
+    }
+
+    void TestSpritePreservationReopened(EditorAutomationService &service, const fs::path &root)
+    {
+        const String uri = "project://Animation/SpritePreservation.alasset";
+        Asset *metadata = ResourceMgr::Get().GetAsset(uri);
+        Require(metadata != nullptr && metadata->_p_obj == nullptr, "nonuniform Sprite starts as unloaded metadata in the independent child");
+        const auto inspected = Inspect(service, uri);
+        Require(metadata->_p_obj != nullptr && inspected.at("track_kind").AsString() == "sprite" && inspected.at("valid").AsBool(),
+                "public inspect independently cold-loads patched nonuniform Sprite");
+        const String bytes = Read(root / "sprite-preservation.expected.bin");
+        const Vector<u8> expected(bytes.begin(), bytes.end());
+        Require(SpriteClipBytes(*metadata->As<AnimationClip>()) == expected,
+                "cold Sprite handler retains nonuniform times, preview, RootMotion, duration, event order and kinds byte-for-byte");
+    }
+
     void TestCreation(EditorAutomationService &service, const fs::path &root, const Vector<String> &sprites, const Vector<String> &clips)
     {
         RejectCreate(service, root, CreateArgs("animation_clip", "project://Animation/ReadOnly.alasset", ClipBody(sprites)), "read-only creation",
@@ -877,7 +1005,11 @@ int main(int argc, char **argv)
             Require(service.Registry().Contains("animation.inspect") && service.Registry().Contains("animation.patch") &&
                         service.Registry().Contains("animation.validate") && service.Registry().Contains("scene.set_property"), "real methods register");
             if (reload)
+            {
                 TestReopened(service, root);
+                TestSpritePreservationReopened(service, root);
+                Ailu::Tests::AnimationImportedClipSmoke::CheckReopened(service, root, allowed, Require);
+            }
             else
             {
                 const auto sprites = CreateSprites(root);
@@ -896,9 +1028,11 @@ int main(int argc, char **argv)
                 TestAnimator(controller, clips[0]);
                 const String binding_controller = TestAnimatorEntityPersistence(service, root, clips[0], blend1, blend2);
                 TestPreviewDependencyHeader(service, sprites);
+                TestSpritePatchPreservation(service, root, sprites);
                 Vector<String> uris = clips;
                 uris.insert(uris.end(), {controller, blend1, blend2, binding_controller});
                 RecordExpected(service, root, uris);
+                Ailu::Tests::AnimationImportedClipSmoke::Run(service, root, allowed, Require);
             }
             service.Finalize();
         }

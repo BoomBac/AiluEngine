@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M1 · VALIDATING (approved shared bundle applied; own new binding/Debug/Editor gates pending), not PASS** — 2026-12-04.
+**M1 · BLOCKED (review found Clip metadata/transition priority/event ordering defects; batching domain fixes), not PASS** — 2026-12-04.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | Asset authoring, validation, patch and Animator binding | VALIDATING | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
+| M1 | Asset authoring, validation, patch and Animator binding | BLOCKED | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
 | M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
 | M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
 
@@ -233,16 +233,54 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
 - Test bootstrap now invokes the existing adapter Initialize, with no production/global registration change or weaker assertion; failure text also includes the real message.
   Rebuild only AnimationAutomationSmoke, use a fresh run label, then resume graph/default Debug/Editor gates if minimum checks pass.
 
+## Own verification and further review · 2026-12-04
+
+- Own source context `a7e8da6870140cc5f2cb5d614a92f3366a4457f9`: native127, expanded Automation parent224 / independent child33 with raw exit0,
+  BuildAssetGraph smoke and required default build-debug all PASS. The first CPU adapter bootstrap failure is retained and fixed in test setup only.
+- Own animation16/16 and automation/security31/31 PASS. Own hidden Editor lifecycle183 checks and natural exit0 PASS; runtime files restored, no session residue.
+  Editor receipt records temporarily serial render submission/jobs; no visual/capture/native-input or parallel-render acceptance is implied.
+- ScriptSmoke/ScriptRegression are defined but excluded from the default target set. Their executables are absent, so neither test has run.
+  CPU build window was released to UI then Integration shared work; two explicit Script targets are queued with the next necessary domain rebuild.
+- Further Integration review found three real mandatory fixes despite those earlier passes: Sprite patch rebuilt lossy description and discarded opaque metadata/times;
+  Controller Read exported global transition order instead of valid source/Any ordered links; Skeleton event assignment and same-time AddEvent disagreed with load order.
+  M1 returns to BLOCKED until targeted preservation/priority/event-order regressions run. Earlier PASS evidence remains scoped to its exact source and assertions.
+
+## Reduced verification policy · latest user direction 2026-12-04
+
+- Batch related source and meaningful regression fixtures, perform source/160-column/diff checks, then one coordinated build-debug invocation for affected targets.
+- First run the smallest regressions that expose the current defects. Do not repeat already-passed unaffected suites, full default builds, Editor starts or captures.
+  Repeat only for actual changes, failures or a specific unresolved risk; keep receipts and mark every unrun check NOT_RUN.
+- Current planned batch: Clip copy-preserving patch + nonuniform Sprite metadata regression; ordered Controller links + real evaluation oracle;
+  stable equal-time events + public Skeleton/document/artifact/cold roundtrip; explicit ScriptSmoke/ScriptRegression.
+  Existing Editor lifecycle/permissions/graph/default Debug receipts remain valid for their unchanged paths; no M2/M3 is started.
+- Real 3D test setup uses the existing CPU FbxParser on a private copy of this tree's Walking.fbx, never the source path itself (SDK extraction may write beside input).
+  It adds no public import/trim feature, synthesizes no keys, and uses only existing Skeleton/Clip handlers and official artifact serialization for comparison.
+
+## Preservation batch source preparation · 2026-12-04
+
+- Domain Sprite and Skeleton patch now CopyFrom the existing Clip; event changes use AddEvent, frame replacement touches only that GUID,
+  and explicit FPS alone retimes. New fixture compares official full artifact bytes plus native start/end and independently reads saved nonuniform Sprite data.
+  A separate FPS target prevents destroying the nonuniform source needed for the independent child oracle.
+- ReadController validates unique ordered links and projects each source's real order into its existing global source slots, preserving canonical interleaving.
+  Native test starts with reversed state/Any links, verifies real winners and normal document roundtrip, edits/rebuilds and verifies the same winners again.
+- AddEvent now uses upper_bound for stable equal-time insertion. The native fixture performs two real artifact roundtrips with distinct IDs and both kinds;
+  public Sprite and real Skeleton fixtures also use unsorted/equal-time event inputs and compare loaded order/kinds.
+- New 3D fixture copies own-tree Walking.fbx into fresh tests input, uses existing animation/skeleton-only parser, persists real Skeleton/Clip handlers,
+  publicly inspects/validates/binds/patches/saves, and lets the child compare real motion bytes without source access.
+- All batch regressions are **NOT_RUN**. Static diff/160-column checks pass (the untouched Clip constructor's existing 187-column line is not reformatted).
+  No intermediate compilation, shared edit, generated edit, new format or temporary glue. CPU window remains released while Integration's queue completes.
+
 ## Next Step
 
-1. Integration reviews the WIP branch and S2-IR-001/002/003/004, provides its shared source commit SHA (including dedicated new test target links).
-2. Confirm approval/provenance and coordinate explicit application of that shared commit; preserve task presets and all existing S2 code.
-3. Run wrapper Check; wrapper Build -targets AnimationAuthoringSmoke,AnimationAutomationSmoke and applicable shared regression targets.
-4. Invoke native/Automation fixtures through wrapper Cpu with fresh evidence directories under manifest.tests; fix actual failures in S2 scope.
-5. Complete M1 public Editor/MCP authoring, dirty/revision/rollback and new-process/save/load/binding/closure checks under wrapper locks;
-   only use this task's project/runtime/session/binaries. Use designated render-frame-validation skill if screenshots/visual checks are needed.
-6. Complete default wrapper Build after relevant changes, review source/index/untracked and update receipts. M1 PASS/commit only when every required check passes.
-7. Only then read m2-runtime-observation.md and begin M2.
+1. Complete source/static review of the batched Clip metadata, Controller priority and stable-event repairs; freeze the domain checkpoint.
+2. After Integration releases the queued CPU window, use one wrapper build-debug invocation for affected AnimationAuthoringSmoke/AnimationAutomationSmoke/Editor
+   plus previously unbuilt ScriptSmoke/ScriptRegression. No repeated full default build or unrelated suites.
+3. Run fresh native/public animation regressions (including nonuniform Sprite and true FBX-derived Skeleton cold load), existing animation evaluator baseline,
+   and the two Script checks. Keep every earlier failed artifact and record exact source/executable hashes.
+4. Resolve the remaining public Recipe asset_refs / scene.add_component evidence with the smallest real-Editor public-method check under its Desktop lock;
+   existing lifecycle183 is already PASS and will not be repeated without a specific affected risk.
+5. Review all M1 requirements and source/index/untracked files, update exact receipts and commit only S2 files.
+   M1 must actually PASS before loading m2-runtime-observation.md or beginning M2.
 
 ## Known Follow-ups
 

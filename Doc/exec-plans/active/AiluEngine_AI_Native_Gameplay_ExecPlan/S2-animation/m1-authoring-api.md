@@ -132,3 +132,18 @@ and the binary Clip artifact layout. A historical _kind:{} already lost its orig
 legacy empty object and for missing default fields, while rejecting malformed nonempty objects/unknown strings/wrong types. It does not reconstruct Gameplay.
 The adapter loads a cold registered asset using its actual registered type/handler; parent in-memory inspection is not new-process acceptance.
 Original failed roundtrip and independent child oracles remain required; repair codegen alone is not a runtime PASS.
+
+## Patch preservation and event priority contract
+
+Clip patch candidates start from the existing Clip copy. `replace_frame` changes only the selected Sprite GUID; `set_events` changes only events.
+Both retain nonuniform Sprite times, duration/range, frame metadata, loop, Skeleton/Preview identities and RootMotion metadata.
+Only explicit `set_fps` retimes Sprite frames to index/FPS, duration=count/FPS, frame duration=1/FPS and start/end=0/duration; event seconds stay unchanged.
+Invalid final timing/reference data rejects the whole candidate without publication.
+
+Events use ascending seconds with stable input order for equal times. The same policy applies to creation, public Sprite/Skeleton event patches,
+normal document loading and artifact reconstruction. Event IDs and both Gameplay/Cosmetic kinds remain unchanged by ordering.
+Controller descriptions preserve actual ordered source-state and Any State links; storage-array order is not transition priority.
+Reading/editing/rebuilding retains canonical cross-source interleaving while preserving each source's runtime winner ordering.
+
+These preservation/priority regressions and the real FBX-derived 3D query/bind/cold fixture are source-prepared, NOT_RUN until the next coordinated batch.
+They add no import/trim public operation, new asset format or alternate animation evaluator.

@@ -452,6 +452,12 @@ namespace Ailu::AnimationAuthoring
     Result ReadController(const AnimationControllerAsset &asset, ControllerDescription &out)
     {
         Result result;
+        if (asset.States().size() >= kInvalidAnimationState || asset.Parameters().size() >= kInvalidAnimationParameter ||
+            asset.Transitions().size() >= kInvalidAnimationState)
+        {
+            result.Error("capacity", "controller", "Controller arrays exceed the u16 storage limit.");
+            return result;
+        }
         ControllerDescription description;
         description._parameters = asset.Parameters();
         if (asset.EntryState() >= asset.States().size())
@@ -483,8 +489,32 @@ namespace Ailu::AnimationAuthoring
             value._motion._parameter_y = parameter_name(state._motion._parameter_y_index);
             description._states.push_back(std::move(value));
         }
-        for (const auto &transition : asset.Transitions())
+        Vector<bool> linked(asset.Transitions().size(), false);
+        const auto check_links = [&](const Vector<u16> &links, size_t source)
         {
+            for (const u16 link : links)
+            {
+                if (link >= asset.Transitions().size() || asset.Transitions()[link]._from_state != source || linked[link])
+                    result.Error("bad_index", "transitions", "Each transition requires one ordered link from its actual source.");
+                else
+                    linked[link] = true;
+            }
+        };
+        for (size_t index = 0u; index < asset.States().size(); ++index)
+            check_links(asset.States()[index]._transitions, index);
+        check_links(asset.AnyStateTransitions(), kInvalidAnimationState);
+        if (std::find(linked.begin(), linked.end(), false) != linked.end())
+            result.Error("bad_index", "transitions", "Every transition requires an ordered source link.");
+        if (!result.Succeeded())
+            return result;
+
+        // Keep cross-source global slots, but consume each source's actual runtime priority rather than its storage index order.
+        Vector<size_t> source_cursors(asset.States().size() + 1u, 0u);
+        for (const auto &slot : asset.Transitions())
+        {
+            const size_t source = slot._from_state == kInvalidAnimationState ? asset.States().size() : slot._from_state;
+            const auto &links = source == asset.States().size() ? asset.AnyStateTransitions() : asset.States()[source]._transitions;
+            const auto &transition = asset.Transitions()[links[source_cursors[source]++]];
             if (transition._to_state >= asset.States().size() ||
                 (transition._from_state != kInvalidAnimationState && transition._from_state >= asset.States().size()))
             {
