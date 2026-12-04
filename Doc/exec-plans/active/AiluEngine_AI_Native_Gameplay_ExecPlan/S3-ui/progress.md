@@ -2,15 +2,15 @@
 
 ## Current Milestone
 
-M1 · PASS (domain acceptance, `validation_context=approved_glue`). M2/M3 NOT_STARTED and not loaded.
-S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; this checkpoint prepares the independent M1 domain commit.
+M1 · REOPENED / REPAIR_VALIDATED (both review repairs passed focused checks; Integration re-review pending). M2/M3 implementation NOT_STARTED.
+S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; domain commit ab52b7b5 is frozen for review; this checkpoint repairs its two review findings.
 Integration shared implementation/clean-head acceptance is separate; this does not claim S4 Cook/Player PASS.
 
 ## Progress
 
 | Gate | State | Evidence |
 | --- | --- | --- |
-| M1 Widget authoring / Patch | PASS (approved_glue) | Final native/cold Editor -17/18/19/20, owner05 PASS38, CPU102/76, graph negative PASS, full Debug03 PASS |
+| M1 Widget authoring / Patch | REOPENED, repair validated | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration re-review pending |
 | M2 Semantics / layout / input | NOT_STARTED | Requires M1 PASS |
 | M3 Reuse / lists / animation | NOT_STARTED | Requires M1/M2 PASS |
 
@@ -67,7 +67,7 @@ Artifact root / manifest.tests: `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprin
 | Capture transport | PASS completed | m1-editor-03/06/08/09/10/11 captures, own PID/session, normal exit0 and private runtime restored where overall run passed |
 | Raw PNG numerical control presence | PASS | m1-raw-png-review-20261204-01.json; 18 settled original PNGs across eight runs; bar/button/icon ROI bytes identical within each run and distinct from background |
 | Final native HUD Inspector edit/Undo/Redo/save and cold process reopen | PASS | m1-editor-17 and independent PID -18; both themes, full authored tree/GUID comparison, source returns to saved baseline on native Undo; PauseMenu -19 native window edits/save and independent -20 full-tree cold load also PASS |
-| Debug build | PASS final full build-debug exit0 | m1-build-debug-20261204-03.log after native saved-baseline correction; no source edits since that build |
+| Debug build | PASS final full build-debug exit0 | m1-build-debug-20261204-03.log after native saved-baseline correction; historical pre-review build; repair source not covered |
 | Affected B1 native/geometry/raw visual acceptance | PASS scoped M1 | m1-theme-native-assessment-20261204-01.json: actual Light/Dark background changes, identical control rects and authored HUD ROIs, native actions; no whole-editor or M2 multi-resolution claim |
 
 ## Surprises & Discoveries / Corrections
@@ -89,24 +89,25 @@ Artifact root / manifest.tests: `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprin
 
 ## Blockers
 
-No remaining M1 domain blocker in approved_glue context. The confirmed native Undo saved-baseline bug is fixed by one existing
+Integration review reopened M1: copied publication callbacks must survive earlier close/destruction safely, and invalid parent GUIDs must not match staged anonymous nodes. Focused regressions now PASS; awaiting Integration re-review. Previous acceptance remains scoped to its frozen source; it does not validate these fixes. The confirmed native Undo saved-baseline bug is fixed by one existing
 SyncRuntimeFromWorking call before RestoreRevision; -17/18/19/20 prove correct authored data, clean state, native Redo/save and persistence.
 Shared glue is intentionally absent from the domain commit and must be integrated by its owner before clean-head product acceptance.
 
 ## Next Step
 
-1. Commit only S3-owned source/tests/docs by explicit paths after final diff/index/untracked and hash checks; no shared hunks, presets or proposed glue.
-2. Send Integration branch SHA and frozen evidence. M2 is not started in this checkpoint; advance only after the M1 gate is established/reviewed.
+1. Freeze source/binary/glue identities and commit only the explicit S3-owned review repair paths.
+2. Send follow-up SHA/evidence for Integration M1 re-review. M2 remains held; do not repeat already-passed checks.
 3. Keep every failed receipt and the corrected raw-PNG interpretation; no diagnostic renderer or synchronization workaround remains.
 
 ## Known Follow-ups
 
-M2 real layout/frame revision and routed-input observation; M3 reuse/list/animation capabilities, neither started or preloaded. S4 owns integrated Cook/Player E2E.
+M2 real layout/frame revision and routed-input observation; M3 reuse/list/animation capabilities, implementation not started; M2 had read-only preflight before the review hold. S4 owns integrated Cook/Player E2E.
 Historical M4.A USER_SKIPPED is never inherited as PASS.
 
 ## Outcomes
 
-M1 domain acceptance PASS in approved_glue context, with exact source/binary hashes and receipt paths frozen under manifest.tests/m1-freeze-20261204-02.
+Historical M1 domain acceptance at ab52b7b5 used approved_glue, frozen under manifest.tests/m1-freeze-20261204-02.
+Current M1 gate is REOPENED for both review findings; repair validation and Integration re-review remain required.
 Only domain source/tests/docs enter the milestone commit; shared glue, proposal patches and managed presets remain local/uncommitted.
 No merge/push. Full S3 is not complete: M2/M3 remain unstarted.
 
@@ -114,4 +115,33 @@ No merge/push. Full S3 is not complete: M2/M3 remain unstarted.
 
 Read required root contract/protocol and S3 README/progress/M1/integration-request only. Verify directory/branch/HEAD, exact approval blobs/hashes,
 source/binary alignment and current receipts. Treat original PNG numerical data as authoritative over unreliable displayed tool previews.
-Do not reapply glue already present, discard failed receipts or stage shared hunks. M1 PASS is backed by the combined behavior/native/raw/Debug receipts, not compile/capture/metadata alone.
+Do not reapply glue already present, discard failed receipts or stage shared hunks. Do not restore M1 PASS until focused repair tests/build and Integration re-review complete; previous receipts cover only their frozen source.
+
+## M1 review repair checkpoint
+
+Integration review found two concrete gaps after ab52b7b5. WidgetEditor now creates a per-OnOpen weak owner token and invalidates it before
+listener removal on reopen, Close and destruction; copied callbacks never capture raw this. No serialized/threading/UI geometry change.
+ApplyWidgetOperation now rejects invalid/empty parent GUID before any FindWidgetNode, preventing anonymous staged Canvas matching.
+Focused CPU negative tests cover anonymous Canvas then add/reparent with empty, malformed and zero parent GUID; actual public patch fixture
+also checks source pointer/body, edit/published revisions and command history remain unchanged. Real Editor lifecycle fixture prepared under
+S3-IR-004; exact shared harness glue applied after approval 8bd01854 (SHA256 81ec4395ecdf1b0be1591f64e8b576dc3e32ca6bd1939d027e07cb301b8a0327), focused compilation/runtime validation completed below. Prior freeze remains evidence only for pre-repair source.
+
+Review validation attempts (retained, not PASS): first targeted build of WidgetAssetValidationSmoke/NativeUIAuthoringSmoke/Editor exited0.
+CPU m1-review-validation-20261204-01 failed87 at the explicit first-operation-valid oracle: minimal anonymous Canvas omitted its parent slot;
+test now uses real schema defaults plus CanvasSlot. Hidden lifecycle -01 reached3 setup checks then exited0xC0000005: crash stack proves
+test earlier listener received unrelated icon-atlas Texture publication during editor construction and called Close on null owner.
+Fixture now filters actual target handle index/slot generation and arms only after Open. No production change was inferred from either fixture failure.
+Private runtime restored, own session removed and Desktop/GPU lock released. Corrected test target rebuild awaits coordinated CPU window.
+
+## Final review repair validation / iteration policy
+
+Both production review repairs are unchanged since the first target build. Corrected test setup was batch-rebuilt once; no speculative shared/render fixes.
+- WidgetAssetValidationSmoke m1-review-validation-20261204-02: PASS120, source immutability, independently valid anonymous Canvas and invalid-parent add/reparent.
+- NativeUIAuthoringSmoke m1-review-native-owner-20261204-01: PASS42, actual Application/Gpu lock; public ui.patch rejects all three invalid parents with source pointer/body, edit/published revisions and history unchanged.
+- WidgetEditorLifecycleSmoke m1-review-widget-lifecycle-20261204-02: PASS69 at joined real Editor safe point; earlier close/destroy/close_destroy/reopen during actual copied target publication, subsequent publication and four paired Open/Close cycles. Own PID8160 natural exit0, runtime restored, own session absent and Desktop/GPU released.
+- Target builds01/02 and final default wrapper Build exit0, all build-debug. Build receipt m1-review-build-receipt-20261204-01.json; retained output tails/partial tool log are explicitly labeled, not a full build log.
+- No new capture or visual reacceptance: both fixes affect identity/lifetime, previous frozen B1/native/raw evidence is retained. No sanitizer/full UAF proof or clean-head/S4 claim.
+
+User iteration policy relayed by Integration on 2026-12-04: reduce intermediate compilation; batch related implementation/tests, use static checks and the smallest regression that exposes the current defect first. Do not repeat passed and unaffected tests, full build-debug, Editor launches or captures. Add checks only for new edits, a failure or a concrete unresolved risk. All builds still use build-debug/wrapper and owner/resource locks. This policy governs remaining milestones; passing receipts and milestone gates remain mandatory.
+
+No additional compilation/test launch is planned for this frozen repair. M1 stays REOPENED until Integration explicitly finishes re-review; M2 implementation held.

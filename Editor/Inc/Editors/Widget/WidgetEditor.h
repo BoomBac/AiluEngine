@@ -64,6 +64,7 @@ namespace Ailu
             void RefreshDirtyState();
             void RefreshWorkingState();
             void RefreshPublishedAsset();
+            void StopPublicationObservation();
             void RebuildPreview();
             void ApplyPreviewMockData();
             Vector<String> ValidateWorkingAsset() const;
@@ -119,6 +120,11 @@ namespace Ailu
             void SyncRuntimeFromWorking();
 
         private:
+            struct PublicationLifetime
+            {
+                WidgetEditor *_owner = nullptr;
+            };
+            Ref<PublicationLifetime> _publication_lifetime;
             WidgetAsset *_asset = nullptr;
             Ref<WidgetAsset> _source_snapshot;
             u64 _asset_publication_listener_id = 0u;

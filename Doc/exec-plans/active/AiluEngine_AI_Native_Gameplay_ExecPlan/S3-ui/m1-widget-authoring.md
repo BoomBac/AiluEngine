@@ -71,3 +71,13 @@ Domain gate PASS, `validation_context=approved_glue`; shared source/test/CMake h
 
 Text fonts currently use native font roles/styles, without a persisted font-asset GUID field; no phantom font dependency was invented.
 M2 multi-resolution/layout revision/routed game input and S4 Cook/Player remain separate gates.
+
+## Review follow-up (M1 REOPENED)
+
+Commit ab52b7b5 remains the historical domain delivery. Integration found raw-this copied-publication lifetime and invalid staged parent GUID gaps.
+Both repairs are implemented; exact approved S3-IR-004 real joined Editor harness is applied as temporary glue.
+Focused CPU120, actual owner42, WidgetEditor lifecycle69 and default Debug all PASS; Integration re-review remains pending. Previous native/visual receipts remain valid for their frozen source and are not repeated as proof of the new lifetime behavior.
+M2 implementation stays held until Integration completes re-review.
+
+Validation policy: batch related edits then compile only when needed; use the smallest direct defect regression first. Do not repeat unaffected passing
+smokes/full Debug/native GUI/captures. Add checks only for new edits, failures or concrete unresolved risks; preserve source/binary identity and independent gates.

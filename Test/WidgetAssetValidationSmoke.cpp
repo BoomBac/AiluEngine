@@ -324,6 +324,21 @@ int main(int argc, char **argv)
         auto slot_body = strict_body();
         auto &canvas_slot = slot_body["_root"]["_children"][0]["_slot_obj"];
         canvas_slot["_position"][0].SetDouble(48.0);
+        rapidjson::Value anonymous_canvas_node(schema["controls"][0]["defaults"], slot_body.GetAllocator());
+        anonymous_canvas_node.RemoveMember("_guid");
+        anonymous_canvas_node["_slot_obj"].CopyFrom(canvas_slot, slot_body.GetAllocator());
+        for (const String invalid_parent : {String{}, String("malformed"), String("00000000-0000-0000-0000-000000000000")})
+        {
+            const String anonymous_canvas = "{\"op\":\"add\",\"parent_guid\":\"" + root_guid +
+                "\",\"index\":0,\"node\":" + SerializeJsonValue(anonymous_canvas_node) + "}";
+            Check(prepare("[" + anonymous_canvas + "]") != nullptr, "anonymous Canvas first operation is independently valid");
+            auto invalid_add = prepare("[" + anonymous_canvas + ",{\"op\":\"add\",\"parent_guid\":\"" + invalid_parent +
+                "\",\"index\":0,\"node\":{\"_type_name\":\"Ailu::UI::Text\"}}]");
+            Check(invalid_add == nullptr, "anonymous staged Canvas cannot match an invalid add parent GUID");
+            auto invalid_move = prepare("[" + anonymous_canvas + ",{\"op\":\"reparent\",\"guid\":\"" + label_guid +
+                "\",\"parent_guid\":\"" + invalid_parent + "\",\"index\":0,\"slot\":" + SerializeJsonValue(canvas_slot) + "}]");
+            Check(invalid_move == nullptr, "anonymous staged Canvas cannot match an invalid reparent GUID");
+        }
         auto slot_patched = prepare("[{\"op\":\"set_slot\",\"guid\":\"" + label_guid + "\",\"slot\":" + SerializeJsonValue(canvas_slot) + "}]");
         Check(slot_patched != nullptr && slot_patched->Root()->FindChildByGuid(authored_label->GuidValue())->GetSlotAs<UI::CanvasSlot>()._position.x == 48.0f,
               "slot patch stages actual CanvasSlot layout fields");

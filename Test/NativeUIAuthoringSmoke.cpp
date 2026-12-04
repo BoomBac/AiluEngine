@@ -135,6 +135,32 @@ int main(int argc, char **argv)
         const auto preview = Invoke(automation, "ui.validate", patch, false);
         Require(preview._success && EditorCommandManager::Get().UndoCount() == history_before_patch &&
                 widget_result._asset->As<WidgetAsset>()->Root()->Name() == original_root_name, "read-only preview creates no command or source edit");
+        const String source_before_invalid = SerializeWidgetAuthoringBody(*widget_before);
+        const u64 revision_before_invalid = widget_result._asset->GetRevision();
+        const auto snapshot_before_invalid = resources.GetOrCreateAssetHandle<Object>(widget_guid).GetRevision();
+        const auto ui_schema = Invoke(automation, "ui.describe", {});
+        Require(ui_schema._success, "actual UI schema supplies complete Canvas defaults and parent-owned slot");
+        const auto &canvas_schema = ui_schema._data.AsObject().at("controls").AsArray()[0].AsObject();
+        auto anonymous_node = canvas_schema.at("defaults").AsObject();
+        anonymous_node.erase("_guid");
+        anonymous_node["_slot_obj"] = canvas_schema.at("child_slot");
+        for (const String invalid_parent : {String{}, String("malformed"), String("00000000-0000-0000-0000-000000000000")})
+        {
+            AutomationObject anonymous_canvas{{"op", AutomationValue("add")},
+                {"parent_guid", AutomationValue(widget_before->Root()->GuidValue().ToString())}, {"index", AutomationValue(0u)},
+                {"node", AutomationValue(anonymous_node)}};
+            AutomationObject invalid_text{{"op", AutomationValue("add")}, {"parent_guid", AutomationValue(invalid_parent)},
+                {"index", AutomationValue(0u)}, {"node", AutomationValue(AutomationObject{{"_type_name", AutomationValue("Ailu::UI::Text")}})}};
+            auto invalid_patch = patch;
+            invalid_patch["operations"] = AutomationValue(AutomationArray{AutomationValue(anonymous_canvas), AutomationValue(invalid_text)});
+            const auto rejected = Invoke(automation, "ui.patch", invalid_patch);
+            Require(!rejected._success && rejected._error._code == "ui_validation_failed" && widget_result._asset->_p_obj.get() == widget_before &&
+                    SerializeWidgetAuthoringBody(*widget_result._asset->As<WidgetAsset>()) == source_before_invalid &&
+                    widget_result._asset->GetRevision() == revision_before_invalid &&
+                    resources.GetOrCreateAssetHandle<Object>(widget_guid).GetRevision() == snapshot_before_invalid &&
+                    EditorCommandManager::Get().UndoCount() == history_before_patch,
+                    "two-operation anonymous Canvas/invalid parent rejects without source, edit/published revision or history changes");
+        }
         Require(Invoke(automation, "ui.patch", patch)._success && widget_result._asset->As<WidgetAsset>()->Root()->Name() == "PatchedRoot" &&
                 isolated_instance->Root()->Name() == original_root_name, "real UI command publishes a new source while existing instance stays isolated");
         auto dirty_patch = patch;

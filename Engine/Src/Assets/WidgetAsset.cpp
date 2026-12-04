@@ -607,7 +607,12 @@ namespace Ailu
                 return true;
             }
             const Guid parent_identity(op == "reorder" ? WidgetString(*old_parent, "_guid") : WidgetString(operation, "parent_guid"));
-            const String parent_guid = parent_identity.IsValid() ? parent_identity.ToString() : String{};
+            if (!parent_identity.IsValid())
+            {
+                error = "parent_guid must be a valid nonempty element GUID";
+                return false;
+            }
+            const String parent_guid = parent_identity.ToString();
             auto *parent = FindWidgetNode(root, parent_guid);
             if (parent == nullptr || (!add && FindWidgetNode(*node, parent_guid) != nullptr) ||
                 !operation.HasMember("index") || !operation["index"].IsUint())

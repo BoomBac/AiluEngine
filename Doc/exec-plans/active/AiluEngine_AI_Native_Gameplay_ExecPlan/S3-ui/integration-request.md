@@ -123,3 +123,38 @@ Approval: 3bcdbd27; exact hash above verified before application. Provenance: ma
 M1 domain acceptance PASS after combined actual receipts: native-owner05 PASS38, WidgetValidation08 PASS102, WidgetAuthoring03 PASS76, graph-negative01 exit0, public/native HUD17 + independent cold18, native PauseMenu19 + cold full-tree20, affected B1 raw/geometry/native assessment01, full wrapper build-debug03 exit0. Source/binary/glue provenance frozen at manifest.tests/m1-freeze-20261204-02.
 
 Only S3-owned source/tests/docs enter the domain feature commit. Shared implementation/test/CMake hunks, managed presets and proposed-glue patch files are excluded. The approved patches remain available from Integration's committed approved-glue blobs; local proposal files are not part of the feature delivery. M2/M3 are not started in this checkpoint.
+
+## S3-IR-004 · focused real WidgetEditor copied-publication lifecycle harness
+
+Status: APPROVED and APPLIED exact temporary glue, approval 8bd01854. M1 REOPENED; M2 implementation held.
+Domain source checkpoint: Test/WidgetEditorLifecycleSmoke.h/.cpp, namespace Ailu::Tests::WidgetEditorLifecycleSmoke.
+Exact interface: bool Run(Editor::EditorApp &app, const std::filesystem::path &fresh_output, const std::filesystem::path &expected_project).
+
+Shared target paths / owner: Editor/CMakeLists.txt, Editor/Inc/Automation/EditorTestHarness.h,
+Test/EditorTestHarness.cpp, Editor/Src/EditorMain.cpp — Integration only.
+Current local baseline is domain ab52b7b5 plus five already approved patches; no Animation/shared lifecycle bundle applied.
+
+Requested minimal glue: add Test/WidgetEditorLifecycleSmoke.cpp to existing Debug-only EDITOR_TEST_HARNESSES;
+add optional widget lifecycle output/project options to EditorTestHarness config; parse paired --widget-editor-lifecycle <fresh_output>
+and --widget-editor-project <manifest.project>, reject conflicting lifecycle modes and require hidden-compat.
+At existing after_update joined safe point, WaitForPendingRenderFrame then call the above Run exactly once; RequestExit and propagate false
+as nonzero process status. Unsubscribe callback on completion/shutdown. No Animation implementation/AssetEditor/Scene/CMake target restructuring.
+Integration will provide the exact applicable diff/hash for approval; this request alone authorizes no shared mutation.
+
+Ownership/lifetime/threading/serialization: fixture creates real unattached WidgetEditor Probe subclass solely to observe existing virtual
+OnOpen/OnClose and destruction. Earlier actual AssetRegistry listener closes, destroys, closes+destroys or closes+reopens the editor during
+ResourceMgr::PublishEditedAsset's copied dispatch. Later listener proves dispatch continues. Repeated paired Open/Close verifies active publication
+refreshes once and closed publication does not reopen/cache a source. No replacement publisher, direct internal lambda invocation, production
+counter API or input delegate. Main-thread safe point, no Scene/render advancement, no serialized fields; real ResourceMgr owns fresh project assets.
+Output must be a fresh direct child of native-ui manifest.tests and actual opened project must equal native-ui manifest.project.
+
+Validation: wrapper Debug build targets WidgetAssetValidationSmoke, NativeUIAuthoringSmoke and Editor after CPU-window release;
+CPU WidgetAssetValidationSmoke, Gpu NativeUIAuthoringSmoke, then a short Desktop hidden Editor lifecycle run using only native-ui project/runtime/session.
+No complete GUI/screenshot suite rerun. Expected real copied-dispatch/repeated-open assertions PASS and exit0. No sanitizer/UAF-proof claim.
+Rollback: remove only approved harness glue hunks; domain test and weak-token fix remain independently reviewable. Shared glue never enters domain commit.
+Approval 8bd01854; committed blob Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/approved-glue/S3-IR-004.patch.
+SHA256 81ec4395ecdf1b0be1591f64e8b576dc3e32ca6bd1939d027e07cb301b8a0327 verified before apply.
+Four shared files had empty prior diff; git apply --check and exact apply PASS. Provenance manifest.tests/approved-glue/S3-IR-004-provenance.json.
+Actual target builds and default Debug exit0. Corrected CPU validation -02 PASS120; actual NativeUI owner -01 PASS42;
+real WidgetEditor lifecycle -02 PASS69, natural exit0, own session removed/runtime restored. First fixture-only failures retained in progress.md.
+No shared hunks staged; M1 re-review pending.

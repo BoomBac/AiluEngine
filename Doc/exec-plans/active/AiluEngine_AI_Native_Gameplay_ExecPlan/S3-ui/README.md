@@ -22,7 +22,7 @@
 
 ## M1 implementation and current usage
 
-M1 domain acceptance passed with exact approved IR001/002/003 temporary glue. These interfaces require Integration-owned shared registration/binding/closure; see progress.md for receipts and the distinction from clean-head/S4 acceptance.
+M1 domain acceptance at ab52b7b5 used exact approved IR001/002/003 temporary glue. Integration review has REOPENED M1 for publication callback lifetime and invalid staged parent GUID repairs. Both repairs now passed focused validation; Integration re-review remains pending and M2 implementation is held. These interfaces require Integration-owned shared registration/binding/closure; see progress.md for receipts and the distinction from clean-head/S4 acceptance.
 
 - `ui.describe`: read-only native control whitelist, serialized defaults, editable field types/enums/ranges, parent-created child slot schema, depth/count/byte/operation limits. Panel is an unreflected runtime type; use the actual one-child Border. HorizontalBox/VerticalBox preserve the existing LinearBox orientation.
 - Existing `asset.create` remains the creation path: `{kind:"widget", asset_path:"project://HUD.alasset", widget:{_design_size:[1280,720],_root:...}}`. Use the actual defaults and slot representation rather than an invented layout schema. Strict create validation is approved temporary IR001 glue; legacy load and register_existing stay on the pre-existing path.

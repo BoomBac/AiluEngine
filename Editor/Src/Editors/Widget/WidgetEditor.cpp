@@ -1228,10 +1228,7 @@ namespace Ailu
 
         WidgetEditor::~WidgetEditor()
         {
-            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
-            {
-                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
-            }
+            StopPublicationObservation();
             DestroyPreview();
         }
 
@@ -1278,8 +1275,24 @@ namespace Ailu
                 RenameSelectedElement(Input::GetGlobalMousePos());
         }
 
+        void WidgetEditor::StopPublicationObservation()
+        {
+            // Editor publication runs on main. Invalidate copied dispatch callbacks before removing the registered listener.
+            if (_publication_lifetime != nullptr)
+            {
+                _publication_lifetime->_owner = nullptr;
+                _publication_lifetime.reset();
+            }
+            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
+            {
+                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
+            }
+            _asset_publication_listener_id = 0u;
+        }
+
         bool WidgetEditor::OnOpen()
         {
+            StopPublicationObservation();
             WidgetAsset *asset = GetAssetObject<WidgetAsset>();
             if (asset == nullptr)
                 return false;
@@ -1288,21 +1301,23 @@ namespace Ailu
             DestroyPreview();
             _source_snapshot = std::dynamic_pointer_cast<WidgetAsset>(GetAsset()->_p_obj);
             _asset = _source_snapshot.get();
-            if (_asset_publication_listener_id == 0u)
+            _publication_lifetime = MakeRef<PublicationLifetime>();
+            _publication_lifetime->_owner = this;
+            const Weak<PublicationLifetime> lifetime = _publication_lifetime;
+            _asset_publication_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener([lifetime](const AssetPublishedEvent &event)
             {
-                _asset_publication_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener([this](const AssetPublishedEvent &event)
+                const auto observation = lifetime.lock();
+                WidgetEditor *owner = observation == nullptr ? nullptr : observation->_owner;
+                if (owner == nullptr || owner->GetAsset() == nullptr)
                 {
-                    if (GetAsset() == nullptr)
-                    {
-                        return;
-                    }
-                    const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(GetAsset()->GetGuid());
-                    if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
-                    {
-                        RefreshPublishedAsset();
-                    }
-                });
-            }
+                    return;
+                }
+                const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(owner->GetAsset()->GetGuid());
+                if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
+                {
+                    owner->RefreshPublishedAsset();
+                }
+            });
             _working_asset = _asset == nullptr ? nullptr : MakeRef<WidgetAsset>(_asset->Name());
             if (_working_asset != nullptr)
             {
@@ -1328,11 +1343,7 @@ namespace Ailu
 
         void WidgetEditor::OnClose()
         {
-            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
-            {
-                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
-                _asset_publication_listener_id = 0u;
-            }
+            StopPublicationObservation();
             SetPreviewMode(false);
             DestroyPreview();
             _asset = nullptr;
