@@ -1,0 +1,958 @@
+#include "Automation/AutomationAnimationService.h"
+#include "Animation/AnimationAuthoring.h"
+#include "Assets/Asset.h"
+#include "Assets/AssetRegistry.h"
+#include "Automation/AutomationReadModel.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/Path.h"
+#include "Scene/Component.h"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <limits>
+#include <stdexcept>
+
+namespace Ailu::Editor
+{
+    namespace
+    {
+        namespace Authoring = AnimationAuthoring;
+        using Value = AutomationValue;
+        using Body = AutomationObject;
+        using Array = AutomationArray;
+
+        struct InvalidInput : std::runtime_error
+        {
+            String _path;
+            InvalidInput(String path, String message) : std::runtime_error(message), _path(std::move(path)) {}
+        };
+
+        void Fields(const Body &body, std::initializer_list<StringView> allowed)
+        {
+            for (const auto &[key, value] : body)
+            {
+                (void)value;
+                if (std::find(allowed.begin(), allowed.end(), key) == allowed.end())
+                    throw InvalidInput(key, "Unknown animation field.");
+            }
+        }
+
+        // AutomationValue containers share storage. Patch working copies must not retain mutable caller-owned containers.
+        Value CopyValue(const Value &value)
+        {
+            if (value.IsArray())
+            {
+                Array result;
+                for (const auto &item : value.AsArray())
+                    result.push_back(CopyValue(item));
+                return Value(std::move(result));
+            }
+            if (value.IsObject())
+            {
+                Body result;
+                for (const auto &[key, item] : value.AsObject())
+                    result.emplace(key, CopyValue(item));
+                return Value(std::move(result));
+            }
+            return value;
+        }
+        const Value &Required(const Body &body, const char *key)
+        {
+            const auto found = body.find(key);
+            if (found == body.end())
+                throw InvalidInput(key, "Required field is missing.");
+            return found->second;
+        }
+
+        const Body &Object(const Value &value)
+        {
+            if (!value.IsObject())
+                throw InvalidInput("object", "Expected an object.");
+            return value.AsObject();
+        }
+
+        const Array &Items(const Value &value)
+        {
+            if (!value.IsArray() || value.AsArray().size() > 65534u)
+                throw InvalidInput("array", "Expected an array with at most 65534 items.");
+            return value.AsArray();
+        }
+
+        String Text(const Value &value)
+        {
+            if (!value.IsString() || value.AsString().size() > 1024u || value.AsString().find('\0') != String::npos)
+                throw InvalidInput("text", "Expected bounded text without NUL.");
+            return value.AsString();
+        }
+
+        f32 Number(const Value &value)
+        {
+            if (!value.IsNumber() || !std::isfinite(value.AsFloat()) || std::abs(value.AsFloat()) > std::numeric_limits<f32>::max())
+                throw InvalidInput("number", "Expected finite float in range.");
+            return static_cast<f32>(value.AsFloat());
+        }
+
+        f32 Number(const Body &body, const char *key, f32 fallback)
+        {
+            const auto found = body.find(key);
+            return found == body.end() ? fallback : Number(found->second);
+        }
+
+        bool Boolean(const Body &body, const char *key, bool fallback)
+        {
+            const auto found = body.find(key);
+            if (found == body.end())
+                return fallback;
+            if (!found->second.IsBool())
+                throw InvalidInput(key, "Expected boolean.");
+            return found->second.AsBool();
+        }
+
+        u64 Unsigned(const Value &value)
+        {
+            if (!value.IsInt() || (std::get_if<i64>(&value.StorageRef()) != nullptr && value.AsInt() < 0))
+                throw InvalidInput("integer", "Expected nonnegative integer.");
+            return value.AsUInt();
+        }
+
+        Guid Identity(const Value &value)
+        {
+            const String text = Text(value);
+            if (text.starts_with("project://") || text.starts_with("engine://"))
+            {
+                const Asset *asset = ResourceMgr::Get().GetAsset(text);
+                if (asset == nullptr)
+                    throw InvalidInput("asset", "Asset URI is not registered.");
+                return asset->GetGuid();
+            }
+            if (text.size() != 36u)
+                throw InvalidInput("asset", "Expected stable asset GUID or registered URI.");
+            for (size_t index = 0u; index < text.size(); ++index)
+            {
+                const char ch = text[index];
+                const bool separator = index == 8u || index == 13u || index == 18u || index == 23u;
+                if (separator ? ch != '-' : !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
+                    throw InvalidInput("asset", "Malformed GUID.");
+            }
+            Guid guid(text);
+            if (!guid.IsValid() || guid.IsEmpty())
+                throw InvalidInput("asset", "Asset GUID cannot be empty.");
+            return guid;
+        }
+
+        Authoring::AssetResolver Resolver()
+        {
+            return [](const Guid &guid) -> Ref<Ailu::Object>
+            {
+                auto &resources = ResourceMgr::Get();
+                return resources.GetAsset(guid) != nullptr ? resources.Load<Ailu::Object>(guid) : nullptr;
+            };
+        }
+
+        AutomationResult Invalid(const InvalidInput &input)
+        {
+            auto error = AutomationError::Make(AutomationErrors::kInvalidArgument, input.what());
+            error._details.emplace("property_path", Value(input._path));
+            return AutomationResult::Fail(std::move(error));
+        }
+
+        Value Diagnostics(const Authoring::Result &result)
+        {
+            Array diagnostics;
+            for (const auto &item : result._diagnostics)
+                diagnostics.emplace_back(Value(Body{{"code", Value(item._code)}, {"severity", Value(item._warning ? "warning" : "error")},
+                    {"message", Value(item._message)}, {"target", Value("animation_asset")}, {"property_path", Value(item._property_path)}}));
+            return Value(std::move(diagnostics));
+        }
+
+        AutomationResult Failure(const Authoring::Result &result)
+        {
+            auto error = AutomationError::Make("animation_validation_failed", "Animation candidate failed semantic validation.");
+            error._details.emplace("diagnostics", Diagnostics(result));
+            error._details.emplace("diagnostics_truncated", Value(result._truncated));
+            return AutomationResult::Fail(std::move(error));
+        }
+
+        Vector2f Pair(const Value &value)
+        {
+            const auto &array = Items(value);
+            if (array.size() != 2u)
+                throw InvalidInput("vector", "Expected exactly two numbers.");
+            return {Number(array[0]), Number(array[1])};
+        }
+
+        constexpr const char *kParameterTypes[] = {"float", "int", "bool", "trigger"};
+        constexpr const char *kOperators[] = {"equal", "not_equal", "greater", "greater_equal", "less", "less_equal", "triggered"};
+        template<size_t N>
+        size_t Enum(const Value &value, const char *const (&names)[N])
+        {
+            const String text = Text(value);
+            for (size_t index = 0u; index < N; ++index)
+            {
+                if (text == names[index])
+                    return index;
+            }
+            throw InvalidInput("enum", "Unknown enum spelling.");
+        }
+
+        Authoring::MotionDescription Motion(const Body &body)
+        {
+            Fields(body, {"kind", "asset", "parameter", "parameter_y"});
+            Authoring::MotionDescription motion;
+            const String kind = Text(Required(body, "kind"));
+            if (kind != "clip" && kind != "blend_space")
+                throw InvalidInput("motion.kind", "Expected clip or blend_space.");
+            motion._type = kind == "clip" ? EAnimationMotionType::kClip : EAnimationMotionType::kBlendSpace;
+            motion._asset = Identity(Required(body, "asset"));
+            if (body.contains("parameter"))
+                motion._parameter = Text(Required(body, "parameter"));
+            if (body.contains("parameter_y"))
+                motion._parameter_y = Text(Required(body, "parameter_y"));
+            return motion;
+        }
+
+        Authoring::StateDescription State(const Body &body)
+        {
+            Fields(body, {"name", "motion", "speed", "loop"});
+            return {Text(Required(body, "name")), Motion(Object(Required(body, "motion"))), Number(body, "speed", 1.0f), Boolean(body, "loop", true)};
+        }
+
+        AnimationParameterDesc Parameter(const Body &body)
+        {
+            Fields(body, {"name", "type"});
+            const String name = Text(Required(body, "name"));
+            return {name, AnimationParameterNameHash(name), static_cast<EAnimationParameterType>(Enum(Required(body, "type"), kParameterTypes))};
+        }
+
+        Authoring::TransitionDescription Transition(const Body &body, const Vector<AnimationParameterDesc> &parameters)
+        {
+            Fields(body, {"from", "to", "conditions", "duration", "has_exit_time", "exit_time"});
+            Authoring::TransitionDescription transition;
+            transition._from = Text(Required(body, "from"));
+            transition._to = Text(Required(body, "to"));
+            transition._duration = Number(body, "duration", 0.15f);
+            transition._has_exit_time = Boolean(body, "has_exit_time", false);
+            transition._exit_time = Number(body, "exit_time", 1.0f);
+            if (body.contains("conditions"))
+            {
+                for (const auto &item : Items(Required(body, "conditions")))
+                {
+                    const Body &condition = Object(item);
+                    Fields(condition, {"parameter", "op", "value"});
+                    Authoring::ConditionDescription value;
+                    value._parameter = Text(Required(condition, "parameter"));
+                    value._op = static_cast<EAnimationConditionOp>(Enum(Required(condition, "op"), kOperators));
+                    const auto parameter = std::find_if(parameters.begin(), parameters.end(),
+                        [&](const auto &entry) { return entry._name == value._parameter; });
+                    if (parameter == parameters.end())
+                        throw InvalidInput("condition.parameter", "Unknown condition parameter.");
+                    if (parameter->_type == EAnimationParameterType::kTrigger)
+                    {
+                        if (condition.contains("value"))
+                            throw InvalidInput("condition.value", "Trigger conditions have no value; use op=triggered.");
+                    }
+                    else if (parameter->_type == EAnimationParameterType::kBool)
+                    {
+                        if (!Required(condition, "value").IsBool())
+                            throw InvalidInput("condition.value", "Bool condition requires boolean value.");
+                        value._bool_value = Required(condition, "value").AsBool();
+                    }
+                    else if (parameter->_type == EAnimationParameterType::kInt)
+                    {
+                        const auto &number = Required(condition, "value");
+                        if (!number.IsInt() || number.AsFloat() < std::numeric_limits<i32>::min() || number.AsFloat() > std::numeric_limits<i32>::max())
+                            throw InvalidInput("condition.value", "Int condition requires i32 integer.");
+                        value._int_value = static_cast<i32>(number.AsInt());
+                    }
+                    else
+                        value._float_value = Number(Required(condition, "value"));
+                    transition._conditions.push_back(std::move(value));
+                }
+            }
+            return transition;
+        }
+
+        Vector<AnimationEvent> Events(const Value &value)
+        {
+            Vector<AnimationEvent> events;
+            for (const auto &item : Items(value))
+            {
+                const Body &event = Object(item);
+                Fields(event, {"time", "name", "event_id", "kind"});
+                AnimationEvent result;
+                result._time = Number(Required(event, "time"));
+                if (event.contains("name") == event.contains("event_id"))
+                    throw InvalidInput("event", "Supply exactly one of name or stable event_id.");
+                if (event.contains("name"))
+                {
+                    const String name = Text(Required(event, "name"));
+                    if (name.empty())
+                        throw InvalidInput("event.name", "Event name cannot be empty.");
+                    result._event_id = AnimationEventNameHash(name);
+                }
+                else
+                {
+                    const u64 id = Unsigned(Required(event, "event_id"));
+                    if (id > std::numeric_limits<u32>::max())
+                        throw InvalidInput("event_id", "Event ID exceeds u32.");
+                    result._event_id = static_cast<u32>(id);
+                }
+                const String kind = event.contains("kind") ? Text(Required(event, "kind")) : "cosmetic";
+                if (kind != "gameplay" && kind != "cosmetic")
+                    throw InvalidInput("event.kind", "Expected gameplay or cosmetic.");
+                result._kind = kind == "gameplay" ? EAnimationEventKind::kGameplay : EAnimationEventKind::kCosmetic;
+                events.push_back(result);
+            }
+            return events;
+        }
+        Authoring::Result Build(const String &kind, const Body &body, Ref<Ailu::Object> &out)
+        {
+            auto resolve = Resolver();
+            if (kind == "animation_clip")
+            {
+                Fields(body, {"sprites", "fps", "events"});
+                Authoring::SpriteClipDescription description;
+                description._fps = Number(Required(body, "fps"));
+                for (const auto &sprite : Items(Required(body, "sprites")))
+                    description._sprites.push_back(Identity(sprite));
+                if (body.contains("events"))
+                    description._events = Events(Required(body, "events"));
+                Ref<AnimationClip> candidate;
+                auto result = Authoring::BuildSpriteClip(description, resolve, candidate);
+                out = std::move(candidate);
+                return result;
+            }
+            if (kind == "animation_controller")
+            {
+                Fields(body, {"parameters", "states", "transitions", "entry"});
+                Authoring::ControllerDescription description;
+                description._entry = Text(Required(body, "entry"));
+                for (const auto &item : Items(Required(body, "parameters")))
+                    description._parameters.push_back(Parameter(Object(item)));
+                for (const auto &item : Items(Required(body, "states")))
+                    description._states.push_back(State(Object(item)));
+                for (const auto &item : Items(Required(body, "transitions")))
+                    description._transitions.push_back(Transition(Object(item), description._parameters));
+                Ref<AnimationControllerAsset> candidate;
+                auto result = Authoring::BuildController(description, resolve, candidate);
+                out = std::move(candidate);
+                return result;
+            }
+            if (kind == "blend_space")
+            {
+                Fields(body, {"dimensions", "x_range", "y_range", "samples"});
+                Authoring::BlendSpaceDescription description;
+                const u64 dimensions = Unsigned(Required(body, "dimensions"));
+                if (dimensions != 1u && dimensions != 2u)
+                    throw InvalidInput("dimensions", "Existing BlendSpace supports 1D and 2D.");
+                description._is_2d = dimensions == 2u;
+                description._x_range = Pair(Required(body, "x_range"));
+                if (description._is_2d)
+                    description._y_range = Pair(Required(body, "y_range"));
+                else if (body.contains("y_range"))
+                    throw InvalidInput("y_range", "1D blend has no authored y range.");
+                for (const auto &item : Items(Required(body, "samples")))
+                {
+                    const Body &sample = Object(item);
+                    Fields(sample, {"clip", "position"});
+                    description._samples.push_back({Identity(Required(sample, "clip")), Pair(Required(sample, "position"))});
+                }
+                Ref<BlendSpaceAsset> candidate;
+                auto result = Authoring::BuildBlendSpace(description, resolve, candidate);
+                out = std::move(candidate);
+                return result;
+            }
+            throw InvalidInput("kind", "Expected animation_clip, animation_controller or blend_space.");
+        }
+
+        Value EventValues(const AnimationClip &clip)
+        {
+            Array events;
+            for (const auto &event : clip.Events())
+                events.emplace_back(Value(Body{{"time", Value(event._time)}, {"event_id", Value(event._event_id)},
+                    {"kind", Value(event._kind == EAnimationEventKind::kGameplay ? "gameplay" : "cosmetic")}}));
+            return Value(std::move(events));
+        }
+
+        Value MotionValue(const Authoring::MotionDescription &motion)
+        {
+            Body body{{"kind", Value(motion._type == EAnimationMotionType::kClip ? "clip" : "blend_space")}, {"asset", Value(motion._asset.ToString())}};
+            if (!motion._parameter.empty())
+                body.emplace("parameter", Value(motion._parameter));
+            if (!motion._parameter_y.empty())
+                body.emplace("parameter_y", Value(motion._parameter_y));
+            return Value(std::move(body));
+        }
+
+        Body Description(const Ailu::Object &object, String &kind)
+        {
+            if (const auto *clip = dynamic_cast<const AnimationClip *>(&object))
+            {
+                kind = "animation_clip";
+                Array sprites;
+                for (const auto &frame : clip->SpriteTrack().Frames())
+                    sprites.emplace_back(Value(frame._sprite.ToString()));
+                return {{"sprites", Value(std::move(sprites))}, {"fps", Value(clip->FrameRate())}, {"events", EventValues(*clip)}};
+            }
+            if (const auto *blend = dynamic_cast<const BlendSpaceAsset *>(&object))
+            {
+                kind = "blend_space";
+                Array samples;
+                for (const auto &sample : blend->Samples())
+                    samples.emplace_back(Value(Body{{"clip", Value(sample._clip.ToString())},
+                        {"position", Value(Array{Value(sample._position.x), Value(sample._position.y)})}}));
+                Body body{{"dimensions", Value(blend->Is2D() ? 2u : 1u)},
+                    {"x_range", Value(Array{Value(blend->XRange().x), Value(blend->XRange().y)})}, {"samples", Value(std::move(samples))}};
+                if (blend->Is2D())
+                    body.emplace("y_range", Value(Array{Value(blend->YRange().x), Value(blend->YRange().y)}));
+                return body;
+            }
+            const auto *controller = dynamic_cast<const AnimationControllerAsset *>(&object);
+            if (controller == nullptr)
+                throw InvalidInput("asset", "Expected registered animation asset.");
+            kind = "animation_controller";
+            Authoring::ControllerDescription description;
+            if (!Authoring::ReadController(*controller, description).Succeeded())
+                throw InvalidInput("asset", "Controller indices are invalid; inspect validation diagnostics first.");
+            Array parameters, states, transitions;
+            for (const auto &parameter : description._parameters)
+            {
+                if (parameter._type > EAnimationParameterType::kTrigger)
+                    throw InvalidInput("parameters.type", "Unknown persisted parameter type.");
+                parameters.emplace_back(Value(Body{{"name", Value(parameter._name)}, {"type", Value(kParameterTypes[static_cast<size_t>(parameter._type)])}}));
+            }
+            for (const auto &state : description._states)
+                states.emplace_back(Value(Body{{"name", Value(state._name)}, {"motion", MotionValue(state._motion)},
+                    {"speed", Value(state._speed)}, {"loop", Value(state._loop)}}));
+            for (const auto &transition : description._transitions)
+            {
+                Array conditions;
+                for (const auto &condition : transition._conditions)
+                {
+                    if (condition._op > EAnimationConditionOp::kTriggered)
+                        throw InvalidInput("conditions.op", "Unknown persisted condition operator.");
+                    Body item{{"parameter", Value(condition._parameter)}, {"op", Value(kOperators[static_cast<size_t>(condition._op)])}};
+                    const auto parameter = std::find_if(description._parameters.begin(), description._parameters.end(),
+                        [&](const auto &entry) { return entry._name == condition._parameter; });
+                    if (parameter->_type == EAnimationParameterType::kFloat)
+                        item.emplace("value", Value(condition._float_value));
+                    else if (parameter->_type == EAnimationParameterType::kInt)
+                        item.emplace("value", Value(condition._int_value));
+                    else if (parameter->_type == EAnimationParameterType::kBool)
+                        item.emplace("value", Value(condition._bool_value));
+                    conditions.emplace_back(Value(std::move(item)));
+                }
+                transitions.emplace_back(Value(Body{{"from", Value(transition._from)}, {"to", Value(transition._to)},
+                    {"conditions", Value(std::move(conditions))}, {"duration", Value(transition._duration)},
+                    {"has_exit_time", Value(transition._has_exit_time)}, {"exit_time", Value(transition._exit_time)}}));
+            }
+            return {{"parameters", Value(std::move(parameters))}, {"states", Value(std::move(states))}, {"transitions", Value(std::move(transitions))},
+                    {"entry", Value(description._entry)}};
+        }
+
+        Asset *FindAsset(const Body &arguments)
+        {
+            const bool by_guid = arguments.contains("asset_guid");
+            if (by_guid == arguments.contains("asset_path"))
+                throw InvalidInput("asset", "Supply exactly one asset_guid or asset_path.");
+            auto &resources = ResourceMgr::Get();
+            Asset *asset = by_guid ? resources.GetAsset(Identity(Required(arguments,
+                        "asset_guid"))) : resources.GetAsset(Text(Required(arguments, "asset_path")));
+            if (asset == nullptr || resources.Load<Ailu::Object>(asset->GetGuid()) == nullptr)
+                throw InvalidInput("asset", "Animation asset is not registered or could not load.");
+            if (asset->As<AnimationClip>() == nullptr && asset->As<AnimationControllerAsset>() == nullptr && asset->As<BlendSpaceAsset>() == nullptr)
+                throw InvalidInput("asset", "Expected Clip, Controller or BlendSpace.");
+            return asset;
+        }
+
+        AutomationResult InspectAsset(Asset &asset)
+        {
+            const auto validation = Authoring::Validate(*asset._p_obj, Resolver());
+            String kind;
+            Body result{{"schema_version", Value(1u)}, {"source", Value("authored")}, {"asset_guid", Value(asset.GetGuid().ToString())},
+                {"asset_path", Value(asset._asset_path)}, {"revision", Value(asset.GetRevision())}, {"dirty", Value(asset.IsDirty())},
+                {"snapshot_revision", Value(ResourceMgr::Get().GetOrCreateAssetHandle<Ailu::Object>(asset.GetGuid()).GetRevision())},
+                {"valid", Value(validation.Succeeded())}, {"diagnostics", Diagnostics(validation)}, {"diagnostics_truncated", Value(validation._truncated)}};
+            const auto *clip = asset.As<AnimationClip>();
+            if (validation.Succeeded() && (clip == nullptr || clip->Size() == 0u))
+                result.emplace("animation", Value(Description(*asset._p_obj, kind)));
+            if (clip != nullptr)
+            {
+                kind = "animation_clip";
+                result.emplace("track_kind", Value(clip->SpriteTrack().Empty() ? "skeleton" : "sprite"));
+                result.emplace("duration_seconds", Value(clip->Duration()));
+                result.emplace("skeleton_guid", Value(clip->SkeletonGuid().ToString()));
+                result.emplace("track_count", Value(clip->Size()));
+                result.emplace("events", EventValues(*clip));
+            }
+            else
+                kind = asset.As<AnimationControllerAsset>() != nullptr ? "animation_controller" : "blend_space";
+            result.emplace("kind", Value(kind));
+            result.emplace("runtime_refresh", Value("next_play_session"));
+            return AutomationResult::Ok(Value(std::move(result)));
+        }
+
+        void MainThread()
+        {
+            if (Application::Instance() != nullptr && !Application::IsMainThread())
+                throw InvalidInput("thread", "Animation authoring requires Editor main thread.");
+        }
+
+        void RegisterAnimator()
+        {
+            auto &registry = ComponentDescriptorRegistry::Get();
+            const String stable_type(ECS::AnimatorComponent::StaticTypeName());
+            if (registry.Find(stable_type) != nullptr)
+                return;
+            ComponentDescriptor descriptor;
+            descriptor._stable_type = stable_type;
+            descriptor._display_name = "Animator";
+            const auto add = [&](String path, EAutomationValueType type, ComponentFieldReader read, ComponentFieldWriter write)
+            {
+                ComponentFieldDesc field;
+                field._path = path;
+                field._display_name = path;
+                field._value_type = type;
+                field._category = "Animation";
+                descriptor._fields.push_back(std::move(field));
+                descriptor._readers.emplace(path, std::move(read));
+                descriptor._writers.emplace(path, std::move(write));
+            };
+            const auto asset_writer = [](bool controller, void *instance, const Value &value)
+            {
+                try
+                {
+                    auto &animator = *static_cast<ECS::AnimatorComponent *>(instance);
+                    Guid guid = Guid::EmptyGuid();
+                    if (!value.IsString())
+                        return false;
+                    if (!value.AsString().empty() && value.AsString() != Guid::EmptyGuid().ToString())
+                    {
+                        guid = Identity(value);
+                        auto asset = Resolver()(guid);
+                        if (controller ? std::dynamic_pointer_cast<AnimationControllerAsset>(asset) == nullptr :
+                                         std::dynamic_pointer_cast<AnimationClip>(asset) == nullptr)
+                            return false;
+                        if (!Authoring::Validate(*asset, Resolver()).Succeeded())
+                            return false;
+                    }
+                    if (controller)
+                        animator._controller = guid;
+                    else
+                        animator._clip = guid;
+                    return true;
+                }
+                catch (const InvalidInput &)
+                {
+                    return false;
+                }
+            };
+            add("_controller", EAutomationValueType::kGuid,
+                [](const void *value) { return Value(static_cast<const ECS::AnimatorComponent *>(value)->_controller.ToString()); },
+                [asset_writer](void *instance, const Value &value) { return asset_writer(true, instance, value); });
+            add("_clip", EAutomationValueType::kGuid,
+                [](const void *value) { return Value(static_cast<const ECS::AnimatorComponent *>(value)->_clip.ToString()); },
+                [asset_writer](void *instance, const Value &value) { return asset_writer(false, instance, value); });
+            add("_speed", EAutomationValueType::kFloat,
+                [](const void *value) { return Value(static_cast<const ECS::AnimatorComponent *>(value)->_speed); },
+                [](void *instance, const Value &value)
+                {
+                    if (!value.IsNumber() || !std::isfinite(value.AsFloat()) || value.AsFloat() < 0.0 || value.AsFloat() > std::numeric_limits<f32>::max())
+                        return false;
+                    static_cast<ECS::AnimatorComponent *>(instance)->_speed = static_cast<f32>(value.AsFloat());
+                    return true;
+                });
+            add("_play_on_awake", EAutomationValueType::kBool,
+                [](const void *value) { return Value(static_cast<const ECS::AnimatorComponent *>(value)->_play_on_awake); },
+                [](void *instance, const Value &value)
+                {
+                    if (!value.IsBool())
+                        return false;
+                    static_cast<ECS::AnimatorComponent *>(instance)->_play_on_awake = value.AsBool();
+                    return true;
+                });
+            registry.Register(std::move(descriptor));
+        }
+    }
+
+    void AutomationAnimationService::Register(EditorAutomationRegistry &registry)
+    {
+        RegisterAnimator();
+        const auto add = [&](const char *name, EAutomationPermission permission, AutomationHandler handler, bool patch)
+        {
+            AutomationMethodDesc method;
+            method._name = name;
+            method._description = patch ? "Named animation candidate patch; explicit asset.save persists the dirty result." :
+                                          "Inspect/validate authored animation structure with stable references and semantic diagnostics.";
+            method._permission = permission;
+            method._run_mode = patch ? EAutomationRunMode::kEdit : EAutomationRunMode::kAny;
+            method._input_schema.AddParam("asset_guid", "Stable GUID (exclusive with asset_path).", EAutomationValueType::kGuid);
+            method._input_schema.AddParam("asset_path", "Registered URI (exclusive with asset_guid).", EAutomationValueType::kString);
+            if (patch)
+            {
+                method._input_schema.AddParam("expected_revision", "Inspected edit revision.", EAutomationValueType::kInteger, true);
+                method._input_schema.AddParam("expected_snapshot_revision", "Inspected published revision.", EAutomationValueType::kInteger, true);
+                method._input_schema.AddParam("operations", "Ordered named operations.", EAutomationValueType::kArray, true);
+            }
+            registry.Register(name, std::move(method), std::move(handler));
+        };
+        add("animation.inspect", EAutomationPermission::kReadOnly, Inspect, false);
+        add("animation.validate", EAutomationPermission::kReadOnly, Inspect, false);
+        add("animation.patch", EAutomationPermission::kDestructiveWrite, Patch, true);
+    }
+
+    AutomationResult AutomationAnimationService::Create(EditorAutomationContext &, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"kind", "asset_path", "animation"});
+            const String kind = Text(Required(arguments, "kind"));
+            Ref<Ailu::Object> candidate;
+            const auto validation = Build(kind, Object(Required(arguments, "animation")), candidate);
+            if (!validation.Succeeded())
+                return Failure(validation);
+            String uri, error;
+            Path path;
+            auto &resources = ResourceMgr::Get();
+            if (!resources.ResolveWritableAssetPath(Text(Required(arguments, "asset_path")), uri, path, error) ||
+                !uri.starts_with("project://") || !uri.ends_with(".alasset"))
+                return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Expected writable project://*.alasset: " + error);
+            candidate->Name(PathUtils::ToUtf8(path.stem()));
+            const auto created = resources.CreateAndSaveAsset(uri, candidate);
+            if (!created._success)
+                return AutomationResult::Fail(created._code, created._message);
+            return InspectAsset(*created._asset);
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+
+    AutomationResult AutomationAnimationService::Inspect(EditorAutomationContext &, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"asset_guid", "asset_path"});
+            return InspectAsset(*FindAsset(arguments));
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+    namespace
+    {
+        size_t NamedIndex(Array &items, StringView name)
+        {
+            size_t found = items.size();
+            for (size_t index = 0u; index < items.size(); ++index)
+            {
+                if (Text(Required(Object(items[index]), "name")) != name)
+                    continue;
+                if (found != items.size())
+                    throw InvalidInput("name", "Ambiguous authored name.");
+                found = index;
+            }
+            if (found == items.size())
+                throw InvalidInput("name", "Authored name not found.");
+            return found;
+        }
+
+        bool HasReference(const Body &body, StringView name, bool parameter)
+        {
+            if (!parameter && Text(Required(body, "entry")) == name)
+                return true;
+            for (const auto &state : Items(Required(body, "states")))
+            {
+                if (!parameter)
+                    continue;
+                const auto &motion = Object(Required(Object(state), "motion"));
+                for (const auto *axis : {"parameter", "parameter_y"})
+                {
+                    if (motion.contains(axis) && Text(Required(motion, axis)) == name)
+                        return true;
+                }
+            }
+            for (const auto &item : Items(Required(body, "transitions")))
+            {
+                const auto &transition = Object(item);
+                if (!parameter && (Text(Required(transition, "from")) == name || Text(Required(transition, "to")) == name))
+                    return true;
+                if (parameter && transition.contains("conditions"))
+                {
+                    for (const auto &condition : Items(Required(transition, "conditions")))
+                    {
+                        if (Text(Required(Object(condition), "parameter")) == name)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        void ApplyControllerOperation(Body &body, const Body &operation, const String &op)
+        {
+            if (op == "rename_state" || op == "rename_parameter" || op == "remove_state" || op == "remove_parameter")
+            {
+                const bool parameter = op.ends_with("parameter");
+                const bool rename = op.starts_with("rename");
+                if (rename)
+                    Fields(operation, {"op", "name", "replacement"});
+                else
+                    Fields(operation, {"op", "name"});
+                const String name = Text(Required(operation, "name"));
+                auto &items = body.at(parameter ? "parameters" : "states").Array();
+                const size_t index = NamedIndex(items, name);
+                if (!rename)
+                {
+                    if (HasReference(body, name, parameter))
+                        throw InvalidInput("name", "Referenced objects must be explicitly disconnected before removal.");
+                    items.erase(items.begin() + index);
+                    return;
+                }
+                const String replacement = Text(Required(operation, "replacement"));
+                if (replacement.empty() || std::any_of(items.begin(), items.end(), [&](const Value &item)
+                    { return Text(Required(Object(item), "name")) == replacement; }))
+                    throw InvalidInput("replacement", "Replacement name must be nonempty and unused.");
+                items[index].Object()["name"] = Value(replacement);
+                if (!parameter && Text(body.at("entry")) == name)
+                    body["entry"] = Value(replacement);
+                for (auto &state : body.at("states").Array())
+                {
+                    if (!parameter)
+                        continue;
+                    auto &motion = state.Object().at("motion").Object();
+                    for (const auto *axis : {"parameter", "parameter_y"})
+                    {
+                        if (motion.contains(axis) && Text(motion.at(axis)) == name)
+                            motion[axis] = Value(replacement);
+                    }
+                }
+                for (auto &transition : body.at("transitions").Array())
+                {
+                    auto &value = transition.Object();
+                    if (!parameter)
+                    {
+                        for (const auto *endpoint : {"from", "to"})
+                        {
+                            if (Text(value.at(endpoint)) == name)
+                                value[endpoint] = Value(replacement);
+                        }
+                    }
+                    else if (value.contains("conditions"))
+                    {
+                        for (auto &condition : value.at("conditions").Array())
+                        {
+                            if (Text(condition.Object().at("parameter")) == name)
+                                condition.Object()["parameter"] = Value(replacement);
+                        }
+                    }
+                }
+                return;
+            }
+            if (op == "add_state" || op == "add_parameter" || op == "add_transition")
+            {
+                const char *key = op == "add_state" ? "state" : (op == "add_parameter" ? "parameter" : "transition");
+                const char *collection = op == "add_state" ? "states" : (op == "add_parameter" ? "parameters" : "transitions");
+                Fields(operation, {"op", key});
+                // Parsed values are copied into fresh candidates below; never mutate the caller's operation object.
+                body.at(collection).Array().push_back(CopyValue(Required(operation, key)));
+                return;
+            }
+            if (op == "replace_motion")
+            {
+                Fields(operation, {"op", "state", "motion"});
+                auto &states = body.at("states").Array();
+                states[NamedIndex(states, Text(Required(operation, "state")))].Object()["motion"] = CopyValue(Required(operation, "motion"));
+                return;
+            }
+            if (op == "set_state")
+            {
+                Fields(operation, {"op", "name", "speed", "loop"});
+                auto &states = body.at("states").Array();
+                auto &state = states[NamedIndex(states, Text(Required(operation, "name")))].Object();
+                if (operation.contains("speed"))
+                    state["speed"] = Value(Number(Required(operation, "speed")));
+                if (operation.contains("loop"))
+                    state["loop"] = Value(Boolean(operation, "loop", true));
+                return;
+            }
+            if (op == "set_entry")
+            {
+                Fields(operation, {"op", "name"});
+                body["entry"] = Value(Text(Required(operation, "name")));
+                return;
+            }
+            if (op == "remove_transition" || op == "update_transition")
+            {
+                if (op == "remove_transition")
+                    Fields(operation, {"op", "from", "to"});
+                else
+                    Fields(operation, {"op", "from", "to", "transition"});
+                auto &transitions = body.at("transitions").Array();
+                const String from = Text(Required(operation, "from"));
+                const String to = Text(Required(operation, "to"));
+                size_t found = transitions.size();
+                for (size_t index = 0u; index < transitions.size(); ++index)
+                {
+                    const auto &transition = Object(transitions[index]);
+                    if (Text(Required(transition, "from")) != from || Text(Required(transition, "to")) != to)
+                        continue;
+                    if (found != transitions.size())
+                        throw InvalidInput("transition", "Multiple transitions share endpoints; selector is ambiguous.");
+                    found = index;
+                }
+                if (found == transitions.size())
+                    throw InvalidInput("transition", "Transition endpoints were not found.");
+                if (op == "remove_transition")
+                    transitions.erase(transitions.begin() + found);
+                else
+                    transitions[found] = CopyValue(Required(operation, "transition"));
+                return;
+            }
+            throw InvalidInput("op", "Unsupported Controller patch operation.");
+        }
+
+        Vector<AssetDependency> Dependencies(const Ailu::Object &object)
+        {
+            Vector<AssetDependency> result;
+            const auto add = [&](const Guid &guid, EAssetDependencyType type = EAssetDependencyType::kRuntime)
+            {
+                if (!guid.IsEmpty())
+                    result.push_back({guid, type});
+            };
+            if (const auto *clip = dynamic_cast<const AnimationClip *>(&object))
+            {
+                add(clip->SkeletonGuid());
+                add(clip->PreviewMeshGuid(), EAssetDependencyType::kBuild);
+                for (const auto &frame : clip->SpriteTrack().Frames())
+                    add(frame._sprite);
+            }
+            else if (const auto *controller = dynamic_cast<const AnimationControllerAsset *>(&object))
+            {
+                for (const auto &state : controller->States())
+                    add(state._motion._asset);
+            }
+            else if (const auto *blend = dynamic_cast<const BlendSpaceAsset *>(&object))
+            {
+                for (const auto &sample : blend->Samples())
+                    add(sample._clip);
+            }
+            return result;
+        }
+    }
+
+    AutomationResult AutomationAnimationService::Patch(EditorAutomationContext &, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"asset_guid", "asset_path", "expected_revision", "expected_snapshot_revision", "operations"});
+            Asset *asset = FindAsset(arguments);
+            const u64 expected_revision = Unsigned(Required(arguments, "expected_revision"));
+            const u64 snapshot_revision = Unsigned(Required(arguments, "expected_snapshot_revision"));
+            auto &resources = ResourceMgr::Get();
+            if (asset->GetRevision() != expected_revision ||
+                resources.GetOrCreateAssetHandle<Ailu::Object>(asset->GetGuid()).GetRevision() != snapshot_revision)
+                return AutomationResult::Fail("asset_revision_conflict", "Editing/published revision differs from the inspected asset.");
+            if (asset->IsDirty())
+                return AutomationResult::Fail("asset_conflict", "Save/discard the existing dirty editor asset before patching.");
+            const auto &operations = Items(Required(arguments, "operations"));
+            if (operations.empty() || operations.size() > 256u)
+                throw InvalidInput("operations", "Expected 1..256 patch operations.");
+            Ref<Ailu::Object> candidate;
+            Authoring::Result validation;
+            const auto *source_clip = asset->As<AnimationClip>();
+            if (source_clip != nullptr && source_clip->Size() != 0u)
+            {
+                auto clip = MakeRef<AnimationClip>();
+                clip->CopyFrom(*source_clip);
+                for (const auto &item : operations)
+                {
+                    const auto &operation = Object(item);
+                    Fields(operation, {"op", "events"});
+                    if (Text(Required(operation, "op")) != "set_events")
+                        throw InvalidInput("op", "Skeleton Clip M1 patch supports set_events only; import/trim belongs to M3.");
+                    const auto events = Events(Required(operation, "events"));
+                    clip->Events().assign(events.begin(), events.end());
+                }
+                validation = Authoring::Validate(*clip, Resolver());
+                candidate = std::move(clip);
+            }
+            else
+            {
+                String kind;
+                Body body = Description(*asset->_p_obj, kind);
+                for (const auto &item : operations)
+                {
+                    const auto &operation = Object(item);
+                    const String op = Text(Required(operation, "op"));
+                    if (kind == "animation_controller")
+                        ApplyControllerOperation(body, operation, op);
+                    else if (kind == "animation_clip" && op == "set_fps")
+                    {
+                        Fields(operation, {"op", "fps"});
+                        body["fps"] = Value(Number(Required(operation, "fps")));
+                    }
+                    else if (kind == "animation_clip" && op == "replace_frame")
+                    {
+                        Fields(operation, {"op", "frame", "sprite"});
+                        const u64 frame = Unsigned(Required(operation, "frame"));
+                        auto &sprites = body.at("sprites").Array();
+                        if (frame >= sprites.size())
+                            throw InvalidInput("frame", "Authored sprite frame is out of range.");
+                        sprites[static_cast<size_t>(frame)] = Value(Identity(Required(operation, "sprite")).ToString());
+                    }
+                    else if (kind == "animation_clip" && op == "set_events")
+                    {
+                        Fields(operation, {"op", "events"});
+                        (void)Events(Required(operation, "events"));
+                        body["events"] = CopyValue(Required(operation, "events"));
+                    }
+                    else if (kind == "blend_space" && (op == "add_sample" || op == "replace_sample" || op == "remove_sample"))
+                    {
+                        if (op == "add_sample")
+                        {
+                            Fields(operation, {"op", "sample"});
+                            body.at("samples").Array().push_back(CopyValue(Required(operation, "sample")));
+                            continue;
+                        }
+                        if (op == "remove_sample")
+                            Fields(operation, {"op", "position"});
+                        else
+                            Fields(operation, {"op", "position", "sample"});
+                        auto &samples = body.at("samples").Array();
+                        const auto position = Pair(Required(operation, "position"));
+                        const auto found = std::find_if(samples.begin(), samples.end(), [&](const Value &sample)
+                            { return Pair(Required(Object(sample), "position")) == position; });
+                        if (found == samples.end())
+                            throw InvalidInput("position", "Blend sample position was not found.");
+                        if (op == "remove_sample")
+                            samples.erase(found);
+                        else
+                            *found = CopyValue(Required(operation, "sample"));
+                    }
+                    else
+                        throw InvalidInput("op", "Unsupported animation patch operation.");
+                }
+                validation = Build(kind, body, candidate);
+            }
+            if (!validation.Succeeded())
+                return Failure(validation);
+            candidate->Name(asset->_p_obj->Name());
+            String error;
+            if (!resources.PublishEditedAsset(asset, candidate, expected_revision, snapshot_revision, error, Dependencies(*candidate)))
+                return AutomationResult::Fail("asset_conflict", error);
+            return InspectAsset(*asset);
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+}

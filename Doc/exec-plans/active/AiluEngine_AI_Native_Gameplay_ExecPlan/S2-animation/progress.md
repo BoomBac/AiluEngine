@@ -2,46 +2,128 @@
 
 ## Current Milestone
 
-M1 · NOT_STARTED，等待 S0-M0 PASS 和共同基线确认。
+**M1 · BLOCKED (shared integration approval/commit pending), not PASS** — 2026-12-04.
+S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | 动画资产创作与绑定 | NOT_STARTED | — |
-| M2 | Runtime Snapshot、事件与断言 | NOT_STARTED | — |
-| M3 | 动画素材、预览和领域闭环 | NOT_STARTED | — |
+| M1 | Asset authoring, validation, patch and Animator binding | BLOCKED | S2 candidate + S2-IR-001/002/003; Debug build PASS, new smoke/public workflow NOT_RUN |
+| M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
+| M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
+
+Scope remains the full S2 plan. BLOCKED is an actual shared ownership dependency, not permission to shrink M1 acceptance.
+Current branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
+Initial/release HEAD: `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; implementation commit is a **WIP handoff**, not milestone acceptance.
+
+Implemented in S2 allowlist:
+
+- Temporary native named DTOs/builders: existing Sprite Clip, Controller and 1D/2D BlendSpace candidates; references, type/time/finite/name/index/link validation;
+  structural reachability warnings; rename/remove remapping. Existing evaluation and persistent formats are unchanged.
+- Domain Automation adapter: Create entry for shared dispatch, animation.inspect/validate/patch, Animator descriptor.
+  Strict nested schema, GUID/URI resolution, typed conditions, main-thread ownership, edit/published revision checks and dirty rejection.
+  Patch validates fresh candidates and uses existing PublishEditedAsset; caller explicitly persists with asset.save.
+- Existing Controller Editor ReadFromAsset no longer overwrites authored state names with motion asset names.
+- Native and Automation fixture sources prepared; their new shared target/routing is not applied or run before approval.
+- Actual authoring schema and limits: [m1-authoring-api.md](m1-authoring-api.md).
 
 ## Decision Log
 
-- 初始决策：领域原生 API + 现有 Automation/GameplayRunSession，不新增 AI runtime 层；共享文件由集成者独占。
-- 实施后记录实际接口、选择理由、替代方案、共享契约变更、审批及 commit。
+- D001: Keep Engine free of Automation/AI dependencies; authoring DTOs are ephemeral native edit inputs, not a second runtime/persistent language.
+- D002: External Controller references are unique names; empty transition `from` denotes Any State without reserving a legal state name.
+  Internal conversion uses existing AddParameter/AddState/AddTransition once; persistent u16 layout remains unchanged.
+- D003: Sprite sequence uses one primary timing input, FPS. Duration includes the last frame interval; events remain seconds;
+  transition exit time uses the existing normalized state-time/current-motion-duration rule. Preserve Any State/source order.
+- D004: Reuse ResourceMgr CreateAndSaveAsset / PublishEditedAsset and existing asset.save. Patch is destructive-write, not an Undo operation;
+  dirty editor assets reject, candidate failure does not mutate the live asset, caller containers are deep-copied before working-copy mutation.
+- D005: Reuse existing Serializer/Prefab instantiate/Clone/Build Animator refs. Same-GUID Controller/BlendSpace edits become effective at the next Play-session clone;
+  no immediate live-reload promise. Assets, instances and preview clones remain separate.
+- D006: User selected **shared commit supplied by Integration Agent** for shared changes. This is a delivery-route decision, not approval of proposed diffs.
+  Await an explicit approved SHA; no shared patch, cherry-pick or temporary glue applied.
+- D007: Diagnostics retain at most 128 items with diagnostics_truncated; a separate error state prevents omitted errors from being interpreted as success.
 
 ## Surprises & Discoveries
 
-- 审查基线已有 Controller/BlendSpace/Instance、Skeleton/Sprite binding 和 ScriptAnimator，但 asset.create 未见动画 kinds。
-- 尚无本地运行验证；实际 HEAD、可复用能力、测试 target 以 S0 与本任务 M1 审计为准。
+- Existing handlers already persist Clip/Sprite frames/events/root motion, Controller structure, Blend samples and real asset references.
+  No new asset handler or format is needed for creation.
+- Controller Editor replaced Idle/Run/Attack names with motion names during ReadFromAsset. Removed the six-line overwrite block in S2 scope;
+  runtime open/save confirmation still pending.
+- Existing Clip handler classifies preview mesh as runtime dependency; BuildAssetGraph then adds an additional build edge without canceling the runtime edge.
+  S2-IR-003 proposes the minimal correction for new and legacy documents.
+- AssetEditor listens to reload only. PublishEditedAsset replaces its object and only emits registry publication, leaving cached domain editor pointers stale.
+  S2-IR-002 is necessary before production patch registration. Existing animation editor changes already mark Asset dirty, so current dirty rejection is usable.
+- Animator basic persistence and cloning already exist. Per-field Prefab override/revert and richer root-motion descriptor coverage remain unverified;
+  do not infer them from instantiate/save/load.
+- Initial ordinary sandbox wrapper Check failed because a nested git process could not access the specified F: worktree.
+  The identical reviewed execution passed; no rollback/reinitialization was used.
+- First new-glob build regenerated Editor.vcxproj but did not compile its newly added adapter in that invocation. A subsequent targeted Editor build
+  explicitly compiled AutomationAnimationService.cpp, then default Debug rebuilt the final candidate.
+- First Test launch failed 0xC0000135 before test code. Deployed only the four missing DLLs from this task's own Debug Editor bin into its Test bin,
+  recording matching source/destination SHA256. Shared SDK remained read-only. Retry passed.
 
 ## Validation
 
-尚未执行。每阶段记录：实际命令、exit code、PASS/FAIL、run-id、证据绝对路径、是否含批准 glue（hash）、独立 oracle 及失败复现。源码/构建/自动化行为/视觉检查分开。
+Evidence root: `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation/m1/`.
+Validation context: `domain_only_no_shared_glue`. No approved glue hash exists, because none was applied.
+
+| Check | Result / actual evidence |
+| --- | --- |
+| Directory / branch / release HEAD | Confirmed exact requested F: worktree, branch and 8d2c21e release |
+| baseline ancestry | ef805796 and required 005b8850 are ancestors (both git exit0) |
+| suite / s0-release / task manifest | Ready; S0 PASS, task-specific build/bin/project/runtime/MCP/tests paths match |
+| wrapper Check | PASS, exit0; original environment baseline retained |
+| Source scope / whitespace / 160 columns | Checked; final review before WIP commit; only own source/tests/docs staged, managed presets excluded |
+| Native Engine / Editor / existing Test compile | Existing wrapper Build -targets Editor,Test exit0; new adapter compile confirmed by targeted Editor exit0 in build-editor-source.log |
+| Default Debug build | wrapper Build -> cmake --build --preset build-debug, exit0; build-debug-domain.log / build-debug-domain.err.log / build-debug-domain-receipt.json |
+| Existing animation regression | Test --animation-tests, 16 passed / 0 failed, exit0; final candidate rerun baseline-final.log confirms 16/16 |
+| Existing Automation security | Test --automation-security-tests, 11+4+3+7+6 = 31 passed / 0 failed, exit0; final candidate rerun baseline-final.log confirms 31/31 |
+| Missing-DLL initial attempt | FAIL before test entry; baseline.err.log. Runtime-only correction receipt: test-runtime-deployment.json |
+| AnimationAuthoringSmoke | Source prepared; NOT_RUN, needs approved shared CMake target S2-IR-001 |
+| AnimationAutomationSmoke / public asset.create workflow | Source prepared; NOT_RUN, needs approved dispatch/registration/target and lifecycle fix |
+| Real Editor asset open/save/reopen / Animator / Prefab / dependency closure | NOT_RUN; shared patches pending, not satisfied by Debug compilation or baseline tests |
+| Screenshot / numerical preview / visual acceptance | NOT_RUN; no Editor/GPU launched; preview depth belongs to M3 after prior gates PASS |
+
+Initial build-domain-initial.log is empty because wrapper child processes inherited stdout outside PowerShell's stream redirection.
+Do not use it as a log receipt; the recorded targeted Editor and default Debug logs capture real child stdout/stderr through ProcessStartInfo.
+No baseline test run is proof of the new domain authoring oracle; new fixture execution remains pending.
 
 ## Blockers
 
-等待 S0 完成；未检查本地 SDK、环境和工作树。新增问题记录 severity、owner、证据、下一动作，不把等待资源视为通过。
+- Integration owner: **S2-IR-001** public kinds/schema/dispatch, production service registration and dedicated test targets.
+- Integration owner: **S2-IR-002** synchronous open-editor pointer refresh at publication with matching teardown.
+- Integration owner: **S2-IR-003** preview-only build dependency for new saves and legacy build graphs.
+- Approval/provenance: user chose shared-commit route; no approved commit supplied yet. No temporary glue. Do not apply shared hunks yourself.
+- These block M1 public-workflow/editor/closure acceptance. Existing unit regressions and compilation do not satisfy that gate.
+
+Requests and reviewable exact shared hunks: [integration-request.md](integration-request.md).
 
 ## Next Step
 
-确认 S0 PASS、共同 baseline SHA、工作树 manifest、实际 allowlist，读 M1 文件，开始 audit 与最小实现。
+1. Integration reviews the WIP branch and S2-IR-001/002/003, provides its shared commit SHA (including dedicated new test target links).
+2. Confirm approval/provenance and coordinate explicit application of that shared commit; preserve task presets and all existing S2 code.
+3. Run wrapper Check; wrapper Build -targets AnimationAuthoringSmoke,AnimationAutomationSmoke and applicable shared regression targets.
+4. Invoke native/Automation fixtures through wrapper Cpu with fresh evidence directories under manifest.tests; fix actual failures in S2 scope.
+5. Complete M1 public Editor/MCP authoring, dirty/revision/rollback and new-process/save/load/binding/closure checks under wrapper locks;
+   only use this task's project/runtime/session/binaries. Use designated render-frame-validation skill if screenshots/visual checks are needed.
+6. Complete default wrapper Build after relevant changes, review source/index/untracked and update receipts. M1 PASS/commit only when every required check passes.
+7. Only then read m2-runtime-observation.md and begin M2.
 
 ## Known Follow-ups
 
-见本任务 README。记录非本轮 scope 与限制，不无批准扩张。
+See README for out-of-scope features. Current M1 candidate does not claim live Controller hot reload, per-field Animator Prefab revert,
+root-motion descriptor completeness, inferred condition satisfiability, Editor visual acceptance, Cook/Player or S4 integration.
+Preview/3D import/trim, runtime snapshots/events/assertions remain later S2 gates, not completed by this handoff.
 
 ## Outcomes
 
-未交付。完成后记录各 milestone commit、使用指南、测试报告、integration requests、已知限制；主会话负责集成。
+S2 M1 implementation WIP is reviewable; baseline and Debug receipts are available. M1 **not PASS**, M2/M3 untouched.
+Only S2 source/tests/docs are committed; no shared implementation, generated edits, presets, logs, SDK or temporary glue.
+No merge/push, main/other worktree edits, Editor/Player process termination or dependency setup/update.
 
 ## Resume Protocol
 
-读根 README/PARALLEL_PROTOCOL/contract.md（S0 产物）→ 本任务 README → 此 progress → 当前 milestone。核对 git 状态、manifest 和上次证据；当前 gate 未 PASS 不推进。避免加载其余领域的任务历史。
+Read AGENTS, root README/PARALLEL_PROTOCOL/contract/root progress and manifests, then S2 README/this progress/M1 only.
+Check actual HEAD/branch/ancestry/status, current shared approval and exact evidence source context. S0 original baseline is an ancestor, not a reset target.
+Review WIP diff and pending IRs; do not count user preference for shared commits as approval or independently infer an Integration SHA.
+Keep tool-managed CMakePresets/CMakeUserPresets local. Do not load M2/M3 until M1 PASS.

@@ -1,0 +1,222 @@
+# S2 integration requests
+
+## Scope / baseline
+
+Owner: Integration Agent. S2 worktree HEAD at request creation: `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`.
+All requests below are **PROPOSED**, not approval. User selected the shared-commit delivery route on 2026-12-04; this is not approval of the diff and no shared SHA has been supplied. No shared file or temporary glue has been modified/applied.
+The proposed domain API is implemented in `Editor/{Inc,Src}/Automation/AutomationAnimationService.*` and
+`Engine/{Inc,Src}/Animation/AnimationAuthoring.*`. Native tests: `Test/AnimationAuthoringSmoke.cpp`.
+M1 cannot PASS until the approved shared context and all required behavioral/build/Editor checks pass.
+
+### S2-IR-001 — public asset.create / service registration / smoke targets
+
+Status: PROPOSED
+
+Target files / owner: Integration owns `Editor/Src/Automation/AutomationContentService.cpp`,
+`Editor/Src/Launcher/EditorAppProjectHandoff.cpp`, `Test/CMakeLists.txt`.
+
+Current evidence: ContentService schema limits kinds and dispatches VFX only; no S0 animation stub exists.
+Engine and Editor existing CONFIGURE_DEPENDS glob discover the new domain source/header files without changes to their CMake files.
+The explicit Test target below is new and requires approval. ContentService is also compiled into VfxAuthoringSmoke, so its new direct
+service reference requires the service source there (inherited by VfxRuntimeAutomationSmoke).
+
+Minimal proposed diff (context from the actual baseline):
+
+```diff
+--- a/Editor/Src/Automation/AutomationContentService.cpp
++++ b/Editor/Src/Automation/AutomationContentService.cpp
+@@
+ #include "Automation/AutomationVfxService.h"
++#include "Automation/AutomationAnimationService.h"
+@@
+-                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx"};
++                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx",
++                                           "animation_clip", "animation_controller", "blend_space"};
++                desc._input_schema.AddParam("animation", "Animation body: FPS sprite sequence, named controller, or existing 1D/2D blend samples.",
++                                            EAutomationValueType::kObject);
+@@
+             if (kind == "vfx") return AutomationVfxService::Create(context, arguments);
++            if (kind == "animation_clip" || kind == "animation_controller" || kind == "blend_space")
++                return AutomationAnimationService::Create(context, arguments);
+--- a/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
++++ b/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
+@@
+ #include "Automation/AutomationVfxService.h"
++#include "Automation/AutomationAnimationService.h"
+@@
+                 AutomationContentService::Register(_automation_service->Registry());
++                AutomationAnimationService::Register(_automation_service->Registry());
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@
+-    Automation/AutomationVfxService Automation/AutomationContentService Automation/AutomationAssetService
++    Automation/AutomationVfxService Automation/AutomationAnimationService Automation/AutomationContentService Automation/AutomationAssetService
+@@
+ add_test(NAME VfxSimulationSmoke COMMAND VfxSimulationSmoke)
++# S2 native authoring smoke: requires a fresh manifest.tests child directory argument.
++add_executable(AnimationAuthoringSmoke EXCLUDE_FROM_ALL AnimationAuthoringSmoke.cpp)
++ailu_configure_test_target(AnimationAuthoringSmoke)
++add_custom_command(TARGET AnimationAuthoringSmoke POST_BUILD
++    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AnimationAuthoringSmoke>"
++    COMMAND ${CMAKE_COMMAND}
++        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
++        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
++        "-Dconfiguration=$<CONFIG>"
++        "-Ddestination=$<TARGET_FILE_DIR:AnimationAuthoringSmoke>"
++        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
++    VERBATIM)
++add_dependencies(ailu_test_targets AnimationAuthoringSmoke)
+```
+
+The second, domain-owned fixture is now concrete: `Test/AnimationAutomationSmoke.cpp` (no shared files modified).
+It invokes the actual asset.create public route and spawns the same owned executable for a new-process handler load check.
+Add this exact target after the existing vfx_authoring_sources reuse block (the list already includes AnimationService via the hunk above):
+
+```diff
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@
+ target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
++add_executable(AnimationAutomationSmoke EXCLUDE_FROM_ALL AnimationAutomationSmoke.cpp)
++target_sources(AnimationAutomationSmoke PRIVATE ${vfx_authoring_sources})
++ailu_configure_test_target(AnimationAutomationSmoke)
++add_custom_command(TARGET AnimationAutomationSmoke POST_BUILD
++    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AnimationAutomationSmoke>"
++    COMMAND ${CMAKE_COMMAND}
++        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
++        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
++        "-Dconfiguration=$<CONFIG>"
++        "-Ddestination=$<TARGET_FILE_DIR:AnimationAutomationSmoke>"
++        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
++    VERBATIM)
++add_dependencies(ailu_test_targets AnimationAutomationSmoke)
+```
+
+Native smoke: 3-frame Clip/controller evaluator/AnyState/trigger/exit-time/events/blend weights/names/remap/invalid-input/documents/artifacts.
+Automation smoke: public kinds, actual Save/Load handlers, stable GUID/typed references, read-only rejection, invalid creation no residue,
+patch edit+published conflict/dirty rejection/candidate atomicity, caller operation-container preservation, SpriteClip/BlendSpace modifications,
+Animator descriptor writers and new-process reopen. No Scene transaction/Prefab/GPU/visual PASS is implied by its source.
+Run both only through wrapper Cpu with separate fresh manifest.tests child directories. Both target executions remain NOT_RUN until approved.
+Also update the two existing asset.create description strings to list the three animation kinds; no recipe expansion.
+Domain body/operations are documented in `m1-authoring-api.md`; public method names are `animation.inspect`, `animation.validate`, `animation.patch`.
+`Register` installs only its Animator descriptor with existing registry semantics. Creation remains safe-write;
+inspect/validate read-only; patch destructive-write/Edit, requires edit and published revisions, rejects dirty assets, publishes a fresh candidate;
+then caller uses existing `asset.save` with the new edit revision. No automatic save, Undo claim, new registry or runtime JSON format.
+Runtime authoring edits take effect on the next Play-session clone; no same-GUID immediate hot-reload claim.
+
+API / lifecycle / threading / serialization: main-thread-only authoring, copied candidates, existing asset handlers and stable GUIDs;
+no runtime or persistent structure changes. M1 native test covers actual Controller evaluation, event boundaries, BlendSpace weights,
+reference/name/finite/index rejection, rename/delete remapping, documents and clip artifacts.
+
+Test commands / expected: wrapper Build -targets AnimationAuthoringSmoke, wrapper Invoke -resource Cpu with a fresh tests/m1/native-* directory;
+wrapper Build -targets Editor Test VfxAuthoringSmoke VfxRuntimeAutomationSmoke; existing Test --animation-tests / --automation-security-tests;
+wrapper locked Editor/MCP creates all three kinds, validation/patch conflict checks, binds Animator through scene transactions, saves/reopens.
+Then wrapper default Build (internally build-debug). The AnimationAutomationSmoke target above supplies production Automation behavioral coverage; Editor/native input and Scene/Prefab acceptance remain separate.
+
+Rollback / dependencies: revert only these shared hunks; domain branch remains unreachable from public dispatch, no asset format migration.
+Approval / approved SHA or patch hash: none.
+Local validation receipts: no glue applied; new target NOT_RUN pending approval.
+Integration resolution: pending owner review; choose one reproducible shared commit or hashed temporary patch per protocol.
+
+### S2-IR-002 — AssetEditor publication lifecycle notification
+
+Status: PROPOSED
+
+Target files / owner: `Editor/Inc/Editors/AssetEditor.h`, `Editor/Src/Editors/AssetEditor.cpp` (shared; Integration).
+Evidence: animation editors cache raw object pointers and subscribe only to ResourceMgr reload callbacks through AssetEditor.
+`PublishEditedAsset` swaps `_p_obj`, retires the old owner and notifies AssetRegistry publication, without a reload callback.
+Patching a clean open asset therefore requires the existing Editor to refresh before the retired object is released.
+
+Minimal proposed diff (existing owner/destructor and close path; no UI geometry/theme changes):
+
+```diff
+--- a/Editor/Inc/Editors/AssetEditor.h
++++ b/Editor/Inc/Editors/AssetEditor.h
+@@
+             u64 _asset_reload_listener_id = 0u;
++            u64 _asset_published_listener_id = 0u;
+--- a/Editor/Src/Editors/AssetEditor.cpp
++++ b/Editor/Src/Editors/AssetEditor.cpp
+@@
+ #include "Assets/Asset.h"
++#include "Assets/AssetRegistry.h"
+@@
+         AssetEditor::~AssetEditor()
+         {
++            if (_asset_published_listener_id != 0u)
++                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
+@@
+             _asset_reload_listener_id = ResourceMgr::Get().AddAssetReloadedListener(
+                 [this](Asset *reloaded_asset) { HandleAssetReloaded(reloaded_asset); });
++            if (_asset_published_listener_id != 0u)
++                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
++            _asset_published_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener(
++                [this](const AssetPublishedEvent &event)
++                {
++                    if (_asset == nullptr)
++                        return;
++                    const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(_asset->GetGuid());
++                    if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
++                        HandleAssetReloaded(_asset);
++                });
+@@
+         void AssetEditor::Close()
+         {
++            if (_asset_published_listener_id != 0u)
++            {
++                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
++                _asset_published_listener_id = 0u;
++            }
+```
+
+Owner decision: all asset editors or only the three animation asset types? Prefer restricting the subscription to animation types for this request,
+since other editors' working-copy semantics have not been audited by S2. Insert a type condition around subscription if Integration selects this option.
+Also avoid re-subscribing the existing reload listener on repeated Open(same_asset); current Open already has this unrelated leak risk.
+
+Impact: synchronous owner-thread notification at existing publication boundary; no worker UI calls, no second global state, no serialization changes.
+Domain patch rejects dirty assets before publication; clean editors reload from the new snapshot, retaining the same Asset/GUID.
+Tests: open each domain editor, patch a clean candidate, inspect and save without changing unrelated names/references; dirty patch rejects;
+close editor, patch again and repeated open/close under ASan/Debug if available; no stale callback/UAF. Editor visual and input are separate evidence.
+Rollback: remove only these listeners/field; then keep public animation.patch unregistered until an equivalent lifecycle fix is integrated.
+Approval / SHA / hash: none. Local glue: none. Integration resolution: pending.
+
+### S2-IR-003 — animation preview mesh build-only dependency
+
+Status: PROPOSED
+
+Target files / owner: `Engine/Src/Assets/AssetHandlers.cpp`, `Engine/Src/BuildPipeline/BuildAssetGraph.cpp` (shared; Integration).
+Evidence: Clip Save writes `_preview_mesh_guid` as runtime at AssetHandlers.cpp:2709-2710;
+BuildAssetGraph adds header runtime edges before the Clip PreviewMesh build-input edge, so adding build input cannot cancel the earlier runtime requirement.
+
+Exact new-save hunk:
+
+```diff
+--- a/Engine/Src/Assets/AssetHandlers.cpp
++++ b/Engine/Src/Assets/AssetHandlers.cpp
+@@
+     if (!doc._preview_mesh_guid.IsEmpty())
+-        doc._header._dependencies.push_back(AssetDependency{doc._preview_mesh_guid, EAssetDependencyType::kRuntime});
++        doc._header._dependencies.push_back(AssetDependency{doc._preview_mesh_guid, EAssetDependencyType::kBuild});
+```
+
+Existing-document graph correction, insert immediately before `read_guid_field("_skeleton", "Skeleton")` in the Clip branch:
+
+```cpp
+                if (document.HasMember("_preview_mesh_guid") && document["_preview_mesh_guid"].IsString())
+                {
+                    const Guid preview_guid = ParseGuid(String(document["_preview_mesh_guid"].GetString(), document["_preview_mesh_guid"].GetStringLength()));
+                    for (auto &reference : node._references)
+                    {
+                        if (reference._guid == preview_guid && reference._origin_field == "Header.Dependencies")
+                            reference._kind = EBuildReferenceKind::kBuildInput;
+                    }
+                }
+```
+
+Field spellings verified against Engine/Inc/BuildPipeline/BuildAssetGraph.h (BuildAssetReference::_guid/_origin_field/_kind).
+Following this block, existing Skeleton and SpriteFrames extraction adds authoritative runtime edges, so a genuine runtime use of the same GUID remains required.
+No source document rewrite or GUID change. Header fallback is corrected only for AnimationClip preview refs.
+Test: existing BuildAssetGraphSmoke plus a native fixture with legacy runtime preview header; preview-only mesh must not be runtime required,
+while skeleton and Sprite/Texture/Controller/BlendSpace closure stays required. S2 cannot claim M1 closure PASS without this test.
+Rollback: revert these two local hunks; old cook behavior restored; no format migration or artifact payload change.
+Approval / SHA / hash: none. Local glue: none. Integration resolution: pending.

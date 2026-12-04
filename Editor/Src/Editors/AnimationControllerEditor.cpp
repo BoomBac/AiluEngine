@@ -314,12 +314,6 @@ namespace Ailu
             _editing_transitions = _controller->Transitions();
             _editing_any_state_transitions = _controller->AnyStateTransitions();
             _editing_entry_state = _controller->EntryState();
-            for (auto &state : _editing_states)
-            {
-                const String asset_name = MotionAssetName(state._motion);
-                if (!asset_name.empty())
-                    state._name = asset_name;
-            }
         }
 
         void AnimationControllerEditor::WriteToAsset()
