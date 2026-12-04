@@ -6,9 +6,31 @@ SHA256 values refer to UTF-8 LF patch bytes; normalize a future CRLF checkout to
 Current validation_context: `domain_only_unregistered`. No approved temporary glue, no shared commit dependency beyond the S0 release.
 M1 is blocked, not PASS. M2/M3 have not started. Patches are review inputs, not approved glue or domain functionality.
 
+## Latest owner review / successor coordination (2026-12-04)
+
+Authoritative owner review: `F:/AiluEngine/Worktrees/ai-native-gameplay-integration/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/integration-reviews/S1-M1.md`.
+Integration successor chat: `01a24117-c99d-7863-9dda-89df4b0fa64b` (human original task confirmed Integration ownership).
+001 is conditionally APPROVED with a hard dependency on corrected 002; 002/003 are NEEDS_CHANGE. **No standalone application authorization or shared bundle SHA exists.**
+The successor owns the actual shared restoration/details/registration/CMake changes. Existing proposed patches below remain historical review inputs, unapplied.
+S1 has not edited shared source or applied any temporary glue. Full compilation is deferred pending the shared bundle and resource coordination.
+
+Selected error/history contract, confirmed by the owner (implementation not yet delivered):
+
+- Append default `_details` to EditorCommandResult; preserve original failure code/message/details through Automation conversion.
+- Error details expose state_restored, rollback_failures items (operation_index/operation/code/message/details), and undone_operation_indices (0-based original transaction indices,
+  only successful Undo operations in this attempt). Reverse Undo attempts continue past failure; retries skip already-completed children.
+- A failed Execute with residual changes retains a recovery-only Undo entry and clears stale Redo. Successful recovery discards that entry without offering Redo.
+  A normally successful transaction's partial Undo, once retried successfully, may Redo normally.
+- Historical malformed mass is not replayed by weakening strict public writers: report honest partial failure, actual values/revision and recovery-only history.
+  Remove3D instead stores the complete value plus enabled state (components contain no Jolt ownership handles).
+- Transactions bind original Scene weak lifetime, instance and GUID. A same-GUID replacement must not receive another instance's Undo.
+
+S1 fixture additions implement observable oracles for these decisions using existing TransactionOperationBuilder and a test-only IEditorCommand wrapper of the real SetPropertyCommand.
+No new production fault interface is requested. See [m1-review-test-matrix.md](m1-review-test-matrix.md). All new fixture cases remain NOT_BUILT / NOT_RUN until the owner provides the approved bundle.
+
 ## S1-IR-001 · Editor registration
 
-- Status: **PROPOSED — awaiting Integration Agent decision**. Must be approved/applied together with IR-002, not alone.
+- Status: **CONDITIONALLY APPROVED — no standalone application authorization**. Owner S1-M1 review requires corrected IR-002 in the coordinated shared bundle.
 - Target / owner: `Editor/Src/Launcher/EditorAppProjectHandoff.cpp`, `Doc/architecture/physics3d.md` / Integration.
   The architecture addition documents only the implemented native APIs, not public Automation availability or M1 PASS.
 - Evidence: the existing Vfx register call is the same owning init path; no Physics registration exists at S0. Engine/Editor use existing recursive source globs;
@@ -28,7 +50,7 @@ M1 is blocked, not PASS. M2/M3 have not started. Patches are review inputs, not 
 
 ## S1-IR-002 · Final physics validation at the existing transaction boundary
 
-- Status: **PROPOSED — owner review required**, blocks M1 generic authoring acceptance.
+- Status: **NEEDS_CHANGE — shared corrections owned by Integration**, blocks M1 generic authoring acceptance.
 - Target / owner: `Editor/Src/Automation/AutomationWriteService.cpp`, `Editor/Src/Automation/AutomationTransaction.cpp`,
   `Editor/Inc/Automation/AutomationTransaction.h` / Integration.
 - Evidence: generic scalar writers have only `(void*, value)` and cannot see other components/Transform. TransactionCommand currently executes all scalar operations
@@ -55,8 +77,9 @@ M1 is blocked, not PASS. M2/M3 have not started. Patches are review inputs, not 
 
 ## S1-IR-003 · CPU Automation acceptance target
 
-- Status: **PROPOSED — awaiting Integration Agent decision**.
-- Target / owner: `Test/CMakeLists.txt` / Integration.
+- Status: **NEEDS_CHANGE — shared source closure and failure oracles required**.
+- Target / owner: `Test/CMakeLists.txt` / Integration. The owner must include AutomationPhysicsService.cpp in the existing VFX authoring source closure,
+  inherited by VfxRuntimeAutomationSmoke, and coordinate the simultaneous Animation dependency. S1 does not edit that global list.
 - Minimal diff: [S1-IR-003-test-target.patch](S1-IR-003-test-target.patch), SHA256 `fe099a9e6e93d176ce5eb09fb328c4a7830d3d4ca60abf4609c9eeb5c0db3926`.
   Add EXCLUDE_FROM_ALL Physics3DAuthoringAutomationSmoke, compile the real domain adapter and existing shared command/descriptor/Inspector code;
   link through ailu_configure_test_target and copy Engine DLL as other smoke targets do. No SDK/provider/build preset changes.
