@@ -1083,7 +1083,9 @@ namespace Ailu
                     }
                     material_slots.emplace_back(AutomationValue(std::move(slot)));
                 }
-                mesh_data.emplace("mesh_guid", AutomationValue(static_mesh->_mesh_guid.ToString()));
+                const Guid &mesh_guid = static_mesh->_mesh_guid.IsEmpty()
+                    ? ResourceMgr::Get().GetAssetGuid(static_mesh->_p_mesh.get()) : static_mesh->_mesh_guid;
+                mesh_data.emplace("mesh_guid", AutomationValue(mesh_guid.ToString()));
                 mesh_data.emplace("vertex_count", AutomationValue(static_cast<i64>(mesh.GetVertexCount())));
                 mesh_data.emplace("triangle_count", AutomationValue(static_cast<i64>(mesh.GetTriangleCount())));
                 mesh_data.emplace("vertices", AutomationValue(std::move(vertices)));
