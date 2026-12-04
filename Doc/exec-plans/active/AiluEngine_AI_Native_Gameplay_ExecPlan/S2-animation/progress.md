@@ -52,6 +52,11 @@ Implemented in S2 allowlist:
   3bcdbd27dae13af4d3cb821b34fa63969afe35e3. Verified the commit identity in the common Git object store; no other worktree was read and no document cherry-pick was made.
   This approval is not the shared source SHA; source/harness integration and M1 acceptance remain pending.
 
+- D011: Integration requested an explicit runner project for the real-editor fixture; Run now takes expected_project from the current task manifest.
+  CurrentProject must match strictly, and canonical output is confined to that selected task's standard F: suite tests root, excluding its project source tree.
+  Shared CLI uses paired --animation-editor-lifecycle / --animation-editor-project. This allows isolated integration-shared validation without using S2 resources.
+  Only domain test/docs changed; no new build/run, no shared SHA applied, and M1 remains BLOCKED.
+
 ## Surprises & Discoveries
 
 - Existing handlers already persist Clip/Sprite frames/events/root motion, Controller structure, Blend samples and real asset references.
@@ -135,7 +140,7 @@ Preview/3D import/trim, runtime snapshots/events/assertions remain later S2 gate
 ## Follow-up source handoff
 
 - AnimationAutomationSmoke adds TestPreviewDependencyHeader: two actual saves and independent header/document reads, PreviewMesh=kBuild and distinct Sprite runtime refs.
-- AnimationEditorLifecycleSmoke.h/.cpp implements Run(EditorApp &, fresh_output) for the existing Integration-owned joined Editor test harness.
+- AnimationEditorLifecycleSmoke.h/.cpp implements Run(EditorApp &, fresh_output, expected_project) for the existing Integration-owned joined Editor test harness.
   Three real editor cached-pointer/content and Controller working-copy assertions are distinct from independent base AssetEditor Probe notification counts.
 - Guards cover same-asset idempotent Open (without losing dirty edits), clean dirty-after-publication refresh, exactly-once explicit reload, Save/reopen,
   repeated Close/Open, failed Open, destruction/post-close publication and earlier-callback destruction of an already-copied later observer.

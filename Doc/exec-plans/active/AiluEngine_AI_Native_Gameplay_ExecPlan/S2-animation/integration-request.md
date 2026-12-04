@@ -224,7 +224,7 @@ S2 domain fixtures in preparation (NOT_RUN):
 - AnimationAutomationSmoke: new-save header PreviewMesh=kBuild, distinct Sprite refs=kRuntime, identity/typed refs stable across two actual handler saves.
 - AnimationEditorLifecycleSmoke: actual three editor caches/Controller working copies after clean public patch, native Save/reopen, real dirty edit then patch rejection,
   plus base AssetEditor observer counts for reload de-duplication/repeated Open/Close/failure/destruction. Report the two oracle scopes separately.
-- Proposed safe invocation: bool Ailu::Tests::AnimationEditorLifecycleSmoke::Run(Editor::EditorApp &, const std::filesystem::path &fresh_output),
+- Proposed safe invocation: bool Ailu::Tests::AnimationEditorLifecycleSmoke::Run(Editor::EditorApp &, const std::filesystem::path &fresh_output, const std::filesystem::path &expected_project),
   called only in initialized real Editor on its owner-thread stable update boundary, under wrapper Desktop/Gpu ownership.
   Test source is in Test; any CMake/harness hook is Integration-owned. No production test method or alternate registry is added by S2.
 
@@ -250,9 +250,9 @@ Exact CMake source addition to the existing Debug acceptance-harness source list
 +    "${CMAKE_SOURCE_DIR}/Test/AnimationEditorLifecycleSmoke.cpp")
 ```
 
-Invocation contract: `bool Ailu::Tests::AnimationEditorLifecycleSmoke::Run(Editor::EditorApp &, const std::filesystem::path &fresh_output)`.
+Invocation contract: `bool Ailu::Tests::AnimationEditorLifecycleSmoke::Run(Editor::EditorApp &, const std::filesystem::path &fresh_output, const std::filesystem::path &expected_project)`.
 The shared existing harness must call it on its owner-thread stable update boundary, after the isolated project/Automation/UI initialization;
-propagate false to the existing harness exit result. Require a fresh output directory under native-animation manifest.tests and the actual task project.
+propagate false to the existing harness exit result. Require a fresh output directory under the runner-selected task manifest.tests and strict equality with its explicit manifest.project.
 No Scene/render advancement, capture, fake input or implicit runtime setup. Run only with wrapper Desktop/Gpu resource ownership.
 EditorMain/options must use the same existing test-mode guards and reject incompatible lifecycle modes; Integration chooses that exact plumbing.
 
@@ -277,3 +277,17 @@ Shared listener closures capture per-Open weak guards, invalidated before close/
 S2 fixture includes a temporary earlier registry listener that closes/destroys its own Probe during publication so this copied-callback path is exercised.
 
 The approval document SHA is provenance for the narrow domain header ownership only. It is not a shared implementation SHA and has not been cherry-picked.
+## Explicit runner project revision
+
+Integration confirmed its own environment is `.../ai-native-gameplay-20261204/integration-shared/project` with tests at its parent.
+The fixture no longer hardcodes native-animation as the only valid running Editor. The three-argument Run receives expected_project from the trusted runner's
+current task manifest.project, strictly matches CurrentProject.RootDirectory and records expected/actual project plus derived tests root in report.json.
+The paired shared CLI flags are `--animation-editor-lifecycle <fresh_output>` and `--animation-editor-project <manifest.project>`; Integration requires both or neither.
+
+Expected project must be absolute, exist, and canonically match the standard fixed suite layout
+`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/<single-lowercase-task-name>/project`.
+Derived allowed tests root is exactly that project's parent. Canonical fresh_output must be a new strict descendant of that root, outside the project source tree;
+paths in another task, outside this suite, through an escaping existing junction, or already existing outputs are rejected before test asset writes. A mismatched CurrentProject is rejected before even creating the report output directory.
+This supports each runner's isolated project without permitting an arbitrary project or borrowing the S2 project's runtime/MCP.
+Integration will drain an already-pending render frame at its shared safe point without advancing Scene/render.
+No new compilation or execution is claimed for this guard revision; new runtime evidence still awaits the shared implementation SHA.

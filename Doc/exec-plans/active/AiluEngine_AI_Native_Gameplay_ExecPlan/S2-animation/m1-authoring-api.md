@@ -106,8 +106,8 @@ AnimationAutomationSmoke now independently reads a newly saved Clip header and f
 PreviewMesh is kBuild, three distinct Sprite GUIDs remain kRuntime, persistent GUID/PreviewMesh/frame identity and dependency cardinality stay stable.
 The fixture's preview mesh is registered SkeletonMesh metadata solely for dependency classification; it is not rendering or Cook evidence.
 
-AnimationEditorLifecycleSmoke supplies a joined owner-thread Run(EditorApp &, fresh_output) function for Integration's existing real Editor harness.
-It uses the task's actual project and production Automation registry, three actual native editors, and guarded test-friend access to their existing cached pointers.
+AnimationEditorLifecycleSmoke supplies a joined owner-thread Run(EditorApp &, fresh_output, expected_project) function for Integration's existing real Editor harness.
+It strictly matches the actual project to the explicit expected_project supplied by the trusted runner and uses that app's production Automation registry, three actual native editors, and guarded test-friend access to their existing cached pointers.
 An independent AssetEditor Probe counts base notifications. Cached-pointer/content/Controller working-copy checks and Probe counts are separate oracles;
 no production listener counters or fake UI state are introduced. Same-asset Open is idempotent; dirty working copies survive Open and reject external patch.
 The fixture covers clean publication, native Save, explicit reload exactly once, Close/Open, failed Open, destruction, post-close publication,

@@ -67,10 +67,12 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
         {
             fs::path _root;
             String _phase = "setup", _result = "RUNNING", _error;
+            String _expected_project, _expected_tests, _actual_project;
             Array _checks, _operations;
             void Write() const
             {
                 const Body report{{"result", Value(_result)}, {"phase", Value(_phase)}, {"error", Value(_error)},
+                    {"expected_project", Value(_expected_project)}, {"expected_tests", Value(_expected_tests)}, {"actual_project", Value(_actual_project)},
                     {"checks", Value(_checks)}, {"operations", Value(_operations)}, {"visual_acceptance", Value("NOT_RUN")},
                     {"callback_oracle", Value("Probe counts base AssetEditor OnAssetReloaded only; real editor cache/working-copy assertions are separate.")},
                     {"limits", Value("No internal-lambda invocation counter or UAF proof; no Scene/render advancement, capture, or B1 visual acceptance.")}};
@@ -339,24 +341,46 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
         }
     }
 
-    bool Run(Editor::EditorApp &app, const fs::path &fresh_output)
+    bool Run(Editor::EditorApp &app, const fs::path &fresh_output, const fs::path &expected_project)
     {
         std::unique_ptr<Receipt> receipt;
         try
         {
-            const fs::path root = fs::absolute(fresh_output).lexically_normal();
-            const fs::path allowed = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation";
+            if (!expected_project.is_absolute())
+                return false;
+            const fs::path suite_tests = fs::weakly_canonical(
+                L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
+            const fs::path project = fs::weakly_canonical(expected_project);
+            const fs::path allowed = project.parent_path();
+            const auto task_relative = allowed.lexically_relative(suite_tests);
+            const String task_name = task_relative.generic_string();
+            const bool task_name_valid = !task_name.empty() && task_name.size() <= 40u && task_name.front() >= 'a' && task_name.front() <= 'z' &&
+                std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
+                    { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
+            if (!task_name_valid || project.filename() != L"project" || !fs::is_directory(project))
+                return false;
+            // Canonical parents prevent an output junction from escaping this explicitly selected task's test root.
+            const fs::path root = fs::weakly_canonical(fs::absolute(fresh_output));
             const auto relative = root.lexically_relative(allowed);
-            if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || fs::exists(root))
-                return false; // Never write a failure report outside an authorized fresh task artifact directory.
+            const auto project_relative = root.lexically_relative(project);
+            const bool inside_project = !project_relative.empty() && !project_relative.is_absolute() && *project_relative.begin() != "..";
+            if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || root == allowed || inside_project || fs::exists(root))
+                return false; // Never write outside the selected task's fresh artifact directory, or into its project source tree.
+            // Reject a mismatched runner project before even creating a report directory in that selected task.
+            if (!Application::IsMainThread() || !ProjectManager::Get().HasOpenedProject() ||
+                !fs::equivalent(ProjectManager::Get().CurrentProject().RootDirectory(), project))
+                return false;
             fs::create_directories(root);
             receipt = std::make_unique<Receipt>();
             receipt->_root = root;
+            receipt->_expected_project = PathUtils::ToUtf8(project);
+            receipt->_expected_tests = PathUtils::ToUtf8(allowed);
             receipt->Write();
             receipt->Check(Application::IsMainThread(), "fixture runs on initialized Editor owner thread at Integration safe point");
-            const fs::path project = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation/project";
-            receipt->Check(ProjectManager::Get().HasOpenedProject() && fs::equivalent(ProjectManager::Get().CurrentProject().RootDirectory(), project),
-                           "CurrentProject root matches this task's private manifest.project");
+            receipt->Check(ProjectManager::Get().HasOpenedProject(), "fixture requires an opened isolated project");
+            receipt->_actual_project = PathUtils::ToUtf8(ProjectManager::Get().CurrentProject().RootDirectory());
+            receipt->Check(fs::equivalent(ProjectManager::Get().CurrentProject().RootDirectory(), project),
+                           "CurrentProject root strictly matches the explicitly supplied runner manifest.project");
             auto *service = app.GetAutomationService();
             receipt->Check(service != nullptr && service->IsReady(), "use the initialized EditorApp Automation service and existing registrations");
             const String folder = root.filename().string();
