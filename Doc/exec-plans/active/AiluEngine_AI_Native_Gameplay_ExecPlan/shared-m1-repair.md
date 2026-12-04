@@ -123,3 +123,9 @@ Shared stage1258d0ad Configure, explicit6 targets and isolated PrepareMcp all PA
 MCP direct error-format checks passed but private-pipe fixture failed at reflection parameter-count mismatch (test JsonObject enumeration), so bridge complete-chain result remains FAIL pending test-only correction/retry. No rebuild needed for that script correction. No owner shared placement release yet.
 S3 fixed both review findings; current source review PASS, owner reports120 validator/42 native/69 actual Widget lifecycle with natural exit0 and defaultDebug. Waiting new domain commit/freeze for final review; prior crash was fixture listener armed before constructor unrelated Texture publication, not production token failure, and remains archived.
 S2 domain review has three new patch-preservation/order findings in S2-M1.md. Previously verified checks remain valid; domain M1 still NEEDS_CHANGE. User efficiency policy now explicitly forbids redundant intermediate rebuilds/unchanged tests; no automatic further full build queued by Integration.
+
+
+## Current releases and gates · 2026-12-04
+
+S1 IR004/005 shared-only704075d6033899f112c816cc3fab79499342f6e5 released on own91ca507c. Mesh57/exit0, explicit build/PrepareMcp, four affected CPU groups, MCP conversion13 PASS; real public bridge path remains owner session. Final test-script-only fix main e9f58e46 / stage16a67a72 did not rebuild production. Native stage binaries remain from1258d0ad source, matching the release except own service closure. MCP failed artificial test attempts01–03 preserved;04 scope excludes IPC. Owner granted current CPU/Desktop to combine only necessary new acceptance.
+S3 M1 accepted at270b7c5a in approved_glue context after final25source/6binary/6patch hash review. Approval20716d18; owner may enter ownM2. No S4 integration. S2 M1 remainsNEEDS_CHANGE for three patch-preservation/order findings and Script checks; owner batches domain repairs before one affected compile.
