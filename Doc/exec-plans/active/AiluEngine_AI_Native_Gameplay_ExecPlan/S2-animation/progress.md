@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M1 · BLOCKED (three preservation fixes PASS; equal-X BlendSpace priority IR008 and public Recipe evidence pending), not PASS** — 2026-12-04.
+**M1 · VALIDATING (IR008 focused/cold PASS; final public Recipe evidence pending), not PASS** — 2026-12-05.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | Asset authoring, validation, patch and Animator binding | BLOCKED | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
+| M1 | Asset authoring, validation, patch and Animator binding | VALIDATING | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
 | M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
 | M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
 
@@ -314,15 +314,23 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   default full mode and original cold assertions remain intact. The final targeted run will skip unaffected 3D/binding/event cases per latest user policy.
 - Resume the same necessary target batch after static checks; no extra full Debug/Script/native170/Editor183/capture runs.
 
+## IR008 focused validation result · 2026-12-05
+
+- Freeze `b3403c5ab8a3f936765962197e0ce91485737ae4`: necessary Engine/AnimationAutomationSmoke/Editor Debug increment passed after the test-only near macro correction.
+- Fresh --blend-priority-only **parent PASS55 / independent child PASS28 / raw exit0**. Covers 45 ordered samples, exact radius13 four-nearest winner/weights,
+  changing only a farther sample, normal handler reload, ordinary-serializer legacy interleaved-X load without source rewrite, complete ordered bodies and cold evaluation.
+- Engine build output, Test runtime and Editor runtime DLL hashes all equal
+  `132D8466B65807C386D3AF5554A1908BAAD9304070276B83ED40464A4716DDC9`; source/receipt and deployment hashes are preserved under local-20261204-04.
+- IR008 is now approved and owner-validated with the shared one-word handler change. No shared source was independently edited, and no draft/temporary glue was applied.
+- CPU has been explicitly released. **WAITING_FOR_RESOURCE** for the coordinated S1 Desktop session to finish; no S2 Editor launch has been attempted during its ownership.
+  Only the final public Recipe positive/negative pipe check remains pending; no old183/capture/full build replay.
+
 ## Next Step
 
-1. Integration reviews IR008 and supplies an approved shared-only stable-sort commit; record its provenance and apply without draft glue.
-2. Build only the changed Engine/AnimationAutomationSmoke/current Editor runtime targets once in the coordinated CPU window,
-   then run the focused expanded public/cold regression including the new BlendSpace tie/legacy cases. Do not repeat unaffected completed suites.
-3. Under own Desktop wrapper lock, use the existing public pipe to preview/apply a minimal Animator Recipe with $asset_refs,
-   inspect the real added component, verify wrong-type rollback, save and independently inspect the Scene document, then naturally close the owned Editor.
-4. Review all M1 required evidence, exact source/binary hashes, approvals, source/index/untracked files and limitations; commit only S2 files.
-   M1 must actually PASS before reading m2-runtime-observation.md or starting M2.
+1. After S1 releases Desktop, invoke the prepared minimal Recipe runner under this task's wrapper lock using the final linked binary.
+   Prove readonly preview, path/GUID asset_refs, true scene.add_component/property transaction, independent Scene save and wrong-type rollback, then natural exit0.
+2. Review all M1 required evidence, exact source/binary hashes, shared approvals, source/index/untracked files and limitations; update the milestone and commit only S2 files.
+3. M1 must actually PASS before reading m2-runtime-observation.md or starting M2. Current M2/M3 remain untouched.
 
 ## Known Follow-ups
 

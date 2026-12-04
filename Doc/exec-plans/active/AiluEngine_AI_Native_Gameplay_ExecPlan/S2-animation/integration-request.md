@@ -413,3 +413,9 @@ normal save/reload, a normal-serializer legacy interleaved-X document, and indep
 Use >32 entries to exercise meaningful equal-X order, with the five exact integer-distance points defining the winner boundary.
 The requested regression is source-prepared, NOT_RUN until a coordinated affected-target Debug batch. Existing unrelated checks will not be repeated.
 Rollback: revert handler keyword and domain insertion policy together, retaining the failing order oracle/evidence; no temporary glue is planned.
+
+
+IR008 owner validation (2026-12-05): source b3403c5a, wrapper Debug Engine/AnimationAutomationSmoke/Editor increment PASS;
+focused public parent55 / independent child28 and raw exit0 PASS. Normal/legacy equal-X source order and actual four-nearest evaluation stayed identical.
+Source/Editor/Test DLL SHA256 all match; exact receipts are native-animation/m1/local-20261204-04/build-blend-priority-retry-01 and blend-priority-focused.
+Earlier near macro compile failure is retained. No unrelated native170/Script/Editor183/default Debug/Graph/security replay was performed.
