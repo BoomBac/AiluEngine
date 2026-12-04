@@ -11,6 +11,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -23,6 +24,7 @@ namespace
     namespace fs = std::filesystem;
 
     u32 s_checks = 0u;
+    u32 s_json_roundtrip_index = 0u;
 
     void Require(bool condition, const String &message)
     {
@@ -324,18 +326,99 @@ namespace
                 "rebuild remaps state and parameter indices after removals while preserving order");
     }
 
+    void SaveJsonFixture(StringView name, const String &json)
+    {
+        const fs::path path = fs::current_path() / String(name);
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output.write(json.data(), static_cast<std::streamsize>(json.size()));
+        output.flush();
+        Require(output.good(), "serialized JSON evidence is retained in the authorized run cwd: " + path.filename().string());
+    }
+
+    void TestEventKindDocuments()
+    {
+        Require(StaticEnum<EAnimationEventKind>() != nullptr, "Animation event kind has a real reflected enum registration");
+        for (const auto kind : {EAnimationEventKind::kGameplay, EAnimationEventKind::kCosmetic})
+        {
+            const String expected = kind == EAnimationEventKind::kGameplay ? "kGameplay" : "kCosmetic";
+            AnimationEventDocument source;
+            source._time = 0.25f;
+            source._event_id = 47u;
+            source._kind = kind;
+            JsonArchive save;
+            save << source;
+            const String json = save.SaveToString();
+            SaveJsonFixture("event-kind-" + expected + ".json", json);
+            JsonArchive scalar;
+            Require(scalar.LoadFromString(json), "canonical event kind JSON parses for " + expected);
+            scalar.BeginObject("_kind");
+            String serialized_kind;
+            scalar.ReadString(serialized_kind);
+            scalar.EndObject();
+            Require(serialized_kind == expected, "event kind persists as canonical JSON string scalar: " + expected);
+            JsonArchive load;
+            Require(load.LoadFromString(json), "event kind roundtrip JSON parses for " + expected);
+            AnimationEventDocument loaded;
+            SerializerWrapper<AnimationEventDocument>::Deserialize(&loaded, load);
+            Require(loaded._kind == kind && loaded._event_id == source._event_id && Near(loaded._time, source._time),
+                    "both event kind values and event payload survive document roundtrip: " + expected);
+        }
+        const String missing_json = R"json({"_time":0.25,"_event_id":48})json";
+        SaveJsonFixture("event-kind-missing.json", missing_json);
+        JsonArchive missing_archive;
+        Require(missing_archive.LoadFromString(missing_json), "legacy missing-kind document parses");
+        AnimationEventDocument missing;
+        SerializerWrapper<AnimationEventDocument>::Deserialize(&missing, missing_archive);
+        Require(missing._kind == EAnimationEventKind::kCosmetic && missing._event_id == 48u && Near(missing._time, 0.25f),
+                "missing event kind retains the existing Cosmetic default and other event fields");
+        const String legacy_json = R"json({"_time":0.25,"_event_id":49,"_kind":{}})json";
+        SaveJsonFixture("event-kind-legacy-empty-object.json", legacy_json);
+        JsonArchive legacy_archive;
+        Require(legacy_archive.LoadFromString(legacy_json), "legacy empty-object kind document is valid JSON");
+        AnimationEventDocument legacy;
+        SerializerWrapper<AnimationEventDocument>::Deserialize(&legacy, legacy_archive);
+        Require(legacy._kind == EAnimationEventKind::kCosmetic && legacy._event_id == 49u && Near(legacy._time, 0.25f),
+                "approved document-local legacy empty-object kind maps explicitly to Cosmetic without losing other fields");
+        std::cout << "LEGACY_LIMITATION: empty-object kind has lost historical Gameplay information; Cosmetic compatibility cannot reconstruct it\n";
+        const std::pair<const char *, const char *> invalid_kinds[] = {
+            {"nonempty_object", R"json({"unexpected":true})json"}, {"unknown_string", R"json("UnknownEventKind")json"},
+            {"number", "0"}, {"bool", "true"}, {"array", "[]"}, {"null", "null"}};
+        for (const auto &[name, kind_json] : invalid_kinds)
+        {
+            const String json = R"json({"_time":0.25,"_event_id":50,"_kind":)json" + String(kind_json) + "}";
+            SaveJsonFixture("event-kind-rejected-" + String(name) + ".json", json);
+            JsonArchive invalid_archive;
+            Require(invalid_archive.LoadFromString(json), "invalid-kind fixture independently parses as valid JSON: " + String(name));
+            AnimationEventDocument invalid;
+            bool rejected = false;
+            try
+            {
+                SerializerWrapper<AnimationEventDocument>::Deserialize(&invalid, invalid_archive);
+            }
+            catch (const std::exception &error)
+            {
+                rejected = true;
+                std::cout << "EVENT_KIND_REJECTION " << name << ": " << error.what() << '\n';
+            }
+            Require(rejected, "production event document reader rejects noncanonical kind: " + String(name));
+        }
+    }
+
     template<typename T>
     void Roundtrip(const T &source, T &destination)
     {
         JsonArchive save;
         save << source;
+        const String json = save.SaveToString();
+        SaveJsonFixture("roundtrip-" + std::to_string(++s_json_roundtrip_index) + ".json", json);
         JsonArchive load;
-        Require(load.LoadFromString(save.SaveToString()), "existing JsonArchive parses its real generated asset document");
+        Require(load.LoadFromString(json), "existing JsonArchive parses its real generated asset document");
         load >> destination;
     }
 
     void TestSerialization(Fixture &fixture, const AnimationControllerAsset &controller)
     {
+        TestEventKindDocuments();
         AnimationControllerAssetDocument source;
         source._header._guid = "00000000-0000-0000-0000-000000000301";
         source._parameters = controller.Parameters();
@@ -380,9 +463,35 @@ namespace
         }
         AnimationClipAssetDocument clip_loaded;
         Roundtrip(clip_source, clip_loaded);
+        Require(clip_loaded._sprite_frames.size() == 3u, "Sprite Clip roundtrip retains exactly three frames");
+        Require(clip_loaded._sprite_frames[2]._sprite == fixture._sprites[2],
+                "Sprite Clip last frame GUID: actual=" + clip_loaded._sprite_frames[2]._sprite.ToString() + " expected=" + fixture._sprites[2].ToString());
+        Require(clip_loaded._events.size() == 3u, "Sprite Clip roundtrip retains exactly three events");
+        Require(clip_loaded._events[1]._kind == EAnimationEventKind::kGameplay,
+                "Sprite Clip middle event kind: actual=" + std::to_string(static_cast<u8>(clip_loaded._events[1]._kind)) + " expected Gameplay=0");
+        Require(Near(clip_loaded._duration, 1.0f), "Sprite Clip duration: actual=" + std::to_string(clip_loaded._duration) + " expected=1 second");
         Require(clip_loaded._sprite_frames.size() == 3u && clip_loaded._sprite_frames[2]._sprite == fixture._sprites[2] &&
                     clip_loaded._events.size() == 3u && clip_loaded._events[1]._kind == EAnimationEventKind::kGameplay && Near(clip_loaded._duration, 1.0f),
                 "Sprite Clip document preserves frame, event and duration data");
+        JsonArchive legacy_clip_save;
+        legacy_clip_save << clip_source;
+        String legacy_clip_json = legacy_clip_save.SaveToString();
+        const String gameplay_token = "\"kGameplay\"";
+        const size_t gameplay_position = legacy_clip_json.find(gameplay_token);
+        Require(gameplay_position != String::npos && legacy_clip_json.find(gameplay_token, gameplay_position + gameplay_token.size()) == String::npos,
+                "whole-Clip legacy fixture replaces exactly one serialized Gameplay kind scalar in memory");
+        legacy_clip_json.replace(gameplay_position, gameplay_token.size(), "{}");
+        SaveJsonFixture("clip-document-legacy-empty-kind.json", legacy_clip_json);
+        JsonArchive legacy_clip_archive;
+        Require(legacy_clip_archive.LoadFromString(legacy_clip_json), "whole-Clip legacy fixture is valid JSON");
+        AnimationClipAssetDocument legacy_clip;
+        legacy_clip_archive >> legacy_clip; // Object document -> real Vector<AnimationEventDocument> serializer -> document-local event reader.
+        Require(legacy_clip._events.size() == 3u && legacy_clip._events[1]._kind == EAnimationEventKind::kCosmetic &&
+                    legacy_clip._events[1]._event_id == clip_source._events[1]._event_id &&
+                    Near(legacy_clip._events[1]._time, clip_source._events[1]._time) &&
+                    legacy_clip._sprite_frames.size() == 3u && legacy_clip._sprite_frames[2]._sprite == fixture._sprites[2] &&
+                    Near(legacy_clip._duration, 1.0f),
+                "whole-Clip Vector reader applies legacy kind compatibility while retaining actual frame/event references and duration");
         AssetArtifactKey key;
         key._source_hash = 123u;
         key._importer_version = kAnimationClipImporterVersion;
@@ -392,10 +501,18 @@ namespace
         AnimationClipArtifact decoded;
         Require(BuildAnimationClipArtifact(*clip, artifact) && SerializeAnimationClipArtifact(artifact, key, bytes) &&
                     DeserializeAnimationClipArtifact(bytes, key, decoded), "existing AnimationClip artifact serializes and validates its own key");
+        Require(sizeof(EAnimationEventKind) == sizeof(u8) && static_cast<u8>(EAnimationEventKind::kGameplay) == 0u &&
+                    static_cast<u8>(EAnimationEventKind::kCosmetic) == 1u, "event artifact kind keeps the existing u8 wire values Gameplay=0 Cosmetic=1");
+        Require(decoded._events.size() == 3u && static_cast<u8>(decoded._events[0]._kind) == 1u &&
+                    static_cast<u8>(decoded._events[1]._kind) == 0u && static_cast<u8>(decoded._events[2]._kind) == 1u,
+                "actual binary artifact roundtrip preserves both event kind u8 values in event order");
         const auto runtime_clip = CreateAnimationClipFromArtifact(decoded);
         Require(runtime_clip && runtime_clip->SpriteTrack().Frames().size() == 3u && runtime_clip->Events().size() == 3u &&
                     runtime_clip->SpriteTrack().Frames()[1]._sprite == fixture._sprites[1] && Validate(*runtime_clip, fixture._resolve).Succeeded(),
                 "existing artifact reconstructs a valid runtime Sprite Clip");
+        Require(runtime_clip->Events()[0]._kind == EAnimationEventKind::kCosmetic &&
+                    runtime_clip->Events()[1]._kind == EAnimationEventKind::kGameplay && runtime_clip->Events()[2]._kind == EAnimationEventKind::kCosmetic,
+                "runtime Clip reconstructed from the real binary artifact retains both event kinds");
         ++key._source_hash;
         Require(!DeserializeAnimationClipArtifact(bytes, key, decoded), "artifact rejects mismatched source identity");
     }

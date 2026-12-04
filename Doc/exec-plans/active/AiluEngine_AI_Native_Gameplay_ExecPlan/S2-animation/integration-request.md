@@ -302,3 +302,46 @@ Authoring requires a fresh run. Automation reload requires an existing completed
 Automation always passes `--expected-tests` with the same already-validated canonical root to its owned --reload child, including when the parent used its default.
 Path arguments are quoted for CRT spawn; stdout records expected_tests/run_root/mode for auditable runner receipts. No SDK/global/runtime registration changes.
 No new build/run is claimed; Integration can add this domain test revision after its unrelated shared targets complete.
+### S2-IR-005 — normal EventKind reflection/codegen
+
+Status: APPROVED for domain header + normal private wrapper codegen by Integration chat 01a24117-c99d-7863-9dda-89df4b0fa64b (2026-12-04).
+No global CMake/serializer/registry source edit requested or applied by S2.
+
+Production failure evidence: integration-shared/m1-shared-20261204-01/animation-authoring.log fails at check 68 (original Clip document kind oracle);
+actual saved Animation/{Idle,Run,Attack,PreviewDependency}.alasset have `_kind: {}`. EAnimationEventKind lacked AENUM/StaticEnum specialization;
+generic enum serialization returned early when reflection was null, and prior reads left the default Cosmetic kind. This is not a fixture tolerance issue.
+
+Domain change: Engine/Inc/Animation/AnimationEvent.h includes the normal generated header and marks the existing enum AENUM.
+Keep u8 values Gameplay=0/Cosmetic=1, native structures/evaluator/event IDs and binary artifact layout unchanged.
+Normal generated outputs are Engine/Inc/Animation/generated/AnimationEvent.gen.h/.cpp; never hand-edit them.
+
+Provenance: S2 private wrapper Configure first failed because newly declared source-tree generated outputs did not yet exist.
+Then wrapper Invoke of the same worktree's prebuilt AiluHeadTool bootstrapped the normal generator outputs;
+wrapper Configure + Build -targets ailu_reflection_codegen completed exit0. No Engine/Editor compilation or full build.
+Logs/receipt: native-animation/m1/event-kind-repair/codegen*.log and codegen-retry-receipt.json.
+AHT SHA256: 6BB963C73B967175EA9AEAE25EFD168CAC19FCA040B71DEDCD8A401D0AFBC882.
+
+Tests preserve the original failing Clip oracle and add real canonical string/two-kind document/artifact and missing-field checks.
+A successful codegen is not a serializer/runtime PASS. Integration must compile/run the corrected combination.
+Rollback: revert the domain AENUM/include + generator outputs together; do not leave the template specialization declaration without its generated object.
+No asset document version or artifact version bump: the intended enum field and binary u8 layout already existed; correct metadata now makes the existing string serializer usable.
+
+### S2-IR-006 — AnimationEventDocument legacy empty-kind compatibility
+
+Status: APPROVED scope; implementation owned by Integration, candidate reported implemented but not yet compiled/released.
+Target files: Engine/Inc/Assets/AssetDocument.h (local Deserialize declaration), Engine/Src/Assets/AssetDocument.cpp (implementation).
+No S2 shared-file edit or temporary glue.
+
+Required behavior (Integration confirmed): canonical kGameplay/kCosmetic strictly map; missing _kind retains the prior default;
+only historical empty object _kind:{} explicitly defaults to Cosmetic. Nonempty objects, unknown strings and other wrong JSON types reject.
+No inference from event_id/hash/GUID: historical Gameplay identity has already been destroyed and cannot be recovered.
+No blanket change to SerializerWrapper or JsonArchive, no disk rewrite/new persistent format.
+
+Existing helpers: JsonArchive::IsCurrentNodeObject plus GetCurrentObjectKeys identify only an empty object while positioned at _kind;
+HasField retains missing-field semantics. Production Vector<AnimationEventDocument> uses SerializerWrapper's Deserializable hook.
+Direct JsonArchive >> a non-Object event struct traverses reflected properties and does not call that custom hook: legacy regression must use the production wrapper
+or full AnimationClipAssetDocument/handler path, not a misleading direct-struct read.
+
+S2 prepares positive missing/empty-object and strict negative fixtures while preserving the failed original Clip/document and independent cold-child oracles.
+After shared combination, run them with real handlers. Do not treat newly rejected legacy Clip assets as a compatibility PASS.
+Rollback: Integration reverts document-local handling; if reverting domain reflection too, retain the original failure record rather than weakening expectations.

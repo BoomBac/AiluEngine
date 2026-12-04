@@ -4,9 +4,11 @@
 #define __ANIMATION_EVENT_H__
 
 #include "Framework/Core/Containers/Vector.h"
+#include "Framework/Core/ReflectionMacros.h"
 #include "Scene/Entity.h"
 
 #include <span>
+#include "generated/AnimationEvent.gen.h"
 
 namespace Ailu
 {
@@ -15,6 +17,7 @@ namespace Ailu
         return Hash::Fnv1a32(name);
     }
 
+    AENUM()
     enum class EAnimationEventKind : u8
     {
         kGameplay,
