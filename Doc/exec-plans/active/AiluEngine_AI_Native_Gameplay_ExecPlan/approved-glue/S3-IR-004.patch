@@ -1,0 +1,193 @@
+diff --git a/Editor/CMakeLists.txt b/Editor/CMakeLists.txt
+--- a/Editor/CMakeLists.txt
++++ b/Editor/CMakeLists.txt
+@@ -20,7 +20,8 @@
+ set(EDITOR_TEST_HARNESSES
+     "${EDITOR_ROOT_PATH}/Src/Automation/AutomationBatchRunner.cpp"
+     "${EDITOR_ROOT_PATH}/Src/Automation/E2EGameAcceptance.cpp"
+-    "${CMAKE_SOURCE_DIR}/Test/VfxPreviewLifecycleSmoke.cpp")
++    "${CMAKE_SOURCE_DIR}/Test/VfxPreviewLifecycleSmoke.cpp"
++    "${CMAKE_SOURCE_DIR}/Test/WidgetEditorLifecycleSmoke.cpp")
+ list(REMOVE_ITEM PROJECT_SOURCES ${EDITOR_TEST_HARNESSES})
+ list(APPEND PROJECT_SOURCES ${AILU_EDITOR_GENERATED_SOURCES})
+ list(REMOVE_DUPLICATES PROJECT_SOURCES)
+diff --git a/Editor/Inc/Automation/EditorTestHarness.h b/Editor/Inc/Automation/EditorTestHarness.h
+--- a/Editor/Inc/Automation/EditorTestHarness.h
++++ b/Editor/Inc/Automation/EditorTestHarness.h
+@@ -19,6 +19,8 @@
+             std::optional<std::filesystem::path> _render_cpu_config;
+             std::optional<std::filesystem::path> _physics_output;
+             std::optional<std::filesystem::path> _vfx_preview_lifecycle_output;
++            std::optional<std::filesystem::path> _widget_editor_lifecycle_output;
++            std::optional<std::filesystem::path> _widget_editor_project;
+             u32 _warmup_frames = 0;
+             u32 _sample_frames = 0;
+             bool _dynamic = false;
+diff --git a/Editor/Src/EditorMain.cpp b/Editor/Src/EditorMain.cpp
+--- a/Editor/Src/EditorMain.cpp
++++ b/Editor/Src/EditorMain.cpp
+@@ -473,6 +473,8 @@
+     std::optional<std::filesystem::path> e2e_render_cpu_config;
+     std::optional<std::filesystem::path> physics_validation;
+     std::optional<std::filesystem::path> vfx_preview_lifecycle;
++    std::optional<std::filesystem::path> widget_editor_lifecycle;
++    std::optional<std::filesystem::path> widget_editor_project;
+     std::optional<std::filesystem::path> startup_dock_layout;
+     Editor::AutomationPermissionSet automation_grant;
+     bool automation_grant_specified = false;
+@@ -678,6 +680,23 @@
+                 startup_dock_layout = path;
+                 continue;
+             }
++            if (argument == L"--widget-editor-project")
++            {
++                if (widget_editor_project || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
++                    throw std::invalid_argument("Expected one widget editor project directory");
++                widget_editor_project = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
++                continue;
++            }
++            if (argument == L"--widget-editor-lifecycle")
++            {
++                if (widget_editor_lifecycle || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
++                    throw std::invalid_argument("Expected one widget editor lifecycle output directory");
++                widget_editor_lifecycle = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
++                if (std::filesystem::exists(*widget_editor_lifecycle))
++                    throw std::invalid_argument("Widget lifecycle output must be a fresh directory");
++                Application::SetAppCachePath((widget_editor_lifecycle->parent_path() / "widget-lifecycle-cache").wstring());
++                continue;
++            }
+             if (argument == L"--vfx-preview-lifecycle")
+             {
+                 if (++argument_index == context._arguments.size())
+@@ -761,7 +780,7 @@
+             throw std::invalid_argument("Unknown Editor option");
+         }
+ #if !AILU_ENABLE_EDITOR_TEST_HARNESSES
+-        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle)
++        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle || widget_editor_lifecycle)
+             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
+ #endif
+         if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() || submission_profile_capture.has_value() ||
+@@ -792,6 +811,14 @@
+         if (vfx_preview_lifecycle && (is_batch || e2e_capture || physics_validation || benchmark_capture || profile_capture ||
+                                       exit_after_frames || !smoke_plugin_path.empty() || launcher_shell))
+             throw std::invalid_argument("vfx-preview-lifecycle cannot be combined with other lifecycle modes");
++        if (widget_editor_lifecycle.has_value() != widget_editor_project.has_value())
++            throw std::invalid_argument("widget-editor-lifecycle and widget-editor-project must be supplied together");
++        if (widget_editor_lifecycle && (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
++                                            benchmark_capture || profile_capture || submission_profile_capture || exit_after_frames ||
++                                            !smoke_plugin_path.empty() || launcher_shell || rhi_baseline))
++            throw std::invalid_argument("widget-editor-lifecycle cannot be combined with other lifecycle modes");
++        if (widget_editor_lifecycle && graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kHiddenCompat)
++            throw std::invalid_argument("widget-editor-lifecycle requires hidden-compat graphics");
+         if (rhi_baseline && !profile_capture)
+             throw std::invalid_argument("rhi-baseline requires profile-capture");
+         if (list_tests && run_tests)
+@@ -848,6 +875,11 @@
+         if (report_path.empty())
+             report_path = startup_batch._report_path;
+     }
++    if (widget_editor_lifecycle)
++    {
++        context._batch = true;
++        context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
++    }
+     if (vfx_preview_lifecycle)
+     {
+         context._batch = true;
+@@ -946,6 +978,8 @@
+     test_options._render_cpu_config = e2e_render_cpu_config;
+     test_options._physics_output = physics_validation;
+     test_options._vfx_preview_lifecycle_output = vfx_preview_lifecycle;
++    test_options._widget_editor_lifecycle_output = widget_editor_lifecycle;
++    test_options._widget_editor_project = widget_editor_project;
+     test_options._dynamic = e2e_dynamic;
+     test_options._background = e2e_background;
+     Editor::EditorTestHarness test_harness(app, std::move(test_options));
+diff --git a/Test/EditorTestHarness.cpp b/Test/EditorTestHarness.cpp
+--- a/Test/EditorTestHarness.cpp
++++ b/Test/EditorTestHarness.cpp
+@@ -5,6 +5,10 @@
+ #include "GpuMemoryAllocatorBaselineProbe.h"
+ #include "Physics3DDeliveryRun.h"
+ #include "VfxPreviewLifecycleSmoke.h"
++#include "WidgetEditorLifecycleSmoke.h"
++#include "Framework/Common/Log.h"
++
++#include <exception>
+ 
+ namespace Ailu::Editor
+ {
+@@ -18,6 +22,10 @@
+         bool _e2e_passed = true;
+         bool _physics_passed = true;
+         bool _vfx_preview_lifecycle_passed = true;
++        EditorApp *_app = nullptr;
++        Delegate<>::Handle _widget_editor_handle = Delegate<>::kInvalidHandle;
++        bool _widget_editor_finished = false;
++        bool _widget_editor_passed = false;
+     };
+ 
+     EditorTestHarness::EditorTestHarness(EditorApp &app, Options options) : _impl(std::make_unique<Impl>())
+@@ -28,6 +36,29 @@
+         if (config._vfx_preview_lifecycle_output)
+             _impl->_vfx_preview_lifecycle =
+                 std::make_unique<Tests::VfxPreviewLifecycleSmoke::ApplicationRun>(app, *config._vfx_preview_lifecycle_output);
++        if (config._widget_editor_lifecycle_output)
++        {
++            _impl->_app = &app;
++            _impl->_widget_editor_handle = app._after_update.Subscribe([this, &app]
++            {
++                if (_impl->_widget_editor_finished)
++                    return;
++                _impl->_widget_editor_finished = true;
++                // The fixture changes editor-owned snapshots, never advances Scene/render itself.
++                app.WaitForPendingRenderFrame();
++                try
++                {
++                    _impl->_widget_editor_passed =
++                        Tests::WidgetEditorLifecycleSmoke::Run(app, *_impl->_options._widget_editor_lifecycle_output,
++                                                              *_impl->_options._widget_editor_project);
++                }
++                catch (const std::exception &error)
++                {
++                    LOG_ERROR("Widget editor lifecycle fixture failed: {}", error.what());
++                }
++                app.RequestExit();
++            });
++        }
+         if (!config._e2e_output) return;
+         if (!config._background) Tests::E2eFrameCapture::AwaitForeground(app, config._e2e_output->parent_path() / "ready.json");
+         auto &controller = app.GetSceneCameraController();
+@@ -51,11 +82,20 @@
+             }, std::move(render_cpu_config), config._background);
+     }
+ 
+-    EditorTestHarness::~EditorTestHarness() = default;
++    EditorTestHarness::~EditorTestHarness()
++    {
++        if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)
++            _impl->_app->_after_update.Unsubscribe(_impl->_widget_editor_handle);
++    }
+ 
+     void EditorTestHarness::FinishCapture()
+     {
+         const auto &config = _impl->_options;
++        if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)
++        {
++            _impl->_app->_after_update.Unsubscribe(_impl->_widget_editor_handle);
++            _impl->_widget_editor_handle = Delegate<>::kInvalidHandle;
++        }
+         _impl->_physics_passed = !config._physics_output ||
+             (_impl->_physics->Passed() && Tests::E2eFrameCapture::CaptureScene(*config._physics_output / "final-frame"));
+         _impl->_physics.reset();
+@@ -89,6 +129,8 @@
+             std::ofstream(*_impl->_options._physics_output / "lifecycle.json") << "{\"natural_exit\":true,\"sdk_allocations\":" << allocations
+                 << ",\"sdk_errors\":" << errors << ",\"passed\":" << (_impl->_physics_passed ? "true" : "false") << "}\n";
+         }
+-        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed;
++        const bool widget_passed = !_impl->_options._widget_editor_lifecycle_output ||
++            (_impl->_widget_editor_finished && _impl->_widget_editor_passed);
++        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed && widget_passed;
+     }
+ }
