@@ -496,6 +496,172 @@ namespace
         std::cout << "PASS group=real_final_shape_ccd_scale_parent_root\n";
     }
 
+    Vector<Entity> ChildOrder(Scene &scene, Entity parent)
+    {
+        auto &r = scene.GetRegister();
+        const auto *links = r.GetComponent<CHierarchy>(parent);
+        Check(links != nullptr, "Hierarchy-order fixture parent is missing");
+        Vector<Entity> children;
+        Entity previous = kInvalidEntity;
+        Entity current = links->_first_child;
+        while (current != kInvalidEntity)
+        {
+            Check(children.size() < r.EntityView<CHierarchy>().size(), "Hierarchy child chain contains a cycle");
+            const auto *child = r.GetComponent<CHierarchy>(current);
+            Check(r.IsAlive(current) && child && child->_parent == parent && child->_prev_sibling == previous,
+                  "Hierarchy child order contains a dead entity or inconsistent parent/previous link");
+            children.push_back(current);
+            previous = current;
+            current = child->_next_sibling;
+        }
+        Check(previous == links->_last_child && children.size() == links->_children_num, "Hierarchy last-child/count does not match child order");
+        return children;
+    }
+
+    struct SavedHierarchy
+    {
+        CHierarchy _links;
+        Vector3f _position;
+        Quaternion _rotation;
+        Vector3f _scale;
+    };
+
+    SavedHierarchy CaptureHierarchy(Scene &scene, Entity entity)
+    {
+        const auto *links = scene.GetRegister().GetComponent<CHierarchy>(entity);
+        const auto *transform = scene.GetRegister().GetComponent<TransformComponent>(entity);
+        Check(links && transform, "Missing hierarchy/Transform snapshot fixture");
+        return {*links, transform->GetLocalPosition(), transform->GetLocalRotation(), transform->GetLocalScale()};
+    }
+
+    bool SameHierarchy(Scene &scene, Entity entity, const SavedHierarchy &saved)
+    {
+        const auto *links = scene.GetRegister().GetComponent<CHierarchy>(entity);
+        const auto *transform = scene.GetRegister().GetComponent<TransformComponent>(entity);
+        if (!links || !transform)
+            return false;
+        const auto rotation = transform->GetLocalRotation();
+        return links->_parent == saved._links._parent && links->_prev_sibling == saved._links._prev_sibling &&
+               links->_next_sibling == saved._links._next_sibling && links->_first_child == saved._links._first_child &&
+               links->_last_child == saved._links._last_child && links->_children_num == saved._links._children_num &&
+               links->_enabled == saved._links._enabled && links->_enabled_in_hierarchy == saved._links._enabled_in_hierarchy &&
+               links->_inv_matrix_attach == saved._links._inv_matrix_attach && transform->GetLocalPosition() == saved._position &&
+               transform->GetLocalScale() == saved._scale && rotation.x == saved._rotation.x && rotation.y == saved._rotation.y &&
+               rotation.z == saved._rotation.z && rotation.w == saved._rotation.w;
+    }
+
+    void SeedHierarchyTransform(Scene &scene, Entity entity)
+    {
+        auto *transform = scene.GetRegister().GetComponent<TransformComponent>(entity);
+        transform->SetLocalPosition(Vector3f(1.25f, -2.5f, 3.75f));
+        transform->SetLocalRotation(Quaternion::AngleAxis(37, Vector3f::kUp));
+        transform->SetLocalScale(Vector3f(2, 0.75f, 1.5f));
+        // Public hierarchy data has no attachment-cache setter. Use a finite affine inverse-translation sentinel in this CPU fixture only.
+        auto &attachment = scene.GetRegister().GetComponent<CHierarchy>(entity)->_inv_matrix_attach;
+        attachment = Matrix4x4f::Identity();
+        attachment[3][0] = 0.25f;
+        attachment[3][1] = -0.5f;
+        attachment[3][2] = 0.75f;
+    }
+
+    void HierarchyRollback(Scene &scene, EditorAutomationRegistry &registry, EditorAutomationContext &context)
+    {
+        auto &r = scene.GetRegister();
+        auto &manager = EditorCommandManager::Get();
+        for (bool rooted: {false, true})
+        {
+            manager.Clear();
+            const Entity left = scene.AddObject("RollbackLeftSibling", Guid::Generate(), true);
+            const Entity entity = scene.AddObject("RollbackNondefaultTransform", Guid::Generate(), rooted);
+            const Entity right = scene.AddObject("RollbackRightSibling", Guid::Generate(), true);
+            const Entity own_child = scene.AddObject("RetainedChild", Guid::Generate(), false);
+            Check(scene.Reparent(own_child, entity, false), "Child-subtree setup failed");
+            SeedHierarchyTransform(scene, entity);
+            r.AddComponent<CCollider>(entity)._param = Vector3f(0.25f, 0.5f, 0.75f);
+            const Entity invalid_parent = scene.AddObject("UnsupportedTransformedParent", Guid::Generate(), false);
+            auto *parent_transform = r.GetComponent<TransformComponent>(invalid_parent);
+            parent_transform->SetLocalPosition(Vector3f(-5, 3, 7));
+            parent_transform->SetLocalRotation(Quaternion::AngleAxis(25, Vector3f::kUp));
+            parent_transform->SetLocalScale(Vector3f(1.4f, 0.8f, 2));
+            scene.FixedUpdate(1.0f / 60.0f);// CPU Scene has no Physics3D/2D System; only normal transform/deletion boundaries are needed.
+            const SavedHierarchy original = CaptureHierarchy(scene, entity);
+            if (rooted)
+                Check(original._links._prev_sibling == left && original._links._next_sibling == right, "Rooted sibling-slot fixture is not in the middle");
+            else
+                Check(original._links._parent == kInvalidEntity, "Unparented fixture was silently rooted");
+            const auto root_order = ChildOrder(scene, scene.SceneRoot());
+            const auto subtree_order = ChildOrder(scene, entity);
+            const auto new_parent_order = ChildOrder(scene, invalid_parent);
+            const auto revision = scene.EditRevision();
+            const auto undo_count = manager.UndoCount(), redo_count = manager.RedoCount();
+            const auto rejected = registry.Invoke("scene.reparent_entity", context,
+                                                  {{"entity_guid", AutomationValue(scene.GetEntityGuid(entity).ToString())},
+                                                   {"new_parent_guid", AutomationValue(scene.GetEntityGuid(invalid_parent).ToString())}});
+            CheckDiagnostics(rejected, scene.GetEntityGuid(entity));
+            Check(SameHierarchy(scene, entity, original), "Invalid-parent rollback lost unparented/sibling state, local transform or attachment matrix");
+            Check(ChildOrder(scene, scene.SceneRoot()) == root_order && ChildOrder(scene, entity) == subtree_order &&
+                          ChildOrder(scene, invalid_parent) == new_parent_order,
+                  "Invalid-parent rollback reordered siblings/subtree or left a foreign parent link");
+            Check(scene.EditRevision() == revision && manager.UndoCount() == undo_count && manager.RedoCount() == redo_count,
+                  "Exact hierarchy rollback did not restore revision/history");
+        }
+        manager.Clear();
+        std::cout << "PASS group=hierarchy_nondefault_unparented_sibling_slot_rollback\n";
+    }
+
+    void MissingHierarchyAnchors(Scene &scene, EditorAutomationRegistry &registry, EditorAutomationContext &context)
+    {
+        auto &r = scene.GetRegister();
+        auto &manager = EditorCommandManager::Get();
+        for (int missing = 0; missing < 3; ++missing)
+        {
+            manager.Clear();
+            const Entity old_parent = scene.AddObject("OldParent", Guid::Generate(), false);
+            const Entity left = scene.AddObject("OldPreviousSibling", Guid::Generate(), false);
+            const Entity entity = scene.AddObject("MissingHierarchyAnchorTarget", Guid::Generate(), false);
+            const Entity right = scene.AddObject("OldNextSibling", Guid::Generate(), false);
+            Check(scene.Reparent(left, old_parent, false) && scene.Reparent(entity, old_parent, false) && scene.Reparent(right, old_parent, false),
+                  "Missing-anchor sibling fixture setup failed");
+            SeedHierarchyTransform(scene, entity);
+            const Entity new_parent = scene.AddObject("CurrentParent", Guid::Generate(), false);
+            r.GetComponent<TransformComponent>(new_parent)->SetLocalPosition(Vector3f(6, -3, 2));
+            scene.FixedUpdate(1.0f / 60.0f);
+            Check(registry.Invoke("scene.reparent_entity", context,
+                                  {{"entity_guid", AutomationValue(scene.GetEntityGuid(entity).ToString())},
+                                   {"new_parent_guid", AutomationValue(scene.GetEntityGuid(new_parent).ToString())}})
+                          ._success,
+                  "Ordinary non-physics reparent setup failed");
+            Check(manager.UndoCount() == 1 && r.GetComponent<CHierarchy>(entity)->_parent == new_parent, "Reparent fixture history/current parent is wrong");
+            const Entity anchor = missing == 0 ? old_parent : missing == 1 ? left : right;
+            const Guid removed_guid = scene.GetEntityGuid(anchor);
+            scene.RemoveObject(anchor);
+            scene.FixedUpdate(1.0f / 60.0f);// Real Scene-owned safe point, not direct Register destruction or forged identity.
+            Check(!r.IsAlive(anchor) && scene.FindEntity(removed_guid) == kInvalidEntity && r.IsAlive(entity),
+                  "Anchor deletion did not retire its real Scene identity");
+            scene.AddObject("DifferentIdentityReplacement", Guid::Generate(), false);
+            const auto current = CaptureHierarchy(scene, entity);
+            const auto current_order = ChildOrder(scene, new_parent);
+            const auto root_order = ChildOrder(scene, scene.SceneRoot());
+            const auto old_order = missing == 0 ? Vector<Entity>{} : ChildOrder(scene, old_parent);
+            const auto revision = scene.EditRevision();
+            const auto failed = CommandResultToAutomation(manager.Undo());
+            CheckRollbackFailure(failed, 0, nullptr);
+            CheckUndoneIndices(failed, {});
+            Check(SameHierarchy(scene, entity, current) && ChildOrder(scene, new_parent) == current_order &&
+                          ChildOrder(scene, scene.SceneRoot()) == root_order && (missing == 0 || ChildOrder(scene, old_parent) == old_order),
+                  "Missing parent/sibling Undo changed valid structure before detecting its lost restoration anchor");
+            Check(scene.EditRevision() == revision && manager.UndoCount() == 1 && manager.RedoCount() == 0,
+                  "Missing restoration anchor was hidden by old revision or discarded retry/history");
+            const auto retry = CommandResultToAutomation(manager.Undo());
+            CheckRollbackFailure(retry, 0, nullptr);
+            CheckUndoneIndices(retry, {});
+            Check(SameHierarchy(scene, entity, current) && scene.EditRevision() == revision && manager.UndoCount() == 1 && manager.RedoCount() == 0,
+                  "Repeated missing-anchor Undo guessed a new slot or mutated revision/history");
+        }
+        manager.Clear();
+        std::cout << "PASS group=missing_parent_previous_next_anchor_honest_failure\n";
+    }
+
     void EventsAnd2D(Scene &scene, EditorAutomationRegistry &registry, EditorAutomationContext &context)
     {
         auto &r = scene.GetRegister();
@@ -672,6 +838,8 @@ namespace
         MalformedOldValue(*scene, registry, context);
         RollbackAndRetry(*scene);
         FinalStateCases(*scene, registry, context);
+        HierarchyRollback(*scene, registry, context);
+        MissingHierarchyAnchors(*scene, registry, context);
         EventsAnd2D(*scene, registry, context);
         SceneIdentityUndo(scenes, scene, registry, context);
         EditorCommandManager::Get().Clear();

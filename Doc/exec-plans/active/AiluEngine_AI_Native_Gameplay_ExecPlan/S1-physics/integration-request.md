@@ -25,6 +25,14 @@ Selected error/history contract, confirmed by the owner (implementation not yet 
   Remove3D instead stores the complete value plus enabled state (components contain no Jolt ownership handles).
 - Transactions bind original Scene weak lifetime, instance and GUID. A same-GUID replacement must not receive another instance's Undo.
 
+Additional confirmed IR-002 hierarchy correction (after the first real candidate run failed at 168 checks): Integration also owns
+`Engine/Inc/Scene/Scene.h`, `Engine/Src/Scene/Scene.cpp`, `Editor/Inc/Automation/AutomationSceneCommands.h` and `Editor/Src/Automation/AutomationSceneCommands.cpp`.
+The selected owning-layer RestoreHierarchy operation must distinguish truly unparented from SceneRoot, restore the exact sibling insertion slot, preserve the target child subtree,
+local Transform and attachment matrix, and return failure before Unlink when the old parent/previous/next anchor is missing or the slot no longer matches.
+ReparentEntityCommand must save the original value state and propagate restoration failure/details. This is a correction to the existing coordinated IR-002 bundle,
+not a new S1 shared-source patch or permission to apply the original candidate. Exact shared signature/SHA remain the owner's responsibility.
+S1 tests use existing Scene/command APIs only; the old-parent/anchor loss uses real RemoveObject + FixedUpdate deletion safe points, without new production fault APIs.
+
 S1 fixture additions implement observable oracles for these decisions using existing TransactionOperationBuilder and a test-only IEditorCommand wrapper of the real SetPropertyCommand.
 No new production fault interface is requested. See [m1-review-test-matrix.md](m1-review-test-matrix.md). All new fixture cases remain NOT_BUILT / NOT_RUN until the owner provides the approved bundle.
 

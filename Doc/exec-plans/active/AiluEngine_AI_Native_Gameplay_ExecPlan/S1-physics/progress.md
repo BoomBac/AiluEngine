@@ -43,6 +43,11 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
 - Integration reported first shared target build reached LNK2001: MultiComponentEditor.obj needs the standalone `g_pCommandMgr` symbol.
   Added the same `Common/Undo.h` + null CommandManager host definition as existing VfxAuthoringSmoke. The fixture never creates/builds an Inspector editor;
   all tested mutations still use production EditorCommandManager. This is a source-only link fix, not a reported link/behavior PASS; no local compilation was started.
+- Read the owner-designated real candidate log `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/m1-shared-20261204-01/physics-authoring.log`:
+  three initial groups (nondefault/disabled removal, malformed-old-value partial recovery, injected rollback/partial Undo/retry) PASS, then fixture FAIL at 168 checks:
+  invalid-parent Undo failed to restore hierarchy/revision. This is unreleased Integration-candidate evidence, not domain/integrated/M1 PASS.
+- Shared source audit confirms ReparentEntityCommand::Undo ignored Scene::Reparent failure and mapped truly unparented state to SceneRoot. Integration owns the Scene/command correction;
+  the successor reports a source-only RestoreHierarchy preflight/precise restoration implementation, not a validated bundle. S1 added hierarchy failure oracles only.
 - Root-negative review case: SceneRoot has no PersistentId/GUID, and identity repair skips it. The fixture validates the real root/descendant native hook after an explicit internal setup,
   then restores its setup value; it does not invent public root authoring identity. Ordinary entity scale/parent transaction rollback is tested separately.
 
@@ -64,6 +69,7 @@ All checks use the own-worktree wrapper. Builds internally use only build-debug;
 | AutomationSessionSmoke | PASS, exit0; fresh session fixture |
 | Six captured CPU checks | `m1-tests-20261204T2023035043/results.json`, per-case nonempty stdout/stderr logs and unique fixture cwd |
 | Full wrapper Build | PASS, exit0; `m1-builddebug-20261204T2023299543/results.json`, actual Editor compiled/linked with the final domain service |
+| Integration candidate first fixture execution | 3 groups PASS, overall FAIL at 168 checks on invalid-parent hierarchy/revision restoration; designated log above, no released shared SHA |
 | Domain Automation fixture | Expanded review cases NOT_BUILT / NOT_RUN; pending corrected shared bundle/CMake target. Static-only receipt: `m1-review-source-20261204T210316/source-validation.json` |
 | Real Editor/MCP, Inspector, save/reload, visual | NOT_RUN for new M1 surfaces — registration/shared gate pending; no new session launched |
 
@@ -83,7 +89,7 @@ m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier v
 
 ## Next Step
 
-Expanded fixture is ready for owner/shared-bundle coordination; see [m1-review-test-matrix.md](m1-review-test-matrix.md).
+Expanded fixture now also covers precise hierarchy restoration and missing restoration anchors; see [m1-review-test-matrix.md](m1-review-test-matrix.md).
 Integration is implementing the correction; original proposal patches are not application approval. Keep M1 BLOCKED until the owner supplies the exact shared SHA and resource slot.
 After approval: coordinate the explicit shared-commit or approved-glue route, record hash/context; build/run Physics3DAuthoringAutomationSmoke via wrapper, verify the expanded review oracles against the published owner solution; run actual private Editor/MCP authoring/Inspector/save/reload checks under wrapper resource ownership, then existing regressions + Debug.
 Only all required M1 checks PASS permits the milestone commit/release and loading m2-observation.md. Do not implement M2/M3 while awaiting approval.
