@@ -8,6 +8,7 @@
 #include "Objects/JsonArchive.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/WidgetEditing.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
@@ -26,17 +27,23 @@ namespace
 
     void Check(bool condition, const char *message)
     {
+        std::ofstream("checks.txt", std::ios::app) << (condition ? "PASS " : "FAIL ") << message << std::endl;
         if (!condition)
             throw std::runtime_error(message);
         s_checks.emplace_back(message);
     }
 
-    String JsonText(const rapidjson::Document &document)
+    String SerializeJsonValue(const rapidjson::Value &document)
     {
         rapidjson::StringBuffer buffer;
         rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
         document.Accept(writer);
         return String(buffer.GetString(), buffer.GetSize());
+    }
+
+    String JsonText(const rapidjson::Document &document)
+    {
+        return SerializeJsonValue(document);
     }
 
     String Read(const fs::path &path)
@@ -203,6 +210,147 @@ int main(int argc, char **argv)
         auto overflow_size = document();
         overflow_size["_design_size"][0].SetDouble(1e100);
         expect_failure(overflow_size, "WIDGET_DESIGN_SIZE_INVALID");
+
+        // AI-native authoring is stricter than legacy document load and stages edits without touching the source.
+        auto authored = MakeRef<WidgetAsset>("Authoring");
+        auto *authored_canvas = dynamic_cast<UI::Canvas *>(authored->Root());
+        auto *authored_label = authored_canvas->AddChild<UI::Text>("Before");
+        authored_label->Name("Health");
+        auto *authored_box = authored_canvas->AddChild<UI::VerticalBox>();
+        authored_box->Name("Menu");
+        auto *authored_other = authored_canvas->AddChild<UI::Text>("Other");
+        const String authored_body = SerializeWidgetAuthoringBody(*authored);
+        diagnostics.clear();
+        Check(ValidateWidgetAuthoringJson(authored_body, {}, diagnostics), "strict native authoring accepts the actual serialized controls and slots");
+        rapidjson::Document schema;
+        const String schema_json = DescribeWidgetAuthoringSchema();
+        schema.Parse(schema_json.data(), schema_json.size());
+        Check(schema.IsObject() && schema["controls"].Size() == 9u, "discovery returns nine native whitelisted controls and real defaults");
+        Check(schema["controls"][0]["child_slot"]["_type_name"] == "Ailu::UI::CanvasSlot", "discovery reports the parent factory CanvasSlot");
+        Check(schema["controls"][0]["properties"]["_visibility"]["enum"].Size() == 3u &&
+              schema["controls"][0]["child_slot_properties"].HasMember("_position"), "discovery includes inherited enum choices and parent-owned slot fields");
+        auto strict_body = [&]()
+        {
+            rapidjson::Document parsed;
+            parsed.Parse(authored_body.data(), authored_body.size());
+            return parsed;
+        };
+        auto expect_strict_failure = [&](rapidjson::Document &bad, const char *code)
+        {
+            diagnostics.clear();
+            Check(!ValidateWidgetAuthoringJson(JsonText(bad), {}, diagnostics), "strict malformed authoring rejected before construction");
+            Check(!diagnostics.empty() && diagnostics.front()._code == code, "strict failure reports its stable diagnostic code");
+        };
+        auto unknown_property = strict_body();
+        unknown_property["_root"].AddMember("_not_a_property", true, unknown_property.GetAllocator());
+        expect_strict_failure(unknown_property, "WIDGET_PROPERTY_UNKNOWN");
+        auto invalid_number = strict_body();
+        invalid_number["_root"]["_opacity"].SetString("opaque", invalid_number.GetAllocator());
+        expect_strict_failure(invalid_number, "WIDGET_NUMBER_INVALID");
+        auto invalid_opacity = strict_body();
+        invalid_opacity["_root"]["_opacity"].SetDouble(1.5);
+        expect_strict_failure(invalid_opacity, "WIDGET_NUMBER_RANGE");
+        auto invalid_enum = strict_body();
+        invalid_enum["_root"]["_visibility"].SetString("kImaginary", invalid_enum.GetAllocator());
+        expect_strict_failure(invalid_enum, "WIDGET_ENUM_INVALID");
+        auto wrong_vector = strict_body();
+        wrong_vector["_root"]["_scale"].PopBack();
+        expect_strict_failure(wrong_vector, "WIDGET_PROPERTY_TYPE");
+        auto invalid_slot_field = strict_body();
+        invalid_slot_field["_root"]["_children"][0]["_slot_obj"].AddMember("_fill_rate", 1.0, invalid_slot_field.GetAllocator());
+        expect_strict_failure(invalid_slot_field, "WIDGET_PROPERTY_UNKNOWN");
+        auto oversized_design = strict_body();
+        oversized_design["_design_size"][0].SetDouble(16384.0);
+        expect_strict_failure(oversized_design, "WIDGET_NUMBER_RANGE");
+        auto unapproved_control = strict_body();
+        unapproved_control["_root"]["_type_name"].SetString("Ailu::UI::InputBlock", unapproved_control.GetAllocator());
+        expect_strict_failure(unapproved_control, "WIDGET_AUTHORING_TYPE");
+        auto texture_widget = MakeRef<WidgetAsset>("MissingTexture");
+        auto *image = dynamic_cast<UI::Canvas *>(texture_widget->Root())->AddChild<UI::Image>();
+        image->_texture_guid = "7d08d833-62a5-4a28-8021-6371da453333";
+        diagnostics.clear();
+        Check(!ValidateWidgetAuthoringJson(SerializeWidgetAuthoringBody(*texture_widget), {}, diagnostics) &&
+              diagnostics.front()._code == "WIDGET_RESOURCE_INVALID", "missing texture GUID rejected without instantiating an input tree");
+        const String label_guid = authored_label->GuidValue().ToString();
+        const String box_guid = authored_box->GuidValue().ToString();
+        const String other_guid = authored_other->GuidValue().ToString();
+        const String root_guid = authored->Root()->GuidValue().ToString();
+        auto prepare = [&](const String &operations)
+        {
+            diagnostics.clear();
+            auto result = PrepareWidgetAssetPatch(*authored, operations, diagnostics);
+            Check(SerializeWidgetAuthoringBody(*authored) == authored_body, "patch preparation leaves source and authored GUIDs unchanged");
+            return result;
+        };
+        auto changed = prepare("[{\"op\":\"set_property\",\"guid\":\"" + label_guid + "\",\"property\":\"_text\",\"value\":\"After\"}]");
+        Check(changed != nullptr && dynamic_cast<UI::Text *>(changed->Root()->FindChildByGuid(authored_label->GuidValue()))->GetText() == "After",
+              "property patch returns a distinct tree with updated text and stable GUID");
+        Check(changed->Root() != authored->Root() && changed->Root()->GuidValue() == authored->Root()->GuidValue(), "patch tree ownership is isolated");
+        auto failed_atomic = prepare("[{\"op\":\"rename\",\"guid\":\"" + label_guid + "\",\"value\":\"Changed\"},"
+                                    "{\"op\":\"set_property\",\"guid\":\"" + label_guid + "\",\"property\":\"_missing\",\"value\":1}]");
+        Check(failed_atomic == nullptr && authored_label->Name() == "Health", "later operation failure cannot partially commit earlier operations");
+        auto reordered = prepare("[{\"op\":\"reorder\",\"guid\":\"" + other_guid + "\",\"index\":0}]");
+        Check(reordered != nullptr && reordered->Root()->GetChildren()[0]->GuidValue() == authored_other->GuidValue(),
+              "reorder uses stable identity and final index");
+        rapidjson::StringBuffer slot_buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> slot_writer(slot_buffer);
+        schema["controls"][3]["child_slot"].Accept(slot_writer);
+        const String linear_slot(slot_buffer.GetString(), slot_buffer.GetSize());
+        auto reparented = prepare("[{\"op\":\"reparent\",\"guid\":\"" + label_guid + "\",\"parent_guid\":\"" + box_guid +
+                                  "\",\"index\":0,\"slot\":" + linear_slot + "}]");
+        auto *moved_label = reparented == nullptr ? nullptr : reparented->Root()->FindChildByGuid(authored_label->GuidValue());
+        Check(moved_label != nullptr && moved_label->GetParent()->GuidValue() == authored_box->GuidValue() &&
+              moved_label->GetSlot()->GetType() == UI::LinearSlot::StaticType(), "reparent preserves identity and uses explicit destination slot");
+        auto cycle = prepare("[{\"op\":\"reparent\",\"guid\":\"" + box_guid + "\",\"parent_guid\":\"" + box_guid +
+                             "\",\"index\":0,\"slot\":" + linear_slot + "}]");
+        Check(cycle == nullptr, "self cycle is rejected");
+        auto foreign = prepare("[{\"op\":\"rename\",\"guid\":\"687627e0-c18f-43ee-9efb-08dde94eaa03\",\"value\":\"Foreign\"}]");
+        Check(foreign == nullptr, "cross Widget element identity rejected");
+        auto removed = prepare("[{\"op\":\"remove\",\"guid\":\"" + box_guid + "\"}]");
+        Check(removed != nullptr && removed->Root()->FindChildByGuid(authored_box->GuidValue()) == nullptr, "remove returns a staged deletion");
+        auto root_remove = prepare("[{\"op\":\"remove\",\"guid\":\"" + root_guid + "\",\"subtree\":true}]");
+        Check(root_remove == nullptr, "root removal rejected");
+        auto duplicate_add = prepare("[{\"op\":\"add\",\"parent_guid\":\"" + root_guid + "\",\"index\":0,\"node\":" +
+                                     SerializeJsonValue(strict_body()["_root"]["_children"][0]) + "}]");
+        Check(duplicate_add == nullptr, "add rejects an identity already present in the source tree");
+
+        auto add_body = strict_body();
+        auto &new_node = add_body["_root"]["_children"][0];
+        new_node.RemoveMember("_guid");
+        auto added = prepare("[{\"op\":\"add\",\"parent_guid\":\"" + root_guid + "\",\"index\":1,\"node\":" +
+                             SerializeJsonValue(new_node) + "}]");
+        Check(added != nullptr && added->Root()->GetChildren().size() == 4u && added->Root()->GetChildren()[1]->GuidValue().IsValid() &&
+              added->Root()->GetChildren()[1]->GuidValue() != authored_label->GuidValue(), "add generates a new persistent element GUID");
+        auto slot_body = strict_body();
+        auto &canvas_slot = slot_body["_root"]["_children"][0]["_slot_obj"];
+        canvas_slot["_position"][0].SetDouble(48.0);
+        auto slot_patched = prepare("[{\"op\":\"set_slot\",\"guid\":\"" + label_guid + "\",\"slot\":" + SerializeJsonValue(canvas_slot) + "}]");
+        Check(slot_patched != nullptr && slot_patched->Root()->FindChildByGuid(authored_label->GuidValue())->GetSlotAs<UI::CanvasSlot>()._position.x == 48.0f,
+              "slot patch stages actual CanvasSlot layout fields");
+        auto no_subtree = PrepareWidgetAssetPatch(*reparented, "[{\"op\":\"remove\",\"guid\":\"" + box_guid + "\"}]", diagnostics);
+        Check(no_subtree == nullptr, "nonempty subtree deletion requires explicit consent in the operation");
+        diagnostics.clear();
+        auto subtree = PrepareWidgetAssetPatch(*reparented, "[{\"op\":\"remove\",\"guid\":\"" + box_guid + "\",\"subtree\":true}]", diagnostics);
+        Check(subtree != nullptr && subtree->Root()->FindChildByGuid(authored_label->GuidValue()) == nullptr,
+              "explicit remove deletes the complete staged subtree");
+        auto huge_number = strict_body();
+        huge_number["_root"]["_opacity"].SetDouble(1e100);
+        expect_strict_failure(huge_number, "WIDGET_NUMBER_INVALID");
+
+        auto reused_identity = prepare("[{\"op\":\"remove\",\"guid\":\"" + label_guid + "\"},"
+                                      "{\"op\":\"add\",\"parent_guid\":\"" + root_guid + "\",\"index\":0,\"node\":" +
+                                      SerializeJsonValue(strict_body()["_root"]["_children"][0]) + "}]");
+        Check(reused_identity == nullptr, "add cannot recycle a removed source identity in the same patch");
+        auto oversized_tree = strict_body();
+        auto &oversized_children = oversized_tree["_root"]["_children"];
+        oversized_children.Clear();
+        for (u32 index = 0u; index < 16385u; ++index)
+        {
+            rapidjson::Value leaf(rapidjson::kObjectType);
+            leaf.AddMember("_type_name", "Ailu::UI::Text", oversized_tree.GetAllocator());
+            oversized_children.PushBack(std::move(leaf), oversized_tree.GetAllocator());
+        }
+        expect_strict_failure(oversized_tree, "WIDGET_TREE_LIMIT");
 
         auto legacy = document();
         RemoveGuids(legacy["_root"]);

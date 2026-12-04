@@ -63,6 +63,7 @@ namespace Ailu
             void RefreshDesigner();
             void RefreshDirtyState();
             void RefreshWorkingState();
+            void RefreshPublishedAsset();
             void RebuildPreview();
             void ApplyPreviewMockData();
             Vector<String> ValidateWorkingAsset() const;
@@ -119,6 +120,8 @@ namespace Ailu
 
         private:
             WidgetAsset *_asset = nullptr;
+            Ref<WidgetAsset> _source_snapshot;
+            u64 _asset_publication_listener_id = 0u;
             Ref<WidgetAsset> _working_asset;
             Ref<UI::UIElement> _saved_root;
             Vector2f _saved_design_size = {1920.0f, 1080.0f};

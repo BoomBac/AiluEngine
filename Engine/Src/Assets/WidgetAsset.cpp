@@ -3,6 +3,16 @@
 #include "UI/Container.h"
 #include "UI/Basic.h"
 #include "Objects/Type.h"
+#include "UI/WidgetEditing.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Render/Texture.h"
+
+#include <Ext/rapidjson/inc/document.h>
+#include <Ext/rapidjson/inc/stringbuffer.h>
+#include <Ext/rapidjson/inc/writer.h>
+#include <cmath>
+#include <limits>
+#include <set>
 
 namespace Ailu
 {
@@ -104,5 +114,712 @@ namespace Ailu
         widget->SetSize(_design_size);
         widget->AddToWidget(CloneUIElementTree(_root));
         return widget;
+    }
+}
+
+namespace Ailu
+{
+    namespace
+    {
+        using WidgetJson = rapidjson::Value;
+        using WidgetAllocator = rapidjson::Document::AllocatorType;
+        constexpr size_t kWidgetAuthoringBytes = 16u * 1024u * 1024u;
+        constexpr u32 kWidgetPatchOperations = 256u;
+        const char *const kWidgetAuthoringTypes[] = {"Ailu::UI::Canvas", "Ailu::UI::LinearBox", "Ailu::UI::HorizontalBox", "Ailu::UI::VerticalBox",
+                                                   "Ailu::UI::Border", "Ailu::UI::Text", "Ailu::UI::Image", "Ailu::UI::ProgressBar", "Ailu::UI::Button"};
+
+        String WriteWidgetJson(const WidgetJson &value)
+        {
+            rapidjson::StringBuffer buffer;
+            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+            if (!value.Accept(writer))
+            {
+                return {};
+            }
+            return {buffer.GetString(), buffer.GetSize()};
+        }
+
+        String WidgetString(const WidgetJson &value, const char *name)
+        {
+            if (!value.IsObject() || !value.HasMember(name) || !value[name].IsString())
+            {
+                return {};
+            }
+            return {value[name].GetString(), value[name].GetStringLength()};
+        }
+
+        bool WidgetAuthoringFailure(Vector<WidgetValidationDiagnostic> &diagnostics, const WString &asset_path, const String &path,
+                                    const char *code, const String &message)
+        {
+            diagnostics.push_back({code, asset_path, path, {}, {}, message});
+            return false;
+        }
+
+        const Type *WidgetAuthoringType(const String &name)
+        {
+            for (const char *allowed : kWidgetAuthoringTypes)
+            {
+                if (name == allowed)
+                {
+                    return Type::Find(name);
+                }
+            }
+            return nullptr;
+        }
+
+        bool CheckWidgetControlWhitelist(const WidgetJson &node, u32 depth, u32 &count, bool &limit_reached)
+        {
+            if (depth > 128u || ++count > 16384u)
+            {
+                limit_reached = true;
+                return false;
+            }
+            if (!node.IsObject() || WidgetAuthoringType(WidgetString(node, "_type_name")) == nullptr)
+            {
+                return false;
+            }
+            if (node.HasMember("_slot_obj"))
+            {
+                const String slot = WidgetString(node["_slot_obj"], "_type_name");
+                if (slot != "Ailu::UI::UISlot" && slot != "Ailu::UI::CanvasSlot" && slot != "Ailu::UI::LinearSlot")
+                {
+                    return false;
+                }
+            }
+            if (node.HasMember("_children"))
+            {
+                if (!node["_children"].IsArray())
+                {
+                    return false;
+                }
+                for (const auto &child : node["_children"].GetArray())
+                {
+                    if (!CheckWidgetControlWhitelist(child, depth + 1u, count, limit_reached))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        rapidjson::Document WidgetDefaultNode(const Type *type)
+        {
+            Ref<UI::UIElement> element(type->CreateInstance<UI::UIElement>());
+            const String field = "node";
+            JsonArchive archive;
+            SerializerWrapper<Ref<UI::UIElement>>::Serialize(&element, archive, &field);
+            const String json = archive.SaveToString();
+            rapidjson::Document result;
+            result.Parse(json.data(), json.size());
+            return result;
+        }
+
+        rapidjson::Document WidgetDefaultSlot(const Type *type)
+        {
+            Ref<UI::UISlot> slot(type->CreateInstance<UI::UISlot>());
+            const String field = "slot";
+            JsonArchive archive;
+            SerializerWrapper<Ref<UI::UISlot>>::Serialize(&slot, archive, &field);
+            const String json = archive.SaveToString();
+            rapidjson::Document result;
+            result.Parse(json.data(), json.size());
+            return result;
+        }
+
+        const PropertyInfo *FindWidgetProperty(const Type *type, const String &name)
+        {
+            for (const Type *current = type; current != nullptr; current = current->BaseType())
+            {
+                if (const auto *property = current->FindPropertyByName(name))
+                {
+                    return property;
+                }
+            }
+            return nullptr;
+        }
+
+        WidgetJson DescribeWidgetFields(const WidgetJson &defaults, const Type *type, WidgetAllocator &allocator)
+        {
+            WidgetJson fields(rapidjson::kObjectType);
+            for (auto member = defaults.MemberBegin(); member != defaults.MemberEnd(); ++member)
+            {
+                const String name(member->name.GetString(), member->name.GetStringLength());
+                if (name == "_children" || name == "_slot_obj" || name == "_guid" || name == "_type_name" || name == "_has_value")
+                {
+                    continue;
+                }
+                const PropertyInfo *property = FindWidgetProperty(type, name);
+                const Type *property_type = property == nullptr ? nullptr : property->GetType();
+                const String type_name = property != nullptr ? property->TypeName() : member->value.IsString() ? "String" : "serialized value";
+                WidgetJson field(rapidjson::kObjectType);
+                field.AddMember("type", WidgetJson(type_name.c_str(), allocator), allocator);
+                field.AddMember("default", WidgetJson(member->value, allocator), allocator);
+                if (property_type != nullptr && property_type->IsEnum())
+                {
+                    WidgetJson names(rapidjson::kArrayType);
+                    for (const auto *enum_name : static_cast<const Enum *>(property_type)->GetEnumNames())
+                    {
+                        names.PushBack(WidgetJson(enum_name->c_str(), allocator), allocator);
+                    }
+                    field.AddMember("enum", std::move(names), allocator);
+                }
+                if (name == "_opacity" || name == "_value")
+                {
+                    field.AddMember("minimum", 0.0, allocator);
+                    field.AddMember("maximum", 1.0, allocator);
+                }
+                else if (name == "_size" || name == "_fill_rate" || name == "_wrap_width" || name == "_corner_radius")
+                {
+                    field.AddMember("minimum", 0.0, allocator);
+                }
+                else if (name == "_font_size")
+                {
+                    field.AddMember("exclusive_minimum", 0.0, allocator);
+                }
+                if (member->value.IsObject())
+                {
+                    field.AddMember("fields", DescribeWidgetFields(member->value, property_type, allocator), allocator);
+                }
+                fields.AddMember(WidgetJson(member->name, allocator), std::move(field), allocator);
+            }
+            return fields;
+        }
+
+        struct WidgetAuthoringValidator
+        {
+            const WString &_asset_path;
+            Vector<WidgetValidationDiagnostic> &_diagnostics;
+
+            bool Fail(const String &path, const char *code, const String &message)
+            {
+                return WidgetAuthoringFailure(_diagnostics, _asset_path, path, code, message);
+            }
+
+            bool CheckValue(const WidgetJson &value, const WidgetJson &prototype, const Type *type, const String &path, const String &field = {})
+            {
+                if (type != nullptr && type->IsEnum())
+                {
+                    const auto *enum_type = static_cast<const Enum *>(type);
+                    if (!value.IsString() || enum_type->GetIndexByName(String(value.GetString(), value.GetStringLength())) < 0)
+                    {
+                        return Fail(path, "WIDGET_ENUM_INVALID", "Expected an actual reflected enum name");
+                    }
+                }
+                if (prototype.IsObject())
+                {
+                    if (!value.IsObject())
+                    {
+                        return Fail(path, "WIDGET_PROPERTY_TYPE", "Expected an object");
+                    }
+                    std::set<String> keys;
+                    for (auto member = value.MemberBegin(); member != value.MemberEnd(); ++member)
+                    {
+                        const String key(member->name.GetString(), member->name.GetStringLength());
+                        if (!keys.insert(key).second || !prototype.HasMember(member->name))
+                        {
+                            return Fail(path + "." + key, "WIDGET_PROPERTY_UNKNOWN", "Unknown or duplicate serialized field");
+                        }
+                        const PropertyInfo *property = FindWidgetProperty(type, key);
+                        const Type *property_type = property == nullptr ? nullptr : property->GetType();
+                        if (!CheckValue(member->value, prototype[member->name], property_type, path + "." + key, key))
+                        {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                if (prototype.IsArray())
+                {
+                    if (!value.IsArray() || value.Size() != prototype.Size())
+                    {
+                        return Fail(path, "WIDGET_PROPERTY_TYPE", "Expected the serialized vector's exact number of components");
+                    }
+                    for (rapidjson::SizeType index = 0u; index < value.Size(); ++index)
+                    {
+                        if (!CheckValue(value[index], prototype[index], nullptr, path + "[" + std::to_string(index) + "]", field))
+                        {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                if (prototype.IsNumber())
+                {
+                    if (!value.IsNumber() || !std::isfinite(value.GetDouble()) || std::abs(value.GetDouble()) > std::numeric_limits<f32>::max() ||
+                        (prototype.IsUint64() && (!value.IsUint64() || value.GetUint64() > std::numeric_limits<u32>::max())) ||
+                        (prototype.IsInt64() && !prototype.IsUint64() && !value.IsInt()))
+                    {
+                        return Fail(path, "WIDGET_NUMBER_INVALID", "Expected a finite, representable number of the serialized field type");
+                    }
+                    const double number = value.GetDouble();
+                    if (((field == "_opacity" || field == "_value") && (number < 0.0 || number > 1.0)) ||
+                        ((field == "_size" || field == "_fill_rate" || field == "_wrap_width" || field == "_corner_radius") && number < 0.0) ||
+                        (field == "_font_size" && number <= 0.0))
+                    {
+                        return Fail(path, "WIDGET_NUMBER_RANGE", "Value is outside this UI field's supported authoring range");
+                    }
+                    return true;
+                }
+                if ((prototype.IsBool() && !value.IsBool()) || (prototype.IsString() && !value.IsString()) ||
+                    (prototype.IsNull() && !value.IsNull()))
+                {
+                    return Fail(path, "WIDGET_PROPERTY_TYPE", "Value must match the existing serialized field type");
+                }
+                if (value.IsString())
+                {
+                    const String text(value.GetString(), value.GetStringLength());
+                    if (text.find('\0') != String::npos)
+                    {
+                        return Fail(path, "WIDGET_STRING_INVALID", "Embedded NUL is not allowed");
+                    }
+                    if (field == "_texture_guid" && !text.empty() && text != Guid::EmptyGuid().ToString())
+                    {
+                        const Guid guid(text);
+                        const Asset *asset = ResourceMgr::TryGet() == nullptr || !guid.IsValid() ? nullptr : ResourceMgr::Get().GetAsset(guid);
+                        if (text.size() != 36u || guid.ToString() != text || asset == nullptr || asset->_asset_type != Render::Texture2D::StaticType())
+                        {
+                            return Fail(path, "WIDGET_RESOURCE_INVALID", "Expected a registered Texture2D GUID or an explicit empty texture");
+                        }
+                    }
+                }
+                return true;
+            }
+
+            bool CheckNode(const WidgetJson &node, const Type *parent_slot, const String &path)
+            {
+                const Type *type = WidgetAuthoringType(WidgetString(node, "_type_name"));
+                if (type == nullptr)
+                {
+                    return Fail(path, "WIDGET_AUTHORING_TYPE", "Control is outside the Game UI authoring whitelist");
+                }
+                auto defaults = WidgetDefaultNode(type);
+                const auto &prototype = defaults["node"];
+                WidgetJson fields(rapidjson::kObjectType);
+                WidgetAllocator allocator;
+                std::set<String> keys;
+                for (auto member = node.MemberBegin(); member != node.MemberEnd(); ++member)
+                {
+                    const String key(member->name.GetString(), member->name.GetStringLength());
+                    if (!keys.insert(key).second)
+                    {
+                        return Fail(path + "." + key, "WIDGET_PROPERTY_UNKNOWN", "Duplicate serialized field");
+                    }
+                    if (member->name == "_children" || member->name == "_slot_obj")
+                    {
+                        continue;
+                    }
+                    fields.AddMember(WidgetJson(member->name, allocator), WidgetJson(member->value, allocator), allocator);
+                }
+                if (!CheckValue(fields, prototype, type, path))
+                {
+                    return false;
+                }
+                if (node.HasMember("_slot_obj"))
+                {
+                    const auto &slot = node["_slot_obj"];
+                    const Type *slot_type = Type::Find(WidgetString(slot, "_type_name"));
+                    const Type *expected = parent_slot == nullptr ? UI::UISlot::StaticType() : parent_slot;
+                    if (slot_type != expected)
+                    {
+                        return Fail(path + "._slot_obj", "WIDGET_SLOT_TYPE_MISMATCH", "Use the exact parent-owned slot type from ui.describe");
+                    }
+                    auto slot_default = WidgetDefaultSlot(expected);
+                    if (!CheckValue(slot, slot_default["slot"], expected, path + "._slot_obj"))
+                    {
+                        return false;
+                    }
+                }
+                Ref<UI::UIElement> control(type->CreateInstance<UI::UIElement>());
+                if (node.HasMember("_children"))
+                {
+                    for (rapidjson::SizeType index = 0u; index < node["_children"].Size(); ++index)
+                    {
+                        if (!CheckNode(node["_children"][index], control->ChildSlotType(), path + "._children[" + std::to_string(index) + "]"))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+        };
+
+        WidgetJson *FindWidgetNode(WidgetJson &node, const String &guid)
+        {
+            if (WidgetString(node, "_guid") == guid)
+            {
+                return &node;
+            }
+            if (node.HasMember("_children"))
+            {
+                for (auto &child : node["_children"].GetArray())
+                {
+                    if (auto *found = FindWidgetNode(child, guid))
+                    {
+                        return found;
+                    }
+                }
+            }
+            return nullptr;
+        }
+
+        WidgetJson *FindWidgetParent(WidgetJson &node, const String &guid, rapidjson::SizeType &index)
+        {
+            if (!node.HasMember("_children"))
+            {
+                return nullptr;
+            }
+            auto &children = node["_children"];
+            for (rapidjson::SizeType child_index = 0u; child_index < children.Size(); ++child_index)
+            {
+                if (WidgetString(children[child_index], "_guid") == guid)
+                {
+                    index = child_index;
+                    return &node;
+                }
+                if (auto *parent = FindWidgetParent(children[child_index], guid, index))
+                {
+                    return parent;
+                }
+            }
+            return nullptr;
+        }
+
+        void CollectWidgetIdentities(const WidgetJson &node, std::set<Guid> &guids)
+        {
+            const Guid guid(WidgetString(node, "_guid"));
+            if (guid.IsValid())
+            {
+                guids.insert(guid);
+            }
+            if (node.HasMember("_children"))
+            {
+                for (const auto &child : node["_children"].GetArray())
+                {
+                    CollectWidgetIdentities(child, guids);
+                }
+            }
+        }
+
+        bool ApplyWidgetOperation(WidgetJson &root, const WidgetJson &operation, WidgetAllocator &allocator,
+                                  const std::set<Guid> &source_guids, String &error)
+        {
+            const String op = WidgetString(operation, "op");
+            const Guid element_guid(WidgetString(operation, "guid"));
+            const String guid = element_guid.IsValid() ? element_guid.ToString() : String{};
+            const bool add = op == "add";
+            std::set<String> fields = {"op", "guid"};
+            if (op == "rename" || op == "set_property")
+            {
+                fields.insert("value");
+                if (op == "set_property")
+                {
+                    fields.insert("property");
+                }
+            }
+            else if (op == "set_slot")
+            {
+                fields.insert("slot");
+            }
+            else if (op == "remove")
+            {
+                fields.insert("subtree");
+            }
+            else if (op == "reorder" || op == "reparent" || add)
+            {
+                fields.insert("index");
+                if (op != "reorder")
+                {
+                    fields.insert("parent_guid");
+                    fields.insert(add ? "node" : "slot");
+                }
+            }
+            else
+            {
+                error = "Unknown patch operation";
+                return false;
+            }
+            std::set<String> seen;
+            for (auto member = operation.MemberBegin(); member != operation.MemberEnd(); ++member)
+            {
+                const String key(member->name.GetString(), member->name.GetStringLength());
+                if (!fields.contains(key) || !seen.insert(key).second)
+                {
+                    error = "Unknown or duplicate operation field: " + key;
+                    return false;
+                }
+            }
+            WidgetJson *node = add ? nullptr : FindWidgetNode(root, guid);
+            if (!add && (guid.empty() || node == nullptr))
+            {
+                error = "guid must identify an element of this Widget";
+                return false;
+            }
+            if (op == "rename" || op == "set_property")
+            {
+                const String property = op == "rename" ? "_name" : WidgetString(operation, "property");
+                if (!operation.HasMember("value") || property.empty() || property == "_type_name" || property == "_has_value" || property == "_guid" ||
+                    property == "_children" || property == "_slot_obj" || !node->HasMember(property.c_str()))
+                {
+                    error = "Use a declared editable property; identity, hierarchy and slot require dedicated operations";
+                    return false;
+                }
+                if (op == "rename" && (!operation["value"].IsString() || operation["value"].GetStringLength() == 0u))
+                {
+                    error = "rename requires a nonempty string value";
+                    return false;
+                }
+                (*node)[property.c_str()].CopyFrom(operation["value"], allocator);
+                return true;
+            }
+            if (op == "set_slot")
+            {
+                if (!operation.HasMember("slot") || !operation["slot"].IsObject())
+                {
+                    error = "set_slot requires the complete parent-owned slot object";
+                    return false;
+                }
+                (*node)["_slot_obj"].CopyFrom(operation["slot"], allocator);
+                return true;
+            }
+            rapidjson::SizeType old_index = 0u;
+            auto *old_parent = add ? nullptr : FindWidgetParent(root, guid, old_index);
+            if (!add && old_parent == nullptr)
+            {
+                error = "The Widget root cannot be removed or moved";
+                return false;
+            }
+            if (op == "remove")
+            {
+                if (operation.HasMember("subtree") && !operation["subtree"].IsBool())
+                {
+                    error = "subtree must be boolean";
+                    return false;
+                }
+                if (node->HasMember("_children") && !(*node)["_children"].Empty() &&
+                    (!operation.HasMember("subtree") || !operation["subtree"].IsBool() || !operation["subtree"].GetBool()))
+                {
+                    error = "Removing a nonempty subtree requires subtree=true";
+                    return false;
+                }
+                (*old_parent)["_children"].Erase((*old_parent)["_children"].Begin() + old_index);
+                return true;
+            }
+            const Guid parent_identity(op == "reorder" ? WidgetString(*old_parent, "_guid") : WidgetString(operation, "parent_guid"));
+            const String parent_guid = parent_identity.IsValid() ? parent_identity.ToString() : String{};
+            auto *parent = FindWidgetNode(root, parent_guid);
+            if (parent == nullptr || (!add && FindWidgetNode(*node, parent_guid) != nullptr) ||
+                !operation.HasMember("index") || !operation["index"].IsUint())
+            {
+                error = "Expected an existing parent GUID, no cycle, and a nonnegative insertion index";
+                return false;
+            }
+            if (!parent->HasMember("_children"))
+            {
+                parent->AddMember("_children", WidgetJson(rapidjson::kArrayType), allocator);
+            }
+            const u32 index = operation["index"].GetUint();
+            const u32 count = (*parent)["_children"].Size() - (parent == old_parent ? 1u : 0u);
+            if (index > count || (add && (!operation.HasMember("node") || !operation["node"].IsObject())) ||
+                (op == "reparent" && (!operation.HasMember("slot") || !operation["slot"].IsObject())))
+            {
+                error = "Insertion index is out of range, node is missing, or reparent lacks an explicit destination slot";
+                return false;
+            }
+            if (add)
+            {
+                u32 count = 0u;
+                bool limit_reached = false;
+                if (!CheckWidgetControlWhitelist(operation["node"], 0u, count, limit_reached))
+                {
+                    error = "Added subtree must contain bounded, whitelisted controls";
+                    return false;
+                }
+                std::set<Guid> added_guids;
+                CollectWidgetIdentities(operation["node"], added_guids);
+                for (const Guid &added_guid : added_guids)
+                {
+                    if (source_guids.contains(added_guid))
+                    {
+                        error = "New elements must not reuse source identities, including identities removed earlier in this patch";
+                        return false;
+                    }
+                }
+            }
+            WidgetJson moved;
+            moved.CopyFrom(add ? operation["node"] : *node, allocator);
+            if (op == "reparent")
+            {
+                moved["_slot_obj"].CopyFrom(operation["slot"], allocator);
+            }
+            if (!add)
+            {
+                (*old_parent)["_children"].Erase((*old_parent)["_children"].Begin() + old_index);
+            }
+            // Array erasure can move the destination container: resolve it again by persistent identity.
+            parent = FindWidgetNode(root, parent_guid);
+            auto &children = (*parent)["_children"];
+            children.PushBack(std::move(moved), allocator);
+            for (rapidjson::SizeType position = children.Size() - 1u; position > index; --position)
+            {
+                children[position].Swap(children[position - 1u]);
+            }
+            return true;
+        }
+    }
+
+    String SerializeWidgetAuthoringBody(const WidgetAsset &asset)
+    {
+        WidgetAssetDocument document;
+        document._design_size = asset.DesignSize();
+        document._root = asset.RootRef();
+        JsonArchive archive;
+        for (const auto &property : document.GetType()->GetProperties())
+        {
+            if (property.Name() != "_header")
+            {
+                property.Serialize(&document, archive);
+            }
+        }
+        return archive.SaveToString();
+    }
+
+    String DescribeWidgetAuthoringSchema()
+    {
+        rapidjson::Document result(rapidjson::kObjectType);
+        auto &allocator = result.GetAllocator();
+        result.AddMember("source", "authored", allocator);
+        result.AddMember("max_document_bytes", static_cast<u64>(kWidgetAuthoringBytes), allocator);
+        result.AddMember("max_depth", 128u, allocator);
+        result.AddMember("max_elements", 16384u, allocator);
+        result.AddMember("max_operations", kWidgetPatchOperations, allocator);
+        result.AddMember("max_design_axis", 16383u, allocator);
+        WidgetJson controls(rapidjson::kArrayType);
+        for (const char *name : kWidgetAuthoringTypes)
+        {
+            const Type *type = WidgetAuthoringType(name);
+            if (type == nullptr)
+            {
+                continue;
+            }
+            auto defaults = WidgetDefaultNode(type);
+            Ref<UI::UIElement> element(type->CreateInstance<UI::UIElement>());
+            const Type *slot_type = element->ChildSlotType();
+            WidgetJson control(rapidjson::kObjectType);
+            control.AddMember("type", WidgetJson(name, allocator), allocator);
+            control.AddMember("defaults", WidgetJson(defaults["node"], allocator), allocator);
+            control.AddMember("properties", DescribeWidgetFields(defaults["node"], type, allocator), allocator);
+            const bool leaf = type == UI::Text::StaticType() || type == UI::Image::StaticType() || type == UI::ProgressBar::StaticType();
+            control.AddMember("max_children", leaf ? 0 : type == UI::Border::StaticType() ? 1 : 16384, allocator);
+            auto slot = WidgetDefaultSlot(slot_type);
+            control.AddMember("child_slot", WidgetJson(slot["slot"], allocator), allocator);
+            control.AddMember("child_slot_properties", DescribeWidgetFields(slot["slot"], slot_type, allocator), allocator);
+            controls.PushBack(std::move(control), allocator);
+        }
+        result.AddMember("controls", std::move(controls), allocator);
+        return WriteWidgetJson(result);
+    }
+
+    bool ValidateWidgetAuthoringJson(const String &json, const WString &asset_path, Vector<WidgetValidationDiagnostic> &diagnostics)
+    {
+        if (json.empty() || json.size() > kWidgetAuthoringBytes)
+        {
+            return WidgetAuthoringFailure(diagnostics, asset_path, "$", "WIDGET_DOCUMENT_INVALID", "Expected a bounded authoring body");
+        }
+        rapidjson::Document document;
+        document.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(json.data(), json.size());
+        u32 count = 0u;
+        bool limit_reached = false;
+        if (document.HasParseError() || !document.IsObject() || !document.HasMember("_root") ||
+            !CheckWidgetControlWhitelist(document["_root"], 0u, count, limit_reached))
+        {
+            return WidgetAuthoringFailure(diagnostics, asset_path, "_root", limit_reached ? "WIDGET_TREE_LIMIT" : "WIDGET_AUTHORING_TYPE",
+                                          "Expected a bounded tree of whitelisted Game UI controls");
+        }
+        // Only whitelisted factories may be probed by structural validation.
+        if (!ValidateWidgetDocumentJson(json, asset_path, diagnostics))
+        {
+            return false;
+        }
+        std::set<String> keys;
+        for (auto member = document.MemberBegin(); member != document.MemberEnd(); ++member)
+        {
+            const String key(member->name.GetString(), member->name.GetStringLength());
+            if ((key != "_root" && key != "_design_size") || !keys.insert(key).second)
+            {
+                return WidgetAuthoringFailure(diagnostics, asset_path, key, "WIDGET_PROPERTY_UNKNOWN", "Authoring accepts only _root and _design_size");
+            }
+        }
+        for (const auto &axis : document["_design_size"].GetArray())
+        {
+            if (axis.GetDouble() > 16383.0)
+            {
+                return WidgetAuthoringFailure(diagnostics, asset_path, "_design_size", "WIDGET_NUMBER_RANGE", "Widget design axis must not exceed 16383");
+            }
+        }
+        WidgetAuthoringValidator validator{asset_path, diagnostics};
+        return validator.CheckNode(document["_root"], nullptr, "_root");
+    }
+
+    Ref<WidgetAsset> PrepareWidgetAssetPatch(const WidgetAsset &source, const String &operations_json, Vector<WidgetValidationDiagnostic> &diagnostics)
+    {
+        rapidjson::Document operations;
+        if (operations_json.size() > kWidgetAuthoringBytes)
+        {
+            WidgetAuthoringFailure(diagnostics, {}, "operations", "WIDGET_PATCH_LIMIT", "Patch exceeds the document byte limit");
+            return nullptr;
+        }
+        operations.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(operations_json.data(), operations_json.size());
+        if (operations.HasParseError() || !operations.IsArray() || operations.Empty() || operations.Size() > kWidgetPatchOperations)
+        {
+            WidgetAuthoringFailure(diagnostics, {}, "operations", "WIDGET_PATCH_INVALID", "Expected 1..256 patch operations");
+            return nullptr;
+        }
+        const String body = SerializeWidgetAuthoringBody(source);
+        if (!ValidateWidgetAuthoringJson(body, {}, diagnostics))
+        {
+            return nullptr;
+        }
+        rapidjson::Document document;
+        document.Parse(body.data(), body.size());
+        std::set<Guid> source_guids;
+        CollectWidgetIdentities(document["_root"], source_guids);
+        for (rapidjson::SizeType index = 0u; index < operations.Size(); ++index)
+        {
+            String error;
+            if (!operations[index].IsObject() || !ApplyWidgetOperation(document["_root"], operations[index], document.GetAllocator(), source_guids, error))
+            {
+                WidgetAuthoringFailure(diagnostics, {}, "operations[" + std::to_string(index) + "]", "WIDGET_PATCH_INVALID", error);
+                return nullptr;
+            }
+            // Reject invalid intermediate trees before the next GUID lookup; never traverse unvalidated input.
+            if (!ValidateWidgetAuthoringJson(WriteWidgetJson(document), {}, diagnostics))
+            {
+                return nullptr;
+            }
+        }
+        JsonArchive archive;
+        const String patched = WriteWidgetJson(document);
+        if (!archive.LoadFromString(patched))
+        {
+            return nullptr;
+        }
+        WidgetAssetDocument decoded;
+        for (const auto &property : decoded.GetType()->GetProperties())
+        {
+            if (property.Name() != "_header")
+            {
+                property.Deserialize(&decoded, archive);
+            }
+        }
+        auto candidate = MakeRef<WidgetAsset>(source.Name());
+        candidate->SetDesignSize(decoded._design_size);
+        candidate->SetRoot(std::move(decoded._root));
+        if (!ValidateWidgetAuthoringJson(SerializeWidgetAuthoringBody(*candidate), {}, diagnostics))
+        {
+            return nullptr;
+        }
+        return candidate;
     }
 }

@@ -1228,11 +1228,16 @@ namespace Ailu
 
         WidgetEditor::~WidgetEditor()
         {
+            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
+            {
+                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
+            }
             DestroyPreview();
         }
 
         void WidgetEditor::Update(f32 dt)
         {
+            RefreshPublishedAsset();
             AssetEditor::Update(dt);
             if (_asset == nullptr)
                 return;
@@ -1281,7 +1286,23 @@ namespace Ailu
             _validation_summary.clear();
             SetPreviewMode(false);
             DestroyPreview();
-            _asset = asset;
+            _source_snapshot = std::dynamic_pointer_cast<WidgetAsset>(GetAsset()->_p_obj);
+            _asset = _source_snapshot.get();
+            if (_asset_publication_listener_id == 0u)
+            {
+                _asset_publication_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener([this](const AssetPublishedEvent &event)
+                {
+                    if (GetAsset() == nullptr)
+                    {
+                        return;
+                    }
+                    const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(GetAsset()->GetGuid());
+                    if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
+                    {
+                        RefreshPublishedAsset();
+                    }
+                });
+            }
             _working_asset = _asset == nullptr ? nullptr : MakeRef<WidgetAsset>(_asset->Name());
             if (_working_asset != nullptr)
             {
@@ -1307,9 +1328,15 @@ namespace Ailu
 
         void WidgetEditor::OnClose()
         {
+            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
+            {
+                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
+                _asset_publication_listener_id = 0u;
+            }
             SetPreviewMode(false);
             DestroyPreview();
             _asset = nullptr;
+            _source_snapshot.reset();
             _working_asset.reset();
             _saved_root.reset();
             _edit_session.reset();
@@ -1352,6 +1379,28 @@ namespace Ailu
             RefreshDirtyState();
         }
 
+        void WidgetEditor::RefreshPublishedAsset()
+        {
+            if (GetAsset() == nullptr || GetAssetObject<WidgetAsset>() == _asset)
+            {
+                return;
+            }
+            // Publication replaces the asset snapshot. Keep the on-disk baseline and selected identity while rebuilding isolated editor/preview copies.
+            const auto saved_root = _saved_root;
+            const Vector2f saved_size = _saved_design_size;
+            const Guid selected_guid = _selected_guid;
+            if (OnOpen())
+            {
+                _saved_root = saved_root;
+                _saved_design_size = saved_size;
+                if (auto *selected = WorkingRoot()->FindChildByGuid(selected_guid))
+                {
+                    SetSelectedElement(selected);
+                }
+                RefreshDirtyState();
+            }
+        }
+
         void WidgetEditor::OnAssetReloaded()
         {
             _asset = GetAssetObject<WidgetAsset>();
@@ -1373,6 +1422,7 @@ namespace Ailu
             }
             if (IsWorkingTreeSaved())
             {
+                SyncRuntimeFromWorking();
                 if (GetAsset() != nullptr && GetAsset()->IsDirty())
                     GetAsset()->RestoreRevision(GetAsset()->GetSavedRevision());
             }

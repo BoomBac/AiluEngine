@@ -1,0 +1,125 @@
+# S3 Integration Requests
+
+## S3-IR-001 · M1 public registration and existing create validation
+
+Status: APPROVED by Integration in `2234bfd2`, exact hashed temporary glue only. Applied in native-ui; final M1 domain validation PASS in approved_glue context (latest receipt below).
+
+Target files / owner:
+- `Editor/Src/Launcher/EditorAppProjectHandoff.cpp` (Integration): register the S3-owned AutomationUIService at the existing registration boundary.
+- `Editor/Src/Assets/WidgetAuthoring.cpp` (Integration; outside the literal S3 allowlist): apply the same strict native authoring validation to the existing create body. Do not introduce another create endpoint.
+
+Current baseline / evidence: `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; S0 PASS; native-ui wrapper Check PASS. WidgetAuthoring.Create already validates structure before deserialization, but its current validator does not reject unknown fields, wrong primitive shapes, invalid resource references, or Editor-only UI subclasses. No UI methods are registered at the host boundary.
+
+Need and minimal diff (proposed interfaces implemented by S3 within its allowlist):
+```diff
+--- a/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
++++ b/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
+@@
+ #include "Automation/AutomationVfxService.h"
++#include "Automation/AutomationUIService.h"
+@@
+                 AutomationContentService::Register(_automation_service->Registry());
++                AutomationUIService::Register(_automation_service->Registry());
+--- a/Editor/Src/Assets/WidgetAuthoring.cpp
++++ b/Editor/Src/Assets/WidgetAuthoring.cpp
+@@
+ #include "Assets/WidgetAsset.h"
++#include "UI/WidgetEditing.h"
+@@
+-            if (!ValidateWidgetDocumentJson(widget_json, path.wstring(), validation._diagnostics))
++            if (!ValidateWidgetAuthoringJson(widget_json, path.wstring(), validation._diagnostics))
+```
+`ValidateWidgetAuthoringJson` is declared in `Engine/Inc/UI/WidgetEditing.h`, defined in the already-built `Engine/Src/Assets/WidgetAsset.cpp`. New `AutomationUIService.{h,cpp}` follows existing Editor source globbing, with no CMake file edit. Native tests extend the existing S3-specific WidgetAssetValidationSmoke; no new target is required for the native helper. Please approve this precise new Editor source addition as well as registration, or supply an equivalent shared commit.
+
+API / threading / lifetime / serialization impact: main-thread registration/authoring only; no Engine Automation dependency. Uses existing document representation, element GUIDs, validation diagnostics and ResourceMgr. No reflection metadata, asset version or new serialized fields. Strict validation applies to explicit new create bodies; legacy asset load remains on its existing validator. No live or preview instance mutation.
+
+Compatibility / alternatives: creation default/registration-existing behavior is retained. AutomationUIService exposes read-only `ui.describe`, `ui.inspect_asset`, `ui.validate` and destructive `ui.patch`; expected_revision is required for patch and patch preview. Existing create stays safe-write. Strict rejected inputs were previously ignored/defaulted rather than supported authored fields.
+
+Test commands and expected result: own wrapper Build targets WidgetAssetValidationSmoke/WidgetAuthoringSmoke, Invoke CPU smokes; Editor registration + live public create/validate/patch/reload tests under own Desktop lock; current milestone full wrapper Build (build-debug). Failures remain failures.
+
+Rollback / dependencies: revert only the two shared hunks. S3 native helpers and adapter are inert without registration. No SDK/presets/runtime config change. Choose a shared commit or approved hashed patch; S3 will not apply either without explicit approval.
+
+Approval: Integration `2234bfd2`; patch SHA256 `87dce0580d08f72083c86c2d2a5997b4fcaf36f79acc4b5bd75ea9a2b3cc07d4`. Copied from committed blob and verified; original shared diffs empty; git apply --check PASS; applied. Provenance: manifest.tests/approved-glue/S3-IR-001-provenance.json. `validation_context=approved_glue`; shared hunks are temporary and excluded from domain commits.
+Local validation receipts: native smoke PASS 98 checks before glue; native functions and AutomationUIService implemented, Editor target compiled. Post-glue public validation pending.
+Shared production integration: OPEN; exact temporary glue is approved/applied/validated as recorded in the final checkpoint.
+
+## S3-IR-002 · M1 Scene HUD public binding and brush dependency closure
+
+Historical initial status: NEEDS_CHANGE at 2234bfd2. Superseded by exact A/revised-B approvals at 6721ac8c and the applied/validated records below.
+
+Target files / owner:
+- `Editor/Src/Automation/AutomationSceneService.cpp` and/or `AutomationSceneCommands.*` (Integration): expose revision-checked Scene HUD binding using existing Scene setter and EditorCommandManager. This is shared scene mutation, not an S3-side direct setter.
+- `Engine/Src/BuildPipeline/BuildAssetGraph.cpp` (Integration): extend `CollectWidgetElementReferences` to collect actual `_texture_guid` resource fields nested in persisted `_style_override` / ProgressBar brushes, retaining the existing exclusion of element `_guid`.
+
+Current baseline / evidence: no public Scene HUD method found in Editor/Src/Automation. WorldOutline has a local SetSceneHudAssetCommand with weak Scene lifetime, `SetGameUIAssetGuid` and `MarkEdited`. BuildAssetGraph.cpp:637 currently reads only each element's direct `_texture_guid` then recurses `_children`; it misses persisted style brush references.
+
+Need / minimal behavior and diff boundaries:
+- Add `scene.set_hud` (or owner-selected equivalent) with scene GUID, expected scene revision and Widget asset GUID/explicit clear. Validate active authored Scene, reject Play/Simulate/transient Scene and wrong/missing asset, preserve Undo and lifetime checks. Return before/after HUD GUID and Scene revision; scene.save remains separate.
+- In the existing Widget collector only, recurse known serialized style/brush objects and collect `_texture_guid` string fields. Do not treat arbitrary `_guid` strings as dependencies, and do not scan arbitrary Lua text. Add focused BuildAssetGraphSmoke checks for a style-only brush texture and no false element-GUID dependencies.
+This request assigns no shared editing permission to S3; Integration owns the concrete command implementation and patch review. Final exact diff/hash is required before S3 uses local glue. If an existing shared method satisfies these semantics, provide its verified name/schema instead.
+
+API / threading / lifetime / serialization impact: binding is a main-thread Scene transaction; no new Scene fields or serializer format. Dependency traversal is read-only cook analysis of the existing persisted fields. No new font asset field is proposed; Text uses the actual existing font role/style properties.
+Compatibility / alternatives: WorldOutline human path exists, but cannot satisfy M1 public Automation binding alone. Direct S3 Scene mutation would violate ownership. Plain Image texture closure already works but does not prove style brush dependencies.
+Test commands / expected result: Integration's focused scene transaction/BuildAssetGraph tests, then S3 own locked Editor create/bind/save/reopen/Play and graph evidence. Undo/revision/Play rejection and actual style texture reachability must pass.
+Rollback / dependencies: revert new public binding registration/command and localized collector traversal; retain pre-existing Scene/Widget/Image semantics. Does not depend on S1/S2.
+Approval / approved SHA or patch hash: PENDING; no temporary glue.
+Local validation receipts: source audit only; not a runtime PASS.
+Shared production integration: OPEN; exact temporary glue is approved/applied/validated as recorded in the final checkpoint.
+## S3-IR-002-A/B · approved exact application update
+
+Integration approval: `187c0ffd` (A), superseded/extended by `6721ac8c` patch-specific review. Both are approval documents, not production implementations.
+
+- A applied exact SHA256 `6e74f844f76d0f8900932c8d265987a0aeaf810228aa9e8353c2aa198c50ebfc`, only AutomationWriteService.cpp.
+- Revised B applied exact SHA256 `0b5302d55ce5950bf9386ac12d7686ed833cd3fb751ee7209f790b755a0743ab`, only BuildAssetGraph.cpp and BuildAssetGraphSmoke.cpp. Rejected original ed834358 was never applied.
+- Both copied from `6721ac8c` committed approved-glue blobs; bytes/hash and git apply --check verified, original shared diffs empty. Full receipts in manifest.tests/approved-glue/<request>-provenance.json.
+- `validation_context=approved_glue`; neither shared source/test hunk may enter the S3 feature commit. No coordinated S2 glue was applied or claimed validated.
+- Existing approved B test target compiled and actual BuildAssetGraphSmoke PASS at m1-graph-brush-20261204-01. This does not close the missing negative oracle below.
+
+### S3-IR-002-B-negative
+
+Status: APPROVED and APPLIED exact hash, Integration approval 3bcdbd27.
+Target file: Test/BuildAssetGraphSmoke.cpp (Integration shared-test ownership).
+Proposed exact delta: proposed-glue/S3-IR-002-B-negative.patch.
+LF SHA256: `3584d56006887bf29ba4a08b9fb4a0e991e6c8fbac8a5266b231486cba9bca28`.
+Base: approved B already applied, no other shared test changes. git apply --check PASS. Adds only nonexistent Button state _foreground._texture_guid with distinct unregistered GUID ...00ad and an exclusion assertion; graph success must not treat it as a resource.
+Lifecycle/threading/serialization: test-only fixture; no production format or behavior change. Run existing BuildAssetGraphSmoke through own wrapper; expected success with actual style/ProgressBar references still reachable. Rollback only this test delta. Exact approval/hash verified; provenance: manifest.tests/approved-glue/S3-IR-002-B-negative-provenance.json. Actual execution pending.
+
+## S3-IR-003 · native HUD owner/lifetime fixture target
+
+Status: APPROVED and APPLIED exact hash, Integration approval 3bcdbd27.
+Target shared file: Test/CMakeLists.txt. Domain test source already prepared in Test/NativeUIAuthoringSmoke.cpp (S3 owned).
+Exact patch: proposed-glue/S3-IR-003.patch.
+LF SHA256: `cd0c32ebf4b6f7c6e0b5daf3e1bc9dec8f4f85a087126b3237c7f4ca4bb31451`.
+Base: S0 Test CMake plus no CMake glue; git apply --check PASS.
+
+Minimal change: add EXCLUDE_FROM_ALL NativeUIAuthoringSmoke; reuse the existing VfxAuthoringSmoke production Automation source list after removing its smoke main, append the real AutomationUIService.cpp, configure with existing helper, copy own Engine DLL. No CMake source helper/framework refactor, automatic test without an explicit artifact path, or SDK change.
+
+The fixture initializes actual CPU ResourceMgr/SceneMgr/EditorAutomationRegistry/EditorCommandManager, creates Widget and authored Scenes through existing asset APIs, and observes actual Scene getters/revisions/history. It exercises permissions, set/clear/no-op/Undo/Redo, stale/wrong GUID/type/reference, real Simulate/Play and temporary-scene rejection, scene switch without redirection, normal save/handler reload and same-GUID instance replacement, then actual original owner destruction and stale command rejection against a new active Scene. No success mocks, direct delegate input, fake replacement identity, or direct authored .alasset writes. The minimal empty Engine asset DB is test bootstrap, matching existing smoke initialization.
+
+Threading/lifetime/serialization: test-only owner-thread CPU fixture; command implementation remains approved A, no production fields. Cleanup clears command history before SceneMgr/resources; no Editor/GPU session needed. No CMake source registration is authorized by this proposal alone.
+
+Validation requested after approval:
+- wrapper Build -targets NativeUIAuthoringSmoke (build-debug only).
+- wrapper Invoke -resource Cpu -command_path <own-bin>/NativeUIAuthoringSmoke.exe -command_args <fresh manifest.tests>/m1-native-owner-<run>.
+- Expect independent actual owner/lifetime assertions and exit0; any failure blocks M1. Rollback exact CMake hunk only; test source remains S3 owned.
+Approval: 3bcdbd27; exact hash above verified before application. Provenance: manifest.tests/approved-glue/S3-IR-003-provenance.json. Target compiled 2026-12-04; first execution m1-native-owner-20261204-01 failed after 11 checks because the fixture omitted the physical Scenes parent directory required by the existing handler. Fixture correction and rerun pending; no lifecycle PASS.
+
+## 2026-12-04 actual validation update
+
+- IR002-B-negative compiled and actual wrapper CPU BuildAssetGraphSmoke m1-graph-negative-20261204-01 exit0 PASS.
+- IR003 target compiled, but CPU-only Scene loading is unavailable by existing ResourceMgr policy. Failed receipts m1-native-owner-20261204-01 (11 checks, missing parent directory) and -02 (12 checks, CPU graphics_unavailable) retained. Domain fixture upgraded to real isolated Application owner; exact shared CMake patch unchanged.
+- Actual wrapper Gpu execution m1-native-owner-20261204-03/report.json PASS 34 checks, including real owner lifecycle/Simulate/switch/reload/same-GUID replacement/destruction. No shared implementation changed beyond approved hashes. Source/binary checksum receipt will accompany final freeze.
+- This behavior PASS alone does not release M1. The former theme-switch image FAIL was withdrawn after original PNG numerical review (see final correction below).
+
+## Final M1 evidence correction / current checkpoint
+
+- Original tool-preview-based missing-control FAIL is WITHDRAWN. Independent raw PNG review m1-raw-png-review-20261204-01.json proves controls present and fixed control ROIs byte-identical across themes. Integration independently verified the same raw bytes. No RHI/renderer or speculative cache/output changes retained.
+- IR003 final native-owner-20261204-05 PASS38 with real Application/Gpu lock, including public HUD binding to actual Play instance, GUID/source isolation/exit invalidation plus lifecycle assertions. Earlier CPU-only proposals are superseded by the actual graphics fixture; exact shared CMake patch unchanged.
+- Native HUD Editor workflow -17 and independent process -18 PASS; final saved-baseline Undo sync correction is one S3-owned WidgetEditor call. Native keyboard, Undo/Redo, clean/source tree agreement, save/reimport and cold reopen checked in Light/Dark. Menu window supplement and final full Debug -03 pending.
+- Shared source/test/CMake hunks are exactly the five approved patches, independently verified using an isolated test Git index at m1-freeze-20261204-01; actual staging remains empty. Domain-only commit is pending. No M1 release claimed yet.
+
+## Final approved-glue M1 domain gate
+
+M1 domain acceptance PASS after combined actual receipts: native-owner05 PASS38, WidgetValidation08 PASS102, WidgetAuthoring03 PASS76, graph-negative01 exit0, public/native HUD17 + independent cold18, native PauseMenu19 + cold full-tree20, affected B1 raw/geometry/native assessment01, full wrapper build-debug03 exit0. Source/binary/glue provenance frozen at manifest.tests/m1-freeze-20261204-02.
+
+Only S3-owned source/tests/docs enter the domain feature commit. Shared implementation/test/CMake hunks, managed presets and proposed-glue patch files are excluded. The approved patches remain available from Integration's committed approved-glue blobs; local proposal files are not part of the feature delivery. M2/M3 are not started in this checkpoint.
