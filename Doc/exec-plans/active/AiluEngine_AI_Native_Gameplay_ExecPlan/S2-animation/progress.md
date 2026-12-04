@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M1 · FAIL / BLOCKED (first integrated CPU oracles failed; domain repairs prepared, shared bundle pending), not PASS** — 2026-12-04.
+**M1 · FAIL / BLOCKED (native CPU PASS121; independent Automation child still fails; shared bundle pending), not PASS** — 2026-12-04.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | Asset authoring, validation, patch and Animator binding | FAIL / BLOCKED | S2 candidate + S2-IR-001/002/003; Debug build PASS, new smoke/public workflow NOT_RUN |
+| M1 | Asset authoring, validation, patch and Animator binding | FAIL / BLOCKED | S2 candidate + pending shared bundle; integrated native PASS121, Automation child FAIL, Editor workflow pending |
 | M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
 | M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
 
@@ -151,6 +151,18 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   Current shared SHA is still absent; these new tests are NOT_RUN and no new full compilation was started.
   Repeated Sprite GUIDs in one Clip can duplicate existing header dependencies; Integration records that independent behavior as a follow-up, outside this patch scope.
   Integration review supersedes the original IR003 Clip-branch placement; classification must happen in AddHeaderReferences after body refs exist.
+
+## Integrated CPU second run · 2026-12-04
+
+- Domain source checkpoint: `381a6befcc9e35a0de66912a2c5792fbc209d6f8`; Integration reports AnimationAuthoringSmoke **PASS121** after its shared IR006 decoder.
+  Canonical kinds, historical empty object/missing kind, malformed-kind rejection and binary kind values all passed.
+- Integration reports AnimationAutomationSmoke still **FAIL** in the independent reload process. Parent six-asset inspect and repeated preview saves passed.
+  Explicitly authorized read-only evidence: `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/m1-shared-20261204-02/`.
+  This is Integration's combination context, not this task's final acceptance; no shared source SHA has been applied here.
+- The available child output contains only reload mode and LogMgr startup, with an empty reload-process/FileAppender_log.txt; no actual child status is recorded.
+  The exact failure point is unresolved. Test-only diagnostics now flush each output and print bootstrap phases plus the raw child exit/hex/errno.
+  Every unloaded-metadata, public cold-load, full structure and new-process oracle is retained. No fallback to parent caches or reference prewarming.
+- Diagnostics source is uncompiled/unexecuted in this worktree; no new full build. Shared Editor lifecycle validation remains Integration-owned and pending.
 
 ## Next Step
 
