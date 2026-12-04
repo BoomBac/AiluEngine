@@ -2,15 +2,16 @@
 
 ## Current Milestone
 
-**M1 · BLOCKED — waiting for the corrected coordinated shared bundle.** S1-IR-001 is conditional APPROVED (no standalone application);
-S1-IR-002/003 are NEEDS_CHANGE per Integration review. S0 PASS and baseline ancestry were confirmed on 2026-12-04.
-Native fit/diagnostic code and unregistered domain adapter compile; the full M1 acceptance gate has not passed. M2/M3 have not started or been loaded.
+**M1 · VALIDATING — approved shared bundle applied.** Integration approved S1-IR-001/002/003 together via
+`574d29e13df3e07282905cd2e4ef70b5a4517fb3` (parent `4acea6c2cc8c353ec46a3a961aecafc97f397eb5`), reviewed in approval commit `1f70df42`.
+S1 applied exactly this one commit with `git cherry-pick --ff`; Check PASS. No old draft or temporary glue was applied.
+M1 is not PASS; owner CPU/default Debug and public four-actor/disk-save checks PASS. Direct Mesh placement, structured MCP errors, Inspector/Gizmo and cold reload remain pending. M2/M3 remain NOT_STARTED.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | 组件创作与配置诊断 | BLOCKED (corrected shared bundle) | domain-only review checkpoint; evidence below; integration-request.md |
+| M1 | 组件创作与配置诊断 | VALIDATING (approved shared commit) | domain-only review checkpoint; evidence below; integration-request.md |
 | M2 | 运行观测、查询与固定步验收 | NOT_STARTED | M1 not PASS |
 | M3 | Character Controller 与碰撞层闭环 | NOT_STARTED | M1/M2 not PASS |
 
@@ -24,7 +25,7 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
 - Fit remains local metres, without premultiplying scale. Capsule is conservative in local space; nonuniform scaled enclosure is explicitly not guaranteed by the existing engine semantics.
 - Added only S1 allowlisted sources/tests/documents. Domain adapter uses existing descriptors, permission gateway and EditorCommandManager transactions.
 - Shared registration, generic transaction final validation, CMake target registration and public architecture update are proposed only in IR patches. No shared source was edited.
-- validation_context=domain_only_unregistered. approved_glue=none; shared_new_dependencies=none. Patches are unapplied review documents with SHA256 in integration-request.md.
+- validation_context=approved_shared_commit. approved_glue=none; shared_dependency=574d29e13df3e07282905cd2e4ef70b5a4517fb3. Patches are unapplied review documents with SHA256 in integration-request.md.
 - Integration successor 01a24117-c99d-7863-9dda-89df4b0fa64b owns shared fixes and exact bundle publication. The authoritative review is
   `F:/AiluEngine/Worktrees/ai-native-gameplay-integration/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/integration-reviews/S1-M1.md`.
   001 code shape is approved only with corrected 002; 002/003 need changes. No executable shared SHA or glue authorization exists.
@@ -52,6 +53,16 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
   then restores its setup value; it does not invent public root authoring identity. Ordinary entity scale/parent transaction rollback is tested separately.
 
 ## Validation
+
+Approved-shared-commit owner validation (574d29e13df3e07282905cd2e4ef70b5a4517fb3): BuildOwner 8 targets exit0, `m1-buildowner-20261204T2158118384/results.json`;
+OwnerTests 9 executions exit0, including Physics authoring **463 checks PASS**, VFX authoring/runtime, native World/Scene/serialization, existing security and session;
+`m1-ownertests-20261204T2203324336/results.json`. Own default complete build-debug exit0, `m1-builddebug-20261204T2204162051/results.json`.
+These new receipts supersede the source-only/failed-candidate state for those CPU checks. Real public/Inspector/save-reload/render acceptance remains pending.
+User correction: no computer-use, direct automated placement only. The prior native PlaceActor setup approval is superseded.
+No computer-use/drag action occurred. IR-004 requests a minimal shared scene.place_mesh command reusing existing native placement/Selection; S1 does not edit shared source.
+The first live launcher attempt failed before Editor start because dot-sourced Peripheral.Common's Git function shadowed git; fixed to git.exe. No Editor PID/session was created in that failed attempt.
+
+Historical receipt chronology:
 
 Evidence root: F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\ai-native-gameplay-20261204\native-physics.
 All checks use the own-worktree wrapper. Builds internally use only build-debug; no online setup, dependency mutation, other task process termination or shared MCP session.
@@ -82,17 +93,27 @@ m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier v
 
 ## Blockers
 
-- Integration owner: deliver one corrected shared bundle SHA covering conditional IR-001, IR-002 restoration/details/history/Scene identity and IR-003 test/VFX source closure.
-  001 must not be applied alone. The successor explicitly requested deferring new full compilation pending that bundle and resource coordination.
-- The request patches are **not applied**. Neither the domain-specific Automation oracle nor public Editor workflow is accepted until the approved shared state is actually tested.
-- No resource-lock wait at this checkpoint. No Editor/GPU/Player was launched for this M1 work. Future real checks must acquire wrapper Desktop/Gpu ownership.
+- IR004 direct automated Mesh placement and IR005 MCP structured errors are approved in principle by Integration; exact shared SHA/schema pending.
+  The user prohibited computer-use. No UI control/drag occurred, and the earlier PlaceActor fixture route is superseded.
+- Remaining M1 gate: actual public Mesh fit/apply/Undo/idempotence, real native Inspector/Gizmo evidence and cold process save/reload, then final Integration review.
+- Own CPU tests and default Debug PASS on approved 574d29e; no CPU/default build remains outstanding for that configuration.
+- No resource lock is held. Own Editor PID35824 exited normally with exit0, session_archived=true; private MCP clients also exited0 without force.
+  Integration was notified of Desktop release. Source changes are limited to own test/docs since the exact approved shared bundle.
 
 ## Next Step
 
-Expanded fixture now also covers precise hierarchy restoration and missing restoration anchors; see [m1-review-test-matrix.md](m1-review-test-matrix.md).
-Integration is implementing the correction; original proposal patches are not application approval. Keep M1 BLOCKED until the owner supplies the exact shared SHA and resource slot.
-After approval: coordinate the explicit shared-commit or approved-glue route, record hash/context; build/run Physics3DAuthoringAutomationSmoke via wrapper, verify the expanded review oracles against the published owner solution; run actual private Editor/MCP authoring/Inspector/save/reload checks under wrapper resource ownership, then existing regressions + Debug.
-Only all required M1 checks PASS permits the milestone commit/release and loading m2-observation.md. Do not implement M2/M3 while awaiting approval.
+Await Integration's exact coordinated IR004/005 schema/SHA. Apply only that approved commit with provenance; coordinate the next CPU build window,
+run smallest related checks and own wrapper build-debug/PrepareMcp offline. Start the next private Editor through the wrapper Desktop lock.
+Use the already saved Main Scene for actual cold disk reload, then direct public Mesh placement/fit/apply and native window capture. No computer-use.
+
+Completed public run: `m1-live-20261204T1414184163`; all standard request/response traces retained. Scene GUID
+`cc69e703-7525-431c-9161-ca340d875a5e`; public receipt34 saved Main.almap normally, not by writing asset bytes.
+`public-authoring-oracle.json` verifies preview no mutation, four native bodies, invalid mass rejection, final-state transaction,
+Undo/Redo/Undo, all serialized authored field values and normal own lifecycle. Final runtime revision6, Dynamic mass2, no simulation steps.
+Saved scene SHA256: `a85eae5f5ed0eaed64c064c265c332f6e09c596d294b2f558b1cf0c8a8822c32`.
+SceneMgr::OpenScene caches scenes; same-path reopen is not a cold reload PASS. No camera/theme changes were made in this run.
+
+Do not enter M2 until every required M1 item passes and the final review gate is released.
 
 ## Known Follow-ups
 
@@ -101,7 +122,8 @@ legacy compatibility remain explicit. M3 controller/layer work and all other dom
 
 ## Outcomes
 
-A separate review-checkpoint commit records this blocked state; it is not a milestone release. Native local fit/structured validation and an unregistered Automation adapter; native tests/Debug evidence; three shared integration requests plus a pending CPU fixture.
+M1 review checkpoints implement native local fit/structured validation and registered Automation through the exact approved shared bundle.
+Own 463-check domain fixture, affected regressions/default Debug and initial public authoring/save checks PASS. IR004/005 and the remaining real checks above prevent M1 release.
 Not full S1 or M1 delivery, no integrated PASS. No merge/push, no user main-tree/other-worktree edits, no SDK/presets/log/cache/approved-glue content in the source commit.
 
 ## Resume Protocol

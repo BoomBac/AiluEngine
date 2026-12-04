@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('BuildMinimal', 'Tests', 'BuildDebug')][string] $mode = 'Tests',
+    [ValidateSet('BuildMinimal', 'BuildOwner', 'Tests', 'OwnerTests', 'BuildDebug')][string] $mode = 'Tests',
     [string] $suite_root = 'F:\AiluEngine\Parallel\ai-native-gameplay-20261204'
 )
 $ErrorActionPreference = 'Stop'
@@ -46,8 +46,12 @@ function InvokeCheck([string] $name, [string[]] $wrapper_args) {
     }
 }
 $bin = Join-Path $manifest.binaries 'out\test\bin\x64\debug'
-if ($mode -eq 'BuildMinimal') {
-    foreach ($target in @('Physics3DSceneSmoke', 'Physics3DWorldSmoke', 'Physics3DSerializationSmoke', 'AutomationSessionSmoke', 'Test')) {
+if ($mode -in @('BuildMinimal', 'BuildOwner')) {
+    $targets = @('Physics3DSceneSmoke', 'Physics3DWorldSmoke', 'Physics3DSerializationSmoke', 'AutomationSessionSmoke', 'Test')
+    if ($mode -eq 'BuildOwner') {
+        $targets = @('Physics3DAuthoringAutomationSmoke', 'VfxAuthoringSmoke', 'VfxRuntimeAutomationSmoke') + $targets
+    }
+    foreach ($target in $targets) {
         InvokeCheck "build-$target" @('-action', 'Build', '-targets', $target)
     }
 }
@@ -68,9 +72,15 @@ exit $LASTEXITCODE
 '@ | Set-Content -LiteralPath $cpu_runner -Encoding utf8
     $cases = @(@('Physics3DSceneSmoke', 'authoring'), @('Physics3DWorldSmoke', ''), @('Physics3DSceneSmoke', 'all'),
                @('Physics3DSerializationSmoke', 'all'), @('Test', '--automation-security-tests'), @('AutomationSessionSmoke', ''))
+    if ($mode -eq 'OwnerTests') {
+        $cases = @(@('Physics3DAuthoringAutomationSmoke', ''), @('VfxAuthoringSmoke', ''), @('VfxRuntimeAutomationSmoke', '')) + $cases
+    }
     foreach ($case in $cases) {
         $name = "$($case[0])-$($case[1])"
         $arguments = if ($case[1]) { @($case[1]) } else { @() }
+        if ($case[0] -in @('VfxAuthoringSmoke', 'VfxRuntimeAutomationSmoke')) {
+            $arguments = @((Join-Path $run "$($case[0])-fixture"))
+        }
         if ($case[0] -eq 'AutomationSessionSmoke') {
             $arguments = @((Join-Path $run 'session-fixture'))
         }

@@ -3,10 +3,19 @@
 Baseline: `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`. All proposed patches below are **unapplied**; no shared file was edited.
 Patches use zero context to keep review artifacts free of trailing whitespace: verify/apply with `git apply --unidiff-zero` (owner approval required before apply).
 SHA256 values refer to UTF-8 LF patch bytes; normalize a future CRLF checkout to LF before verification.
-Current validation_context: `domain_only_unregistered`. No approved temporary glue, no shared commit dependency beyond the S0 release.
-M1 is blocked, not PASS. M2/M3 have not started. Patches are review inputs, not approved glue or domain functionality.
+Current validation_context: `approved_shared_commit` (574d29e13df3e07282905cd2e4ef70b5a4517fb3 applied); historical proposal context below is retained. No approved temporary glue; the exact approved shared dependency is recorded above.
+M1 is VALIDATING with public placement/transport gates pending, not PASS. M2/M3 have not started. Patches are review inputs, not approved glue or domain functionality.
 
-## Latest owner review / successor coordination (2026-12-04)
+## Approved owner application (2026-12-04)
+
+S1-IR-001/002/003 are APPROVED together by the corrected shared-bundle decision in Integration review commit `1f70df42`.
+Shared-only commit: `574d29e13df3e07282905cd2e4ef70b5a4517fb3`; parent `4acea6c2cc8c353ec46a3a961aecafc97f397eb5`.
+Application: own-worktree `git cherry-pick --ff`, resulting HEAD exactly the shared SHA; Check PASS. All 14 shared files match the approved delta.
+No historical draft patch or temporary glue was applied. Provenance: `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m1-approved-shared-20261204T215811/provenance.json`.
+Integration's private 463-check/VFX/regression evidence is scoped to its validation context. S1 owner acceptance is now VALIDATING, not M1 PASS.
+The earlier conditional/NEEDS_CHANGE decision text and proposal hashes below are chronology only and do not override the corrected bundle approval.
+
+## Historical owner review / successor coordination (2026-12-04)
 
 Authoritative owner review: `F:/AiluEngine/Worktrees/ai-native-gameplay-integration/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/integration-reviews/S1-M1.md`.
 Integration successor chat: `01a24117-c99d-7863-9dda-89df4b0fa64b` (human original task confirmed Integration ownership).
@@ -100,3 +109,52 @@ No new production fault interface is requested. See [m1-review-test-matrix.md](m
 - Lifetime/threading/serialization: CPU test target only. No production behavior except explicitly selected shared code from IR-002; no new dependency or format.
 - Rollback: remove target/source registrations, keep or remove domain test source independently. No runtime migration.
 - Approval / approved SHA or patch hash: **none**. validation_context remains domain_only_unregistered. Integration resolution: pending.
+
+## S1-IR-004 · Direct automated Mesh placement for public M1 acceptance
+
+- Status: APPROVED IN PRINCIPLE by Integration successor; exact schema/shared SHA pending. The user explicitly replaced native-UI fixture placement with direct automation and prohibited computer-use (2026-12-04).
+  The earlier PlaceActor UI fixture boundary is superseded; no computer-use or UI drag action has occurred.
+- Baseline: applied approved shared commit 574d29e13df3e07282905cd2e4ef70b5a4517fb3. Existing methods include scene.create_entity/add_component,
+  but no Mesh/primitive placement or selection method, no StaticMesh descriptor writer, and recipe has no Mesh/prefab instantiation surface.
+  Native paths do exist: Scene::AddObject(Ref<Mesh>, materials), ResourceMgr::GetRef/Load<Mesh>, GetEmbeddedMaterial, Selection::SetSelection.
+- Target files / Integration owner: Editor/Inc/Automation/AutomationSceneService.h, Editor/Src/Automation/AutomationSceneService.cpp,
+  Editor/Inc/Automation/AutomationSceneCommands.h, Editor/Src/Automation/AutomationSceneCommands.cpp; AutomationTransaction.cpp only if the existing builder is extended.
+  Engine Scene changes are not requested unless the owner determines a minimal overload is necessary. No new general registry/framework or primitive path table.
+- Proposed public API: scene.place_mesh (safe_write, authored Edit mode only). Require scene_guid, expected_scene_revision and exactly one registered Mesh GUID/URI;
+  optional name/position/rotation/scale; select_created=true selects via the existing native Selection owner so Inspector/Gizmo can be verified by engine window capture.
+  Only finite positive scale and valid pose; reject wrong/missing/not-ready asset, stale scene identity/revision, runtime modes and unknown inputs before mutation.
+  Reuse real ResourceMgr load/type/readiness, Scene/ECS creation and embedded-material/checker defaults from the existing native drop path.
+- Minimal dispatch shape (implementation belongs to Integration, not an approved patch): register scene.place_mesh in the existing Scene service,
+  execute a PlaceMeshCommand through EditorCommandManager, and return the real created entity GUID/Scene revision/mesh identity.
+  PlaceMeshCommand owns restorable value/asset references, validates on the main thread, supports Undo/Redo with stable persistent identity,
+  and uses the existing Scene lifetime/identity guard. Scene writes must not expose partially configured entities on failure.
+- Ownership/lifetime/threading: Editor main thread only; no background mutation or borrowed pointers escape. Asset ownership uses existing Ref/registry lifetime;
+  no SDK handles, online imports, dependency setup or global cache. Selection is ordinary native Editor state, not a fake overlay/delegate invocation.
+- Serialization: standard StaticMeshComponent mesh/material references persist through existing Scene save/load/Prefab handlers; no asset bytes/index/GUID are hand-written.
+- Tests: read-only asset.query finds builtin Cube Mesh; public placement creates exactly one real loaded Mesh-bearing entity; inspect returns actual local bounds;
+  wrong type/stale revision/invalid transform cause no entity/revision/history changes; Undo/Redo preserve Mesh and entity identity; scene.save/open preserves it.
+  Public physics.fit/apply then validates actual Mesh bounds and native Inspector/Gizmo using render.capture_window. No computer-use.
+- Rollback: revert only the new shared registration/command if rejected; keep completed Physics authoring code and existing approved bundle. No persistent format migration.
+- Approval / exact shared SHA: none. S1 will not edit the shared files or silently use an internal fixture builder as public authoring evidence.
+
+## S1-IR-005 · Preserve structured native errors through the public MCP bridge
+
+- Status: APPROVED IN PRINCIPLE by Integration successor chat 01a24117-c99d-7863-9dda-89df4b0fa64b (2026-12-04); exact shared SHA pending.
+- Real path / owner: `Tools/AiluMcpServer/McpServer.cs`, `HandleToolsCall` failure branch and existing `ToolError` helper / Integration.
+- Evidence: native EditorCommandResult/AutomationError details pass the 463-check domain fixture on approved shared 574d29e.
+  Actual public `scene.set_property` mass=0 failure in `m1-live-20261204T1414184163/mcp-015-tools_call.json` returns only isError and one text.
+  HandleToolsCall currently reads code/message/request_id and discards response.error.details. The real public bridge therefore loses diagnostics,
+  state_restored, rollback_failures and undone_operation_indices even when the native handler supplied them.
+- Minimal diff requested: preserve legacy isError=true and the exact existing first text (including request_id suffix); add a machine-readable original
+  error object (code/message/details) and request_id to the MCP result, using supported additive MCP structured content. Deep-copy JSON nodes if needed
+  to respect System.Text.Json.Nodes parent ownership. Keep bridge-generated transport errors compatible; do not invent native details.
+- Interface/data flow: only error projection from existing native Editor JSON response to standard tools/call result. No method registration,
+  permissions, operation schema, command manager, solver or persistence changes. Success/image payload behavior stays the existing path.
+- Lifetime/threading: value-owned JSON for one synchronous MCP response; no retained Scene/asset/Editor pointers, callbacks or background mutation.
+- Serialization: additive transport response only; no scene/asset/generated format change. Legacy first text clients retain their existing behavior.
+- Tests: existing bridge/security tests, native structured-failure fixture and real public failed physics write through the task-private MCP.
+  Assert isError/legacy first text preserved, original code/message/details/request_id present and structured diagnostics match native values.
+  Include rollback-failure details where a safe existing fixture supplies them; no new production fault injection API.
+  Rebuild the own MCP via the existing PeripheralWorkspace offline PrepareMcp path after exact approved SHA, then cold private Editor/MCP verification.
+- Rollback: revert the additive projection, rebuild own MCP; no stored-data migration or Scene restoration required.
+- Exact shared SHA / temporary glue: none; S1 does not edit shared Tools source and will apply only Integration's explicit approved commit.
