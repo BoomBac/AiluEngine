@@ -153,3 +153,8 @@ User explicitly requests all three AI Native chats reduce intermediate builds, r
 ### S3 M1 review closure
 
 S3 **M1 PASS (approved_glue)** at270b7c5a aboveab52b7b5 after both review findings fixed and minimal120/42/69+naturalexit/defaultDebug validation. Final25 source/6binary/6patch freeze independently matched; details S3-M1.md. S3 may enter its ownM2 under protocol. S1/S2 M1 remain pending; S4 NOT_STARTED. No branch has been integrated into main/master or pushed.
+
+
+### S3 M2 exact shared glue · 2026-12-05
+
+IR005 approved for source-only local validation, combined patch94d9495c... on270b+six M1 patches. Eleven shared files add opt-in run UI observation/typed assert/snapshot, App preview ownership and actual after-render capture association, with Renderer/RHI unchanged. Evidence and minimum validation: integration-reviews/S3-M2.md. No M2 build/runtime/visual PASS yet; owner will batch its implementation before necessary targets. S1/S2 M1 final focused/real workflow closures remain active; no S4.

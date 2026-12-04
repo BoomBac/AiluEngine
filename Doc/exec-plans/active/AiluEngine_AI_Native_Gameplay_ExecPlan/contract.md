@@ -91,6 +91,10 @@ Keep those old semantics and make new domain overflow visible. No always-on reco
 Start installs Lua sink before EnterPlayMode and subscribes 2D contacts on the runtime scene. Stop/Fail/destructor clears sink, unsubscribes, exits Play and
 restores automatic updates/input polling. S1 adds per-entity 3D subscription tokens with matching teardown (no existing whole-world subscription).
 Animation/UI observers follow the same run lifecycle. Queued controls must return target step/receipt/applied step; UI interaction uses real input routing.
+UI recording is explicitly opted in with `gameplay.start observe_domains:["ui"]`; omission preserves the legacy queue budget and does not subscribe a UI observer.
+`gameplay.snapshot domains.ui` reads state only and never enables/backfills event history. UI event assertions on an unobserved run report not_ready.
+UI assertions use run_id/scene_guid/step_index and scene_revision; exact widget tokens apply to layout-dependent facts. Capture-selected widget handles associate
+actual after-render values and completed capture receipts; request-time layout frames are not the captured frame.
 
 ## Shared ownership / approved glue
 

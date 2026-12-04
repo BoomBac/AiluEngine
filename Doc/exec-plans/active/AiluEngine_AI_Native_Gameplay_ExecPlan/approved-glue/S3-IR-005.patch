@@ -1,0 +1,1437 @@
+diff --git a/Engine/Inc/Gameplay/GameplayRunSession.h b/Engine/Inc/Gameplay/GameplayRunSession.h
+--- a/Engine/Inc/Gameplay/GameplayRunSession.h
++++ b/Engine/Inc/Gameplay/GameplayRunSession.h
+@@ -11,11 +11,14 @@
+ #include "Framework/Math/Vector.hpp"
+ #include "Input/InputValue.h"
+ #include "Physics/2D/Physics2DTypes.h"
++#include "UI/WidgetObservation.h"
++
++#include <optional>
+ 
+ namespace Ailu
+ {
+     namespace Render { class Camera; }
+-    class Physics2DWorld;
++    namespace SceneManagement { class Scene; struct SceneLifetimeReference; }
+ 
+     enum class EGameplayRunState : u8
+     {
+@@ -37,6 +40,7 @@
+         u32 _steps_per_tick = 16u;
+         String _render_policy = "normal";
+         String _artifact_policy = "none";
++        bool _observe_ui_events = false;
+     };
+ 
+     struct GameplayRunStatus
+@@ -75,6 +79,9 @@
+         Vector3f _position = Vector3f::kZero;
+         Vector2f _normal = Vector2f::kZero;
+         String _payload;
++        String _domain;
++        u64 _sequence = 0u;
++        std::optional<UI::GameUIObservationEvent> _ui_event;
+     };
+ 
+     struct GameplayRunSnapshot
+@@ -121,12 +128,18 @@
+         [[nodiscard]] u64 CurrentStep() const { return _status._step_index; }
+         [[nodiscard]] const GameplayRunConfig &Config() const { return _config; }
+         [[nodiscard]] const Vector<GameplayEvent> &Events() const { return _events; }
++        [[nodiscard]] bool EventsTruncated() const { return _events_truncated; }
++        [[nodiscard]] bool IsUIObservationEnabled() const { return HasActiveRun() && _config._observe_ui_events; }
++        [[nodiscard]] const SceneManagement::Scene *RuntimeScene() const;
++        [[nodiscard]] std::weak_ptr<void> RunLifetime() const { return _callback_lifetime; }
+         void RecordEvent(String type, String entity_guid, String other_entity_guid, const Vector3f &position,
+                          const Vector2f &normal = Vector2f::kZero, String payload = {});
+         bool Fail(String code, String message);
+ 
+     private:
+         void ApplyInputsForStep(u64 step);
++        void AppendEvent(GameplayEvent event);
++        void DetachRunEvents();
+         void ResetRuntimeState(bool restore_application, bool cancel);
+         void CaptureEntities(GameplayRunSnapshot &out, u32 max_entities,
+                              const Vector<String> &entity_guids) const;
+@@ -137,7 +150,13 @@
+         GameplayRunStatus _status;
+         Vector<InputCommand> _input_commands;
+         Vector<GameplayEvent> _events;
+-        Physics2DWorld *_physics_world = nullptr;
++        SceneManagement::Scene *_runtime_scene = nullptr;
++        std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
++        u64 _runtime_scene_id = 0u;
++        std::shared_ptr<u8> _callback_lifetime;
++        Delegate<const PhysicsContact2D &>::EventView _contact_events;
++        Delegate<const UI::GameUIObservationEvent &>::EventView _ui_events;
++        Delegate<const UI::GameUIObservationEvent &>::Handle _ui_event_handle = Delegate<const UI::GameUIObservationEvent &>::kInvalidHandle;
+         Delegate<const PhysicsContact2D &>::Handle _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
+         bool _application_state_saved = false;
+         bool _automatic_input_was_enabled = true;
+@@ -145,6 +164,7 @@
+         bool _device_polling_was_enabled = true;
+         bool _events_truncated = false;
+         u64 _next_run_serial = 1u;
++        u64 _next_event_sequence = 1u;
+     };
+ }// namespace Ailu
+ 
+diff --git a/Engine/Src/Gameplay/GameplayRunSession.cpp b/Engine/Src/Gameplay/GameplayRunSession.cpp
+--- a/Engine/Src/Gameplay/GameplayRunSession.cpp
++++ b/Engine/Src/Gameplay/GameplayRunSession.cpp
+@@ -80,6 +80,19 @@
+             String ignored;
+             Stop(true, ignored);
+         }
++        DetachRunEvents();
++    }
++
++    const SceneManagement::Scene *GameplayRunSession::RuntimeScene() const
++    {
++        const auto lifetime = _scene_lifetime.lock();
++        if (!HasActiveRun() || _runtime_scene == nullptr || lifetime == nullptr || lifetime->_scene != _runtime_scene ||
++            SceneManagement::SceneMgr::Get().ActiveScene() != _runtime_scene || !SceneManagement::SceneMgr::Get().IsPlaying() ||
++            _runtime_scene->ID() != _runtime_scene_id || _runtime_scene->AssetGuid().ToString() != _status._scene_guid)
++        {
++            return nullptr;
++        }
++        return _runtime_scene;
+     }
+ 
+     bool GameplayRunSession::Start(const GameplayRunConfig &config, String &error)
+@@ -96,6 +109,11 @@
+         if (input_system == nullptr || source_scene == nullptr)
+         {
+             error = "application input system or active scene is unavailable";
++            return false;
++        }
++        if (config._observe_ui_events && UI::GameUIService::Get() == nullptr)
++        {
++            error = "UI observation requires an initialized GameUIService";
+             return false;
+         }
+         if (SceneManagement::SceneMgr::Get().IsPlaying() || SceneManagement::SceneMgr::Get().IsSimulating())
+@@ -130,10 +148,17 @@
+         _input_commands.clear();
+         _events.clear();
+         _events_truncated = false;
++        _next_event_sequence = 1u;
++        _callback_lifetime = std::make_shared<u8>(0u);
++        const std::weak_ptr<u8> weak_run = _callback_lifetime;
+         if (ScriptSystem *scripts = ScriptSystem::TryGet())
+         {
+-            scripts->SetGameplayEventSink([this](StringView type, StringView entity_guid, StringView payload)
+-            {
++            scripts->SetGameplayEventSink([this, weak_run](StringView type, StringView entity_guid, StringView payload)
++            {
++                if (weak_run.expired())
++                {
++                    return;
++                }
+                 RecordEvent(String(type), String(entity_guid), {}, Vector3f::kZero, Vector2f::kZero, String(payload));
+             });
+         }
+@@ -149,7 +174,7 @@
+ 
+         SceneManagement::SceneMgr::Get().EnterPlayMode();
+         SceneManagement::Scene *runtime_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+-        if (runtime_scene == nullptr)
++        if (runtime_scene == nullptr || runtime_scene == source_scene || !SceneManagement::SceneMgr::Get().IsPlaying())
+         {
+             error = "failed to enter play mode";
+             _status._state = EGameplayRunState::kFailed;
+@@ -158,15 +183,29 @@
+             ResetRuntimeState(true, false);
+             return false;
+         }
++        _runtime_scene = runtime_scene;
++        _scene_lifetime = runtime_scene->LifetimeReference();
++        _runtime_scene_id = runtime_scene->ID();
++        if (RuntimeScene() == nullptr)
++        {
++            error = "runtime scene identity does not match the started run";
++            return Fail("scene_identity_mismatch", error);
++        }
+         _status._scene_revision = runtime_scene->EditRevision();
+         if (ECS::Physics2DSystem *physics = runtime_scene->GetRegister().GetSystem<ECS::Physics2DSystem>())
+         {
+-            _physics_world = &physics->World();
+-            _contact_handle = _physics_world->_OnContact.Subscribe([this](const PhysicsContact2D &contact)
+-            {
+-                SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
++            _contact_events = physics->World()._OnContact;
++            _contact_handle = _contact_events.Subscribe([this, weak_run](const PhysicsContact2D &contact)
++            {
++                if (weak_run.expired())
++                {
++                    return;
++                }
++                const SceneManagement::Scene *scene = RuntimeScene();
+                 if (scene == nullptr)
+-                    return;
++                {
++                    return;
++                }
+                 RecordEvent(ContactTypeToString(contact._type),
+                             EntityGuidString(scene, contact._entity_a),
+                             EntityGuidString(scene, contact._entity_b),
+@@ -176,6 +215,38 @@
+                                         static_cast<u32>(contact._object_type_b)));
+             });
+         }
++        if (_config._observe_ui_events)
++        {
++            UI::GameUIService *game_ui = UI::GameUIService::Get();
++            if (game_ui == nullptr)
++            {
++                error = "GameUIService became unavailable while starting the run";
++                return Fail("not_ready", error);
++            }
++            _ui_events = game_ui->GetObservationEventView();
++            _ui_event_handle = _ui_events.Subscribe([this, weak_run](const UI::GameUIObservationEvent &value)
++            {
++                if (weak_run.expired())
++                {
++                    return;
++                }
++                const SceneManagement::Scene *scene = RuntimeScene();
++                if (scene == nullptr || value._scene_guid != scene->AssetGuid() || value._scene_instance_id != _runtime_scene_id)
++                {
++                    return;
++                }
++                GameplayEvent event;
++                event._type = value._type;
++                event._domain = "ui";
++                event._ui_event = value;
++                AppendEvent(std::move(event));
++            });
++            if (_ui_event_handle == Delegate<const UI::GameUIObservationEvent &>::kInvalidHandle)
++            {
++                error = "UI observation channel is unavailable";
++                return Fail("not_ready", error);
++            }
++        }
+         RecordEvent("run_start", {}, {}, Vector3f::kZero);
+         LOG_INFO("[Gameplay] run started: id={} scene={} fixed_dt={} max_steps={}", _status._run_id,
+                  _status._scene_guid, _status._fixed_delta_time, _config._max_steps);
+@@ -283,6 +354,11 @@
+ 
+     void GameplayRunSession::Tick()
+     {
++        if (HasActiveRun() && RuntimeScene() == nullptr)
++        {
++            Fail("scene_identity_mismatch", "the runtime scene for this run is no longer active");
++            return;
++        }
+         if (_status._state != EGameplayRunState::kRunning || _status._step_index >= _status._target_steps)
+         {
+             return;
+@@ -293,6 +369,14 @@
+             Application &application = Application::Get();
+             InputSystem &input_system = application.GetInputSystem();
+             u32 steps_this_tick = 0u;
++            const auto scene_is_current = [this]()
++            {
++                if (RuntimeScene() != nullptr)
++                {
++                    return true;
++                }
++                return Fail("scene_identity_mismatch", "the runtime scene changed during the gameplay step");
++            };
+             while (_status._state == EGameplayRunState::kRunning && _status._step_index < _status._target_steps &&
+                    steps_this_tick < _config._steps_per_tick)
+             {
+@@ -304,15 +388,26 @@
+                 ++_status._step_index;
+                 ApplyInputsForStep(_status._step_index);
+                 input_system.Update(_config._fixed_delta_time);
++                if (!scene_is_current())
++                {
++                    return;
++                }
+                 SceneManagement::SceneMgr::Get().FixedUpdate(_config._fixed_delta_time);
++                if (!scene_is_current())
++                {
++                    return;
++                }
+                 SceneManagement::SceneMgr::Get().Update(_config._fixed_delta_time);
++                if (!scene_is_current())
++                {
++                    return;
++                }
+                 SceneManagement::SceneMgr::Get().LateUpdate(_config._fixed_delta_time, 0.0f);
+-                if (SceneManagement::SceneMgr::Get().ActiveScene() == nullptr)
+-                {
+-                    Fail("scene_not_open", "active scene disappeared during gameplay run");
+-                    return;
+-                }
+-                _status._scene_revision = SceneManagement::SceneMgr::Get().ActiveScene()->EditRevision();
++                if (!scene_is_current())
++                {
++                    return;
++                }
++                _status._scene_revision = _runtime_scene->EditRevision();
+                 ++steps_this_tick;
+             }
+         }
+@@ -347,10 +442,10 @@
+             error = "no gameplay run is active";
+             return false;
+         }
+-        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
++        const SceneManagement::Scene *scene = RuntimeScene();
+         if (scene == nullptr)
+         {
+-            error = "no active scene";
++            error = "the runtime scene for this run is no longer active";
+             return false;
+         }
+         out = {};
+@@ -369,9 +464,11 @@
+     void GameplayRunSession::CaptureEntities(GameplayRunSnapshot &out, u32 max_entities,
+                                              const Vector<String> &entity_guids) const
+     {
+-        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+-        if (scene == nullptr)
++        if (RuntimeScene() == nullptr)
++        {
+             return;
++        }
++        SceneManagement::Scene *scene = _runtime_scene;
+         const u32 limit = std::clamp(max_entities == 0u ? 64u : max_entities, 1u, 128u);
+         ECS::Register &registry = scene->GetRegister();
+         ECS::Physics2DSystem *physics = registry.GetSystem<ECS::Physics2DSystem>();
+@@ -454,40 +551,69 @@
+     void GameplayRunSession::RecordEvent(String type, String entity_guid, String other_entity_guid,
+                                          const Vector3f &position, const Vector2f &normal, String payload)
+     {
+-        if (!HasActiveRun())
+-            return;
+-        if (_events.size() >= kMaxEvents)
+-        {
+-            _events_truncated = true;
+-            return;
+-        }
+         GameplayEvent event;
+         event._type = std::move(type);
+         event._entity_guid = std::move(entity_guid);
+         event._other_entity_guid = std::move(other_entity_guid);
+-        event._step = _status._step_index;
+         event._position = position;
+         event._normal = normal;
+         event._payload = std::move(payload);
++        event._domain = "gameplay";
++        AppendEvent(std::move(event));
++    }
++
++    void GameplayRunSession::AppendEvent(GameplayEvent event)
++    {
++        if (!HasActiveRun())
++        {
++            return;
++        }
++        event._sequence = _next_event_sequence++;
++        event._step = _status._step_index;
++        if (_events.size() >= kMaxEvents)
++        {
++            _events_truncated = true;
++            return;
++        }
+         _events.emplace_back(std::move(event));
+     }
+ 
++    void GameplayRunSession::DetachRunEvents()
++    {
++        const bool had_callbacks = _callback_lifetime != nullptr;
++        _callback_lifetime.reset();
++        _ui_events.Unsubscribe(_ui_event_handle);
++        _ui_event_handle = Delegate<const UI::GameUIObservationEvent &>::kInvalidHandle;
++        _ui_events = {};
++        _contact_events.Unsubscribe(_contact_handle);
++        _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
++        _contact_events = {};
++        if (had_callbacks)
++        {
++            if (ScriptSystem *scripts = ScriptSystem::TryGet())
++            {
++                scripts->SetGameplayEventSink({});
++            }
++        }
++    }
++
+     void GameplayRunSession::ResetRuntimeState(bool restore_application, bool cancel)
+     {
+         (void) cancel;
+-        if (ScriptSystem *scripts = ScriptSystem::TryGet())
+-            scripts->SetGameplayEventSink({});
++        DetachRunEvents();
+         InputSystem *input_system = Application::Instance() != nullptr ? Application::Get().GetInputSystemPtr() : nullptr;
+         if (input_system != nullptr)
+             input_system->ClearActionOverrides();
+-        if (_physics_world != nullptr && _contact_handle != Delegate<const PhysicsContact2D &>::kInvalidHandle)
+-        {
+-            _physics_world->_OnContact.Unsubscribe(_contact_handle);
+-            _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
+-            _physics_world = nullptr;
+-        }
+-        if (SceneManagement::SceneMgr::Get().IsPlaying())
++        const auto lifetime = _scene_lifetime.lock();
++        if (lifetime != nullptr && lifetime->_scene == _runtime_scene && _runtime_scene != nullptr &&
++            _runtime_scene->ID() == _runtime_scene_id && SceneManagement::SceneMgr::Get().ActiveScene() == _runtime_scene &&
++            SceneManagement::SceneMgr::Get().IsPlaying())
++        {
+             SceneManagement::SceneMgr::Get().ExitPlayMode();
++        }
++        _runtime_scene = nullptr;
++        _runtime_scene_id = 0u;
++        _scene_lifetime.reset();
+         if (restore_application && _application_state_saved && Application::Instance() != nullptr)
+         {
+             Application &application = Application::Get();
+diff --git a/Editor/Src/Automation/AutomationGameplayService.cpp b/Editor/Src/Automation/AutomationGameplayService.cpp
+--- a/Editor/Src/Automation/AutomationGameplayService.cpp
++++ b/Editor/Src/Automation/AutomationGameplayService.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "Automation/GameplayProbeSystem.h"
+ #include "Automation/AutomationReadModel.h"
++#include "Automation/AutomationUIService.h"
+ #include "Automation/ViewCaptureService.h"
+ #include "Common/EditorLogService.h"
+ #include "EditorApp.h"
+@@ -15,6 +16,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <format>
++#include <limits>
+ 
+ namespace Ailu
+ {
+@@ -115,6 +117,12 @@
+                     return false;
+                 }
+                 return true;
++            }
++
++            bool IsUIAssertion(StringView type)
++            {
++                return type == "ui_widget_visible" || type == "ui_text_equals" || type == "ui_value_near" ||
++                       type == "ui_focus" || type == "ui_layout_valid" || type == "ui_event_occurred";
+             }
+ 
+         }// namespace
+@@ -152,6 +160,8 @@
+                 actions._fields.back()._enum_values = {"button", "axis1d", "axis2d", "axis3d"};
+                 desc._input_schema.AddParam("render_policy", "Metadata only: normal.", EAutomationValueType::kString);
+                 desc._input_schema.AddParam("artifact_policy", "Metadata only: none.", EAutomationValueType::kString);
++                desc._input_schema.AddParam("observe_domains", "Explicit native event observers; currently ui only. Omit for legacy events only.",
++                                            EAutomationValueType::kString, false, true);
+                 registry.Register("gameplay.start", std::move(desc), [this](EditorAutomationContext &context, const AutomationObject &arguments)
+                 {
+                     return HandleStart(context, arguments);
+@@ -229,6 +239,16 @@
+                                             EAutomationValueType::kInteger);
+                 desc._input_schema.AddParam("entity_guids", "Optional entity GUID whitelist.", EAutomationValueType::kGuid, false, true);
+                 desc._input_schema.AddParam("max_events", "Maximum events (default 64, max 128).", EAutomationValueType::kInteger);
++                desc._input_schema.AddParam("domains", "Optional domains: ui, physics, animation. Unimplemented domains report unsupported.",
++                                            EAutomationValueType::kString, false, true);
++                desc._input_schema.AddParam("max_items", "Maximum objects per requested domain (default 64, range 1 to 128).",
++                                            EAutomationValueType::kInteger);
++                AutomationParamDesc &widgets = desc._input_schema.AddParam("widget_handles", "Optional full live UI handle whitelist; max 128.",
++                                                                           EAutomationValueType::kObject, false, true);
++                widgets.AddField("index", "Widget slot index (u32).", EAutomationValueType::kInteger, true);
++                widgets.AddField("generation", "Widget generation (u32).", EAutomationValueType::kInteger, true);
++                desc._input_schema.AddParam("max_elements", "Total UI element budget (default 128, range 1 to 1024).",
++                                            EAutomationValueType::kInteger);
+                 registry.Register("gameplay.snapshot", std::move(desc), [this](EditorAutomationContext &context,
+                                                                                 const AutomationObject &arguments)
+                 {
+@@ -239,10 +259,15 @@
+                 AutomationMethodDesc desc;
+                 desc._name = "gameplay.assert";
+                 desc._description =
+-                    "Evaluate assertions: entity_exists, position_near, value_within, event_occurred, scene_error_count.";
++                    "Evaluate legacy and typed UI assertions. UI assertions require matching run_id, scene_guid and step_index.";
+                 desc._permission = EAutomationPermission::kReadOnly;
+                 AutomationParamDesc &assertions = desc._input_schema.AddParam("assertions", "Assertion objects.", EAutomationValueType::kObject, true, true);
+                 assertions.AddField("type", "Assertion type.", EAutomationValueType::kString, true);
++                assertions.AddField("run_id", "Required for UI assertions; the active run id.", EAutomationValueType::kString);
++                assertions.AddField("scene_guid", "Required for UI assertions; the active run scene GUID.", EAutomationValueType::kGuid);
++                assertions.AddField("scene_revision", "Required for UI assertions; the current status Scene revision.", EAutomationValueType::kInteger);
++                assertions.AddField("step_index", "Required for UI assertions; the exact current fixed step, including zero.",
++                                    EAutomationValueType::kInteger);
+                 registry.Register("gameplay.assert", std::move(desc), [this](EditorAutomationContext &context,
+                                                                               const AutomationObject &arguments)
+                 {
+@@ -260,6 +285,10 @@
+                 desc._input_schema.AddParam("camera_guid", "Camera entity GUID for view_kind=camera.", EAutomationValueType::kGuid);
+                 desc._input_schema.AddParam("width", "Output width (8 to 4095); 0 uses current size.", EAutomationValueType::kInteger);
+                 desc._input_schema.AddParam("height", "Output height (8 to 4095); 0 uses current size.", EAutomationValueType::kInteger);
++                AutomationParamDesc &widgets = desc._input_schema.AddParam(
++                    "widget_handles", "Game view only: 1 to 128 unique full UI handles for actual frame metadata.", EAutomationValueType::kObject, false, true);
++                widgets.AddField("index", "Widget slot index (u32).", EAutomationValueType::kInteger, true);
++                widgets.AddField("generation", "Widget generation (nonzero u32).", EAutomationValueType::kInteger, true);
+                 registry.Register("gameplay.capture", std::move(desc), [this](EditorAutomationContext &context,
+                                                                                const AutomationObject &arguments)
+                 {
+@@ -475,6 +504,21 @@
+             if (_session.HasActiveRun())
+                 return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "a gameplay run is already active");
+             GameplayRunConfig config;
++            if (const auto domains = arguments.find("observe_domains"); domains != arguments.end())
++            {
++                if (!domains->second.IsArray())
++                {
++                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "observe_domains must be an array");
++                }
++                for (const AutomationValue &domain : domains->second.AsArray())
++                {
++                    if (!domain.IsString() || domain.AsString() != "ui" || config._observe_ui_events)
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "observe_domains accepts ui once; other observers are unsupported");
++                    }
++                    config._observe_ui_events = true;
++                }
++            }
+             config._fixed_delta_time = static_cast<f32>(ReadFloatMember(arguments, "fixed_delta_time", 1.0f / 60.0f));
+             config._max_steps = static_cast<u32>(ReadIntMember(arguments, "max_steps", 36000u));
+             const auto seed = arguments.find("seed");
+@@ -576,8 +620,56 @@
+             return AutomationResult::Ok(BuildStatus());
+         }
+ 
+-        AutomationResult AutomationGameplayService::HandleSnapshot(EditorAutomationContext &, const AutomationObject &arguments)
+-        {
++        AutomationResult AutomationGameplayService::HandleSnapshot(EditorAutomationContext &context, const AutomationObject &arguments)
++        {
++            Vector<String> requested_domains;
++            const auto domains_it = arguments.find("domains");
++            const bool has_domains = domains_it != arguments.end();
++            bool include_ui = false;
++            if (has_domains)
++            {
++                if (!domains_it->second.IsArray())
++                {
++                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "domains must be an array");
++                }
++                for (const AutomationValue &domain : domains_it->second.AsArray())
++                {
++                    if (!domain.IsString())
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "domains entries must be strings");
++                    }
++                    const String name = domain.AsString();
++                    if ((name != "ui" && name != "physics" && name != "animation") ||
++                        std::find(requested_domains.begin(), requested_domains.end(), name) != requested_domains.end())
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "domains contains an unknown or duplicate domain");
++                    }
++                    requested_domains.emplace_back(name);
++                    include_ui = include_ui || name == "ui";
++                }
++            }
++            AutomationObject ui_arguments;
++            for (const char *key : {"max_items", "max_elements"})
++            {
++                if (const auto value = arguments.find(key); value != arguments.end())
++                {
++                    const u64 maximum = StringView(key) == "max_items" ? 128u : 1024u;
++                    if (!has_domains || (!include_ui && StringView(key) == "max_elements") || !value->second.IsInt() ||
++                        value->second.AsUInt() < 1u || value->second.AsUInt() > maximum)
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::format("{} is outside its requested domain budget", key));
++                    }
++                    ui_arguments.emplace(key, value->second);
++                }
++            }
++            if (const auto handles = arguments.find("widget_handles"); handles != arguments.end())
++            {
++                if (!include_ui)
++                {
++                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "widget_handles requires domains containing ui");
++                }
++                ui_arguments.emplace("widget_handles", handles->second);
++            }
+             u32 max_entities = 64u;
+             if (const auto it = arguments.find("max_entities"); it != arguments.end() && it->second.IsInt())
+                 max_entities = static_cast<u32>(std::clamp<i64>(it->second.AsInt(), 1, 128));
+@@ -597,7 +689,6 @@
+             AutomationObject result;
+             result.emplace("status", BuildStatus());
+             result.emplace("state_hash", AutomationValue(snapshot._state_hash));
+-            result.emplace("events_truncated", AutomationValue(snapshot._events_truncated));
+             AutomationArray entities;
+             for (const GameplayEntitySnapshot &entity : snapshot._entities)
+             {
+@@ -624,8 +715,18 @@
+             }
+             result.emplace("entities", AutomationValue(std::move(entities)));
+             AutomationArray events;
+-            for (const GameplayEvent &event : snapshot._events)
+-            {
++            bool events_truncated = _session.EventsTruncated();
++            for (const GameplayEvent &event : _session.Events())
++            {
++                if (event._domain == "ui" && !include_ui)
++                {
++                    continue;
++                }
++                if (events.size() >= max_events)
++                {
++                    events_truncated = true;
++                    break;
++                }
+                 AutomationObject entry;
+                 entry.emplace("type", AutomationValue(event._type));
+                 entry.emplace("step", AutomationValue(event._step));
+@@ -636,13 +737,64 @@
+                     AutomationValue(static_cast<f64>(event._normal.x)),
+                     AutomationValue(static_cast<f64>(event._normal.y))}));
+                 entry.emplace("payload", AutomationValue(event._payload));
++                if (has_domains)
++                {
++                    entry.emplace("domain", AutomationValue(event._domain));
++                    entry.emplace("sequence", AutomationValue(event._sequence));
++                    if (event._ui_event.has_value())
++                    {
++                        const UI::GameUIObservationEvent &ui_event = *event._ui_event;
++                        AutomationObject data;
++                        AutomationObject handle;
++                        handle.emplace("index", AutomationValue(ui_event._source._widget._index));
++                        handle.emplace("generation", AutomationValue(ui_event._source._widget._generation));
++                        data.emplace("widget_handle", AutomationValue(std::move(handle)));
++                        data.emplace("element_guid", AutomationValue(ui_event._source._element.ToString()));
++                        data.emplace("receipt_id", AutomationValue(ui_event._receipt_id));
++                        data.emplace("layout_revision", AutomationValue(ui_event._layout_revision));
++                        data.emplace("frame_index", AutomationValue(ui_event._frame_index));
++                        data.emplace("type", AutomationValue(ui_event._type));
++                        data.emplace("route", AutomationValue(ui_event._route));
++                        data.emplace("layout_ready", AutomationValue(ui_event._layout_ready));
++                        entry.emplace("schema_version", AutomationValue(1u));
++                        entry.emplace("data", AutomationValue(std::move(data)));
++                    }
++                }
+                 events.emplace_back(AutomationValue(std::move(entry)));
+             }
+             result.emplace("events", AutomationValue(std::move(events)));
++            result.emplace("events_truncated", AutomationValue(events_truncated));
++            if (has_domains)
++            {
++                AutomationObject domains;
++                for (const String &name : requested_domains)
++                {
++                    if (name == "ui")
++                    {
++                        AutomationResult ui_result = AutomationUIService::Snapshot(context, ui_arguments, _session.RuntimeScene());
++                        if (!ui_result._success)
++                        {
++                            return ui_result;
++                        }
++                        domains.emplace(name, std::move(ui_result._data));
++                    }
++                    else
++                    {
++                        AutomationObject unavailable;
++                        unavailable.emplace("available", AutomationValue(false));
++                        unavailable.emplace("reason", AutomationValue("unsupported"));
++                        unavailable.emplace("diagnostics", AutomationValue(AutomationArray{}));
++                        unavailable.emplace("truncated", AutomationValue(false));
++                        domains.emplace(name, AutomationValue(std::move(unavailable)));
++                    }
++                }
++                result.emplace("schema_version", AutomationValue(1u));
++                result.emplace("domains", AutomationValue(std::move(domains)));
++            }
+             return AutomationResult::Ok(AutomationValue(std::move(result)));
+         }
+ 
+-        AutomationResult AutomationGameplayService::HandleAssert(EditorAutomationContext &, const AutomationObject &arguments)
++        AutomationResult AutomationGameplayService::HandleAssert(EditorAutomationContext &context, const AutomationObject &arguments)
+         {
+             const auto assertions_it = arguments.find("assertions");
+             if (assertions_it == arguments.end() || !assertions_it->second.IsArray() || assertions_it->second.AsArray().empty())
+@@ -658,6 +810,13 @@
+                 failure.emplace("message", AutomationValue(std::move(message)));
+                 failures.emplace_back(AutomationValue(std::move(failure)));
+             };
++            const auto add_ui_failure = [&](u32 index, const String &type, String code, String message, AutomationObject details = {})
++            {
++                add_failure(index, type, std::move(message));
++                AutomationObject &failure = failures.back().Object();
++                failure.emplace("code", AutomationValue(std::move(code)));
++                failure.emplace("details", AutomationValue(std::move(details)));
++            };
+ 
+             GameplayRunSnapshot snapshot;
+             bool has_snapshot = false;
+@@ -682,6 +841,61 @@
+                 const AutomationObject &assertion = assertion_value.AsObject();
+                 const auto type_it = assertion.find("type");
+                 const String type = type_it != assertion.end() ? type_it->second.AsString() : String{};
++                if (IsUIAssertion(type))
++                {
++                    const SceneManagement::Scene *runtime_scene = _session.RuntimeScene();
++                    if (runtime_scene == nullptr)
++                    {
++                        add_ui_failure(index, type, "not_ready", "an active run with its original runtime scene is required");
++                        continue;
++                    }
++                    const auto run_id = assertion.find("run_id");
++                    const auto scene_guid = assertion.find("scene_guid");
++                    const auto step = assertion.find("step_index");
++                    if (run_id == assertion.end() || !run_id->second.IsString() || scene_guid == assertion.end() || !scene_guid->second.IsString() ||
++                        step == assertion.end() || !step->second.IsInt() || step->second.AsInt() < 0 || !Guid(scene_guid->second.AsString()).IsValid())
++                    {
++                        add_ui_failure(index, type, "invalid_argument", "UI assertions require run_id, scene_guid and integer step_index");
++                        continue;
++                    }
++                    if (run_id->second.AsString() != _session.Status()._run_id || Guid(scene_guid->second.AsString()) != runtime_scene->AssetGuid() ||
++                        step->second.AsUInt() != _session.CurrentStep())
++                    {
++                        add_ui_failure(index, type, "stale_state", "assertion identity does not match the active run, scene and step");
++                        continue;
++                    }
++                    if (type == "ui_event_occurred" && !_session.IsUIObservationEnabled())
++                    {
++                        add_ui_failure(index, type, "not_ready", "UI event assertions require gameplay.start observe_domains containing ui");
++                        continue;
++                    }
++                    if (type == "ui_event_occurred" && _session.EventsTruncated())
++                    {
++                        add_ui_failure(index, type, "truncated", "the run event queue lost observations");
++                        continue;
++                    }
++                    AutomationResult ui_result = AutomationUIService::AssertOne(context, assertion, _session);
++                    if (!ui_result._success)
++                    {
++                        add_ui_failure(index, type, ui_result._error._code, ui_result._error._message, std::move(ui_result._error._details));
++                        continue;
++                    }
++                    const auto &data = ui_result._data.AsObject();
++                    const auto passed = data.find("passed");
++                    const auto code = data.find("code");
++                    const auto message = data.find("message");
++                    if (!ui_result._data.IsObject() || passed == data.end() || !passed->second.IsBool() || code == data.end() || !code->second.IsString() ||
++                        message == data.end() || !message->second.IsString())
++                    {
++                        add_ui_failure(index, type, "internal_error", "UI assertion adapter returned an invalid result");
++                    }
++                    else if (!passed->second.AsBool())
++                    {
++                        const String failure_code = code->second.AsString();
++                        add_ui_failure(index, type, failure_code.empty() ? "assertion_failed" : failure_code, message->second.AsString());
++                    }
++                    continue;
++                }
+                 if (type == "entity_exists")
+                 {
+                     Guid guid;
+@@ -822,6 +1036,52 @@
+             }
+             options._run_id = _session.Status()._run_id;
+             options._gameplay_step = _session.CurrentStep();
++            if (const auto handles = arguments.find("widget_handles"); handles != arguments.end())
++            {
++                if (options._view_kind != ViewCaptureService::EViewKind::kGame || !handles->second.IsArray() ||
++                    handles->second.AsArray().empty() || handles->second.AsArray().size() > 128u)
++                {
++                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "widget_handles requires game view and 1 to 128 full handles");
++                }
++                for (const AutomationValue &value : handles->second.AsArray())
++                {
++                    if (!value.IsObject())
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "each widget handle must be an index/generation object");
++                    }
++                    const AutomationObject &fields = value.AsObject();
++                    const auto index = fields.find("index");
++                    const auto generation = fields.find("generation");
++                    if (fields.size() != 2u || index == fields.end() || generation == fields.end() || !index->second.IsInt() || !generation->second.IsInt() ||
++                        index->second.AsUInt() > std::numeric_limits<u32>::max() || generation->second.AsUInt() > std::numeric_limits<u32>::max() ||
++                        generation->second.AsUInt() == 0u)
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "widget handles require only u32 index and nonzero u32 generation");
++                    }
++                    const UI::GameUIHandle handle{static_cast<u32>(index->second.AsUInt()), static_cast<u32>(generation->second.AsUInt())};
++                    if (!handle.IsValid() || std::find(options._widget_handles.begin(), options._widget_handles.end(), handle) != options._widget_handles.end())
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "widget handle is invalid or duplicated");
++                    }
++                    options._widget_handles.emplace_back(handle);
++                }
++                const SceneManagement::Scene *runtime_scene = _session.RuntimeScene();
++                const std::weak_ptr<void> weak_run = _session.RunLifetime();
++                if (runtime_scene == nullptr || weak_run.expired())
++                {
++                    return AutomationResult::Fail("not_ready", "UI capture requires the original active runtime scene");
++                }
++                GameplayRunSession *session = &_session;
++                options._include_ui_metadata = true;
++                options._ui_source_valid = [weak_run, session, runtime_scene, run_id = options._run_id, step = options._gameplay_step]()
++                {
++                    if (weak_run.expired())
++                    {
++                        return false;
++                    }
++                    return session->Status()._run_id == run_id && session->CurrentStep() == step && session->RuntimeScene() == runtime_scene;
++                };
++            }
+             AutomationResult result = _view_capture->Request(options);
+             if (result._success && result._data.IsObject())
+             {
+diff --git a/Engine/Inc/Framework/Common/Application.h b/Engine/Inc/Framework/Common/Application.h
+--- a/Engine/Inc/Framework/Common/Application.h
++++ b/Engine/Inc/Framework/Common/Application.h
+@@ -169,6 +169,8 @@
+         DECLARE_DELEGATE(before_update);
+         DECLARE_DELEGATE(after_update);
+         DECLARE_DELEGATE(before_render);
++        // Main-thread boundary after frame commands are recorded, before Present/end-frame submission.
++        DECLARE_DELEGATE(after_render);
+         DECLARE_DELEGATE(on_window_resize,Window*,Vector2f);
+     public:
+         Application();
+diff --git a/Engine/Src/Framework/Common/Application.cpp b/Engine/Src/Framework/Common/Application.cpp
+--- a/Engine/Src/Framework/Common/Application.cpp
++++ b/Engine/Src/Framework/Common/Application.cpp
+@@ -938,6 +938,7 @@
+             UpdateScenes(delta_time);
+             PrepareRender();
+             RenderFrame();
++            _after_render_delegate.Invoke();
+         }
+         RenderEditor();
+         PresentFrame();
+diff --git a/Editor/Inc/Automation/ViewCaptureService.h b/Editor/Inc/Automation/ViewCaptureService.h
+--- a/Editor/Inc/Automation/ViewCaptureService.h
++++ b/Editor/Inc/Automation/ViewCaptureService.h
+@@ -7,14 +7,19 @@
+ #include "Framework/Core/Containers/Map.h"
+ #include "Framework/Core/String.h"
+ #include "Render/ImageCapture/ImageCaptureTypes.h"
++#include "Scene/SceneLifetimeReference.h"
++#include "UI/GameUI.h"
+ 
+ #include <filesystem>
++#include <functional>
++#include <memory>
+ 
+ namespace Ailu
+ {
+     namespace Render
+     {
+         class Camera;
++        class RenderTexture;
+     }
+     namespace Editor
+     {
+@@ -41,6 +46,10 @@
+                 u32 _height = 0u;
+                 String _run_id;
+                 u64 _gameplay_step = 0u;
++                bool _include_ui_metadata = false;
++                Vector<UI::GameUIHandle> _widget_handles;
++                // Trusted weak-run/step/Scene validator. Called on Main only before readback is queued.
++                std::function<bool()> _ui_source_valid;
+             };
+ 
+             AutomationResult Request(const RequestOptions &options);
+@@ -48,6 +57,7 @@
+             AutomationResult Read(u64 capture_id, u64 max_bytes) const;
+             AutomationResult Cancel(u64 capture_id);
+             void BeforeRender();
++            void AfterRender();
+             void Tick();
+             void Shutdown();
+ 
+@@ -98,6 +108,16 @@
+                 u32 _previous_width = 0u;
+                 u32 _previous_height = 0u;
+                 bool _camera_applied = false;
++                bool _include_ui_metadata = false;
++                Vector<UI::GameUIHandle> _widget_handles;
++                std::function<bool()> _ui_source_valid;
++                std::weak_ptr<SceneManagement::SceneLifetimeReference> _ui_scene_lifetime;
++                ObjectId _ui_scene_id = kInvalidObjectId;
++                ObjectId _ui_previous_camera_id = kInvalidObjectId;
++                ObjectId _ui_selected_camera_id = kInvalidObjectId;
++                u64 _ui_source_graphics_frame = 0u;
++                AutomationObject _ui_metadata;
++                Ref<Render::RenderTexture> _ui_capture_target;
+             };
+ 
+             static const char *StateToString(EState state);
+@@ -106,6 +126,8 @@
+             bool ResolveCamera(const Job &job, Render::Camera *&camera, AutomationError &error) const;
+             void RestoreCamera(Job &job);
+             void BeginCapture(Job &job);
++            bool IsUISourceCurrent(const Job &job) const;
++            bool TryCompleteUICapture(Job &job);
+             void FailJob(Job &job, String code, String message);
+             void CompleteJob(Job &job, String code, String message);
+             void PruneCompletedJobs();
+diff --git a/Editor/Src/Automation/ViewCaptureService.cpp b/Editor/Src/Automation/ViewCaptureService.cpp
+--- a/Editor/Src/Automation/ViewCaptureService.cpp
++++ b/Editor/Src/Automation/ViewCaptureService.cpp
+@@ -1,4 +1,5 @@
+ #include "Automation/ViewCaptureService.h"
++#include "Automation/AutomationJson.h"
+ 
+ #include "EditorApp.h"
+ #include "Framework/Common/Application.h"
+@@ -12,11 +13,14 @@
+ #include "Render/RenderPipeline.h"
+ #include "Scene/Component.h"
+ #include "Scene/Scene.h"
++#include "UI/WidgetObservation.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <cctype>
++#include <format>
+ #include <fstream>
+-#include <format>
++#include <set>
+ 
+ namespace Ailu
+ {
+@@ -200,6 +204,23 @@
+                 _active_id = 0u;
+             }
+ 
++            if (options._include_ui_metadata)
++            {
++                if (options._view_kind != EViewKind::kGame || options._widget_handles.empty() || options._widget_handles.size() > 128u ||
++                    !options._ui_source_valid)
++                {
++                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
++                                                  "UI capture requires game view, 1..128 explicit full widget handles and a trusted run validator");
++                }
++                std::set<std::pair<u32, u32>> handles;
++                for (const auto &handle: options._widget_handles)
++                {
++                    if (!handle.IsValid() || handle._generation == 0u || !handles.emplace(handle._index, handle._generation).second)
++                    {
++                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "UI capture widget handles must be valid and unique");
++                    }
++                }
++            }
+             Job job;
+             job._id = _next_id++;
+             job._view_kind = options._view_kind;
+@@ -215,6 +236,19 @@
+                 return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
+             job._scene_guid = scene->AssetGuid().ToString();
+             job._scene_revision = scene->EditRevision();
++            job._include_ui_metadata = options._include_ui_metadata;
++            if (job._include_ui_metadata)
++            {
++                job._widget_handles = options._widget_handles;
++                job._ui_source_valid = options._ui_source_valid;
++                job._ui_scene_lifetime = scene->LifetimeReference();
++                job._ui_scene_id = scene->ID();
++                job._ui_metadata = {{"available", AutomationValue(false)}, {"reason", AutomationValue("waiting_render")}};
++                if (!IsUISourceCurrent(job))
++                {
++                    return AutomationResult::Fail(AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
++                }
++            }
+ 
+             Render::Camera *camera = nullptr;
+             AutomationError resolve_error;
+@@ -252,6 +286,11 @@
+             if (found == _jobs.end() || found->second._state != EState::kWaitingForRender)
+                 return;
+             Job &job = found->second;
++            if (job._include_ui_metadata && !IsUISourceCurrent(job))
++            {
++                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
++                return;
++            }
+             Render::Camera *camera = nullptr;
+             AutomationError error;
+             if (!ResolveCamera(job, camera, error))
+@@ -262,6 +301,11 @@
+ 
+             job._previous_camera = Render::Camera::sCurrent;
+             job._selected_camera = camera;
++            if (job._include_ui_metadata)
++            {
++                job._ui_previous_camera_id = job._previous_camera != nullptr ? job._previous_camera->ID() : kInvalidObjectId;
++                job._ui_selected_camera_id = camera->ID();
++            }
+             const auto previous_size = camera->OutputSize();
+             job._previous_width = previous_size.x;
+             job._previous_height = previous_size.y;
+@@ -272,6 +316,114 @@
+             job._state = EState::kWaitingCapture;
+         }
+ 
++        bool ViewCaptureService::IsUISourceCurrent(const Job &job) const
++        {
++            const auto lifetime = job._ui_scene_lifetime.lock();
++            const auto *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
++            return Application::Instance() != nullptr && Application::IsMainThread() && scene != nullptr &&
++                   SceneManagement::SceneMgr::Get().ActiveScene() == scene && scene->ID() == job._ui_scene_id &&
++                   scene->AssetGuid().ToString() == job._scene_guid && job._ui_source_valid && job._ui_source_valid();
++        }
++
++        void ViewCaptureService::AfterRender()
++        {
++            const auto found = _jobs.find(_active_id);
++            if (found == _jobs.end() || !found->second._include_ui_metadata || found->second._state != EState::kWaitingCapture)
++            {
++                return;
++            }
++            Job &job = found->second;
++            if (!IsUISourceCurrent(job))
++            {
++                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
++                return;
++            }
++            auto *ui = UI::GameUIService::Get();
++            auto *pipeline = Render::RenderPipeline::Instance();
++            auto *scene_target = pipeline != nullptr ? pipeline->GetTarget(0) : nullptr;
++            auto *target = pipeline != nullptr ? pipeline->GetGameViewOutput() : nullptr;
++            auto *camera = dynamic_cast<Render::Camera *>(ObjectRegister::Get().Find(job._ui_selected_camera_id));
++            // These are the actual just-returned RenderPipeline::Render GameUIComposite predicates, not cached-target presence alone.
++            if (Application::Get().IsOffscreen() || ui == nullptr || !ui->HasWidgets() || scene_target == nullptr || target == nullptr || camera == nullptr ||
++                Render::Camera::sCurrent != camera || ui->ViewContext()._output != target || target->Width() != scene_target->Width() ||
++                target->Height() != scene_target->Height() || target->Width() != job._width || target->Height() != job._height)
++            {
++                FailJob(job, AutomationErrors::kCaptureNotReady, "Current frame has no verified GameView UI composite");
++                return;
++            }
++            UI::GameUIObservationRequest request;
++            request._scene = SceneManagement::SceneMgr::Get().ActiveScene();
++            request._widget_handles = job._widget_handles;
++            request._has_widget_whitelist = true;
++            request._max_widgets = static_cast<u32>(job._widget_handles.size());
++            request._max_elements = 1024u;
++            const auto observation = ui->Inspect(request);
++            if (!observation._available)
++            {
++                if (observation._reason == "not_ready")
++                {
++                    job._ui_metadata["reason"] = AutomationValue("layout_not_ready");
++                    return;// The normal next frame may complete layout; never advance UI or Scene here.
++                }
++                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture observation is stale: " + observation._reason);
++                return;
++            }
++            if (observation._truncated || observation._widgets.size() != job._widget_handles.size())
++            {
++                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture requires complete selected widget observations");
++                return;
++            }
++            const u64 application_frame = Application::Get().GetFrameCount();
++            AutomationArray widgets;
++            for (const auto &widget: observation._widgets)
++            {
++                const auto &layout = widget._tree._layout;
++                if (!layout._ready || !layout._has_frame_index)
++                {
++                    job._ui_metadata["reason"] = AutomationValue("layout_not_ready");
++                    return;
++                }
++                if (!widget._has_origin_revision || widget._asset_guid.IsEmpty() || layout._frame_index > application_frame || widget._tree._truncated)
++                {
++                    FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture lacks an exact source asset or completed layout identity");
++                    return;
++                }
++                widgets.emplace_back(
++                        AutomationObject{{"widget_handle", AutomationValue(AutomationObject{{"index", AutomationValue(widget._handle._index)},
++                                                                                            {"generation", AutomationValue(widget._handle._generation)}})},
++                                         {"asset_guid", AutomationValue(widget._asset_guid.ToString())},
++                                         {"origin_asset_revision", AutomationValue(widget._origin_asset_revision)},
++                                         {"origin_snapshot_revision", AutomationValue(widget._origin_snapshot_revision)},
++                                         {"layout_revision", AutomationValue(layout._revision)},
++                                         {"layout_frame_index", AutomationValue(layout._frame_index)},
++                                         {"layout_ready", AutomationValue(true)},
++                                         {"visible", AutomationValue(widget._visible)}});
++            }
++            job._ui_capture_target = std::dynamic_pointer_cast<Render::RenderTexture>(target->SharedFromThis());
++            if (job._ui_capture_target == nullptr || Render::g_pGfxContext == nullptr)
++            {
++                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture target ownership or graphics context is unavailable");
++                return;
++            }
++            job._render_frame = application_frame;
++            job._scene_revision = request._scene->EditRevision();
++            job._camera_name = camera->Name();
++            job._camera_position = camera->Position();
++            job._camera_forward = camera->Forward();
++            job._camera_orthographic = camera->Type() == Render::ECameraType::kOrthographic;
++            job._camera_size = camera->Size();
++            job._camera_near = camera->Near();
++            job._camera_far = camera->Far();
++            job._ui_source_graphics_frame = Render::GraphicsContext::Get().GetFrameCount();
++            job._ui_metadata = {{"available", AutomationValue(false)},
++                                {"reason", AutomationValue("waiting_readback")},
++                                {"source_application_frame", AutomationValue(application_frame)},
++                                {"source_graphics_frame", AutomationValue(job._ui_source_graphics_frame)},
++                                {"widgets", AutomationValue(std::move(widgets))}};
++            // No callbacks, UI mutation or Present occurs between this value sample and the ordered readback command.
++            BeginCapture(job);
++        }
++
+         void ViewCaptureService::BeginCapture(Job &job)
+         {
+             if (Render::g_pGfxContext == nullptr)
+@@ -281,9 +433,10 @@
+             }
+             Render::RenderPipeline *pipeline = Render::RenderPipeline::Instance();
+             // The game view must capture the HUD-composited surface that GameView actually displays.
+-            Render::RenderTexture *target = pipeline != nullptr
+-                ? (job._view_kind == EViewKind::kGame ? pipeline->GetGameViewTarget() : pipeline->GetTarget(0))
+-                : nullptr;
++            Render::RenderTexture *target =
++                    job._include_ui_metadata
++                            ? job._ui_capture_target.get()
++                            : (pipeline != nullptr ? (job._view_kind == EViewKind::kGame ? pipeline->GetGameViewTarget() : pipeline->GetTarget(0)) : nullptr);
+             if (target == nullptr || target->Width() == 0u || target->Height() == 0u)
+             {
+                 FailJob(job, AutomationErrors::kEditorNotReady, "view render target is unavailable");
+@@ -314,7 +467,7 @@
+             desc._output_format = Render::EImageCaptureOutputFormat::kPng;
+             desc._output_directory = root.wstring();
+             desc._file_prefix = std::format("view_{}", job._id);
+-            desc._write_manifest = false;
++            desc._write_manifest = job._include_ui_metadata;
+             // Capture the displayed camera output. Renderer presentation is display-linear; HUD output is already sRGB encoded.
+             desc._tone_map_hdr = false;
+ 
+@@ -341,6 +494,94 @@
+             job._state = EState::kCapturing;
+         }
+ 
++        bool ViewCaptureService::TryCompleteUICapture(Job &job)
++        {
++            // ImageCapture commits its completed state before writing the final manifest. Missing/partial files are pending, not proof of completion.
++            const auto manifest_path = job._output_directory / "capture.json";
++            std::error_code error;
++            const auto manifest_size = std::filesystem::file_size(manifest_path, error);
++            if (error || manifest_size == 0u || manifest_size > 64u * 1024u)
++            {
++                return false;
++            }
++            Vector<u8> bytes;
++            String read_error;
++            if (!ReadFileBytes(manifest_path, bytes, read_error))
++            {
++                return false;
++            }
++            AutomationValue parsed;
++            if (!AutomationJson::Read(StringView(reinterpret_cast<const char *>(bytes.data()), bytes.size()), parsed) || !parsed.IsObject())
++            {
++                return false;
++            }
++            const auto &manifest = parsed.AsObject();
++            const auto state = manifest.find("state");
++            const auto format = manifest.find("output_format");
++            const auto count = manifest.find("frame_count");
++            const auto width = manifest.find("width");
++            const auto height = manifest.find("height");
++            const auto frames = manifest.find("frames");
++            if (state == manifest.end() || !state->second.IsString() || state->second.AsString() != "completed" || format == manifest.end() ||
++                !format->second.IsString() || format->second.AsString() != "png" || count == manifest.end() || !count->second.IsInt() ||
++                count->second.AsUInt() != 1u || width == manifest.end() || !width->second.IsInt() || height == manifest.end() || !height->second.IsInt() ||
++                frames == manifest.end() || !frames->second.IsArray() || frames->second.AsArray().size() != 1u || !frames->second.AsArray().front().IsObject())
++            {
++                return false;
++            }
++            const auto &frame = frames->second.AsArray().front().AsObject();
++            const auto index = frame.find("capture_index");
++            const auto engine_frame = frame.find("engine_frame");
++            const auto file = frame.find("file");
++            const String expected_file = std::format("view_{}_{:04}.png", job._id, 0u);
++            if (index == frame.end() || !index->second.IsInt() || index->second.AsUInt() != 0u || engine_frame == frame.end() ||
++                !engine_frame->second.IsInt() || file == frame.end() || !file->second.IsString() || file->second.AsString() != expected_file)
++            {
++                return false;
++            }
++            if (engine_frame->second.AsUInt() != job._ui_source_graphics_frame || width->second.AsUInt() != job._width ||
++                height->second.AsUInt() != job._height)
++            {
++                job._ui_metadata["readback_engine_frame"] = engine_frame->second;
++                FailJob(job, AutomationErrors::kCaptureNotReady, "ImageCapture receipt does not match the sampled GameView render frame or source extent");
++                return true;
++            }
++            const auto image_path = job._output_directory / expected_file;
++            std::ifstream image_file(image_path, std::ios::binary);
++            std::array<u8, 24u> header{};
++            if (!image_file.read(reinterpret_cast<char *>(header.data()), static_cast<std::streamsize>(header.size())))
++            {
++                return false;
++            }
++            constexpr std::array<u8, 8u> kPngSignature{137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u};
++            const auto png_uint = [&header](size_t offset)
++            { return (u32(header[offset]) << 24u) | (u32(header[offset + 1u]) << 16u) | (u32(header[offset + 2u]) << 8u) | u32(header[offset + 3u]); };
++            if (!std::equal(kPngSignature.begin(), kPngSignature.end(), header.begin()) || header[12] != 'I' || header[13] != 'H' || header[14] != 'D' ||
++                header[15] != 'R' || png_uint(16u) != job._width || png_uint(20u) != job._height)
++            {
++                FailJob(job, AutomationErrors::kCaptureNotReady, "Completed UI capture PNG does not match its recorded source extent");
++                return true;
++            }
++            job._files = {ToChar(image_path.wstring())};
++            job._ui_metadata["available"] = AutomationValue(true);
++            job._ui_metadata["reason"] = AutomationValue("");
++            job._ui_metadata["readback_engine_frame"] = engine_frame->second;
++            job._ui_metadata["capture_index"] = AutomationValue(0u);
++            job._ui_metadata["width"] = width->second;
++            job._ui_metadata["height"] = height->second;
++            job._ui_metadata["file"] = AutomationValue(job._files.front());
++            job._ui_metadata["manifest"] = AutomationValue(ToChar(manifest_path.wstring()));
++            job._state = EState::kCompleted;
++            RestoreCamera(job);
++            job._ui_capture_target.reset();
++            job._ui_source_valid = {};
++            if (_active_id == job._id)
++            {
++                _active_id = 0u;
++            }
++            return true;
++        }
++
+         void ViewCaptureService::Tick()
+         {
+             if (_active_id != 0u)
+@@ -354,7 +595,7 @@
+                 {
+                     Job &job = found->second;
+                     const u64 frame = Application::Get().GetFrameCount();
+-                    if (job._state == EState::kWaitingCapture && frame > job._render_frame)
++                    if (job._state == EState::kWaitingCapture && !job._include_ui_metadata && frame > job._render_frame)
+                         BeginCapture(job);
+                     else if (job._state == EState::kCapturing)
+                     {
+@@ -363,7 +604,14 @@
+                         switch (status._state)
+                         {
+                             case Render::EImageCaptureState::kCompleted:
+-                                CompleteJob(job, "", "");
++                                if (job._include_ui_metadata)
++                                {
++                                    TryCompleteUICapture(job);// Completion can precede the final manifest write; keep waiting within the original timeout.
++                                }
++                                else
++                                {
++                                    CompleteJob(job, "", "");
++                                }
+                                 break;
+                             case Render::EImageCaptureState::kFailed:
+                                 FailJob(job, AutomationErrors::kCommandFailed,
+@@ -372,6 +620,13 @@
+                             case Render::EImageCaptureState::kCancelled:
+                                 job._state = EState::kCancelled;
+                                 RestoreCamera(job);
++                                job._ui_capture_target.reset();
++                                job._ui_source_valid = {};
++                                if (job._include_ui_metadata)
++                                {
++                                    job._ui_metadata["available"] = AutomationValue(false);
++                                    job._ui_metadata["reason"] = AutomationValue("cancelled");
++                                }
+                                 _active_id = 0u;
+                                 break;
+                             default:
+@@ -394,6 +649,22 @@
+         {
+             if (!job._camera_applied || job._selected_camera == nullptr)
+                 return;
++            if (job._include_ui_metadata)
++            {
++                // ECS cameras are values, not shared owners. Resolve their native ObjectId before touching a possibly replaced camera.
++                auto *selected = dynamic_cast<Render::Camera *>(ObjectRegister::Get().Find(job._ui_selected_camera_id));
++                auto *previous = dynamic_cast<Render::Camera *>(ObjectRegister::Get().Find(job._ui_previous_camera_id));
++                if (Render::Camera::sCurrent == job._selected_camera)
++                {
++                    Render::Camera::sCurrent = previous;
++                }
++                if (selected != nullptr)
++                {
++                    selected->OutputSize(static_cast<u16>(job._previous_width), static_cast<u16>(job._previous_height));
++                }
++                job._camera_applied = false;
++                return;
++            }
+             if (Render::Camera::sCurrent == job._selected_camera)
+                 Render::Camera::sCurrent = job._previous_camera;
+             job._selected_camera->OutputSize(static_cast<u16>(job._previous_width),
+@@ -406,6 +677,13 @@
+             job._state = EState::kFailed;
+             job._error_code = std::move(code);
+             job._error_message = std::move(message);
++            job._ui_capture_target.reset();
++            job._ui_source_valid = {};
++            if (job._include_ui_metadata)
++            {
++                job._ui_metadata["available"] = AutomationValue(false);
++                job._ui_metadata["reason"] = AutomationValue(job._error_code);
++            }
+             if (job._session_id != 0u)
+                 Render::ImageCaptureService::Cancel(job._session_id);
+             RestoreCamera(job);
+@@ -541,6 +819,13 @@
+                 Render::ImageCaptureService::Cancel(job._session_id);
+             job._state = EState::kCancelled;
+             RestoreCamera(job);
++            job._ui_capture_target.reset();
++            job._ui_source_valid = {};
++            if (job._include_ui_metadata)
++            {
++                job._ui_metadata["available"] = AutomationValue(false);
++                job._ui_metadata["reason"] = AutomationValue("cancelled");
++            }
+             if (_active_id == job._id)
+                 _active_id = 0u;
+             return AutomationResult::Ok(BuildStatus(job));
+@@ -613,6 +898,10 @@
+             for (const String &file : job._files)
+                 files.emplace_back(AutomationValue(file));
+             result.emplace("files", AutomationValue(std::move(files)));
++            if (job._include_ui_metadata)
++            {
++                result.emplace("ui_metadata", AutomationValue(job._ui_metadata));
++            }
+             return AutomationValue(std::move(result));
+         }
+     }// namespace Editor
+diff --git a/Editor/Inc/EditorApp.h b/Editor/Inc/EditorApp.h
+--- a/Editor/Inc/EditorApp.h
++++ b/Editor/Inc/EditorApp.h
+@@ -111,6 +111,7 @@
+         class AutomationPipeServer;
+         class ViewCaptureService;
+         class AutomationVfxPreviewService;
++        class AutomationUIPreviewService;
+         class AutomationGameplayService;
+         class AgentDockService;
+ 
+@@ -279,6 +280,7 @@
+             ResourceReloadService _resource_reload_service;
+             Scope<ViewCaptureService> _view_capture_service;
+             Scope<AutomationVfxPreviewService> _vfx_preview_service;
++            Scope<AutomationUIPreviewService> _ui_preview_service;
+             Scope<GameplayRunSession> _gameplay_session;
+             Scope<AutomationGameplayService> _gameplay_service;
+             Scope<AgentDockService> _agent_dock_service;
+@@ -292,6 +294,7 @@
+             Delegate<>::Handle _automation_tick_handle = Delegate<>::kInvalidHandle;
+             Delegate<>::Handle _view_capture_tick_handle = Delegate<>::kInvalidHandle;
+             Delegate<>::Handle _view_capture_render_handle = Delegate<>::kInvalidHandle;
++            Delegate<>::Handle _automation_after_render_handle = Delegate<>::kInvalidHandle;
+             Delegate<>::Handle _gameplay_tick_handle = Delegate<>::kInvalidHandle;
+             Delegate<>::Handle _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
+             bool _is_resource_reload_configured = false;
+diff --git a/Editor/Src/EditorApp.cpp b/Editor/Src/EditorApp.cpp
+--- a/Editor/Src/EditorApp.cpp
++++ b/Editor/Src/EditorApp.cpp
+@@ -10,6 +10,7 @@
+ #include "Automation/PluginAutomationHost.h"
+ #include "Automation/ViewCaptureService.h"
+ #include "Automation/AutomationVfxPreviewService.h"
++#include "Automation/AutomationUIPreviewService.h"
+ #include "Common/Undo.h"
+ #include "Framework/Common/BuildIdentity.h"
+ #include "Framework/Common/Allocator.hpp"
+diff --git a/Editor/Src/Launcher/EditorAppProjectHandoff.cpp b/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
+--- a/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
++++ b/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
+@@ -11,6 +11,7 @@
+ #include "Automation/AutomationContentService.h"
+ #include "Automation/AutomationVfxService.h"
+ #include "Automation/AutomationUIService.h"
++#include "Automation/AutomationUIPreviewService.h"
+ #include "Automation/AutomationVfxPreviewService.h"
+ #include "Automation/AutomationEditorService.h"
+ #include "Automation/AutomationGameplayService.h"
+@@ -759,6 +760,10 @@
+ 
+             _vfx_preview_service = MakeScope<AutomationVfxPreviewService>();
+             _view_capture_service = MakeScope<ViewCaptureService>();
++            if (!is_cpu_only && UI::UIManager::Get() != nullptr)
++            {
++                _ui_preview_service = MakeScope<AutomationUIPreviewService>(*this);
++            }
+             _view_capture_tick_handle = _before_update.Subscribe([this]
+             {
+                 if (_view_capture_service)
+@@ -773,6 +778,17 @@
+                 if (_vfx_preview_service)
+                     _vfx_preview_service->BeforeRender();
+             });
++            _automation_after_render_handle = _after_render.Subscribe([this]
++            {
++                if (_view_capture_service)
++                {
++                    _view_capture_service->AfterRender();
++                }
++                if (_ui_preview_service)
++                {
++                    _ui_preview_service->Tick();
++                }
++            });
+ 
+             _automation_service = MakeScope<EditorAutomationService>();
+             _automation_service->Initialize();
+@@ -802,7 +818,11 @@
+                 AutomationSceneService::Register(_automation_service->Registry());
+                 AutomationAssetService::Register(_automation_service->Registry());
+                 AutomationContentService::Register(_automation_service->Registry());
+-                AutomationUIService::Register(_automation_service->Registry());
++                AutomationUIService::Register(_automation_service->Registry(), _gameplay_session.get());
++                if (_ui_preview_service)
++                {
++                    _ui_preview_service->Register(_automation_service->Registry());
++                }
+                 AutomationVfxService::Register(_automation_service->Registry(),
+                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
+                                                {
+@@ -918,6 +938,8 @@
+             _view_capture_tick_handle = Delegate<>::kInvalidHandle;
+             _before_render.Unsubscribe(_view_capture_render_handle);
+             _view_capture_render_handle = Delegate<>::kInvalidHandle;
++            _after_render.Unsubscribe(_automation_after_render_handle);
++            _automation_after_render_handle = Delegate<>::kInvalidHandle;
+             _before_update.Unsubscribe(_gameplay_tick_handle);
+             _gameplay_tick_handle = Delegate<>::kInvalidHandle;
+             _before_update.Unsubscribe(_agent_dock_tick_handle);
+@@ -965,6 +987,11 @@
+             }
+             if (_gameplay_session)
+                 _gameplay_session.reset();
++            if (_ui_preview_service)
++            {
++                _ui_preview_service->Shutdown();
++                _ui_preview_service.reset();
++            }
+             if (_vfx_preview_service)
+             {
+                 _vfx_preview_service->Shutdown();
+diff --git a/Test/CMakeLists.txt b/Test/CMakeLists.txt
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@ -1927,6 +1927,21 @@
+ add_custom_command(TARGET NativeUIAuthoringSmoke POST_BUILD
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:NativeUIAuthoringSmoke>"
+     VERBATIM)
++# S3 M2 uses the same production Automation support, without the M1 fixture main or an implicit test invocation.
++get_target_property(game_ui_observation_editor_sources NativeUIAuthoringSmoke SOURCES)
++list(FILTER game_ui_observation_editor_sources EXCLUDE REGEX "(^|/)NativeUIAuthoringSmoke[.]cpp$")
++add_executable(GameUIObservationSmoke EXCLUDE_FROM_ALL GameUIObservationSmoke.cpp ${game_ui_observation_editor_sources})
++ailu_configure_test_target(GameUIObservationSmoke)
++add_custom_command(TARGET GameUIObservationSmoke POST_BUILD
++    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIObservationSmoke>"
++    COMMAND ${CMAKE_COMMAND}
++        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
++        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
++        "-Dconfiguration=$<CONFIG>"
++        "-Ddestination=$<TARGET_FILE_DIR:GameUIObservationSmoke>"
++        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
++    VERBATIM)
++# GameUIObservationSmoke requires its explicit fresh task-artifact directory and the appropriate wrapper resource lock.
+ # Requires an explicit fresh directory under manifest.tests; invoke through the task CPU wrapper.
+ foreach(target IN ITEMS VfxSimulationSmoke VfxAuthoringSmoke)
+     add_custom_command(TARGET ${target} POST_BUILD
