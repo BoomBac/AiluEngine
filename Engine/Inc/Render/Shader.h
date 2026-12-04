@@ -260,7 +260,7 @@ namespace Ailu::Render
         inline static const u16 kRenderQueueEnd = 4000;
 
     public:
-        static Ref<Shader> Create(const WString &sys_path);
+        static Ref<Shader> Create(const WString &sys_path, StringView asset_uri = {});
         static void SetGlobalTexture(const String &name, Texture *texture);
         static void SetGlobalTexture(const String &name, RTHandle handle);
         static void SetGlobalBuffer(const String &name, ConstantBuffer *buffer);
@@ -469,7 +469,7 @@ namespace Ailu::Render
         };
         static bool ValidatePersistentGlobalTexture(Texture *texture);
     public:
-        static Ref<ComputeShader> Create(const WString &sys_path, bool defer_compile = false);
+        static Ref<ComputeShader> Create(const WString &sys_path, bool defer_compile = false, StringView asset_uri = {});
         ComputeShader() = default;
         ComputeShader(const WString &sys_path);
         virtual ~ComputeShader() = default;

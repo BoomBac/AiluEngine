@@ -115,7 +115,7 @@ namespace
         const String persistent_uri = "project://Sdk/registered-tone.alasset";
         auto persistent = MakeScope<Asset>(persistent_guid, AudioClip::StaticType(), persistent_uri);
         persistent->_p_obj = persistent_clip;
-        persistent->_domain = EAssetDomain::kProject;
+        persistent->CandidateRecord()._domain = EAssetDomain::kProject;
         auto *persistent_asset = resources.RegisterAsset(std::move(persistent));
         Check(persistent_asset != nullptr, "persistent asset single registration succeeds");
         if (persistent_asset == nullptr) throw std::runtime_error("Persistent SDK asset registration failed");

@@ -465,7 +465,6 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             Render::Camera::sCurrent = nullptr;
             resources.Drain();
             resources.UnmountProject(_output_root / "cache-fallback");
-            ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
             ResourceMgrProjectMountConfig mount;
             const Project &project = ProjectManager::Get().CurrentProject();
             mount._project_root = project.RootDirectory();
@@ -623,7 +622,6 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             ResourceMgr::Get().Drain();
             ResourceMgr::Get().UnmountProject(_output_root / "cache-fallback");
             Require(ProjectManager::Get().OpenProject(_project_b_file.wstring()), "could not leave Editor on the final private project after close smoke");
-            ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
             ResourceMgrProjectMountConfig mount;
             const Project &project = ProjectManager::Get().CurrentProject();
             mount._project_root = project.RootDirectory();
@@ -752,7 +750,6 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
                 if (!ProjectManager::Get().HasOpenedProject())
                 {
                     Require(ProjectManager::Get().OpenProject(_project_b_file.wstring()), "failed to restore a private project after lifecycle failure");
-                    ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
                     ResourceMgrProjectMountConfig mount;
                     const Project &project = ProjectManager::Get().CurrentProject();
                     mount._project_root = project.RootDirectory();

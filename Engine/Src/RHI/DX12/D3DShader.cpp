@@ -8,7 +8,6 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/FileManager.h"
-#include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
@@ -131,22 +130,6 @@ namespace Ailu::RHI::DX12
             }, asynchronous);
             if (!asynchronous) future.Get();
             return future;
-        }
-
-        String ResolveComputeRecipeUri(const WString &source_path, Object *shader)
-        {
-            String logical_uri = ResourceMgr::Get().GetAssetPath(shader);
-            if (!logical_uri.empty())
-                return logical_uri;
-            Path asset_path(source_path);
-            for (const auto extension : {L".alasset", L".alcp"})
-            {
-                asset_path.replace_extension(extension);
-                logical_uri = ResourceMgr::GetAssetUri(asset_path);
-                if (!logical_uri.empty() && FileManager::Exist(ResourceMgr::GetResSysPath(logical_uri)))
-                    return logical_uri;
-            }
-            return {};
         }
 
         Render::PsoKey HashComputeArtifactIdentity(std::span<const u8> root_signature,
@@ -679,7 +662,9 @@ namespace Ailu::RHI::DX12
 #pragma endregion
 
 #pragma region D3DShader
-    D3DShader::D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked) : Shader(sys_path, cooked == nullptr), _cooked(cooked)
+    D3DShader::D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked,
+                         const Vector<WString> &include_search_paths, String asset_uri)
+        : Shader(sys_path, cooked == nullptr), _cooked(cooked), _include_search_paths(include_search_paths), _asset_uri(std::move(asset_uri))
     {
         if (_cooked == nullptr)
         {
@@ -925,20 +910,20 @@ namespace Ailu::RHI::DX12
                 bool compile_succeed = true;
 #ifdef SHADER_DXC
                 compile_succeed &= CreateFromFileDXC(pass._vert_src_file, pass._vert_entry, RenderConstants::kVSModel_6_1,
-                                                      keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false, compile_mode);
+                                                      keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false, compile_mode, _include_search_paths);
                 compile_succeed &= CreateFromFileDXC(pass._pixel_src_file, pass._pixel_entry, RenderConstants::kPSModel_6_1,
-                                                      keyword_defines, tmp_p_pblob, tmp_p_preflect, dependency_files, false, compile_mode);
+                                                      keyword_defines, tmp_p_pblob, tmp_p_preflect, dependency_files, false, compile_mode, _include_search_paths);
                 if (!pass._geometry_entry.empty())
                     compile_succeed &= CreateFromFileDXC(pass._geom_src_file, pass._geometry_entry, RenderConstants::kGSModel_6_1,
-                                                          keyword_defines, tmp_p_gblob, tmp_p_greflect, dependency_files, false, compile_mode);
+                                                          keyword_defines, tmp_p_gblob, tmp_p_greflect, dependency_files, false, compile_mode, _include_search_paths);
 #else
                 compile_succeed &= CreateFromFileFXC(pass._vert_src_file, pass._vert_entry, RenderConstants::kVSModel_5_0,
-                                                      keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false);
+                                                      keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false, _include_search_paths);
                 compile_succeed &= CreateFromFileFXC(pass._pixel_src_file, pass._pixel_entry, RenderConstants::kPSModel_5_0,
-                                                      keyword_defines, tmp_p_pblob, tmp_p_preflect, dependency_files, false);
+                                                      keyword_defines, tmp_p_pblob, tmp_p_preflect, dependency_files, false, _include_search_paths);
                 if (!pass._geometry_entry.empty())
                     compile_succeed &= CreateFromFileFXC(pass._geom_src_file, pass._geometry_entry, RenderConstants::kGSModel_5_0,
-                                                          keyword_defines, tmp_p_gblob, tmp_p_greflect, dependency_files, false);
+                                                          keyword_defines, tmp_p_gblob, tmp_p_greflect, dependency_files, false, _include_search_paths);
 #endif
                 if (compile_succeed && tmp_p_vreflect != nullptr && tmp_p_preflect != nullptr)
                 {
@@ -1035,6 +1020,7 @@ namespace Ailu::RHI::DX12
         const auto &element = _pass_elements[pass_index]._variants.at(variant_hash);
         auto snapshot = MakeRef<D3DGraphicsShaderSnapshot>();
         snapshot->_content = Render::BuildGraphicsShaderContentIdentity(artifact);
+        snapshot->_asset_uri = _asset_uri;
         snapshot->_vertex_shader = element._p_vblob;
         snapshot->_pixel_shader = element._p_pblob;
         snapshot->_geometry_shader = element._p_gblob;
@@ -1301,7 +1287,8 @@ namespace Ailu::RHI::DX12
 #pragma region D3DComputeShader
     //-------------------------------------------------------------------------------D3DComputeShader---------------------------------------------------------------------------
     D3DComputeShader::D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked,
-                                       bool defer_compile) : ComputeShader(sys_path), _cooked(cooked)
+                                       bool defer_compile, const Vector<WString> &include_search_paths, String asset_uri)
+        : ComputeShader(sys_path), _cooked(cooked), _include_search_paths(include_search_paths), _asset_uri(std::move(asset_uri))
     {
         if (_cooked == nullptr)
         {
@@ -1531,12 +1518,12 @@ namespace Ailu::RHI::DX12
 #ifdef SHADER_DXC
                 compile_succeed = CreateFromFileDXC(_src_file_path, _kernels[kernel_index]._name,
                                                     shader_model, macros, tmp_blob, tmp_reflection,
-                                                    dependency_files, false, compile_mode);
+                                                    dependency_files, false, compile_mode, _include_search_paths);
 #else
                 if (!is_inline_ray_tracing)
                     compile_succeed = CreateFromFileFXC(_src_file_path, _kernels[kernel_index]._name,
                                                         RenderConstants::kCSModel_5_0, macros, tmp_blob, tmp_reflection,
-                                                        dependency_files, false);
+                                                        dependency_files, false, _include_search_paths);
 #endif
                 if (compile_succeed && tmp_reflection != nullptr)
                 {
@@ -1641,7 +1628,7 @@ namespace Ailu::RHI::DX12
         d3d_variant._pso_future = QueueComputePso(context, d3d_variant._p_blob, d3d_variant._p_sig,
             compute_key, _src_file_path, _kernels[kernel_index]._name, variant_hash, kernel_variant._bind_res_infos);
         _is_valid = true;
-        d3d_variant._capture_recipe = [uri = ResolveComputeRecipeUri(_src_file_path, this), name = _kernels[kernel_index]._name,
+        d3d_variant._capture_recipe = [uri = _asset_uri, name = _kernels[kernel_index]._name,
             kernel_index, variant_hash, keywords = kernel_variant._active_keywords, artifact, compute_key]
         {
             CaptureComputeRecipe(uri, name, kernel_index, variant_hash, keywords, artifact._root_signature_blob,
@@ -1832,7 +1819,7 @@ namespace Ailu::RHI::DX12
                 cs_ele._bind_res_infos = std::move(cs_ele._temp_bind_res_infos);
                 _is_valid = true;
                 if (_cooked == nullptr)
-                    d3d_ele._capture_recipe = [uri = ResolveComputeRecipeUri(_src_file_path, this), name = _kernels[kernel_index]._name,
+                    d3d_ele._capture_recipe = [uri = _asset_uri, name = _kernels[kernel_index]._name,
                         kernel_index, variant_hash, keywords = _kernels[kernel_index]._variants.at(variant_hash)._active_keywords,
                         signature_bytes, bytecode, group_size = _kernels[kernel_index]._thread_num, compute_key]
                     {

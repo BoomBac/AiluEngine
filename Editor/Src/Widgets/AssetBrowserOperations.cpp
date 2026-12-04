@@ -606,151 +606,29 @@ return script
 
         bool AssetBrowserOperations::RenameAsset(Asset *asset, const String &new_name)
         {
-            if (asset == nullptr)
-                return false;
-
             const String name = TrimNameCopy(new_name);
-            if (name.empty())
-                return false;
-            if (PathUtils::GetFileName(asset->_asset_path) == name)
-                return true;
-
-            const String old_asset_path = asset->_asset_path;
-            const Path old_sys_path = ResourceMgr::GetResSysPath(old_asset_path);
-            const String new_asset_path = AppendChildAssetPath(ResourceMgr::GetAssetUri(old_sys_path.parent_path()),
-                                                               name + PathUtils::ToUtf8(old_sys_path.extension()));
-            const Path new_sys_path = ResourceMgr::GetResSysPath(new_asset_path);
-            if (ResourceMgr::Get().GetAsset(new_asset_path) != nullptr || fs::exists(new_sys_path))
-                return false;
-
-            std::error_code rename_error;
-            fs::rename(old_sys_path, new_sys_path, rename_error);
-            if (rename_error)
-            {
-                LOG_WARNING("AssetBrowser: rename file failed, {}", rename_error.message());
-                return false;
-            }
-            if (!ResourceMgr::Get().RenameAsset(asset, name))
-            {
-                std::error_code rollback_error;
-                fs::rename(new_sys_path, old_sys_path, rollback_error);
-                if (rollback_error)
-                    LOG_WARNING("AssetBrowser: rename rollback failed, {}", rollback_error.message());
-                return false;
-            }
-
-            if (asset->_p_obj)
-                asset->_p_obj->Name(name);
-            RewriteAssetHeaderName(new_sys_path, name);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return asset != nullptr && !name.empty() && ResourceMgr::Get().RenameAsset(asset, name);
         }
 
         bool AssetBrowserOperations::RenameFolder(const fs::path &folder, const String &new_name)
         {
             const String name = TrimNameCopy(new_name);
-            if (name.empty())
-                return false;
-
-            const fs::path old_path = folder;
-            if (!fs::exists(old_path) || !fs::is_directory(old_path))
-                return false;
-            if (old_path.filename().string() == name)
-                return true;
-
-            const fs::path new_path = old_path.parent_path() / PathUtils::FromUtf8(name);
-            if (fs::exists(new_path))
-                return false;
-
-            AssetBrowserContent content;
-            const String old_dir_asset_path = ResourceMgr::GetAssetUri(old_path);
-            const String new_dir_asset_path = ResourceMgr::GetAssetUri(new_path);
-            auto nested_assets = content.CollectAssetsUnderDirectory(old_dir_asset_path);
-
-            std::error_code rename_error;
-            fs::rename(old_path, new_path, rename_error);
-            if (rename_error)
+            if (name.empty() || HasInvalidFileNameChars(name))
             {
-                LOG_WARNING("AssetBrowser: rename folder failed, {}", rename_error.message());
                 return false;
             }
-
-            const String old_prefix = NormalizeLogicalDirectoryPath(old_dir_asset_path);
-            for (auto *asset: nested_assets)
-            {
-                String asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
-                if (asset_path.compare(0, old_prefix.size(), old_prefix) != 0)
-                    continue;
-                String suffix = asset_path.substr(old_prefix.size());
-                String new_asset_path = AppendChildAssetPath(new_dir_asset_path, suffix);
-                if (!ResourceMgr::Get().MoveAsset(asset, new_asset_path))
-                    LOG_WARNING("AssetBrowser: move asset {} to {} failed after folder rename.",
-                                asset->_asset_path, new_asset_path);
-            }
-
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            const fs::path destination = folder.parent_path() / PathUtils::FromUtf8(name);
+            return ResourceMgr::Get().MoveAssetDirectory(ResourceMgr::GetAssetUri(folder), ResourceMgr::GetAssetUri(destination));
         }
 
         bool AssetBrowserOperations::DeleteAsset(Asset *asset)
         {
-            if (asset == nullptr)
-                return false;
-
-            const Path asset_sys_path = ResourceMgr::GetResSysPath(asset->_asset_path);
-            std::error_code remove_error;
-            const bool removed = fs::remove(asset_sys_path, remove_error);
-            if (remove_error)
-            {
-                LOG_WARNING("AssetBrowser: delete asset file failed, {}", remove_error.message());
-                return false;
-            }
-            if (!removed)
-            {
-                std::error_code exists_error;
-                if (fs::exists(asset_sys_path, exists_error))
-                {
-                    LOG_WARNING("AssetBrowser: delete asset file failed, file was not removed.");
-                    return false;
-                }
-                if (exists_error)
-                {
-                    LOG_WARNING("AssetBrowser: check asset file failed, {}", exists_error.message());
-                    return false;
-                }
-                LOG_INFO("AssetBrowser: asset file {} was already absent, removing stale registration.",
-                         PathUtils::ToUtf8(asset_sys_path));
-            }
-
-            ResourceMgr::Get().DeleteAsset(asset);
-            ResourceMgr::Get().Tick(0.0f);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().DeleteAsset(asset);
         }
 
         bool AssetBrowserOperations::DeleteFolder(const fs::path &folder)
         {
-            const fs::path folder_path = folder;
-            if (!fs::exists(folder_path) || !fs::is_directory(folder_path))
-                return false;
-
-            AssetBrowserContent content;
-            const String dir_asset_path = ResourceMgr::GetAssetUri(folder_path);
-            auto assets_to_delete = content.CollectAssetsUnderDirectory(dir_asset_path);
-
-            std::error_code remove_error;
-            fs::remove_all(folder_path, remove_error);
-            if (remove_error)
-            {
-                LOG_WARNING("AssetBrowser: delete folder failed, {}", remove_error.message());
-                return false;
-            }
-
-            for (auto *asset: assets_to_delete)
-                ResourceMgr::Get().DeleteAsset(asset);
-            ResourceMgr::Get().Tick(0.0f);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().DeleteAssetDirectory(ResourceMgr::GetAssetUri(folder));
         }
 
         bool AssetBrowserOperations::CreateFolder(const fs::path &directory, const String &name)
@@ -769,48 +647,26 @@ return script
 
         bool AssetBrowserOperations::MoveAssets(const Vector<Asset *> &assets, const fs::path &target_directory)
         {
-            if (assets.empty() || !fs::exists(target_directory) || !fs::is_directory(target_directory))
+            if (assets.empty() || !fs::is_directory(target_directory))
+            {
                 return false;
-
+            }
             bool moved_any = false;
-            for (auto *asset: assets)
+            for (Asset *asset : assets)
             {
                 if (asset == nullptr)
+                {
                     continue;
-
-                const fs::path source_path(ResourceMgr::GetResSysPath(asset->_asset_path));
-                if (!fs::exists(source_path) || !fs::is_regular_file(source_path))
-                    continue;
-                if (source_path.parent_path() == target_directory)
+                }
+                const Path source = ResourceMgr::GetResSysPath(asset->Record()._uri);
+                if (source.parent_path() == target_directory)
                 {
                     moved_any = true;
                     continue;
                 }
-
-                fs::path target_path = MakeUniqueTransferPath(target_directory, source_path);
-
-                const String target_asset_path = GetAssetPathForSystemPath(target_path);
-                std::error_code rename_error;
-                fs::rename(source_path, target_path, rename_error);
-                if (rename_error)
-                {
-                    LOG_WARNING("AssetBrowser: move asset failed, {}", rename_error.message());
-                    continue;
-                }
-
-                if (!ResourceMgr::Get().MoveAsset(asset, target_asset_path))
-                {
-                    std::error_code rollback_error;
-                    fs::rename(target_path, source_path, rollback_error);
-                    if (rollback_error)
-                        LOG_WARNING("AssetBrowser: move rollback failed, {}", rollback_error.message());
-                    continue;
-                }
-                moved_any = true;
+                const Path target = MakeUniqueTransferPath(target_directory, source);
+                moved_any = ResourceMgr::Get().MoveAsset(asset, GetAssetPathForSystemPath(target)) || moved_any;
             }
-
-            if (moved_any)
-                ResourceMgr::Get().SaveAllUnsavedAssets();
             return moved_any;
         }
 
@@ -825,7 +681,7 @@ return script
                 if (asset == nullptr)
                     continue;
 
-                const fs::path source_path(ResourceMgr::GetResSysPath(asset->_asset_path));
+                const fs::path source_path(ResourceMgr::GetResSysPath(asset->Record()._uri));
                 if (!fs::exists(source_path) || !fs::is_regular_file(source_path))
                     continue;
 
@@ -848,7 +704,7 @@ return script
                 }
 
                 const String target_asset_path = GetAssetPathForSystemPath(target_path);
-                if (ResourceMgr::Get().Load(target_asset_path, nullptr, asset->_asset_type) == nullptr)
+                if (ResourceMgr::Get().Load(target_asset_path, nullptr, asset->Record()._type) == nullptr)
                 {
                     std::error_code remove_error;
                     fs::remove(target_path, remove_error);

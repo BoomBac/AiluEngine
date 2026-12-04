@@ -68,14 +68,10 @@ namespace Ailu
             Scene *scene = ResolveScene(context);
             if (scene == nullptr)
                 return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            if (Asset *asset = ResourceMgr::Get().GetLinkedAsset(scene); asset != nullptr)
             {
-                Asset *asset = it->second.get();
-                if (asset != nullptr && asset->_p_obj.get() == static_cast<Object *>(scene))
-                {
-                    ResourceMgr::Get().SaveAsset(asset);
-                    return {true, "", ""};
-                }
+                ResourceMgr::Get().SaveAsset(asset);
+                return {true, "", ""};
             }
             return {false, AutomationErrors::kAssetNotFound, "active scene is not registered as an asset"};
         }

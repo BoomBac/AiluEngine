@@ -27,6 +27,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 class ScriptSceneGuard
@@ -103,11 +104,11 @@ namespace
     ECS::ScriptComponent &AddScript(SceneManagement::Scene &scene, ECS::Entity entity, const String &path)
     {
         const Guid script_guid = Guid::Generate();
-        const String asset_path = "Runtime/script_" + script_guid.ToString() + ".alasset";
-        auto asset = MakeScope<Asset>(script_guid, ScriptAsset::StaticType(), asset_path);
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(path);
-        ResourceMgr::Get().RegisterAsset(std::move(asset));
+        const String runtime_id = "runtime://script-regression/" + script_guid.ToString();
+        if (!ResourceMgr::Get().RegisterRuntimeResource(runtime_id, MakeRef<ScriptAsset>(path), script_guid)._success)
+        {
+            throw std::runtime_error("Generated script registration failed");
+        }
         return scene.GetRegister().AddComponent<ECS::ScriptComponent>(entity, script_guid);
     }
 } // namespace

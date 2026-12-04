@@ -358,7 +358,7 @@ namespace Ailu::Editor::VfxAuthoring
                     if (!renderer._material_guid.IsEmpty())
                     {
                         Asset *material = ResourceMgr::Get().GetAsset(renderer._material_guid);
-                        if (material == nullptr || material->_asset_type != Render::Material::StaticType())
+                        if (material == nullptr || material->Record()._type != Render::Material::StaticType())
                         {
                             error = std::format("emitters[{}].renderers[{}].material_guid must refer to a registered Material asset", emitter_index,
                                                 renderer_index);
@@ -368,7 +368,7 @@ namespace Ailu::Editor::VfxAuthoring
                     if (!renderer._texture_guid.IsEmpty())
                     {
                         Asset *texture = ResourceMgr::Get().GetAsset(renderer._texture_guid);
-                        if (texture == nullptr || texture->_asset_type != Render::Texture2D::StaticType())
+                        if (texture == nullptr || texture->Record()._type != Render::Texture2D::StaticType())
                         {
                             error = std::format("emitters[{}].renderers[{}].texture_guid must refer to a registered Texture2D asset", emitter_index,
                                                 renderer_index);
@@ -403,7 +403,8 @@ namespace Ailu::Editor::VfxAuthoring
             EditorCommandResult Validate(EditorCommandContext &) override
             {
                 Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
-                if (asset == nullptr || asset->_asset_type != VfxAsset::StaticType()) return {false, "asset_not_found", "VFX asset no longer exists"};
+                if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+                    return {false, "asset_not_found", "VFX asset no longer exists"};
                 const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(_asset_guid);
                 if (!_has_executed)
                 {
@@ -428,7 +429,8 @@ namespace Ailu::Editor::VfxAuthoring
             EditorCommandResult Apply(const VfxEffectDesc &description, bool undone)
             {
                 Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
-                if (asset == nullptr || asset->_asset_type != VfxAsset::StaticType()) return {false, "asset_not_found", "VFX asset no longer exists"};
+                if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+                    return {false, "asset_not_found", "VFX asset no longer exists"};
                 const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(_asset_guid);
                 u64 expected_revision = _expected_revision;
                 u64 expected_generation = _expected_snapshot_revision;
@@ -533,7 +535,8 @@ namespace Ailu::Editor::VfxAuthoring
 
     Result CommitPatch(Asset *asset, StringView patched_json, u64 expected_revision, u64 expected_snapshot_revision)
     {
-        if (asset == nullptr || asset->_asset_type != VfxAsset::StaticType()) return Failure("invalid_asset_type", "asset is not a registered VFX asset");
+        if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+            return Failure("invalid_asset_type", "asset is not a registered VFX asset");
         VfxEffectDesc before;
         String error;
         if (!ReadDescription(*asset, before, error)) return Failure("vfx_asset_invalid", error);
@@ -575,7 +578,7 @@ namespace Ailu::Editor::VfxAuthoring
 
     bool PublishDescription(Asset *asset, const VfxEffectDesc &description, u64 expected_revision, u64 expected_snapshot_revision, String &error)
     {
-        if (asset == nullptr || asset->_asset_type != VfxAsset::StaticType())
+        if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
         {
             error = "asset is not a registered VFX asset";
             return false;

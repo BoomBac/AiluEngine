@@ -79,12 +79,14 @@ public:
 
 ## Validation / Acceptance Criteria
 
-- [ ] CPU-only fixture 不创建设备即可按 GUID/URI/type 查完整资产及子资产；查询 deps 不触发 GPU handler，记录 handler 计数 0。
-- [ ] 10,000 个 metadata record 可查、按域过滤，0 payload；无 AssetRecord 继承 Object 或强引用对象。
-- [ ] URI/GUID collision 拒绝且旧记录不变；Rename/Move 前后 GUID、Handle、revision 和当前对象不变；磁盘失败回滚；Unicode/path traversal/read-only 行为保持。
-- [ ] SpriteAtlas、embedded material canonical/legacy alias 未加载时可查；重启和 material slot reorder identity 稳定。
-- [ ] Build closure（至少 Scene/Prefab/HUD/embedded）与 M0 基线等价，缺失引用 origin 仍正确；strict package/no-project mount/unmount smoke 通过。
-- [ ] 原有正常 load/save/reload 仍通过；没有新增平行元数据索引；记录尚待 M2 移除的准确桥接名单；build-debug PASS。
+M1 PASS (2026-12-04)：六项验收与 root 最终 diff/source/document review 均通过，证据见 m1-validation.md。
+
+- [x] CPU-only fixture 不创建设备即可按 GUID/URI/type 查完整资产及子资产；查询 deps 不触发 GPU handler，记录 handler 计数 0。
+- [x] 10,000 个 metadata record 可查、按域过滤，0 payload；无 AssetRecord 继承 Object 或强引用对象。
+- [x] URI/GUID collision 拒绝且旧记录不变；Rename/Move 前后 GUID、Handle、revision 和当前对象不变；磁盘失败回滚；Unicode/path traversal/read-only 行为保持。
+- [x] SpriteAtlas、embedded material canonical/legacy alias 未加载时可查；重启和 material slot reorder identity 稳定。
+- [x] Build closure（至少 Scene/Prefab/HUD/embedded）与 M0 基线等价，缺失引用 origin 仍正确；strict package/no-project mount/unmount smoke 通过。
+- [x] 原有正常 load/save/reload 仍通过；没有新增平行元数据索引；记录尚待 M2 移除的准确桥接名单；build-debug PASS。
 
 ## Outcomes / Next
 

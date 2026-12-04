@@ -593,7 +593,7 @@ namespace Ailu::Editor
             Asset *registered_asset = resources.GetAsset(asset_guid);
             if (registered_asset == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "VFX asset metadata is not registered");
-            if (registered_asset->_asset_type != VfxAsset::StaticType())
+            if (registered_asset->Record()._type != VfxAsset::StaticType())
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "asset_guid does not identify a VFX asset");
             Ref<VfxAsset> loaded_asset = resources.Load<VfxAsset>(asset_guid);
             if (loaded_asset == nullptr)
@@ -1515,7 +1515,7 @@ namespace Ailu::Editor
         auto handle = ResourceMgr::Get().GetMutableAssetRegistry().GetOrCreateHandle<VfxAsset>(pinned._asset_guid);
         const Ref<const VfxAsset> current_asset = handle.Resolve();
         const Asset *current_metadata = ResourceMgr::Get().GetAsset(pinned._asset_guid);
-        if (current_asset != nullptr && current_metadata != nullptr && current_metadata->_asset_type == VfxAsset::StaticType() &&
+        if (current_asset != nullptr && current_metadata != nullptr && current_metadata->Record()._type == VfxAsset::StaticType() &&
             current_metadata->GetRevision() == pinned._asset_revision && handle.GetRevision() == pinned._snapshot_revision)
             return false;
         session._preview->MarkStale();

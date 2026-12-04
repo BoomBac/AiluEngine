@@ -917,9 +917,8 @@ namespace Ailu
                 const auto source_system_path = resources.GetResSysPath(source_path);
                 std::filesystem::create_directories(Path(source_system_path).parent_path());
                 std::filesystem::copy_file(native_path, Path(source_system_path), std::filesystem::copy_options::overwrite_existing);
-                auto* asset = resources.CreateAsset(texture_path, loaded);
+                auto* asset = resources.CreateAsset(texture_path, loaded, true, source_path);
                 if (!asset) throw std::runtime_error("Live Link texture registration failed");
-                asset->_external_asset_path = source_path;
                 resources.SetImportSetting(texture_path, settings);
                 if (!resources.SaveAsset(asset)) throw std::runtime_error("Live Link texture persistence failed");
                 texture = _textures.emplace(cache_key, std::move(loaded)).first;
@@ -1098,10 +1097,9 @@ namespace Ailu
             const auto system_path = resources.GetResSysPath(source_path);
             std::filesystem::create_directories(Path(system_path).parent_path());
             std::filesystem::copy_file(native_path, Path(system_path), std::filesystem::copy_options::overwrite_existing);
-            auto *asset = resources.CreateAsset(asset_path, loaded);
+            auto *asset = resources.CreateAsset(asset_path, loaded, true, source_path);
             if (asset == nullptr)
                 throw std::runtime_error("Live Link World texture registration failed");
-            asset->_external_asset_path = source_path;
             resources.SetImportSetting(asset_path, settings);
             if (!resources.SaveAsset(asset))
                 throw std::runtime_error("Live Link World texture persistence failed");

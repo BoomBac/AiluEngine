@@ -118,14 +118,14 @@ namespace Ailu::ECS
         }
 
         Asset *asset = resources.GetAsset(asset_guid);
-        if (asset == nullptr || (asset->_asset_type == VfxAsset::StaticType() && asset->As<VfxAsset>() == nullptr))
+        if (asset == nullptr || (asset->Record()._type == VfxAsset::StaticType() && asset->As<VfxAsset>() == nullptr))
         {
             // Scene metadata can be mounted before its object/snapshot has been loaded.
             // Resolve the URI on the owning Scene thread once before obtaining the typed snapshot handle.
             (void) resources.Load<VfxAsset>(asset_guid);
             asset = resources.GetAsset(asset_guid);
         }
-        if (asset == nullptr || asset->_asset_type != VfxAsset::StaticType())
+        if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
         {
             const bool awake_started = entry._awake_started;
             ReleaseEntry(entry);
@@ -405,7 +405,7 @@ namespace Ailu::ECS
                     Asset *asset = resources.GetAsset(renderer._material_guid);
                     if (asset == nullptr && !entry._failed_renderer_resource_loads.contains(renderer._material_guid)) (void) resources.Load<Render::Material>(renderer._material_guid);
                     asset = resources.GetAsset(renderer._material_guid);
-                    if (asset != nullptr && asset->_asset_type == Render::Material::StaticType())
+                    if (asset != nullptr && asset->Record()._type == Render::Material::StaticType())
                     {
                         const auto handle = resources.GetOrCreateAssetHandle<Render::Material>(renderer._material_guid);
                         Ref<const Render::Material> material = handle.Resolve();
@@ -423,7 +423,7 @@ namespace Ailu::ECS
                                 if (texture_asset == nullptr && entry._failed_renderer_resource_loads.contains(texture_guid)) continue;
                                 if (texture_asset == nullptr) (void) resources.Load<Render::Texture2D>(texture_guid);
                                 texture_asset = resources.GetAsset(texture_guid);
-                                if (texture_asset == nullptr || texture_asset->_asset_type != Render::Texture2D::StaticType())
+                                if (texture_asset == nullptr || texture_asset->Record()._type != Render::Texture2D::StaticType())
                                 {
                                     entry._failed_renderer_resource_loads.insert(texture_guid);
                                     continue;
@@ -445,7 +445,7 @@ namespace Ailu::ECS
                     if (asset == nullptr && entry._failed_renderer_resource_loads.contains(renderer._texture_guid)) continue;
                     if (asset == nullptr) (void) resources.Load<Render::Texture2D>(renderer._texture_guid);
                     asset = resources.GetAsset(renderer._texture_guid);
-                    if (asset != nullptr && asset->_asset_type == Render::Texture2D::StaticType())
+                    if (asset != nullptr && asset->Record()._type == Render::Texture2D::StaticType())
                     {
                         const auto handle = resources.GetOrCreateAssetHandle<Render::Texture2D>(renderer._texture_guid);
                         Ref<const Render::Texture2D> texture = handle.Resolve();

@@ -1080,7 +1080,7 @@ namespace Ailu
             if (_txt_asset_type) _txt_asset_type->SetText(_sprite_atlas ? "SpriteAtlas" : "SpriteAsset");
             if (_txt_asset_guid) _txt_asset_guid->SetText(linked ? linked->GetGuid().ToString() : "-");
             if (linked && _txt_asset_path)
-                _txt_asset_path->SetText(linked->_asset_path);
+                _txt_asset_path->SetText(linked->Record()._uri);
             if (_texture)
             {
                 if (_txt_tex_name) _txt_tex_name->SetText(_texture->Name());
@@ -1538,18 +1538,20 @@ namespace Ailu
                 list->SetStyleId("DropdownPopup");
 
                 Vector<TextureChoice> choices;
-                for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+                AssetQuery query;
+                query._type = Render::Texture2D::StaticType();
+                for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
                 {
-                    Asset* asset = it->second.get();
-                    if (!asset || asset->_asset_type != Render::Texture2D::StaticType())
+                    if (record._sub_asset)
+                    {
                         continue;
-
+                    }
                     TextureChoice choice;
-                    choice._guid = asset->GetGuid();
-                    choice._name = asset->_p_obj ? asset->_p_obj->Name() : asset->Name();
-                    choice._path = asset->_asset_path;
+                    choice._guid = record._guid;
+                    choice._name = record._name;
+                    choice._path = record._uri;
                     if (choice._name.empty())
-                        choice._name = PathUtils::GetFileName(asset->_asset_path);
+                        choice._name = PathUtils::GetFileName(record._uri);
                     choices.emplace_back(std::move(choice));
                 }
                 std::sort(choices.begin(), choices.end(), [](const TextureChoice& lhs, const TextureChoice& rhs)

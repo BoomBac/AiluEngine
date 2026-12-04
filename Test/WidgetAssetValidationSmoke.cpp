@@ -145,7 +145,7 @@ int main(int argc, char **argv)
 
         Asset asset(Guid("687627e0-c18f-43ee-9efb-08dde94eaa03"), WidgetAsset::StaticType(), "project://Widgets/Widget.alasset");
         asset._p_obj = widget;
-        AssetSaveContext save{&resources, asset._asset_path, path, &asset};
+        AssetSaveContext save{&resources, asset.Record()._uri, path, &asset};
         const String before_save_failure = Read(path);
         label->SetSlot(MakeRef<UI::CanvasSlot>());
         Check(!handler.Save(save) && Read(path) == before_save_failure, "invalid memory slot rejected before save and old file preserved");

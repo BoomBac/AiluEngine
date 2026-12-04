@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string] $binary_directory,
     [Parameter(Mandatory)][string] $output_directory,
-    [ValidateRange(3, 20)][int] $repetitions = 3,
+    [ValidateRange(1, 20)][int] $repetitions = 3,
     [string[]] $tests = @('AssetPathSmoke', 'ResourceRegistrationSmoke', 'AssetPersistenceSmoke', 'BuildAssetGraphSmoke',
         'CookPipelineSmoke', 'WidgetAssetValidationSmoke', 'ScriptResourceGraphSmoke', 'ScriptAssetReferenceSmoke')
 )

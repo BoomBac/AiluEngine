@@ -5,6 +5,7 @@
 #include "BuildPipeline/PackageVerification.h"
 
 #include "Assets/AssetDocument.h"
+#include "Scene/Scene.h"
 #include "Framework/Common/Log.h"
 #include "Assets/MeshArtifact.h"
 #include "Objects/JsonArchive.h"
@@ -278,7 +279,7 @@ namespace
             "20000000-0000-0000-0000-000000000004"],
             "dynamicReferencePolicy":"warn","shaderPolicy":"compatibility","packageFormat":"loose"}}})");
         WriteText(root / "Library/AssetDatabase.json", R"({"assets":[
-            {"guid":"20000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::Scene"},
+            {"guid":"20000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::SceneManagement::Scene"},
             {"guid":"20000000-0000-0000-0000-000000000002","path":"project://Textures/cooked.alasset","type":"Ailu::Render::Texture2D"},
             {"guid":"20000000-0000-0000-0000-000000000003","path":"project://Meshes/cooked.alasset","type":"Ailu::Render::Mesh"},
             {"guid":"20000000-0000-0000-0000-000000000004","path":"project://Animations/cooked.alclip","type":"Ailu::AnimationClip"}]})");
@@ -293,7 +294,7 @@ namespace
         }
         SceneAssetDocument scene;
         scene._header._guid = kSceneGuid;
-        scene._header._asset_type = "Ailu::Scene";
+        scene._header._asset_type = SceneManagement::Scene::StaticType()->FullName();
         scene._header._asset_name = "main";
         SaveDocument(root / "Assets/Scenes/main.almap", scene);
         WriteTextureFixture(root / "Assets/Textures/cooked.tga");

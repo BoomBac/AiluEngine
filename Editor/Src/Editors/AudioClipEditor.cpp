@@ -164,12 +164,12 @@ namespace Ailu
             if (auto *linked = ResourceMgr::Get().GetLinkedAsset(_clip))
             {
                 if (_txt_asset_path)
-                    _txt_asset_path->SetText(linked->_asset_path);
+                    _txt_asset_path->SetText(linked->Record()._uri);
                 if (_txt_asset_guid)
                     _txt_asset_guid->SetText(linked->GetGuid().ToString());
                 if (_txt_source_path)
-                    _txt_source_path->SetText(linked->_external_asset_path.empty() ? "-" :
-                                              linked->_external_asset_path);
+                    _txt_source_path->SetText(linked->Record()._source_reference.empty() ? "-" :
+                                              linked->Record()._source_reference);
             }
         }
 

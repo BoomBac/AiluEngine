@@ -5,6 +5,7 @@
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationReadModel.h"
 #include "Assets/Asset.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 
@@ -20,15 +21,17 @@ namespace Ailu
             {
                 if (asset->_p_obj && !asset->_p_obj->Name().empty())
                     return asset->_p_obj->Name();
-                const String path = asset->_asset_path;
+                const String path = asset->Record()._uri;
                 const size_t pos = path.find_last_of("/\\");
                 return pos == String::npos ? path : path.substr(pos + 1);
             }
 
             String AssetTypeName(const Asset *asset)
             {
-                if (asset->_asset_type != nullptr)
-                    return NormalizeTypeName(asset->_asset_type->FullName());
+                if (asset->Record()._type != nullptr)
+                {
+                    return NormalizeTypeName(asset->Record()._type->FullName());
+                }
                 return String{};
             }
 
@@ -53,8 +56,10 @@ namespace Ailu
                     auto &resources = ResourceMgr::Get();
                     Asset *asset = by_guid ? resources.GetAsset(Guid(arguments.at("asset_guid").AsString()))
                                            : resources.GetAsset(arguments.at("asset_path").AsString());
-                    if (asset == nullptr || asset->_domain != EAssetDomain::kProject)
+                    if (asset == nullptr || asset->Record()._domain != EAssetDomain::kProject)
+                    {
                         return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Registered project asset not found");
+                    }
                     if (asset->GetRevision() != arguments.at("expected_revision").AsUInt())
                         return AutomationResult::Fail("asset_revision_conflict", "Asset changed before save");
                     if (!resources.SaveAsset(asset))
@@ -96,19 +101,26 @@ namespace Ailu
             bool has_more = false;
             i64 count = 0;
 
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query())
             {
-                const Asset *asset = it->second.get();
-                if (asset == nullptr)
+                if (record._sub_asset)
+                {
                     continue;
+                }
+                const String name = record._name.empty() ? PathUtils::GetFileName(record._uri) : record._name;
+                const String type = record._type != nullptr ? NormalizeTypeName(record._type->FullName()) : String{};
 
-                if (!name_filter.empty() && AssetName(asset).find(name_filter) == String::npos)
+                if (!name_filter.empty() && name.find(name_filter) == String::npos)
+                {
                     continue;
-                if (!type_filter.empty() && AssetTypeName(asset) != type_filter)
+                }
+                if (!type_filter.empty() && type != type_filter)
+                {
                     continue;
+                }
                 if (!path_prefix.empty())
                 {
-                    const String path = asset->_asset_path;
+                    const String path = record._uri;
                     if (path.rfind(path_prefix, 0) != 0)
                         continue;
                 }
@@ -120,10 +132,10 @@ namespace Ailu
                 }
 
                 AutomationObject item;
-                item.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
-                item.emplace("name", AutomationValue(AssetName(asset)));
-                item.emplace("type", AutomationValue(AssetTypeName(asset)));
-                item.emplace("path", AutomationValue(asset->_asset_path));
+                item.emplace("asset_guid", AutomationValue(record._guid.ToString()));
+                item.emplace("name", AutomationValue(name));
+                item.emplace("type", AutomationValue(type));
+                item.emplace("path", AutomationValue(record._uri));
                 items.emplace_back(AutomationValue(std::move(item)));
                 ++count;
             }
@@ -164,7 +176,7 @@ namespace Ailu
             result.emplace("revision", AutomationValue(static_cast<u64>(asset->GetRevision())));
             result.emplace("name", AutomationValue(AssetName(asset)));
             result.emplace("type", AutomationValue(AssetTypeName(asset)));
-            result.emplace("path", AutomationValue(asset->_asset_path));
+            result.emplace("path", AutomationValue(asset->Record()._uri));
 
             const String type_name = AssetTypeName(asset);
             if (asset->_p_obj != nullptr)

@@ -321,11 +321,11 @@ namespace Ailu::Build
                     if (!ScriptAssetValue::IsTypeCompatible(resource._asset_type, ScriptAssetValue::ResolveType(actual)))
                         return Error(result, "PACKAGE_SCRIPT_RESOURCE_TYPE_MISMATCH", path,
                                      "Typed Lua default requires " + resource._asset_type + ", actual=" + actual, asset._guid, chain);
-                    node._references.push_back({target_guid, Guid::EmptyGuid(), EBuildReferenceKind::kRuntimeRequired, origin});
+                    node._references.push_back({target_guid, Guid::EmptyGuid(), EAssetReferenceKind::kRuntimeRequired, origin});
                 }
                 for (const auto &reference : node._references)
                 {
-                    if (reference._kind == EBuildReferenceKind::kRuntimeRequired && !available.contains(reference._guid))
+                    if (reference._kind == EAssetReferenceKind::kRuntimeRequired && !available.contains(reference._guid))
                         return Error(result, "PACKAGE_STATIC_DEPENDENCY_MISSING", path,
                                      "Required asset " + reference._guid.ToString() + " from " + reference._origin_field + " is absent from the package",
                                      asset._guid, {reference._origin_field, reference._guid.ToString()});

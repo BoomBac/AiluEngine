@@ -8,7 +8,6 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -44,26 +43,17 @@ namespace Ailu
     public:
         WString _cur_source_file_path;
         std::set<WString> _include_files;
+        Vector<WString> _include_search_paths;
 
-    private:
-        std::set<WString> _addi_include_pathes = {
-                L"Shaders/",
-                L"Shaders/hlsl/",
-                L"Shaders/hlsl/Compute/",
-                L"Shaders/hlsl/PostProcess/"};
     };
 
     namespace
     {
         std::set<WString> BuildIncludeSearchPaths(const WString &source_file_path, const Vector<WString> *search_paths = nullptr)
         {
-            std::set<WString> resolved_paths = {
-                    L"Shaders/",
-                    L"Shaders/hlsl/",
-                    L"Shaders/hlsl/Compute/",
-                    L"Shaders/hlsl/PostProcess/"};
+            std::set<WString> resolved_paths;
 
-            auto pwd = PathUtils::ExtractAssetPath(PathUtils::Parent(source_file_path));
+            auto pwd = PathUtils::Parent(source_file_path);
             if (!pwd.empty())
                 resolved_paths.insert(pwd);
 
@@ -121,7 +111,7 @@ namespace Ailu
                 }
                 else
                 {
-                    candidate_path = (ResourceMgr::GetResSysPath(ToChar(search_path)) / Path(include_path)).wstring();
+                    candidate_path = (Path(source_dir) / Path(search_path) / Path(include_path)).lexically_normal().wstring();
                 }
 
                 if (try_use_path(candidate_path))
@@ -257,7 +247,7 @@ namespace Ailu
 
     HRESULT D3DShaderInclude::Open(D3D_INCLUDE_TYPE IncludeType, LPCSTR pFileName, LPCVOID pParentData, LPCVOID *ppData, UINT *pBytes)
     {
-        const auto search_paths = BuildIncludeSearchPaths(_cur_source_file_path);
+        const auto search_paths = BuildIncludeSearchPaths(_cur_source_file_path, &_include_search_paths);
         WString resolved_path;
         if (!TryResolveIncludeFile(_cur_source_file_path, ToWChar(pFileName), search_paths, resolved_path))
         {
@@ -279,15 +269,11 @@ namespace Ailu
     public:
         WString _cur_source_file_path;
         std::set<WString> _include_files;
+        Vector<WString> _include_search_paths;
 
     private:
         std::atomic<ULONG> _ref_count{1};
         IDxcUtils *_utils = nullptr;
-        std::set<WString> _addi_include_pathes = {
-                L"Shaders/",
-                L"Shaders/hlsl/",
-                L"Shaders/hlsl/Compute/",
-                L"Shaders/hlsl/PostProcess/"};
 
     public:
         explicit DxcIncludeHandlerEx(IDxcUtils *utils)
@@ -354,7 +340,7 @@ namespace Ailu
                 return S_OK;
             };
 
-            const auto search_paths = BuildIncludeSearchPaths(_cur_source_file_path);
+            const auto search_paths = BuildIncludeSearchPaths(_cur_source_file_path, &_include_search_paths);
             WString resolved_path;
             if (!TryResolveIncludeFile(_cur_source_file_path, pFilename, search_paths, resolved_path))
                 return E_FAIL;
@@ -397,6 +383,20 @@ namespace Ailu
         return SUCCEEDED(utils->CreateReflection(&rb, IID_PPV_ARGS(library_reflection.GetAddressOf())));
     }
 
+    Vector<WString> RHI::DX12::GetEngineShaderIncludePaths(const Path &engine_root)
+    {
+        Vector<WString> paths;
+        if (!engine_root.empty())
+        {
+            const Path root = std::filesystem::absolute(engine_root).lexically_normal();
+            for (const auto *relative : {L"Shaders/", L"Shaders/hlsl/", L"Shaders/hlsl/Compute/", L"Shaders/hlsl/PostProcess/"})
+            {
+                paths.push_back((root / relative).wstring());
+            }
+        }
+        return paths;
+    }
+
     bool RHI::DX12::ParseIncludeDependencies(const WString &source_file_path,
                                              std::set<WString> &include_files,
                                              const Vector<WString> &search_paths)
@@ -424,6 +424,7 @@ namespace Ailu
             const auto base_path = desc._filename.parent_path().wstring();
             auto *include = AL_NEW_TAG(EMemoryTag::kRenderer, DxcIncludeHandlerEx, utils);
             include->_cur_source_file_path = filename;
+            include->_include_search_paths = desc._include_search_paths;
 
             ComPtr<IDxcBlobEncoding> source;
             const HRESULT load_hr = utils->LoadFile(desc._filename.c_str(), nullptr, &source);
@@ -558,6 +559,7 @@ namespace Ailu
 
             D3DShaderInclude include;
             include._cur_source_file_path = filename;
+            include._include_search_paths = desc._include_search_paths;
             ID3DBlob *pErrorBlob = nullptr;
             UINT compileFlags = desc._compile_mode == Render::EShaderCompileMode::kDebug
                 ? D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION | D3DCOMPILE_DEBUG_NAME_FOR_SOURCE : 0u;
@@ -585,14 +587,18 @@ namespace Ailu
             return false;
         }
 
-        bool CreateFromFileDXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
+        bool CreateFromFileDXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target,
+                               const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                                ComPtr<ID3D12ShaderReflection> &shader_reflection,
                                std::set<WString> &include_files,
-                               bool is_load_cache, Render::EShaderCompileMode compile_mode)
+                               bool is_load_cache, Render::EShaderCompileMode compile_mode, const Vector<WString> &include_search_paths)
         {
             D3DShaderCompileOutput output;
-            if (!CreateFromFileDXC(D3DShaderCompileDesc{Path(filename), entryPoint, target, keywords, is_load_cache, false, compile_mode}, output))
+            const D3DShaderCompileDesc desc{Path(filename), entryPoint, target, keywords, is_load_cache, false, compile_mode, include_search_paths};
+            if (!CreateFromFileDXC(desc, output))
+            {
                 return false;
+            }
 
             p_blob = output._byte_code;
             shader_reflection = output._shader_reflection;
@@ -600,14 +606,19 @@ namespace Ailu
             return true;
         }
 
-        bool CreateFromFileFXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
+        bool CreateFromFileFXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target,
+                               const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                                ComPtr<ID3D12ShaderReflection> &shader_reflection,
                                std::set<WString> &include_files,
-                               bool is_load_cache)
+                               bool is_load_cache, const Vector<WString> &include_search_paths)
         {
             D3DShaderCompileOutput output;
-            if (!CreateFromFileFXC(D3DShaderCompileDesc{Path(filename), entryPoint, target, keywords, is_load_cache, false}, output))
+            const D3DShaderCompileDesc desc{Path(filename), entryPoint, target, keywords, is_load_cache, false,
+                                            Render::kRuntimeShaderCompileMode, include_search_paths};
+            if (!CreateFromFileFXC(desc, output))
+            {
                 return false;
+            }
 
             p_blob = output._byte_code;
             shader_reflection = output._shader_reflection;

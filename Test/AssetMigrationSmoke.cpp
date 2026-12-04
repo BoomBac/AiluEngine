@@ -19,7 +19,8 @@
 #include <type_traits>
 
 using namespace Ailu;
-static_assert(std::is_same_v<decltype(Asset::_asset_path), String>);
+static_assert(std::is_same_v<decltype(AssetRecord::_uri), String>);
+static_assert(!std::is_base_of_v<Object, AssetRecord>);
 static_assert(std::is_same_v<decltype(Asset::_addi_info), String>);
 
 namespace
@@ -89,16 +90,24 @@ int main(int argc, char **argv)
         }
         std::filesystem::create_directories(root / L"Engine");
         std::filesystem::create_directories(root / L"Editor");
-        ResourceMgr::ConfigEngineResRoot((root / L"Engine").wstring());
-        ResourceMgr::ConfigEditorResRoot((root / L"Editor").wstring());
-        ResourceMgr::ConfigProject(&project);
+        ResourceMgrInitConfig resource_config;
+        resource_config._engine_root = root / L"Engine";
+        resource_config._editor_root = root / L"Editor";
+        resource_config._project_root = project.RootDirectory();
+        resource_config._project_asset_root = project.AssetDirectory();
+        resource_config._project_library_root = project.LibraryDirectory();
+        resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+        resource_config._cache_root = resource_config._project_library_root;
+        resource_config._mount_project = true;
+        resource_config._cpu_only = true;
+        resource_config._validate_builtin_roots = false;
         ResourceMgr resources;
-        Require(resources.Initialize(true) == 0, "CPU metadata initialize and assetdb replay");
+        Require(resources.Initialize(resource_config) == 0, "CPU metadata initialize and assetdb replay");
         Asset utf8_asset(ScriptAsset::StaticType(), StringView("project://中文_日本_😀.alasset"));
         utf8_asset._addi_info = "子网格_日本_😀";
         Asset copied_asset;
         copied_asset.CopyFrom(utf8_asset);
-        Require(copied_asset._asset_path == "project://中文_日本_😀.alasset" &&
+        Require(copied_asset.Record()._uri == "project://中文_日本_😀.alasset" &&
                 copied_asset._addi_info == utf8_asset._addi_info, "UTF-8 fields survive copy");
         bool invalid_utf8_rejected = false;
         try
@@ -111,13 +120,14 @@ int main(int argc, char **argv)
         }
         Require(invalid_utf8_rejected, "Asset constructor rejects malformed UTF-8");
         const Guid runtime_guid("31234567-89ab-cdef-0123-456789abcdef");
-        auto legacy_runtime = MakeScope<Asset>(runtime_guid, ScriptAsset::StaticType(),
-                                               StringView("Runtime/script_中文_😀.alasset"));
-        legacy_runtime->_domain = EAssetDomain::kRuntime;
-        auto *runtime_asset = resources.RegisterAsset(std::move(legacy_runtime));
-        Require(runtime_asset && resources.GetAsset(resources.GuidToAssetPath(runtime_guid)) == runtime_asset,
-                "GUID lookup preserves explicit runtime key identity");
-        resources.UnRegisterAsset(runtime_asset);
+        const String metadata_runtime_id = "runtime://migration/script_中文_😀";
+        const auto metadata_runtime_object = MakeRef<ScriptAsset>("runtime");
+        const auto metadata_runtime = resources.RegisterRuntimeResource(metadata_runtime_id, metadata_runtime_object, runtime_guid);
+        Require(metadata_runtime._success && !resources.Database().Find(runtime_guid) &&
+                    resources.GetAsset(metadata_runtime_id) == nullptr && resources.GuidToAssetPath(runtime_guid) == metadata_runtime_id &&
+                    resources.GetRef<ScriptAsset>(runtime_guid) == metadata_runtime_object,
+                "explicit runtime identity resolves without entering the persistent catalog");
+        Require(resources.ReleaseRuntimeResource(runtime_guid), "release explicit runtime identity");
         const Guid guid("01234567-89ab-cdef-0123-456789abcdef");
         const String uri = "project://中文_日本_😀.alasset";
         ScriptAssetHandler script_handler;
@@ -154,11 +164,13 @@ int main(int argc, char **argv)
                     "URI/GUID lookup");
             Require(resources.GetAsset("project://中文_日本_😀.alasset") == asset, "direct UTF-8 URI lookup");
             const ResourceMgr &database = resources;
-            const auto match = std::find_if(database.Begin(), database.End(), [](const auto &entry)
+            const auto records = database.Database().Query();
+            const auto match = std::find_if(records.begin(), records.end(), [](const AssetRecord &record)
             {
-                return PathUtils::GetFileName(entry.second->_asset_path).starts_with("中文_日本_");
+                return !record._sub_asset && PathUtils::GetFileName(record._uri).starts_with("中文_日本_");
             });
-            Require(match != database.End() && match->second.get() == database.GetAsset(uri), "UTF-8 filename prefix scan agrees with exact URI lookup");
+            Require(match != records.end() && match->_guid == database.GetAsset(uri)->GetGuid(),
+                    "UTF-8 filename prefix scan agrees with exact URI lookup");
             Require(handle.IsValid() && handle.Resolve() && handle.GetRevision() == iteration + 1, "stable publish");
             save._asset = asset;
             // Re-save to a separate file: replay never overwrites the legacy golden document.
@@ -211,6 +223,7 @@ int main(int argc, char **argv)
         Require(resources.RenameAsset(registered, "重命名_😀"), "rename registry key");
         Require(resources.GetAsset(uri) == nullptr && resources.GetAsset("project://重命名_😀.alasset") == registered,
                 "rename lookup coherence");
+        std::filesystem::create_directories(asset_root / L"目录");
         Require(resources.MoveAsset(registered, "project://目录/重命名_😀.alasset"), "move registry key");
         Require(resources.GetAsset("project://重命名_😀.alasset") == nullptr &&
                 resources.GetAsset("project://目录/重命名_😀.alasset") == registered, "move lookup coherence");
@@ -219,8 +232,12 @@ int main(int argc, char **argv)
                 "rename/move preserve dependencies and revision");
         Require(resources.MoveAsset(registered, uri), "restore original URI");
         registered->Name("中文_日本_😀");
-        resources.UnregisterSubAssets(guid);
-        Require(resources.GetSubAssets(ScriptAsset::StaticType()).empty(), "subasset removal");
+        resources.ReleaseSubAssetPayloads(guid);
+        Require(resources.GetSubAssets(ScriptAsset::StaticType()).size() == 1u && resources.Database().Find(dependency_guid).has_value(),
+                "releasing a child payload preserves its catalog identity");
+        resources.UnregisterSubAsset(dependency_guid);
+        Require(resources.GetSubAssets(ScriptAsset::StaticType()).empty() && !resources.Database().Find(dependency_guid),
+                "explicit subasset unregister removes identity without deleting its owner");
         Require(resources.GetRef<ScriptAsset>(uri) == registered->AsRef<ScriptAsset>(), "UTF-8 resource pool lookup");
         Require(resources.ReloadAsset(registered) && handle.GetRevision() == 3, "handler reload publishes once");
         Require(resources.GetRef<ScriptAsset>(uri) != nullptr, "pool hit after reload");
@@ -266,7 +283,13 @@ int main(int argc, char **argv)
             AssetLoadContext prefab_load;
             prefab_load._resource_mgr = &resources;
             prefab_load._asset_path = "project://旧预制_日本_😀.alprefab";
-            prefab_load._system_path = schema_root / L"legacy-prefab.alprefab";
+            const Path prefab_golden = schema_root / L"legacy-prefab.alprefab";
+            prefab_load._system_path = asset_root / L"旧预制_日本_😀.alprefab";
+            if (!std::filesystem::exists(prefab_load._system_path))
+            {
+                std::filesystem::copy_file(prefab_golden, prefab_load._system_path);
+            }
+            Require(ReadBytes(prefab_load._system_path) == ReadBytes(prefab_golden), "replay Prefab copy preserves golden bytes at its mounted URI");
             auto prefab_candidate = prefab_loader.Load(prefab_load);
             Require(prefab_candidate && prefab_candidate->Name() == "旧预制_日本_😀", "load version-1 Prefab schema");
             auto *prefab_asset = resources.RegisterAsset(std::move(prefab_candidate));
@@ -302,10 +325,7 @@ int main(int argc, char **argv)
             Require(resources.SaveAsset(audio_asset), "save imported audio document");
             const Path original_document = import_root / L"声音_日本_😀.alasset";
             const Path renamed_document = import_root / L"重命名_日本_😀.alasset";
-            std::filesystem::rename(original_document, renamed_document);
             Require(resources.RenameAsset(audio_asset, "重命名_日本_😀"), "rename imported audio URI");
-            std::filesystem::rename(renamed_document, moved_root / renamed_document.filename());
-            std::filesystem::rename(import_root / audio_source.filename(), moved_root / audio_source.filename());
             Require(resources.MoveAsset(audio_asset, "project://移动_日本_😀/重命名_日本_😀.alasset"),
                     "move imported audio URI with its source");
             const auto revision = audio_handle.GetRevision();
@@ -314,8 +334,8 @@ int main(int argc, char **argv)
             Path runtime_source;
             Require(PathUtils::TryPathFromUtf8(audio_asset->As<AudioClip>()->_runtime_path, runtime_source) &&
                     std::filesystem::is_regular_file(runtime_source), "moved audio source exists");
-            const String removed_uri = audio_asset->_asset_path;
-            resources.DeleteAsset(audio_asset);
+            const String removed_uri = audio_asset->Record()._uri;
+            Require(resources.DeleteAsset(audio_asset), "authoring delete removes document and registration");
             resources.Tick(0.0f);
             std::filesystem::remove(moved_root / renamed_document.filename());
             std::filesystem::remove(runtime_source);

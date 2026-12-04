@@ -286,7 +286,7 @@ namespace Ailu
         {
             auto tex = ResourceMgr::IterToRefPtr<Render::Texture2D>(it);
             auto linked_asset = ResourceMgr::Get().GetLinkedAsset(tex.get());
-            if (linked_asset && !linked_asset->_external_asset_path.empty() && cur_asset_path == linked_asset->_external_asset_path)
+            if (linked_asset && !linked_asset->Record()._source_reference.empty() && cur_asset_path == linked_asset->Record()._source_reference)
             {
                 ResourceMgr::Get().MarkAssetForReload(linked_asset);
                 ++count;

@@ -1991,3 +1991,13 @@ add_custom_target(vfx_m2_acceptance_targets DEPENDS ${vfx_m2_build_targets})
 
 # M3 adds native Editor RPC coverage and extends CPU/Scene regression cases; retain every accepted M1/M2 build target.
 add_custom_target(vfx_m3_acceptance_targets DEPENDS vfx_m2_acceptance_targets)
+
+# Asset-system M1 CPU metadata/extraction checks; runtime validation uses isolated task fixtures.
+foreach(target IN ITEMS AssetDatabaseSmoke AssetReferencesSmoke AssetCatalogFixtureSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()

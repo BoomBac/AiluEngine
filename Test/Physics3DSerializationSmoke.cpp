@@ -745,11 +745,19 @@ int main(int argc, char **argv)
         auto &project = ProjectManager::Get().CurrentProject();
         std::filesystem::create_directories(root / "Engine");
         std::filesystem::create_directories(root / "Editor");
-        ResourceMgr::ConfigEngineResRoot((root / "Engine").wstring());
-        ResourceMgr::ConfigEditorResRoot((root / "Editor").wstring());
-        ResourceMgr::ConfigProject(&project);
+        ResourceMgrInitConfig resource_config;
+        resource_config._engine_root = root / "Engine";
+        resource_config._editor_root = root / "Editor";
+        resource_config._project_root = project.RootDirectory();
+        resource_config._project_asset_root = project.AssetDirectory();
+        resource_config._project_library_root = project.LibraryDirectory();
+        resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+        resource_config._cache_root = resource_config._project_library_root;
+        resource_config._mount_project = true;
+        resource_config._cpu_only = true;
+        resource_config._validate_builtin_roots = false;
         ResourceMgr resources;
-        Check(resources.Initialize(true) == 0, "isolated CPU ResourceMgr Initialize");
+        Check(resources.Initialize(resource_config) == 0, "isolated CPU ResourceMgr Initialize");
         Physics3DRuntime runtime;
         Require(runtime.Initialize());
         auto run = [&](const char *name, const std::function<void()> &test)

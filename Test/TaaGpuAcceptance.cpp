@@ -474,13 +474,7 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
     auto grid_material = ResourceMgr::Get().GetRef<Material>("Runtime/Material/GridPlane");
     if (grid_material == nullptr)
     {
-        grid_material = MakeRef<Material>(grid_shader.get(), "GridPlane");
-        grid_material->SetFloat("_grid_alpha", 1.0f);
-        auto grid_asset = MakeScope<Asset>(Material::StaticType(), "Runtime/Material/GridPlane");
-        grid_asset->_domain = EAssetDomain::kRuntime;
-        grid_asset->_p_obj = grid_material;
-        if (ResourceMgr::Get().RegisterAsset(std::move(grid_asset)) == nullptr)
-            return false;
+        return false; // A normal initialized runtime owns this builtin; a fixture must not invent a persistent Asset for it.
     }
 
     const auto volume_entity = scene.AddObject("Feature policy DDGI volume");

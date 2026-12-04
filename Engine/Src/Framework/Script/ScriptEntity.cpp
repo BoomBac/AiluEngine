@@ -503,14 +503,15 @@ namespace Ailu
         {
             String uri;
             if (ResourceMgr::TryNormalizeAssetUri(reference, uri)) asset = resources->GetAsset(uri);
-            if (asset != nullptr && IsTypeCompatible(asset_type, asset->_asset_type)) value._guid = asset->GetGuid();
+            if (asset != nullptr && IsTypeCompatible(asset_type, asset->Record()._type))
+                value._guid = asset->GetGuid();
         }
         else
         {
             const Guid guid(reference);
             const String &uri = resources->GuidToAssetPath(guid);
             asset = uri.empty() ? nullptr : resources->GetAsset(uri);
-            if (asset != nullptr && asset->GetGuid() == guid && IsTypeCompatible(asset_type, asset->_asset_type))
+            if (asset != nullptr && asset->GetGuid() == guid && IsTypeCompatible(asset_type, asset->Record()._type))
                 value._guid = guid;
             else if (asset != nullptr)
                 for (const auto &sub_asset : resources->GetSubAssets(expected_type))

@@ -87,7 +87,7 @@ namespace Ailu::Editor
                     error = "VFX asset was not found";
                     return nullptr;
                 }
-                if (asset->_asset_type != VfxAsset::StaticType())
+                if (asset->Record()._type != VfxAsset::StaticType())
                 {
                     error = "asset_guid does not refer to a VFX asset";
                     return nullptr;
@@ -103,7 +103,7 @@ namespace Ailu::Editor
                     error = "VFX asset was not found";
                     return nullptr;
                 }
-                if (asset->_asset_type != VfxAsset::StaticType())
+                if (asset->Record()._type != VfxAsset::StaticType())
                 {
                     error = "asset_path does not refer to a VFX asset";
                     return nullptr;
@@ -331,7 +331,8 @@ namespace Ailu::Editor
                         {
                             ResourceMgr *resource_manager = ResourceMgr::TryGet();
                             Asset *asset = resource_manager != nullptr ? resource_manager->GetAsset(guid) : nullptr;
-                            if (!guid.IsValid() || asset == nullptr || asset->_asset_type != VfxAsset::StaticType()) return false;
+                            if (!guid.IsValid() || asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+                                return false;
                         }
                         static_cast<ECS::VfxComponent *>(instance)->_asset_guid = std::move(guid);
                         return true;
@@ -536,17 +537,17 @@ namespace Ailu::Editor
 
     AutomationResult AutomationVfxService::Inspect(const Asset *asset)
     {
-        if (asset == nullptr || asset->_asset_type != VfxAsset::StaticType())
+        if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
             return AutomationResult::Fail(AutomationErrors::kInvalidType, "asset is not a VFX asset");
         const VfxAsset *vfx = asset->As<VfxAsset>();
         if (vfx == nullptr) return AutomationResult::Fail(AutomationErrors::kInvalidType, "VFX asset object is unavailable");
         const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(asset->GetGuid());
         AutomationObject result;
         result.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
-        result.emplace("asset_path", AutomationValue(asset->_asset_path));
-        result.emplace("path", AutomationValue(asset->_asset_path));
+        result.emplace("asset_path", AutomationValue(asset->Record()._uri));
+        result.emplace("path", AutomationValue(asset->Record()._uri));
         result.emplace("name", AutomationValue(vfx->Name()));
-        result.emplace("type", AutomationValue(NormalizeTypeName(asset->_asset_type->FullName())));
+        result.emplace("type", AutomationValue(NormalizeTypeName(asset->Record()._type->FullName())));
         result.emplace("revision", AutomationValue(asset->GetRevision()));
         result.emplace("snapshot_revision", AutomationValue(handle.GetRevision()));
         result.emplace("vfx", JsonValue(EncodeVfxEffect(vfx->GetDescription())));

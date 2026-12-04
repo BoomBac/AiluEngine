@@ -13,7 +13,10 @@ def Main():
     parser.add_argument("--verify-tool", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--desktop-module", action="append", default=[], type=Path)
+    parser.add_argument("--repetitions", type=int, default=3)
     args = parser.parse_args()
+    if args.repetitions < 1:
+        parser.error("--repetitions must be positive")
     root = args.output.resolve()
     if root.exists() or not root.is_relative_to(Path("F:/AiluEngine/TestArtifacts").resolve()):
         raise ValueError("Use a fresh task-specific F-drive directory")
@@ -22,7 +25,7 @@ def Main():
     delivery = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(delivery)
     outcomes = []
-    for iteration in range(1, 4):
+    for iteration in range(1, args.repetitions + 1):
         run = delivery.PlayerDeliveryRun(args.package, root / f"run-{iteration}", args.verify_tool,
                                         "project://Scenes/Main.almap", desktop_modules=args.desktop_module)
         passed = False

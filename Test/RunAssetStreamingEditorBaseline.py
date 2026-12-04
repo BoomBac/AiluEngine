@@ -26,6 +26,7 @@ def Main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--debugger", type=Path)
     parser.add_argument("--repetitions", type=int, default=3)
+    parser.add_argument("--capture-recipe", action="store_true", help="Capture native PSO Recipe evidence; disabled by default")
     args = parser.parse_args()
     root = args.output.resolve()
     if root.exists() or not root.is_relative_to(Path("F:/AiluEngine/TestArtifacts").resolve()):
@@ -51,7 +52,7 @@ def Main():
             user = run / "user"
             user.mkdir()
             engine_config = json.loads((repo / "Editor/EngineConfig.json").read_text(encoding="utf-8-sig"))
-            engine_config.update(_enable_vsync=False, _enable_async_pso_compilation=False, CaptureRecipe=False, PrewarmRecipe=False)
+            engine_config.update(_enable_vsync=False, _enable_async_pso_compilation=False, CaptureRecipe=args.capture_recipe, PrewarmRecipe=False)
             editor_config = json.loads((repo / "Editor/EditorConfig.json").read_text(encoding="utf-8-sig"))
             editor_config.update(_window_size=[960, 540], _position=[0, 3, -10], _rotation=[0, 0, 0, 1],
                                  _controller_rot=[0, 0], _scene_path="project://Scenes/Main.almap")

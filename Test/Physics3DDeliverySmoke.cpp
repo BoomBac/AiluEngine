@@ -192,11 +192,19 @@ int main(int argc, char **argv)
         {
             Check(mode == "run", "Unknown mode");
             Check(ProjectManager::Get().OpenProject((project_root / "JoltDelivery.ailuproject").wstring()), "Open fixture project");
-            ResourceMgr::ConfigEngineResRoot(fs::absolute(argv[2]).wstring());
-            ResourceMgr::ConfigEditorResRoot((root / "EditorRes").wstring());
-            ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
+            ResourceMgrInitConfig resource_config;
+            resource_config._engine_root = fs::absolute(argv[2]);
+            resource_config._editor_root = root / "EditorRes";
+            resource_config._project_root = ProjectManager::Get().CurrentProject().RootDirectory();
+            resource_config._project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
+            resource_config._project_library_root = ProjectManager::Get().CurrentProject().LibraryDirectory();
+            resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+            resource_config._cache_root = resource_config._project_library_root;
+            resource_config._mount_project = true;
+            resource_config._cpu_only = true;
+            resource_config._validate_builtin_roots = false;
             ResourceMgr resources;
-            Check(resources.Initialize(true) == 0, "CPU ResourceMgr init");
+            Check(resources.Initialize(resource_config) == 0, "CPU ResourceMgr init");
             Physics3DRuntime runtime;
             Require(runtime.Initialize());
             {

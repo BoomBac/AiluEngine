@@ -1444,13 +1444,13 @@ namespace Ailu::UI
     {
         if (_is_shutting_down || asset == nullptr || asset->GetGuid().IsEmpty())
             return;
-        if (asset->_asset_type == Render::Texture2D::StaticType())
+        if (asset->Record()._type == Render::Texture2D::StaticType())
         {
-            if (!asset->_asset_path.empty())
-                _bound_textures.erase(asset->_asset_path);
+            if (!asset->Record()._uri.empty())
+                _bound_textures.erase(asset->Record()._uri);
             return;
         }
-        if (asset->_asset_type != WidgetAsset::StaticType())
+        if (asset->Record()._type != WidgetAsset::StaticType())
             return;
 
         const Guid reloaded_guid = asset->GetGuid();

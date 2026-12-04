@@ -67,13 +67,13 @@ namespace Ailu
             {
                 // 切换场景前清理 Selection，避免另一 Scene 中相同运行时句柄被误认为原对象。
                 Selection::RemoveSlection();
-                SceneManagement::SceneMgr::Get().OpenScene(asset->_asset_path);
+                SceneManagement::SceneMgr::Get().OpenScene(asset->Record()._uri);
             });
 
             RegisterOpenHandler(PrefabAssetDocument::StaticType(), [](Asset *asset)
             {
                 if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<PrefabAssetDocument>(asset->_asset_path);
+                    ResourceMgr::Get().Load<PrefabAssetDocument>(asset->Record()._uri);
                 auto *prefab = asset->As<PrefabAssetDocument>();
                 if (prefab == nullptr)
                     return;
@@ -94,7 +94,7 @@ namespace Ailu
             RegisterOpenHandler(ScriptAsset::StaticType(), [](Asset *asset)
             {
                 if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<ScriptAsset>(asset->_asset_path);
+                    ResourceMgr::Get().Load<ScriptAsset>(asset->Record()._uri);
                 auto *script = asset->As<ScriptAsset>();
                 if (script == nullptr)
                     return;
@@ -131,9 +131,9 @@ namespace Ailu
 
         Ref<DockWindow> AssetEditorRegistry::CreateEditor(Asset *asset) const
         {
-            if (asset == nullptr || asset->_asset_type == nullptr)
+            if (asset == nullptr || asset->Record()._type == nullptr)
                 return nullptr;
-            auto iter = _editors.find(asset->_asset_type);
+            auto iter = _editors.find(asset->Record()._type);
             if (iter == _editors.end())
                 return nullptr;
             return iter->second(asset);
@@ -163,9 +163,9 @@ namespace Ailu
 
         bool AssetEditorRegistry::Open(Asset *asset)
         {
-            if (asset == nullptr || asset->_asset_type == nullptr)
+            if (asset == nullptr || asset->Record()._type == nullptr)
                 return false;
-            if (auto iter = _open_handlers.find(asset->_asset_type); iter != _open_handlers.end())
+            if (auto iter = _open_handlers.find(asset->Record()._type); iter != _open_handlers.end())
             {
                 iter->second(asset);
                 return true;

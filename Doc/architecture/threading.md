@@ -78,6 +78,22 @@ GPU queues
 
 如果 worker 需要修改 main-thread-owned state，优先考虑 queue/dispatcher，而不是直接加锁后修改任意对象。
 
+## Asset owner thread
+
+`AssetDatabase` 限制全部查询和修改在其构造线程；普通 runtime 中由 ResourceMgr 主线程使用，worker 只能接收复制后的 immutable records。
+`ResourceMgr::GetAsset` 即使是 const 查询也可能创建非 Object 的 payload adapter，不能从 worker 调用。
+`AssetStorage` 是实例路径/DDC/manifest/locator owner；路径解析不赋予调用者写 Catalog 或 runtime Object 的权限。
+当前 builtin bootstrap 顺序 Load；`LoadAsync` 从 owner 接收请求并复制 setting，由 `Tick` 在 owner queue 串行 Load 并执行 callback，
+不是 Core::ThreadPool worker load。asset/runtime mutex 不替代 Catalog owner-thread 规则。
+独立 CPU Build 可在自己的调用线程构造局部 Catalog/Storage，使用 shared typed extraction；不借用当前 Editor 数据库。
+本次 M1/M2 临时串行桥接已获批准，M3 的 immutable worker prepare/owner integrate 尚未实现；M1 必要构建/运行验证已通过，总体签收见 ExecPlan。
+现有 runtime 强 cache 和 AssetRef 尚未收敛为 M2 single-current / M4 pin/residency 契约，不能据此推断并发卸载安全。
+
+既有 worker 取句柄只通过 Registry `FindHandle(guid)` 的加锁只读路径；不存在时返回 invalid，不能创建 slot 或读取 Catalog/解析 alias。
+`GetOrCreateAssetHandle` 仅 owner 分支可以 canonicalize 并创建 slot。Shader graphics/compute factory 接收 owner 已确定的准确 document URI，
+编译 snapshot/Recipe callback 持有该 immutable 值；worker 不按源文件反查元数据，也不调用 ResourceMgr 路径查询。
+不同 Shader document 共用 source 时仍保留各自 authored URI。此边界修复不改变当前串行 loader bridge 或 GPU fence/retirement 责任。
+
 ## JobSystem
 
 `EngineRuntime::InitializeBase` owns the process JobSystem. Standalone hosts can call `JobSystem::Init(count)` before using `Get()`.
@@ -243,7 +259,7 @@ joining. Required rendering may wait for its specific pipeline. Shutdown cancels
 before releasing device/cache state; running driver compilation is not interruptible. See `rhi-dx12.md` for the
 configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
 
-Shader 实例可能在资源加载线程创建、在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
+当前 ResourceMgr handler 路径在 asset owner 线程创建 Shader，在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
 未注册的 cooked/default 临时 Shader 不参与注销。集合锁不替代完整 resource borrow、构造/销毁顺序或 Material/Scene 的 owner 契约。
 
 Shader reload requests retain Ref owners. Main's `ProcessPendingShaderUpdates` checks reload and PSO notifications, drains the CPU prefix only when

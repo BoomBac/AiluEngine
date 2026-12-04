@@ -224,6 +224,13 @@ Drain
 Shutdown
 ```
 
+ResourceMgr 自身持有 Catalog（AssetDatabase）、Storage、Registry 和按需 payload adapters；没有新独立 singleton。
+Catalog 持有全部持久化 metadata/edit state，Storage 持有实例 roots/DDC/manifest/cooked locators；配置从显式 init/project mount 参数传入，
+旧静态 `Config*` setter 已删除。卸载工程先停止/排空 owner queue 和 watcher，再清 project Catalog/children/aliases 及 runtime owners，保留内置域。
+GraphicsContext 的 PSO cache root/可写策略从显式 resource config 传入，窗口 icon root 从启动 Engine root 显式传入；两者不依赖尚未创建的 Storage，保持原初始化顺序。
+当前 builtin loads 和 LoadAsync queue 在 owner 线程串行执行，是 M1/M2 临时桥接；worker prepare/integrate 与 M2 强 cache/pin 收敛尚未实现。
+这些是 M1 当前源码事实，集中验证尚在进行，不表示该里程碑已验收。详见 [asset-system.md](asset-system.md)。
+
 这是新增长期 runtime subsystem 时优先考虑的 owner。
 
 Base initialization acquires the process JobSystem before starting graphics and resources. A pool explicitly started by a standalone host transfers to

@@ -106,7 +106,7 @@ namespace Ailu
             drop_handler._on_drop = [assign_script_asset](const DragPayload &payload, f32, f32)
             {
                 auto *asset = static_cast<Asset *>(payload._data);
-                if (asset == nullptr || asset->_asset_type != ScriptAsset::StaticType())
+                if (asset == nullptr || asset->Record()._type != ScriptAsset::StaticType())
                     return;
                 assign_script_asset(asset->GetGuid());
             };

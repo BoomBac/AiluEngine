@@ -528,7 +528,7 @@ namespace
                 const auto mesh_id = mesh->ID();
                 const String uri = "engine://__memory_accounting_integration/mesh";
                 auto mesh_asset = MakeScope<Asset>(Mesh::StaticType(), uri);
-                mesh_asset->_domain = EAssetDomain::kEngine;
+                mesh_asset->CandidateRecord()._domain = EAssetDomain::kEngine;
                 mesh_asset->_p_obj = mesh;
                 auto *registered_mesh = ResourceMgr::Get().RegisterAsset(std::move(mesh_asset));
                 Check(registered_mesh != nullptr, "accounting Mesh fixture registers with its persistent owner");

@@ -55,7 +55,7 @@ namespace Ailu::Tests
     {
         auto &resources = ResourceMgr::Get();
         auto asset = MakeScope<Asset>(RenderCpuAssetGuid(asset_uri), object->GetType(), asset_uri);
-        asset->_domain = EAssetDomain::kProject;
+        asset->CandidateRecord()._domain = EAssetDomain::kProject;
         asset->_p_obj = object;
         Asset *registered = resources.RegisterAsset(std::move(asset));
         RequirePool(registered != nullptr && registered->GetGuid() == RenderCpuAssetGuid(asset_uri),

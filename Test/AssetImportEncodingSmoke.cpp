@@ -95,7 +95,7 @@ namespace
         Require(old_file.good(), "write legacy manifest without new optional fields");
         Asset asset(Guid(legacy._header._guid), Render::Mesh::StaticType(), uri);
         asset._p_obj = mesh;
-        asset._external_asset_path = source_uri;
+        asset.CandidateRecord()._source_reference = source_uri;
         MeshAssetHandler mesh_handler;
         MeshImportSetting save_setting;
         save_setting._import_flag = MeshImportSetting::kImportFlagMesh | MeshImportSetting::kImportFlagMaterial;
@@ -176,7 +176,7 @@ namespace
         const String new_uri = "project://新持久材质.alasset";
         Asset new_asset(Guid("91234567-89ab-cdef-0123-456789abcdef"), Render::Mesh::StaticType(), new_uri);
         new_asset._p_obj = mesh;
-        new_asset._external_asset_path = source_uri;
+        new_asset.CandidateRecord()._source_reference = source_uri;
         save._asset = &new_asset;
         save._asset_path = new_uri;
         save._system_path = resources.GetResSysPath(new_uri);
@@ -305,22 +305,34 @@ int main(int argc, char **argv)
     try
     {
         Require(ProjectManager::Get().CreateProject(output.wstring(), "导入工程_日本_😀"), "create project");
-        ResourceMgr::ConfigEngineResRoot((source_root / L"Engine/Res").wstring());
-        ResourceMgr::ConfigEditorResRoot((source_root / L"Editor/Res").wstring());
-        ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
+        ResourceMgrInitConfig resource_config;
+        resource_config._engine_root = source_root / L"Engine/Res";
+        resource_config._editor_root = source_root / L"Editor/Res";
+        resource_config._project_root = ProjectManager::Get().CurrentProject().RootDirectory();
+        resource_config._project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
+        resource_config._project_library_root = ProjectManager::Get().CurrentProject().LibraryDirectory();
+        resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+        resource_config._cache_root = resource_config._project_library_root;
+        resource_config._mount_project = true;
+        resource_config._cpu_only = true;
+        resource_config._validate_builtin_roots = false;
         ResourceMgr resources;
-        Require(resources.Initialize(true) == 0, "load all asset databases without GPU");
+        Require(resources.Initialize(resource_config) == 0, "load all asset databases without GPU");
         std::ofstream inventory(output / L"inventory.tsv", std::ios::binary);
         inventory << "guid\turi\ttype\tnative_path\n";
-        for (auto iterator = resources.Begin(); iterator != resources.End(); ++iterator)
+        for (const AssetRecord &record : resources.Database().Query())
         {
-            const auto &[guid, asset] = *iterator;
+            if (record._sub_asset)
+            {
+                continue;
+            }
             Path native;
-            Require(resources.GetAsset(StringView(asset->_asset_path)) == asset.get(), "every URI resolves same asset");
-            Require(resources.TryResolveAssetUri(asset->_asset_path, native), "every URI resolves native path");
+            const auto same_record = resources.Database().Find(StringView(record._uri));
+            Require(same_record && same_record->_guid == record._guid, "every URI resolves the same metadata identity");
+            Require(resources.TryResolveAssetUri(record._uri, native), "every URI resolves native path");
             String native_utf8;
             Require(PathUtils::TryPathToUtf8(native, native_utf8), "inventory native path encoding");
-            inventory << guid.ToString() << '\t' << asset->_asset_path << '\t' << asset->_asset_type->Name()
+            inventory << record._guid.ToString() << '\t' << record._uri << '\t' << record._type->Name()
                       << '\t' << native_utf8 << '\n';
         }
         inventory.close();

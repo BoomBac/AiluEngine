@@ -164,7 +164,7 @@ namespace Ailu::Editor
         if (_texture == nullptr)
             return false;
         const auto *setting = dynamic_cast<const TextureImportSetting *>(
-            ResourceMgr::Get().GetImportSetting(GetAsset()->_asset_path));
+            ResourceMgr::Get().GetImportSetting(GetAsset()->Record()._uri));
         SetEditorImportSetting(setting != nullptr ? *setting : TextureImportSetting::Default());
         _preview->SetTexture(_texture);
         RefreshAllUI();
@@ -201,8 +201,10 @@ namespace Ailu::Editor
         if (_texture == nullptr || GetAsset() == nullptr)
             return;
         if (_txt_asset_name) _txt_asset_name->SetText(_texture->Name());
-        if (_txt_asset_path) _txt_asset_path->SetText(GetAsset()->_asset_path);
-        if (_txt_source_path) _txt_source_path->SetText(GetAsset()->_external_asset_path);
+        if (_txt_asset_path)
+            _txt_asset_path->SetText(GetAsset()->Record()._uri);
+        if (_txt_source_path)
+            _txt_source_path->SetText(GetAsset()->Record()._source_reference);
         if (_txt_asset_guid) _txt_asset_guid->SetText(GetAsset()->GetGuid().ToString());
         if (_txt_width) _txt_width->SetText(std::format("{}", _texture->Width()));
         if (_txt_height) _txt_height->SetText(std::format("{}", _texture->Height()));

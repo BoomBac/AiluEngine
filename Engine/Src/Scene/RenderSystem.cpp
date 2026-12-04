@@ -356,7 +356,7 @@ namespace Ailu
             const Asset *previous_asset = resources.GetAsset(asset_path);
             auto candidate = MakeScope<Asset>(previous_asset != nullptr ? previous_asset->GetGuid() : Guid::Generate(),
                                                StaticDiffuseProbeData::StaticType(), asset_path);
-            candidate->_domain = EAssetDomain::kProject;
+            candidate->CandidateRecord()._domain = EAssetDomain::kProject;
             candidate->_p_obj = bake_data;
             candidate->MarkDirty();
             // Persist a private candidate before replacing the published object. Failed saves preserve the previous bake and scene revision.

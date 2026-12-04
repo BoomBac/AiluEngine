@@ -2,13 +2,17 @@
 #pragma warning(disable : 4251)//disable dll export warning
 
 #pragma once
+
+#include <stdexcept>
 #ifndef __RESOURCE_MGR_H__
 #define __RESOURCE_MGR_H__
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Common/Path.h"
 #include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/AssetRef.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/AssetStorage.h"
 #include "Framework/Common/TaskGroup.h"
 #include "Framework/Interface/IParser.h"
 #include "Framework/Core/Containers/List.h"
@@ -65,42 +69,6 @@ namespace Ailu
     using Render::ComputeShader;
     using Render::Font;
 
-    struct RuntimeCookedPayload
-    {
-        Path _path;
-        AssetArtifactKey _artifact_key;
-        EAssetArtifactType _type = EAssetArtifactType::kUnknown;
-    };
-
-    struct ResourceMgrProjectMountConfig
-    {
-        Path _project_root;
-        Path _project_asset_root;
-        Path _project_library_root;
-        Path _project_database_path;
-        Path _cache_root;
-        Path _fallback_cache_root;
-        bool _read_only = false;
-    };
-
-    struct ResourceMgrInitConfig
-    {
-        Path _engine_root;
-        Path _editor_root;
-        Path _project_root;
-        Path _project_asset_root;
-        Path _project_library_root;
-        Path _project_database_path;
-        Path _cache_root;
-        bool _mount_project = false;
-        bool _mount_editor = true;
-        bool _read_only = false;
-        bool _cpu_only = false;
-        bool _validate_builtin_roots = true;
-        // Optional prevalidated contents of the configured manifest, borrowed during Initialize.
-        const Build::PackageManifest *_runtime_manifest = nullptr;
-        Path _runtime_manifest_data_root;
-    };
     class Project;
     class FileWatchService;
     using SystemPath = Path;
@@ -131,44 +99,11 @@ namespace Ailu
     class AILU_API ResourceMgr : public NonCopyable
     {
     public:
-        struct SubAssetLocation
-        {
-            Guid _owner_guid = Guid::EmptyGuid();
-            String _name;
-            const Type *_type = nullptr;
-        };
-
         struct SubAssetEntry
         {
             Guid _guid = Guid::EmptyGuid();
             String _name;
             const Type *_type = nullptr;
-        };
-
-        struct AssetMountDesc
-        {
-            EAssetDomain _domain;
-            String _scheme;
-            SystemPath _asset_root;
-            SystemPath _database_path;
-            bool _read_only;
-        };
-
-        struct AssetMountDomain
-        {
-            AssetMountDomain(const AssetMountDesc& desc)
-            {
-                _domain = desc._domain;
-                _scheme = desc._scheme;
-                _asset_root = desc._asset_root;
-                _database_path = desc._database_path;
-                _read_only = desc._read_only;
-            }
-            EAssetDomain _domain;
-            String _scheme;
-            SystemPath _asset_root;
-            SystemPath _database_path;
-            bool _read_only;
         };
 
         static void Init();
@@ -190,15 +125,12 @@ namespace Ailu
         inline const static Array<String,3> kPathScheme = {"engine://","editor://","project://"};
 
     public:
-        static const Path &EngineResRootPath() { return s_engine_res_root_path; };
-        static const Path &EditorResRootPath() { return s_editor_res_root_path; };
-        static const Path &ProjectRootPath() { return s_project_root_path; };
-        static const Path &ProjectLibraryRootPath() { return s_project_library_root_path; };
-        static void ConfigProject(Project* proj);
-        static void ConfigEditorResRoot(const Path &root);
-        static void ConfigEngineResRoot(const Path &root);
-        static void ConfigRuntimeManifest(const Path &path);
-        static bool HasRuntimeManifest() { return !s_runtime_manifest_path.empty(); }
+        static const Path &EngineResRootPath() { return Get()._storage.Root(EAssetDomain::kEngine); }
+        static const Path &EditorResRootPath() { return Get()._storage.Root(EAssetDomain::kEditor); }
+        static const Path &ProjectRootPath() { return Get()._storage.ProjectRoot(); }
+        static const Path &ProjectLibraryRootPath() { return Get()._storage.ProjectLibraryRoot(); }
+        static bool HasRuntimeManifest() { return !Get()._storage.ManifestPath().empty(); }
+        const AssetStorage &Storage() const { return _storage; }
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const;
         void CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats, u32 max_objects = 0u);
 
@@ -225,28 +157,30 @@ namespace Ailu
         void Drain();
         void ReleaseRuntimeResources();
         void Tick(f32 delta_time);
-        auto Begin() { return _asset_db.begin(); };
-        auto End() { return _asset_db.end(); };
-        auto Begin() const { return _asset_db.cbegin(); }
-        auto End() const { return _asset_db.cend(); }
-        u64 AssetNum() { return _asset_db.size(); }
+        const AssetDatabase &Database() const { return _database; }
+        AssetDependencyQuery GetAssetDependencies(const Guid &guid);
+        u64 AssetNum() const { return _database.Size(); }
+        u64 HandlerLoadCount() const { return _handler_load_count; }
+        u64 LoadedAdapterCount() const { return static_cast<u64>(_loaded_assets.size()); }
         bool IsCpuOnly() const { return _cpu_only; }
         bool HasMountedDomain(EAssetDomain domain) const;
         //在目标位置创建资产对象并将其注册
-        Asset *CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite = true);
+        Asset *CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite = true, StringView source_reference = {});
         // Main-thread project authoring: persist a candidate before registration/publication, without overwriting another asset.
         AssetOperationResult CreateAndSaveAsset(const String &asset_path, Ref<Object> obj);
         AssetOperationResult RegisterAssetDocument(const String &asset_path, const Type *expected_type = nullptr);
         bool ResolveWritableAssetPath(StringView input, String &asset_uri, Path &system_path, String &error) const;
-        void DeleteAsset(Asset *asset);
+        bool DeleteAsset(Asset *asset);
+        bool DeleteAssetDirectory(StringView asset_uri);
         bool RenameAsset(Asset *p_asset, const String &new_name);
         bool MoveAsset(Asset *p_asset, const String &new_asset_path);
+        bool MoveAssetDirectory(StringView source_uri, StringView target_uri);
         bool SaveAsset(Asset *asset);
         // Main-thread copy-on-edit publication. Both editing and published snapshot revisions must still match.
         bool PublishEditedAsset(Asset *asset, Ref<Object> candidate, u64 expected_revision, u64 expected_generation, String &error,
                                 const Vector<AssetDependency> &dependencies = {}, AssetEditPublication *publication = nullptr);
         // Persist only this domain index; a borrowed candidate contributes metadata without registration/runtime publication.
-        bool SaveAssetDB(EAssetDomain domain, const Asset *pending_asset = nullptr);
+        bool SaveAssetDB(EAssetDomain domain, const Asset *pending_asset = nullptr, std::span<const Guid> excluded_guids = {});
         bool ReloadAsset(Asset *asset);
         bool ReimportAsset(Asset *asset);
         // File watchers only enqueue this operation. Tick performs the actual handler load and Publish.
@@ -263,7 +197,7 @@ namespace Ailu
         Asset *GetLinkedAsset(Object *obj);
         void RegisterSubAsset(Asset *owner, const Guid &guid, Ref<Object> object, StringView name);
         void UnregisterSubAsset(const Guid &guid);
-        void UnregisterSubAssets(const Guid &owner_guid);
+        Vector<Ref<Object>> ReleaseSubAssetPayloads(const Guid &owner_guid);
         Vector<SubAssetEntry> GetSubAssets(const Type *type = nullptr) const;
         //提交一个任务，该任务会在ResourceMgr tick时在主线程执行
         void SubmitTaskSync(ResourceTask task);
@@ -276,14 +210,20 @@ namespace Ailu
                 const Path &sys_path, const Path &target_dir, const ImportSetting &setting = ImportSetting::Default(),
                 OnResourceTaskCompleted callback = [](Ref<void> asset) {});
 
-        const AssetPath &GetAssetPath(Object *obj) const;
+        AssetPath GetAssetPath(Object *obj) const;
         const Guid &GetAssetGuid(Object *obj) const;
-        const AssetPath &GuidToAssetPath(const Guid &guid) const;
+        AssetPath GuidToAssetPath(const Guid &guid) const;
 
         template<typename T>
         AssetHandle<T> GetOrCreateAssetHandle(const Guid &guid)
         {
-            return _asset_registry.GetOrCreateHandle<T>(guid);
+            if (!_database.IsOwnerThread())
+            {
+                // Workers consume an already prepared canonical identity; only the owner may create slots or resolve aliases.
+                return AssetHandle<T>(_asset_registry.FindHandle(guid));
+            }
+            const auto record = _database.Find(guid);
+            return _asset_registry.GetOrCreateHandle<T>(record ? record->_guid : guid);
         }
 
         [[nodiscard]] const AssetRegistry &GetAssetRegistry() const { return _asset_registry; }
@@ -294,7 +234,7 @@ namespace Ailu
         // Owning-thread lookup; the borrowed Asset follows the same lifetime as URI lookup.
         Asset *GetAsset(const Guid &guid) const;
         // Commits persistent metadata, owning cache and registry snapshot together; existing Asset pointers stay stable on replacement.
-        Asset *RegisterAsset(Scope<Asset> &&asset, bool override = true);
+        Asset *RegisterAsset(Scope<Asset> &&asset, bool override = true, AssetPublishedEvent *deferred_event = nullptr);
         void UnRegisterAsset(Asset *asset);
         // Owning-thread transient registration. ID must be runtime://<name>; no document or asset database row is created.
         // Conflicts never replace existing resources. Release invalidates handles; existing Refs/voices retain their own lifetime.
@@ -376,7 +316,6 @@ namespace Ailu
 
         bool ReloadAsset(Asset *asset, EAssetUpdateReason reason, bool force_reimport = false);
         static String GetAssetTypeName(const Type *type);
-        static const Type *FindAssetType(const String &type_name);
 
         static bool IsTypeCompatible(const Type *requested_type, const Type *actual_type)
         {
@@ -391,7 +330,7 @@ namespace Ailu
 
         static bool IsAssetType(const Asset *asset, const Type *type)
         {
-            return asset != nullptr && asset->_asset_type == type;
+            return asset != nullptr && asset->Record()._type == type;
         }
 
         template<typename T>
@@ -432,11 +371,14 @@ namespace Ailu
         void RemoveFromAssetDB(const Asset *asset);
         bool IsAssetLoaded(const String &asset_path) const;
 
-        void LoadAssetDB(const AssetMountDomain& domain);
+        bool MoveAssetPath(StringView source_uri, StringView target_uri, bool directory);
+        bool DeleteAssetPath(StringView source_uri, bool directory);
+        void LoadAssetDB(const AssetMount& domain);
         void LoadRuntimeManifest(const Path &manifest_path);
         void RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root);
-        void IndexSubAssets(const Asset *owner, const Path &system_path);
-        void RegisterEmbeddedMaterialSubAssets(Asset *owner);
+        void CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error = {});
+        void IndexSubAssets(const AssetRecord &owner, const Path &system_path);
+        bool RegisterAssetSubAssets(Asset *owner, bool validate_only = false);
         // Internal loader/bootstrap cache, including worker-created builtins; public registration must use the asset/runtime owner APIs.
         void CacheResource(const String &asset_path, Ref<Object> obj, bool override = true);
         void RebuildResourceLookups();
@@ -479,25 +421,18 @@ namespace Ailu
         using ImportSettingValue = std::variant<ImportSetting, TextureImportSetting, MeshImportSetting,
                                                 ShaderImportSetting>;
 
-        inline static Path s_engine_res_root_path;
-        inline static Path s_editor_res_root_path;
-        inline static Path s_project_root_path;
-        inline static Path s_project_asset_root_path;
-        inline static Path s_project_library_root_path;
-        inline static Path s_project_asset_database_path;
-        inline static Path s_runtime_manifest_path;
+        AssetStorage _storage;
 
         inline static Queue<Asset *> s_pending_save_assets;
         inline static FileWatchService *s_p_file_watch_service = nullptr;
-        Path _project_root_path;
         std::mutex _asset_db_mutex;
         //<GUID,Asset>
-        std::map<Guid, Scope<Asset>> _asset_db{};
-        //AssetPath,GUID
-        std::map<String, Guid> _asset_looktable{};
+        AssetDatabase _database;
+        AssetRegistry _asset_registry;
+        // M1-only legacy loader/edit adapters, created on demand; metadata authority outlives payload adapters.
+        mutable std::map<Guid, Scope<Asset>> _loaded_assets{};
         //object_id,asset*
         std::map<ObjectId, Asset *> _object_to_asset{};
-        HashMap<Guid, SubAssetLocation, GuidHasher> _sub_asset_locations;
         HashMap<Guid, Ref<Object>, GuidHasher> _sub_assets;
         HashMap<Object *, Guid> _sub_asset_guids;
         ResourcePoolContainer _global_resources;
@@ -510,11 +445,7 @@ namespace Ailu
         Queue<Guid> _pending_artifact_cleanup_guids;
         mutable std::mutex _importers_mutex;
         HashMap<String, ImportSettingValue> _importers;
-        Vector<AssetMountDomain> _asset_domains;
         AssetHandlerRegistry _asset_handler_registry;
-        AssetRegistry _asset_registry;
-        Scope<DerivedDataCache> _derived_data_cache;
-        HashMap<Guid, RuntimeCookedPayload, GuidHasher> _runtime_cooked_payloads;
         struct RuntimeResourceRecord
         {
             String _id;
@@ -531,6 +462,7 @@ namespace Ailu
         u64 _next_asset_reload_listener_id = 1u;
         TaskGroup _task_group;
         bool _is_shutting_down = false;
+        u64 _handler_load_count = 0u;
         bool _cpu_only = false;
         bool _project_mounted = false;
         bool _read_only = false;
@@ -565,16 +497,26 @@ namespace Ailu
     {
         if (auto runtime = FindRuntimeResource(guid))
             return std::dynamic_pointer_cast<T>(runtime);
-        if (!_asset_db.contains(guid) && _sub_asset_locations.contains(guid))
-            return std::static_pointer_cast<T>(LoadSubAsset(guid, T::StaticType()));
-        auto asset = _asset_db.find(guid);
-        return asset == _asset_db.end() ? nullptr : std::static_pointer_cast<T>(Load(asset->second->_asset_path, setting, T::StaticType()));
+        const auto record = _database.Find(guid);
+        if (!record)
+            return nullptr;
+        if (record->_sub_asset)
+            return std::static_pointer_cast<T>(LoadSubAsset(record->_guid, T::StaticType()));
+        return std::static_pointer_cast<T>(Load(record->_uri, setting, T::StaticType()));
     }
 
     template<typename T>
     inline void ResourceMgr::LoadAsync(const String &asset_path, const ImportSetting *setting,
                                        OnLoadTaskCompleted<T> callback)
     {
+        if (!_database.IsOwnerThread())
+        {
+            throw std::logic_error("ResourceMgr::LoadAsync requires the asset owner thread");
+        }
+        if (_is_shutting_down)
+        {
+            return;
+        }
         auto execute_callback = [callback = std::move(callback)](Ref<T> asset) mutable
         {
             if (callback)
@@ -582,7 +524,7 @@ namespace Ailu
         };
 
         auto async_setting = CopyAsyncImportSetting(setting, static_cast<const T *>(nullptr));
-        _task_group.Dispatch([this, asset_path, async_setting, callback = std::move(execute_callback)]() mutable
+        _async_tasks.push([this, asset_path, async_setting, callback = std::move(execute_callback)]() mutable
                               {
                                   auto asset = this->Load<T>(asset_path, &async_setting);
                                   callback(std::move(asset));
@@ -591,6 +533,14 @@ namespace Ailu
     template<typename T>
     inline void ResourceMgr::LoadAsync(const Guid &guid, const ImportSetting *setting, OnLoadTaskCompleted<T> callback)
     {
+        if (!_database.IsOwnerThread())
+        {
+            throw std::logic_error("ResourceMgr::LoadAsync requires the asset owner thread");
+        }
+        if (_is_shutting_down)
+        {
+            return;
+        }
         auto execute_callback = [callback = std::move(callback)](Ref<T> asset) mutable
         {
             if (callback)
@@ -598,7 +548,7 @@ namespace Ailu
         };
 
         auto async_setting = CopyAsyncImportSetting(setting, static_cast<const T *>(nullptr));
-        _task_group.Dispatch([this, guid, async_setting, callback = std::move(execute_callback)]() mutable
+        _async_tasks.push([this, guid, async_setting, callback = std::move(execute_callback)]() mutable
                               {
                                   auto asset = this->Load<T>(guid, &async_setting);
                                   callback(std::move(asset));
@@ -643,35 +593,32 @@ namespace Ailu
     {
         if (auto runtime = FindRuntimeResource(guid))
             return dynamic_cast<T *>(runtime.get());
-        if (auto asset = _asset_db.find(guid); asset != _asset_db.end() && !IsTypeCompatible(T::StaticType(), asset->second->_asset_type))
+        const auto record = _database.Find(guid);
+        if (!record || !IsTypeCompatible(T::StaticType(), record->_type))
             return nullptr;
-        if (!_asset_db.contains(guid))
+        if (record->_sub_asset)
         {
-            auto sub_asset = _sub_assets.find(guid);
-            if (sub_asset != _sub_assets.end() && sub_asset->second != nullptr &&
-                IsTypeCompatible(T::StaticType(), sub_asset->second->GetType()))
-                return std::static_pointer_cast<T>(sub_asset->second).get();
+            const auto child = _sub_assets.find(record->_guid);
+            return child != _sub_assets.end() ? dynamic_cast<T *>(child->second.get()) : nullptr;
         }
-        auto asset = _asset_db.find(guid);
-        return asset == _asset_db.end() ? nullptr : Get<T>(asset->second->_asset_path);
+        return Get<T>(record->_uri);
     }
     template<typename T>
     inline Ref<T> ResourceMgr::GetRef(const Guid &guid)
     {
         if (auto runtime = FindRuntimeResource(guid))
             return std::dynamic_pointer_cast<T>(runtime);
-        if (auto asset = _asset_db.find(guid); asset != _asset_db.end() && !IsTypeCompatible(T::StaticType(), asset->second->_asset_type))
+        const auto record = _database.Find(guid);
+        if (!record || !IsTypeCompatible(T::StaticType(), record->_type))
             return nullptr;
-        if (!_asset_db.contains(guid))
+        if (record->_sub_asset)
         {
-            auto sub_asset = _sub_assets.find(guid);
-            if (sub_asset != _sub_assets.end() && sub_asset->second != nullptr &&
-                IsTypeCompatible(T::StaticType(), sub_asset->second->GetType()))
-                return std::static_pointer_cast<T>(sub_asset->second);
+            const auto child = _sub_assets.find(record->_guid);
+            return child != _sub_assets.end() ? std::dynamic_pointer_cast<T>(child->second) : nullptr;
         }
-        auto asset = _asset_db.find(guid);
-        return asset == _asset_db.end() ? nullptr : GetRef<T>(asset->second->_asset_path);
+        return GetRef<T>(record->_uri);
     }
+
     template<typename T>
     inline T *ResourceMgr::Get(ObjectId object_id)
     {

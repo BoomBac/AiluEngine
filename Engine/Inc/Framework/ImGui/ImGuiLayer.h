@@ -4,6 +4,7 @@
 #ifndef __IMGUI_LAYER_H__
 #define __IMGUI_LAYER_H__
 #include "Framework/Core/String.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Events/Layer.h"
 
 namespace Ailu
@@ -11,8 +12,7 @@ namespace Ailu
 	class AILU_API ImGUILayer : public Layer
 	{
 	public:
-		ImGUILayer();
-		ImGUILayer(const String& name);
+        explicit ImGUILayer(const Path &engine_root);
 		~ImGUILayer();
 
 		void OnAttach() override;

@@ -72,10 +72,8 @@ end
 return fixture
 )lua";
         const auto guid = Guid::Generate();
-        auto asset = MakeScope<Asset>(guid, ScriptAsset::StaticType(), "Runtime/physics3d_fixture.alasset");
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(script_path.string());
-        resources.RegisterAsset(std::move(asset));
+        Check(resources.RegisterRuntimeResource("runtime://physics3d/fixture", MakeRef<ScriptAsset>(script_path.string()), guid)._success,
+              "generated script has runtime ownership outside Catalog");
         auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, guid);
         scripts.FixedUpdateComponent(scene.get(), entity, component, 1.0f / 60);
         Check(scripts.GetGlobalBool("query_ok"), "Lua query/control binding");

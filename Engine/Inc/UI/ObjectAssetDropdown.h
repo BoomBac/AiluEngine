@@ -2,7 +2,7 @@
 
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
-#include "Framework/Math/Guid.h"
+#include "Assets/AssetDatabase.h"
 
 namespace Ailu
 {
@@ -22,7 +22,7 @@ namespace Ailu
             DECLARE_DELEGATE(on_object_asset_selected, Asset *, Object *, const Guid &);
 
         public:
-            using AssetIconProvider = std::function<Render::Texture *(Asset *)>;
+            using AssetIconProvider = std::function<Render::Texture *(const Guid &, const Type *, const Ref<Object> &)>;
 
             explicit ObjectAssetDropdown(const Type *object_type = nullptr);
 
@@ -42,8 +42,7 @@ namespace Ailu
         private:
             struct Entry
             {
-                Asset *_asset = nullptr;
-                Object *_object = nullptr;
+                AssetRecord _record;
                 Guid _guid = Guid::EmptyGuid();
                 String _name;
                 bool _is_missing = false;

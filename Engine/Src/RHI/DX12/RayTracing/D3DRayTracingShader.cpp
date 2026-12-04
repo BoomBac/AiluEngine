@@ -490,7 +490,8 @@ namespace Ailu::RHI::DX12
     const WString c_missShaderName = L"MyMissShader";
     const WString c_shadowMissShaderName = L"MyShadowMissShader";
 
-    D3DRayTracingShader::D3DRayTracingShader(const WString &sys_path) : RayTracingShader(sys_path)
+    D3DRayTracingShader::D3DRayTracingShader(const WString &sys_path, const Vector<WString> &include_search_paths)
+        : RayTracingShader(sys_path), _include_search_paths(include_search_paths)
     {
         if (!Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
             throw std::runtime_error("PACKAGE_SHADER_VARIANT_FAILED: " + ToChar(sys_path));
@@ -685,6 +686,7 @@ namespace Ailu::RHI::DX12
         D3DShaderCompileDesc desc{};
         D3DShaderCompileOutput output;
         desc._filename = Path(_src_file_path);
+        desc._include_search_paths = _include_search_paths;
         desc._target = Render::RenderConstants::kLibModel_6_3;
         desc._is_load_cache = policy == Render::EShaderCompilePolicy::kUseArtifact;
         const auto variant_it = _variants.find(variant_hash);

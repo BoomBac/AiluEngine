@@ -235,8 +235,6 @@ int main(int argc, char **argv)
         jobs_started = true;
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initializes for CPU scene ticks");
         time_started = true;
-
-        ResourceMgr::ConfigRuntimeManifest({});
         ResourceMgr::Init();
         resources_started = true;
         ResourceMgrInitConfig resource_config;
@@ -638,9 +636,9 @@ int main(int argc, char **argv)
         const u64 scene_asset_revision_before_metadata_resolution = scene_asset->GetRevision();
         resources.UnRegisterAsset(registered_main_asset);
         auto metadata_only = MakeScope<Asset>(main_vfx_guid, VfxAsset::StaticType(), main_vfx_uri);
-        metadata_only->_domain = EAssetDomain::kProject;
+        metadata_only->CandidateRecord()._domain = EAssetDomain::kProject;
         Asset *metadata_asset = resources.RegisterAsset(std::move(metadata_only), false);
-        Require(metadata_asset != nullptr && metadata_asset->_p_obj == nullptr && metadata_asset->_asset_type == VfxAsset::StaticType(),
+        Require(metadata_asset != nullptr && metadata_asset->_p_obj == nullptr && metadata_asset->Record()._type == VfxAsset::StaticType(),
                 "the owning ResourceMgr can register a CPU VFX metadata row without an instantiated object");
         Require(vfx_system->Control(scene->GetRegister(), loaded_main_entity, ECS::EVfxPlaybackAction::kPlay, error),
                 "explicit Edit-mode Play resolves a metadata-only VfxAsset document by GUID");

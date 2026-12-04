@@ -94,8 +94,8 @@ namespace Ailu
                              const Guid &sub_asset_guid, bool preserve_modifiers);
             void ClearSelection();
             bool IsSelected(const fs::path &path, const Guid &sub_asset_guid = Guid::EmptyGuid()) const;
-            bool IsAssetExpanded(const Asset *asset) const;
-            void ToggleAssetExpanded(Asset *asset);
+            bool IsAssetExpanded(const Guid &guid) const;
+            void ToggleAssetExpanded(const Guid &guid);
             void UpdateEntryVisual(UI::UIElement *root, bool is_hovered);
             void UpdateSelectionVisuals();
             void SetListView(bool enabled);
@@ -161,7 +161,7 @@ namespace Ailu
             UI::Text *_selected_item_text = nullptr;
             Asset *_selected_asset = nullptr;
             WString _selected_folder_path;
-            Asset *_drag_source_asset = nullptr;
+            Guid _drag_source_guid = Guid::EmptyGuid();
             bool _is_dragging = false;
             Vector2f _drag_start_pos;
             AssetDragData _asset_drag_data;

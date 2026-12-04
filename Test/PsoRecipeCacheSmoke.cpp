@@ -33,7 +33,7 @@ int main(int argc, char **argv)
 {
     try
     {
-        if (argc == 3 && std::string(argv[1]) == "--inspect")
+        if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--inspect")
         {
             const std::filesystem::path recipe_path = argv[2];
             PsoRecipeCache cache;
@@ -54,6 +54,16 @@ int main(int argc, char **argv)
             Require(graphics_count > 0u && compute_count > 0u, "runtime capture must contain Graphics and Compute records");
             for (const auto &record : snapshot._records)
                 Require(record._logical_shader_uri.find("://") != std::string::npos, "recipe URI must be logical");
+            if (argc == 4)
+            {
+                const std::string expected_uri = argv[3];
+                const bool matched = std::any_of(snapshot._records.begin(), snapshot._records.end(), [&](const auto &record)
+                {
+                    return record._logical_shader_uri == expected_uri;
+                });
+                Require(matched, "runtime capture must contain the exact expected logical shader URI");
+                std::cout << "PsoRecipeCacheSmoke INSPECT URI hit=" << expected_uri << '\n';
+            }
             std::cout << "PsoRecipeCacheSmoke INSPECT PASS\n";
             return 0;
         }

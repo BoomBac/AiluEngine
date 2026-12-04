@@ -121,7 +121,7 @@ namespace Ailu
 
             OnBeforeSave();
             if (const ImportSetting *setting = GetEditorImportSetting())
-                ResourceMgr::Get().SetImportSetting(_asset->_asset_path, *setting);
+                ResourceMgr::Get().SetImportSetting(_asset->Record()._uri, *setting);
             if (!ResourceMgr::Get().SaveAsset(_asset))
                 return false;
 
@@ -212,7 +212,7 @@ namespace Ailu
 
             String asset_name = _asset->Name();
             if (asset_name.empty())
-                asset_name = _asset->_asset_path;
+                asset_name = _asset->Record()._uri;
             SetTitle(_editor_title + " - " + asset_name + (IsDirty() ? " *" : ""));
         }
 

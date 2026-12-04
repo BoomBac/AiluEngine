@@ -42,9 +42,26 @@ namespace Ailu::AssetDocumentInternal
         return true;
     }
 
-    inline String MakeStoredExternalAssetPath(const String &external_asset_path)
+    inline String MakeStoredExternalAssetPath(const String &external_asset_path, StringView owner_uri)
     {
-        if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path)) return external_asset_path;
+        if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path))
+        {
+            return external_asset_path;
+        }
+        if (PathUtils::IsLogicalAssetUri(external_asset_path))
+        {
+            String canonical;
+            if (!PathUtils::NormalizeLogicalAssetUri(external_asset_path, canonical))
+            {
+                return external_asset_path;
+            }
+            const StringView source_parent(canonical.data(), canonical.find_last_of('/') + 1u);
+            const StringView owner_parent = owner_uri.substr(0u, owner_uri.find_last_of('/') + 1u);
+            if (source_parent != owner_parent)
+            {
+                return canonical;
+            }
+        }
         return PathUtils::GetFileName(external_asset_path, true);
     }
 }

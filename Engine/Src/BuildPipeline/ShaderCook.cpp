@@ -1,6 +1,6 @@
 #include "BuildPipeline/ShaderCook.h"
 #include "BuildPipeline/BuildPipeline.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Assets/AssetStorage.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/Utils.h"
@@ -33,7 +33,8 @@ namespace Ailu::Build
             return String(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
         }
 
-        void CookRayLibrary(const fs::path &source, const String &metadata, Vector<Render::CookedShaderVariant> &cooked)
+        void CookRayLibrary(const fs::path &source, const String &metadata, Vector<Render::CookedShaderVariant> &cooked,
+                            const Vector<WString> &include_search_paths)
         {
             Vector<std::set<String>> groups;
             std::istringstream lines(metadata);
@@ -66,6 +67,7 @@ namespace Ailu::Build
             {
                 RHI::DX12::D3DShaderCompileDesc desc;
                 desc._filename = source;
+                desc._include_search_paths = include_search_paths;
                 desc._target = Render::RenderConstants::kLibModel_6_3;
                 desc._compile_mode = Render::EShaderCompileMode::kRelease;
                 for (const auto &keyword : keywords) desc._keywords.push_back({keyword.c_str(), "1"});
@@ -136,14 +138,13 @@ namespace Ailu::Build
     bool CookPackageShaders(const WString &engine_root, const WString &project_root, const BuildGraphResult &graph,
                             const WString &output_root, Vector<PackageShaderRecord> &shaders, String &error, IBuildReporter *reporter, const String &build_id)
     {
-        // Scoped to the synchronous build operation; restore the caller's mount even on compiler failure.
-        struct RootRestore
+        // The existing shader artifact cache path remains scoped to this synchronous build operation.
+        struct CacheRestore
         {
-            WString _root = ResourceMgr::EngineResRootPath();
             WString _cache = Application::GetAppCachePath();
-            ~RootRestore() { ResourceMgr::ConfigEngineResRoot(_root); Application::SetAppCachePath(_cache); }
+            ~CacheRestore() { Application::SetAppCachePath(_cache); }
         } restore;
-        ResourceMgr::ConfigEngineResRoot(engine_root);
+        const auto include_search_paths = RHI::DX12::GetEngineShaderIncludePaths(Path(engine_root));
         Application::SetAppCachePath((fs::path(output_root).parent_path().parent_path() / L"ShaderCache").wstring());
         try
         {
@@ -175,7 +176,7 @@ namespace Ailu::Build
                     if (input_text.find("://") != String::npos)
                     {
                         String source_uri;
-                        if (!ResourceMgr::TryNormalizeAssetUri(input_text, source_uri) ||
+                        if (!AssetStorage::NormalizeUri(input_text, source_uri) ||
                             (!source_uri.starts_with("engine://") && !source_uri.starts_with("project://")))
                             throw std::runtime_error("invalid shader input URI");
                         source_scheme = source_uri.starts_with("engine://") ? "engine://" : "project://";
@@ -242,17 +243,17 @@ namespace Ailu::Build
                 Vector<Render::CookedShaderVariant> cooked;
                 if (metadata.find("//info begin") != String::npos)
                 {
-                    RHI::DX12::D3DShader shader(source_path.wstring(), &cooked);
+                    RHI::DX12::D3DShader shader(source_path.wstring(), &cooked, include_search_paths);
                 }
                 else if (metadata.find("#pragma kernel") != String::npos)
                 {
-                    RHI::DX12::D3DComputeShader shader(source_path.wstring(), &cooked);
+                    RHI::DX12::D3DComputeShader shader(source_path.wstring(), &cooked, false, include_search_paths);
                 }
                 else if (!is_library)
                     throw std::runtime_error("unsupported shader metadata, explicit cook support required: " + logical_path);
                 if (is_library)
                 {
-                    CookRayLibrary(source_path, metadata, cooked);
+                    CookRayLibrary(source_path, metadata, cooked, include_search_paths);
                 }
                 if (cooked.empty()) throw std::runtime_error("no compiled variants: " + logical_path);
                 PackageShaderRecord record;

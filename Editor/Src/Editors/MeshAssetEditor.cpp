@@ -128,7 +128,7 @@ namespace Ailu::Editor
         if (_mesh == nullptr)
             return false;
         const auto *setting = dynamic_cast<const MeshImportSetting *>(
-            ResourceMgr::Get().GetImportSetting(GetAsset()->_asset_path));
+            ResourceMgr::Get().GetImportSetting(GetAsset()->Record()._uri));
         SetEditorImportSetting(setting != nullptr ? *setting : MeshImportSetting::Default());
         _preview.SetMesh(_mesh);
         _preview.SetShowGrid(_show_grid);
@@ -168,8 +168,10 @@ namespace Ailu::Editor
                 ++uv_channels;
         const AABB &bounds = _mesh->BoundBox().empty() ? AABB{} : _mesh->BoundBox()[0];
         if (_txt_asset_name) _txt_asset_name->SetText(_mesh->Name());
-        if (_txt_asset_path) _txt_asset_path->SetText(GetAsset()->_asset_path);
-        if (_txt_source_path) _txt_source_path->SetText(GetAsset()->_external_asset_path);
+        if (_txt_asset_path)
+            _txt_asset_path->SetText(GetAsset()->Record()._uri);
+        if (_txt_source_path)
+            _txt_source_path->SetText(GetAsset()->Record()._source_reference);
         if (_txt_asset_guid) _txt_asset_guid->SetText(GetAsset()->GetGuid().ToString());
         if (_txt_vertex_count) _txt_vertex_count->SetText(std::format("{}", _mesh->GetVertexCount()));
         if (_txt_triangle_count) _txt_triangle_count->SetText(std::format("{}", _mesh->GetTriangleCount()));

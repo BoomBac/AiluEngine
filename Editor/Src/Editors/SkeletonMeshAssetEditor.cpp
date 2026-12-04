@@ -297,14 +297,17 @@ namespace Ailu::Editor
         _clip_asset_paths.clear();
         Vector<String> clip_names;
         clip_names.emplace_back("Bind Pose");
-        for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+        AssetQuery query;
+        query._type = AnimationClip::StaticType();
+        for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
         {
-            Asset *asset = it->second.get();
-            if (asset == nullptr || asset->_asset_type != AnimationClip::StaticType())
+            if (record._sub_asset)
+            {
                 continue;
-            _clip_asset_paths.emplace_back(asset->_asset_path);
+            }
+            _clip_asset_paths.emplace_back(record._uri);
             _clips.emplace_back(nullptr);
-            clip_names.emplace_back(asset->Name());
+            clip_names.emplace_back(record._name);
         }
         if (_clip_dropdown != nullptr)
         {

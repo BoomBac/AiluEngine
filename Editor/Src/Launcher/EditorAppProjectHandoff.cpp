@@ -494,7 +494,6 @@ namespace Ailu
             Project &project = proj_mgr.CurrentProject();
             Application::SetProjectRootPath(project.RootDirectory());
             Application::SetAppCachePath(project.LibraryDirectory());
-            ResourceMgr::ConfigProject(&project);
             Application::LoadEngineConfig();
             if (_init_ctx._graphics_mode == EApplicationGraphicsMode::kNone)
                 g_engine_config.isMultiThreadRender = false;
@@ -739,8 +738,8 @@ namespace Ailu
             if (!is_offscreen && !is_cpu_only)
             {
                 LoadEditorResource();
-                UI::ObjectAssetDropdown::SetAssetIconProvider([](Asset *asset)
-                { return AssetTypeRegistry::Get().GetTypeIcon(asset); });
+                UI::ObjectAssetDropdown::SetAssetIconProvider([](const Guid &guid, const Type *type, const Ref<Object> &object)
+                { return AssetTypeRegistry::Get().GetIcon(guid, type, object); });
                 InitializeEditorTheme();
             }
 

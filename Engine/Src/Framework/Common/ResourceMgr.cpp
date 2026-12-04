@@ -54,10 +54,16 @@
 #include "Render/2D/Sprite.h"
 #include "Render/2D/SpriteAtlas.h"
 #include "Assets/AssetHandlers.h"
+#include "Assets/AssetReferences.h"
+#include "Assets/PrefabAsset.h"
 #include <cstdlib>
 #include <cctype>
 #include <cwctype>
 #include <unordered_set>
+#include <fstream>
+#include <Ext/rapidjson/inc/document.h>
+#include <Ext/rapidjson/inc/prettywriter.h>
+#include <Ext/rapidjson/inc/stringbuffer.h>
 
 using namespace Ailu::Render;
 
@@ -97,14 +103,14 @@ namespace Ailu
         void PopulateCreatedAssetMetadata(Asset &asset, const Ref<Object> &object)
         {
             asset._p_obj = object;
-            asset._asset_type = object->GetType();
-            asset.Name(PathUtils::GetFileName(asset._asset_path));
+            asset.CandidateRecord()._type = object->GetType();
+            asset.Name(PathUtils::GetFileName(asset.Record()._uri));
             asset._addi_info.clear();
-            asset._external_asset_path.clear();
-            asset._dependencies.clear();
-            if (asset._asset_type == Mesh::StaticType() || asset._asset_type == SkeletonMesh::StaticType())
+            asset.CandidateRecord()._source_reference.clear();
+            asset.CandidateRecord()._dependencies.clear();
+            if (asset.CandidateRecord()._type == Mesh::StaticType() || asset.CandidateRecord()._type == SkeletonMesh::StaticType())
                 asset._addi_info = std::format("_{}", object->Name());
-            if (asset._asset_type == Shader::StaticType())
+            if (asset.CandidateRecord()._type == Shader::StaticType())
             {
                 const auto [vs, ps] = static_cast<Shader *>(object.get())->GetShaderEntry();
                 asset._addi_info = std::format("_{}_{}", vs, ps);
@@ -288,158 +294,65 @@ namespace Ailu
     }
     Path ResourceMgr::GetResSysPath(const String &source)
     {
-        if (PathUtils::IsSystemPath(source))
-            return PathUtils::FromUtf8(source);
-        Path path;
-        if (!TryResolveAssetUri(source, path))
-            throw std::invalid_argument("ResourceMgr: invalid or unmounted asset URI");
-        return path;
+        return Get()._storage.ResolvePath(source);
     }
 
     Path ResourceMgr::GetResSysPath(EAssetDomain domain, const String &relative_path)
     {
         if (domain == EAssetDomain::kRuntime)
+        {
             throw std::invalid_argument("ResourceMgr: runtime IDs have no filesystem location");
+        }
         return GetResSysPath(kPathScheme[static_cast<size_t>(domain)] + relative_path);
     }
 
     String ResourceMgr::GetAssetUri(const Path &path)
     {
-        const Path normalized = path.lexically_normal();
-        const Path *roots[] = {&s_engine_res_root_path, &s_editor_res_root_path, &s_project_asset_root_path};
-        for (size_t i = 0; i < kPathScheme.size(); ++i)
-        {
-            if (roots[i]->empty())
-                continue;
-            const Path relative = normalized.lexically_relative(roots[i]->lexically_normal());
-            if (relative.empty() || relative.is_absolute() || *relative.begin() == "..")
-                continue;
-            String uri;
-            const String suffix = relative == "." ? String{} : PathUtils::ToUtf8(relative);
-            if (TryNormalizeAssetUri(kPathScheme[i] + suffix, uri, static_cast<EAssetDomain>(i)))
-                return uri;
-        }
-        return {};
+        return Get()._storage.GetUri(path);
     }
 
     String ResourceMgr::NormalizeAssetPath(const String &asset_path, EAssetDomain default_domain)
     {
         if (asset_path.empty())
+        {
             return {};
+        }
         String path(asset_path);
         std::replace(path.begin(), path.end(), '\\', '/');
         if (default_domain == EAssetDomain::kRuntime)
+        {
             return path;
+        }
         String normalized;
-        return TryNormalizeAssetUri(path, normalized, default_domain) ? normalized : String{};
+        return AssetStorage::NormalizeUri(path, normalized, default_domain) ? normalized : String{};
     }
 
     EAssetDomain ResourceMgr::GetAssetPathDomain(const String &asset_path, EAssetDomain default_domain)
     {
-        for (size_t i = 0; i < kPathScheme.size(); ++i)
-            if (asset_path.starts_with(kPathScheme[i]))
-                return static_cast<EAssetDomain>(i);
-        return default_domain;
+        return AssetStorage::GetDomain(asset_path, default_domain);
     }
 
     bool ResourceMgr::TryNormalizeAssetUri(StringView input, String &out_uri, EAssetDomain default_domain)
     {
-        out_uri.clear();
-        WString wide;
-        if (input.empty() || input.find('\0') != StringView::npos || !Utf8ToWide(input, wide))
-            return false;
-        String path(input);
-        std::replace(path.begin(), path.end(), '\\', '/');
-        const bool has_scheme = PathUtils::IsLogicalAssetUri(path);
-        if ((!has_scheme && (path.front() == '/' || path.find(':') != String::npos)) ||
-            default_domain == EAssetDomain::kRuntime)
-            return false;
-        const size_t start = has_scheme ? path.find("://") + 3 : 0;
-        size_t depth = 0;
-        for (size_t position = start; position < path.size();)
-        {
-            const size_t separator = path.find('/', position);
-            const size_t end = separator == String::npos ? path.size() : separator;
-            const StringView segment(path.data() + position, end - position);
-            if (segment == "..")
-            {
-                if (depth == 0)
-                    return false;
-                --depth;
-            }
-            else if (!segment.empty() && segment != ".")
-            {
-                // Reject native drive/ADS syntax in logical segments.
-                if (segment.find(':') != StringView::npos)
-                    return false;
-                ++depth;
-            }
-            position = end == path.size() ? end : end + 1;
-        }
-        if (has_scheme)
-        {
-            size_t relative_start = start;
-            while (relative_start < path.size() && path[relative_start] == '/')
-                ++relative_start;
-            out_uri = path.substr(0, start) + path.substr(relative_start);
-        }
-        else
-            out_uri = kPathScheme[static_cast<size_t>(default_domain)] + path;
-        return true;
+        return AssetStorage::NormalizeUri(input, out_uri, default_domain);
     }
 
     bool ResourceMgr::TryResolveAssetUri(StringView input, Path &out_path, EAssetDomain default_domain)
     {
-        out_path.clear();
-        String uri;
-        if (!TryNormalizeAssetUri(input, uri, default_domain))
-            return false;
-        const auto domain = GetAssetPathDomain(uri, default_domain);
-        const Path *roots[] = {&s_engine_res_root_path, &s_editor_res_root_path, &s_project_asset_root_path};
-        const Path &root = *roots[static_cast<size_t>(domain)];
-        if (root.empty())
-            return false;
-        Path relative;
-        if (!PathUtils::TryPathFromUtf8(StringView(uri).substr(uri.find("://") + 3), relative))
-            return false;
-        out_path = (root / relative).lexically_normal();
-        return true;
+        return Get()._storage.Resolve(input, out_path, default_domain);
     }
-
-	void ResourceMgr::ConfigProject(Project *proj)
-	{
-		if (!proj)
-		{
-			LOG_ERROR("ResourceMgr::ConfigProject: proj is null");
-			return;
-		}
-		s_project_root_path = Path(proj->RootDirectory());
-		s_project_asset_root_path = Path(proj->AssetDirectory());
-		s_project_library_root_path = Path(proj->LibraryDirectory());
-		s_project_asset_database_path = s_project_library_root_path / "AssetDatabase.json";
-	}
 
 	String ResourceMgr::GetAssetTypeName(const Type *type)
 	{
 		return type ? type->FullName() : "null";
 	}
 
-	const Type *ResourceMgr::FindAssetType(const String &type_name)
-	{
-		if (type_name.empty())
-			return nullptr;
-		String name = type_name;
-		// 兼容旧版 StandardMaterial 资产：该类型已删除，统一解析为 Material
-		if (name == "Ailu::Render::StandardMaterial")
-			return Material::StaticType();
-		return Type::Find(name);
-	}
 
 	int ResourceMgr::Initialize(bool cpu_only)
 	{
 		ResourceMgrInitConfig config;
-		config._engine_root = s_engine_res_root_path;
-		config._editor_root = s_editor_res_root_path;
+		config._engine_root = Path(Application::GetAiluRoot()) / "Engine/Res";
+		config._editor_root = Path(Application::GetAiluRoot()) / "Editor/Res";
 		config._cpu_only = cpu_only;
 		config._validate_builtin_roots = false;
 		if (ProjectManager::Get().HasOpenedProject())
@@ -448,7 +361,7 @@ namespace Ailu
 			config._project_root = project.RootDirectory();
 			config._project_asset_root = project.AssetDirectory();
 			config._project_library_root = project.LibraryDirectory();
-			config._project_database_path = s_project_asset_database_path;
+			config._project_database_path = Path(project.LibraryDirectory()) / "AssetDatabase.json";
 			config._cache_root = project.LibraryDirectory();
 			config._mount_project = true;
 			config._read_only = project.IsReadOnly();
@@ -468,70 +381,21 @@ namespace Ailu
 					 initialize_stage_timer.GetElapsedSinceLastLocalMark());
 			initialize_stage_timer.MarkLocal();
 		};
-		_cpu_only = config._cpu_only;
-		_read_only = config._read_only;
-		if (config._mount_project && (config._project_root.empty() || config._project_asset_root.empty() ||
-		                              config._project_library_root.empty() || config._project_database_path.empty()))
-		{
-			LOG_ERROR("ResourceMgr: project mount requires both asset root and database path");
-			return -1;
-		}
-		_project_mounted = config._mount_project;
-		s_engine_res_root_path = config._engine_root.lexically_normal();
-		s_editor_res_root_path = config._editor_root.lexically_normal();
-		s_project_root_path = _project_mounted ? config._project_root.lexically_normal() : Path{};
-		s_project_asset_root_path = _project_mounted ? config._project_asset_root.lexically_normal() : Path{};
-		s_project_library_root_path = _project_mounted ? config._project_library_root.lexically_normal() : Path{};
-		s_project_asset_database_path = _project_mounted ? config._project_database_path.lexically_normal() : Path{};
-		Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
-		AssetReferenceRuntime::SetHandleResolver([](const Guid &guid)
-		{
-			return ResourceMgr::Get().GetOrCreateAssetHandle<Object>(guid);
-		});
-		if (s_engine_res_root_path.empty())
-		{
-			LOG_ERROR("ResourceMgr: Engine resource root is required");
-			return -1;
-		}
-		std::error_code path_error;
-		if (config._validate_builtin_roots &&
-		    (!std::filesystem::is_directory(s_engine_res_root_path, path_error) || path_error))
-		{
-			LOG_ERROR("ResourceMgr: Engine resource root is unavailable: {}", PathUtils::ToUtf8(s_engine_res_root_path));
-			return -1;
-		}
-		if (config._validate_builtin_roots && s_runtime_manifest_path.empty() &&
-		    !std::filesystem::is_regular_file(s_engine_res_root_path / "assetdb.alasset", path_error))
-		{
-			LOG_ERROR("ResourceMgr: Engine asset database is unavailable: {}",
-			          PathUtils::ToUtf8(s_engine_res_root_path / "assetdb.alasset"));
-			return -1;
-		}
-		if (config._validate_builtin_roots && config._mount_editor && !s_editor_res_root_path.empty())
-		{
-			path_error.clear();
-			if (!std::filesystem::is_directory(s_editor_res_root_path, path_error) || path_error ||
-			    !std::filesystem::is_regular_file(s_editor_res_root_path / "assetdb.alasset", path_error))
-			{
-				LOG_ERROR("ResourceMgr: Editor resources are unavailable under {}",
-				          PathUtils::ToUtf8(s_editor_res_root_path));
-				return -1;
-			}
-		}
-		if (!_cpu_only && !_read_only && !config._cache_root.empty())
-		{
-			try
-			{
-				_derived_data_cache = MakeScope<DerivedDataCache>(config._cache_root.wstring());
-			}
-			catch (const std::exception &error)
-			{
-				LOG_ERROR("ResourceMgr: cache root is unavailable at {}: {}",
-				          PathUtils::ToUtf8(config._cache_root), error.what());
-				return -1;
-			}
-		}
-		FileManager::SetCurPath(s_engine_res_root_path);
+        String storage_error;
+        if (!_storage.Configure(config, storage_error))
+        {
+            LOG_ERROR("ResourceMgr: {}", storage_error);
+            return -1;
+        }
+        _cpu_only = config._cpu_only;
+        _read_only = config._read_only;
+        _project_mounted = config._mount_project;
+        Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
+        AssetReferenceRuntime::SetHandleResolver([](const Guid &guid)
+        {
+            return ResourceMgr::Get().GetOrCreateAssetHandle<Object>(guid);
+        });
+		FileManager::SetCurPath(_storage.Root(EAssetDomain::kEngine));
 		_lut_global_resources_by_type[Material::StaticType()] = {};
 		_lut_global_resources_by_type[Texture2D::StaticType()] = {};
 		_lut_global_resources_by_type[Texture3D::StaticType()] = {};
@@ -550,54 +414,34 @@ namespace Ailu
                 _lut_global_resources_by_type[GraphAsset::StaticType()] = {};
                 _lut_global_resources_by_type[StaticDiffuseProbeData::StaticType()] = {};
 		_lut_global_resources_by_type[ScriptAsset::StaticType()] = {};
-		_asset_domains.emplace_back(AssetMountDesc{
-			EAssetDomain::kEngine,
-			kPathScheme[0],
-			s_engine_res_root_path,
-			s_engine_res_root_path / "assetdb.alasset",
-			true
-		});
-		if (config._mount_editor && !s_editor_res_root_path.empty())
-		{
-			_asset_domains.emplace_back(AssetMountDesc{
-				EAssetDomain::kEditor,
-				kPathScheme[1],
-				s_editor_res_root_path,
-				s_editor_res_root_path / "assetdb.alasset",
-				true
-			});
-		}
-		if (_project_mounted)
-			_asset_domains.emplace_back(AssetMountDesc{EAssetDomain::kProject, kPathScheme[2], s_project_asset_root_path,
-			                                           s_project_asset_database_path, true});
-		if (!s_runtime_manifest_path.empty())
+		if (!_storage.ManifestPath().empty())
 		{
 			TimeMgr runtime_manifest_timer;
 			runtime_manifest_timer.MarkLocal();
 			if (config._runtime_manifest != nullptr)
 				RegisterRuntimeManifest(*config._runtime_manifest, config._runtime_manifest_data_root);
 			else
-				LoadRuntimeManifest(s_runtime_manifest_path);
+				LoadRuntimeManifest(_storage.ManifestPath());
 			LOG_INFO("[StartupTiming] ResourceMgr stage=runtime_manifest ms={}",
 					 runtime_manifest_timer.GetElapsedSinceLastLocalMark());
 		}
 		else
 		{
-			for (const auto &domain: _asset_domains)
+			for (const auto &domain: _storage.Mounts())
 				LoadAssetDB(domain);
 		}
 		log_initialize_stage("asset_database");
 		if (ShouldInjectInitializationFailure("after_asset_database"))
 			return InitializationFailure("after_asset_database");
 		Vector<Guid> live_asset_guids;
-		live_asset_guids.reserve(_asset_db.size());
-		for (const auto &[guid, asset]: _asset_db)
-			live_asset_guids.emplace_back(guid);
-		if (_derived_data_cache != nullptr)
+		live_asset_guids.reserve(_database.Size());
+		for (const auto &record : _database.Query())
+            live_asset_guids.emplace_back(record._guid);
+		if (_storage.Cache() != nullptr)
 		{
 			TimeMgr orphan_artifact_timer;
 			orphan_artifact_timer.MarkLocal();
-			_derived_data_cache->RemoveOrphanArtifacts(live_asset_guids);
+			_storage.Cache()->RemoveOrphanArtifacts(live_asset_guids);
 			LOG_INFO("[StartupTiming] ResourceMgr stage=orphan_artifacts ms={}",
 					 orphan_artifact_timer.GetElapsedSinceLastLocalMark());
 		}
@@ -690,10 +534,9 @@ namespace Ailu
 		//
 		//			Load<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
 		//		}
-        JobSystem::Get().Dispatch(
-                [](ResourceMgr *mgr)
-                { Shader::s_p_defered_standart_lit = mgr->Load<Shader>("Shaders/hlsl/defered_standard_lit.alasset"); },
-                this);
+        TimeMgr shader_wait_timer;
+        shader_wait_timer.MarkLocal();
+        Shader::s_p_defered_standart_lit = Load<Shader>("Shaders/hlsl/defered_standard_lit.alasset");
         Vector<String> compute_shader_pathes = {
 				"Shaders/hlsl/Compute/cs_mipmap_gen.alasset",
 				"Shaders/hlsl/Compute/compute_skinning.alasset",
@@ -703,21 +546,20 @@ namespace Ailu
                                 "Shaders/hlsl/Compute/hzb.alasset",
                                 "Shaders/hlsl/Compute/environment_sh_project.alasset",
                 };
-		for (auto &p: shader_asset_pathes)
-			JobSystem::Get().Dispatch([&](String p)
-									  { Load<Shader>(p); },
-									  p);
-		for (auto &p: shader_pathes)
-			JobSystem::Get().Dispatch([&](String p)
-									  { Load<Shader>(p); },
-									  p);
-		for (auto &p: compute_shader_pathes)
-			JobSystem::Get().Dispatch([&](String p)
-									  { Load<ComputeShader>(p); }, p);
-		TimeMgr shader_wait_timer;
-		shader_wait_timer.MarkLocal();
-		JobSystem::Get().Wait();//防止加载mesh时，shader未加载完成
-		LOG_INFO("[StartupTiming] ResourceMgr wait=shader_jobs ms={}", shader_wait_timer.GetElapsedSinceLastLocalMark());
+        // M1/M2 owner-thread bridge; M3 moves immutable preparation back to workers.
+        for (const auto &path : shader_asset_pathes)
+        {
+            Load<Shader>(path);
+        }
+        for (const auto &path : shader_pathes)
+        {
+            Load<Shader>(path);
+        }
+        for (const auto &path : compute_shader_pathes)
+        {
+            Load<ComputeShader>(path);
+        }
+        LOG_INFO("[StartupTiming] ResourceMgr owner=shader_loads ms={}", shader_wait_timer.GetElapsedSinceLastLocalMark());
 		{
 			u8 *default_data = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, 4 * 4 * 4);
 			memset(default_data, 255, 64);
@@ -770,21 +612,11 @@ namespace Ailu
             auto noise = LoadExternalTexture(GetResSysPath(EnginePath::kEngineTexturePath + "rgba-noise-medium.png"),
                                              setting);
             CacheResource("Textures/noise_medium.png", noise);
-            JobSystem::Get().Dispatch(
-                    [&](ResourceMgr *mgr)
-                    {
-                        mgr->Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset",
-                                             &TextureImportSetting::Default());
-                    },
-                    this);
-            JobSystem::Get().Dispatch([this](ResourceMgr *mgr)
-									  { 
-                                          auto terrain_map = mgr->Load<Texture2D>(
-                                                  EnginePath::kEngineTexturePath + "terrain_height.alasset");
-                                          CacheResource("Textures/TerrainHeight", terrain_map);
-                                          terrain_map = mgr->Load<Texture2D>(
-                                                  EnginePath::kEngineTexturePath + "terrain_color.alasset");
-                                          CacheResource("Textures/TerrainDiffuse", terrain_map); }, this);
+            Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset", &TextureImportSetting::Default());
+            auto terrain_map = Load<Texture2D>(EnginePath::kEngineTexturePath + "terrain_height.alasset");
+            CacheResource("Textures/TerrainHeight", terrain_map);
+            terrain_map = Load<Texture2D>(EnginePath::kEngineTexturePath + "terrain_color.alasset");
+            CacheResource("Textures/TerrainDiffuse", terrain_map);
 		}
 		log_initialize_stage("default_resources_and_texture_jobs");
 		String mesh_path_cube = "Meshs/src_res/cube.alasset";
@@ -806,33 +638,15 @@ namespace Ailu
 		//		Mesh::s_p_plane = std::static_pointer_cast<Mesh>(_global_resources[mesh_path_plane]);
 		//		Mesh::s_p_capsule = std::static_pointer_cast<Mesh>(_global_resources[mesh_path_capsule]);
 
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_cube = mgr->Load<Mesh>(mesh_path_cube); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_sphere = mgr->Load<Mesh>(mesh_path_sphere); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_plane = mgr->Load<Mesh>(mesh_path_plane); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_capsule = mgr->Load<Mesh>(mesh_path_capsule); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_monkey = mgr->Load<Mesh>(mesh_path_monkey); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_cone = mgr->Load<Mesh>(mesh_path_cone); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_cylinder = mgr->Load<Mesh>(mesh_path_cylinder); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { Mesh::s_torus = mgr->Load<Mesh>(mesh_path_torus); },
-								  this);
-		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { mgr->Load<Mesh>("Meshs/src_res/terrain_plane.alasset"); },
-								  this);
+        Mesh::s_cube = Load<Mesh>(mesh_path_cube);
+        Mesh::s_sphere = Load<Mesh>(mesh_path_sphere);
+        Mesh::s_plane = Load<Mesh>(mesh_path_plane);
+        Mesh::s_capsule = Load<Mesh>(mesh_path_capsule);
+        Mesh::s_monkey = Load<Mesh>(mesh_path_monkey);
+        Mesh::s_cone = Load<Mesh>(mesh_path_cone);
+        Mesh::s_cylinder = Load<Mesh>(mesh_path_cylinder);
+        Mesh::s_torus = Load<Mesh>(mesh_path_torus);
+        Load<Mesh>("Meshs/src_res/terrain_plane.alasset");
 
 		auto FullScreenQuad = MakeRef<Mesh>("FullScreenQuad");
 		Vector<u32> indices = {0, 1, 2, 1, 3, 2};
@@ -854,8 +668,7 @@ namespace Ailu
                 std::static_pointer_cast<Mesh>(_global_resources["Runtime/Mesh/FullScreenTriangle"]);
         TimeMgr resource_wait_timer;
         resource_wait_timer.MarkLocal();
-        JobSystem::Get().Wait();
-        LOG_INFO("[StartupTiming] ResourceMgr wait=resource_jobs ms={}", resource_wait_timer.GetElapsedSinceLastLocalMark());
+        LOG_INFO("[StartupTiming] ResourceMgr owner=resource_jobs ms={}", resource_wait_timer.GetElapsedSinceLastLocalMark());
 		log_initialize_stage("resource_jobs");
 		//这里所有需要的shader应该加载完毕，此时再进行预热
 		{
@@ -919,70 +732,27 @@ namespace Ailu
                         LOG_ERROR("ResourceMgr::MountProject: ResourceMgr is shutting down");
                         return -1;
                 }
-                if (_project_mounted)
+                String storage_error;
+                if (!_storage.MountProject(config, storage_error))
                 {
-                        LOG_ERROR("ResourceMgr::MountProject: a project domain is already mounted");
-                        return -1;
+                    LOG_ERROR("ResourceMgr::MountProject: {}", storage_error);
+                    return -1;
                 }
-                if (config._project_root.empty() || config._project_asset_root.empty() ||
-                    config._project_library_root.empty() || config._project_database_path.empty())
-                {
-                        LOG_ERROR("ResourceMgr::MountProject: project mount requires root, asset, library, and database paths");
-                        return -1;
-                }
-
-                const Path prev_project_root = s_project_root_path;
-                const Path prev_project_asset_root = s_project_asset_root_path;
-                const Path prev_project_library_root = s_project_library_root_path;
-                const Path prev_project_database_path = s_project_asset_database_path;
-                const bool prev_read_only = _read_only;
-
-                s_project_root_path = config._project_root.lexically_normal();
-                s_project_asset_root_path = config._project_asset_root.lexically_normal();
-                s_project_library_root_path = config._project_library_root.lexically_normal();
-                s_project_asset_database_path = config._project_database_path.lexically_normal();
-                _read_only = config._read_only;
-
-                if (!_cpu_only && !_read_only && !config._cache_root.empty())
-                {
-                        try
-                        {
-                                _derived_data_cache = MakeScope<DerivedDataCache>(config._cache_root.wstring());
-                        }
-                        catch (const std::exception &error)
-                        {
-                                LOG_ERROR("ResourceMgr::MountProject: cache root is unavailable at {}: {}",
-                                          PathUtils::ToUtf8(config._cache_root), error.what());
-                                s_project_root_path = prev_project_root;
-                                s_project_asset_root_path = prev_project_asset_root;
-                                s_project_library_root_path = prev_project_library_root;
-                                s_project_asset_database_path = prev_project_database_path;
-                                _read_only = prev_read_only;
-                                return -1;
-                        }
-                }
-
                 _project_mounted = true;
-                _asset_domains.emplace_back(AssetMountDesc{
-                        EAssetDomain::kProject,
-                        kPathScheme[2],
-                        s_project_asset_root_path,
-                        s_project_asset_database_path,
-                        true
-                });
-                LoadAssetDB(_asset_domains.back());
+                _read_only = config._read_only;
+                LoadAssetDB(*_storage.FindMount(EAssetDomain::kProject));
                 if (ShouldInjectInitializationFailure("mount_project"))
                 {
                         UnmountProject(config._fallback_cache_root);
                         return InitializationFailure("mount_project");
                 }
-                if (_derived_data_cache != nullptr)
+                if (_storage.Cache() != nullptr)
                 {
                         Vector<Guid> live_asset_guids;
-                        live_asset_guids.reserve(_asset_db.size());
-                        for (const auto &[guid, asset] : _asset_db)
-                                live_asset_guids.emplace_back(guid);
-                        _derived_data_cache->RemoveOrphanArtifacts(live_asset_guids);
+                        live_asset_guids.reserve(_database.Size());
+                        for (const auto &record : _database.Query())
+            live_asset_guids.emplace_back(record._guid);
+                        _storage.Cache()->RemoveOrphanArtifacts(live_asset_guids);
                 }
                 return 0;
         }
@@ -1011,11 +781,11 @@ namespace Ailu
                         _pending_reload_requests.clear();
                         std::unordered_set<Guid, GuidHasher> removed_project_guids;
                         std::unordered_set<ObjectId> removed_object_ids;
-                        for (auto it = _asset_db.begin(); it != _asset_db.end();)
+                        for (auto it = _loaded_assets.begin(); it != _loaded_assets.end();)
                         {
                                 Asset *asset = it->second.get();
                                 const bool is_project = asset != nullptr &&
-                                        (asset->_domain == EAssetDomain::kProject || asset->_asset_path.starts_with("project://"));
+                                        (asset->Record()._domain == EAssetDomain::kProject || asset->Record()._uri.starts_with("project://"));
                                 if (!is_project)
                                 {
                                         ++it;
@@ -1027,40 +797,32 @@ namespace Ailu
                                         removed_object_ids.insert(asset->_p_obj->ID());
                                         _object_to_asset.erase(asset->_p_obj->ID());
                                 }
-                                _asset_looktable.erase(asset->_asset_path);
-                                _asset_registry.Unregister(it->first);
+
                                 retired_assets.emplace_back(std::move(it->second));
-                                it = _asset_db.erase(it);
+                                it = _loaded_assets.erase(it);
                         }
 
                         std::unordered_set<ObjectId> surviving_object_ids;
-                        for (const auto &[guid, asset] : _asset_db)
+                        for (const auto &[guid, asset] : _loaded_assets)
                                 if (asset->_p_obj != nullptr)
                                         surviving_object_ids.insert(asset->_p_obj->ID());
 
-                        Vector<Guid> removed_sub_guids;
-                        for (auto it = _sub_asset_locations.begin(); it != _sub_asset_locations.end();)
+                        for (const auto &record : _database.Query(AssetQuery{EAssetDomain::kProject}))
                         {
-                                if (removed_project_guids.contains(it->second._owner_guid))
+                            removed_project_guids.insert(record._guid);
+                            if (!record._sub_asset)
+                            {
+                                auto children = ReleaseSubAssetPayloads(record._guid);
+                                for (auto &child : children)
                                 {
-                                        removed_sub_guids.push_back(it->first);
-                                        it = _sub_asset_locations.erase(it);
+                                    retired_resources.emplace_back(std::move(child));
                                 }
-                                else
-                                {
-                                        ++it;
-                                }
+                            }
                         }
-                        for (const Guid &sub_guid : removed_sub_guids)
+                        for (const auto &guid : removed_project_guids)
                         {
-                                auto sub_it = _sub_assets.find(sub_guid);
-                                if (sub_it != _sub_assets.end())
-                                {
-                                        if (sub_it->second != nullptr)
-                                                _sub_asset_guids.erase(sub_it->second.get());
-                                        retired_resources.emplace_back(std::move(sub_it->second));
-                                        _sub_assets.erase(sub_it);
-                                }
+                            _asset_registry.Unregister(guid);
+                            _database.Unregister(guid);
                         }
 
                         for (auto it = _global_resources.begin(); it != _global_resources.end();)
@@ -1095,28 +857,9 @@ namespace Ailu
                         }
                 }
 
-                std::erase_if(_asset_domains, [](const AssetMountDomain &mount)
-                {
-                        return mount._domain == EAssetDomain::kProject;
-                });
+                _storage.UnmountProject(fallback_cache_root);
                 _project_mounted = false;
                 _read_only = false;
-                s_project_root_path.clear();
-                s_project_asset_root_path.clear();
-                s_project_library_root_path.clear();
-                s_project_asset_database_path.clear();
-                _derived_data_cache.reset();
-                if (!_cpu_only && !fallback_cache_root.empty())
-                {
-                        try
-                        {
-                                _derived_data_cache = MakeScope<DerivedDataCache>(fallback_cache_root.wstring());
-                        }
-                        catch (const std::exception &)
-                        {
-                                _derived_data_cache.reset();
-                        }
-                }
         }
 
         void ResourceMgr::Finalize()
@@ -1125,9 +868,9 @@ namespace Ailu
 			return;
 		if (Application::Instance() == nullptr || !Application::Get().IsBatchMode())
 		{
-			for (auto &[guid, asset]: _asset_db)
+			for (auto &[guid, asset]: _loaded_assets)
 			{
-				if (asset->_domain == EAssetDomain::kProject && (asset->_asset_type == Scene::StaticType() || asset->_asset_type == Material::StaticType()))
+				if (asset->Record()._domain == EAssetDomain::kProject && (asset->Record()._type == Scene::StaticType() || asset->Record()._type == Material::StaticType()))
 					SaveAsset(asset.get());
 			}
 			SaveAssetDB(EAssetDomain::kProject);
@@ -1178,35 +921,40 @@ namespace Ailu
                 _lut_global_resources_by_type.clear();
                 _sub_assets.clear();
                 _sub_asset_guids.clear();
-                _sub_asset_locations.clear();
-                 _runtime_cooked_payloads.clear();
+                 _storage.ClearCookedPayloads();
                 _asset_registry.Clear();
                 _object_to_asset.clear();
-                _asset_looktable.clear();
-                _asset_db.clear();
+                _loaded_assets.clear();
+                _database.Clear();
                 {
                         std::lock_guard<std::mutex> lock(_importers_mutex);
                         _importers.clear();
                 }
-                _asset_domains.clear();
-                _derived_data_cache.reset();
+                _storage.Clear();
         }
 
         bool ResourceMgr::HasMountedDomain(EAssetDomain domain) const
         {
-                return std::any_of(_asset_domains.begin(), _asset_domains.end(),
-                                   [domain](const AssetMountDomain &mount) { return mount._domain == domain; });
+                return _storage.FindMount(domain) != nullptr;
         }
 
 	void ResourceMgr::Tick(f32 delta_time)
 	{
+        if (!_database.IsOwnerThread())
+        {
+            throw std::logic_error("ResourceMgr::Tick requires the asset owner thread");
+        }
+        if (_is_shutting_down)
+        {
+            return;
+        }
 		while (!_pending_delete_assets.empty())
 		{
 			Asset *asset = _pending_delete_assets.front();
 			const Guid asset_guid = asset->GetGuid();
-			if (!_derived_data_cache || !_derived_data_cache->RemoveArtifacts(asset_guid))
+			if (!_storage.Cache() || !_storage.Cache()->RemoveArtifacts(asset_guid))
 				_pending_artifact_cleanup_guids.push(asset_guid);
-			UnregisterSubAssets(asset_guid);
+			ReleaseSubAssetPayloads(asset_guid);
 			UnRegisterAsset(asset);
 			_pending_delete_assets.pop();
 		}
@@ -1215,7 +963,7 @@ namespace Ailu
 		{
 			const Guid asset_guid = _pending_artifact_cleanup_guids.front();
 			_pending_artifact_cleanup_guids.pop();
-			if (!_derived_data_cache || !_derived_data_cache->RemoveArtifacts(asset_guid))
+			if (!_storage.Cache() || !_storage.Cache()->RemoveArtifacts(asset_guid))
 				_pending_artifact_cleanup_guids.push(asset_guid);
 		}
                 // A save commonly emits several file notifications. Keep only the latest reason and
@@ -1238,21 +986,73 @@ namespace Ailu
                 }
                 for (const auto &[guid, reason]: reload_requests)
                 {
-                        auto iter = _asset_db.find(guid);
-                        if (iter != _asset_db.end())
+                        auto iter = _loaded_assets.find(guid);
+                        if (iter != _loaded_assets.end())
                                 ReloadAsset(iter->second.get(), reason);
                 }
-		while (!_sync_tasks.empty())
+		while (!_is_shutting_down && !_sync_tasks.empty())
 		{
-			_sync_tasks.front()();
+            auto task = std::move(_sync_tasks.front());
 			_sync_tasks.pop();
+            task();
 		}
-                while (!_async_tasks.empty())
+                while (!_is_shutting_down && !_async_tasks.empty())
                 {
-                        _task_group.Dispatch(std::move(_async_tasks.front()));
+                        auto task = std::move(_async_tasks.front());
                         _async_tasks.pop();
+                        task();
                 }
 	}
+
+    void ResourceMgr::CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error)
+    {
+        const auto committed = _database.SetDependencies(guid, std::move(dependencies), state, std::move(error));
+        if (!committed)
+            return;
+        _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(guid), _database.GetDependencies(guid)._dependencies);
+    }
+
+    AssetDependencyQuery ResourceMgr::GetAssetDependencies(const Guid &guid)
+    {
+        const auto record = _database.Find(guid);
+        if (!record)
+            return {EAssetDependencyState::kError, {}, "Asset GUID is not registered"};
+        const auto known = _database.GetDependencies(record->_guid);
+        if (known._state != EAssetDependencyState::kUnknown || record->_sub_asset)
+            return known;
+        const Path path = GetResSysPath(record->_uri);
+        Vector<AssetReference> references;
+        bool loaded = false;
+        if (record->_type == Scene::StaticType())
+        {
+            SceneAssetDocument document;
+            loaded = LoadAssetDocument(path, document);
+            if (loaded)
+                references = ExtractSceneAssetReferences(document);
+        }
+        else if (record->_type == PrefabAssetDocument::StaticType())
+        {
+            PrefabAssetDocument document;
+            loaded = LoadAssetDocument(path, document);
+            if (loaded)
+                references = ExtractPrefabAssetReferences(document);
+        }
+        else
+            return known; // M3 extends typed coverage; header-only data remains explicitly incomplete.
+        if (!loaded)
+        {
+            CommitAssetDependencies(record->_guid, record->_dependencies, EAssetDependencyState::kError, "Typed document could not be read: " + record->_uri);
+            return _database.GetDependencies(record->_guid);
+        }
+        Vector<AssetDependency> dependencies;
+        for (const auto &reference : references)
+        {
+            if (!reference._guid.IsEmpty())
+                dependencies.push_back({reference._guid, reference._dependency_type});
+        }
+        CommitAssetDependencies(record->_guid, std::move(dependencies), EAssetDependencyState::kComplete);
+        return _database.GetDependencies(record->_guid);
+    }
 
 	bool ResourceMgr::SaveAsset(Asset *asset)
 	{
@@ -1262,14 +1062,16 @@ namespace Ailu
 			return false;
 		}
 
-        if (_read_only && asset->_domain == EAssetDomain::kProject)
+        if (_storage.IsReadOnly(asset->Record()._domain))
+        {
             return false;
-		AL_ASSERT(!asset->_asset_path.empty());
+        }
+		AL_ASSERT(!asset->Record()._uri.empty());
 
-		IAssetHandler *handler = FindAssetHandler(asset->_asset_type);
+		IAssetHandler *handler = FindAssetHandler(asset->Record()._type);
 		if (handler == nullptr)
 		{
-			AL_ASSERT_MSG(false, "SaveAsset: No handler registered for asset type {}", GetAssetTypeName(asset->_asset_type));
+			AL_ASSERT_MSG(false, "SaveAsset: No handler registered for asset type {}", GetAssetTypeName(asset->Record()._type));
 			return false;
 		}
 
@@ -1277,21 +1079,22 @@ namespace Ailu
 
 		AssetSaveContext ctx;
 		ctx._asset = asset;
-		ctx._asset_path = asset->_asset_path;
+		ctx._asset_path = asset->Record()._uri;
 		ctx._resource_mgr = this;
-		ctx._system_path = GetResSysPath(asset->_asset_path);
+		ctx._system_path = GetResSysPath(asset->Record()._uri);
 
 		if (!handler->Save(ctx))
 			return false;
 
 		asset->MarkSaved(revision);
-        if (GetAsset(asset->_asset_path) == asset)
+        if (GetAsset(asset->Record()._uri) == asset)
         {
             AssetDocumentHeader header;
             if (LoadAssetDocumentHeader(ctx._system_path.wstring(), header))
-                _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()),
-                    asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
-                        ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
+                CommitAssetDependencies(asset->GetGuid(), asset->Record()._type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                    ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies,
+                    asset->Record()._type == ScriptAsset::StaticType() ? EAssetDependencyState::kComplete : EAssetDependencyState::kUnknown);
+                GetAssetDependencies(asset->GetGuid());
         }
 
 		//通知 FileWatcher 此修改来自引擎自身，接受为新 baseline，避免触发自身 Reload。
@@ -1319,13 +1122,13 @@ namespace Ailu
         Ref<Object> retired_object;
         {
             std::lock_guard asset_lock(_asset_db_mutex);
-            const auto owner = _asset_db.find(asset->GetGuid());
-            if (owner == _asset_db.end() || owner->second.get() != asset || _read_only || asset->_domain != EAssetDomain::kProject)
+            const auto owner = _loaded_assets.find(asset->GetGuid());
+            if (owner == _loaded_assets.end() || owner->second.get() != asset || _read_only || asset->Record()._domain != EAssetDomain::kProject)
             {
                 error = "Asset is not a registered writable project asset";
                 return false;
             }
-            if (candidate.get() == asset->_p_obj.get() || candidate->GetType() != asset->_asset_type)
+            if (candidate.get() == asset->_p_obj.get() || candidate->GetType() != asset->Record()._type)
             {
                 error = "Editing requires a fresh snapshot of the same asset type";
                 return false;
@@ -1345,9 +1148,9 @@ namespace Ailu
             asset->_p_obj = std::move(candidate);
             asset->_artifact_key = {};
             const u64 edit_revision = asset->MarkModified();
-            _asset_registry.SetDependencies(handle, dependencies);
+            CommitAssetDependencies(asset->GetGuid(), dependencies, EAssetDependencyState::kComplete);
             if (publication != nullptr) *publication = {edit_revision, event._new_revision};
-            _global_resources[asset->_asset_path] = asset->_p_obj;
+            _global_resources[asset->Record()._uri] = asset->_p_obj;
             RebuildResourceLookups();
             RebuildAssetObjectLookups();
         }
@@ -1362,10 +1165,10 @@ namespace Ailu
 
         bool ResourceMgr::ReloadAsset(Asset *asset, EAssetUpdateReason reason, bool force_reimport)
         {
-		if (asset == nullptr || asset->_asset_type == nullptr || asset->_asset_path.empty())
+		if (asset == nullptr || asset->Record()._type == nullptr || asset->Record()._uri.empty())
 			return false;
 
-		IAssetHandler *handler = FindAssetHandler(asset->_asset_type);
+		IAssetHandler *handler = FindAssetHandler(asset->Record()._type);
 		if (handler == nullptr)
 			return false;
 
@@ -1374,11 +1177,11 @@ namespace Ailu
 		const u64 requested_revision = _asset_registry.MarkUpdating(handle);
 
 		AssetLoadContext ctx;
-		ctx._asset_path = asset->_asset_path;
+		ctx._asset_path = asset->Record()._uri;
 		ctx._resource_mgr = this;
-		ctx._system_path = GetResSysPath(asset->_asset_path);
-                ctx._import_setting = GetImportSetting(asset->_asset_path);
-                ctx._derived_data_cache = _derived_data_cache.get();
+		ctx._system_path = GetResSysPath(asset->Record()._uri);
+                ctx._import_setting = GetImportSetting(asset->Record()._uri);
+                ctx._derived_data_cache = _storage.Cache();
                  RuntimeCookedPayload runtime_payload;
                  if (GetRuntimeCookedPayload(asset->GetGuid(), runtime_payload))
                  {
@@ -1390,60 +1193,97 @@ namespace Ailu
 		AssetDocumentHeader header;
 		const bool has_header = LoadAssetDocumentHeader(ctx._system_path, header);
 
+        if (!has_header || Guid(header._guid) != asset_guid || FindAssetType(header._asset_type) != asset->Record()._type)
+        {
+            _asset_registry.MarkUpdateFailed(handle, "ASSET_IDENTITY_CONFLICT: reload header identity changed", requested_revision);
+            return false;
+        }
+
+        ++_handler_load_count;
 		Scope<Asset> reloaded = handler->Load(ctx);
-		if (reloaded == nullptr || reloaded->_p_obj == nullptr)
+		if (reloaded == nullptr || reloaded->_p_obj == nullptr || reloaded->GetGuid() != asset_guid || reloaded->Record()._type != asset->Record()._type)
 		{
                         _asset_registry.MarkUpdateFailed(handle, "Asset handler did not create a candidate snapshot",
                                                          requested_revision);
 			return false;
 		}
 
+                if (!RegisterAssetSubAssets(reloaded.get(), true))
+                {
+                    _asset_registry.MarkUpdateFailed(handle, "Subasset candidate validation failed", requested_revision);
+                    return false;
+                }
                 // Reload always publishes a fresh runtime object. Existing Ref<Object> and registry
                 // snapshots retain the last known good version until their users release them.
                 AssetPublishedEvent published_event;
                 Ref<Object> retired_object;
                 {
-			std::lock_guard<std::mutex> lock(_asset_db_mutex);
-                        const auto owner = _asset_db.find(asset_guid);
-                        if (owner == _asset_db.end() || owner->second.get() != asset)
-                            return false;
-                        if (!_asset_registry.Publish(handle, reloaded->_p_obj, reloaded->_artifact_key, reason, requested_revision, &published_event))
-                        {
-                            _asset_registry.MarkUpdateFailed(handle, "Asset slot became invalid before publish", requested_revision);
-                            return false;
-                        }
-                        retired_object = std::move(asset->_p_obj);
-                        reloaded->AssignGuid(asset->GetGuid());
-                        reloaded->_asset_path = asset->_asset_path;
-                        reloaded->_domain = asset->_domain;
-                        asset->CopyFrom(*reloaded);
-                        _global_resources[asset->_asset_path] = asset->_p_obj;
-                        RebuildResourceLookups();
-                        RebuildAssetObjectLookups();
+                    std::lock_guard asset_lock(_asset_db_mutex);
+                    const auto owner = _loaded_assets.find(asset_guid);
+                    if (owner == _loaded_assets.end() || owner->second.get() != asset)
+                    {
+                        return false;
+                    }
+                    const auto previous = asset->Record();
+                    auto metadata = reloaded->Record();
+                    metadata._uri = previous._uri;
+                    metadata._domain = previous._domain;
+                    metadata._dependencies = previous._dependencies;
+                    metadata._dependency_state = previous._dependency_state;
+                    metadata._dependency_error = previous._dependency_error;
+                    const auto metadata_result = _database.Update(std::move(metadata));
+                    if (!metadata_result)
+                    {
+                        _asset_registry.MarkUpdateFailed(handle, metadata_result._message, requested_revision);
+                        return false;
+                    }
+                    if (!_asset_registry.Publish(handle, reloaded->_p_obj, reloaded->_artifact_key, reason, requested_revision, &published_event))
+                    {
+                        _database.Update(previous);
+                        _asset_registry.MarkUpdateFailed(handle, "Asset slot became invalid before publish", requested_revision);
+                        return false;
+                    }
+                    retired_object = std::move(asset->_p_obj);
+                    asset->CopyFrom(*reloaded);
+                    _global_resources[asset->Record()._uri] = asset->_p_obj;
+                    RebuildResourceLookups();
+                    RebuildAssetObjectLookups();
                 }
-		if (has_header)
-			_asset_registry.SetDependencies(handle, asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
-                ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
-		asset->RestoreRevision(asset->GetRevision());
-		asset->MarkSaved(asset->GetRevision());
-		UnregisterSubAssets(asset->GetGuid());
-		IndexSubAssets(asset, ctx._system_path);
-		RegisterEmbeddedMaterialSubAssets(asset);
-		NotifyAssetPublished(published_event);
-                if (GetAsset(asset_guid) != asset) return false;
-		Vector<AssetReloadedCallback> reload_callbacks;
-		reload_callbacks.reserve(_asset_reload_listeners.size());
-		for (const auto &listener : _asset_reload_listeners)
-			if (listener._callback)
-				reload_callbacks.emplace_back(listener._callback);
-		for (auto &callback : reload_callbacks)
-			callback(asset);
-		return true;
-	}
+                const auto *script = asset->As<ScriptAsset>();
+                CommitAssetDependencies(asset_guid, script != nullptr ? script->ResourceDependencies() : header._dependencies,
+                                        script != nullptr ? EAssetDependencyState::kComplete : EAssetDependencyState::kUnknown);
+                GetAssetDependencies(asset_guid);
+                asset->RestoreRevision(asset->GetRevision());
+                asset->MarkSaved(asset->GetRevision());
+                IndexSubAssets(asset->Record(), ctx._system_path);
+                RegisterAssetSubAssets(asset);
+                NotifyAssetPublished(published_event);
+                if (GetAsset(asset_guid) != asset)
+                {
+                    return false;
+                }
+                Vector<AssetReloadedCallback> reload_callbacks;
+                for (const auto &listener : _asset_reload_listeners)
+                {
+                    if (listener._callback)
+                    {
+                        reload_callbacks.emplace_back(listener._callback);
+                    }
+                }
+                for (auto &callback : reload_callbacks)
+                {
+                    if (GetAsset(asset_guid) != asset)
+                    {
+                        return false;
+                    }
+                    callback(asset);
+                }
+                return true;
+        }
 
-	bool ResourceMgr::ReimportAsset(Asset *asset)
+        bool ResourceMgr::ReimportAsset(Asset *asset)
 	{
-		if (asset == nullptr || asset->_asset_type == nullptr)
+		if (asset == nullptr || asset->Record()._type == nullptr)
 			return false;
 
 		// The handler reads the serialized ImportSetting and derives its artifact key
@@ -1469,7 +1309,7 @@ namespace Ailu
 	void ResourceMgr::SaveAllDirtyAssets()
 	{
 		Vector<Asset *> dirty_assets;
-		for (auto &[guid, asset]: _asset_db)
+		for (auto &[guid, asset]: _loaded_assets)
 		{
 			if (asset->IsDirty())
 				dirty_assets.emplace_back(asset.get());
@@ -1503,7 +1343,6 @@ namespace Ailu
 
 	bool ResourceMgr::SaveAllUnsavedAssets()
 	{
-		std::lock_guard<std::mutex> lock(_asset_db_mutex);
 		auto pending = s_pending_save_assets;
 		while (!pending.empty())
 		{
@@ -1518,112 +1357,120 @@ namespace Ailu
         return true;
 	}
 
-	Asset *ResourceMgr::GetLinkedAsset(Object *obj)
-	{
-		if (obj == nullptr)
-			return nullptr;
-		if (_object_to_asset.contains(obj->ID()))
-			return _object_to_asset[obj->ID()];
-		auto sub_asset_guid = _sub_asset_guids.find(obj);
-		if (sub_asset_guid != _sub_asset_guids.end())
-		{
-			auto location = _sub_asset_locations.find(sub_asset_guid->second);
-			if (location != _sub_asset_locations.end())
-			{
-				auto owner = _asset_db.find(location->second._owner_guid);
-				return owner != _asset_db.end() ? owner->second.get() : nullptr;
-			}
-		}
-		return nullptr;
-	}
+	    Asset *ResourceMgr::GetLinkedAsset(Object *obj)
+    {
+        if (obj == nullptr)
+            return nullptr;
+        if (const auto existing = _object_to_asset.find(obj->ID()); existing != _object_to_asset.end())
+            return existing->second;
+        const auto child = _sub_asset_guids.find(obj);
+        if (child == _sub_asset_guids.end())
+            return nullptr;
+        const auto record = _database.Find(child->second);
+        return record && record->_sub_asset ? GetAsset(record->_sub_asset->_owner_guid) : nullptr;
+    }
 
-	void ResourceMgr::RegisterSubAsset(Asset *owner, const Guid &guid, Ref<Object> object, StringView name)
-	{
-		if (owner == nullptr || object == nullptr || guid.IsEmpty())
-			return;
-
-		auto existing = _sub_asset_locations.find(guid);
-		if (existing != _sub_asset_locations.end() && existing->second._owner_guid != owner->GetGuid())
-		{
-			LOG_ERROR("RegisterSubAsset: GUID {} is already owned by another asset", guid.ToString());
-			return;
-		}
-
-		_sub_asset_locations[guid] = SubAssetLocation{owner->GetGuid(), String(name), object->GetType()};
-		_sub_assets[guid] = object;
-		_sub_asset_guids[object.get()] = guid;
-	}
-
-	void ResourceMgr::UnregisterSubAssets(const Guid &owner_guid)
-	{
-		for (auto location = _sub_asset_locations.begin(); location != _sub_asset_locations.end();)
-		{
-			if (location->second._owner_guid != owner_guid)
-			{
-				++location;
-				continue;
-			}
-
-			auto object = _sub_assets.find(location->first);
-			if (object != _sub_assets.end())
-			{
-				_sub_asset_guids.erase(object->second.get());
-				_sub_assets.erase(object);
-			}
-			location = _sub_asset_locations.erase(location);
-		}
-	}
-
-	void ResourceMgr::UnregisterSubAsset(const Guid &guid)
-	{
-		auto object = _sub_assets.find(guid);
-		if (object != _sub_assets.end())
-		{
-			_sub_asset_guids.erase(object->second.get());
-			_sub_assets.erase(object);
-		}
-		_sub_asset_locations.erase(guid);
-	}
-
-	Vector<ResourceMgr::SubAssetEntry> ResourceMgr::GetSubAssets(const Type *type) const
-	{
-		Vector<SubAssetEntry> entries;
-		entries.reserve(_sub_asset_locations.size());
-		for (const auto &[guid, location] : _sub_asset_locations)
-		{
-			if (type != nullptr && !IsTypeCompatible(type, location._type))
-				continue;
-			entries.push_back(SubAssetEntry{guid, location._name, location._type});
-		}
-		return entries;
-	}
-
-
-	void ResourceMgr::ConfigEditorResRoot(const Path &root)
-	{
-		s_editor_res_root_path = root.lexically_normal();
-	}
-
-	void ResourceMgr::ConfigEngineResRoot(const Path &root)
-	{
-		s_engine_res_root_path = root.lexically_normal();
-	}
-	void ResourceMgr::ConfigRuntimeManifest(const Path &path)
-	{
-		s_runtime_manifest_path = path.lexically_normal();
-	}
-
-        bool ResourceMgr::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
+    void ResourceMgr::RegisterSubAsset(Asset *owner, const Guid &guid, Ref<Object> object, StringView name)
+    {
+        if (owner == nullptr || object == nullptr || guid.IsEmpty())
+            return;
+        const auto committed_owner = _loaded_assets.find(owner->GetGuid());
+        if (committed_owner == _loaded_assets.end() || committed_owner->second.get() != owner)
+            return;
+        const auto owner_record = _database.Find(owner->GetGuid());
+        if (!owner_record)
+            return;
+        auto record = _database.Find(guid);
+        if (!record)
         {
-                const auto iter = _runtime_cooked_payloads.find(guid);
-                if (iter == _runtime_cooked_payloads.end())
-                        return false;
-                out_payload = iter->second;
-                return true;
+            AssetRecord child;
+            child._guid = guid;
+            child._name = String(name);
+            child._type = object->GetType();
+            child._domain = owner_record->_domain;
+            child._sub_asset = Ailu::SubAssetLocation{owner_record->_guid, guid.ToString()};
+            child._dependencies = {{owner_record->_guid, EAssetDependencyType::kRuntime}};
+            child._dependency_state = EAssetDependencyState::kComplete;
+            const auto result = _database.Register(child);
+            if (!result)
+            {
+                LOG_ERROR("RegisterSubAsset: {}: {}", result._code, result._message);
+                return;
+            }
+            record = std::move(child);
         }
+        if (!record->_sub_asset || record->_sub_asset->_owner_guid != owner->GetGuid() ||
+            !IsTypeCompatible(record->_type, object->GetType()))
+        {
+            LOG_ERROR("RegisterSubAsset: identity/type conflict {}", guid.ToString());
+            return;
+        }
+        Ref<Object> retired_object;
+        if (const auto existing = _sub_assets.find(record->_guid); existing != _sub_assets.end())
+        {
+            _sub_asset_guids.erase(existing->second.get());
+            retired_object = std::move(existing->second);
+        }
+        _sub_assets[record->_guid] = object;
+        _sub_asset_guids[object.get()] = record->_guid;
+    }
 
+    Vector<Ref<Object>> ResourceMgr::ReleaseSubAssetPayloads(const Guid &owner_guid)
+    {
+        Vector<Ref<Object>> retired;
+        for (const auto &guid : _database.Children(owner_guid))
+        {
+            const auto object = _sub_assets.find(guid);
+            if (object != _sub_assets.end())
+            {
+                _sub_asset_guids.erase(object->second.get());
+                retired.emplace_back(std::move(object->second));
+                _sub_assets.erase(object);
+            }
+        }
+        return retired;
+    }
 
-	Ref<Shader> ResourceMgr::LoadExternalShader(const Path &asset_path)
+    void ResourceMgr::UnregisterSubAsset(const Guid &guid)
+    {
+        const auto canonical = _database.CanonicalGuid(guid);
+        if (canonical != guid)
+        {
+            _database.RemoveAlias(guid);
+            return;
+        }
+        Ref<Object> retired;
+        const auto object = _sub_assets.find(canonical);
+        if (object != _sub_assets.end())
+        {
+            _sub_asset_guids.erase(object->second.get());
+            retired = std::move(object->second);
+            _sub_assets.erase(object);
+        }
+        if (!canonical.IsEmpty())
+            _asset_registry.Unregister(canonical);
+        _database.Unregister(guid);
+    }
+
+    Vector<ResourceMgr::SubAssetEntry> ResourceMgr::GetSubAssets(const Type *type) const
+    {
+        Vector<SubAssetEntry> entries;
+        AssetQuery query;
+        query._type = type;
+        for (const auto &record : _database.Query(query))
+        {
+            if (record._sub_asset)
+                entries.push_back({record._guid, record._name, record._type});
+        }
+        return entries;
+    }
+
+    bool ResourceMgr::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
+    {
+        return _storage.FindCookedPayload(guid, out_payload);
+    }
+
+    Ref<Shader> ResourceMgr::LoadExternalShader(const Path &asset_path)
 	{
 		auto sys_path = asset_path;
 		//auto s_setting = dynamic_cast<const ShaderImportSetting *>(setting);
@@ -1844,6 +1691,14 @@ namespace Ailu
             auto runtime = FindRuntimeResource(asset_path);
             return runtime && IsTypeCompatible(type, runtime->GetType()) ? runtime : nullptr;
         }
+        if (!_database.IsOwnerThread())
+        {
+            throw std::logic_error("ResourceMgr::Load requires the asset owner thread");
+        }
+        if (_is_shutting_down)
+        {
+            return nullptr;
+        }
 		if (_cpu_only && (type == Texture2D::StaticType() || type == Texture3D::StaticType() ||
 			type == Mesh::StaticType() || type == SkeletonMesh::StaticType() ||
 			type == Shader::StaticType() || type == ComputeShader::StaticType() ||
@@ -1880,8 +1735,8 @@ namespace Ailu
             return nullptr;
 		}
 		auto src_type = FindAssetType(header._asset_type);
-        auto asset_handler = _asset_handler_registry.Find(type);
-        if (type == nullptr || !IsTypeCompatible(src_type, type))
+        auto asset_handler = _asset_handler_registry.Find(src_type);
+        if (type == nullptr || src_type == nullptr || !IsTypeCompatible(type, src_type))
         {
             LOG_ERROR("Load asset {} failed with mismatched asset type {} after {}ms", normalized_asset_path,
                       GetAssetTypeName(type), timer.GetElapsedSinceLastMark());
@@ -1893,6 +1748,32 @@ namespace Ailu
                       normalized_asset_path, GetAssetTypeName(type), timer.GetElapsedSinceLastMark());
             return nullptr;
         }
+        const Guid header_guid(header._guid);
+        const auto by_uri = _database.Find(normalized_asset_path);
+        const auto by_guid = _database.Find(header_guid);
+        if (header_guid.IsEmpty() || (by_uri && (by_uri->_guid != header_guid || by_uri->_type != src_type)) ||
+            (by_guid && (by_guid->_uri != normalized_asset_path || by_guid->_type != src_type)))
+        {
+            LOG_ERROR("ASSET_IDENTITY_CONFLICT: {}", normalized_asset_path);
+            return nullptr;
+        }
+        if (!by_uri)
+        {
+            AssetRecord record;
+            record._guid = header_guid;
+            record._uri = normalized_asset_path;
+            record._name = header._asset_name;
+            record._type = src_type;
+            record._domain = GetAssetPathDomain(normalized_asset_path);
+            record._dependencies = header._dependencies;
+            const auto registered = _database.Register(record);
+            if (!registered)
+            {
+                LOG_ERROR("Load catalog identity: {}: {}", registered._code, registered._message);
+                return nullptr;
+            }
+            IndexSubAssets(record, sys_path);
+        }
 		if (settings == nullptr)
 			settings = &ImportSetting::Default();
 		AssetLoadContext load_ctx;
@@ -1900,7 +1781,7 @@ namespace Ailu
 		load_ctx._resource_mgr = this;
 		load_ctx._system_path = sys_path;
 		load_ctx._import_setting = settings;
-		load_ctx._derived_data_cache = _derived_data_cache.get();
+		load_ctx._derived_data_cache = _storage.Cache();
                 RuntimeCookedPayload runtime_payload;
                 if (GetRuntimeCookedPayload(Guid(header._guid), runtime_payload))
                 {
@@ -1915,15 +1796,23 @@ namespace Ailu
         if (!IsAssetLoaded(normalized_asset_path))
         {
             Scope<Asset> out_asset;
-            out_asset = std::move(asset_handler->Load(load_ctx));
-            if (out_asset != nullptr)
+            ++_handler_load_count;
+            out_asset = asset_handler->Load(load_ctx);
+            if (out_asset != nullptr && RegisterAssetSubAssets(out_asset.get(), true))
             {
-				Asset *registered_asset = RegisterAsset(std::move(out_asset));
-                if (registered_asset == nullptr) return nullptr;
-				auto handle = _asset_registry.GetOrCreateHandle<Object>(registered_asset->GetGuid());
-				_asset_registry.SetDependencies(handle, registered_asset->_asset_type == ScriptAsset::StaticType()
-                    ? registered_asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
-				RegisterEmbeddedMaterialSubAssets(registered_asset);
+                auto &candidate_record = out_asset->CandidateRecord();
+                const auto *script = out_asset->As<ScriptAsset>();
+                candidate_record._dependencies = script != nullptr ? script->ResourceDependencies() : header._dependencies;
+                candidate_record._dependency_state = script != nullptr ? EAssetDependencyState::kComplete : EAssetDependencyState::kUnknown;
+                AssetPublishedEvent published_event;
+                Asset *registered_asset = RegisterAsset(std::move(out_asset), true, &published_event);
+                if (registered_asset == nullptr)
+                {
+                    return nullptr;
+                }
+                GetAssetDependencies(registered_asset->GetGuid());
+                RegisterAssetSubAssets(registered_asset);
+                NotifyAssetPublished(published_event);
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "Load asset {} succeed after {} ms", normalized_asset_path,
                                  timer.GetElapsedSinceLastMark());
             }
@@ -1934,6 +1823,7 @@ namespace Ailu
         {
             if (settings->_is_reimport)
             {
+                ++_handler_load_count;
                 asset_handler->Load(load_ctx);
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "Reload asset {} after {} ms", normalized_asset_path,
                                  timer.GetElapsedSinceLastMark());
@@ -1944,44 +1834,25 @@ namespace Ailu
 	}
 
 	Ref<Object> ResourceMgr::LoadSubAsset(const Guid &guid, const Type *requested_type)
-	{
-		auto cached = _sub_assets.find(guid);
-		if (cached != _sub_assets.end() && cached->second != nullptr)
-		{
-			return requested_type == nullptr || IsTypeCompatible(requested_type, cached->second->GetType())
-				? cached->second
-				: nullptr;
-		}
-
-		auto location = _sub_asset_locations.find(guid);
-		if (location == _sub_asset_locations.end())
-			return nullptr;
-
-		if (requested_type != nullptr && location->second._type != nullptr &&
-			!IsTypeCompatible(requested_type, location->second._type))
-			return nullptr;
-
-		const Guid owner_guid = location->second._owner_guid;
-		const Asset *owner = _asset_db.contains(owner_guid) ? _asset_db.at(owner_guid).get() : nullptr;
-		if (owner == nullptr)
-			return nullptr;
-
-		if (owner->_asset_type == SpriteAtlas::StaticType())
-		{
-			if (Load<SpriteAtlas>(owner_guid) == nullptr)
-				return nullptr;
-		}
-		else if (IsTypeCompatible(Mesh::StaticType(), owner->_asset_type))
-		{
-			if (Load<Mesh>(owner_guid) == nullptr)
-				return nullptr;
-		}
-		else
-			return nullptr;
-
-		cached = _sub_assets.find(guid);
-		return cached != _sub_assets.end() ? cached->second : nullptr;
-	}
+    {
+        const auto record = _database.Find(guid);
+        if (!record || !record->_sub_asset || (requested_type != nullptr && !IsTypeCompatible(requested_type, record->_type)))
+            return nullptr;
+        auto cached = _sub_assets.find(record->_guid);
+        if (cached != _sub_assets.end())
+            return cached->second;
+        const auto owner = _database.Find(record->_sub_asset->_owner_guid);
+        if (!owner)
+            return nullptr;
+        if (owner->_type == SpriteAtlas::StaticType())
+            Load<SpriteAtlas>(owner->_guid);
+        else if (IsTypeCompatible(Mesh::StaticType(), owner->_type))
+            Load<Mesh>(owner->_guid);
+        else
+            return nullptr;
+        cached = _sub_assets.find(record->_guid);
+        return cached != _sub_assets.end() ? cached->second : nullptr;
+    }
 
     bool ResourceMgr::ResolveWritableAssetPath(StringView input, String &asset_uri, Path &system_path, String &error) const
     {
@@ -2052,9 +1923,9 @@ namespace Ailu
             }
         }
         Guid guid = Guid::Generate();
-        while (_asset_db.contains(guid)) guid = Guid::Generate();
+        while (_database.Find(guid)) guid = Guid::Generate();
         auto candidate = MakeScope<Asset>(guid, object->GetType(), asset_path);
-        candidate->_domain = GetAssetPathDomain(asset_path, EAssetDomain::kProject);
+        candidate->CandidateRecord()._domain = GetAssetPathDomain(asset_path, EAssetDomain::kProject);
         PopulateCreatedAssetMetadata(*candidate, object);
         candidate->MarkDirty();
         return candidate;
@@ -2062,12 +1933,12 @@ namespace Ailu
 
     AssetOperationResult ResourceMgr::CommitAssetCandidate(Scope<Asset> candidate, bool save_document)
     {
-        if (candidate == nullptr || candidate->_p_obj == nullptr || candidate->_asset_type == nullptr)
+        if (candidate == nullptr || candidate->_p_obj == nullptr || candidate->Record()._type == nullptr)
             return AssetFailure("asset_candidate_invalid", "A typed runtime object is required");
         String uri, error;
         Path path;
-        if (!ResolveWritableAssetPath(candidate->_asset_path, uri, path, error))
-            return AssetFailure("asset_path_invalid", error + ": " + candidate->_asset_path);
+        if (!ResolveWritableAssetPath(candidate->Record()._uri, uri, path, error))
+            return AssetFailure("asset_path_invalid", error + ": " + candidate->Record()._uri);
         if (GetAsset(uri) != nullptr)
             return AssetFailure("asset_path_conflict", "An asset already owns " + uri);
         if (!GuidToAssetPath(candidate->GetGuid()).empty())
@@ -2085,12 +1956,21 @@ namespace Ailu
                 return AssetFailure(ec ? "asset_rollback_failed" : "asset_save_failed", "Could not save asset: " + uri);
             }
         }
+        if (!RegisterAssetSubAssets(candidate.get(), true))
+        {
+            if (save_document)
+            {
+                fs::remove(path, ec);
+            }
+            return AssetFailure(ec ? "asset_rollback_failed" : "asset_child_identity_invalid", "Subasset candidate validation failed: " + uri);
+        }
         if (!SaveAssetDB(EAssetDomain::kProject, candidate.get()))
         {
             if (save_document) fs::remove(path, ec);
             return AssetFailure(ec ? "asset_rollback_failed" : "asset_database_save_failed", "Could not persist asset registration: " + uri);
         }
-        Asset *asset = RegisterAsset(std::move(candidate), false);
+        AssetPublishedEvent published_event;
+        Asset *asset = RegisterAsset(std::move(candidate), false, &published_event);
         if (asset == nullptr)
         {
             const bool restored = SaveAssetDB(EAssetDomain::kProject);
@@ -2099,11 +1979,18 @@ namespace Ailu
         }
         AssetDocumentHeader header;
         if (LoadAssetDocumentHeader(path.wstring(), header))
-            _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()),
-                    asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
-                        ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
-        IndexSubAssets(asset, path);
-        RegisterEmbeddedMaterialSubAssets(asset);
+            CommitAssetDependencies(asset->GetGuid(), asset->Record()._type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                    ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies,
+                    asset->Record()._type == ScriptAsset::StaticType() ? EAssetDependencyState::kComplete : EAssetDependencyState::kUnknown);
+                GetAssetDependencies(asset->GetGuid());
+        IndexSubAssets(asset->Record(), path);
+        RegisterAssetSubAssets(asset);
+        const Guid published_guid = asset->GetGuid();
+        NotifyAssetPublished(published_event);
+        if (GetAsset(published_guid) != asset)
+        {
+            return AssetFailure("asset_observer_removed", "The publication observer removed the committed asset: " + uri);
+        }
         AssetOperationResult result;
         result._success = true;
         result._asset = asset;
@@ -2139,14 +2026,19 @@ namespace Ailu
             return AssetFailure("asset_guid_conflict", "The document GUID is already owned by " + owner + "; requested " + uri);
         if (Asset *existing = GetAsset(uri))
         {
-            if (existing->GetGuid() != guid || existing->_asset_type != type)
+            if (existing->GetGuid() != guid || existing->Record()._type != type)
                 return AssetFailure("asset_path_conflict", "The registered URI and document identity differ: " + uri);
             if (existing->_p_obj == nullptr && Load(uri, nullptr, type) == nullptr)
                 return AssetFailure("asset_load_failed", "The registered document could not be loaded: " + uri);
+            Asset *current = GetAsset(guid);
+            if (current == nullptr || current->Record()._uri != uri || current->Record()._type != type || current->_p_obj == nullptr)
+            {
+                return AssetFailure("asset_identity_changed", "The registered owner changed during its load notification: " + uri);
+            }
             AssetOperationResult result;
             result._success = true;
             result._reused = true;
-            result._asset = existing;
+            result._asset = current;
             return result;
         }
         AssetLoadContext context;
@@ -2154,15 +2046,16 @@ namespace Ailu
         context._asset_path = uri;
         context._system_path = path;
         context._import_setting = GetImportSetting(uri);
-        context._derived_data_cache = _derived_data_cache.get();
+        context._derived_data_cache = _storage.Cache();
+        ++_handler_load_count;
         auto candidate = handler->Load(context);
-        if (candidate == nullptr || candidate->GetGuid() != guid || candidate->_asset_type != type)
+        if (candidate == nullptr || candidate->GetGuid() != guid || candidate->Record()._type != type)
             return AssetFailure("asset_load_failed", "The handler did not produce the declared candidate identity: " + uri);
         candidate->MarkSaved(candidate->GetRevision());
         return CommitAssetCandidate(std::move(candidate), false);
     }
 
-    Asset *ResourceMgr::CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite)
+    Asset *ResourceMgr::CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite, StringView source_reference)
     {
         if (obj == nullptr || obj->GetType() == nullptr)
             return nullptr;
@@ -2172,11 +2065,19 @@ namespace Ailu
         Guid guid = Guid::EmptyGuid();
         {
             std::lock_guard asset_lock(_asset_db_mutex);
-            if (const auto existing = _asset_looktable.find(normalized_asset_path); existing != _asset_looktable.end())
+            if (const auto existing = _database.Find(normalized_asset_path))
             {
                 if (!overwrite) return nullptr;
-                guid = existing->second;
+                guid = existing->_guid;
             }
+        }
+        if (guid.IsEmpty())
+        {
+            do
+            {
+                guid = Guid::Generate();
+            }
+            while (_database.Find(guid));
         }
         if (auto *mesh = dynamic_cast<Mesh *>(obj.get()))
         {
@@ -2188,60 +2089,50 @@ namespace Ailu
             }
         }
         auto candidate = MakeScope<Asset>(guid, obj->GetType(), normalized_asset_path);
-        candidate->_domain = GetAssetPathDomain(normalized_asset_path, EAssetDomain::kProject);
+        candidate->CandidateRecord()._domain = GetAssetPathDomain(normalized_asset_path, EAssetDomain::kProject);
         PopulateCreatedAssetMetadata(*candidate, obj);
-        Asset *registered = RegisterAsset(std::move(candidate), overwrite);
+        candidate->CandidateRecord()._source_reference = source_reference;
+        AssetPublishedEvent published_event;
+        Asset *registered = RegisterAsset(std::move(candidate), overwrite, &published_event);
         if (registered == nullptr)
             return nullptr;
-        UnregisterSubAssets(registered->GetGuid());
-        RegisterEmbeddedMaterialSubAssets(registered);
+        RegisterAssetSubAssets(registered);
         registered->MarkDirty();
         s_pending_save_assets.push(registered);
-        return registered;
+        const Guid published_guid = registered->GetGuid();
+        NotifyAssetPublished(published_event);
+        return GetAsset(published_guid);
     }
 
-	void ResourceMgr::DeleteAsset(Asset *asset)
-	{
-		if (asset != nullptr && ExistInAssetDB(asset))
-			_pending_delete_assets.push(asset);
-	}
+    bool ResourceMgr::DeleteAsset(Asset *asset)
+    {
+        if (asset == nullptr || !ExistInAssetDB(asset))
+        {
+            return false;
+        }
+        return DeleteAssetPath(asset->Record()._uri, false);
+    }
+
+    bool ResourceMgr::DeleteAssetDirectory(StringView asset_uri)
+    {
+        return DeleteAssetPath(asset_uri, true);
+    }
 
 	bool ResourceMgr::ExistInAssetDB(const Asset *asset) const
-	{
-		return _asset_db.contains(asset->GetGuid());
-	}
+    {
+        return asset != nullptr && _database.Find(asset->GetGuid()).has_value();
+    }
 
 	bool ResourceMgr::ExistInAssetDB(const String &asset_path) const
-	{
-		return _asset_looktable.contains(NormalizeAssetPath(asset_path));
-	}
+    {
+        return _database.Find(NormalizeAssetPath(asset_path)).has_value();
+    }
 
-	const AssetPath &ResourceMgr::GetAssetPath(Object *obj) const
-	{
-		if (obj == nullptr)
-			return kEmptyAssetPath;
-        {
-            std::shared_lock runtime_lock(_runtime_resources_mutex);
-            if (auto runtime = _runtime_resource_objects.find(obj->ID()); runtime != _runtime_resource_objects.end())
-                return _runtime_resources.at(runtime->second)._id;
-        }
-		if (_object_to_asset.contains(obj->ID()))
-		{
-			return _object_to_asset.at(obj->ID())->_asset_path;
-		}
-		auto sub_asset_guid = _sub_asset_guids.find(obj);
-		if (sub_asset_guid != _sub_asset_guids.end())
-		{
-			auto location = _sub_asset_locations.find(sub_asset_guid->second);
-			if (location != _sub_asset_locations.end())
-			{
-				auto owner = _asset_db.find(location->second._owner_guid);
-				if (owner != _asset_db.end())
-					return owner->second->_asset_path;
-			}
-		}
-		return kEmptyAssetPath;
-	}
+	AssetPath ResourceMgr::GetAssetPath(Object *obj) const
+    {
+        const auto guid = GetAssetGuid(obj);
+        return guid.IsEmpty() ? String{} : GuidToAssetPath(guid);
+    }
 
 	const Guid &ResourceMgr::GetAssetGuid(Object *obj) const
 	{
@@ -2262,107 +2153,559 @@ namespace Ailu
 		return Guid::EmptyGuid();
 	}
 
-	const AssetPath &ResourceMgr::GuidToAssetPath(const Guid &guid) const
-	{
+	AssetPath ResourceMgr::GuidToAssetPath(const Guid &guid) const
+    {
         {
             std::shared_lock runtime_lock(_runtime_resources_mutex);
-            if (auto runtime = _runtime_resources.find(guid); runtime != _runtime_resources.end())
+            if (const auto runtime = _runtime_resources.find(guid); runtime != _runtime_resources.end())
                 return runtime->second._id;
         }
-		if (_asset_db.contains(guid))
-		{
-			return _asset_db.at(guid)->_asset_path;
-		}
-		auto sub_asset = _sub_asset_locations.find(guid);
-		if (sub_asset != _sub_asset_locations.end())
-		{
-			auto owner = _asset_db.find(sub_asset->second._owner_guid);
-			if (owner != _asset_db.end())
-				return owner->second->_asset_path;
-		}
-		return kEmptyAssetPath;
-	}
+        auto record = _database.Find(guid);
+        if (record && record->_sub_asset)
+            record = _database.Find(record->_sub_asset->_owner_guid);
+        return record ? record->_uri : String{};
+    }
 
 
 
     Asset *ResourceMgr::GetAsset(const Guid &guid) const
     {
-        const auto entry = _asset_db.find(guid);
-        return entry == _asset_db.end() ? nullptr : entry->second.get();
+        const auto record = _database.Find(guid);
+        if (!record || record->_sub_asset)
+            return nullptr;
+        const auto existing = _loaded_assets.find(record->_guid);
+        if (existing != _loaded_assets.end())
+            return existing->second.get();
+        auto adapter = MakeScope<Asset>(record->_guid, record->_type, record->_uri);
+        adapter->BindDatabase(const_cast<AssetDatabase *>(&_database));
+        auto *result = adapter.get();
+        _loaded_assets.emplace(record->_guid, std::move(adapter));
+        return result;
     }
 
     Asset *ResourceMgr::GetAsset(StringView asset_uri) const
     {
-        // Existing registry keys may include legacy runtime identifiers. Preserve their exact identity.
-        const auto exact = _asset_looktable.find(String(asset_uri));
-        if (exact != _asset_looktable.end())
-        {
-            const auto asset = _asset_db.find(exact->second);
-            return asset == _asset_db.end() ? nullptr : asset->second.get();
-        }
         String key;
         if (!TryNormalizeAssetUri(asset_uri, key))
             return nullptr;
-        const auto entry = _asset_looktable.find(key);
-        if (entry == _asset_looktable.end())
-            return nullptr;
-        const auto asset = _asset_db.find(entry->second);
-        return asset == _asset_db.end() ? nullptr : asset->second.get();
+        const auto record = _database.Find(key);
+        return record ? GetAsset(record->_guid) : nullptr;
+    }
+
+    namespace
+    {
+        String ResolveAuthoringSource(const AssetStorage &storage, StringView owner_uri, const String &source)
+        {
+            if (source.empty())
+            {
+                return {};
+            }
+            if (PathUtils::IsSystemPath(source))
+            {
+                const String uri = storage.GetUri(PathUtils::FromUtf8(source));
+                return uri.empty() ? source : uri;
+            }
+            String normalized_source = source;
+            std::replace(normalized_source.begin(), normalized_source.end(), '\\', '/');
+            const String logical = normalized_source.find('/') != String::npos
+                ? normalized_source : String(owner_uri.substr(0u, owner_uri.find_last_of('/') + 1u)) + normalized_source;
+            String validated;
+            String canonical;
+            return AssetStorage::NormalizeUri(logical, validated, AssetStorage::GetDomain(owner_uri)) &&
+                   PathUtils::NormalizeLogicalAssetUri(validated, canonical) ? canonical : String{};
+        }
+
+        struct AuthoringDocumentMove
+        {
+            AssetRecord _before;
+            AssetRecord _after;
+            Path _before_path;
+            Path _after_path;
+            String _before_bytes;
+            String _after_bytes;
+            String _source_key;
+            String _source_uri;
+            bool _written = false;
+        };
+
+        bool ReadAuthoringDocument(const AssetStorage &storage, const AssetRecord &record, AuthoringDocumentMove &document)
+        {
+            document._before = record;
+            document._after = record;
+            document._before_path = storage.ResolvePath(record._uri);
+            document._after_path = document._before_path;
+            std::ifstream input(document._before_path, std::ios::binary);
+            if (!input)
+            {
+                return false;
+            }
+            document._before_bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            if (input.bad())
+            {
+                return false;
+            }
+            rapidjson::Document json;
+            json.Parse<rapidjson::kParseValidateEncodingFlag>(document._before_bytes.data(), document._before_bytes.size());
+            if (json.HasParseError() || !json.IsObject())
+            {
+                return false;
+            }
+            for (const char *key : {"_file", "_source_file"})
+            {
+                const auto field = json.FindMember(key);
+                if (field != json.MemberEnd() && field->value.IsString())
+                {
+                    const String source(field->value.GetString(), field->value.GetStringLength());
+                    document._source_key = key;
+                    document._source_uri = ResolveAuthoringSource(storage, record._uri, source);
+                    if (!source.empty() && document._source_uri.empty())
+                    {
+                        return false;
+                    }
+                    break;
+                }
+            }
+            return true;
+        }
+
+        bool RewriteAuthoringDocument(AuthoringDocumentMove &document, const String &source_uri)
+        {
+            rapidjson::Document json;
+            json.Parse<rapidjson::kParseValidateEncodingFlag>(document._before_bytes.data(), document._before_bytes.size());
+            if (json.HasParseError() || !json.IsObject())
+            {
+                return false;
+            }
+            bool changed = false;
+            if (document._after._name != document._before._name && json.HasMember("_header") && json["_header"].IsObject())
+            {
+                auto &header = json["_header"];
+                if (header.HasMember("_asset_name"))
+                {
+                    header["_asset_name"].SetString(document._after._name.c_str(), static_cast<rapidjson::SizeType>(document._after._name.size()),
+                                                   json.GetAllocator());
+                    changed = true;
+                }
+            }
+            if (!document._source_key.empty() && !source_uri.empty())
+            {
+                auto &field = json[document._source_key.c_str()];
+                const String original(field.GetString(), field.GetStringLength());
+                const String stored_source = MakeStoredExternalAssetPath(source_uri, document._after._uri);
+                if (original != stored_source)
+                {
+                    field.SetString(stored_source.c_str(), static_cast<rapidjson::SizeType>(stored_source.size()), json.GetAllocator());
+                    changed = true;
+                }
+                document._after._source_reference = source_uri;
+            }
+            if (changed)
+            {
+                rapidjson::StringBuffer buffer;
+                rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
+                json.Accept(writer);
+                document._after_bytes.assign(buffer.GetString(), buffer.GetSize());
+            }
+            return true;
+        }
     }
 
     bool ResourceMgr::RenameAsset(Asset *asset, const String &new_name)
     {
-        if (asset == nullptr)
+        if (asset == nullptr || new_name.empty() || new_name == "." || new_name == ".." || new_name.find_first_of("\\/:*?\"<>|") != String::npos)
+        {
             return false;
-        const size_t slash = asset->_asset_path.find_last_of('/');
-        const size_t dot = asset->_asset_path.find_last_of('.');
-        const String extension = dot != String::npos && (slash == String::npos || dot > slash)
-                                     ? asset->_asset_path.substr(dot) : String{};
-        const String new_uri = asset->_asset_path.substr(0, slash + 1) + new_name + extension;
-        if (!MoveAsset(asset, new_uri))
-            return false;
-        asset->Name(new_name);
-        return true;
+        }
+        const auto record = asset->Record();
+        const Path filename = PathUtils::FromUtf8(record._uri.substr(record._uri.find_last_of('/') + 1u));
+        return MoveAsset(asset, record._uri.substr(0u, record._uri.find_last_of('/') + 1u) + new_name + PathUtils::ToUtf8(filename.extension()));
     }
 
     bool ResourceMgr::MoveAsset(Asset *asset, const String &new_asset_path)
     {
         if (asset == nullptr)
-            return false;
-        std::lock_guard asset_lock(_asset_db_mutex);
-        const auto owner = _asset_db.find(asset->GetGuid());
-        if (owner == _asset_db.end() || owner->second.get() != asset)
-            return false;
-        const String normalized_path = NormalizeAssetPath(new_asset_path, asset->_domain);
-        if (normalized_path.empty() || normalized_path.starts_with("runtime://"))
-            return false;
-        CheckResourceKey(normalized_path);
-        if (_asset_looktable.contains(normalized_path) || _global_resources.contains(normalized_path))
-            return false;
         {
-            std::shared_lock runtime_lock(_runtime_resources_mutex);
-            if (_runtime_resource_ids.contains(normalized_path)) return false;
+            return false;
         }
-        _global_resources.erase(asset->_asset_path);
-        _asset_looktable.erase(asset->_asset_path);
-        asset->_asset_path = normalized_path;
-        asset->_domain = GetAssetPathDomain(normalized_path, asset->_domain);
-        _asset_looktable.emplace(normalized_path, asset->GetGuid());
-        if (asset->_p_obj != nullptr)
-            _global_resources.emplace(normalized_path, asset->_p_obj);
-        RebuildResourceLookups();
-        // URI changes preserve the snapshot, handle generation, revision and dependencies.
+        const auto owner = _loaded_assets.find(asset->GetGuid());
+        if (owner == _loaded_assets.end() || owner->second.get() != asset)
+        {
+            return false;
+        }
+        return MoveAssetPath(asset->Record()._uri, new_asset_path, false);
+    }
+
+    bool ResourceMgr::MoveAssetDirectory(StringView source_uri, StringView target_uri)
+    {
+        return MoveAssetPath(source_uri, target_uri, true);
+    }
+
+    bool ResourceMgr::MoveAssetPath(StringView source_uri, StringView target_uri, bool directory)
+    {
+        String old_uri;
+        String new_uri;
+        String error;
+        Path old_path;
+        Path new_path;
+        if (!ResolveWritableAssetPath(source_uri, old_uri, old_path, error) || !ResolveWritableAssetPath(target_uri, new_uri, new_path, error))
+        {
+            LOG_WARNING("Asset move rejected: {}", error);
+            return false;
+        }
+        if (old_uri == new_uri)
+        {
+            return true;
+        }
+        while (old_uri.ends_with('/'))
+        {
+            old_uri.pop_back();
+        }
+        while (new_uri.ends_with('/'))
+        {
+            new_uri.pop_back();
+        }
+        const String old_prefix = old_uri + "/";
+        const String new_prefix = new_uri + "/";
+        std::error_code fs_error;
+        if (old_uri == "project:" || new_uri == "project:" || new_uri.starts_with(old_prefix) ||
+            (directory ? !fs::is_directory(old_path, fs_error) : !fs::is_regular_file(old_path, fs_error)) || fs_error ||
+            fs::exists(new_path, fs_error) || fs_error || !fs::is_directory(new_path.parent_path(), fs_error) || fs_error)
+        {
+            return false;
+        }
+        Vector<AuthoringDocumentMove> documents;
+        Vector<Guid> moved_guids;
+        for (const auto &record : _database.Query(AssetQuery{EAssetDomain::kProject}))
+        {
+            if (record._sub_asset)
+            {
+                continue;
+            }
+            AuthoringDocumentMove document;
+            if (!ReadAuthoringDocument(_storage, record, document))
+            {
+                LOG_WARNING("Asset move cannot validate source references in {}", record._uri);
+                return false;
+            }
+            const bool moving = directory ? record._uri.starts_with(old_prefix) : record._uri == old_uri;
+            if (moving)
+            {
+                document._after._uri = directory ? new_prefix + record._uri.substr(old_prefix.size()) : new_uri;
+                document._after_path = _storage.ResolvePath(document._after._uri);
+                if (!directory && PathUtils::GetFileName(record._uri, true) != PathUtils::GetFileName(new_uri, true))
+                {
+                    document._after._name = PathUtils::GetFileName(new_uri);
+                }
+                if (_database.Find(document._after._uri).has_value() || _global_resources.contains(document._after._uri))
+                {
+                    return false;
+                }
+                moved_guids.push_back(record._guid);
+            }
+            documents.push_back(std::move(document));
+        }
+        if (!directory && moved_guids.size() != 1u)
+        {
+            return false;
+        }
+        Path old_sidecar;
+        Path new_sidecar;
+        if (!directory)
+        {
+            const String sidecar_uri = old_uri + ".almesh";
+            const auto owner = std::find_if(documents.begin(), documents.end(), [&](const auto &doc) { return doc._before._uri == old_uri; });
+            const bool shared = std::any_of(documents.begin(), documents.end(), [&](const auto &doc)
+            {
+                return doc._before._uri != old_uri && doc._source_uri == sidecar_uri;
+            });
+            if (owner != documents.end() && owner->_source_uri == sidecar_uri && !shared)
+            {
+                String checked;
+                if (!ResolveWritableAssetPath(sidecar_uri, checked, old_sidecar, error) ||
+                    !ResolveWritableAssetPath(new_uri + ".almesh", checked, new_sidecar, error) ||
+                    !fs::is_regular_file(old_sidecar, fs_error) || fs_error || fs::exists(new_sidecar, fs_error) || fs_error)
+                {
+                    return false;
+                }
+            }
+        }
+        for (auto &document : documents)
+        {
+            const bool moving = document._before._uri != document._after._uri;
+            String source = document._source_uri;
+            if (directory && source.starts_with(old_prefix))
+            {
+                source = new_prefix + source.substr(old_prefix.size());
+            }
+            else if (!old_sidecar.empty() && source == old_uri + ".almesh")
+            {
+                source = new_uri + ".almesh";
+            }
+            if ((moving || source != document._source_uri) && !RewriteAuthoringDocument(document, source))
+            {
+                return false;
+            }
+        }
+        fs::rename(old_path, new_path, fs_error);
+        if (fs_error)
+        {
+            LOG_WARNING("Asset move failed: {}", fs_error.message());
+            return false;
+        }
+        bool sidecar_moved = false;
+        if (!old_sidecar.empty())
+        {
+            fs::rename(old_sidecar, new_sidecar, fs_error);
+            sidecar_moved = !fs_error;
+        }
+        bool committed = old_sidecar.empty() || sidecar_moved;
+        Vector<AssetRecord> updated;
+        for (auto &document : documents)
+        {
+            if (!committed)
+            {
+                break;
+            }
+            if (!document._after_bytes.empty())
+            {
+                committed = SaveAssetTextAtomically(document._after_bytes, document._after_path);
+                document._written = committed;
+            }
+            if (committed && (document._before._uri != document._after._uri || !document._after_bytes.empty()))
+            {
+                const auto result = _database.Update(document._after);
+                committed = result._success;
+                if (committed)
+                {
+                    updated.push_back(document._before);
+                }
+            }
+        }
+        committed = committed && SaveAssetDB(EAssetDomain::kProject);
+        if (!committed)
+        {
+            bool restored = true;
+            for (const auto &record : updated)
+            {
+                restored = _database.Update(record)._success && restored;
+            }
+            for (const auto &document : documents)
+            {
+                if (document._written)
+                {
+                    restored = SaveAssetTextAtomically(document._before_bytes, document._after_path) && restored;
+                }
+            }
+            if (sidecar_moved)
+            {
+                fs::rename(new_sidecar, old_sidecar, fs_error);
+                restored = !fs_error && restored;
+            }
+            fs::rename(new_path, old_path, fs_error);
+            restored = !fs_error && restored;
+            LOG_ERROR("Asset move failed; rollback {}. source={} target={}", restored ? "completed" : "INCOMPLETE", old_uri, new_uri);
+            return false;
+        }
+        {
+            std::lock_guard asset_lock(_asset_db_mutex);
+            for (const auto &document : documents)
+            {
+                const auto source_owner = _loaded_assets.find(document._before._guid);
+                if (source_owner != _loaded_assets.end() && source_owner->second->_p_obj &&
+                    document._source_uri != document._after._source_reference && !document._after._source_reference.empty())
+                {
+                    if (auto *script = dynamic_cast<ScriptAsset *>(source_owner->second->_p_obj.get()))
+                    {
+                        script->SourceFile(document._after._source_reference);
+                    }
+                    if (auto *audio = dynamic_cast<AudioClip *>(source_owner->second->_p_obj.get()))
+                    {
+                        audio->_runtime_path = PathUtils::ToUtf8(_storage.ResolvePath(document._after._source_reference));
+                    }
+                }
+                if (document._before._uri == document._after._uri)
+                {
+                    continue;
+                }
+                auto node = _global_resources.extract(document._before._uri);
+                if (!node.empty())
+                {
+                    node.key() = document._after._uri;
+                    _global_resources.insert(std::move(node));
+                }
+                const auto loaded = _loaded_assets.find(document._before._guid);
+                if (loaded != _loaded_assets.end() && loaded->second->_p_obj && document._before._name != document._after._name)
+                {
+                    loaded->second->_p_obj->Name(document._after._name);
+                }
+            }
+            RebuildResourceLookups();
+        }
+        return true;
+    }
+
+    bool ResourceMgr::DeleteAssetPath(StringView source_uri, bool directory)
+    {
+        String uri;
+        String error;
+        Path path;
+        if (!ResolveWritableAssetPath(source_uri, uri, path, error))
+        {
+            LOG_WARNING("Asset delete rejected: {}", error);
+            return false;
+        }
+        String canonical;
+        if (!PathUtils::NormalizeLogicalAssetUri(uri, canonical) || canonical == "project://")
+        {
+            return false;
+        }
+        uri = std::move(canonical);
+        while (uri.ends_with('/'))
+        {
+            uri.pop_back();
+        }
+        const String prefix = uri + "/";
+        Vector<Guid> removed_guids;
+        Vector<AuthoringDocumentMove> documents;
+        for (const auto &record : _database.Query(AssetQuery{EAssetDomain::kProject}))
+        {
+            if (record._sub_asset)
+            {
+                continue;
+            }
+            const bool removing = directory ? record._uri.starts_with(prefix) : record._uri == uri;
+            if (removing)
+            {
+                removed_guids.push_back(record._guid);
+            }
+            AuthoringDocumentMove document;
+            if (ReadAuthoringDocument(_storage, record, document))
+            {
+                documents.push_back(std::move(document));
+            }
+            else if (!removing)
+            {
+                LOG_WARNING("Asset delete cannot validate source references in {}", record._uri);
+                return false;
+            }
+        }
+        if (!directory && removed_guids.size() != 1u)
+        {
+            return false;
+        }
+        Path sidecar;
+        for (const auto &document : documents)
+        {
+            const bool removing = std::find(removed_guids.begin(), removed_guids.end(), document._before._guid) != removed_guids.end();
+            if (!removing && directory && document._source_uri.starts_with(prefix))
+            {
+                LOG_WARNING("Asset delete refused: {} still references source {}", document._before._uri, document._source_uri);
+                return false;
+            }
+            if (removing && !directory && document._source_uri == uri + ".almesh")
+            {
+                const bool shared = std::any_of(documents.begin(), documents.end(), [&](const auto &other)
+                {
+                    return other._before._guid != document._before._guid && other._source_uri == document._source_uri;
+                });
+                if (!shared)
+                {
+                    String checked;
+                    if (!ResolveWritableAssetPath(document._source_uri, checked, sidecar, error))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        std::error_code fs_error;
+        const bool exists = fs::exists(path, fs_error);
+        if (fs_error || (exists && (directory ? !fs::is_directory(path, fs_error) : !fs::is_regular_file(path, fs_error))) || fs_error)
+        {
+            return false;
+        }
+        Path staged = path;
+        staged += Path(".deleted-" + Guid::Generate().ToString());
+        Path staged_sidecar = sidecar;
+        if (!sidecar.empty())
+        {
+            staged_sidecar += Path(".deleted-" + Guid::Generate().ToString());
+        }
+        bool staged_document = false;
+        bool staged_source = false;
+        if (exists)
+        {
+            fs::rename(path, staged, fs_error);
+            if (fs_error)
+            {
+                return false;
+            }
+            staged_document = true;
+        }
+        if (!sidecar.empty() && fs::exists(sidecar, fs_error) && !fs_error)
+        {
+            fs::rename(sidecar, staged_sidecar, fs_error);
+            staged_source = !fs_error;
+        }
+        const bool saved = !fs_error && SaveAssetDB(EAssetDomain::kProject, nullptr, removed_guids);
+        if (!saved)
+        {
+            bool restored = true;
+            if (staged_source)
+            {
+                fs::rename(staged_sidecar, sidecar, fs_error);
+                restored = !fs_error;
+            }
+            if (staged_document)
+            {
+                fs::rename(staged, path, fs_error);
+                restored = !fs_error && restored;
+            }
+            LOG_ERROR("Asset delete failed; rollback {}. source={}", restored ? "completed" : "INCOMPLETE", uri);
+            return false;
+        }
+        for (const Guid &guid : removed_guids)
+        {
+            if (Asset *asset = GetAsset(guid))
+            {
+                UnRegisterAsset(asset);
+            }
+            if (_storage.Cache() == nullptr || !_storage.Cache()->RemoveArtifacts(guid))
+            {
+                _pending_artifact_cleanup_guids.push(guid);
+            }
+        }
+        if (staged_source)
+        {
+            fs::remove(staged_sidecar, fs_error);
+            if (fs_error)
+            {
+                LOG_ERROR("Asset delete committed; staged sidecar cleanup failed at {}: {}", PathUtils::ToUtf8(staged_sidecar), fs_error.message());
+            }
+        }
+        if (staged_document)
+        {
+            if (directory)
+            {
+                fs::remove_all(staged, fs_error);
+            }
+            else
+            {
+                fs::remove(staged, fs_error);
+            }
+            if (fs_error)
+            {
+                LOG_ERROR("Asset delete committed; staged file cleanup failed at {}: {}", PathUtils::ToUtf8(staged), fs_error.message());
+            }
+        }
         return true;
     }
 
 	void ResourceMgr::RemoveFromAssetDB(const Asset *asset)
-	{
-		if (ExistInAssetDB(asset))
-		{
-			_asset_db.erase(asset->GetGuid());
-			_asset_looktable.erase(asset->_asset_path);
-		}
-	}
+    {
+        if (asset != nullptr)
+            UnRegisterAsset(const_cast<Asset *>(asset));
+    }
 
 	bool ResourceMgr::IsAssetLoaded(const String &asset_path) const
 	{
@@ -2374,7 +2717,7 @@ namespace Ailu
 		return false;
 	}
 
-	void ResourceMgr::LoadAssetDB(const AssetMountDomain& domain)
+	void ResourceMgr::LoadAssetDB(const AssetMount& domain)
 	{
 		JsonArchive ar;
 		ar.Load(domain._database_path);
@@ -2410,14 +2753,20 @@ namespace Ailu
 
 			String asset_path = NormalizeAssetPath(asset_path_str, domain._domain);
 
-			const Type *asset_type = FindAssetType(type_name);
-			auto asset = MakeScope<Asset>(Guid(guid_str), asset_type, asset_path);
-			asset->Name(PathUtils::GetFileName(asset_path));
-			asset->_domain = domain._domain;
-			//先占位，不进行资源加载，实际有使用时才加载。
-			Asset *registered_asset = RegisterAsset(std::move(asset));
-			if (registered_asset != nullptr && registered_asset->_asset_type == SpriteAtlas::StaticType())
-				IndexSubAssets(registered_asset, GetResSysPath(registered_asset->_asset_path));
+            AssetRecord record;
+            record._guid = Guid(guid_str);
+            record._uri = asset_path;
+            record._name = PathUtils::GetFileName(asset_path);
+            record._type = FindAssetType(type_name);
+            record._domain = domain._domain;
+            const auto result = _database.Register(record);
+            if (!result)
+            {
+                LOG_ERROR("LoadAssetDB: {}: {} uri={}", result._code, result._message, asset_path);
+                continue;
+            }
+            _asset_registry.GetOrCreateHandle<Object>(record._guid);
+            IndexSubAssets(record, GetResSysPath(record._uri));
 		}
 		ar.EndArray();
 		ar.EndObject();
@@ -2454,14 +2803,22 @@ namespace Ailu
 				 manifest_setup_timer.GetElapsedSinceLastLocalMark());
 		TimeMgr manifest_records_timer;
 		manifest_records_timer.MarkLocal();
-		_runtime_cooked_payloads.clear();
+		_storage.ClearCookedPayloads();
 		for (const auto &record : manifest._assets)
 		{
-			const Type *asset_type = FindAssetType(record._type);
-			auto asset = MakeScope<Asset>(record._guid, asset_type, ToChar(record._logical_path));
-			asset->Name(PathUtils::GetFileName(ToChar(record._logical_path)));
-			asset->_domain = record._domain;
-			Asset *registered_asset = RegisterAsset(std::move(asset));
+            AssetRecord metadata;
+            metadata._guid = record._guid;
+            if (!WideToUtf8(record._logical_path, metadata._uri))
+            {
+                throw std::runtime_error("RUNTIME_MANIFEST_INVALID_UTF8: invalid asset path");
+            }
+            metadata._name = PathUtils::GetFileName(metadata._uri);
+            metadata._type = FindAssetType(record._type);
+            metadata._domain = record._domain;
+            const auto registered = _database.Register(metadata);
+            if (!registered)
+                throw std::runtime_error("RUNTIME_MANIFEST_IDENTITY_CONFLICT: " + registered._message);
+            _asset_registry.GetOrCreateHandle<Object>(record._guid);
 			if (record._has_artifact_key)
 			{
 				const auto cooked_file = std::find_if(record._files.begin(), record._files.end(),
@@ -2478,142 +2835,269 @@ namespace Ailu
 					    : record._format == "cooked-mesh-v1" ? EAssetArtifactType::kMesh
 					                                          : EAssetArtifactType::kAnimationClip;
 					if (!payload._path.empty())
-						_runtime_cooked_payloads.emplace(record._guid, std::move(payload));
+						_storage.SetCookedPayload(record._guid, std::move(payload));
 				}
 			}
-			if (registered_asset != nullptr && registered_asset->_asset_type == SpriteAtlas::StaticType())
-				IndexSubAssets(registered_asset, GetResSysPath(registered_asset->_asset_path));
+            IndexSubAssets(metadata, GetResSysPath(metadata._uri));
 		}
+        for (const auto &child : manifest._sub_assets)
+        {
+            const auto record = _database.Find(child._guid);
+            if (!record || !record->_sub_asset || record->_sub_asset->_owner_guid != child._owner_guid)
+            {
+                throw std::runtime_error("RUNTIME_MANIFEST_SUB_ASSET_MISSING: " + child._guid.ToString());
+            }
+            if (child._type != "SubAsset")
+            {
+                // Manifest child types are kind tags; the CPU document index owns the reflected runtime type.
+                const Type *type = child._type == "Material" ? Material::StaticType()
+                    : child._type == "Sprite" ? Sprite::StaticType() : nullptr;
+                if (type == nullptr || !IsTypeCompatible(type, record->_type) || record->_guid != child._guid ||
+                    child._selector != record->_sub_asset->_local_id)
+                {
+                    throw std::runtime_error("RUNTIME_MANIFEST_SUB_ASSET_CONFLICT: " + child._guid.ToString());
+                }
+            }
+        }
 		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_records ms={}",
 				 manifest_records_timer.GetElapsedSinceLastLocalMark());
 	}
-void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
-	{
-		if (owner == nullptr)
-			return;
-
-		SpriteAtlasAssetDocument document;
-		if (!LoadAssetDocument(system_path, document))
-			return;
-
-		for (const auto &entry : document._sprites)
-		{
-			if (entry._guid.IsEmpty())
-				continue;
-			auto existing = _sub_asset_locations.find(entry._guid);
-			if (existing != _sub_asset_locations.end() && existing->second._owner_guid != owner->GetGuid())
-			{
-				LOG_ERROR("IndexSubAssets: duplicate SpriteAtlas sub-asset GUID {}", entry._guid.ToString());
-				continue;
-			}
-			_sub_asset_locations[entry._guid] = SubAssetLocation{
-				owner->GetGuid(), entry._name, Sprite::StaticType()};
-		}
-	}
-
-	void ResourceMgr::RegisterEmbeddedMaterialSubAssets(Asset *owner)
-	{
-		if (owner == nullptr || owner->_p_obj == nullptr)
-			return;
-
-		auto *mesh = dynamic_cast<Mesh *>(owner->_p_obj.get());
-		if (mesh == nullptr || mesh->GetCacheMaterials().empty())
-			return;
-
-		CreateAndRegisterEmbeddedMaterial(mesh);
-
-		const auto &cached_materials = mesh->GetCacheMaterials();
-		std::unordered_set<String> registered_material_keys;
-		for (u32 index = 0u; index < cached_materials.size(); ++index)
-		{
-			const auto material = GetEmbeddedMaterial(mesh, static_cast<u16>(index));
-			if (material == nullptr)
-				continue;
-
-			const auto &cached_material = cached_materials[index];
-			if (!registered_material_keys.emplace(GetEmbeddedMaterialKey(cached_material)).second)
-				continue;
-
-			const String material_local_id = GetEmbeddedMaterialKey(cached_material);
-			const Guid material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), material_local_id));
-			const String material_name = std::format("{}/Material[{}]/{}", mesh->Name(), index, cached_material._name);
-			// Keep the previous slot-based identity loadable for already serialized references.
-            Vector<u16> legacy_slots = cached_material._legacy_slots;
-            if (cached_material._local_id.empty()) legacy_slots.emplace_back(static_cast<u16>(index));
-            for (const auto slot : legacy_slots)
-            {
-                const Guid legacy_material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), slot));
-                if (legacy_material_guid != material_guid)
-                    RegisterSubAsset(owner, legacy_material_guid, material, material_name);
-            }
-			RegisterSubAsset(owner, material_guid, material, material_name);
-		}
-	}
-
-	bool ResourceMgr::SaveAssetDB(EAssetDomain domain, const Asset *pending_asset)
-	{
-        if (domain == EAssetDomain::kProject && _read_only)
-            return false;
-		// Find the matching AssetMountDomain
-		const AssetMountDomain *mount_domain = nullptr;
-		for (auto &d: _asset_domains)
-		{
-			if (d._domain == domain)
-			{
-				mount_domain = &d;
-				break;
-			}
-		}
-		if (mount_domain == nullptr)
-		{
-			LOG_ERROR("SaveAssetDB: domain {} not found in _asset_domains", (int)domain);
-			return false;
-		}
-
-        if (pending_asset != nullptr && pending_asset->_domain != domain)
+void ResourceMgr::IndexSubAssets(const AssetRecord &owner, const Path &system_path)
+    {
+        SubAssetExtraction extracted;
+        if (owner._type == SpriteAtlas::StaticType())
         {
-            LOG_ERROR("SaveAssetDB: candidate {} does not belong to domain {}", pending_asset->_asset_path, static_cast<int>(domain));
+            SpriteAtlasAssetDocument document;
+            if (!LoadAssetDocument(system_path, document))
+                return;
+            extracted = ExtractSpriteAtlasSubAssets(owner._guid, document);
+        }
+        else if (IsTypeCompatible(Mesh::StaticType(), owner._type))
+        {
+            MeshAssetDocument document;
+            if (!LoadAssetDocument(system_path, document))
+                return;
+            extracted = ExtractMeshSubAssets(owner._guid, document);
+        }
+        else
+            return;
+        if (extracted._missing_embedded_manifest)
+            LOG_WARNING("EMBEDDED_MATERIAL_MANIFEST_MISSING: {}", owner._uri);
+        for (const auto &error : extracted._errors)
+            LOG_ERROR("SUB_ASSET_MANIFEST_INVALID: {}: {}", owner._uri, error);
+        if (!extracted._errors.empty())
+        {
+            _database.SetDependencies(owner._guid, owner._dependencies, EAssetDependencyState::kError, extracted._errors.front());
+            return;
+        }
+        // Validate every identity before changing the existing child set.
+        for (const auto &child : extracted._sub_assets)
+        {
+            const auto previous = _database.Find(child._guid);
+            const Type *type = FindAssetType(child._type);
+            if (previous && (!previous->_sub_asset || previous->_sub_asset->_owner_guid != owner._guid ||
+                             previous->_sub_asset->_local_id != child._local_id || previous->_type != type))
+            {
+                LOG_ERROR("SUB_ASSET_IDENTITY_CONFLICT: {}", child._guid.ToString());
+                return;
+            }
+            for (const auto &alias : child._legacy_aliases)
+            {
+                const auto aliased = _database.Find(alias);
+                if (aliased && aliased->_guid != child._guid)
+                {
+                    LOG_ERROR("SUB_ASSET_ALIAS_CONFLICT: {}", alias.ToString());
+                    return;
+                }
+            }
+        }
+        std::set<Guid> retained;
+        for (const auto &child : extracted._sub_assets)
+        {
+            AssetRecord record;
+            record._guid = child._guid;
+            record._name = child._name;
+            record._type = FindAssetType(child._type);
+            record._domain = owner._domain;
+            record._sub_asset = Ailu::SubAssetLocation{owner._guid, child._local_id};
+            record._dependencies = {{owner._guid, EAssetDependencyType::kRuntime}};
+            record._dependency_state = EAssetDependencyState::kComplete;
+            const auto result = _database.Find(record._guid) ? _database.Update(record) : _database.Register(record);
+            if (!result)
+            {
+                LOG_ERROR("IndexSubAssets: {}: {}", result._code, result._message);
+                return;
+            }
+            retained.insert(record._guid);
+            for (const auto &alias : child._legacy_aliases)
+            {
+                if (alias != record._guid)
+                {
+                    const auto alias_result = _database.RegisterAlias(alias, record._guid, owner._guid, record._type);
+                    if (!alias_result)
+                        LOG_ERROR("IndexSubAssets: {}: {}", alias_result._code, alias_result._message);
+                }
+            }
+        }
+        for (const auto &guid : _database.Children(owner._guid))
+        {
+            if (!retained.contains(guid))
+                UnregisterSubAsset(guid);
+        }
+    }
+
+	bool ResourceMgr::RegisterAssetSubAssets(Asset *owner, bool validate_only)
+    {
+        if (owner == nullptr || owner->_p_obj == nullptr)
+            return true;
+        if (auto *atlas = dynamic_cast<SpriteAtlas *>(owner->_p_obj.get()))
+        {
+            const AssetRecord owner_record = owner->Record();
+            const Path path = GetResSysPath(owner_record._uri);
+            SpriteAtlasAssetDocument document;
+            if (!LoadAssetDocument(path, document) || Guid(document._header._guid) != owner->GetGuid() ||
+                document._sprites.size() != atlas->Sprites().size())
+            {
+                LOG_ERROR("Sprite atlas document/payload identity mismatch: {}", owner_record._uri);
+                return false;
+            }
+            const auto extracted = ExtractSpriteAtlasSubAssets(owner->GetGuid(), document);
+            if (!extracted._errors.empty() || extracted._sub_assets.size() != atlas->Sprites().size())
+            {
+                LOG_ERROR("Sprite atlas child identity validation failed: {}", owner_record._uri);
+                return false;
+            }
+            std::set<Guid> child_guids;
+            for (size_t index = 0u; index < extracted._sub_assets.size(); ++index)
+            {
+                const auto &child = extracted._sub_assets[index];
+                const auto &sprite = atlas->Sprites()[index];
+                const auto existing = _database.Find(child._guid);
+                if (!child_guids.insert(child._guid).second || sprite == nullptr || sprite->Name() != child._name || (existing &&
+                    (!existing->_sub_asset || existing->_sub_asset->_owner_guid != owner->GetGuid() ||
+                     existing->_sub_asset->_local_id != child._local_id || existing->_type != Sprite::StaticType())))
+                {
+                    LOG_ERROR("Sprite atlas child locator/payload conflict: {}", owner_record._uri);
+                    return false;
+                }
+            }
+            if (validate_only)
+            {
+                return true;
+            }
+            IndexSubAssets(owner_record, path);
+            for (const auto &child : extracted._sub_assets)
+            {
+                const auto indexed = _database.Find(child._guid);
+                if (!indexed || !indexed->_sub_asset || indexed->_sub_asset->_owner_guid != owner->GetGuid())
+                {
+                    return false;
+                }
+            }
+            ReleaseSubAssetPayloads(owner->GetGuid());
+            for (size_t index = 0u; index < extracted._sub_assets.size(); ++index)
+            {
+                const auto &child = extracted._sub_assets[index];
+                RegisterSubAsset(owner, child._guid, atlas->Sprites()[index], child._name);
+            }
+            return true;
+        }
+        if (validate_only)
+        {
+            return true;
+        }
+        ReleaseSubAssetPayloads(owner->GetGuid());
+        auto *mesh = dynamic_cast<Mesh *>(owner->_p_obj.get());
+        if (mesh == nullptr || mesh->GetCacheMaterials().empty())
+            return true;
+        CreateAndRegisterEmbeddedMaterial(mesh);
+        MeshAssetDocument document;
+        const auto &cached = mesh->GetCacheMaterials();
+        for (u32 index = 0u; index < cached.size(); ++index)
+        {
+            const auto &material = cached[index];
+            auto &entry = document._embedded_materials.emplace_back();
+            entry._local_id = GetEmbeddedMaterialKey(material);
+            entry._name = material._name;
+            entry._slot = static_cast<u16>(index);
+            entry._legacy_slots = material._legacy_slots;
+            if (material._local_id.empty())
+                entry._legacy_slots.push_back(static_cast<u16>(index));
+        }
+        document._material_identity_version = 1u;
+        const auto extracted = ExtractMeshSubAssets(owner->GetGuid(), document);
+        for (const auto &entry : extracted._sub_assets)
+        {
+            const auto material = GetEmbeddedMaterial(mesh, entry._slot);
+            if (material == nullptr)
+                continue;
+            if (!_database.Find(entry._guid))
+            {
+                AssetRecord record;
+                record._guid = entry._guid;
+                record._name = entry._name;
+                record._type = Material::StaticType();
+                record._domain = owner->Record()._domain;
+                record._sub_asset = Ailu::SubAssetLocation{owner->GetGuid(), entry._local_id};
+                record._dependencies = {{owner->GetGuid(), EAssetDependencyType::kRuntime}};
+                record._dependency_state = EAssetDependencyState::kComplete;
+                if (!_database.Register(std::move(record)))
+                    continue;
+            }
+            for (const auto &alias : entry._legacy_aliases)
+            {
+                if (alias != entry._guid)
+                    _database.RegisterAlias(alias, entry._guid, owner->GetGuid(), Material::StaticType());
+            }
+            RegisterSubAsset(owner, entry._guid, material, entry._name);
+        }
+        return true;
+    }
+
+	bool ResourceMgr::SaveAssetDB(EAssetDomain domain, const Asset *pending_asset, std::span<const Guid> excluded_guids)
+    {
+        const auto *mount = _storage.FindMount(domain);
+        if (mount == nullptr || _storage.IsReadOnly(domain))
+        {
             return false;
         }
-        // Collect only index metadata. A candidate replaces the same GUID in the serialized index without mutating the live database.
-        Vector<std::pair<Guid, const Asset *>> domain_assets;
-		for (auto &[guid, asset]: _asset_db)
-		{
-            if (asset->_domain == domain && (pending_asset == nullptr || guid != pending_asset->GetGuid()))
-                domain_assets.emplace_back(guid, asset.get());
+        Vector<AssetRecord> records;
+        for (auto record : _database.Query(AssetQuery{domain}))
+        {
+            if (!record._sub_asset && (pending_asset == nullptr || record._guid != pending_asset->GetGuid()) &&
+                std::find(excluded_guids.begin(), excluded_guids.end(), record._guid) == excluded_guids.end())
+                records.emplace_back(std::move(record));
         }
         if (pending_asset != nullptr)
-            domain_assets.emplace_back(pending_asset->GetGuid(), pending_asset);
-
-        JsonArchive ar;
-		ar.BeginObject("assets");
-		ar.BeginArray(domain_assets.size(), FStructedArchive::EStructedDataType::kStruct);
-
-		for (size_t i = 0; i < domain_assets.size(); ++i)
-		{
-			auto &[guid, asset] = domain_assets[i];
-
-			ar.BeginObject(std::to_string(i));
-
-			ar.BeginObject("guid");
-			ar.WriteString(guid.ToString());
-			ar.EndObject();
-
-			ar.BeginObject("path");
-			ar.WriteString(NormalizeAssetPath(asset->_asset_path, asset->_domain));
-			ar.EndObject();
-
-			ar.BeginObject("type");
-			ar.WriteString(asset->_asset_type ? asset->_asset_type->FullName() : String{});
-			ar.EndObject();
-
-			ar.EndObject(); // end of array item
-		}
-
-		ar.EndArray();
-		ar.EndObject();
-		return SaveAssetArchiveAtomically(ar, mount_domain->_database_path);
-	}
+        {
+            const auto record = pending_asset->Record();
+            if (record._domain != domain || record._sub_asset)
+                return false;
+            records.push_back(record);
+        }
+        std::sort(records.begin(), records.end(), [](const AssetRecord &left, const AssetRecord &right) { return left._uri < right._uri; });
+        JsonArchive archive;
+        archive.BeginObject("assets");
+        archive.BeginArray(records.size(), FStructedArchive::EStructedDataType::kStruct);
+        for (size_t index = 0u; index < records.size(); ++index)
+        {
+            const auto &record = records[index];
+            archive.BeginObject(std::to_string(index));
+            archive.BeginObject("guid");
+            archive.WriteString(record._guid.ToString());
+            archive.EndObject();
+            archive.BeginObject("path");
+            archive.WriteString(record._uri);
+            archive.EndObject();
+            archive.BeginObject("type");
+            archive.WriteString(record._type ? record._type->FullName() : String{});
+            archive.EndObject();
+            archive.EndObject();
+        }
+        archive.EndArray();
+        archive.EndObject();
+        return SaveAssetArchiveAtomically(archive, mount->_database_path);
+    }
 
 	Ref<Material> ResourceMgr::GetEmbeddedMaterial(Mesh *mesh, u16 slot)
 	{
@@ -2705,53 +3189,55 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 			++index;
 		}
 	}
-    Asset *ResourceMgr::RegisterAsset(Scope<Asset> &&asset, bool override)
+    Asset *ResourceMgr::RegisterAsset(Scope<Asset> &&asset, bool override, AssetPublishedEvent *deferred_event)
     {
         if (asset == nullptr)
             return nullptr;
+        AssetRecord record = asset->Record();
+        record._uri = NormalizeAssetPath(record._uri, record._domain);
+        record._domain = GetAssetPathDomain(record._uri, record._domain);
+        const auto previous = _database.Find(record._guid);
+        const auto uri_owner = _database.Find(record._uri);
+        if (record._guid.IsEmpty() || record._uri.empty() || (previous && previous->_uri != record._uri) ||
+            (uri_owner && uri_owner->_guid != record._guid) || (previous && previous->_type != record._type))
+        {
+            LOG_ERROR("RegisterAsset: identity_conflict guid={} uri={}", record._guid.ToString(), record._uri);
+            return nullptr;
+        }
+        if (previous && !override)
+            return nullptr;
+        {
+            std::shared_lock runtime_lock(_runtime_resources_mutex);
+            if (_runtime_resources.contains(record._guid) ||
+                (asset->_p_obj != nullptr && _runtime_resource_objects.contains(asset->_p_obj->ID())))
+                return nullptr;
+        }
+        // A loader candidate contributes payload metadata; complete dependency edges survive an incomplete candidate.
+        if (previous && previous->_dependency_state == EAssetDependencyState::kComplete &&
+            record._dependency_state != EAssetDependencyState::kComplete)
+        {
+            record._dependencies = previous->_dependencies;
+            record._dependency_state = previous->_dependency_state;
+            record._dependency_error = previous->_dependency_error;
+        }
+        const auto result = previous ? _database.Update(record) : _database.Register(record);
+        if (!result)
+        {
+            LOG_ERROR("RegisterAsset: {}: {}", result._code, result._message);
+            return nullptr;
+        }
+        if (!previous)
+            _database.SetEditState(record._guid, asset->EditState());
         AssetPublishedEvent event;
         bool published = false;
-        Guid guid;
         Ref<Object> retired_object;
         Scope<Asset> retired_candidate;
         {
             std::lock_guard asset_lock(_asset_db_mutex);
-            const String normalized_uri = NormalizeAssetPath(asset->_asset_path, asset->_domain);
-            if (normalized_uri.empty() || normalized_uri.starts_with("runtime://"))
-                return nullptr;
-            CheckResourceKey(normalized_uri);
-            asset->_asset_path = normalized_uri;
-            asset->_domain = GetAssetPathDomain(normalized_uri, asset->_domain);
-            std::shared_lock runtime_lock(_runtime_resources_mutex);
-            if (_runtime_resources.contains(asset->GetGuid()) || _runtime_resource_ids.contains(normalized_uri) ||
-                (asset->_p_obj != nullptr && _runtime_resource_objects.contains(asset->_p_obj->ID())))
-            {
-                LOG_ERROR("RegisterAsset: transient identities belong to RegisterRuntimeResource: {}", normalized_uri);
-                return nullptr;
-            }
-            const auto existing_key = _asset_looktable.find(normalized_uri);
-            if (existing_key != _asset_looktable.end() && existing_key->second != asset->GetGuid())
-            {
-                LOG_ERROR("RegisterAsset: URI {} is already owned by another GUID", normalized_uri);
-                return nullptr;
-            }
-            auto existing = _asset_db.find(asset->GetGuid());
-            if (existing != _asset_db.end() && !override)
-                return nullptr;
-            if (asset->GetGuid().IsEmpty() || (existing != _asset_db.end() && existing->second->_asset_path != normalized_uri))
-            {
-                Guid generated_guid;
-                do { generated_guid = Guid::Generate(); }
-                while (_asset_db.contains(generated_guid) || _runtime_resources.contains(generated_guid) || _sub_assets.contains(generated_guid));
-                asset->AssignGuid(generated_guid);
-                existing = _asset_db.end();
-            }
-            guid = asset->GetGuid();
-            runtime_lock.unlock();
             Asset *registered = nullptr;
-            if (existing != _asset_db.end())
+            const auto existing = _loaded_assets.find(record._guid);
+            if (existing != _loaded_assets.end())
             {
-                // Editors, pending saves and callers borrow this metadata object across snapshot replacement.
                 registered = existing->second.get();
                 retired_object = std::move(registered->_p_obj);
                 registered->CopyFrom(*asset);
@@ -2760,35 +3246,36 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
             else
             {
                 registered = asset.get();
-                _asset_db.emplace(guid, std::move(asset));
+                registered->BindDatabase(&_database);
+                _loaded_assets.emplace(record._guid, std::move(asset));
             }
-            _asset_looktable[normalized_uri] = guid;
             if (registered->_p_obj != nullptr)
-                _global_resources[normalized_uri] = registered->_p_obj;
+                _global_resources[record._uri] = registered->_p_obj;
             else
-                _global_resources.erase(normalized_uri);
+                _global_resources.erase(record._uri);
             RebuildResourceLookups();
             RebuildAssetObjectLookups();
+            if (registered->_p_obj == nullptr && retired_object != nullptr)
+                _asset_registry.Unregister(record._guid);
+            const auto handle = _asset_registry.GetOrCreateHandle<Object>(record._guid);
+            _asset_registry.SetDependencies(handle, _database.GetDependencies(record._guid)._dependencies);
             if (registered->_p_obj != nullptr)
-            {
-                // Commit the slot under the same owner lock; notifications may reenter ResourceMgr only after unlocking.
-                const auto handle = _asset_registry.GetOrCreateHandle<Object>(guid);
                 published = _asset_registry.Publish(handle, registered->_p_obj, registered->_artifact_key,
                                                     EAssetUpdateReason::kInitialLoad, 0u, &event);
+        }
+        if (published)
+        {
+            if (deferred_event != nullptr)
+            {
+                *deferred_event = event;
             }
             else
             {
-                if (retired_object != nullptr)
-                    _asset_registry.Unregister(guid);
-                _asset_registry.GetOrCreateHandle<Object>(guid);
+                NotifyAssetPublished(event);
             }
         }
-        if (published)
-            NotifyAssetPublished(event);
-        // An observer may deliberately unregister the just-published asset.
-        std::lock_guard asset_lock(_asset_db_mutex);
-        const auto registered = _asset_db.find(guid);
-        return registered != _asset_db.end() ? registered->second.get() : nullptr;
+        const auto registered = _loaded_assets.find(record._guid);
+        return registered != _loaded_assets.end() ? registered->second.get() : nullptr;
     }
 
     void ResourceMgr::UnRegisterAsset(Asset *asset)
@@ -2796,10 +3283,11 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
         if (asset == nullptr)
             return;
         Scope<Asset> retired_asset;
+        Vector<Ref<Object>> retired_child_objects;
         {
             std::lock_guard asset_lock(_asset_db_mutex);
-            const auto existing = _asset_db.find(asset->GetGuid());
-            if (existing == _asset_db.end() || existing->second.get() != asset)
+            const auto existing = _loaded_assets.find(asset->GetGuid());
+            if (existing == _loaded_assets.end() || existing->second.get() != asset)
                 return;
             Queue<Asset *> pending;
             while (!s_pending_save_assets.empty())
@@ -2809,12 +3297,17 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
                 if (queued != asset) pending.push(queued);
             }
             s_pending_save_assets.swap(pending);
-            UnregisterSubAssets(asset->GetGuid());
-            _asset_looktable.erase(asset->_asset_path);
-            _asset_registry.Unregister(asset->GetGuid());
-            _global_resources.erase(asset->_asset_path);
+            const AssetRecord record = asset->Record();
+            retired_child_objects = ReleaseSubAssetPayloads(record._guid);
+            _global_resources.erase(record._uri);
+            for (const auto &child_guid : _database.Children(record._guid))
+            {
+                _asset_registry.Unregister(child_guid);
+            }
+            _asset_registry.Unregister(record._guid);
+            _database.Unregister(record._guid);
             retired_asset = std::move(existing->second);
-            _asset_db.erase(existing);
+            _loaded_assets.erase(existing);
             RebuildResourceLookups();
             RebuildAssetObjectLookups();
         }
@@ -2823,13 +3316,17 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
     void ResourceMgr::RebuildAssetObjectLookups()
     {
         _object_to_asset.clear();
-        for (const auto &[guid, asset] : _asset_db)
+        for (const auto &[guid, asset] : _loaded_assets)
             if (asset->_p_obj != nullptr)
                 _object_to_asset.emplace(asset->_p_obj->ID(), asset.get());
     }
 
     void ResourceMgr::NotifyAssetPublished(const AssetPublishedEvent &event)
     {
+        if (event._new_revision == 0u)
+        {
+            return;
+        }
         try { _asset_registry.NotifyPublished(event); }
         catch (const std::exception &error)
         {
@@ -2887,12 +3384,12 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
             {
                 std::lock_guard asset_lock(_asset_db_mutex);
                 std::unique_lock runtime_lock(_runtime_resources_mutex);
-                if (_runtime_resource_ids.contains(runtime_id) || _global_resources.contains(runtime_id) || _asset_looktable.contains(runtime_id))
+                if (_runtime_resource_ids.contains(runtime_id) || _global_resources.contains(runtime_id) || _database.Find(runtime_id).has_value())
                     return failure("runtime_id_conflict", "identifier is already registered; release it before reopening");
                 if (_runtime_resource_objects.contains(obj->ID()) || _lut_global_resources.contains(obj->ID()) ||
                     _object_to_asset.contains(obj->ID()) || _sub_asset_guids.contains(obj.get()))
                     return failure("runtime_object_conflict", "object already has a registered identity");
-                if (_asset_db.contains(guid) || _sub_assets.contains(guid) || _sub_asset_locations.contains(guid) || _runtime_resources.contains(guid))
+                if (_database.Find(guid).has_value() || _sub_assets.contains(guid) || _runtime_resources.contains(guid))
                     return failure("runtime_guid_conflict", "GUID is already registered");
                 _runtime_resources.emplace(guid, RuntimeResourceRecord{runtime_id, obj});
                 _runtime_resource_ids.emplace(runtime_id, guid);
@@ -2977,6 +3474,10 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 	}
         void ResourceMgr::SubmitTaskSync(ResourceTask task)
         {
+                if (!_database.IsOwnerThread())
+                {
+                    throw std::logic_error("ResourceMgr Catalog task submission requires its owner thread");
+                }
                 if (_is_shutting_down)
                         return;
                 _sync_tasks.push([=]()
@@ -2985,6 +3486,10 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 
         void ResourceMgr::SubmitTaskSync(ResourceTask task, std::function<void(bool)> callback)
         {
+                if (!_database.IsOwnerThread())
+                {
+                    throw std::logic_error("ResourceMgr Catalog task submission requires its owner thread");
+                }
                 if (_is_shutting_down)
                         return;
                 _sync_tasks.push([=]()
@@ -2994,6 +3499,10 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
         Ref<void> ResourceMgr::ImportResourceAsync(const Path &sys_path, const Path &target_dir,
                                                    const ImportSetting &setting, OnResourceTaskCompleted callback)
         {
+                if (!_database.IsOwnerThread())
+                {
+                    throw std::logic_error("ResourceMgr Catalog task submission requires its owner thread");
+                }
                 if (_is_shutting_down)
                         return nullptr;
                 _async_tasks.push([=]()
@@ -3206,7 +3715,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
             }
             auto candidate = BuildAssetCandidate(path, object);
             if (candidate == nullptr) return nullptr;
-            candidate->_external_asset_path = MakeStoredExternalAssetPath(external_asset_path);
+            candidate->CandidateRecord()._source_reference = MakeStoredExternalAssetPath(external_asset_path, path);
             if (object->GetType() == Texture2D::StaticType() || object->GetType() == Texture3D::StaticType())
             {
                 const auto *texture_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
@@ -3230,7 +3739,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		{
 			auto &[path, obj] = loaded_objects.front();
             const bool existed = GetAsset(path) != nullptr;
-			auto new_asset = CreateAsset(path, obj);
+			auto new_asset = CreateAsset(path, obj, true, MakeStoredExternalAssetPath(external_asset_path, path));
 			if (new_asset == nullptr)
 			{
 				loaded_objects.pop();
@@ -3239,7 +3748,6 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
             if (!existed) new_outputs.push_back(new_asset);
 			if (ret_res == nullptr)
 				ret_res = obj;
-			new_asset->_external_asset_path = MakeStoredExternalAssetPath(external_asset_path);
 			if (auto *material = dynamic_cast<Material *>(obj.get()); material != nullptr)
 				material_asset_guids.emplace(material, new_asset->GetGuid());
 			if (dynamic_cast<SkeletonAsset *>(obj.get()) != nullptr)
@@ -3255,16 +3763,16 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 			{
 				auto mesh_import_setting = dynamic_cast<const MeshImportSetting *>(resolved_setting);
 				mesh_import_setting = mesh_import_setting ? mesh_import_setting : &MeshImportSetting::Default();
-				SetImportSetting(new_asset->_asset_path, *mesh_import_setting);
+				SetImportSetting(new_asset->Record()._uri, *mesh_import_setting);
 			}
 			else if (obj->GetType() == Texture2D::StaticType() || obj->GetType() == Texture3D::StaticType())
 			{
 				auto tex_import_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
 				tex_import_setting = tex_import_setting ? tex_import_setting : &TextureImportSetting::Default();
-				SetImportSetting(new_asset->_asset_path, *tex_import_setting);
+				SetImportSetting(new_asset->Record()._uri, *tex_import_setting);
 			}
 			LOG_INFO("Create asset at path {}", path);
-			RegisterEmbeddedMaterialSubAssets(new_asset);
+			RegisterAssetSubAssets(new_asset);
 			loaded_objects.pop();
 		}
 		if (!imported_skeleton_guid.IsEmpty())
@@ -3294,7 +3802,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
         {
             for (Asset *asset : new_outputs)
             {
-                const String uri = asset->_asset_path;
+                const String uri = asset->Record()._uri;
                 const Path document = GetResSysPath(uri);
                 UnRegisterAsset(asset);
                 std::error_code error;
@@ -3384,9 +3892,9 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
         Ref<Font> snapshot_font;
         {
             std::lock_guard<std::mutex> lock(_asset_db_mutex);
-            out_stats._asset_count = static_cast<u64>(_asset_db.size());
+            out_stats._asset_count = _database.Size();
             out_stats._sub_asset_count = static_cast<u64>(_sub_assets.size());
-            out_stats._runtime_cooked_payload_count = static_cast<u64>(_runtime_cooked_payloads.size());
+            out_stats._runtime_cooked_payload_count = static_cast<u64>(_storage.CookedPayloadCount());
             snapshot_font = _default_font;
             snapshot_objects.reserve(_global_resources.size() + _sub_assets.size());
             for (const auto &[path, obj] : _global_resources)

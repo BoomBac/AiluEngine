@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M1 — Asset Database, NOT STARTED. M0 PASS (2026-12-04).** Read m1-asset-database.md next; no M1 production implementation has begun.
+**M2 — Single Registry, NOT STARTED. M0 and M1 PASS (2026-12-04).** Next contract: m2-single-registry.md.
 User scope is M0–M6. Stop after the M6 asset-system acceptance report; M7/M8 require a new confirmation.
 
 ## Baseline
@@ -24,7 +24,7 @@ User scope is M0–M6. Stop after the M6 asset-system acceptance report; M7/M8 r
 | Milestone | Status | Commit / evidence |
 |---|---|---|
 | M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
-| M1 | NOT STARTED | Current |
+| M1 | PASS | m1-validation.md; final build/native evidence and root diff review passed |
 | M2 | NOT STARTED | — |
 | M3 | NOT STARTED | — |
 | M4 | NOT STARTED | — |
@@ -58,7 +58,8 @@ No core ownership, thread, serialization, request or eviction decision was rever
 
 - Current HEAD already uses deferred registration/reload notifications after cache update and unlock. Unregister immediately invalidates slot generation.
   Old public RegisterResource APIs are gone; private CacheResource remains. Preserve these existing fixes rather than implementing stale plan assumptions.
-- Asset::_p_obj, _global_resources, _sub_assets and Registry current remain parallel strong holders; full LUT rebuild and worker Load/callback remain.
+- M0 audit found parallel strong holders in Asset::_p_obj, _global_resources, _sub_assets and Registry current, plus full LUT rebuild and worker Load/callback.
+  M1 retains the strong holders/LUT migration inputs but uses the explicitly approved owner-thread serial loading bridge; M2/M3 convergence is not yet implemented.
 - AnimationClipLibrary is another legacy strong cache. Actual post-Finalize AV was reproduced under a read-only debugger in its static destructor, reaching
   AnimationClip::~AnimationClip / HeapVector<AnimationEvent>::~vector / Debug STL proxy after Allocator shutdown. B01 fixed this prerequisite only.
 - Shader runtime accepted engine:// source URI while cook and strict manifest verification treated it as a relative native name. B02 fixed the full URI flow;
@@ -126,8 +127,9 @@ actual last-pin/old-Ref/fence convergence; M5 must prove no-side-effect document
 
 ## Next Step
 
-M0 is committed and reviewed. Read README.md, this progress.md and m1-asset-database.md. Implement only M1, with related architecture/source.
-M1 must independently pass its complete acceptance before M2 begins. Keep local build redirection and all new test artifacts on the task F-drive root.
+M1 is accepted after all six criteria, necessary CPU/native checks, full Debug build and root diff/source/document review passed.
+Commit this M1 checkpoint, then read only README.md, this progress.md and m2-single-registry.md to begin M2.
+Keep local build redirection and all new test artifacts on the task F-drive root; batch implementation before necessary validation.
 
 ## Known Follow-ups
 
@@ -137,10 +139,33 @@ work, not optional deferred changes. M7/M8 remain user-held.
 ## Outcomes
 
 M0 PASS: evidence-backed ownership/handler/thread/GPU audit and repeatable real baselines established. Two existing asset lifetime/URI delivery defects were repaired with
-explicit approval. No AssetSystem/database/pin/load architecture migration or Entity Streaming implementation has started.
+explicit approval. M1 Catalog/Storage/adapter/shared extraction migration is implemented; all required build/test/native gates pass, and root final review/sign-off passed.
+Evidence is consolidated in m1-validation.md and M1/final-native-acceptance.json; M2 cache convergence, M3 prepare, M4 pin/residency and Entity Streaming implementation have not started.
 
 ## Resume Protocol
 
-Read README.md, this file and current m1-asset-database.md; consult m0-audit.md only for its explicit prior-stage ownership evidence as needed.
+Read README.md, this file and current m2-single-registry.md; consult m0-audit.md only for its explicit prior-stage ownership evidence as needed.
 Check git HEAD/status, local presets and the accepted evidence locations; do not use main dirty source or rejected preflights as baseline.
 After each milestone: implementation → minimum relevant tests → build-debug → acceptance → progress update → diff/commit review → next milestone.
+
+## M1 decisions and outcome
+
+- Status: PASS. All six criteria and final root diff/source/document review passed. M2 was not read or started before sign-off.
+- User steering: batch fixes and minimum necessary correctness acceptance; no extra regressions or performance comparison from this closeout.
+- C01 user-approved owner-serial bootstrap/deferred loading remains the temporary M1/M2 bridge. C02 explicit PSO/icon/font/startup roots preserve original initialization order.
+- CPU gates PASS: Catalog10,000/0payload; shared references Scene21/Prefab19; URI/epoch; fixture156/0handlers/0payload/2restarts and unknown-kind rejection;
+  Unicode; Registration-owner-final63 checks; Persistence107; Build/Cook/Widget/Script closure; native migration record+replay and CPU/GPU no-project.
+- Final combined build PASS:M1/logs/build-m1-owner-final.log; suite `a3efcc5cc69e81b2a9703060ef950acdd8c3a03476d874d4ab548f261f1079c6`.
+  Strict static PASS:M1/strict-build-report-owner-final.json,133 assets/512 files; closure-comparison-owner-final matches133 identities,children,startup/81 strict shaders.
+- Editor one cold/hot pair PASS:M1/editor-owner-final/native/results.json; both exit0,script1 create/1 destroy,native errors0 and all scenario steps pass.
+  Same Blender plugin actually loaded; environment-report.json records containment,unchanged authored manifest and exact original plugin manifest SHA restoration.
+- Recipe-owner-final typed INSPECT PASS235 records=graphics223+compute12, exact project://Fixture/Shaders/S.alasset.
+  CaptureRecipe=true verifies worker provenance only; it is not comparable with the M0 CaptureRecipe=false timing baseline.
+- Player-owner-final one native run PASS:normal exit0,script1/1,native errors0,8 explicitly pinned desktop modules.
+  source_isolation.confirmed=false remains a limit. Final assertions are gathered in M1/final-native-acceptance.json.
+- First-frame Catalog throws and prior startup/fixture failures remain preserved rejected attempts. Final worker paths use Registry noncreating FindHandle and
+  immutable exact Shader document URI; owner-serial Editor bootstrap/canonical icons and pure environment plugin staging preserve thread/security boundaries.
+- Temporary strong caches/payload adapters remain listed in m1-validation.md for the next stage, not claimed complete. Recovery evidence and local AHT/plugin
+  output junctions/build redirection remain as recorded; local environment changes stay uncommitted.
+- Root review PASS: staged source/tests diff, new files, architecture consistency and diff --check; generated-code edits0. Source hashes: M1/accepted-source-hashes.json.
+  Commit the checkpoint, then begin M2. User stop boundary after M6 remains unchanged.

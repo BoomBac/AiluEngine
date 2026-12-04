@@ -183,60 +183,58 @@ namespace Ailu
                 entries.push_back(std::move(entry));
             }
 
-            Vector<Asset *> assets;
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            AssetQuery query;
+            query._domain = domain;
+            Vector<AssetRecord> assets;
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
             {
-                Asset *asset = it->second.get();
-                if (asset->_domain != domain)
+                if (record._sub_asset)
+                {
                     continue;
-
-                const String asset_dir = ExtractLogicalAssetDirectory(asset->_asset_path);
+                }
+                const String asset_dir = ExtractLogicalAssetDirectory(record._uri);
                 if (!IsAssetInDirectory(asset_dir, asset_directory, is_searching))
                     continue;
-
-                const String asset_display_name = asset->Name();
-                if (is_searching && !ContainsSearchText(asset_display_name, search_text) &&
-                    !ContainsSearchText(asset->_asset_path, search_text))
+                if (is_searching && !ContainsSearchText(record._name, search_text) && !ContainsSearchText(record._uri, search_text))
+                {
                     continue;
-                assets.push_back(asset);
+                }
+                assets.push_back(record);
             }
-            std::sort(assets.begin(), assets.end(), [](const Asset *lhs, const Asset *rhs)
+            std::sort(assets.begin(), assets.end(), [](const AssetRecord &left, const AssetRecord &right)
             {
-                return lhs->Name() < rhs->Name();
+                return left._name < right._name;
             });
-            for (Asset *asset: assets)
+            for (const AssetRecord &record : assets)
             {
                 AssetBrowserEntry entry;
                 entry._type = AssetBrowserEntry::EType::kAsset;
-                entry._display_name = asset->Name();
-                entry._sys_path = fs::path(ResourceMgr::GetResSysPath(asset->_asset_path));
-                entry._asset = asset;
+                entry._display_name = record._name;
+                entry._sys_path = fs::path(ResourceMgr::GetResSysPath(record._uri));
+                entry._record = record;
                 entries.push_back(std::move(entry));
             }
             return entries;
         }
 
-        Vector<AssetBrowserEntry> AssetBrowserContent::GetSubAssets(const Asset *owner) const
+        Vector<AssetBrowserEntry> AssetBrowserContent::GetSubAssets(const AssetRecord &owner) const
         {
             Vector<AssetBrowserEntry> entries;
-            if (owner == nullptr)
-                return entries;
-
-            const String owner_path = NormalizeLogicalPathWithoutTrailingSlash(owner->_asset_path);
-            const fs::path owner_system_path = fs::path(ResourceMgr::GetResSysPath(owner->_asset_path));
-            for (const auto &sub_asset: ResourceMgr::Get().GetSubAssets())
+            const fs::path owner_system_path = ResourceMgr::GetResSysPath(owner._uri);
+            for (const Guid &guid : ResourceMgr::Get().Database().Children(owner._guid))
             {
-                const String sub_asset_path = ResourceMgr::Get().GuidToAssetPath(sub_asset._guid);
-                if (NormalizeLogicalPathWithoutTrailingSlash(sub_asset_path) != owner_path)
+                const auto record = ResourceMgr::Get().Database().Find(guid);
+                if (!record || !record->_sub_asset)
+                {
                     continue;
-
+                }
                 AssetBrowserEntry entry;
                 entry._type = AssetBrowserEntry::EType::kSubAsset;
-                entry._display_name = sub_asset._name;
+                entry._display_name = record->_name;
                 entry._sys_path = owner_system_path;
-                entry._asset = const_cast<Asset *>(owner);
-                entry._sub_asset_guid = sub_asset._guid;
-                entry._sub_asset_type = sub_asset._type;
+                entry._record = *record;
+                entry._sub_asset_guid = record->_guid;
+                entry._sub_asset_type = record->_type;
                 entries.push_back(std::move(entry));
             }
             std::sort(entries.begin(), entries.end(), [](const AssetBrowserEntry &lhs, const AssetBrowserEntry &rhs)
@@ -276,12 +274,22 @@ namespace Ailu
             Vector<Asset *> assets;
             const String normalized_dir = NormalizeLogicalPathWithoutTrailingSlash(directory_asset_path);
             const String normalized_prefix = NormalizeLogicalDirectoryPath(normalized_dir);
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            AssetQuery query;
+            query._uri_prefix = normalized_prefix;
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
             {
-                Asset *asset = it->second.get();
-                String asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
+                if (record._sub_asset)
+                {
+                    continue;
+                }
+                const String asset_path = NormalizeLogicalPathWithoutTrailingSlash(record._uri);
                 if (asset_path == normalized_dir || asset_path.compare(0, normalized_prefix.size(), normalized_prefix) == 0)
-                    assets.push_back(asset);
+                {
+                    if (Asset *asset = ResourceMgr::Get().GetAsset(record._guid); asset != nullptr)
+                    {
+                        assets.push_back(asset);
+                    }
+                }
             }
             return assets;
         }

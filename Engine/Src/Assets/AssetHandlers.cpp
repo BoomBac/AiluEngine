@@ -9,6 +9,7 @@
 #include "Animation/TransformTrack.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/AssetPersistence.h"
+#include "Assets/AssetReferences.h"
 #include "Assets/AssetArtifact.h"
 #include "Assets/DerivedDataCache.h"
 #include "Assets/AnimationClipArtifact.h"
@@ -184,17 +185,17 @@ namespace
                 uri = resources.GuidToAssetPath(guid);
                 target = uri.empty() ? nullptr : resources.GetAsset(uri);
             }
-            const Type *target_type = target != nullptr ? target->_asset_type : nullptr;
+            const Type *target_type = target != nullptr ? target->Record()._type : nullptr;
             if (target != nullptr && guid != target->GetGuid())
             {
                 const auto sub = std::find_if(sub_assets.begin(), sub_assets.end(), [&guid](const auto &entry) { return entry._guid == guid; });
                 target_type = sub == sub_assets.end() ? nullptr : sub->_type;
             }
             AssetDocumentHeader target_header;
-            if (target == nullptr || target_type == nullptr || target->_domain == EAssetDomain::kEditor ||
+            if (target == nullptr || target_type == nullptr || target->Record()._domain == EAssetDomain::kEditor ||
                 !ScriptAssetValue::IsTypeCompatible(reference._asset_type, target_type) ||
                 !LoadAssetDocumentHeader(resources.GetResSysPath(uri).wstring(), target_header) ||
-                Guid(target_header._guid) != target->GetGuid() || target_header._asset_type != target->_asset_type->FullName())
+                Guid(target_header._guid) != target->GetGuid() || target_header._asset_type != target->Record()._type->FullName())
             {
                 LOG_ERROR("Script {}:{} property {} requires registered {} resource {} with matching document identity",
                           owner_uri, reference._line, reference._name, reference._asset_type, reference._reference);
@@ -224,7 +225,7 @@ Scope<Asset> ScriptAssetHandler::Load(const AssetLoadContext &context)
     script_asset->Name(document._header._asset_name);
     auto asset = MakeScope<Asset>(Guid(document._header._guid), ScriptAsset::StaticType(), context._asset_path);
     asset->_p_obj = script_asset;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -244,7 +245,7 @@ bool ScriptAssetHandler::Save(const AssetSaveContext &context)
     if (!DeriveScriptDependencies(*context._resource_mgr, context._asset_path, script_asset->SourceFile(), previous_dependencies,
                                  document._header._dependencies, has_dynamic_resources))
         return false;
-    document._file = PathUtils::GetFileName(script_asset->SourceFile(), true);
+    document._file = MakeStoredExternalAssetPath(script_asset->SourceFile(), context._asset_path);
     const auto dependencies = document._header._dependencies;
     if (!SaveAssetDocument(context._system_path, document)) return false;
     script_asset->_resource_dependencies = dependencies;
@@ -286,9 +287,10 @@ AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset)
 {
     AssetDocumentHeader header;
     header._format_version = kSerializedAssetDocumentVersion;
-    header._guid = asset->GetGuid().ToString();
-    header._asset_type = asset->_asset_type ? asset->_asset_type->FullName() : String{};
-    header._asset_name = asset->Name();
+    const auto record = asset->Record();
+    header._guid = record._guid.ToString();
+    header._asset_type = record._type ? record._type->FullName() : String{};
+    header._asset_name = record._name;
     return header;
 }
 
@@ -684,7 +686,7 @@ Scope<Asset> SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
     atlas->SetTexture(document._texture, std::move(texture));
     auto asset = MakeScope<Asset>(Guid(document._header._guid), SpriteAtlas::StaticType(), context._asset_path);
     asset->_p_obj = atlas;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
 
     for (const auto &entry : document._sprites)
     {
@@ -728,8 +730,6 @@ bool SpriteAtlasAssetHandler::Save(const AssetSaveContext &context)
         if (entry._guid.IsEmpty())
         {
             entry._guid = Guid::Generate();
-            context._resource_mgr->RegisterSubAsset(const_cast<Asset *>(context._asset), entry._guid, sprite,
-                                                    sprite->Name());
         }
         entry._name = sprite->Name();
         entry._uv_rect = sprite->_uv_rect;
@@ -739,7 +739,38 @@ bool SpriteAtlasAssetHandler::Save(const AssetSaveContext &context)
         document._sprites.emplace_back(entry);
     }
 
-    return SaveAssetDocument(context._system_path, document);
+    const auto extracted = ExtractSpriteAtlasSubAssets(context._asset->GetGuid(), document);
+    if (!extracted._errors.empty())
+    {
+        LOG_ERROR("Sprite atlas save rejected: {}", extracted._errors.front());
+        return false;
+    }
+    for (const auto &child : extracted._sub_assets)
+    {
+        const auto existing = context._resource_mgr->Database().Find(child._guid);
+        if (existing && (existing->_guid != child._guid || !existing->_sub_asset ||
+            existing->_sub_asset->_owner_guid != context._asset->GetGuid() || existing->_sub_asset->_local_id != child._local_id ||
+            existing->_type != Sprite::StaticType()))
+        {
+            LOG_ERROR("Sprite atlas save child identity conflict: {}", child._guid.ToString());
+            return false;
+        }
+    }
+    if (!SaveAssetDocument(context._system_path, document))
+    {
+        return false;
+    }
+    size_t entry_index = 0u;
+    for (const auto &sprite : atlas->Sprites())
+    {
+        if (sprite == nullptr)
+        {
+            continue;
+        }
+        const auto &entry = document._sprites[entry_index++];
+        context._resource_mgr->RegisterSubAsset(const_cast<Asset *>(context._asset), entry._guid, sprite, entry._name);
+    }
+    return true;
 }
 
 // ============================================================
@@ -767,9 +798,9 @@ Scope<Asset> AudioClipAssetHandler::Load(const AssetLoadContext &context)
     clip->_runtime_path = PathUtils::ToUtf8(context._resource_mgr->GetResSysPath(resolved_file));
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), AudioClip::StaticType(), context._asset_path);
-    asset->_external_asset_path = source_file;
+    asset->CandidateRecord()._source_reference = source_file;
     asset->_p_obj = clip;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -781,7 +812,7 @@ bool AudioClipAssetHandler::Save(const AssetSaveContext &context)
 
     AudioClipDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._source_file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+    doc._source_file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
     doc._load_mode = clip->_load_mode;
     doc._channel_mode = clip->_channel_mode;
     doc._force_mono = clip->_force_mono;
@@ -813,9 +844,9 @@ Scope<Asset> ShaderAssetHandler::Load(const AssetLoadContext &context)
     auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Shader::StaticType(),context._asset_path);
-    asset->_external_asset_path = file;
-    asset->_p_obj = Shader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring());
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._source_reference = file;
+    asset->_p_obj = Shader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(), context._asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -825,7 +856,7 @@ bool ShaderAssetHandler::Save(const AssetSaveContext &context)
     auto [vs, ps] = shader->GetShaderEntry();
     ShaderAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
     doc._vs_entry = vs;
     doc._ps_entry = ps;
     if (!SaveAssetDocument(context._system_path, doc))
@@ -855,12 +886,12 @@ Scope<Asset> ComputeShaderAssetHandler::Load(const AssetLoadContext &context)
     auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),ComputeShader::StaticType(),context._asset_path);
-    asset->_external_asset_path = file;
+    asset->CandidateRecord()._source_reference = file;
     bool defer_compile = false;
     if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(context._import_setting))
         defer_compile = shader_setting->_defer_compile;
-    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(), defer_compile);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(), defer_compile, context._asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -868,7 +899,7 @@ bool ComputeShaderAssetHandler::Save(const AssetSaveContext &context)
 {
     ComputeShaderAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
     doc._kernel = "Noname";
 
     // Check import settings for kernel name
@@ -908,10 +939,10 @@ Scope<Asset> RayTracingShaderAssetHandler::Load(const AssetLoadContext &context)
     auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), RayTracingShader::StaticType(), context._asset_path);
-    asset->_external_asset_path = file;
+    asset->CandidateRecord()._source_reference = file;
     asset->_p_obj = RayTracingShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(),
                                              doc._header._asset_name);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -919,7 +950,7 @@ bool RayTracingShaderAssetHandler::Save(const AssetSaveContext &context)
 {
     ShaderAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
     if (!SaveAssetDocument(context._system_path, doc))
     {
         LOG_ERROR("Save ray tracing shader to {} failed!", PathUtils::ToUtf8(context._system_path));
@@ -1102,10 +1133,10 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
                      artifact_exists_after_store, artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
                      artifact_write_us, artifact_size);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Texture2D::StaticType(),context._asset_path);
-    asset->_external_asset_path = file;
+    asset->CandidateRecord()._source_reference = file;
     asset->_artifact_key = artifact_key;
     asset->_p_obj = tex;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
 
     // Store import setting
     context._resource_mgr->SetImportSetting(context._asset_path, json_setting);
@@ -1116,7 +1147,7 @@ bool TextureAssetHandler::Save(const AssetSaveContext &context)
 {
     Texture2DAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
 
     if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
     {
@@ -1219,7 +1250,7 @@ Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Material::StaticType(),context._asset_path);
     asset->_p_obj = mat;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -1299,7 +1330,7 @@ bool MaterialAssetHandler::Save(const AssetSaveContext &context)
             if (tex)
             {
                 Asset *linked_asset = context._resource_mgr->GetLinkedAsset(tex);
-                if (linked_asset && linked_asset->_asset_type == Texture2D::StaticType())
+                if (linked_asset && linked_asset->Record()._type == Texture2D::StaticType())
                     tex_guid = linked_asset->GetGuid();
                 else if (tex_guid.IsEmpty())
                 {
@@ -1372,7 +1403,7 @@ Scope<Asset> SkeletonAssetHandler::Load(const AssetLoadContext &context)
 
     auto asset = MakeScope<Asset>(Guid(document._header._guid), SkeletonAsset::StaticType(), context._asset_path);
     asset->_p_obj = std::move(skeleton_asset);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -1486,12 +1517,12 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         mesh->Apply();
         const bool is_skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get()) != nullptr;
         auto asset = MakeScope<Asset>(Guid(doc._header._guid), Mesh::StaticType(), context._asset_path);
-        asset->_asset_type = is_skeleton_mesh ? static_cast<const Type *>(SkeletonMesh::StaticType())
+        asset->CandidateRecord()._type = is_skeleton_mesh ? static_cast<const Type *>(SkeletonMesh::StaticType())
                                               : static_cast<const Type *>(Mesh::StaticType());
-        asset->_external_asset_path = file;
+        asset->CandidateRecord()._source_reference = file;
         asset->_artifact_key = context._runtime_artifact_key;
         asset->_p_obj = mesh;
-        asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+        asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
         context._resource_mgr->CreateAndRegisterEmbeddedMaterial(mesh.get(), slot_material_guids);
         return asset;
     }
@@ -1513,7 +1544,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         mesh->Apply();
         auto asset = MakeScope<Asset>(Guid(doc._header._guid), Mesh::StaticType(), context._asset_path);
         asset->_p_obj = mesh;
-        asset->_external_asset_path = file;
+        asset->CandidateRecord()._source_reference = file;
         return asset;
     }
     AssetArtifactKey artifact_key;
@@ -1632,11 +1663,11 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
 
     bool is_sk_mesh = dynamic_cast<SkeletonMesh *>(mesh_list.front().get()) != nullptr;
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Mesh::StaticType(),context._asset_path);
-    asset->_asset_type = is_sk_mesh ? (const Type*)SkeletonMesh::StaticType() : (const Type*)Mesh::StaticType();
-    asset->_external_asset_path = file;
+    asset->CandidateRecord()._type = is_sk_mesh ? (const Type*)SkeletonMesh::StaticType() : (const Type*)Mesh::StaticType();
+    asset->CandidateRecord()._source_reference = file;
     asset->_artifact_key = artifact_key;
     asset->_p_obj = mesh_list.front();
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
 
     context._resource_mgr->CreateAndRegisterEmbeddedMaterial(mesh_list.front().get(), slot_material_guids);
     context._resource_mgr->SetImportSetting(context._asset_path, setting);
@@ -1702,7 +1733,8 @@ namespace
     void PopulateMeshAssetDocument(const AssetSaveContext &context, MeshAssetDocument &doc)
     {
         doc._header = MakeAssetDocumentHeader(context._asset);
-        if (doc._file.empty()) doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+        if (doc._file.empty())
+            doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
         doc._inner_file_name = context._asset->_p_obj->Name();
 
         if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
@@ -1737,8 +1769,8 @@ bool MeshAssetHandler::Save(const AssetSaveContext &context)
     }
     doc._material_identity_version = 1u;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    if (context._asset->_external_asset_path.empty()
-        || context._asset->_external_asset_path.ends_with(".almesh"))
+    if (context._asset->Record()._source_reference.empty()
+        || context._asset->Record()._source_reference.ends_with(".almesh"))
     {
         const auto *mesh = dynamic_cast<const Mesh*>(context._asset->_p_obj.get());
         if (!mesh || dynamic_cast<const SkeletonMesh*>(mesh)) return false;
@@ -1754,9 +1786,10 @@ bool MeshAssetHandler::Save(const AssetSaveContext &context)
         source.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         source.close();
         if (!source) return false;
-        doc._file = MakeStoredExternalAssetPath(sidecar_uri);
+        doc._file = MakeStoredExternalAssetPath(sidecar_uri, context._asset_path);
     }
-    if (doc._file.empty()) doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
+    if (doc._file.empty())
+        doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
     PopulateMeshAssetDocument(context, doc);
 
     if (!SaveAssetDocument(context._system_path, doc))
@@ -1825,9 +1858,9 @@ Scope<Asset> PrefabAssetHandler::Load(const AssetLoadContext &context)
     prefab->Name(prefab_name);
 
     auto asset = MakeScope<Asset>(Guid(prefab->_header._guid), PrefabAssetDocument::StaticType(), context._asset_path);
-    asset->_asset_type = PrefabAssetDocument::StaticType();
+    asset->CandidateRecord()._type = PrefabAssetDocument::StaticType();
     asset->_p_obj = std::move(prefab);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -2407,9 +2440,9 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         loaded_scene->MarkDirty();
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Scene::StaticType(),context._asset_path);
-    asset->_asset_type = Scene::StaticType();
+    asset->CandidateRecord()._type = Scene::StaticType();
     asset->_p_obj = loaded_scene;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -2568,7 +2601,7 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
         auto asset = MakeScope<Asset>(Guid(header._guid), AnimationClip::StaticType(), context._asset_path);
         asset->_artifact_key = context._runtime_artifact_key;
         asset->_p_obj = loaded_clip;
-        asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+        asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
         AnimationClipLibrary::AddClip(loaded_clip);
         return asset;
     }
@@ -2591,7 +2624,7 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
                 auto asset = MakeScope<Asset>(Guid(header._guid), AnimationClip::StaticType(), context._asset_path);
                 asset->_artifact_key = artifact_key;
                 asset->_p_obj = loaded_clip;
-                asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+                asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
                 AnimationClipLibrary::AddClip(loaded_clip);
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip artifact cache hit: {} (read {} us, build {} us)",
                                  PathUtils::ToUtf8(sys_path), artifact_read_us, runtime_create_us);
@@ -2684,7 +2717,7 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),AnimationClip::StaticType(),context._asset_path);
     asset->_artifact_key = artifact_key;
     asset->_p_obj = loaded_clip;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     AnimationClipLibrary::AddClip(loaded_clip);
     return asset;
 }
@@ -2799,7 +2832,7 @@ Scope<Asset> AnimationControllerAssetHandler::Load(const AssetLoadContext &conte
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), AnimationControllerAsset::StaticType(), context._asset_path);
     asset->_p_obj = controller;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -2861,7 +2894,7 @@ Scope<Asset> BlendSpaceAssetHandler::Load(const AssetLoadContext &context)
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), BlendSpaceAsset::StaticType(), context._asset_path);
     asset->_p_obj = blend_space;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -2918,7 +2951,7 @@ Scope<Asset> InputActionAssetHandler::Load(const AssetLoadContext &context)
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), InputActionAsset::StaticType(), context._asset_path);
     asset->_p_obj = input_asset;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -2967,7 +3000,7 @@ Scope<Asset> GraphAssetHandler::Load(const AssetLoadContext &context)
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), GraphAsset::StaticType(), context._asset_path);
     asset->_p_obj = graph;
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -3030,7 +3063,7 @@ Scope<Asset> StaticDiffuseProbeDataAssetHandler::Load(const AssetLoadContext &co
     auto asset = MakeScope<Asset>(Guid(document._header._guid), Render::StaticDiffuseProbeData::StaticType(),
                                   context._asset_path);
     asset->_p_obj = std::move(data);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -3079,7 +3112,7 @@ Scope<Asset> WidgetAssetHandler::Load(const AssetLoadContext &context)
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), WidgetAsset::StaticType(), context._asset_path);
     asset->_p_obj = std::move(widget_asset);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
     return asset;
 }
 
@@ -3133,7 +3166,7 @@ Scope<Asset> VfxAssetHandler::Load(const AssetLoadContext &context)
     object->SetDescription(std::move(description));
     auto asset = MakeScope<Asset>(Guid(document._header._guid), VfxAsset::StaticType(), context._asset_path);
     asset->_p_obj = std::move(object);
-    asset->_domain = context._resource_mgr->GetAssetPathDomain(context._asset_path);
+    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(context._asset_path);
     return asset;
 }
 

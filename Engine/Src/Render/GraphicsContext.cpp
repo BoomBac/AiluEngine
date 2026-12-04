@@ -26,7 +26,7 @@ namespace Ailu::Render
 {
 	GraphicsContext* g_pGfxContext;
 	RenderTexturePool* g_pRenderTexturePool;
-	void GraphicsContext::InitGlobalContext()
+	void GraphicsContext::InitGlobalContext(const Path &pso_library_root, bool pso_cache_writable)
 	{
         TimerBlock b("----------------------------------------------------------- GraphicsContext::InitGlobalContext");
 		TimeMgr initialize_stage_timer;
@@ -48,7 +48,7 @@ namespace Ailu::Render
         CommandBufferPool::Init();
         RHICommandBufferPool::Init();
 		log_initialize_stage("command_pools");
-		GraphicsPipelineStateMgr::Init();
+		GraphicsPipelineStateMgr::Init(pso_library_root, pso_cache_writable);
 		log_initialize_stage("pso_manager");
         ConstBufferPool::Init();
         FrameResourceManager::Init();

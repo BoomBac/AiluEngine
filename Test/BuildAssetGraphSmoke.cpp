@@ -1,7 +1,9 @@
 #include "BuildPipeline/BuildAssetGraph.h"
 
 #include "Assets/AssetDocument.h"
+#include "Scene/Scene.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Mesh.h"
 
@@ -82,12 +84,12 @@ namespace
     void WriteAssetDatabase(const fs::path &path)
     {
         WriteText(path, R"({"assets":[
-            {"guid":"10000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::Scene"},
+            {"guid":"10000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::SceneManagement::Scene"},
             {"guid":"10000000-0000-0000-0000-000000000002","path":"project://Meshes/main.almesh","type":"Ailu::Render::Mesh"},
             {"guid":"10000000-0000-0000-0000-000000000003","path":"project://Materials/main.almat","type":"Ailu::Render::Material"},
             {"guid":"10000000-0000-0000-0000-000000000004","path":"project://Textures/main.altex","type":"Ailu::Render::Texture2D"},
             {"guid":"10000000-0000-0000-0000-000000000005","path":"project://Sprites/main.alatlas","type":"Ailu::Render::SpriteAtlas"},
-            {"guid":"10000000-0000-0000-0000-000000000008","path":"project://Scenes/unused.almap","type":"Ailu::Scene"},
+            {"guid":"10000000-0000-0000-0000-000000000008","path":"project://Scenes/unused.almap","type":"Ailu::SceneManagement::Scene"},
             {"guid":"10000000-0000-0000-0000-000000000009","path":"project://Textures/build_input.altex","type":"Ailu::Render::Texture2D"},
             {"guid":"10000000-0000-0000-0000-00000000000a","path":"project://Scripts/main.alasset","type":"Ailu::ScriptAsset"},
             {"guid":"10000000-0000-0000-0000-000000000010","path":"project://Sprites/main.alasset","type":"Ailu::Render::Sprite"},
@@ -152,7 +154,7 @@ namespace
 
         SceneAssetDocument scene;
         scene._header._guid = kSceneGuid;
-        scene._header._asset_type = "Ailu::Scene";
+        scene._header._asset_type = SceneManagement::Scene::StaticType()->FullName();
         scene._header._asset_name = "main";
         SceneEntityDocument entity;
         entity._has_static_mesh_component = true;
@@ -288,7 +290,10 @@ int main(int argc, char **argv)
     const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
     const fs::path root = artifact_parent / ("BuildAssetGraphSmoke_" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path initial_directory = fs::current_path();
     fs::create_directories(root);
+    fs::current_path(root);
+    LogMgr::Init();
     CreateFixture(root);
 
     Build::BuildGraphRequest request;
@@ -405,7 +410,8 @@ int main(int argc, char **argv)
     const size_t database_end = duplicate_database.rfind(']');
     Require(database_end != std::string::npos, "duplicate database fixture boundary");
     duplicate_database.insert(database_end,
-                               ", {\"guid\":\"10000000-0000-0000-0000-000000000001\",\"path\":\"project://Scenes/duplicate.almap\",\"type\":\"Ailu::Scene\"}");
+                               ", {\"guid\":\"10000000-0000-0000-0000-000000000001\",\"path\":\"project://Scenes/duplicate.almap\","
+                               "\"type\":\"Ailu::SceneManagement::Scene\"}");
     WriteText(database_path, duplicate_database);
     const auto duplicate_guid = Build::BuildAssetGraphCollector::Collect(request);
     bool found_duplicate_guid = false;
@@ -515,8 +521,12 @@ int main(int argc, char **argv)
              diagnostic._severity == Build::EBuildDiagnosticSeverity::kError);
     Require(!legacy_strict._success && found_manifest_error, "legacy embedded material manifest fails in strict mode");
 
+    LogMgr::Shutdown();
+    fs::current_path(initial_directory);
     if (!preserve_artifacts)
+    {
         fs::remove_all(root);
+    }
     std::cout << "PASS: BuildAssetGraph CPU-only closure, diagnostics and deterministic reports\n";
     return 0;
 }

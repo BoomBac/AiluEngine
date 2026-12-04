@@ -101,7 +101,7 @@ namespace
     void RegisterPayloadFixture(ResourceMgr &resources, const String &uri, Ref<Object> object)
     {
         auto asset = MakeScope<Asset>(object->GetType(), uri);
-        asset->_domain = EAssetDomain::kEngine;
+        asset->CandidateRecord()._domain = EAssetDomain::kEngine;
         asset->_p_obj = std::move(object);
         Check(resources.RegisterAsset(std::move(asset)) != nullptr, "Payload fixture registers through persistent asset ownership");
     }

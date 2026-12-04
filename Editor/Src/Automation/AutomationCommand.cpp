@@ -55,7 +55,7 @@ namespace Ailu
                     {
                         resolved._asset = asset;
                         resolved._instance = asset->_p_obj.get();
-                        resolved._stable_type = asset->_asset_type != nullptr ? NormalizeTypeName(asset->_asset_type->FullName()) : String{};
+                        resolved._stable_type = asset->Record()._type != nullptr ? NormalizeTypeName(asset->Record()._type->FullName()) : String{};
                     }
                     break;
                 }

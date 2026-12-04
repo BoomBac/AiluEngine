@@ -127,14 +127,15 @@ namespace Ailu::Render
         }
         _recipe_cache.Close();
     }
-    void GraphicsPipelineStateMgr::Init()
+    void GraphicsPipelineStateMgr::Init(const Path &project_library_root, bool writable)
     {
         if (!g_pPSOMgr)
         {
             g_pPSOMgr = AL_NEW_TAG(EMemoryTag::kRenderer, GraphicsPipelineStateMgr);
-            if (!ResourceMgr::ProjectLibraryRootPath().empty())
-                g_pPSOMgr->_recipe_cache.Initialize(ResourceMgr::ProjectLibraryRootPath() / "PSO",
-                                                    !ResourceMgr::HasRuntimeManifest());
+            if (!project_library_root.empty())
+            {
+                g_pPSOMgr->_recipe_cache.Initialize(project_library_root / "PSO", writable);
+            }
         }
     }
     void GraphicsPipelineStateMgr::Shutdown()

@@ -73,7 +73,6 @@ namespace
 
     void InitializeSource(const fs::path &root)
     {
-        ResourceMgr::ConfigRuntimeManifest({});
         ResourceMgr::Init();
         ResourceMgrInitConfig config;
         config._engine_root = root / "EngineRes";
@@ -207,7 +206,9 @@ int wmain(int argc, wchar_t **argv)
         const auto texture = resources.CreateAndSaveAsset(texture_uri, MakeRef<Render::Texture2D>());
         Require(texture._success, "typed CPU texture metadata created through common authoring API");
         WriteTga(root / "project/Assets/Textures/Accent.tga");
-        texture._asset->_external_asset_path = "project://Textures/Accent.tga";
+        AssetRecord texture_record = texture._asset->Record();
+        texture_record._source_reference = "project://Textures/Accent.tga";
+        Require(static_cast<bool>(resources.Database().Update(std::move(texture_record))), "registered texture source metadata updated");
         texture._asset->MarkModified();
         Require(resources.SaveAsset(texture._asset), "texture source identity saved through common handler");
         const std::array<const char *, 5> names{"HUD", "MainMenu", "Pause", "Upgrade", "Result"};
@@ -405,7 +406,6 @@ int wmain(int argc, wchar_t **argv)
             HiddenSource hidden(root / "project");
             Require(!fs::exists(root / "project/Assets") && !fs::exists(root / "project/Library") && !fs::exists(root / "project/Config"),
                     "source Assets/Library/Config are genuinely unavailable during isolated native loading");
-            ResourceMgr::ConfigRuntimeManifest((fs::path(package_path) / "Data/manifest.json"));
             ResourceMgr::Init();
             ResourceMgrInitConfig runtime;
             runtime._engine_root = fs::path(package_path) / "Data/Engine";
@@ -418,6 +418,7 @@ int wmain(int argc, wchar_t **argv)
             runtime._read_only = true;
             runtime._cpu_only = true;
             runtime._validate_builtin_roots = false;
+            runtime._runtime_manifest_path = fs::path(package_path) / "Data/manifest.json";
             runtime._runtime_manifest = &manifest;
             runtime._runtime_manifest_data_root = fs::path(package_path) / "Data";
             Require(ResourceMgr::Get().Initialize(runtime) == 0, "native ResourceMgr mounts only the packaged manifest in CPU-only read-only mode");
@@ -435,7 +436,6 @@ int wmain(int argc, wchar_t **argv)
                     "source-free native ScriptAsset re-derives its five default resource references from packaged Lua");
             ShutdownResources();
         }
-        ResourceMgr::ConfigRuntimeManifest({});
         Require(fs::exists(root / "project/Assets") && fs::exists(root / "project/Library") && fs::exists(root / "project/Config"),
                 "owned source directories restored");
         Require(Snapshot(package_path) == package_before_load, "isolated package loading does not mutate packaged bytes");
@@ -446,7 +446,6 @@ int wmain(int argc, wchar_t **argv)
         std::cerr << "FAIL: " << failure << '\n';
     }
     ShutdownResources();
-    ResourceMgr::ConfigRuntimeManifest({});
     JobSystem::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();

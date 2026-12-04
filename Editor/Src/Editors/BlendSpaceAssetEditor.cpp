@@ -1009,11 +1009,9 @@ namespace Ailu::Editor
     {
         if (sample._clip.IsEmpty())
             return std::format("Sample {} (unassigned)", index + 1u);
-        for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+        if (const auto record = ResourceMgr::Get().Database().Find(sample._clip); record)
         {
-            Asset *asset = it->second.get();
-            if (asset != nullptr && asset->GetGuid() == sample._clip)
-                return asset->Name().empty() ? asset->_asset_path : asset->Name();
+            return record->_name.empty() ? record->_uri : record->_name;
         }
         return std::format("Sample {} ({})", index + 1u, sample._clip.ToString());
     }

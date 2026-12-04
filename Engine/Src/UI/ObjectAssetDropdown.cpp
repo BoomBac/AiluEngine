@@ -48,7 +48,7 @@ namespace Ailu
                 case EDragType::kBlueprint:
                 {
                     const auto *asset = static_cast<const Asset *>(payload._data);
-                    return asset != nullptr && IsTypeCompatible(_object_type, asset->_asset_type);
+                    return asset != nullptr && IsTypeCompatible(_object_type, asset->Record()._type);
                 }
                 default:
                     return false;
@@ -57,8 +57,10 @@ namespace Ailu
             drop_handler._on_drop = [this](const DragPayload &payload, f32, f32)
             {
                 const auto *asset = static_cast<const Asset *>(payload._data);
-                if (asset == nullptr || !IsTypeCompatible(_object_type, asset->_asset_type))
+                if (asset == nullptr || !IsTypeCompatible(_object_type, asset->Record()._type))
+                {
                     return;
+                }
                 RefreshItems();
                 SetSelectedGuid(asset->GetGuid(), true);
             };
@@ -112,13 +114,22 @@ namespace Ailu
         Asset *ObjectAssetDropdown::GetSelectedAsset() const
         {
             const i32 index = FindEntryIndex(_selected_guid) - (_allow_none ? 1 : 0);
-            return index < 0 || index >= static_cast<i32>(_entries.size()) ? nullptr : _entries[index]._asset;
+            if (index < 0 || index >= static_cast<i32>(_entries.size()) || _entries[index]._is_missing)
+            {
+                return nullptr;
+            }
+            const Entry &entry = _entries[index];
+            return ResourceMgr::Get().GetAsset(entry._record._sub_asset ? entry._record._sub_asset->_owner_guid : entry._guid);
         }
 
         Object *ObjectAssetDropdown::GetSelectedObject() const
         {
             const i32 index = FindEntryIndex(_selected_guid) - (_allow_none ? 1 : 0);
-            return index < 0 || index >= static_cast<i32>(_entries.size()) ? nullptr : _entries[index]._object;
+            if (index < 0 || index >= static_cast<i32>(_entries.size()))
+            {
+                return nullptr;
+            }
+            return ResourceMgr::Get().GetRef<Object>(_entries[index]._guid).get();
         }
 
         void ObjectAssetDropdown::RefreshItems()
@@ -128,29 +139,14 @@ namespace Ailu
             if (_allow_none)
                 names.emplace_back("None");
 
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            AssetQuery query;
+            query._type = _object_type;
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
             {
-                Asset *asset = it->second.get();
-                if (asset == nullptr || !IsTypeCompatible(_object_type, asset->_asset_type))
-                    continue;
                 Entry entry;
-                entry._asset = asset;
-                entry._object = asset->_p_obj.get();
-                entry._guid = asset->GetGuid();
-                entry._name = asset->Name();
-                _entries.emplace_back(std::move(entry));
-                names.emplace_back(_entries.back()._name);
-            }
-
-            for (const ResourceMgr::SubAssetEntry &sub_asset : ResourceMgr::Get().GetSubAssets(_object_type))
-            {
-                if (FindEntryIndex(sub_asset._guid) >= 0)
-                    continue;
-                Entry entry;
-                entry._asset = ResourceMgr::Get().GetAsset(ResourceMgr::Get().GuidToAssetPath(sub_asset._guid));
-                entry._object = ResourceMgr::Get().GetRef<Object>(sub_asset._guid).get();
-                entry._guid = sub_asset._guid;
-                entry._name = sub_asset._name;
+                entry._record = record;
+                entry._guid = record._guid;
+                entry._name = record._name;
                 _entries.emplace_back(std::move(entry));
                 names.emplace_back(_entries.back()._name);
             }
@@ -217,14 +213,13 @@ namespace Ailu
                 _selected_guid = entry._guid;
                 return;
             }
-            if (!entry._is_missing && entry._object == nullptr && entry._asset != nullptr)
-                entry._object =
-                        ResourceMgr::Get().Load(entry._asset->_asset_path, nullptr, entry._asset->_asset_type).get();
-            if (!entry._is_missing && entry._object == nullptr && !entry._guid.IsEmpty())
-                entry._object = ResourceMgr::Get().Load<Object>(entry._guid).get();
+            Asset *asset = ResourceMgr::Get().GetAsset(entry._record._sub_asset ? entry._record._sub_asset->_owner_guid : entry._guid);
+            const Ref<Object> object = ResourceMgr::Get().Load<Object>(entry._guid);
             _selected_guid = entry._guid;
             if (notify)
-                _on_object_asset_selected_delegate.Invoke(entry._asset, entry._object, _selected_guid);
+            {
+                _on_object_asset_selected_delegate.Invoke(asset, object.get(), _selected_guid);
+            }
         }
 
         i32 ObjectAssetDropdown::FindEntryIndex(const Guid &guid) const
@@ -351,13 +346,16 @@ namespace Ailu
 
         Render::Texture *ObjectAssetDropdown::GetPreviewTexture(Entry &entry) const
         {
-            if (entry._object == nullptr && entry._asset != nullptr)
-                entry._object = entry._asset->_p_obj.get();
-            if (auto *sprite = dynamic_cast<Render::Sprite *>(entry._object); sprite != nullptr)
+            const Ref<Object> object = ResourceMgr::Get().GetRef<Object>(entry._guid);
+            if (auto *sprite = dynamic_cast<Render::Sprite *>(object.get()); sprite != nullptr)
+            {
                 return sprite->_texture.get();
-            if (auto *preview = dynamic_cast<Render::Texture *>(entry._object); preview != nullptr)
+            }
+            if (auto *preview = dynamic_cast<Render::Texture *>(object.get()); preview != nullptr)
+            {
                 return preview;
-            return s_asset_icon_provider && entry._asset != nullptr ? s_asset_icon_provider(entry._asset) : nullptr;
+            }
+            return s_asset_icon_provider ? s_asset_icon_provider(entry._guid, entry._record._type, object) : nullptr;
         }
     }// namespace UI
 }// namespace Ailu

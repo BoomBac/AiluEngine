@@ -85,7 +85,7 @@ namespace
     void RegisterMetadata(const char *guid, const Type *type, const char *uri)
     {
         auto asset = MakeScope<Asset>(Guid(guid), type, uri);
-        asset->_domain = EAssetDomain::kProject;
+        asset->CandidateRecord()._domain = EAssetDomain::kProject;
         Require(ResourceMgr::Get().RegisterAsset(std::move(asset), false) != nullptr, String("register typed metadata through resource API: ") + uri);
     }
 

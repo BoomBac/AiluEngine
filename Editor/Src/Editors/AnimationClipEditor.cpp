@@ -976,16 +976,12 @@ namespace Ailu
                 RefreshTimeline();
             };
             list->AddItem(none);
-             for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-             {
-                Asset *asset = it->second.get();
-                if (asset == nullptr || asset->_asset_type != Render::Sprite::StaticType())
-                    continue;
-                auto sprite = ResourceMgr::Get().Load<Render::Sprite>(asset->_asset_path);
-                if (!sprite)
-                    continue;
-                auto item = MakeRef<UI::Text>(sprite->Name());
-                const Guid guid = asset->GetGuid();
+            AssetQuery query;
+            query._type = Render::Sprite::StaticType();
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            {
+                auto item = MakeRef<UI::Text>(record._name);
+                const Guid guid = record._guid;
                 item->OnMouseClick() += [this, frame_index, guid](UI::UIEvent &)
                 {
                     if (frame_index < Frames().size())
@@ -994,28 +990,8 @@ namespace Ailu
                     UIManager::Get()->HidePopup();
                     RefreshTimeline();
                 };
-                 list->AddItem(item);
-             }
-             for (const auto &entry : ResourceMgr::Get().GetSubAssets(Render::Sprite::StaticType()))
-             {
-                 auto sprite = ResourceMgr::Get().GetRef<Render::Sprite>(entry._guid);
-                 if (!sprite)
-                     sprite = ResourceMgr::Get().Load<Render::Sprite>(entry._guid);
-                 if (!sprite)
-                     continue;
-                 const String name = sprite->Name().empty() ? entry._name : sprite->Name();
-                 auto item = MakeRef<UI::Text>(name);
-                 const Guid guid = entry._guid;
-                 item->OnMouseClick() += [this, frame_index, guid](UI::UIEvent &)
-                 {
-                    if (frame_index < Frames().size())
-                        Frames()[frame_index]._sprite = guid;
-                     MarkDirty();
-                     UIManager::Get()->HidePopup();
-                     RefreshTimeline();
-                 };
-                 list->AddItem(item);
-             }
+                list->AddItem(item);
+            }
              const auto rect = anchor->GetArrangeRect();
             UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, list);
         }

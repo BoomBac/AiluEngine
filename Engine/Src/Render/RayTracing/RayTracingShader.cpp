@@ -6,6 +6,8 @@
 #include "Render/ShaderDependencyPath.h"
 #include "Framework/Common/FileManager.h"
 #include "RHI/DX12/RayTracing/D3DRayTracingShader.h"
+#include "RHI/DX12/D3DShaderCompiler.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "pch.h"
 
 namespace Ailu::Render
@@ -45,7 +47,8 @@ namespace Ailu::Render
             return nullptr;
         case RendererAPI::ERenderAPI::kDirectX12:
         {
-            auto shader = AdoptGpuResource(new RHI::DX12::D3DRayTracingShader(sys_path));
+            auto shader = AdoptGpuResource(new RHI::DX12::D3DRayTracingShader(sys_path,
+                RHI::DX12::GetEngineShaderIncludePaths(ResourceMgr::Get().Storage().Root(EAssetDomain::kEngine))));
             shader->Name(name);
             return PublishGpuResource(std::move(shader));
         }

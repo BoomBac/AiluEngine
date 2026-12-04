@@ -228,8 +228,8 @@ namespace Ailu
 
             String AssetTypeName(const Asset *asset)
             {
-                return asset != nullptr && asset->_asset_type != nullptr
-                           ? NormalizeTypeName(asset->_asset_type->FullName())
+                return asset != nullptr && asset->Record()._type != nullptr
+                           ? NormalizeTypeName(asset->Record()._type->FullName())
                            : String{};
             }
 
@@ -1271,11 +1271,11 @@ return script
                     RecipeAssetResolution resolution;
                     resolution._spec = spec;
                     Asset *existing = ResourceMgr::Get().GetAsset(spec._asset_path);
-                    if (existing != nullptr && existing->_p_obj == nullptr && existing->_asset_type != nullptr)
+                    if (existing != nullptr && existing->_p_obj == nullptr && existing->Record()._type != nullptr)
                     {
                         // An asset-database record alone carries no runtime object, so As<T>() below would
                         // report a bogus type conflict for an existing project asset. Materialize it first.
-                        (void) ResourceMgr::Get().Load(spec._asset_path, nullptr, existing->_asset_type);
+                        (void) ResourceMgr::Get().Load(spec._asset_path, nullptr, existing->Record()._type);
                         existing = ResourceMgr::Get().GetAsset(spec._asset_path);
                     }
                     if (existing != nullptr)
@@ -2540,10 +2540,10 @@ return script
             }
             if (asset == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "script asset not found");
-            if (asset->_p_obj == nullptr && asset->_asset_type == ScriptAsset::StaticType())
+            if (asset->_p_obj == nullptr && asset->Record()._type == ScriptAsset::StaticType())
             {
                 // A reopened project initially has metadata records. Load through the owner before accessing the runtime object.
-                const String asset_path = asset->_asset_path;
+                const String asset_path = asset->Record()._uri;
                 AssetDocumentHeader header;
                 if (!LoadAssetDocumentHeader(ResourceMgr::GetResSysPath(asset_path).wstring(), header) ||
                     header._guid != asset->GetGuid().ToString() || NormalizeTypeName(header._asset_type) != AssetTypeName(asset))
@@ -2585,7 +2585,7 @@ return script
             if (const auto validate_it = arguments.find("validate"); validate_it != arguments.end())
                 validate = validate_it->second.AsBool();
             String compile_error;
-            if (validate && !ValidateScript(source_it->second.AsString(), asset->_asset_path, compile_error))
+            if (validate && !ValidateScript(source_it->second.AsString(), asset->Record()._uri, compile_error))
                 return AutomationResult::Fail(AutomationErrors::kScriptCompileFailed, std::move(compile_error));
 
             if (!WriteTextAtomically(source_path, source_it->second.AsString()))
@@ -2608,7 +2608,7 @@ return script
             const u32 line_count = static_cast<u32>(1u + std::count(source.begin(), source.end(), '\n'));
             return AutomationResult::Ok(AutomationValue(AutomationObject{
                 {"asset_guid", AutomationValue(asset->GetGuid().ToString())},
-                {"asset_path", AutomationValue(asset->_asset_path)},
+                {"asset_path", AutomationValue(asset->Record()._uri)},
                 {"source_path", AutomationValue(PathUtils::ToUtf8(source_path))},
                 {"previous_hash", AutomationValue(previous_hash)},
                 {"content_hash", AutomationValue(HashHex(source))},

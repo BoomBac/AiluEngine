@@ -406,43 +406,34 @@ namespace Ailu
             TextureImportSetting color_tex_setting, normal_tex_setting;
             color_tex_setting._generate_mipmap = false;
             normal_tex_setting._is_srgb = false;
-            auto& job_sys = JobSystem::Get();
             Vector<String> texture_sys_path = {
-                    EnginePath::kEngineIconPath + "folder.alasset",
-                    EnginePath::kEngineIconPath + "file.alasset",
-                    EnginePath::kEngineIconPath + "3d.alasset",
-                    EnginePath::kEngineIconPath + "shader.alasset",
-                    EnginePath::kEngineIconPath + "image.alasset",
-                    EnginePath::kEngineIconPath + "dark/material.alasset",
-                    EnginePath::kEngineIconPath + "dark/scene.alasset",
-                    EnginePath::kEngineIconPath + "point_light.alasset",
-                    EnginePath::kEngineIconPath + "directional_light.alasset",
-                    EnginePath::kEngineIconPath + "spot_light.alasset",
-                    EnginePath::kEngineIconPath + "area_light.alasset",
-                    EnginePath::kEngineIconPath + "camera.alasset",
-                    EnginePath::kEngineIconPath + "light_probe.alasset",
-                    EnginePath::kEngineIconPath + "dark/anim_clip.alasset",
-                    EnginePath::kEngineIconPath + "dark/skeleton.alasset",
-                    EnginePath::kEngineTexturePath + "ibl_brdf_lut.alasset",
-                    EnginePath::kEngineTexturePath + "T_Default_Material_Grid_M.alasset"
+                    "engine://Icons/folder.alasset",
+                    "engine://Icons/file.alasset",
+                    "engine://Icons/3d.alasset",
+                    "engine://Icons/shader.alasset",
+                    "engine://Icons/image.alasset",
+                    "engine://Icons/dark/material.alasset",
+                    "engine://Icons/dark/scene.alasset",
+                    "engine://Icons/point_light.alasset",
+                    "engine://Icons/directional_light.alasset",
+                    "engine://Icons/spot_light.alasset",
+                    "engine://Icons/area_light.alasset",
+                    "engine://Icons/camera.alasset",
+                    "engine://Icons/light_probe.alasset",
+                    "engine://Icons/dark/anim_clip.alasset",
+                    "engine://Icons/dark/skeleton.alasset",
+                    "engine://Textures/ibl_brdf_lut.alasset",
+                    "engine://Textures/T_Default_Material_Grid_M.alasset"
                 };
-            for (auto &path: texture_sys_path)
+            for (const auto &path : texture_sys_path)
             {
-                job_sys.Dispatch([path, color_tex_setting]()
-                                          { ResourceMgr::Get().Load<Texture2D>(path, &color_tex_setting); });
+                ResourceMgr::Get().Load<Texture2D>(path, &color_tex_setting);
             }
-            job_sys.Dispatch(
-                    [normal_tex_setting]()
-                    {
-                        ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath +
-                                                                   "T_Default_Material_Grid_N.alasset",
-                                                           &normal_tex_setting);
-                    });
-            job_sys.Wait();
+            ResourceMgr::Get().Load<Texture2D>("engine://Textures/T_Default_Material_Grid_N.alasset", &normal_tex_setting);
             const auto register_billboard = [](const String &runtime_id, const String &mat_name, const String &icon_name)
             {
                 auto &resources = ResourceMgr::Get();
-                auto *shader = resources.Get<Shader>("Shaders/hlsl/billboard.alasset");
+                auto *shader = resources.Get<Shader>("engine://Shaders/hlsl/billboard.alasset");
                 if (shader == nullptr)
                     throw std::runtime_error("Editor billboard shader is unavailable");
                 // A failed Editor-service stage can retry with the same runtime owner still registered.
@@ -450,11 +441,11 @@ namespace Ailu
                 {
                     if (existing->Name() != mat_name || existing->GetShader() != shader)
                         throw std::runtime_error(std::format("Editor billboard identity is owned by another material: {}", runtime_id));
-                    existing->SetTexture("_MainTex", EnginePath::kEngineIconPath + icon_name + ".alasset");
+                    existing->SetTexture("_MainTex", "engine://Icons/" + icon_name + ".alasset");
                     return;
                 }
                 auto material = MakeRef<Material>(shader, mat_name);
-                material->SetTexture("_MainTex", EnginePath::kEngineIconPath + icon_name + ".alasset");
+                material->SetTexture("_MainTex", "engine://Icons/" + icon_name + ".alasset");
                 const auto result = resources.RegisterRuntimeResource(runtime_id, material);
                 if (!result._success)
                 {
@@ -469,7 +460,7 @@ namespace Ailu
             register_billboard("runtime://editor/billboard/camera", "CameraBillboard", "camera");
             register_billboard("runtime://editor/billboard/light-probe", "LightProbeBillboard", "light_probe");
             Material::s_checker =
-                    ResourceMgr::Get().Load<Material>(EnginePath::kEngineMaterialPath + "M_Default.alasset");
+                    ResourceMgr::Get().Load<Material>("engine://Materials/M_Default.alasset");
         }
 
         void EditorApp::WatchEditorThemeFiles()

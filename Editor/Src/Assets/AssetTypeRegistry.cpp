@@ -44,10 +44,10 @@ namespace Ailu
 
                 if (asset->_p_obj == nullptr)
                 {
-                    if (asset->_asset_type == Render::SkeletonMesh::StaticType())
-                        ResourceMgr::Get().Load<Render::SkeletonMesh>(asset->_asset_path);
+                    if (asset->Record()._type == Render::SkeletonMesh::StaticType())
+                        ResourceMgr::Get().Load<Render::SkeletonMesh>(asset->Record()._uri);
                     else
-                        ResourceMgr::Get().Load<Render::Mesh>(asset->_asset_path);
+                        ResourceMgr::Get().Load<Render::Mesh>(asset->Record()._uri);
                 }
 
                 auto mesh = asset->As<Render::Mesh>();
@@ -65,7 +65,7 @@ namespace Ailu
                     return {};
 
                 if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<Render::Sprite>(asset->_asset_path);
+                    ResourceMgr::Get().Load<Render::Sprite>(asset->Record()._uri);
 
                 auto sprite = asset->As<Render::Sprite>();
                 if (sprite == nullptr)
@@ -82,7 +82,7 @@ namespace Ailu
                     return {};
 
                 if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<Render::Material>(asset->_asset_path);
+                    ResourceMgr::Get().Load<Render::Material>(asset->Record()._uri);
 
                 auto material = asset->As<Render::Material>();
                 if (material == nullptr)
@@ -101,7 +101,7 @@ namespace Ailu
 
                 auto texture = asset->AsRef<Render::Texture2D>();
                 if (texture == nullptr)
-                    texture = ResourceMgr::Get().Load<Render::Texture2D>(asset->_asset_path);
+                    texture = ResourceMgr::Get().Load<Render::Texture2D>(asset->Record()._uri);
                 AssetPreviewResult result;
                 // 贴图本身不需要渲染，等它上传完自己就显示了，无需重试
                 result._texture = texture == nullptr ? nullptr : std::static_pointer_cast<Render::Texture>(texture);
@@ -206,11 +206,11 @@ namespace Ailu
 
         Render::Texture *AssetTypeRegistry::GetIcon(Asset *asset)
         {
-            if (asset == nullptr || asset->_asset_type == nullptr)
+            if (asset == nullptr || asset->Record()._type == nullptr)
                 return GetStaticIcon(nullptr);
 
-            if (_preview_providers.find(asset->_asset_type) == _preview_providers.end())
-                return GetStaticIcon(asset->_asset_type);
+            if (_preview_providers.find(asset->Record()._type) == _preview_providers.end())
+                return GetStaticIcon(asset->Record()._type);
 
             if (auto cache_it = _preview_cache.find(asset); cache_it != _preview_cache.end() && cache_it->second != nullptr)
                 return cache_it->second.get();
@@ -219,7 +219,7 @@ namespace Ailu
             // 否则拿到的是一张空贴图（黑图标）。这里只登记，真正的生成在 BeginFrame 里做；
             // 生成成功后会抬高版本号，AssetBrowser 据此重建 item 换成真预览。
             _pending_previews.try_emplace(asset, PendingPreview{nullptr, kPreviewRetryDelayFrames, nullptr, nullptr});
-            return GetStaticIcon(asset->_asset_type);
+            return GetStaticIcon(asset->Record()._type);
         }
 
         Render::Texture *AssetTypeRegistry::GetIcon(const Guid &guid, const Type *type, const Ref<Object> &object)
@@ -249,7 +249,7 @@ namespace Ailu
 
         Render::Texture *AssetTypeRegistry::GetTypeIcon(Asset *asset)
         {
-            return GetStaticIcon(asset == nullptr ? nullptr : asset->_asset_type);
+            return GetStaticIcon(asset == nullptr ? nullptr : asset->Record()._type);
         }
 
         Render::Texture *AssetTypeRegistry::GetTypeIcon(const Type *type)
@@ -311,8 +311,8 @@ namespace Ailu
                     continue;
                 }
 
-                auto provider_it = (asset != nullptr && asset->_asset_type != nullptr)
-                                           ? _preview_providers.find(asset->_asset_type)
+                auto provider_it = (asset != nullptr && asset->Record()._type != nullptr)
+                                           ? _preview_providers.find(asset->Record()._type)
                                            : _preview_providers.end();
                 if (provider_it == _preview_providers.end())
                 {

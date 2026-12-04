@@ -396,12 +396,11 @@ namespace
     {
         ScriptProbeAsset probe;
         probe._guid = Guid::Generate();
-        probe._asset_path = String("Runtime/") + file_name + ".alasset";
+        probe._asset_path = String("runtime://game-ui/probe/") + file_name;
         probe._source_path = project_dir / "Assets/Scripts" / file_name;
-        auto asset = MakeScope<Asset>(probe._guid, ScriptAsset::StaticType(), probe._asset_path);
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(probe._source_path.string());
-        ResourceMgr::Get().RegisterAsset(std::move(asset));
+        auto script = MakeRef<ScriptAsset>(PathUtils::ToUtf8(probe._source_path));
+        Require(ResourceMgr::Get().RegisterRuntimeResource(probe._asset_path, script, probe._guid)._success,
+                "generated probe script has an explicit runtime owner without a catalog asset");
         return probe;
     }
 

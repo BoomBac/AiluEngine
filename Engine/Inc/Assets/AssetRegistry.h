@@ -111,6 +111,7 @@ namespace Ailu
             return MakeHandle<T>(GetOrCreateHandleBase(guid));
         }
 
+        [[nodiscard]] AssetHandleBase FindHandle(const Guid &guid) const;
         [[nodiscard]] bool IsValid(const AssetHandleBase &handle) const;
         [[nodiscard]] Ref<const Object> Resolve(const AssetHandleBase &handle) const;
         [[nodiscard]] u64 GetRevision(const AssetHandleBase &handle) const;

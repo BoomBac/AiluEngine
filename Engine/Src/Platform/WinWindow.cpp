@@ -13,7 +13,6 @@
 #include "Ext/imgui/imgui.h"
 #endif
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Allocator.hpp"
@@ -335,19 +334,30 @@ namespace Ailu
             UpdateWindow(_hwnd);
         }
         SetWindowTextW(_hwnd, native_title.c_str());
-        HANDLE hTitleIcon = LoadImage(0, ResourceMgr::GetResSysPath("Icons/app_title_icon.ico").c_str(), IMAGE_ICON, 0,
-                                      0, LR_DEFAULTSIZE | LR_LOADFROMFILE);
-        HANDLE hIcon = LoadImage(0, ResourceMgr::GetResSysPath("Icons/app_icon.ico").c_str(), IMAGE_ICON, 0, 0,
-                                 LR_DEFAULTSIZE | LR_LOADFROMFILE);
-        if (hTitleIcon && hIcon)
+        HANDLE title_icon = nullptr;
+        HANDLE app_icon = nullptr;
+        if (!prop._icon_directory.empty())
+        {
+            const Path title_icon_path = prop._icon_directory / "app_title_icon.ico";
+            const Path app_icon_path = prop._icon_directory / "app_icon.ico";
+            title_icon = LoadImageW(nullptr, title_icon_path.c_str(), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_LOADFROMFILE);
+            app_icon = LoadImageW(nullptr, app_icon_path.c_str(), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_LOADFROMFILE);
+        }
+        else if (main_win != nullptr)
+        {
+            const HWND main_handle = static_cast<HWND>(main_win->GetNativeWindowPtr());
+            title_icon = reinterpret_cast<HANDLE>(SendMessageW(main_handle, WM_GETICON, ICON_SMALL, 0));
+            app_icon = reinterpret_cast<HANDLE>(SendMessageW(main_handle, WM_GETICON, ICON_BIG, 0));
+        }
+        if (title_icon && app_icon)
         {
             //Change both icons to the same icon handle.
-            SendMessage(_hwnd, WM_SETICON, ICON_SMALL, (LPARAM) hTitleIcon);
-            SendMessage(_hwnd, WM_SETICON, ICON_BIG, (LPARAM) hIcon);
+            SendMessage(_hwnd, WM_SETICON, ICON_SMALL, (LPARAM) title_icon);
+            SendMessage(_hwnd, WM_SETICON, ICON_BIG, (LPARAM) app_icon);
 
             //This will ensure that the application icon gets changed too.
-            SendMessage(GetWindow(_hwnd, GW_OWNER), WM_SETICON, ICON_SMALL, (LPARAM) hTitleIcon);
-            SendMessage(GetWindow(_hwnd, GW_OWNER), WM_SETICON, ICON_BIG, (LPARAM) hIcon);
+            SendMessage(GetWindow(_hwnd, GW_OWNER), WM_SETICON, ICON_SMALL, (LPARAM) title_icon);
+            SendMessage(GetWindow(_hwnd, GW_OWNER), WM_SETICON, ICON_BIG, (LPARAM) app_icon);
         }
         else
         {

@@ -12,6 +12,21 @@ namespace Ailu
         return _registry != nullptr && _registry->IsValid(*this);
     }
 
+    AssetHandleBase AssetRegistry::FindHandle(const Guid &guid) const
+    {
+        std::lock_guard lock(_mutex);
+        const auto existing = _guid_to_slot.find(guid);
+        if (existing == _guid_to_slot.end())
+        {
+            return {};
+        }
+        AssetHandleBase handle;
+        handle._index = existing->second;
+        handle._slot_generation = _slots[existing->second]->_slot_generation;
+        handle._registry = this;
+        return handle;
+    }
+
     AssetHandleBase AssetRegistry::GetOrCreateHandleBase(const Guid &guid)
     {
         if (guid.IsEmpty())

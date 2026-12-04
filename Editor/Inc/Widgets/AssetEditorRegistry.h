@@ -35,7 +35,7 @@ namespace Ailu
                     if (asset == nullptr)
                         return nullptr;
                     if (asset->_p_obj == nullptr)
-                        ResourceMgr::Get().Load<TAsset>(asset->_asset_path);
+                        ResourceMgr::Get().Load<TAsset>(asset->Record()._uri);
                     auto *asset_object = asset->As<TAsset>();
                     if (asset_object == nullptr)
                         return nullptr;
