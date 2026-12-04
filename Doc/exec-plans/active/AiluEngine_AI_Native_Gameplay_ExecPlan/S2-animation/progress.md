@@ -177,6 +177,18 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   Clip HeapVectors deallocate through the engine allocator. This is an observed lifetime risk, not a confirmed crash cause; await the native stack.
   No shared lifecycle or library semantics have been changed. The CPU-child failure is recorded separately until evidence establishes its cause.
 
+## Confirmed cold-child shutdown defect · 2026-12-04
+
+- Integration CDB with local PDBs confirms child exit AV in AnimationClipLibrary::s_clips dynamic atexit destructor -> shared Clip destruction -> HeapVector release
+  after allocator shutdown. Authorized log: `integration-shared/m1-shared-20261204-02/cold-debug-02/cdb.log`; dump creation failed, native stack exists.
+  This supersedes the previously unknown bootstrap/exit location; the original cold new-process oracle is retained.
+- Approved S2-IR-007 adds only the domain library Clear API and a native last-owner/HeapVector release, idempotence and same-name re-add test.
+  Integration alone adds the call at ResourceMgr's official drained resource-release point. No fixture-exit Clear workaround or Get/Add semantic change.
+- This source/test revision is not compiled or executed yet. Integration will rebuild in its available window and re-run cold child + real Editor exit separately.
+  Editor's 183 successful assertions still do not prove normal exit; its separate AV remains FAIL until revalidated.
+- M1 still has the full entity binding, Scene persistence/Clone/Prefab/closure and final Debug gates; current local TestAnimator covers only descriptor values.
+  Those acceptance checks are not waived by native PASS121 or fixture-body Editor PASS. M2/M3 remain untouched.
+
 ## Next Step
 
 1. Integration reviews the WIP branch and S2-IR-001/002/003/004, provides its shared source commit SHA (including dedicated new test target links).
