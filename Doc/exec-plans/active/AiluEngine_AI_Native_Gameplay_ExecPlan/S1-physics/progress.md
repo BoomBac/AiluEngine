@@ -2,14 +2,15 @@
 
 ## Current Milestone
 
-**M1 · BLOCKED — waiting for Integration Agent approval of S1-IR-001/002/003.** S0 PASS and baseline ancestry were confirmed on 2026-12-04.
+**M1 · BLOCKED — waiting for the corrected coordinated shared bundle.** S1-IR-001 is conditional APPROVED (no standalone application);
+S1-IR-002/003 are NEEDS_CHANGE per Integration review. S0 PASS and baseline ancestry were confirmed on 2026-12-04.
 Native fit/diagnostic code and unregistered domain adapter compile; the full M1 acceptance gate has not passed. M2/M3 have not started or been loaded.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | 组件创作与配置诊断 | BLOCKED (shared approval) | domain-only review checkpoint; evidence below; integration-request.md |
+| M1 | 组件创作与配置诊断 | BLOCKED (corrected shared bundle) | domain-only review checkpoint; evidence below; integration-request.md |
 | M2 | 运行观测、查询与固定步验收 | NOT_STARTED | M1 not PASS |
 | M3 | Character Controller 与碰撞层闭环 | NOT_STARTED | M1/M2 not PASS |
 
@@ -24,7 +25,13 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
 - Added only S1 allowlisted sources/tests/documents. Domain adapter uses existing descriptors, permission gateway and EditorCommandManager transactions.
 - Shared registration, generic transaction final validation, CMake target registration and public architecture update are proposed only in IR patches. No shared source was edited.
 - validation_context=domain_only_unregistered. approved_glue=none; shared_new_dependencies=none. Patches are unapplied review documents with SHA256 in integration-request.md.
-- Generic rollback/structured error preservation requires Integration owner review (IR-002). No self-approval, no M1 PASS based on a successful build.
+- Integration successor 01a24117-c99d-7863-9dda-89df4b0fa64b owns shared fixes and exact bundle publication. The authoritative review is
+  `F:/AiluEngine/Worktrees/ai-native-gameplay-integration/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/integration-reviews/S1-M1.md`.
+  001 code shape is approved only with corrected 002; 002/003 need changes. No executable shared SHA or glue authorization exists.
+- Owner selected honest partial rollback for malformed old values, recovery-only history after failed Execute, per-attempt undone_operation_indices,
+  skip-completed retry, full 3D removal value/enabled restoration, and Scene instance/GUID/weak-lifetime binding. Details are recorded in integration-request.md.
+- Added review failure/oracle cases only in the S1 fixture; no new production test hook is needed. New full compilation is deferred at owner request.
+  No self-approval, no M1 PASS based on prior successful builds.
 
 ## Surprises & Discoveries
 
@@ -33,6 +40,8 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
 - Plain PowerShell redirection did not capture the wrapper's inherited native subprocess output. Added task-owned RunPhysicsAuthoringChecks.ps1 to capture wrapper stdout/stderr and receipts.
 - First captured serialization rerun reused runtime cwd and failed creating its already-existing fixture. Runner now uses a fresh task-artifact child working directory per CPU case; all six checks passed.
 - A new descendant-validation loop used View instead of EntityView, producing Editor C2440. Fixed to EntityView; final full Debug rebuilt successfully. Failed evidence is retained, not overwritten.
+- Root-negative review case: SceneRoot has no PersistentId/GUID, and identity repair skips it. The fixture validates the real root/descendant native hook after an explicit internal setup,
+  then restores its setup value; it does not invent public root authoring identity. Ordinary entity scale/parent transaction rollback is tested separately.
 
 ## Validation
 
@@ -52,23 +61,27 @@ All checks use the own-worktree wrapper. Builds internally use only build-debug;
 | AutomationSessionSmoke | PASS, exit0; fresh session fixture |
 | Six captured CPU checks | `m1-tests-20261204T2023035043/results.json`, per-case nonempty stdout/stderr logs and unique fixture cwd |
 | Full wrapper Build | PASS, exit0; `m1-builddebug-20261204T2023299543/results.json`, actual Editor compiled/linked with the final domain service |
-| Domain Automation fixture | NOT_RUN — source prepared; CMake/shared glue requires IR-002/003 approval |
+| Domain Automation fixture | Expanded review cases NOT_BUILT / NOT_RUN; pending corrected shared bundle/CMake target. Static-only receipt: `m1-review-source-20261204T210316/source-validation.json` |
 | Real Editor/MCP, Inspector, save/reload, visual | NOT_RUN for new M1 surfaces — registration/shared gate pending; no new session launched |
 
-Final Debug build evidence is recorded above; this is compile/link evidence, not public method acceptance. Failed logs: m1-tests-20261204T2006439138 (fixture collision) and
+All prior build/run receipts above describe checkpoint `2c913265ddbee99e00b2aee71440259a262ac85a`.
+The follow-up changes add test source and review documents only; the expanded fixture remains NOT_BUILT / NOT_RUN pending the corrected bundle/target.
+Static checks only: clang-format parsing/160-column check and git diff --check; no new compile/test/Editor process is claimed.
+Final Debug build evidence above is prior compile/link evidence, not public method acceptance. Failed logs: m1-tests-20261204T2006439138 (fixture collision) and
 m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier visible successful outputs are not substituted for missing log transport.
 
 ## Blockers
 
-- Integration owner: approve/resolve S1-IR-001 registration + native architecture note; IR-002 final transaction validation/rollback diagnostics; IR-003 CPU target.
+- Integration owner: deliver one corrected shared bundle SHA covering conditional IR-001, IR-002 restoration/details/history/Scene identity and IR-003 test/VFX source closure.
+  001 must not be applied alone. The successor explicitly requested deferring new full compilation pending that bundle and resource coordination.
 - The request patches are **not applied**. Neither the domain-specific Automation oracle nor public Editor workflow is accepted until the approved shared state is actually tested.
 - No resource-lock wait at this checkpoint. No Editor/GPU/Player was launched for this M1 work. Future real checks must acquire wrapper Desktop/Gpu ownership.
 
 ## Next Step
 
-Integration reviews [integration-request.md](integration-request.md) and its exact unapplied patch hashes. Keep M1 BLOCKED until the owner supplies a decision/shared SHA.
-After approval: coordinate the explicit shared-commit or approved-glue route, record hash/context; build/run Physics3DAuthoringAutomationSmoke via wrapper, extend the rollback-failure oracle
-for the approved owner solution; run actual private Editor/MCP authoring/Inspector/save/reload checks under wrapper resource ownership, then existing regressions + Debug.
+Expanded fixture is ready for owner/shared-bundle coordination; see [m1-review-test-matrix.md](m1-review-test-matrix.md).
+Integration is implementing the correction; original proposal patches are not application approval. Keep M1 BLOCKED until the owner supplies the exact shared SHA and resource slot.
+After approval: coordinate the explicit shared-commit or approved-glue route, record hash/context; build/run Physics3DAuthoringAutomationSmoke via wrapper, verify the expanded review oracles against the published owner solution; run actual private Editor/MCP authoring/Inspector/save/reload checks under wrapper resource ownership, then existing regressions + Debug.
 Only all required M1 checks PASS permits the milestone commit/release and loading m2-observation.md. Do not implement M2/M3 while awaiting approval.
 
 ## Known Follow-ups
