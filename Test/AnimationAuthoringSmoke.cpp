@@ -457,7 +457,7 @@ namespace
             {"", "Attack", {{"Attack", EAnimationConditionOp::kTriggered}}, 0.0f},
             {"Idle", "Attack", {{"Speed", EAnimationConditionOp::kGreater, 0.1f}}, 0.0f},
             {"", "Run", {{"Attack", EAnimationConditionOp::kTriggered}}, 0.0f},
-            {"Run", "Idle", {{"Speed", EAnimationConditionOp::kLessOrEqual, 0.1f}}, 0.0f}};
+            {"Run", "Idle", {{"Speed", EAnimationConditionOp::kLessEqual, 0.1f}}, 0.0f}};
         Ref<AnimationControllerAsset> original;
         Require(BuildController(description, fixture._resolve, original).Succeeded(), "build interleaved Controller transition priority fixture");
         original->States()[0]._transitions = {2u, 0u};

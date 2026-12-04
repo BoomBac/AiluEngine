@@ -270,6 +270,14 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
 - All batch regressions are **NOT_RUN**. Static diff/160-column checks pass (the untouched Clip constructor's existing 187-column line is not reformatted).
   No intermediate compilation, shared edit, generated edit, new format or temporary glue. CPU window remains released while Integration's queue completes.
 
+## Preservation batch first build attempt
+
+- Domain freeze `a2f3e9e2bb46432d176859a00c30c9d17ab141c2` reached the new native priority fixture and failed its compile at
+  `AnimationAuthoringSmoke.cpp:460`, misspelled enum `kLessOrEqual`; the actual existing member is `kLessEqual`.
+  Domain Engine compiled; no new regressions were executed and later batch targets were not reached.
+- Correct the test spelling only, retain build-preservation-batch log/receipt, review the remaining new fixture API names, and resume the same necessary target batch.
+  This is a compile failure, not product correctness or M1 PASS. No unaffected suites/default build/Editor lifecycle rerun.
+
 ## Next Step
 
 1. Complete source/static review of the batched Clip metadata, Controller priority and stable-event repairs; freeze the domain checkpoint.
