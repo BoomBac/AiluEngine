@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-S0-M0 · **PASS**（2026-12-04）。公共契约、隔离环境及基线验证完成。S1/S2/S3 尚未开始；由用户在三个工作树开启独立 Codex 会话。
+S0-M0 · **PASS**（2026-12-04）。当前处理共享接口协调：已收到 S3 M1 开始及 S3-IR-001/002 请求；M1 尚未验收。其他领域以各自 owner 最新交接为准。
 
 ## Progress
 
@@ -11,7 +11,7 @@ S0-M0 · **PASS**（2026-12-04）。公共契约、隔离环境及基线验证�
 | S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
 | S1-M1/M2/M3 | NOT_STARTED | 见 S1-physics/progress.md |
 | S2-M1/M2/M3 | NOT_STARTED | 见 S2-animation/progress.md |
-| S3-M1/M2/M3 | NOT_STARTED | 见 S3-ui/progress.md |
+| S3-M1/M2/M3 | M1 IN_PROGRESS / M2-M3 NOT_STARTED | owner 交接；001 批准本地 hashed glue，002 NEEDS_CHANGE；见 integration-decisions.md |
 | S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
 | S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
 
@@ -82,11 +82,11 @@ SDK inventory 文件 SHA256：`89D53E09769EFCEBAC588B3973F551A9277A0A18D2ABF6641
 
 ## Blockers
 
-无 S0 blocker。后续领域实现只等待用户开启独立 Codex 会话，不自动启动。
+无 S0 blocker。S3 M1 的 002 共享请求仍阻塞该领域 gate；001 仅批准临时 glue 验证，未作实现或构建验收。见 [integration-decisions.md](integration-decisions.md)。
 
 ## Next Step
 
-在下面实际路径开启三个独立会话，分别复制 [agent-start.md](agent-start.md) 的 Physics / Animation / UI 完整提示词。
+当前 S3：按 [integration-decisions.md](integration-decisions.md) 完成 001 的真实 adapter/本地 glue 验证，并提交 002-A/B 的可审查 diff；更新领域进度。其余独立会话启动提示仍见 [agent-start.md](agent-start.md)，下表保留环境实际路径。
 每个 Agent 先读取根契约/进度及自己的当前 milestone，检查 manifest/HEAD/Check，再开始自己的 M1。
 
 | Task | 实际 Worktree | 分支 |
@@ -115,3 +115,7 @@ S0 交付完成：contract.md、三树隔离 suite、运行证据、公共所有
 读根 README / PARALLEL_PROTOCOL / contract / 本文件及当前 milestone；核对 suite.json、s0-release.json、task manifest、git status 和实际 HEAD。
 原始 baseline 是共同祖先；显式共享提交不可漏。预期仅有工具管理的 CMakePresets bridge / CMakeUserPresets 未提交改动。
 恢复领域任务只读自身进度/当前 milestone；Integration 接收 SHA、验证、integration requests/glue provenance 后逐分支处理，不依据聊天记忆跳过 gate。
+
+### Integration review · 2026-12-04
+
+S3-IR-001 APPROVED（精确 hashed temporary glue，未应用）；S3-IR-002 NEEDS_CHANGE（范围认可，需 concrete diff/test proposal）。仅审查和文档/补丁交付，未修改 S3 源码，未运行新的编译或 runtime 验证。审批细节见 integration-decisions.md。

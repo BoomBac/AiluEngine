@@ -1,0 +1,37 @@
+--- a/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
++++ b/Editor/Src/Launcher/EditorAppProjectHandoff.cpp
+@@ -10,6 +10,7 @@
+ #include "Automation/AgentDockService.h"
+ #include "Automation/AutomationContentService.h"
+ #include "Automation/AutomationVfxService.h"
++#include "Automation/AutomationUIService.h"
+ #include "Automation/AutomationVfxPreviewService.h"
+ #include "Automation/AutomationEditorService.h"
+ #include "Automation/AutomationGameplayService.h"
+@@ -801,6 +802,7 @@
+                 AutomationSceneService::Register(_automation_service->Registry());
+                 AutomationAssetService::Register(_automation_service->Registry());
+                 AutomationContentService::Register(_automation_service->Registry());
++                AutomationUIService::Register(_automation_service->Registry());
+                 AutomationVfxService::Register(_automation_service->Registry(),
+                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
+                                                {
+--- a/Editor/Src/Assets/WidgetAuthoring.cpp
++++ b/Editor/Src/Assets/WidgetAuthoring.cpp
+@@ -1,6 +1,7 @@
+ #include "Assets/WidgetAuthoring.h"
+ 
+ #include "Assets/WidgetAsset.h"
++#include "UI/WidgetEditing.h"
+ #include "Framework/Common/ResourceMgr.h"
+ #include "Objects/JsonArchive.h"
+ 
+@@ -65,7 +66,7 @@
+             body.Parse(widget_json.data(), widget_json.size());
+             if (body.HasParseError() || !body.IsObject() || body.HasMember("_header"))
+                 return Failure("widget_body_invalid", "Widget body must be an object without _header: " + uri);
+-            if (!ValidateWidgetDocumentJson(widget_json, path.wstring(), validation._diagnostics))
++            if (!ValidateWidgetAuthoringJson(widget_json, path.wstring(), validation._diagnostics))
+             {
+                 validation._code = "widget_validation_failed";
+                 validation._message = "Widget control tree is invalid: " + uri;
