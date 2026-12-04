@@ -116,3 +116,14 @@ and a copied notification invalidated by an earlier fixture-owned callback. No f
 The three Debug-only friend declarations contain no runtime data or generated-code edits. BlendSpaceAssetEditor.h test access was explicitly approved
 by Integration document commit 3bcdbd27dae13af4d3cb821b34fa63969afe35e3; this is not a shared implementation commit.
 All new fixture code remains NOT_RUN pending the approved shared source/harness SHA. No new build was launched for this preparation.
+CPU smoke argument forms (invoke each executable through the current task's wrapper Cpu action):
+
+```text
+AnimationAuthoringSmoke <fresh-run> [--expected-tests <current-task-manifest.tests>]
+AnimationAutomationSmoke <fresh-run> [--expected-tests <current-task-manifest.tests>]
+AnimationAutomationSmoke --reload <existing-run> --expected-tests <same-task-manifest.tests>
+```
+
+The default remains native-animation for existing S2 calls. Integration supplies its own explicit expected root; no outputs are written into S2's task.
+Each run is canonically confined to its selected standard suite task-root and outside that task's project source tree. The Automation parent always forwards
+its validated root to the reload child; it never falls back to native-animation in the child of an Integration run.

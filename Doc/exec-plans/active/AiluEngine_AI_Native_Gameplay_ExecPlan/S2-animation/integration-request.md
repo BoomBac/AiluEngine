@@ -291,3 +291,14 @@ paths in another task, outside this suite, through an escaping existing junction
 This supports each runner's isolated project without permitting an arbitrary project or borrowing the S2 project's runtime/MCP.
 Integration will drain an already-pending render frame at its shared safe point without advancing Scene/render.
 No new compilation or execution is claimed for this guard revision; new runtime evidence still awaits the shared implementation SHA.
+## Explicit CPU smoke test-root revision
+
+Integration requested isolated execution of the two S2 CPU smokes in its own task. Both now accept optional `--expected-tests <manifest.tests>`;
+without the flag the original native-animation task-root default is preserved. Flag and run path can appear in either order; duplicate/missing/unknown options reject.
+The explicit expected root must be absolute, exist and canonically name the fixed suite's single lowercase task-name directory.
+The canonical run is confined strictly below that root, cannot equal it, and cannot enter the task's top-level project source subtree.
+Authoring requires a fresh run. Automation reload requires an existing completed authoring fixture (expected.json) and a fresh reload-process directory.
+
+Automation always passes `--expected-tests` with the same already-validated canonical root to its owned --reload child, including when the parent used its default.
+Path arguments are quoted for CRT spawn; stdout records expected_tests/run_root/mode for auditable runner receipts. No SDK/global/runtime registration changes.
+No new build/run is claimed; Integration can add this domain test revision after its unrelated shared targets complete.

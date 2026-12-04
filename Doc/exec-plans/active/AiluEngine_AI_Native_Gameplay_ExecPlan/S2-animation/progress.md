@@ -57,6 +57,10 @@ Implemented in S2 allowlist:
   Shared CLI uses paired --animation-editor-lifecycle / --animation-editor-project. This allows isolated integration-shared validation without using S2 resources.
   Only domain test/docs changed; no new build/run, no shared SHA applied, and M1 remains BLOCKED.
 
+- D012: Both CPU smokes now accept optional --expected-tests <current-task manifest.tests>, retaining the native-animation default.
+  Canonical standard suite task-root validation confines fresh runs outside the task project source tree; Automation --reload explicitly inherits the same root.
+  Integration requested this test-only revision for its isolated combination checks. No production/shared files changed and no new compilation/run was started.
+
 ## Surprises & Discoveries
 
 - Existing handlers already persist Clip/Sprite frames/events/root motion, Controller structure, Blend samples and real asset references.
