@@ -2,6 +2,7 @@
 import argparse
 import json
 import hashlib
+import os
 import time
 from pathlib import Path
 import queue
@@ -29,9 +30,12 @@ if Path(session["project_path"]).resolve() != Path(manifest["project"]).resolve(
     raise RuntimeError("Wrong MCP project")
 output = queue.Queue()
 stderr_file = (run / ("mcp-%s.stderr.log" % time.time_ns())).open("w", encoding="utf-8")
+environment = os.environ.copy()
+for name, directory in [("TEMP", "temp"), ("TMP", "temp"), ("DOTNET_CLI_HOME", "dotnet-home"), ("NUGET_PACKAGES", "nuget")]:
+    environment[name] = str(Path(manifest["tests"]) / directory)
 process = subprocess.Popen(["dotnet", str(Path(manifest["binaries"]) / "mcp/AiluMcpServer.dll"), "--project", manifest["project"]],
     cwd=manifest["runtime"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr_file, text=True, encoding="utf-8", bufsize=1,
-    creationflags=subprocess.CREATE_NO_WINDOW)
+    creationflags=subprocess.CREATE_NO_WINDOW, env=environment)
 def Receive():
     for line in process.stdout:
         output.put(line)

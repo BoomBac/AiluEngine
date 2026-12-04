@@ -33,6 +33,17 @@ def RunPlacementChecks(request, run):
     def Inspect():
         return Call("physics.inspect", {"entity_guids": [entity_guid]})["bodies"][0]
 
+    def WaitApplied():
+        deadline = time.monotonic() + 10
+        while True:
+            body = Inspect()
+            assert body["configured"] and not body["diagnostics"], body
+            if body["body_created"]:
+                assert body["availability"] == "available" and body["applied"] is not None
+                return body
+            assert body["availability"] == "not_ready" and time.monotonic() < deadline, body
+            time.sleep(.05)
+
     try:
         before = State()
         meshes = Call("asset.query", {"type": "Ailu.Render.Mesh", "name": "Cube", "limit": 32})["items"]
@@ -117,7 +128,7 @@ def RunPlacementChecks(request, run):
         fit = {"entity_guids": [entity_guid], "shape": "box", "motion": "dynamic", "padding": .02,
             "scene_guid": before["scene_guid"], "expected_scene_revision": preview_revision}
         Call("physics.apply_collider_fit", fit)
-        applied = Inspect()
+        applied = WaitApplied()
         assert applied["body_created"] and applied["availability"] == "available" and not applied["diagnostics"]
         half_extents = [(maximum[axis] - minimum[axis]) * .5 + .02 for axis in range(3)]
         Equal(applied["authored"]["collider"]["_center"], center)
@@ -136,8 +147,9 @@ def RunPlacementChecks(request, run):
         Call("editor.undo")
         assert not Inspect()["configured"]
         Call("editor.redo")
-        assert Inspect()["authored"] == applied["authored"]
-        Equal(Inspect()["applied"]["half_extents"], applied["applied"]["half_extents"])
+        reapplied = WaitApplied()
+        assert reapplied["authored"] == applied["authored"]
+        Equal(reapplied["applied"]["half_extents"], applied["applied"]["half_extents"])
         report["checks"].append("box authored/applied scale once, idempotence, stale rejection and fit Undo/Redo")
         Call("scene.save")
         report.update({"result": "PASS", "final_state": State(), "authored": Inspect()["authored"],
