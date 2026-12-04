@@ -13,6 +13,7 @@ namespace Ailu
         //   scene.set_property
         //   asset.set_property
         //   scene.rename_entity
+        //   scene.place_mesh
         //   scene.create_entity
         //   scene.reparent_entity
         //   scene.add_component
@@ -31,6 +32,7 @@ namespace Ailu
             static AutomationResult HandleAssetSetProperty(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleRenameEntity(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleCreateEntity(EditorAutomationContext &context, const AutomationObject &arguments);
+            static AutomationResult HandlePlaceMesh(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleReparentEntity(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleAddComponent(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleRemoveComponent(EditorAutomationContext &context, const AutomationObject &arguments);

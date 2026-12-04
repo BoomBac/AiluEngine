@@ -177,16 +177,26 @@ public sealed class McpServer
 
         var code = response["error"]?["code"]?.GetValue<string>() ?? "error";
         var message = response["error"]?["message"]?.GetValue<string>() ?? "unknown error";
-        var requestId = response["request_id"]?.GetValue<long>() ?? 0;
-        return ToolError(code, requestId == 0 ? message : $"{message} (request_id={requestId})");
+        var request_id = response["request_id"]?.GetValue<long>() ?? 0;
+        return ToolError(code, message, request_id, response["error"] as JsonObject);
     }
 
-    private static JsonObject ToolError(string code, string message)
+    private static JsonObject ToolError(string code, string message, long request_id = 0, JsonObject? error = null)
     {
+        // JsonNode has one parent; retain the native error and its nested details without moving nodes out of the pipe response.
+        var structured_error = error?.DeepClone() as JsonObject ?? new JsonObject();
+        structured_error["code"] = code;
+        structured_error["message"] = message;
+        var text_message = request_id == 0 ? message : $"{message} (request_id={request_id})";
         return new JsonObject
         {
-            ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = $"{code}: {message}" } },
+            ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = $"{code}: {text_message}" } },
             ["isError"] = true,
+            ["structuredContent"] = new JsonObject
+            {
+                ["error"] = structured_error,
+                ["request_id"] = request_id,
+            },
         };
     }
 }

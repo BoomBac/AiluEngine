@@ -2,10 +2,18 @@
 
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationPhysicsService.h"
+#include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationSceneCommands.h"
 #include "Automation/AutomationTransaction.h"
+#include "Common/Selection.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Scene/Scene.h"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace Ailu
@@ -31,6 +39,181 @@ namespace Ailu
                 const Scene *scene = SceneMgr::Get().ActiveScene();
                 return scene != nullptr ? scene->AssetGuid() : Guid{};
             }
+
+            bool ValidPlacementVector(const AutomationObject &arguments, const char *key, size_t count)
+            {
+                const auto found = arguments.find(key);
+                if (found == arguments.end())
+                {
+                    return true;
+                }
+                if (!found->second.IsArray() || found->second.AsArray().size() != count)
+                {
+                    return false;
+                }
+                for (const auto &number: found->second.AsArray())
+                {
+                    if (!number.IsNumber() || !std::isfinite(static_cast<f32>(number.AsFloat())))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            class PlaceMeshCommand final : public IEditorCommand
+            {
+            public:
+                PlaceMeshCommand(Scene &scene, Guid mesh_guid, Guid entity_guid, String name, Transform transform, u64 revision, bool select)
+                    : _lifetime(scene.LifetimeReference()), _scene(&scene), _scene_guid(scene.AssetGuid()), _mesh_guid(std::move(mesh_guid)),
+                      _entity_guid(std::move(entity_guid)), _name(std::move(name)), _transform(transform), _expected_revision(revision), _select(select)
+                {
+                }
+
+                EditorCommandResult Validate(EditorCommandContext &context) override
+                {
+                    const auto lifetime = _lifetime.lock();
+                    if (lifetime == nullptr || lifetime->_scene != _scene || context._scene != _scene)
+                    {
+                        return {false, AutomationErrors::kSceneRevisionConflict, "The original placement Scene is no longer active"};
+                    }
+                    auto &scenes = SceneMgr::Get();
+                    if (Application::Instance() != nullptr && !Application::IsMainThread())
+                    {
+                        return {false, AutomationErrors::kInvalidArgument, "Mesh placement requires the main thread"};
+                    }
+                    if (scenes.ActiveScene() != _scene || scenes.IsTemporaryScene() || scenes.IsPlaying() || scenes.IsSimulating())
+                    {
+                        return {false, AutomationErrors::kEditorInPlayMode, "Mesh placement requires the active authored Edit Scene"};
+                    }
+                    const Asset *asset = ResourceMgr::Get().GetAsset(_scene_guid);
+                    if (_scene->AssetGuid() != _scene_guid || asset == nullptr || asset->_domain != EAssetDomain::kProject ||
+                        asset->_asset_type != Scene::StaticType() || asset->As<Scene>() != _scene)
+                    {
+                        return {false, AutomationErrors::kSceneNotFound, "Placement Scene is not its registered project asset instance"};
+                    }
+                    if (!_executed && _scene->EditRevision() != _expected_revision)
+                    {
+                        return {false, AutomationErrors::kSceneRevisionConflict, "Scene edit revision changed before placement"};
+                    }
+                    return {true, {}, {}};
+                }
+
+                EditorCommandResult Execute(EditorCommandContext &context) override
+                {
+                    auto checked = Validate(context);
+                    if (!checked._success)
+                    {
+                        return checked;
+                    }
+                    const auto existing = _scene->FindEntity(_entity_guid);
+                    if (existing != ECS::kInvalidEntity)
+                    {
+                        return {false, _scene->IsEntityPendingDelete(existing) ? AutomationErrors::kEditorNotReady : AutomationErrors::kSceneRevisionConflict,
+                                "Placement identity still exists; pending Undo removal completes at the next Scene deletion boundary"};
+                    }
+                    if (_select && !Selection::IsActive())
+                    {
+                        return {false, AutomationErrors::kEditorNotReady, "Editor selection is temporarily disabled"};
+                    }
+                    auto &resources = ResourceMgr::Get();
+                    Asset *asset = resources.GetAsset(_mesh_guid);
+                    if (asset == nullptr || asset->_asset_type != Render::Mesh::StaticType())
+                    {
+                        return {false, AutomationErrors::kInvalidType, "Mesh must be a registered static Mesh asset"};
+                    }
+                    if (asset->_p_obj == nullptr)
+                    {
+                        resources.Load<Render::Mesh>(asset->_asset_path);
+                        asset = resources.GetAsset(_mesh_guid);
+                    }
+                    const auto mesh = asset != nullptr ? asset->AsRef<Render::Mesh>() : nullptr;
+                    if (mesh == nullptr || mesh->SubmeshCount() == 0 || mesh->GetVertexCount() == 0 ||
+                        mesh->BoundBox().size() != static_cast<size_t>(mesh->SubmeshCount()) + 1u)
+                    {
+                        return {false, AutomationErrors::kEditorNotReady, "Mesh geometry and complete submesh bounds must be loaded"};
+                    }
+                    for (const auto &bounds: mesh->BoundBox())
+                    {
+                        for (u16 axis = 0; axis < 3; ++axis)
+                        {
+                            if (!std::isfinite(bounds._min[axis]) || !std::isfinite(bounds._max[axis]) || bounds._min[axis] > bounds._max[axis])
+                            {
+                                return {false, AutomationErrors::kInvalidArgument, "Mesh contains invalid bounds"};
+                            }
+                        }
+                    }
+                    Vector<Ref<Render::Material>> materials;
+                    for (u16 slot = 0; slot < mesh->SubmeshCount(); ++slot)
+                    {
+                        auto material = resources.GetEmbeddedMaterial(mesh.get(), slot);
+                        if (material == nullptr)
+                        {
+                            material = Render::Material::s_checker.lock();
+                        }
+                        if (material == nullptr)
+                        {
+                            return {false, AutomationErrors::kEditorNotReady, "Mesh material or Editor checker fallback is not ready"};
+                        }
+                        materials.push_back(std::move(material));
+                    }
+                    // Resource loading may invoke publication callbacks; recheck the original Scene before any mutation.
+                    checked = Validate(context);
+                    if (!checked._success)
+                    {
+                        return checked;
+                    }
+                    _created_entity = _scene->AddObject(_name.empty() ? mesh->Name() : _name, _entity_guid);
+                    auto &registry = _scene->GetRegister();
+                    auto &component = registry.AddComponent<ECS::StaticMeshComponent>(_created_entity);
+                    component._p_mesh = mesh;
+                    component._p_mats = std::move(materials);
+                    component._transformed_aabbs.resize(mesh->SubmeshCount() + 1u);
+                    registry.GetComponent<ECS::TransformComponent>(_created_entity)->SetLocalTransform(_transform);
+                    _executed = true;
+                    _undone = false;
+                    if (_select)
+                    {
+                        Selection::RemoveSlection();
+                        Selection::SetSelection(_created_entity);
+                    }
+                    return {true, {}, {}};
+                }
+
+                EditorCommandResult Undo(EditorCommandContext &context) override
+                {
+                    const auto checked = Validate(context);
+                    if (!checked._success)
+                    {
+                        return checked;
+                    }
+                    if (!_executed || _undone || _scene->FindEntity(_entity_guid) != _created_entity || _scene->IsEntityPendingDelete(_created_entity))
+                    {
+                        return {false, AutomationErrors::kSceneRevisionConflict, "Placed entity was removed or replaced outside this command"};
+                    }
+                    Selection::RemoveSlection(_created_entity);
+                    _scene->RemoveObject(_created_entity);
+                    _scene->MarkEdited();
+                    _undone = true;
+                    return {true, {}, {}};
+                }
+
+                StringView Name() const override { return "PlaceMesh"; }
+
+            private:
+                std::weak_ptr<SceneLifetimeReference> _lifetime;
+                Scene *_scene = nullptr;
+                Guid _scene_guid;
+                Guid _mesh_guid;
+                Guid _entity_guid;
+                String _name;
+                Transform _transform;
+                u64 _expected_revision = 0u;
+                ECS::Entity _created_entity = ECS::kInvalidEntity;
+                bool _select = true;
+                bool _executed = false;
+                bool _undone = false;
+            };
         }// namespace
 
         void AutomationWriteService::Register(EditorAutomationRegistry &registry)
@@ -97,6 +280,23 @@ namespace Ailu
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("name", "Entity name.", EAutomationValueType::kString);
                 registry.Register("scene.create_entity", std::move(desc), HandleCreateEntity);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "scene.place_mesh";
+                desc._description = "Place a registered static Mesh in the authored Edit Scene. Undo deletion completes at the next Scene safe point.";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._run_mode = EAutomationRunMode::kEdit;
+                desc._input_schema.AddParam("scene_guid", "Active registered project Scene GUID.", EAutomationValueType::kGuid, true);
+                desc._input_schema.AddParam("expected_scene_revision", "Required current edit revision.", EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("mesh_guid", "Existing static Mesh GUID; mutually exclusive with mesh_path.", EAutomationValueType::kGuid);
+                desc._input_schema.AddParam("mesh_path", "Existing engine:// or project:// Mesh URI.", EAutomationValueType::kString);
+                desc._input_schema.AddParam("name", "Optional entity name (up to 256 bytes).", EAutomationValueType::kString);
+                desc._input_schema.AddParam("position", "Finite local xyz position; defaults to zero.", EAutomationValueType::kVector);
+                desc._input_schema.AddParam("rotation", "Unit xyzw quaternion; defaults to identity.", EAutomationValueType::kQuaternion);
+                desc._input_schema.AddParam("scale", "Finite positive local xyz scale; defaults to one.", EAutomationValueType::kVector);
+                desc._input_schema.AddParam("select_created", "Select the new native entity; defaults to true.", EAutomationValueType::kBool);
+                registry.Register("scene.place_mesh", std::move(desc), HandlePlaceMesh);
             }
             {
                 AutomationMethodDesc desc;
@@ -251,6 +451,123 @@ namespace Ailu
             const Guid scene_guid = ActiveSceneGuid();
             const String name = ReadStringMember(arguments, "name");
             return ExecuteManaged(MakeScope<CreateEntityCommand>(scene_guid, name));
+        }
+
+        AutomationResult AutomationWriteService::HandlePlaceMesh(EditorAutomationContext &, const AutomationObject &arguments)
+        {
+            if (Application::Instance() != nullptr && !Application::IsMainThread())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Mesh placement requires the main thread");
+            }
+            for (const auto &[key, value]: arguments)
+            {
+                (void) value;
+                if (key != "scene_guid" && key != "expected_scene_revision" && key != "mesh_guid" && key != "mesh_path" && key != "name" && key != "position" &&
+                    key != "rotation" && key != "scale" && key != "select_created")
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unknown mesh placement field: " + key);
+                }
+            }
+            for (const char *key: {"scene_guid", "mesh_guid", "mesh_path", "name"})
+            {
+                const auto value = arguments.find(key);
+                if (value != arguments.end() && !value->second.IsString())
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String(key) + " must be a string");
+                }
+            }
+            if (const auto value = arguments.find("select_created"); value != arguments.end() && !value->second.IsBool())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "select_created must be a boolean");
+            }
+            Scene *scene = SceneMgr::Get().ActiveScene();
+            const Guid scene_guid(ReadStringMember(arguments, "scene_guid"));
+            const auto revision = arguments.find("expected_scene_revision");
+            if (!scene_guid.IsValid() || scene == nullptr || scene->AssetGuid() != scene_guid)
+            {
+                return AutomationResult::Fail(AutomationErrors::kSceneNotFound, "Select the active authored Scene GUID");
+            }
+            if (revision == arguments.end() || !revision->second.IsInt() || revision->second.AsInt(-1) < 0)
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "expected_scene_revision must be a nonnegative integer");
+            }
+            if (!ValidPlacementVector(arguments, "position", 3) || !ValidPlacementVector(arguments, "rotation", 4) ||
+                !ValidPlacementVector(arguments, "scale", 3))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Placement transforms require finite xyz / xyzw arrays");
+            }
+            Transform transform;
+            if (const auto value = arguments.find("position"); value != arguments.end())
+            {
+                transform._position = ToVector3f(value->second);
+            }
+            if (const auto value = arguments.find("rotation"); value != arguments.end())
+            {
+                transform._rotation = ToQuaternion(value->second);
+            }
+            if (const auto value = arguments.find("scale"); value != arguments.end())
+            {
+                transform._scale = ToVector3f(value->second);
+            }
+            f64 rotation_length = 0.0;
+            for (u16 axis = 0; axis < 4; ++axis)
+            {
+                rotation_length += static_cast<f64>(transform._rotation[axis]) * transform._rotation[axis];
+            }
+            const String name = ReadStringMember(arguments, "name");
+            if (std::abs(rotation_length - 1.0) > 0.0001 || transform._scale.x <= 0.0f || transform._scale.y <= 0.0f || transform._scale.z <= 0.0f ||
+                name.size() > 256u || name.find('\0') != String::npos)
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Placement needs a unit quaternion, positive scale and a bounded name");
+            }
+            const auto mesh_guid_value = arguments.find("mesh_guid");
+            const auto mesh_path_value = arguments.find("mesh_path");
+            if ((mesh_guid_value == arguments.end()) == (mesh_path_value == arguments.end()))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Select exactly one mesh_guid or mesh_path");
+            }
+            auto &resources = ResourceMgr::Get();
+            Asset *asset = nullptr;
+            if (mesh_guid_value != arguments.end())
+            {
+                const Guid mesh_guid(mesh_guid_value->second.AsString());
+                if (!mesh_guid.IsValid())
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "Invalid Mesh GUID");
+                }
+                asset = resources.GetAsset(mesh_guid);
+            }
+            else
+            {
+                const String path = mesh_path_value->second.AsString();
+                if ((!path.starts_with("engine://") && !path.starts_with("project://")) || ResourceMgr::NormalizeAssetPath(path) != path)
+                {
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Mesh path must be a registered engine:// or project:// URI");
+                }
+                asset = resources.GetAsset(path);
+            }
+            if (asset == nullptr || asset->_asset_type != Render::Mesh::StaticType())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidType, "Select an existing registered static Mesh asset");
+            }
+            const Guid mesh_guid = asset->GetGuid();
+            const Guid entity_guid = Guid::Generate();
+            const auto select_value = arguments.find("select_created");
+            const bool select_created = select_value == arguments.end() || select_value->second.AsBool();
+            const auto result =
+                    ExecuteManaged(MakeScope<PlaceMeshCommand>(*scene, mesh_guid, entity_guid, name, transform, revision->second.AsUInt(), select_created));
+            if (!result._success)
+            {
+                return result;
+            }
+            const auto &selected_entities = Selection::SelectedEntities();
+            const bool selected = std::find(selected_entities.begin(), selected_entities.end(), scene->FindEntity(entity_guid)) != selected_entities.end();
+            return AutomationResult::Ok(AutomationValue(AutomationObject{{"source", AutomationValue("authored")},
+                                                                         {"scene_guid", AutomationValue(scene_guid.ToString())},
+                                                                         {"entity_guid", AutomationValue(entity_guid.ToString())},
+                                                                         {"mesh_guid", AutomationValue(mesh_guid.ToString())},
+                                                                         {"scene_revision", AutomationValue(scene->EditRevision())},
+                                                                         {"selected", AutomationValue(selected)}}));
         }
 
         AutomationResult AutomationWriteService::HandleReparentEntity(EditorAutomationContext &, const AutomationObject &arguments)

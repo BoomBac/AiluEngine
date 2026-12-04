@@ -269,3 +269,14 @@ AiluBuild profile directly; normal typed script references form the closure with
 Editor command errors retain structured Automation details. Transactions undo all completed children in reverse order; only a completely restored rollback resets the old edit revision. A partial rollback returns the original cause plus `state_restored:false`, per-operation `rollback_failures` and `undone_operation_indices` for that attempt. The actual mutation revision remains visible. History retains incomplete execution only for recovery; completing that recovery does not make the failed transaction redoable. Partial Undo retries skip already undone children. Transactions bind the original Scene weak lifetime, instance and GUID, rejecting a different active instance.
 
 Removal of CRigidBody/CCollider retains their prior value and enabled state. These ECS structs contain no SDK handle; Physics3DSystem owns native bodies. Restoration bypasses new-authoring validation for the captured component, while public scalar writers stay strict. A malformed old scalar that its writer cannot restore is reported as partial recovery, never falsely described as atomic.
+
+
+## Registered static Mesh placement
+
+`scene.place_mesh` places an existing registered exact `Ailu.Render.Mesh` in the active authored project Scene. It requires the Scene GUID and expected edit revision, exactly one Mesh GUID or canonical engine/project URI, and safe-write permission. Optional local position/unit xyzw rotation/positive scale are strictly finite; unknown fields and wrong types are rejected. SkeletonMesh is outside this static-component operation.
+
+The command uses ResourceMgr loading and existing embedded/checker material defaults, then creates a normal StaticMeshComponent with persistent GUID, local transform and optional native selection. It does not introduce a primitive catalog, asset writer or rendering path. Authored geometry/bounds readiness is checked; the response does not claim GPU residency or visual correctness. Scene save and dependency serialization use the existing handler/component path.
+
+Placement history binds the original Scene weak lifetime, instance and registered asset identity. Undo queues only its own entity through normal Scene removal and marks the actual edit revision; it never flushes unrelated pending deletions. Redo before that safe deletion point reports `editor_not_ready` and remains retryable; after deletion it recreates the same persistent GUID. Switched, temporary, Play/Simulate or same-GUID replacement Scenes cannot receive a stale command.
+
+MCP failed-tool responses retain the existing first text/isError envelope and additionally expose `structuredContent.error` and numeric `request_id`. The full native error, including nested diagnostics and rollback details, is cloned into that object; permissions and Automation schema version are unchanged.
