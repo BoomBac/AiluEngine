@@ -80,3 +80,9 @@ Shared legacy compatibility de320d26 adds AnimationEventDocument custom Deserial
 Private shared lifecycle context correction def827ec makes --animation-editor-lifecycle explicitly use hidden-compat/batch context, rather than relying on a --graphics flag only consumed by the unrelated batch path. NOT_REBUILT yet.
 UI reported native Graphics owner fixture PASS38, negative graph PASS and repeated capture investigation; current visual issue remains an owner blocker. Integration did not mark UI M1 PASS.
 Next: merge new owner test/domain fixes; synchronize the shared changes above into integration-shared; rebuild affected targets together, rerun affected failure oracles, then real private Editor lifecycle and default build-debug. No shared bundle released yet.
+
+## Current second validation round
+
+Integration-shared now includes S1 fixture 4acea6c2 and S2 enum/cold-load fix 381a6bef (normal owner AHT-generated AnimationEvent files), plus all current shared hierarchy, event compatibility and hidden-Editor hook fixes. m1-shared-20261204-02 holds exact context, isolated runners, delivery indices and active Configure/target-build logs. Configure PASS; target build still RUNNING. S1 and S2 delivery indices are based on their latest checkpoints and include only shared deltas, with only their own domain service in VFX source closures; no shared bundle has been released.
+
+UI visual correction: initial tool-preview interpretation was unreliable. Raw PNG bar/button/icon RGBA regions from Light/Dark are byte-identical; owner confirmed 18 captures. The missing-controls/threading defect claim is withdrawn. See S3-IR-003 review; temporary experiments are being removed by owner. M1 is still unaccepted pending frozen final source/binary and complete actual workflows.
