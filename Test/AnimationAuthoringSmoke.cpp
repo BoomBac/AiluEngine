@@ -403,22 +403,47 @@ namespace
 
 int main(int argc, char **argv)
 {
-    if (argc != 2)
-    {
-        std::cerr << "usage: AnimationAuthoringSmoke <new-manifest-tests-subdirectory>\n";
-        return 2;
-    }
-    const fs::path root = fs::absolute(argv[1]).lexically_normal();
-    const fs::path allowed = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation";
-    const fs::path relative = root.lexically_relative(allowed);
-    if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || fs::exists(root))
-        return 2;
-    fs::create_directories(root);
-    fs::current_path(root);
     bool allocator_started = false, log_started = false;
     String failure;
     try
     {
+        fs::path requested_root;
+        fs::path expected_tests = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation";
+        bool expected_supplied = false;
+        for (int index = 1; index < argc; ++index)
+        {
+            const StringView argument(argv[index]);
+            if (argument == "--expected-tests")
+            {
+                if (expected_supplied || index + 1 >= argc)
+                    throw std::invalid_argument("--expected-tests requires one explicit task manifest.tests path and cannot repeat");
+                expected_supplied = true;
+                expected_tests = argv[++index];
+            }
+            else if (!requested_root.empty() || argument.starts_with("--"))
+                throw std::invalid_argument("usage: AnimationAuthoringSmoke <fresh-run> [--expected-tests <task-manifest.tests>]");
+            else
+                requested_root = argv[index];
+        }
+        if (requested_root.empty() || !expected_tests.is_absolute())
+            throw std::invalid_argument("A run directory and absolute expected-tests root are required");
+        const fs::path suite_tests = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
+        const fs::path allowed = fs::weakly_canonical(expected_tests);
+        const String task_name = allowed.lexically_relative(suite_tests).generic_string();
+        const bool task_valid = !task_name.empty() && task_name.size() <= 40u && task_name.front() >= 'a' && task_name.front() <= 'z' &&
+            std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
+                { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
+        if (!task_valid || !fs::is_directory(allowed))
+            throw std::invalid_argument("expected-tests must canonically name an existing standard suite/<single-task> test root");
+        const fs::path root = fs::weakly_canonical(fs::absolute(requested_root));
+        const auto relative = root.lexically_relative(allowed);
+        const auto project_relative = root.lexically_relative(allowed / "project");
+        const bool in_project = !project_relative.empty() && !project_relative.is_absolute() && *project_relative.begin() != "..";
+        if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || root == allowed || in_project || fs::exists(root))
+            throw std::invalid_argument("Run must be fresh, strictly below expected-tests, and outside its project source tree");
+        fs::create_directories(root);
+        fs::current_path(root);
+        std::cout << "AnimationAuthoringSmoke expected_tests=" << allowed.generic_string() << " run_root=" << root.generic_string() << '\n';
         Allocator::Init();
         allocator_started = true;
         LogMgr::Init();

@@ -25,6 +25,7 @@
 
 #include <Windows.h>
 #include <process.h>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -516,14 +517,49 @@ int main(int argc, char **argv)
     };
     try
     {
-        const bool reload = argc == 3 && StringView(argv[1]) == "--reload";
-        if ((!reload && argc != 2) || (argc == 3 && !reload))
-            throw std::runtime_error("usage: AnimationAutomationSmoke <new-manifest-tests-subdirectory> | --reload <existing-run-directory>");
-        const fs::path root = fs::absolute(argv[reload ? 2 : 1]).lexically_normal();
-        const fs::path allowed = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation";
+        bool reload = false, expected_supplied = false;
+        fs::path requested_root;
+        fs::path expected_tests = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation";
+        for (int index = 1; index < argc; ++index)
+        {
+            const StringView argument(argv[index]);
+            if (argument == "--reload")
+            {
+                if (reload)
+                    throw std::invalid_argument("--reload cannot repeat");
+                reload = true;
+            }
+            else if (argument == "--expected-tests")
+            {
+                if (expected_supplied || index + 1 >= argc)
+                    throw std::invalid_argument("--expected-tests requires one explicit task manifest.tests path and cannot repeat");
+                expected_supplied = true;
+                expected_tests = argv[++index];
+            }
+            else if (!requested_root.empty() || argument.starts_with("--"))
+                throw std::invalid_argument("usage: AnimationAutomationSmoke [--reload] <run> [--expected-tests <task-manifest.tests>]");
+            else
+                requested_root = argv[index];
+        }
+        if (requested_root.empty() || !expected_tests.is_absolute())
+            throw std::invalid_argument("A run directory and absolute expected-tests root are required");
+        const fs::path suite_tests = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
+        const fs::path allowed = fs::weakly_canonical(expected_tests);
+        const String task_name = allowed.lexically_relative(suite_tests).generic_string();
+        const bool task_valid = !task_name.empty() && task_name.size() <= 40u && task_name.front() >= 'a' && task_name.front() <= 'z' &&
+            std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
+                { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
+        if (!task_valid || !fs::is_directory(allowed))
+            throw std::invalid_argument("expected-tests must canonically name an existing standard suite/<single-task> test root");
+        const fs::path root = fs::weakly_canonical(fs::absolute(requested_root));
         const auto relative = root.lexically_relative(allowed);
-        if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || (!reload && fs::exists(root)))
-            throw std::runtime_error("Run root must be a fresh task manifest.tests subdirectory (reload uses its own existing run).");
+        const auto project_relative = root.lexically_relative(allowed / "project");
+        const bool in_project = !project_relative.empty() && !project_relative.is_absolute() && *project_relative.begin() != "..";
+        if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || root == allowed || in_project ||
+            (!reload && fs::exists(root)) || (reload && (!fs::is_directory(root) || !fs::is_regular_file(root / "expected.json"))))
+            throw std::invalid_argument("Run must stay below expected-tests outside project; reload requires its existing completed authoring fixture");
+        std::cout << "AnimationAutomationSmoke expected_tests=" << allowed.generic_string() << " run_root=" << root.generic_string()
+                  << " mode=" << (reload ? "reload" : "authoring") << '\n';
         if (!reload)
         {
             fs::create_directories(root / "Engine");
@@ -602,7 +638,19 @@ int main(int argc, char **argv)
         cleanup();
         if (!reload)
         {
-            const wchar_t *arguments[] = {executable, L"--reload", root.c_str(), nullptr};
+            // CRT spawn joins arguments into a command line: quote paths and duplicate trailing backslashes before the closing quote.
+            const auto quote_path = [](const fs::path &path)
+            {
+                const WString native = path.native();
+                WString quoted = L"\"" + native;
+                for (size_t index = native.size(); index > 0u && native[index - 1u] == L'\\'; --index)
+                    quoted.push_back(L'\\');
+                quoted.push_back(L'"');
+                return quoted;
+            };
+            const WString root_argument = quote_path(root);
+            const WString tests_argument = quote_path(allowed);
+            const wchar_t *arguments[] = {executable, L"--reload", root_argument.c_str(), L"--expected-tests", tests_argument.c_str(), nullptr};
             const intptr_t result = _wspawnv(_P_WAIT, executable, arguments);
             Require(result == 0, "independent child process reopens all persisted animation assets");
         }
