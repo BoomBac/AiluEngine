@@ -10,9 +10,12 @@ import subprocess
 import sys
 import threading
 
+sys.dont_write_bytecode = True
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--manifest", required=True)
 parser.add_argument("--run", required=True)
+parser.add_argument("--placement-checks", action="store_true")
 args = parser.parse_args()
 manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
 run = Path(args.run).resolve()
@@ -79,6 +82,9 @@ try:
     Request("tools/list")
     Request("tools/call", {"name": "automation.list_methods", "arguments": {}})
     Request("tools/call", {"name": "editor.get_state", "arguments": {}})
+    if args.placement_checks:
+        from PhysicsAuthoringPlacementChecks import RunPlacementChecks
+        RunPlacementChecks(Request, run)
     print("READY private MCP; send standard {method,params} JSON, or __STOP_MCP__ for this client's normal teardown", flush=True)
     for line in sys.stdin:
         if line.strip() == "__STOP_MCP__":
@@ -98,6 +104,9 @@ try:
         except Exception as error:
             print("CLIENT_REQUEST_ERROR " + str(error), flush=True)
     receipt["result"] = "CLOSED"
+except Exception as error:
+    receipt.update({"result": "FAIL", "error": str(error)})
+    raise
 finally:
     process.stdin.close()
     try:

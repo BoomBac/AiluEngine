@@ -60,3 +60,10 @@ Evidence: `m1-live-20261204T1414184163`, approved shared commit context, own pri
 | Structured public failure transport | PENDING IR005 exact shared SHA; native structured details pass CPU, bridge currently discards them |
 
 No simulation step, M2/M3 or full M1 PASS is claimed. Mesh identity is queried from the real registered asset database, never hand-written into assets.
+
+
+Public placement source prepared: `Test/PhysicsAuthoringPlacementChecks.py`, invoked by the task-private MCP client `--placement-checks`.
+It checks invalid placement no mutation, real registered Mesh/vertex/material readback, actual entity disappearance on Undo and stable-identity Redo,
+all three local fit previews against independently read vertex corners, preview revision/configuration invariants, nonuniform Box applied scale exactly once,
+idempotence/stale rejection, fit Undo/Redo and public save. It leaves native capture and cold reload as explicit pending report fields.
+This new source is NOT_RUN pending approved IR004/005 delivery. Python parsing/160-column checks only; no new compilation or Editor launch.

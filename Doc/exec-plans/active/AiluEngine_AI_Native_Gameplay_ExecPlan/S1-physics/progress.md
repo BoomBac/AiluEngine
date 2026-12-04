@@ -131,3 +131,9 @@ Not full S1 or M1 delivery, no integrated PASS. No merge/push, no user main-tree
 Read own AGENTS → root README/PARALLEL_PROTOCOL/contract/progress → S1 README/this progress/m1-authoring/m1-audit/integration-request.
 Verify actual git status/HEAD and the suite/task/release manifests; preserve the managed CMakePresets bridge/CMakeUserPresets files without staging.
 Do not infer approval from elapsed time. Confirm the Integration decision and exact shared SHA/patch; otherwise remain at M1. Reuse captured receipts above, not empty initial redirected logs.
+
+
+Latest source-only preparation: `Test/PhysicsAuthoringPlacementChecks.py` implements the selected IR004 public workflow and independent vertex-corner oracle;
+`PhysicsAuthoringMcpClient.py --placement-checks` runs it using the same own standard MCP transport and retains every native response.
+Placement deletion/Redo readiness is observed with bounded retries, without flushing another entity or using computer-use.
+New placement checks remain NOT_RUN pending exact shared SHA. Python/PowerShell parsing, 160-column and diff checks do not replace that behavior gate.

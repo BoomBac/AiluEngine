@@ -158,3 +158,17 @@ No new production fault interface is requested. See [m1-review-test-matrix.md](m
   Rebuild the own MCP via the existing PeripheralWorkspace offline PrepareMcp path after exact approved SHA, then cold private Editor/MCP verification.
 - Rollback: revert the additive projection, rebuild own MCP; no stored-data migration or Scene restoration required.
 - Exact shared SHA / temporary glue: none; S1 does not edit shared Tools source and will apply only Integration's explicit approved commit.
+
+
+### IR004 selected schema (Integration successor, 2026-12-04)
+
+The owner selected existing WriteService/SceneCommands registration/source closure (not a new general Mesh facade).
+Required scene_guid + expected_scene_revision; exactly one mesh_guid/mesh_path resolving an already registered exact Ailu.Render.Mesh.
+Optional name, finite position[3], unit xyzw rotation[4], finite positive scale[3], select_created default true; unknown fields reject.
+Return source=authored, scene_guid, entity_guid, mesh_guid, scene_revision, selected. Resolve all submeshes/bounds/materials before mutation.
+One normal Automation history entry; original Scene weak lifetime/instance binding. Undo queues only its own RemoveObject deletion;
+immediate Redo before that existing safe point returns retryable not_ready without flushing other pending entities. Later Redo retains entity GUID.
+S1 accepts this explicit timing and will poll actual entity disappearance/Redo readiness with a 10-second bound; no direct Scene flush is requested.
+Source-only public acceptance: Test/PhysicsAuthoringPlacementChecks.py, invoked by the own MCP client --placement-checks.
+Its actual asset.query supplies all Mesh identities; it independently uses returned real vertices as fit geometry oracle.
+Status: NOT_RUN until the approved exact shared SHA is delivered/applied/built. No shared file has been changed by S1.
