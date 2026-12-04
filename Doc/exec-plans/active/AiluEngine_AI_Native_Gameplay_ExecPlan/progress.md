@@ -127,3 +127,7 @@ S1/S2 M1 owner checkpoints and shared requests received: 2c913265 / 069a8c98. Bo
 用户要求本轮审批结束后交接给更强模型。当前审批详见 integration-reviews/S1-M1.md、S2-M1.md、S3-IR-002.md；无生产共享源码修改、无新 shared production SHA。Integration 自有 integration-shared 工作树仅 New/Configure 完成，未构建。下一协调者从 HANDOFF.md 恢复；本轮不继续扩展共享实现。
 
 交接入口已生成：HANDOFF.md。审批固定点 6721ac8c3b9966bcb44ae5ef5595cad926433869；本文/交接文档随后纯文档提交。新的协调者核对真实 HEAD 后继续，共享修复尚未实现，无后台构建运行。
+
+### Post-handoff S3 update
+
+仅记录待接手消息：integration-reviews/S3-post-handoff.md。negative test delta hash 3584d560...尚未审批；owner 报告 Dark preview 非文字控件缺失，UIRenderer ObjectId guard 配对验证中，未确认修复。M1 仍不放行，本会话不继续新审批/实现。

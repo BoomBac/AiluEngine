@@ -1,6 +1,7 @@
 # Integration Agent Handoff · AI Native Gameplay
 
 > 2026-12-04 交接快照。用户要求本轮审批完成后交给更强模型协调，不再扩展实现。先读本文件，再按链接只加载需要的细节。
+> 后续新消息：[S3-post-handoff.md](integration-reviews/S3-post-handoff.md)：新 negative delta 待审批（hash 3584d560…）；Dark 预览非文字控件丢失，ObjectId guard 正在配对验证，尚无修复结论。
 > **S0 PASS；S1/S2/S3 的 M1 都没有 PASS；没有执行 S4 集成。** 临时 glue 获批 ≠ 编译/行为通过 ≠ milestone 验收。
 
 ## Purpose / Scope / Non-goals
