@@ -40,6 +40,9 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
 - Plain PowerShell redirection did not capture the wrapper's inherited native subprocess output. Added task-owned RunPhysicsAuthoringChecks.ps1 to capture wrapper stdout/stderr and receipts.
 - First captured serialization rerun reused runtime cwd and failed creating its already-existing fixture. Runner now uses a fresh task-artifact child working directory per CPU case; all six checks passed.
 - A new descendant-validation loop used View instead of EntityView, producing Editor C2440. Fixed to EntityView; final full Debug rebuilt successfully. Failed evidence is retained, not overwritten.
+- Integration reported first shared target build reached LNK2001: MultiComponentEditor.obj needs the standalone `g_pCommandMgr` symbol.
+  Added the same `Common/Undo.h` + null CommandManager host definition as existing VfxAuthoringSmoke. The fixture never creates/builds an Inspector editor;
+  all tested mutations still use production EditorCommandManager. This is a source-only link fix, not a reported link/behavior PASS; no local compilation was started.
 - Root-negative review case: SceneRoot has no PersistentId/GUID, and identity repair skips it. The fixture validates the real root/descendant native hook after an explicit internal setup,
   then restores its setup value; it does not invent public root authoring identity. Ordinary entity scale/parent transaction rollback is tested separately.
 
@@ -65,7 +68,8 @@ All checks use the own-worktree wrapper. Builds internally use only build-debug;
 | Real Editor/MCP, Inspector, save/reload, visual | NOT_RUN for new M1 surfaces — registration/shared gate pending; no new session launched |
 
 All prior build/run receipts above describe checkpoint `2c913265ddbee99e00b2aee71440259a262ac85a`.
-The follow-up changes add test source and review documents only; the expanded fixture remains NOT_BUILT / NOT_RUN pending the corrected bundle/target.
+The b905dc56 follow-up adds test source and review documents only. Integration's first target link attempt then failed on the missing standalone Inspector host symbol;
+that symbol is now supplied in the test source. The expanded fixture still has no successful link/run receipt; behavior remains NOT_RUN pending owner rebuild/shared delivery.
 Static checks only: clang-format parsing/160-column check and git diff --check; no new compile/test/Editor process is claimed.
 Final Debug build evidence above is prior compile/link evidence, not public method acceptance. Failed logs: m1-tests-20261204T2006439138 (fixture collision) and
 m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier visible successful outputs are not substituted for missing log transport.
