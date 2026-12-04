@@ -3,6 +3,7 @@
 #include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationTransaction.h"
 #include "Automation/AutomationWriteService.h"
+#include "Common/Undo.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -18,6 +19,12 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+
+namespace Ailu::Editor
+{
+    // Standalone Inspector linkage; fixture mutations use the real EditorCommandManager.
+    CommandManager *g_pCommandMgr = nullptr;
+}// namespace Ailu::Editor
 
 namespace
 {
