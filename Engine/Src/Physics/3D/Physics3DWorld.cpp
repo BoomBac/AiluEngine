@@ -66,20 +66,13 @@ namespace Ailu
             JPH::Shape::ShapeResult result;
             if (desc._shape == EPhysics3DShape::kBox)
             {
-                if (!InRange(desc._half_extents.x, 1.0e-4f, 1.0e4f) || !InRange(desc._half_extents.y, 1.0e-4f, 1.0e4f) ||
-                    !InRange(desc._half_extents.z, 1.0e-4f, 1.0e4f))
-                    return Error(EPhysics3DError::kInvalidArgument, "Box half extents require 0.0001..10000 metres");
                 result = JPH::BoxShapeSettings(ToSdk(desc._half_extents), 0.0f).Create();
             }
             else if (desc._shape == EPhysics3DShape::kSphere || desc._shape == EPhysics3DShape::kCapsule)
             {
-                if (!InRange(desc._radius, 1.0e-4f, 1.0e4f))
-                    return Error(EPhysics3DError::kInvalidArgument, "Sphere/capsule radius requires 0.0001..10000 metres");
                 if (desc._shape == EPhysics3DShape::kSphere) result = JPH::SphereShapeSettings(desc._radius).Create();
                 else
                 {
-                    if (!InRange(desc._cylinder_half_height, 0.0f, 1.0e4f) || desc._capsule_axis > EPhysics3DAxis::kZ)
-                        return Error(EPhysics3DError::kInvalidArgument, "Capsule cylinder half height requires 0..10000 metres and a valid axis");
                     result = JPH::CapsuleShapeSettings(desc._cylinder_half_height, desc._radius).Create();
                 }
             }
@@ -353,6 +346,57 @@ namespace Ailu
         std::lock_guard lock(state->_mutex);
         _impl.reset();
     }
+    Physics3DResult Physics3DWorld::ValidateDescription(const Physics3DBodyDesc &desc, std::string *property_path)
+    {
+        if (property_path)
+            property_path->clear();
+        const auto invalid = [&](const char *path, const char *message)
+        {
+            if (property_path)
+                *property_path = path;
+            return Error(EPhysics3DError::kInvalidArgument, message);
+        };
+        JPH::Quat rotation;
+        if (!ValidPose(desc._pose, rotation))
+            return invalid("pose", "Invalid body origin pose/quaternion");
+        if (!Bounded(desc._center, 1.0e4f))
+            return invalid("_center", "Collider center requires finite -10000..10000 metres");
+        if (!Finite(desc._half_extents) || !std::isfinite(desc._radius) || !std::isfinite(desc._cylinder_half_height) ||
+            desc._capsule_axis > EPhysics3DAxis::kZ)
+            return invalid("_param", "Invalid finite shape dimensions/axis");
+        if (desc._shape == EPhysics3DShape::kBox)
+        {
+            if (!InRange(desc._half_extents.x, 1.0e-4f, 1.0e4f) || !InRange(desc._half_extents.y, 1.0e-4f, 1.0e4f) ||
+                !InRange(desc._half_extents.z, 1.0e-4f, 1.0e4f))
+                return invalid("_param", "Box half extents require 0.0001..10000 metres");
+        }
+        else if (desc._shape == EPhysics3DShape::kSphere || desc._shape == EPhysics3DShape::kCapsule)
+        {
+            if (!InRange(desc._radius, 1.0e-4f, 1.0e4f))
+                return invalid("_param.x", "Sphere/capsule radius requires 0.0001..10000 metres");
+            if (desc._shape == EPhysics3DShape::kCapsule && !InRange(desc._cylinder_half_height, 0.0f, 1.0e4f))
+                return invalid("_param.y", "Capsule cylinder half height requires 0..10000 metres");
+        }
+        else
+            return invalid("_type", "Unknown Physics3D shape");
+        if (desc._motion > EPhysics3DMotion::kKinematic)
+            return invalid("_motion", "Unknown Physics3D motion");
+        if (desc._layer > 31)
+            return invalid("_layer", "Collider layer must be 0..31");
+        if (!InRange(desc._linear_damping, 0.0f, 1.0f) || !InRange(desc._angular_damping, 0.0f, 1.0f))
+            return invalid("damping", "Body damping requires 0..1");
+        if (desc._continuous && (desc._motion != EPhysics3DMotion::kDynamic || desc._is_trigger))
+            return invalid("_continuous", "CCD requires a Dynamic solid body");
+        if (!InRange(desc._mass, desc._motion == EPhysics3DMotion::kStatic ? 0.0f : 1.0e-4f, 1.0e8f))
+            return invalid("_mass", "Mass outside supported range for motion");
+        if (!InRange(desc._friction, 0.0f, 10.0f))
+            return invalid("_friction", "Friction requires 0..10");
+        if (!InRange(desc._restitution, 0.0f, 1.0f))
+            return invalid("_restitution", "Restitution requires 0..1");
+        if (!InRange(desc._gravity_scale, -100.0f, 100.0f))
+            return invalid("_gravity_scale", "Gravity scale requires -100..100");
+        return {};
+    }
     Physics3DResult Physics3DWorld::CreateBody(const Physics3DBodyDesc &desc, Physics3DBodyHandle &handle)
     {
         handle = {};
@@ -361,14 +405,10 @@ namespace Ailu
         auto result = _impl->Lock(lock);
         if (!result) return result;
         JPH::Quat rotation;
-        if (!ValidPose(desc._pose, rotation) || !Bounded(desc._center, 1.0e4f) || !Finite(desc._half_extents) ||
-            !std::isfinite(desc._radius) || !std::isfinite(desc._cylinder_half_height) || desc._capsule_axis > EPhysics3DAxis::kZ ||
-            desc._motion > EPhysics3DMotion::kKinematic || desc._layer > 31 ||
-            !InRange(desc._linear_damping, 0.0f, 1.0f) || !InRange(desc._angular_damping, 0.0f, 1.0f) ||
-            (desc._continuous && (desc._motion != EPhysics3DMotion::kDynamic || desc._is_trigger)) ||
-            !InRange(desc._mass, desc._motion == EPhysics3DMotion::kStatic ? 0.0f : 1.0e-4f, 1.0e8f) ||
-            !InRange(desc._friction, 0.0f, 10.0f) || !InRange(desc._restitution, 0.0f, 1.0f) || !InRange(desc._gravity_scale, -100.0f, 100.0f))
-            return Error(EPhysics3DError::kInvalidArgument, "Invalid body pose/center/motion/mass/material/gravity; see Physics3D limits");
+        result = ValidateDescription(desc);
+        if (!result)
+            return result;
+        ToSdk(desc._pose, rotation);
         uint32_t slot_index = 0;
         while (slot_index < _impl->_slots.size() && (!_impl->_slots[slot_index]._id.IsInvalid() || _impl->_slots[slot_index]._generation == 0)) ++slot_index;
         if (slot_index == _impl->_slots.size()) return Error(EPhysics3DError::kCapacity, "World body capacity exhausted");

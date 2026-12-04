@@ -18,6 +18,8 @@ namespace Ailu
 
         Physics3DResult Initialize(Physics3DRuntime &runtime, const Physics3DWorldDesc &desc = {});
         void Shutdown();
+        // Numeric validation only; no SDK registration, allocation, World mutation or body creation.
+        static Physics3DResult ValidateDescription(const Physics3DBodyDesc &desc, std::string *property_path = nullptr);
         Physics3DResult CreateBody(const Physics3DBodyDesc &desc, Physics3DBodyHandle &handle);
         Physics3DResult DestroyBody(Physics3DBodyHandle handle);
         Physics3DResult Step(float fixed_delta_time); // kCapacity/kSdk may follow an advanced step; never automatically retry the same dt.

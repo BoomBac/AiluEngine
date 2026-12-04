@@ -1,0 +1,49 @@
+--- a/Editor/Src/Automation/AutomationWriteService.cpp
++++ b/Editor/Src/Automation/AutomationWriteService.cpp
+@@ -3,0 +4 @@
++#include "Automation/AutomationPhysicsService.h"
+@@ -16,0 +18,10 @@
++
++            AutomationResult ExecuteValidatedSceneMutation(const char *operation, const AutomationObject &arguments)
++            {
++                AutomationTransaction transaction;
++                AutomationTransactionOperation item;
++                item._operation = operation;
++                item._arguments = arguments;
++                transaction._operations.push_back(std::move(item));
++                return ExecuteManaged(MakeScope<TransactionCommand>(std::move(transaction), BuildDefaultTransactionBuilders()));
++            }
+@@ -165,0 +177,2 @@
++            if (AutomationPhysicsService::AffectsPhysics(target._component_type))
++                return ExecuteValidatedSceneMutation("scene.set_property", arguments);
+@@ -206,0 +220,2 @@
++            if (AutomationPhysicsService::AffectsPhysics(type_it->second.AsString()))
++                return ExecuteValidatedSceneMutation("scene.add_component", arguments);
+@@ -217,0 +233,2 @@
++            if (AutomationPhysicsService::AffectsPhysics(type_it->second.AsString()))
++                return ExecuteValidatedSceneMutation("scene.remove_component", arguments);
+@@ -244,2 +261 @@
+-            const String parent_string = ReadStringMember(arguments, "new_parent_guid");
+-            return ExecuteManaged(MakeScope<ReparentEntityCommand>(ActiveSceneGuid(), Guid(guid_it->second.AsString()), Guid(parent_string)));
++            return ExecuteValidatedSceneMutation("scene.reparent_entity", arguments);
+--- a/Editor/Src/Automation/AutomationTransaction.cpp
++++ b/Editor/Src/Automation/AutomationTransaction.cpp
+@@ -3,0 +4 @@
++#include "Automation/AutomationPhysicsService.h"
+@@ -259,0 +261,9 @@
++            if (scene != nullptr)
++            {
++                const auto validation = AutomationPhysicsService::ValidateTransaction(*scene, _transaction, _temp_results);
++                if (!validation._success)
++                {
++                    rollback();
++                    return {false, validation._error._code, validation._error._message};
++                }
++            }
+--- a/Editor/Inc/Automation/AutomationTransaction.h
++++ b/Editor/Inc/Automation/AutomationTransaction.h
+@@ -39,0 +40,4 @@
++            bool GetPropertyChange(AutomationPropertyChangedEvent &out) const override
++            {
++                return _executed.size() == 1 && _executed.front()->GetPropertyChange(out);
++            }

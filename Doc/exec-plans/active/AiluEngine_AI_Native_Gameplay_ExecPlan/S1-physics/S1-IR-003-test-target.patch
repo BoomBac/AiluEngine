@@ -1,0 +1,19 @@
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@ -1987,0 +1988,16 @@
++
++# S1 native physics authoring Automation acceptance; CPU-only, explicit shared-integration gate.
++add_executable(Physics3DAuthoringAutomationSmoke EXCLUDE_FROM_ALL Physics3DAuthoringAutomationSmoke.cpp)
++foreach(source IN ITEMS
++    Automation/AutomationPhysicsService Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes
++    Automation/AutomationJson Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
++    Automation/AutomationTransaction Automation/AutomationSceneCommands Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor
++    Inspector/ComponentInspectorFields Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
++    Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
++    target_sources(Physics3DAuthoringAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
++endforeach()
++ailu_configure_test_target(Physics3DAuthoringAutomationSmoke)
++add_custom_command(TARGET Physics3DAuthoringAutomationSmoke POST_BUILD
++    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:Physics3DAuthoringAutomationSmoke>"
++    VERBATIM)
++add_dependencies(ailu_test_targets Physics3DAuthoringAutomationSmoke)
