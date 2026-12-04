@@ -8,6 +8,7 @@
 #include "BuildPipeline/BuildAssetGraph.h"
 #include "Assets/AssetRegistry.h"
 #include "Automation/AutomationAnimationService.h"
+#include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationAssetService.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationContentService.h"
@@ -511,7 +512,7 @@ namespace
             const u64 previous_revision = scene->EditRevision();
             const auto result = set_property(path, value, previous_revision);
             Require(result._success && scene->EditRevision() > previous_revision,
-                    "public scene.set_property updates real Animator " + path + " code=" + result._error._code);
+                    "public scene.set_property updates real Animator " + path + " code=" + result._error._code + " message=" + result._error._message);
         }
         const auto assert_component = [&](const Scene &actual_scene, ECS::Entity actual_entity, StringView phase)
         {
@@ -872,6 +873,7 @@ int main(int argc, char **argv)
             AutomationAssetService::Register(service.Registry());
             AutomationWriteService::Register(service.Registry());
             AutomationAnimationService::Register(service.Registry());
+            AutomationAdapterRegistry::Get().Initialize();
             Require(service.Registry().Contains("animation.inspect") && service.Registry().Contains("animation.patch") &&
                         service.Registry().Contains("animation.validate") && service.Registry().Contains("scene.set_property"), "real methods register");
             if (reload)

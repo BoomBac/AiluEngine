@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M1 · BLOCKED (integrated CPU PASS with normal child exit; Editor shutdown recheck/shared bundle pending; binding fixture NOT_RUN), not PASS** — 2026-12-04.
+**M1 · VALIDATING (approved shared bundle applied; own new binding/Debug/Editor gates pending), not PASS** — 2026-12-04.
 S0 PASS confirmed, source audit and a domain-only implementation candidate prepared. Do not enter M2/M3.
 
 ## Progress
 
 | Gate | Scope | State | Commit / Evidence |
 | --- | --- | --- | --- |
-| M1 | Asset authoring, validation, patch and Animator binding | FAIL / BLOCKED | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
+| M1 | Asset authoring, validation, patch and Animator binding | VALIDATING | Integrated native PASS127 + Automation PASS146/29 exit0; Editor shutdown pending; new binding fixture NOT_RUN |
 | M2 | Runtime Snapshot, events and assertions | NOT_STARTED | M1 not PASS; milestone file not loaded |
 | M3 | Preview and domain loop | NOT_STARTED | M1/M2 not PASS; milestone file not loaded |
 
@@ -207,6 +207,31 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
   Scene/Prefab handler reopens are independent same-process disk loads, not new-process Scene/Prefab or public scene.add_component/Recipe asset_refs/visual validation.
 - RAII clears commands, closes the temporary Scene, and explicitly shuts down local Scenes before releasing their owners. No Update/Play/render or fabricated live handle.
   Source review/whitespace/160-column checks pass; all new binding assertions still require compilation and execution after shared delivery.
+
+## Approved shared delivery applied · 2026-12-04
+
+- Integration explicitly released shared-only commit `4ac5f63428100cb84f9fb38b353768b4f25aba76`, parent `2955a86a`, 28 shared files.
+  Reviewed its file scope; applied with `git cherry-pick -x` onto domain fixture checkpoint `650fa7c4` without conflicts.
+  Local applied SHA: `84ee2686613c3156558ab2578cae0f0babedc76d`. No shared source was independently edited by S2; no draft or temporary glue was applied.
+- The approved bundle supplies public dispatch/registration/test targets, scoped AssetEditor publication/reload lifecycle, preview dependency correction,
+  document-local historical event-kind decoding, official Clip library teardown, and Integration-owned Scene/transaction lifetime/rollback safety prerequisites.
+  Generated AssetDocument output is supplied by Integration; S2 did not hand-edit it.
+- Independently read third-round Editor receipt: 183 checks, fixture PASS, natural exit0, runtime restored and no session file left.
+  Integration also reports its default full build-debug PASS. These are Integration's context, not this worktree's new binding test results.
+- Own wrapper Check/Configure completed. Explicit build-debug targets AnimationAuthoringSmoke, AnimationAutomationSmoke, BuildAssetGraphSmoke are running.
+  Own evidence root: `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation/m1/local-20261204-04/`.
+  The audited artifact runner captures OS stdout/stderr and per-invocation HEAD/executable hash/exit receipts; no SDK or dependency setup/update.
+- New domain binding assertions, own full Debug and own Editor workflow still pending. M1 remains not PASS, M2/M3 untouched.
+
+## Own minimum build and first fixture run · 2026-12-04
+
+- Own wrapper Check/Configure and build-debug explicit AnimationAuthoringSmoke/AnimationAutomationSmoke/BuildAssetGraphSmoke targets **PASS** at `84ee2686`.
+  Own native AnimationAuthoringSmoke **PASS127**. Logs and executable-hash receipts are in local-20261204-04.
+- First own expanded Automation run **FAIL** at the first real scene.set_property with invalid_type, before the new persistence/closure or cold-child assertions.
+  Source diagnosis: CPU fixture omitted AutomationAdapterRegistry::Initialize; Editor's real bootstrap initializes it separately from service registration.
+  Resolve returned the uninitialized null component adapter despite a valid Animator descriptor. Preserve automation.log and its failed data directory.
+- Test bootstrap now invokes the existing adapter Initialize, with no production/global registration change or weaker assertion; failure text also includes the real message.
+  Rebuild only AnimationAutomationSmoke, use a fresh run label, then resume graph/default Debug/Editor gates if minimum checks pass.
 
 ## Next Step
 

@@ -373,3 +373,16 @@ Validation: minimal native oracle, real cold parent/child normal process exit, r
 No new compilation was started in S2 during Integration/S1's build window. Rollback: revert the shared call and domain API/test together, retain failing exit evidence.
 No temporary glue was applied. Shared provenance/validation_context will be recorded when Integration releases its source commit.
 Known follow-up: AddClip still keeps the first snapshot for a name; same-name live reload/cache replacement semantics are unchanged and not claimed here.
+
+
+## Approved shared bundle provenance · 2026-12-04
+
+Integration coordinator `01a24117-c99d-7863-9dda-89df4b0fa64b` explicitly released
+`4ac5f63428100cb84f9fb38b353768b4f25aba76` (parent `2955a86a`, shared-only 28 files).
+S2 reviewed the scope and used `git cherry-pick -x` on `650fa7c4`, producing local `84ee2686613c3156558ab2578cae0f0babedc76d` without conflicts.
+This replaces the pending-delivery state of IR001/002/003/004/006/007; IR005 domain reflection/codegen is already in the domain history.
+No temporary glue or draft patch was applied. Common Scene/transaction safety hunks and generated AssetDocument output are Integration-owned approved bundle content.
+
+Integration validation context: own integration-shared project/runtime/binaries, third-round native127, Automation parent146/child29 with natural exit0,
+real hidden Editor183/natural exit0 and default full build-debug PASS. Evidence root `integration-shared/m1-shared-20261204-03`.
+S2 must still validate its own current source (including the later binding fixture) using its manifest/tests/runtime and wrapper; integration PASS is not M1 acceptance.
