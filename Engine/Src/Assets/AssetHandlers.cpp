@@ -2855,7 +2855,7 @@ Scope<Asset> BlendSpaceAssetHandler::Load(const AssetLoadContext &context)
     blend_space->XRange(doc._x_range);
     blend_space->YRange(doc._y_range);
     blend_space->Is2D(doc._is_2d);
-    std::sort(blend_space->Samples().begin(), blend_space->Samples().end(),
+    std::stable_sort(blend_space->Samples().begin(), blend_space->Samples().end(),
               [](const BlendSpaceSample &lhs, const BlendSpaceSample &rhs)
               { return lhs._position.x < rhs._position.x; });
 
