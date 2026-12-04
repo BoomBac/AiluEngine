@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**Execution STOPPED_BY_USER / handoff-only (2026-12-05):** 用户要求三个领域在最近安全检查点停止、整理交接与恢复提示词。三者已确认停止新增工作。此前继续推进/构建窗口通知不再生效；恢复须用户明确指示。当前只收集各owner交接，不新增实现、编译、测试或Editor启动。Gate历史成绩保持原状，不因停止而补记PASS。
+**Execution STOPPED_BY_USER / handoff-only (2026-12-05):** 用户要求三个领域在最近安全检查点停止、整理交接与恢复提示词。三者已确认停止新增工作。此前继续推进/构建窗口通知不再生效；恢复须用户明确指示。三个owner交接已落盘并核对实际HEAD；不新增实现、编译、测试或Editor启动。Gate历史成绩保持原状，不因停止而补记PASS。
 
 S0-M0 **PASS**。当前：S1/S2 的 M1 交付验证与领域修复；S3 M1 **PASS (approved_glue)**，已允许其独立 M2。S4 未启动。已发布共享 SHA、当前 blocker 和证据见 [shared-m1-repair.md](shared-m1-repair.md) 及 integration-reviews。用户最新要求：合批修改、减少中间编译、只做必要正确性测试。
 
@@ -11,9 +11,9 @@ S0-M0 **PASS**。当前：S1/S2 的 M1 交付验证与领域修复；S3 M1 **PAS
 | Gate | State | Commit / Evidence |
 | --- | --- | --- |
 | S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
-| S1-M1/M2/M3 | M1 VALIDATING / M2-M3 NOT_STARTED | 事务bundle574d已应用验证；新增自动Mesh/MCP bundle704075d6已发布，owner执行合并公开验收 |
-| S2-M1/M2/M3 | M1 NEEDS_CHANGE / M2-M3 NOT_STARTED | shared4ac5f634已应用；a7e8验证通过，但领域patch元数据/transition优先级/event顺序三项审查需修；Script回归待补 |
-| S3-M1/M2/M3 | M1 PASS approved_glue / M2 AUTHORIZED / M3 NOT_STARTED | 270b7c5a（parent ab52），120/42/69与既有native/cold验收，最终freeze复核通过；审批20716d18 |
+| S1-M1/M2/M3 | M1 REVIEW_PENDING / STOPPED / M2-M3 NOT_STARTED | HEAD 0f120297；463/84/13与公开放置、fit、冷加载、原生控件证据已记录；最终review/freeze未放行 |
+| S2-M1/M2/M3 | M1 VALIDATING / FAILED_RECIPE_ORACLE / STOPPED / M2-M3 NOT_STARTED | HEAD b84cd7cf；元数据/优先级/event/Script/Blend专项已通过；最终Recipe负例edit revision4→5、asset8→18，完整后状态比较NOT_RUN |
+| S3-M1/M2/M3 | M1 PASS approved_glue / M2 SOURCE_ONLY STOPPED / M3 NOT_STARTED | HEAD 270b7c5a；M2未提交且未编译/运行；7份approved glue已应用，19个shared文件必须保留且排除领域提交 |
 | S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
 | S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
 
@@ -86,12 +86,19 @@ SDK inventory 文件 SHA256：`89D53E09769EFCEBAC588B3973F551A9277A0A18D2ABF6641
 
 ## Blockers
 
-无 S0 blocker。所有领域 M1 尚未通过。S1/S2 的共享修正与 commit 仍待接手协调者；S3 001/A/修订B 仅批准本地 glue 验证，A 边界测试和 B 负例等验收仍待完成。见 [integration-decisions.md](integration-decisions.md)。
+当前因用户停止指令暂停，不以暂停代表验收通过。S1待最终review，尤其测试target的BuildIdentity重链导致Engine DLL与最近native测试不是同一字节，生产源码等价已单独记录。S2最终Recipe负例存在edit/asset revision变化且完整后状态比较未执行；不得削弱断言或声称回滚通过。S3 M1已PASS，M2源码与IR005 glue均未编译/运行；批准本地验证不等于M2通过。
 
 ## Next Step
 
-按用户要求交接：新协调者先读 [HANDOFF.md](HANDOFF.md) 和最新 integration-reviews，核对各领域当前状态后继续。下表保留实际路径；原始独立会话提示见 agent-start.md。
-每个 Agent 先读取根契约/进度及自己的当前 milestone，检查 manifest/HEAD/Check，再开始自己的 M1。
+保持停止，直到用户明确恢复。恢复者先读本树AGENTS.md和下列领域最新HANDOFF，再按其Resume Protocol核对实际HEAD/dirty、provenance和当前门禁；原始 [HANDOFF.md](HANDOFF.md) 是早期快照，不能覆盖最新状态。减少中间编译，只为具体修改/失败/未解决风险执行必要正确性验证，不自动重复全量构建或Editor/capture。
+
+三个owner确认自己的Editor/MCP/测试进程均已结束、runtime/session已恢复或清理、资源锁释放；暂存区均空。只读Git核对与交接全文相符：
+
+- Physics：`0f1202973f6b28d60ebe16b5089e9d1a91ccba13`。保留managed presets及未提交交接/进度/矩阵/IR文档。交接：[S1 HANDOFF](F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-physics/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/S1-physics/HANDOFF.md)。
+- Animation：`b84cd7cf52dfc13611c93e2eeada0bc7321e6f8d`。保留managed presets及未提交交接/进度，无产品源码WIP。交接：[S2 HANDOFF](F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-animation/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/S2-animation/HANDOFF.md)。
+- UI：`270b7c5ad4889ab08f78b4e9bcef2dc6243b1797`。保留全部M2自有dirty/new文件、19个approved shared文件、managed presets及提案材料；现有binary仍是M1 freeze03，不能用来宣称M2通过。交接：[S3 HANDOFF](F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui/Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/S3-ui/HANDOFF-20261205.md)。
+
+下表保留实际路径；恢复提示词已由各owner回报，具体未完成项以最新HANDOFF为准。
 
 | Task | 实际 Worktree | 分支 |
 | --- | --- | --- |
