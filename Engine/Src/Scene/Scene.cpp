@@ -726,13 +726,15 @@ namespace Ailu::SceneManagement
 
     bool Scene::RestoreHierarchy(ECS::Entity child, const ECS::CHierarchy &before, const Transform *local_transform)
     {
+        if (!_register.IsAlive(child) || child == _scene_root || before._prev_sibling == child || before._next_sibling == child)
+            return false;
         auto *hierarchy = _register.GetComponent<ECS::CHierarchy>(child);
         auto *transform = _register.GetComponent<ECS::TransformComponent>(child);
-        if (!_register.IsAlive(child) || child == _scene_root || hierarchy == nullptr || (local_transform != nullptr && transform == nullptr))
+        if (hierarchy == nullptr || (local_transform != nullptr && transform == nullptr))
             return false;
-        auto *parent = _register.GetComponent<ECS::CHierarchy>(before._parent);
-        auto *previous = _register.GetComponent<ECS::CHierarchy>(before._prev_sibling);
-        auto *next = _register.GetComponent<ECS::CHierarchy>(before._next_sibling);
+        auto *parent = _register.IsAlive(before._parent) ? _register.GetComponent<ECS::CHierarchy>(before._parent) : nullptr;
+        auto *previous = _register.IsAlive(before._prev_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._prev_sibling) : nullptr;
+        auto *next = _register.IsAlive(before._next_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._next_sibling) : nullptr;
         if (before._parent == ECS::kInvalidEntity)
         {
             if (before._prev_sibling != ECS::kInvalidEntity || before._next_sibling != ECS::kInvalidEntity)
@@ -782,7 +784,7 @@ namespace Ailu::SceneManagement
         }
         if (local_transform != nullptr)
         {
-            transform->_local_transform = *local_transform;
+            transform->SetLocalTransform(*local_transform);
             transform->_local_dirty = true;
             transform->_world_dirty = true;
         }
