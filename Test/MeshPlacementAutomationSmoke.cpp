@@ -1,0 +1,400 @@
+#include "Assets/Asset.h"
+#include "Automation/AutomationCommand.h"
+#include "Automation/AutomationJson.h"
+#include "Automation/AutomationService.h"
+#include "Automation/AutomationWriteService.h"
+#include "Common/Selection.h"
+#include "Common/Undo.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Script/ScriptSystem.h"
+#include "Render/Camera.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
+#include "Render/RenderPipeline.h"
+#include "Scene/Scene.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace Ailu;
+using namespace Ailu::Editor;
+using namespace Ailu::SceneManagement;
+namespace fs = std::filesystem;
+
+namespace Ailu::Editor
+{
+    CommandManager *g_pCommandMgr = nullptr;
+}
+
+namespace
+{
+    u32 s_checks = 0u;
+
+    class PlacementPipeline final : public Render::RenderPipeline
+    {
+    };
+
+    void Require(bool condition, const char *message)
+    {
+        ++s_checks;
+        std::ofstream("checks.txt", std::ios::app) << (condition ? "PASS " : "FAIL ") << message << '\n';
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+
+    AutomationValue Numbers(std::initializer_list<f64> values)
+    {
+        AutomationArray result;
+        for (f64 value: values)
+        {
+            result.emplace_back(value);
+        }
+        return AutomationValue(std::move(result));
+    }
+
+    AutomationResult Invoke(EditorAutomationService &service, StringView method, const AutomationObject &arguments, bool writable = true)
+    {
+        const auto policy = writable ? AutomationPermissionSet::All() : AutomationPermissionSet::ReadOnly();
+        EditorAutomationContext context;
+        context._registry = &service.Registry();
+        context._policy = &policy;
+        return service.Registry().Invoke(method, context, arguments);
+    }
+
+    AutomationObject Arguments(const Scene &scene, const Asset &mesh)
+    {
+        return {{"scene_guid", AutomationValue(scene.AssetGuid().ToString())},
+                {"expected_scene_revision", AutomationValue(scene.EditRevision())},
+                {"mesh_guid", AutomationValue(mesh.GetGuid().ToString())}};
+    }
+
+    void Reject(EditorAutomationService &service, Scene &scene, AutomationObject arguments, const char *message, bool writable = true)
+    {
+        const auto revision = scene.EditRevision();
+        const auto structure = scene.StructureRevision();
+        const auto entities = scene.EntityView();
+        const auto selection = Selection::SelectedEntities();
+        const auto undo = EditorCommandManager::Get().UndoCount();
+        const auto redo = EditorCommandManager::Get().RedoCount();
+        const auto result = Invoke(service, "scene.place_mesh", arguments, writable);
+        Require(!result._success && !result._error._code.empty() && scene.EditRevision() == revision && scene.StructureRevision() == structure &&
+                        scene.EntityView() == entities && Selection::SelectedEntities() == selection && EditorCommandManager::Get().UndoCount() == undo &&
+                        EditorCommandManager::Get().RedoCount() == redo,
+                message);
+    }
+
+    Ref<Render::Mesh> MakeMesh(const String &name)
+    {
+        auto mesh = MakeRef<Render::Mesh>(name);
+        const std::array<Vector3f, 3> vertices{Vector3f(-2.0f, -1.0f, 0.0f), Vector3f(3.0f, -1.0f, 0.0f), Vector3f(0.0f, 4.0f, 0.0f)};
+        const std::array<u32, 3> indices{0u, 1u, 2u};
+        const AABB bounds(Vector3f(-2.0f, -1.0f, 0.0f), Vector3f(3.0f, 4.0f, 0.0f));
+        const std::array<AABB, 2> all_bounds{bounds, bounds};
+        mesh->SetVertices(vertices);
+        mesh->SetVerticesCount(3u);
+        mesh->AddSubmesh(indices);
+        mesh->SetBounds(all_bounds);
+        return mesh;
+    }
+
+    void Run()
+    {
+        auto &resources = ResourceMgr::Get();
+        auto &scenes = SceneMgr::Get();
+        auto &commands = EditorCommandManager::Get();
+        Require(!resources.IsCpuOnly(), "real Application owns graphics-capable authored Scene loading; no CPU guard bypass");
+        EditorAutomationService automation;
+        automation.Initialize();
+        AutomationWriteService::Register(automation.Registry());
+        const auto *method = automation.Registry().Find("scene.place_mesh");
+        Require(method != nullptr && method->_permission == EAutomationPermission::kSafeWrite && method->_run_mode == EAutomationRunMode::kEdit,
+                "public registry describes safe-write Edit-only mesh placement");
+
+        const String first_path = "project://Scenes/PlacementA.almap", second_path = "project://Scenes/PlacementB.almap";
+        auto first = MakeRef<Scene>("PlacementA", false);
+        auto second = MakeRef<Scene>("PlacementB", false);
+        Asset *first_asset = resources.CreateAsset(first_path, first);
+        Asset *second_asset = resources.CreateAsset(second_path, second);
+        Require(first_asset != nullptr && second_asset != nullptr, "register actual project Scene owners");
+        first->SetAssetGuid(first_asset->GetGuid());
+        second->SetAssetGuid(second_asset->GetGuid());
+        Require(resources.SaveAsset(first_asset) && resources.SaveAsset(second_asset), "Scene fixtures use real normal save handlers");
+        Require(scenes.OpenScene(first_path).get() == first.get(), "normal SceneMgr OpenScene activates registered authored owner");
+
+        auto material = MakeRef<Render::Material>(nullptr, "PlacementFallback");
+        Asset *material_asset = resources.CreateAsset("project://Materials/PlacementFallback.alasset", material);
+        auto mesh = MakeMesh("PlacementMesh");
+        Asset *mesh_asset = resources.CreateAsset("project://Mesh/PlacementMesh.alasset", mesh);
+        auto empty_mesh = MakeRef<Render::Mesh>("PlacementUnready");
+        Asset *empty_asset = resources.CreateAsset("project://Mesh/PlacementUnready.alasset", empty_mesh);
+        Require(material_asset != nullptr && mesh_asset != nullptr && empty_asset != nullptr, "normal registration supplies real Mesh/Material metadata");
+        const auto old_checker = Render::Material::s_checker;
+        struct CheckerGuard
+        {
+            std::weak_ptr<Render::Material> _before;
+            ~CheckerGuard() { Render::Material::s_checker = _before; }
+        } checker_guard{old_checker};
+        Render::Material::s_checker = material;
+        const auto anchor = first->AddObject("SelectionAnchor");
+        Selection::RemoveSlection();
+        Selection::SetSelection(anchor);
+        commands.Clear();
+
+        Reject(automation, *first, Arguments(*first, *mesh_asset), "read-only policy denies placement with no Scene/history/selection change", false);
+        const auto reject_field = [&](const char *field, AutomationValue value, const char *message)
+        {
+            auto arguments = Arguments(*first, *mesh_asset);
+            arguments[field] = std::move(value);
+            Reject(automation, *first, std::move(arguments), message);
+        };
+        reject_field("unknown", AutomationValue(true), "unknown placement field rejects atomically");
+        reject_field("name", AutomationValue(3), "numeric name rejects atomically");
+        reject_field("name", AutomationValue{}, "null name rejects atomically");
+        reject_field("select_created", AutomationValue{}, "null select_created rejects atomically");
+        reject_field("select_created", AutomationValue("yes"), "string select_created rejects atomically");
+        reject_field("mesh_guid", AutomationValue{}, "null Mesh GUID rejects atomically");
+        reject_field("mesh_guid", AutomationValue("malformed"), "malformed Mesh GUID rejects atomically");
+        reject_field("mesh_guid", AutomationValue(Guid::Generate().ToString()), "unregistered Mesh GUID rejects atomically");
+        reject_field("mesh_guid", AutomationValue(material_asset->GetGuid().ToString()), "registered non-Mesh type rejects atomically");
+        reject_field("mesh_guid", AutomationValue(empty_asset->GetGuid().ToString()), "unready Mesh geometry rejects atomically");
+        reject_field("scene_guid", AutomationValue(second->AssetGuid().ToString()), "wrong authored Scene identity rejects atomically");
+        reject_field("expected_scene_revision", AutomationValue(first->EditRevision() + 1u), "stale revision rejects atomically");
+        reject_field("expected_scene_revision", AutomationValue(-1), "negative revision rejects atomically");
+        reject_field("position", Numbers({1.0, 2.0}), "short position rejects atomically");
+        reject_field("position", Numbers({0.0, std::numeric_limits<f64>::infinity(), 0.0}), "infinite position rejects atomically");
+        reject_field("position", Numbers({0.0, std::numeric_limits<f64>::quiet_NaN(), 0.0}), "NaN position rejects atomically");
+        reject_field("position", Numbers({std::numeric_limits<f64>::max(), 0.0, 0.0}), "float overflow position rejects atomically");
+        reject_field("rotation", Numbers({0.0, 0.0, 0.0, 0.0}), "zero quaternion rejects atomically");
+        reject_field("scale", Numbers({1.0, 0.0, 1.0}), "zero scale rejects atomically");
+        reject_field("scale", Numbers({1.0, -1.0, 1.0}), "negative scale rejects atomically");
+        auto ambiguous = Arguments(*first, *mesh_asset);
+        ambiguous.emplace("mesh_path", AutomationValue(mesh_asset->_asset_path));
+        Reject(automation, *first, ambiguous, "simultaneous GUID and URI reject atomically");
+        auto missing = Arguments(*first, *mesh_asset);
+        missing.erase("mesh_guid");
+        Reject(automation, *first, missing, "missing Mesh reference rejects atomically");
+        missing.emplace("mesh_path", AutomationValue{});
+        Reject(automation, *first, missing, "null Mesh path rejects atomically");
+        missing["mesh_path"] = AutomationValue("F:/unregistered.alasset");
+        Reject(automation, *first, missing, "native absolute path rejects atomically");
+        Render::Material::s_checker.reset();
+        Reject(automation, *first, Arguments(*first, *mesh_asset), "missing embedded and fallback material rejects before entity mutation");
+        Render::Material::s_checker = material;
+
+        auto arguments = Arguments(*first, *mesh_asset);
+        arguments.emplace("name", AutomationValue("PlacedByGuid"));
+        arguments.emplace("position", Numbers({7.0, 8.0, 9.0}));
+        arguments.emplace("rotation", Numbers({0.0, 0.0, 1.0, 0.0}));
+        arguments.emplace("scale", Numbers({2.0, 3.0, 4.0}));
+        arguments.emplace("select_created", AutomationValue(false));
+        const auto before_revision = first->EditRevision();
+        const auto placed = Invoke(automation, "scene.place_mesh", arguments);
+        Require(placed._success && placed._data.IsObject(), "GUID placement succeeds through real public registry and command manager");
+        const auto &data = placed._data.AsObject();
+        const Guid placed_guid(data.at("entity_guid").AsString());
+        const auto entity = first->FindEntity(placed_guid);
+        Require(placed_guid.IsValid() && entity != ECS::kInvalidEntity && data.at("mesh_guid").AsString() == mesh_asset->GetGuid().ToString() &&
+                        data.at("source").AsString() == "authored" && data.at("scene_guid").AsString() == first->AssetGuid().ToString() &&
+                        data.at("scene_revision").AsUInt() == first->EditRevision(),
+                "placement response identifies actual authored entity, Mesh and revision");
+        const auto *component = first->GetRegister().GetComponent<ECS::StaticMeshComponent>(entity);
+        const auto *transform = first->GetRegister().GetComponent<ECS::TransformComponent>(entity);
+        Require(component != nullptr && component->_p_mesh == mesh && component->_p_mats.size() == 1u && component->_p_mats[0] == material &&
+                        component->_transformed_aabbs.size() == 2u,
+                "real StaticMesh component owns selected Mesh, fallback and correctly sized bounds");
+        Require(transform != nullptr && transform->_local_transform._position == Vector3f(7, 8, 9) && transform->_local_transform._scale == Vector3f(2, 3, 4) &&
+                        transform->_local_transform._rotation.z == 1.0f && transform->_local_transform._rotation.w == 0.0f,
+                "actual local transform matches requested position, rotation and scale");
+        Require(first->GetRegister().GetComponent<ECS::TagComponent>(entity)->_name == "PlacedByGuid" && first->EditRevision() > before_revision &&
+                        commands.UndoCount() == 1u && commands.RedoCount() == 0u,
+                "placement sets native name/revision and exactly one history entry");
+        Require(Selection::SelectedEntities().size() == 1u && Selection::FirstEntity() == anchor && !data.at("selected").AsBool(),
+                "select_created=false preserves actual prior native selection");
+
+        auto by_path = Arguments(*first, *mesh_asset);
+        by_path.erase("mesh_guid");
+        by_path.emplace("mesh_path", AutomationValue(mesh_asset->_asset_path));
+        const auto placed_path = Invoke(automation, "scene.place_mesh", by_path);
+        Require(placed_path._success, "URI placement uses the same registered Mesh");
+        const Guid path_guid(placed_path._data.AsObject().at("entity_guid").AsString());
+        auto path_entity = first->FindEntity(path_guid);
+        Require(path_guid != placed_guid && Selection::SelectedEntities().size() == 1u && Selection::FirstEntity() == path_entity &&
+                        placed_path._data.AsObject().at("selected").AsBool() && commands.UndoCount() == 2u,
+                "default selection chooses the new actual entity and placement appends one history entry");
+        const auto unrelated = first->AddObject("AlreadyPendingDeletion");
+        first->RemoveObject(unrelated);
+        Require(Invoke(automation, "editor.undo", {})._success && first->IsEntityPendingDelete(path_entity) && first->GetRegister().IsAlive(unrelated) &&
+                        Selection::SelectedEntities().empty(),
+                "public Undo schedules own deletion, removes selection and does not flush unrelated pending work");
+        const auto undo_revision = first->EditRevision();
+        const auto early_redo = Invoke(automation, "editor.redo", {});
+        Require(!early_redo._success && early_redo._error._code == AutomationErrors::kEditorNotReady && first->EditRevision() == undo_revision &&
+                        commands.UndoCount() == 1u && commands.RedoCount() == 1u,
+                "early Redo remains retryable until the normal deletion boundary");
+        first->FixedUpdate(0.0f);
+        Require(first->FindEntity(path_guid) == ECS::kInvalidEntity && !first->GetRegister().IsAlive(unrelated),
+                "actual Scene FixedUpdate processes both queued deletions");
+        Require(Invoke(automation, "editor.redo", {})._success, "public Redo succeeds after the normal deletion boundary");
+        const auto redone = first->FindEntity(path_guid);
+        Require(redone != ECS::kInvalidEntity && redone != path_entity && first->GetEntityGuid(redone) == path_guid &&
+                        first->GetRegister().GetComponent<ECS::StaticMeshComponent>(redone)->_p_mesh == mesh && commands.UndoCount() == 2u &&
+                        commands.RedoCount() == 0u,
+                "Redo recreates real Mesh ownership with the exact persistent identity and a fresh runtime handle");
+
+        scenes.OpenScene(second_path);
+        const auto first_revision = first->EditRevision(), second_revision = second->EditRevision();
+        Require(!Invoke(automation, "editor.undo", {})._success && first->EditRevision() == first_revision && second->EditRevision() == second_revision,
+                "scene switch cannot redirect placement Undo into a different owner");
+        scenes.OpenScene(first_path);
+        scenes.EnterSimulateMode();
+        Require(scenes.IsSimulating(), "real SceneMgr enters Simulate");
+        Reject(automation, *first, Arguments(*first, *mesh_asset), "Simulate rejects authored placement without mutation");
+        Require(!Invoke(automation, "editor.undo", {})._success, "Simulate rejects placement Undo");
+        scenes.ExitSimulateMode();
+        scenes.EnterPlayMode();
+        Require(scenes.IsPlaying(), "real SceneMgr enters Play");
+        Reject(automation, *first, Arguments(*first, *mesh_asset), "Play rejects authored placement without mutation");
+        Require(!Invoke(automation, "editor.undo", {})._success, "Play rejects placement Undo");
+        scenes.ExitPlayMode();
+        auto temporary = MakeRef<Scene>("Temporary", false);
+        scenes.OpenTemporaryScene(temporary);
+        Reject(automation, *first, Arguments(*first, *mesh_asset), "temporary scene cannot mutate the original authored scene");
+        scenes.CloseTemporaryScene();
+
+        auto replacement = MakeRef<Scene>("Replacement", false);
+        Asset *replacement_asset = resources.CreateAsset(first_path, replacement);
+        Require(replacement_asset != nullptr && replacement_asset->GetGuid() == first->AssetGuid(), "normal asset replacement preserves persistent Scene GUID");
+        replacement->SetAssetGuid(replacement_asset->GetGuid());
+        const auto replacement_entity = replacement->AddObject("SameGuidDifferentOwner", path_guid);
+        const auto replacement_revision = replacement->EditRevision();
+        Require(!Invoke(automation, "editor.undo", {})._success && first->FindEntity(path_guid) == redone &&
+                        replacement->FindEntity(path_guid) == replacement_entity && replacement->EditRevision() == replacement_revision,
+                "same-GUID Scene replacement cannot redirect old command into its replacement entity");
+        const auto lifetime = first->LifetimeReference();
+        SceneShutdownContext shutdown;
+        shutdown._scripts = &ScriptSystem::Get();
+        scenes.ShutdownScenes(shutdown);
+        first.reset();
+        Require(lifetime.expired() || lifetime.lock()->_scene == nullptr, "original placement owner has truly ended its lifetime");
+        scenes.OpenScene(second_path);
+        Require(!Invoke(automation, "editor.undo", {})._success && second->EditRevision() == second_revision,
+                "expired placement owner rejects retry without changing a different active scene");
+        commands.Clear();
+        Selection::RemoveSlection();
+    }
+
+    fs::path OutputRoot(int argc, char **argv)
+    {
+        fs::path requested, expected;
+        for (int index = 1; index < argc; ++index)
+        {
+            const StringView argument(argv[index]);
+            if (argument == "--expected-tests" && expected.empty() && index + 1 < argc)
+            {
+                expected = argv[++index];
+            }
+            else if (requested.empty() && !argument.starts_with("--"))
+            {
+                requested = argv[index];
+            }
+            else
+            {
+                throw std::invalid_argument("usage: MeshPlacementAutomationSmoke <fresh-run> --expected-tests <manifest.tests>");
+            }
+        }
+        if (requested.empty() || !expected.is_absolute())
+        {
+            throw std::invalid_argument("explicit run and absolute task manifest.tests are required");
+        }
+        const fs::path suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
+        const fs::path allowed = fs::weakly_canonical(expected);
+        const String task = allowed.lexically_relative(suite).generic_string();
+        if (task.empty() || task.front() < 'a' || task.front() > 'z' || task.size() > 40u || !fs::is_directory(allowed) ||
+            !std::all_of(task.begin(), task.end(), [](char value) { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; }))
+        {
+            throw std::invalid_argument("expected-tests must be the canonical suite/<single-task> root");
+        }
+        const auto root = fs::weakly_canonical(fs::absolute(requested));
+        const auto relative = root.lexically_relative(allowed);
+        const auto project_relative = root.lexically_relative(allowed / "project");
+        const bool in_project = !project_relative.empty() && !project_relative.is_absolute() && *project_relative.begin() != "..";
+        if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || root == allowed || in_project || fs::exists(root))
+        {
+            throw std::invalid_argument("run must be fresh, strictly below own task tests, and outside its project");
+        }
+        std::cout << "MeshPlacementAutomationSmoke expected_tests=" << allowed.generic_string() << " run_root=" << root.generic_string() << '\n';
+        return root;
+    }
+}// namespace
+
+int main(int argc, char **argv)
+{
+    fs::path root;
+    try
+    {
+        root = OutputRoot(argc, argv);
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << error.what() << '\n';
+        return 2;
+    }
+    fs::create_directories(root / "project/Assets/Scenes");
+    fs::current_path(root);
+    const fs::path project_file = root / "project/MeshPlacement.ailuproject", config_file = root / "EngineConfig.json";
+    std::ofstream(project_file) << R"({"_file_version":1,"_project_name":"MeshPlacement","_project_guid":"06414ef6-7f68-4c2c-8723-d39ae12e802f"})";
+    std::ofstream(config_file) << R"({"None":0,"Default":1,"All":4294967295,"isMultiThreadRender":false,"enable_graphics_job":false})";
+    LogMgr::Init();
+    Application::SetEngineConfigPath(config_file.wstring());
+    Application app;
+    ApplicationInitContext init;
+    init._project_file_path = project_file.wstring();
+    init._enable_audio = false;
+    init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+    ApplicationDesc desc;
+    desc._window_width = desc._gameview_width = 320u;
+    desc._window_height = desc._gameview_height = 180u;
+    if (app.Initialize(desc, init) != 0)
+    {
+        LogMgr::Shutdown();
+        return 3;
+    }
+    app.SetMultiThreadRendering(false);
+    auto pipeline = MakeScope<PlacementPipeline>();
+    Render::RenderPipeline::Register(pipeline.get());
+    String failure;
+    try
+    {
+        Run();
+    }
+    catch (const std::exception &error)
+    {
+        failure = error.what();
+        std::cerr << "FAIL: " << failure << '\n';
+    }
+    EditorCommandManager::Get().Clear();
+    Selection::RemoveSlection();
+    Render::Camera::sCurrent = Render::Camera::sMain = nullptr;
+    Render::RenderPipeline::Register(nullptr);
+    pipeline.reset();
+    app.Finalize();
+    LogMgr::Shutdown();
+    std::ofstream(root / "report.json") << AutomationJson::Write(
+            AutomationValue(AutomationObject{{"passed", AutomationValue(failure.empty())},
+                                             {"checks", AutomationValue(s_checks)},
+                                             {"failure", AutomationValue(failure)},
+                                             {"host", AutomationValue("real Application / hidden graphics")},
+                                             {"visual_acceptance", AutomationValue(false)}}));
+    std::cout << "MeshPlacementAutomationSmoke " << (failure.empty() ? "PASS" : "FAIL") << " (" << s_checks << " checks)\n";
+    return failure.empty() ? 0 : 1;
+}
