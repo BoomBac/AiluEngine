@@ -10,6 +10,7 @@
 #include "Automation/AgentDockService.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationEditorService.h"
@@ -802,6 +803,7 @@ namespace Ailu
                 AutomationSceneService::Register(_automation_service->Registry());
                 AutomationAssetService::Register(_automation_service->Registry());
                 AutomationContentService::Register(_automation_service->Registry());
+                AutomationAnimationService::Register(_automation_service->Registry());
                 AutomationVfxService::Register(_automation_service->Registry(),
                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
                                                {
