@@ -4,6 +4,8 @@
 
 #include "Automation/AutomationCommand.h"
 
+#include <optional>
+
 namespace Ailu
 {
     namespace Editor
@@ -25,7 +27,7 @@ namespace Ailu
             String _component_type;
         };
 
-        // Remove a component from an entity by stable type name; undo re-adds it.
+        // Remove a component; the 3D physics path retains its complete value and enabled state for undo.
         class RemoveComponentCommand final : public IEditorCommand
         {
         public:
@@ -40,6 +42,9 @@ namespace Ailu
             Guid _scene_guid;
             Guid _entity_guid;
             String _component_type;
+            std::optional<ECS::CRigidBody> _rigid_body;
+            std::optional<ECS::CCollider> _collider;
+            bool _enabled = true;
         };
 
         // Create an empty entity; undo removes it. Reports its guid as a temp result.

@@ -113,9 +113,16 @@ namespace Ailu
             const ComponentEditorInfo *info = FindComponentInfo(_component_type);
             if (info == nullptr)
                 return {false, AutomationErrors::kComponentNotFound, "component type is not supported"};
-            if (!info->_has_component(scene->GetRegister(), entity))
+            auto &registry = scene->GetRegister();
+            if (!info->_has_component(registry, entity))
                 return {false, AutomationErrors::kCommandFailed, "entity does not have the component"};
-            info->_remove_component(scene->GetRegister(), entity);
+            // These components are value-only. SDK bodies belong to Physics3DSystem, never to this snapshot.
+            if (_component_type == ECS::CRigidBody::StaticTypeName())
+                _rigid_body = *registry.GetComponent<ECS::CRigidBody>(entity);
+            else if (_component_type == ECS::CCollider::StaticTypeName())
+                _collider = *registry.GetComponent<ECS::CCollider>(entity);
+            _enabled = info->_is_enabled ? info->_is_enabled(registry, entity) : true;
+            info->_remove_component(registry, entity);
             scene->MarkStructureChanged();
             return {true, "", ""};
         }
@@ -131,7 +138,16 @@ namespace Ailu
             const ComponentEditorInfo *info = FindComponentInfo(_component_type);
             if (info == nullptr)
                 return {false, AutomationErrors::kComponentNotFound, "component type is not supported"};
-            info->_add_component(scene->GetRegister(), entity);
+            auto &registry = scene->GetRegister();
+            if (info->_has_component(registry, entity))
+                return {false, AutomationErrors::kCommandFailed, "component was already restored or replaced"};
+            info->_add_component(registry, entity);
+            if (_rigid_body)
+                *registry.GetComponent<ECS::CRigidBody>(entity) = *_rigid_body;
+            else if (_collider)
+                *registry.GetComponent<ECS::CCollider>(entity) = *_collider;
+            if (info->_set_enabled)
+                info->_set_enabled(registry, entity, _enabled);
             scene->MarkStructureChanged();
             return {true, "", ""};
         }

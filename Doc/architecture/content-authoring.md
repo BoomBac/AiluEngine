@@ -263,3 +263,9 @@ The public Empty template includes `Config/BuildProfiles.json` with `windows_dev
 `project://Scenes/Main.almap`, strict dynamic-reference policy, compatibility shader policy and an empty `additionalAssets` list.
 `CreateProjectFromTemplate` copies this configuration with the template. A newly authored project can therefore use the existing Build window or
 AiluBuild profile directly; normal typed script references form the closure without hand-editing a new project's profile or asset database.
+
+## Transaction recovery
+
+Editor command errors retain structured Automation details. Transactions undo all completed children in reverse order; only a completely restored rollback resets the old edit revision. A partial rollback returns the original cause plus `state_restored:false`, per-operation `rollback_failures` and `undone_operation_indices` for that attempt. The actual mutation revision remains visible. History retains incomplete execution only for recovery; completing that recovery does not make the failed transaction redoable. Partial Undo retries skip already undone children. Transactions bind the original Scene weak lifetime, instance and GUID, rejecting a different active instance.
+
+Removal of CRigidBody/CCollider retains their prior value and enabled state. These ECS structs contain no SDK handle; Physics3DSystem owns native bodies. Restoration bypasses new-authoring validation for the captured component, while public scalar writers stay strict. A malformed old scalar that its writer cannot restore is reported as partial recovery, never falsely described as atomic.

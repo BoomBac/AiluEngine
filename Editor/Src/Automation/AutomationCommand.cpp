@@ -100,7 +100,17 @@ namespace Ailu
                 return result;
             result = command->Execute(context);
             if (!result._success)
+            {
+                const auto restored = result._details.find("state_restored");
+                if (restored != result._details.end() && !restored->second.AsBool(true))
+                {
+                    if (command->AllowUndo())
+                        _undo_stack.push(std::move(command));
+                    while (!_redo_stack.empty())
+                        _redo_stack.pop();
+                }
                 return result;
+            }
 
             AutomationPropertyChangedEvent event;
             if (command->GetPropertyChange(event))
@@ -134,7 +144,8 @@ namespace Ailu
             if (command->GetPropertyChange(event))
                 _on_property_changed.Invoke(event);
 
-            _redo_stack.push(std::move(command));
+            if (command->AllowRedo())
+                _redo_stack.push(std::move(command));
             return result;
         }
 
@@ -149,7 +160,15 @@ namespace Ailu
             EditorCommandResult result = command->Execute(context);
             if (!result._success)
             {
-                _redo_stack.push(std::move(command));
+                const auto restored = result._details.find("state_restored");
+                if (restored != result._details.end() && !restored->second.AsBool(true))
+                {
+                    _undo_stack.push(std::move(command));
+                    while (!_redo_stack.empty())
+                        _redo_stack.pop();
+                }
+                else
+                    _redo_stack.push(std::move(command));
                 return result;
             }
 
@@ -234,7 +253,7 @@ namespace Ailu
                 return {false, AutomationErrors::kInvalidType, "no adapter for target type"};
             const AutomationResult write = adapter->WriteProperty(resolved._stable_type, resolved._instance, _property_path, value);
             if (!write._success)
-                return {false, write._error._code, write._error._message};
+                return {false, write._error._code, write._error._message, write._error._details};
             if (resolved._scene != nullptr)
                 resolved._scene->MarkEdited();
             return {true, "", ""};
@@ -266,7 +285,7 @@ namespace Ailu
             if (result._success)
                 return AutomationResult::Ok(AutomationValue{});
             const String code = result._error_code.empty() ? AutomationErrors::kCommandFailed : result._error_code;
-            return AutomationResult::Fail(code, result._message);
+            return AutomationResult::Fail(code, result._message, result._details);
         }
 
         AutomationResult ExecuteManaged(Scope<IEditorCommand> command)
