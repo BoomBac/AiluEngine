@@ -115,3 +115,11 @@ S2 applied released4ac5f634 as84ee2686 above650fa and corrected one test-only ad
 S3 exact IR004 temporary harness approved8bd01854/hash81ec4395..., owner applied with provenance and rebuilt six-patch/ten-shared-file state via artifact temporary index. Source review of token/parent fixes PASS, actual new lifecycle/negative tests pending; M1 remains reopened.
 
 Default shared build receipt round03 is valid exit0; native wrapper console output bypassed PowerShell redirection, leaving its build-debug.log empty. Receipt now explicitly records this limitation. No full local default-build log is claimed; no redundant rerun was done solely to create a log.
+
+
+## Mesh/bridge test checkpoint and latest gates
+
+Shared stage1258d0ad Configure, explicit6 targets and isolated PrepareMcp all PASS. Mesh actual Application/Graphics smoke **57 checks, natural exit0**; Physics/VFX authoring/VFX runtime/security regression all PASS. Gpu wrapper initially refused transient PIDs46920/52956 before runner launch; both naturally exited before read-only identity query, one bounded retry succeeded. No other process stopped. Evidence m1-placement-20261204-01.
+MCP direct error-format checks passed but private-pipe fixture failed at reflection parameter-count mismatch (test JsonObject enumeration), so bridge complete-chain result remains FAIL pending test-only correction/retry. No rebuild needed for that script correction. No owner shared placement release yet.
+S3 fixed both review findings; current source review PASS, owner reports120 validator/42 native/69 actual Widget lifecycle with natural exit0 and defaultDebug. Waiting new domain commit/freeze for final review; prior crash was fixture listener armed before constructor unrelated Texture publication, not production token failure, and remains archived.
+S2 domain review has three new patch-preservation/order findings in S2-M1.md. Previously verified checks remain valid; domain M1 still NEEDS_CHANGE. User efficiency policy now explicitly forbids redundant intermediate rebuilds/unchanged tests; no automatic further full build queued by Integration.
