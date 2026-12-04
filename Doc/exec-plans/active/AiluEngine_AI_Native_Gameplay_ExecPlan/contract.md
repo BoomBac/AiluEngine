@@ -61,8 +61,9 @@ Available domains supply `available:true`, their typed payload, `diagnostics`, `
 whitelists and caller-requested domains. A truncated or not-ready result cannot prove absence. Retain IDs/hashes as strings, not JSON doubles.
 Payload collection names are `physics.bodies`, `animation.animators`, `ui.widgets`. Physics/Animation reuse `entity_guids`; UI accepts optional
 `widget_handles: [{"index":0,"generation":1}]` (both u32; full live handle required), at most 128 selectors. Omission selects up to `max_items` active-run objects;
-an empty whitelist selects none. Reject duplicate/unknown domains and malformed handles rather than broadening the selection. UI includes `layout_revision` and
-`frame_index` from its last completed layout; returned widget/element identities include generation and authored element GUID.
+an empty whitelist selects none. Reject duplicate/unknown domains and malformed handles rather than broadening the selection. UI widget entries each include authoritative `layout_revision` and
+`frame_index` from that Widget's last completed layout; do not synthesize a domain-wide revision/frame by taking minima or maxima across instances.
+Layout assertions/capture receipts identify the selected Widget handle/generation and its exact tokens. Returned widget/element identities include generation and authored element GUID.
 The authoritative run/scene/step identity stays in `status`; do not invent duplicate top-level clocks. Assertions must reject mismatched/stale identities,
 missing or truncated data, and require finite numeric comparators/tolerances with units. Extend existing typed assertions; no expression interpreter.
 

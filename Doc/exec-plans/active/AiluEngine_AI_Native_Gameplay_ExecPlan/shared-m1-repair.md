@@ -130,3 +130,8 @@ S2 domain review has three new patch-preservation/order findings in S2-M1.md. Pr
 
 S1 IR004/005 shared-only704075d6033899f112c816cc3fab79499342f6e5 released on own91ca507c. Mesh57/exit0, explicit build/PrepareMcp, four affected CPU groups, MCP conversion13 PASS; real public bridge path remains owner session. Final test-script-only fix main e9f58e46 / stage16a67a72 did not rebuild production. Native stage binaries remain from1258d0ad source, matching the release except own service closure. MCP failed artificial test attempts01–03 preserved;04 scope excludes IPC. Owner granted current CPU/Desktop to combine only necessary new acceptance.
 S3 M1 accepted at270b7c5a in approved_glue context after final25source/6binary/6patch hash review. Approval20716d18; owner may enter ownM2. No S4 integration. S2 M1 remainsNEEDS_CHANGE for three patch-preservation/order findings and Script checks; owner batches domain repairs before one affected compile.
+
+
+## S3 M2 interface preflight (no shared implementation yet)
+
+After approved M1, read only S3 current m2-observation-validation plus existing GameUI/Gameplay snapshot boundary. Agreed per-Widget completed layout/frame tokens, no synthetic min/max domain stamp; contract clarified. Domain Snapshot takes explicit trusted runtime Scene (null cannot silently fallback); shared runtime observation must bind actual run Scene weak lifetime/instance. Native GameUI value delegate is opt-in, run owns subscribe/unsubscribe and rejects wrong scene/lifetime, preserving existing 2D event fields. Capture metadata must match the actual captured frame/layout rather than a request-time synthetic summary. Await owner IR005 exact types/signatures before shared code; no M2 PASS claim or extra build.
