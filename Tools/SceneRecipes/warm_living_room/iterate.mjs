@@ -1,0 +1,18 @@
+import fs from 'node:fs/promises';
+import {Call,Set,Yaw,Capture,evidence} from './common.mjs';
+const query=await Call('scene.query_entities',{limit:256});
+const by_name=new Map(query.items.map(row=>[row.name,row.entity_guid]));
+const Guid=name=>{const guid=by_name.get(name);if(!guid)throw Error(`Missing ${name}`);return guid;};
+await Call('render.set_feature_active',{name:'EditorDebug',active:false});
+await Set(Guid('05 | Late afternoon sunlight'),'LightComponent','_light._intensity',1.7);
+await Set(Guid('Window | soft daylight fill'),'LightComponent','_light._intensity',1.2);
+await Set(Guid('Sky | procedural daylight'),'EnvironmentComponent','_intensity',0.08);
+await Set(Guid('06 | Warm editorial finish'),'PostprocessVolumeComponent','_settings._tone_mapping._exposure',0.5);
+await Set(Guid('Conversation armchair'),'TransformComponent','_local_transform._rotation',Yaw(105));
+await Call('scene.save');
+await new Promise(resolve=>setTimeout(resolve,1800));
+await Capture('02_lighting_iteration');
+await Call('editor.set_scene_camera',{position:[0.2,2.3,-3.5],pitch_degrees:15,yaw_degrees:-8,fov_degrees:58,reset_history:true});
+await new Promise(resolve=>setTimeout(resolve,1200));
+await Capture('03_layout_close_review');
+console.log('iteration complete');

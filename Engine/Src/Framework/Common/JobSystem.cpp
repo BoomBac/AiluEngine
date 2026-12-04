@@ -50,6 +50,7 @@ namespace Ailu
             _promise->set_exception(exception);
         else
             _promise->set_value();
+        auto post_promise_hook = std::move(_post_promise_hook);
         for (auto *continuation: _continuations)
         {
             if (continuation->CompleteDependency())
@@ -57,6 +58,8 @@ namespace Ailu
                 _system->Dispatch(continuation);
             }
         }
+        if (post_promise_hook)
+            post_promise_hook();
     }
     JobSystem::JobPool::JobPool(u32 capacity)
     {
@@ -395,6 +398,7 @@ namespace Ailu
 
     void JobSystem::Wait(const WaitHandle& handle)
     {
+        if (!handle.IsValid()) return;
         while (!handle.IsReady())
         {
             if (!WorkOnce())// RunOnePendingJob
@@ -404,6 +408,7 @@ namespace Ailu
 
     void JobSystem::Wait(const WaitHandle &handle, WaitStats &stats)
     {
+        if (!handle.IsValid()) return;
         while (!handle.IsReady())
         {
             if (!WorkOnce(&stats))

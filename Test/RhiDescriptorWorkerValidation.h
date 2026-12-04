@@ -11,6 +11,8 @@ namespace Ailu::Tests
         using namespace RHI::DX12;
         auto &context = GraphicsContext::Get();
         auto &allocator = *static_cast<D3DContext &>(context).ValidationDescriptorAllocator();
+        // Finish startup shader/material publication before installing jobs deliberately gated on Main's Stop.
+        context.EndFrame();
         context.WaitForGpu(); allocator.CollectCompleted();
         const auto baseline = allocator.ReadValidationStatistics();
         std::atomic<bool> release{false};
@@ -77,7 +79,8 @@ namespace Ailu::Tests
             }
             const auto paused = allocator.ReadValidationStatistics();
             RequirePool(paused._ring_used >= 1u && paused._recording_owners >= baseline._recording_owners + kRecordings,
-                "DESC-08 did not hold pending descriptor reservations");
+                std::format("DESC-08 pending reservations: used={} owners={} baseline_owners={} entered={} timeouts={}",
+                    paused._ring_used, paused._recording_owners, baseline._recording_owners, entered.load(), timed_out.load()).c_str());
             const auto start = std::chrono::steady_clock::now();
             // Release the jobs only after Stop has had time to request cancellation and join the render worker.
             std::jthread release_jobs([&] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); release.store(true); });

@@ -76,6 +76,13 @@ namespace Ailu
             FrameUploadAllocation _upload;
             u64 _generation = 0u;
             u32 _size = 0u;
+            bool _persistent_upload = false;
+
+            [[nodiscard]] Ref<GpuResource> PinUploadOwner() const
+            {
+                return _persistent_upload && _upload._owner != nullptr
+                    ? std::dynamic_pointer_cast<GpuResource>(_upload._owner->SharedFromThis()) : Ref<GpuResource>{};
+            }
 
             [[nodiscard]] bool IsValid() const
             {
@@ -197,7 +204,7 @@ namespace Ailu
                 return view ? &*view : nullptr;
             }
             [[nodiscard]] bool HasCounter() const { return _default_views._create_counter; }
-            [[nodiscard]] u64 DataGeneration() const { return _data_generation; }
+            [[nodiscard]] u64 DataGeneration() const { return _data_generation.load(std::memory_order_relaxed); }
             [[nodiscard]] u64 GetRequestedSize() const { return _resource_desc._size; }
             virtual RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr)
             { throw std::logic_error("Buffer views are unsupported by this backend"); }
@@ -239,10 +246,35 @@ namespace Ailu
             u32 _initial_data_size = 0u;
             BufferDataVersion _current_data_version;
             Ref<GpuResource> _persistent_upload;
-            u64 _data_generation = 0u;
+            std::atomic<u64> _data_generation{0u};
             i32 _bindless_srv_index = -1;
             i32 _bindless_uav_index = -1;
         };
+
+        struct GeometryNativeBindings
+        {
+            virtual ~GeometryNativeBindings() = default;
+            [[nodiscard]] virtual NativeHandle NativeResource(u32 stream = 0u) const { return {}; }
+        };
+
+        struct VertexStreamBindingSnapshot
+        {
+            Ref<GPUBuffer> _gpu_buffer;
+            BufferDataVersion _data_version;
+            u32 _size = 0u;
+            u32 _stride = 0u;
+        };
+
+        struct VertexBufferBindingSnapshot
+        {
+            Vector<VertexStreamBindingSnapshot> _streams;
+            Vector<Ref<GpuResource>> _upload_owners;
+            Ref<const GeometryNativeBindings> _native_bindings;
+            u64 _revision = 0u;
+            u64 _source_view_revision = 0u;
+            u32 _vertex_count = 0u;
+        };
+        static_assert(std::is_trivially_copyable_v<BufferDataVersion>);
 
         class VertexBuffer : public GpuResource
         {
@@ -272,18 +304,25 @@ namespace Ailu
             static AILU_API Ref<VertexBuffer> Create(VertexBufferLayout layout, const String &name = std::format("vertex_buffer_{}", s_global_buffer_index++));
             VertexBuffer(VertexBufferLayout layout);
             virtual ~VertexBuffer() = default;
-            AILU_API void SetStream(u8 *data, u32 size, u8 stream_index, bool is_dynamic);
+            AILU_API void SetStream(const u8 *data, u32 size, u8 stream_index, bool is_dynamic);
             AILU_API void SetGpuStream(GPUBuffer *buffer, u32 size, u8 stream_index);
-            void SetData(u8 *data, u32 size, u8 stream_index, u32 offset);
-            u8 *GetStream(u8 index) { return _stream_data[index]._data; };
+            // An exclusive mapped CPU-upload backing can be filled by its authoring job; resource changes keep the owner boundary.
+            AILU_API void SetData(const u8 *data, u32 size, u8 stream_index, u32 offset);
+            AILU_API Ref<const VertexBufferBindingSnapshot> CaptureBindingSnapshot();
+            virtual void BindSnapshot(RHICommandBuffer *command, const BindParams &params, const VertexBufferBindingSnapshot &snapshot)
+            { Bind(command, params); }
+            virtual void RequireStateSnapshot(RHICommandBuffer *command, EResourceState state,
+                                              const VertexBufferBindingSnapshot &snapshot, u32 sub_res = kTotalSubRes)
+            { RequireState(command, state, sub_res); }
+            const u8 *GetStream(u8 index) const { return _stream_data[index]._data; };
             [[nodiscard]] GPUBuffer *GetGpuStream(u8 index) const noexcept
             {
                 return index < _gpu_stream_buffers.size() ? _gpu_stream_buffers[index].get() : nullptr;
             }
-            void SetLayout(VertexBufferLayout layout) { _buffer_layout = std::move(layout); };
+            AILU_API void SetLayout(VertexBufferLayout layout);
             void EnableBindlessSRV(bool enable = true) { _bindless_srv_enabled = enable; }
             [[nodiscard]] const VertexBufferLayout &GetLayout() const { return _buffer_layout; };
-            [[nodiscard]] u64 GetViewVersion() const { return _view_version; }
+            [[nodiscard]] u64 GetViewVersion() const { return _view_version.load(std::memory_order_relaxed); }
             [[nodiscard]] u64 ContentRevision() const { return _content_revision; }
             u32 GetVertexCount() const { return _vertices_count; };
             [[nodiscard]] i32 GetBindlessSRVIndex(u8 stream_index = 0u) const { return stream_index < _bindless_srv_indices.size() ? _bindless_srv_indices[stream_index] : -1; }
@@ -292,7 +331,7 @@ namespace Ailu
             const ResolvedVertexLayout& ResolveLayout(const VertexBufferLayout &layout);
         protected:
             VertexBufferLayout _buffer_layout;
-            u32 _vertices_count;
+            u32 _vertices_count = 0u;
             //只读
             struct StreamData
             {
@@ -301,13 +340,28 @@ namespace Ailu
                 bool _is_dynamic;
             };
             Vector<StreamData> _stream_data;
+            Vector<Vector<u8>> _owned_stream_data;
             Vector<Ref<GPUBuffer>> _gpu_stream_buffers;
+            u32 _gpu_stream_count = 0u;
             std::map<EVertexSemantic, u8> _buffer_layout_indexer;
             Vector<i32> _bindless_srv_indices;
             bool _bindless_srv_enabled = true;
-            u64 _view_version = 0u;
+            std::atomic<u64> _view_version{0u};
             u64 _content_revision = 0u;
             Array<ResolvedVertexLayout, 64> _resolved_layouts;
+            Ref<const VertexBufferBindingSnapshot> _binding_snapshot;
+            // One owner per physical backing; captured commands and native lists retain this through GPU completion.
+            mutable Ref<const GeometryNativeBindings> _native_bindings;
+            u64 _binding_snapshot_serial = 0u;
+            AILU_API void PrepareLegacyMutation();
+            virtual Ref<const GeometryNativeBindings> CaptureNativeBindings() const { return {}; }
+        };
+
+        struct IndexBufferBindingSnapshot
+        {
+            Ref<const GeometryNativeBindings> _native_bindings;
+            u64 _view_revision = 0u;
+            u32 _index_count = 0u;
         };
 
         class IndexBuffer : public GpuResource
@@ -320,11 +374,17 @@ namespace Ailu
             /// @brief 返回当前索引的数量
             /// @return
             [[nodiscard]] u32 GetCount() const { return _count; };
-            u8 *GetData() { return _data; };
-            void SetData(u8 *data, u32 size);
+            const u8 *GetData() const { return _data; };
+            // Capacity-invariant, exclusive mapped updates do not drain commands or recreate the native resource.
+            AILU_API void SetData(const u8 *data, u32 size);
+            AILU_API Ref<const IndexBufferBindingSnapshot> CaptureBindingSnapshot();
+            virtual void BindSnapshot(RHICommandBuffer *command, const BindParams &params, const IndexBufferBindingSnapshot &snapshot)
+            { Bind(command, params); }
+            virtual void RequireStateSnapshot(RHICommandBuffer *command, EResourceState state, const IndexBufferBindingSnapshot &snapshot)
+            { RequireState(command, state); }
             void EnableBindlessSRV(bool enable = true) { _bindless_srv_enabled = enable; }
             virtual void Resize(u32 new_size) = 0;
-            [[nodiscard]] u64 GetViewVersion() const { return _view_version; }
+            [[nodiscard]] u64 GetViewVersion() const { return _view_version.load(std::memory_order_relaxed); }
             [[nodiscard]] u64 ContentRevision() const { return _content_revision; }
             [[nodiscard]] i32 GetBindlessSRVIndex() const { return _bindless_srv_index; }
 
@@ -335,8 +395,12 @@ namespace Ailu
             u8 *_data = nullptr;
             i32 _bindless_srv_index = -1;
             bool _bindless_srv_enabled = true;
-            u64 _view_version = 0u;
+            std::atomic<u64> _view_version{0u};
             u64 _content_revision = 0u;
+            Vector<u8> _owned_data;
+            Ref<const IndexBufferBindingSnapshot> _binding_snapshot;
+            mutable Ref<const GeometryNativeBindings> _native_bindings;
+            virtual Ref<const GeometryNativeBindings> CaptureNativeBindings() const { return {}; }
         };
 
         class ConstantBuffer : public GpuResource

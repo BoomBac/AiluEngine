@@ -5,6 +5,10 @@
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #endif
 #include <array>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
+#include <thread>
 
 namespace Ailu::Tests
 {
@@ -16,6 +20,246 @@ namespace Ailu::Tests
             : _destroyed(destroyed), _individual(individual) {}
         ~CommandCaptureProbe() { if (_individual) ++*_individual; ++_destroyed; }
     };
+
+    inline void RunCommandFlushPrefixIntegration(Application &app, const std::filesystem::path &directory)
+    {
+#if defined(_DEBUG)
+        using namespace Render;
+        using namespace RHI::DX12;
+        auto &context = GraphicsContext::Get();
+        auto &native_context = static_cast<D3DContext &>(context);
+        auto *device = native_context.GetDevice();
+        app.SetMultiThreadRendering(false);
+        context.EndFrame();
+        context.WaitForGpu();
+        struct RestoreJobs
+        {
+            Application &_app;
+            bool _jobs;
+            ~RestoreJobs() { _app.SetMultiThreadRendering(false); g_engine_config.enable_graphics_job = _jobs; }
+        } restore{app, g_engine_config.enable_graphics_job};
+        g_engine_config.enable_graphics_job = true;
+
+        struct PrefixGate
+        {
+            std::mutex _mutex;
+            std::condition_variable _condition;
+            bool _entered = false;
+            bool _release = false;
+            std::atomic<bool> _prefix_recorded{false};
+            std::atomic<bool> _later_recorded{false};
+            std::atomic<bool> _later_published{false};
+            std::exception_ptr _producer_failure;
+
+            void EnterAndWait()
+            {
+                std::unique_lock lock(_mutex);
+                _entered = true;
+                _condition.notify_all();
+                if (!_condition.wait_for(lock, std::chrono::seconds(8), [this] { return _release; }))
+                    throw std::runtime_error("CMD-FLUSH prefix record gate timed out");
+            }
+
+            bool WaitUntilEntered()
+            {
+                std::unique_lock lock(_mutex);
+                return _condition.wait_for(lock, std::chrono::seconds(8), [this] { return _entered; });
+            }
+
+            void Release()
+            {
+                std::lock_guard lock(_mutex);
+                _release = true;
+                _condition.notify_all();
+            }
+        } prefix_gate;
+        struct PrefixGateRelease
+        {
+            PrefixGate &_gate;
+            ~PrefixGateRelease() { _gate.Release(); }
+        } release_prefix_on_exit{prefix_gate};
+
+        auto prefix_upload = CreateCpuBuffer(device, D3D12_HEAP_TYPE_UPLOAD);
+        auto prefix_readback = CreateCpuBuffer(device, D3D12_HEAP_TYPE_READBACK);
+        auto later_upload = CreateCpuBuffer(device, D3D12_HEAP_TYPE_UPLOAD);
+        auto later_readback = CreateCpuBuffer(device, D3D12_HEAP_TYPE_READBACK);
+        constexpr u32 kPrefixSeed = 0x2a10u;
+        constexpr u32 kLaterSeed = 0x7b20u;
+        FillUpload(prefix_upload.Get(), kPrefixSeed);
+        FillUpload(later_upload.Get(), kLaterSeed);
+        const u64 frame_before = context.GetFrameCount();
+        const auto display_before = RenderingStates::DisplayData();
+        const u64 cpu_fence_before = context.GetFenceValueCPU();
+        Ref<CommandBuffer> prefix_command;
+        auto later_data_command = CommandBufferPool::Get("CMD-FLUSH later ingress readback");
+        later_data_command->RecordNativeCallback([later_upload, later_readback, &prefix_gate](RHICommandBuffer *recording)
+        {
+            auto *native = static_cast<D3DCommandBuffer *>(recording);
+            native->RetainResource(later_upload.Get());
+            native->RetainResource(later_readback.Get());
+            native->NativeCmdList()->CopyBufferRegion(later_readback.Get(), 0u, later_upload.Get(), 0u, 256u);
+            prefix_gate._later_recorded.store(true, std::memory_order_release);
+        });
+
+        QueueGate queue_gate(device, native_context.GetValidationQueue());
+        std::jthread producer;
+        try
+        {
+            prefix_command = CommandBufferPool::Get("CMD-FLUSH blocked prefix readback");
+            prefix_command->RecordNativeCallback([prefix_upload, prefix_readback, &prefix_gate](RHICommandBuffer *recording)
+            {
+                prefix_gate.EnterAndWait();
+                auto *native = static_cast<D3DCommandBuffer *>(recording);
+                native->RetainResource(prefix_upload.Get());
+                native->RetainResource(prefix_readback.Get());
+                native->NativeCmdList()->CopyBufferRegion(prefix_readback.Get(), 0u, prefix_upload.Get(), 0u, 256u);
+                prefix_gate._prefix_recorded.store(true, std::memory_order_release);
+            });
+            context.ExecuteCommandBuffer(prefix_command);
+            CommandBufferPool::Release(prefix_command);
+            prefix_command.reset();
+            producer = std::jthread([&]
+            {
+                try
+                {
+                    if (!prefix_gate.WaitUntilEntered())
+                        throw std::runtime_error("CMD-FLUSH producer did not observe the blocked prefix recorder");
+                    context.ExecuteCommandBuffer(later_data_command);
+                    CommandBufferPool::Release(later_data_command);
+                    later_data_command.reset();
+                    prefix_gate._later_published.store(true, std::memory_order_release);
+                }
+                catch (...)
+                {
+                    prefix_gate._producer_failure = std::current_exception();
+                    if (later_data_command)
+                        CommandBufferPool::Release(later_data_command);
+                }
+                prefix_gate.Release();
+            });
+
+            // The later producer only enqueues after FlushPending has captured its prefix and started recording it.
+            context.FlushPendingCommands();
+            producer.join();
+            if (prefix_gate._producer_failure)
+                std::rethrow_exception(prefix_gate._producer_failure);
+            const u64 prefix_fence = context.GetFenceValueCPU();
+            RequirePool(prefix_gate._later_published.load(std::memory_order_acquire), "CMD-FLUSH later producer did not publish its group");
+            RequirePool(prefix_gate._prefix_recorded.load(std::memory_order_acquire), "CMD-FLUSH prefix was not natively recorded");
+            RequirePool(!prefix_gate._later_recorded.load(std::memory_order_acquire), "CMD-FLUSH consumed ingress published after its prefix snapshot");
+            RequirePool(prefix_fence > cpu_fence_before, "CMD-FLUSH did not submit the captured native prefix");
+            RequirePool(context.GetFenceValueGPU() < prefix_fence && !queue_gate.Expired(),
+                        "CMD-FLUSH waited for the prefix GPU fence or the controlled queue gate expired");
+            RequirePool(context.GetFrameCount() == frame_before && RenderingStates::DisplayData()._frame_id == display_before._frame_id,
+                        "CMD-FLUSH sealed/completed the open frame while draining its prefix");
+
+            // Wait only after proving the flush returned while this actual submitted fence was GPU-blocked.
+            queue_gate.Release();
+            context.WaitForFence(prefix_fence);
+            CheckReadback(prefix_readback.Get(), kPrefixSeed);
+            RequirePool(!prefix_gate._later_recorded.load(std::memory_order_acquire), "Later ingress ran before a subsequent drain");
+
+            context.FlushPendingCommands();
+            const u64 later_fence = context.GetFenceValueCPU();
+            RequirePool(later_fence > prefix_fence && prefix_gate._later_recorded.load(std::memory_order_acquire),
+                        "A later flush did not submit the excluded ingress group");
+            RequirePool(context.GetFrameCount() == frame_before && RenderingStates::DisplayData()._frame_id == display_before._frame_id,
+                        "A second prefix drain sealed/completed the open frame");
+            context.WaitForFence(later_fence);
+            CheckReadback(later_readback.Get(), kLaterSeed);
+
+            // A blocked production recording exception must propagate through the synchronous flush and cancel its later prefix tail.
+            PrefixGate failure_gate;
+            std::atomic<bool> failure_later_recorded{false}, failure_later_published{false};
+            Ref<CommandBuffer> failure_prefix_command = CommandBufferPool::Get("CMD-FLUSH injected failure prefix");
+            failure_prefix_command->RecordNativeCallback([&failure_gate](RHICommandBuffer *)
+            {
+                failure_gate.EnterAndWait();
+                throw std::runtime_error("CMD-FLUSH injected blocked prefix failure");
+            });
+            Ref<CommandBuffer> failure_later_command = CommandBufferPool::Get("CMD-FLUSH canceled later ingress");
+            failure_later_command->RecordNativeCallback([&failure_later_recorded](RHICommandBuffer *)
+            {
+                failure_later_recorded.store(true, std::memory_order_release);
+            });
+            context.ExecuteCommandBuffer(failure_prefix_command);
+            CommandBufferPool::Release(failure_prefix_command);
+            failure_prefix_command.reset();
+            std::exception_ptr failure_producer_error;
+            std::jthread failure_producer([&]
+            {
+                try
+                {
+                    if (!failure_gate.WaitUntilEntered())
+                        throw std::runtime_error("CMD-FLUSH failure producer did not observe the blocked prefix recorder");
+                    context.ExecuteCommandBuffer(failure_later_command);
+                    CommandBufferPool::Release(failure_later_command);
+                    failure_later_command.reset();
+                    failure_later_published.store(true, std::memory_order_release);
+                }
+                catch (...)
+                {
+                    failure_producer_error = std::current_exception();
+                    if (failure_later_command)
+                        CommandBufferPool::Release(failure_later_command);
+                }
+                failure_gate.Release();
+            });
+            struct FailureGateRelease
+            {
+                PrefixGate &_gate;
+                ~FailureGateRelease() { _gate.Release(); }
+            } release_failure_gate{failure_gate};
+            const u64 cpu_fence_before_failure = context.GetFenceValueCPU();
+            bool flush_failure_propagated = false;
+            try
+            {
+                context.FlushPendingCommands();
+            }
+            catch (const std::runtime_error &error)
+            {
+                flush_failure_propagated = String(error.what()).find("CMD-FLUSH injected blocked prefix failure") != String::npos;
+            }
+            failure_producer.join();
+            if (failure_producer_error)
+                std::rethrow_exception(failure_producer_error);
+            const bool failure_tail_canceled = failure_later_published.load(std::memory_order_acquire) &&
+                !failure_later_recorded.load(std::memory_order_acquire);
+            RequirePool(flush_failure_propagated, "CMD-FLUSH swallowed or changed a blocked prefix recording failure");
+            RequirePool(failure_tail_canceled, "CMD-FLUSH submitted ingress after its failed prefix");
+            RequirePool(context.GetFenceValueCPU() == cpu_fence_before_failure,
+                        "CMD-FLUSH submitted an incomplete failed prefix or its tail");
+            RequirePool(context.GetFrameCount() == frame_before && RenderingStates::DisplayData()._frame_id == display_before._frame_id,
+                        "CMD-FLUSH failure sealed/completed the open frame");
+
+            std::ofstream(directory / "command-flush-prefix.json")
+                << "{\"passed\":true,\"actual_dx12_queue\":true,\"prefix_readback\":true,\"later_readback\":true,"
+                   "\"later_excluded_until_second_flush\":true,\"flush_returned_while_gpu_blocked\":true,"
+                   "\"record_failure_propagated\":true,\"failure_tail_canceled\":true,"
+                   "\"open_frame_preserved\":true,\"cpu_fence_before\":" << cpu_fence_before
+                << ",\"prefix_fence\":" << prefix_fence << ",\"later_fence\":" << later_fence << "}\n";
+        }
+        catch (...)
+        {
+            prefix_gate.Release();
+            queue_gate.Release();
+            if (producer.joinable())
+                producer.join();
+            if (prefix_command)
+                CommandBufferPool::Release(prefix_command);
+            if (later_data_command)
+                CommandBufferPool::Release(later_data_command);
+            throw;
+        }
+        if (later_data_command)
+            CommandBufferPool::Release(later_data_command);
+        context.EndFrame();
+        context.WaitForGpu();
+#else
+        (void) app;
+        (void) directory;
+#endif
+    }
 
     inline void RunCommandPacketWorker(Application &app, u32 seed, u32 iterations, const std::filesystem::path &directory)
     {
@@ -108,6 +352,22 @@ namespace Ailu::Tests
                     "CMD07 recording timeout or captured owner lifetime mismatch");
                 RequirePool(state->_completion == (parallel ? std::array<u32, 3>{2u, 1u, 0u} : std::array<u32, 3>{0u, 1u, 2u}),
                     "CMD07 did not exercise opposite parallel completion order");
+                const auto &display_stats = RenderingStates::DisplayData();
+                RequirePool(display_stats._end_frame_ms > 0.0f &&
+                    display_stats._first_submit_ms >= display_stats._first_record_begin_ms &&
+                    display_stats._end_frame_ms >= display_stats._first_submit_ms &&
+                    display_stats._seal_ms >= 0.0f &&
+                    display_stats._submit_before_seal_count == 0u &&
+                    display_stats._peak_ingress_queue_depth >= 4u,
+                    std::format("CMD07 telemetry: end={} first_record={} first_submit={} seal={} before_seal={} peak_ingress={} parallel={}",
+                        display_stats._end_frame_ms, display_stats._first_record_begin_ms, display_stats._first_submit_ms,
+                        display_stats._seal_ms, display_stats._submit_before_seal_count, display_stats._peak_ingress_queue_depth, parallel).c_str());
+                if (parallel)
+                    RequirePool(display_stats._peak_in_flight_batches == 3u && display_stats._head_of_line_wait_count >= 1u,
+                        "CMD07 parallel batch telemetry mismatch");
+                RequirePool(RenderingStates::RenderData()._end_frame_ms == 0.0f &&
+                    RenderingStates::RenderData()._peak_ingress_queue_depth == 0u,
+                    "CMD07 worker telemetry was not reset for next frame");
                 ordering << iteration << ',' << parallel << ',' << state->_completion[0] << ',' << state->_completion[1] << ','
                     << state->_completion[2] << ',' << state->_destroyed.load() << ",192," << record_ms << '\n' << std::flush;
             }
@@ -524,6 +784,38 @@ namespace Ailu::Tests
             << ",\"abort_idle\":" << abort_idle << ",\"recovered_capture_callbacks\":" << recovered_capture_callbacks->load()
             << ",\"stale_writers\":" << stale_writers->load() << ",\"active_session\":false}\n";
 #endif
+        {
+            g_engine_config.enable_graphics_job = true;
+            app.SetMultiThreadRendering(true);
+            for (u32 index = 0u; index < 3u; ++index)
+            {
+                auto command = CommandBufferPool::Get("CMD async telemetry probe");
+                command->RecordNativeCallback([](RHICommandBuffer *) {});
+                context.ExecuteCommandBuffer(command);
+                CommandBufferPool::Release(command);
+            }
+            context.EndFrame();
+            app.NotifyRender();
+            app.WaitForRender();
+            app.SetMultiThreadRendering(false);
+            g_engine_config.enable_graphics_job = false;
+            const auto &async_stats = RenderingStates::DisplayData();
+            const bool telemetry_ok = async_stats._end_frame_ms > 0.0f &&
+                async_stats._first_submit_ms >= async_stats._first_record_begin_ms &&
+                async_stats._end_frame_ms >= async_stats._first_submit_ms &&
+                async_stats._submit_before_seal_count == 0u &&
+                async_stats._peak_ingress_queue_depth >= 4u &&
+                async_stats._peak_in_flight_batches >= 1u;
+            if (!telemetry_ok)
+            {
+                const auto msg = std::format(
+                    "CMD async worker streaming telemetry mismatch: end_frame_ms={}, first_record_ms={}, first_submit_ms={}, seal_ms={}, submit_before_seal={}, peak_depth={}, peak_batches={}, hol_wait={}",
+                    async_stats._end_frame_ms, async_stats._first_record_begin_ms, async_stats._first_submit_ms,
+                    async_stats._seal_ms, async_stats._submit_before_seal_count, async_stats._peak_ingress_queue_depth,
+                    async_stats._peak_in_flight_batches, async_stats._head_of_line_wait_count);
+                RequirePool(false, msg.c_str());
+            }
+        }
 #endif
     }
 

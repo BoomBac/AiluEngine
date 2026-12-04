@@ -70,6 +70,17 @@ namespace Ailu::Render
             int _quality = 5;
             bool _use_guides = false;
 
+            void SetError(std::string error)
+            {
+                std::lock_guard lock(_mutex);
+                _error = std::move(error);
+            }
+            std::string ErrorSnapshot()
+            {
+                std::lock_guard lock(_mutex);
+                return _error;
+            }
+
             void Initialize(const std::wstring &shader_path, const std::wstring &runtime_path)
             {
                 if (_stop.load())
@@ -129,14 +140,14 @@ namespace Ailu::Render
                 }
                 catch (const std::exception &error)
                 {
-                    _error = error.what();
+                    SetError(error.what());
                     _interop.Shutdown();
                     _root.Reset();
                     _clear.Reset();
                     _pack.Reset();
                     _unpack.Reset();
                     _descriptors.Reset();
-                    LOG_WARNING("OIDN GPU initialization unavailable: {}", _error);
+                    LOG_WARNING("OIDN GPU initialization unavailable: {}", ErrorSnapshot());
                     _status.store(EDenoiserStatus::kUnsupported);
                 }
                 _busy.store(false);
@@ -238,7 +249,12 @@ namespace Ailu::Render
         }
         const char *Reason() const override
         {
-            if (_session && !_session->_busy.load() && !_session->_error.empty()) return _session->_error.c_str();
+            if (_session && !_session->_busy.load())
+            {
+                _reason_cache = _session->ErrorSnapshot();
+                if (!_reason_cache.empty())
+                    return _reason_cache.c_str();
+            }
             switch (Status())
             {
                 case EDenoiserStatus::kDisabled:
@@ -313,11 +329,11 @@ namespace Ailu::Render
                 return {};
             if (!_input)
             {
-                _input = AdoptGpuResource(
+                _input = PublishGpuResource(AdoptGpuResource(
                         new SharedBuffer(session->_interop.Input(),
-                                         input._width * input._height * 16u * (input._use_guides ? 3u : 1u) + 16u));
-                _output = AdoptGpuResource(
-                        new SharedBuffer(session->_interop.Output(), input._width * input._height * 16u));
+                                         input._width * input._height * 16u * (input._use_guides ? 3u : 1u) + 16u)));
+                _output = PublishGpuResource(AdoptGpuResource(
+                        new SharedBuffer(session->_interop.Output(), input._width * input._height * 16u)));
                 TextureDesc desc(input._width, input._height, ERenderTargetFormat::kRGBAFloat);
                 desc._is_random_access = true;
                 desc._is_linear = true;
@@ -332,7 +348,7 @@ namespace Ailu::Render
                 const u64 done = session->_interop.DoneFence()->GetCompletedValue();
                 if (done == UINT64_MAX)
                 {
-                    session->_error = "OIDN shared fence reports device removal";
+                    session->SetError("OIDN shared fence reports device removal");
                     session->_status.store(EDenoiserStatus::kFailed);
                     return {};
                 }
@@ -344,7 +360,7 @@ namespace Ailu::Render
                 }
                 else if (Clock::now() - _started > std::chrono::seconds(30))
                 {
-                    session->_error = "OIDN completion timeout; preview disabled until backend reactivation";
+                    session->SetError("OIDN completion timeout; preview disabled until backend reactivation");
                     session->_status.store(EDenoiserStatus::kFailed);
                 }
             }
@@ -434,16 +450,22 @@ namespace Ailu::Render
                                                               const RenderPassContext &)
                     {
                         auto *source = pass_graph.Resolve<Texture>(input._radiance);
+                        if (source == nullptr)
+                            throw std::logic_error("OIDN pack requires its published radiance resource");
+                        const bool source_executed = *input._raw_executed;
                         cmd->RecordNativeCallback(
-                                [input, session, ticket, buffer, request, source](RHICommandBuffer *rhi)
+                                [input, session, ticket, buffer, request, source, source_executed](RHICommandBuffer *rhi)
                                 {
                                     std::lock_guard lock(session->_mutex);
                                     if (session->_stop.load() ||
                                         (session->_activation_owner && !session->_activation_owner->load()) ||
-                                        session->_generation.load() != input._generation || !*input._raw_executed)
+                                        session->_generation.load() != input._generation || !source_executed)
                                         return;
                                     auto *cmd = static_cast<D3DCommandBuffer *>(rhi);
                                     auto *resource = source->NativeResource().As<ID3D12Resource>();
+                                    if (resource == nullptr)
+                                        throw std::logic_error("OIDN pack radiance native resource is unavailable");
+                                    cmd->RetainResource(resource);
                                     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
                                     srv.Format = resource->GetDesc().Format;
                                     srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -458,8 +480,13 @@ namespace Ailu::Render
                                     {
                                         auto guide_cpu = cpu;
                                         guide_cpu.ptr += (index + 2u) * stride;
+                                        if (input._use_guides && guides[index] == nullptr)
+                                            throw std::logic_error("OIDN pack requires both owned guide resources");
                                         auto *guide = input._use_guides
                                             ? guides[index]->NativeResource().As<ID3D12Resource>() : resource;
+                                        if (guide == nullptr)
+                                            throw std::logic_error("OIDN guide native resource is unavailable");
+                                        cmd->RetainResource(guide);
                                         srv.Format = guide->GetDesc().Format;
                                         session->_device->CreateShaderResourceView(guide, &srv, guide_cpu);
                                     }
@@ -479,17 +506,38 @@ namespace Ailu::Render
                                             {
                                                 session->_busy.store(true);
                                                 ticket->Submitted(fence);
-                                                Core::ThreadPool::Get().Enqueue(
+                                                try
+                                                {
+                                                    Core::ThreadPool::Get().Enqueue(
                                                         "OIDN GPU filter",
                                                         [session, request]
                                                         {
-                                                            const bool ok =
-                                                                    session->_interop.QueueExternalFilter(request);
-                                                            if (!ok) session->_error = session->_interop.Reason();
-                                                            session->_status.store(ok ? EDenoiserStatus::kFiltering
-                                                                                      : EDenoiserStatus::kFailed);
+                                                            try
+                                                            {
+                                                                const bool ok = session->_interop.QueueExternalFilter(request);
+                                                                if (!ok)
+                                                                    session->SetError(session->_interop.Reason());
+                                                                session->_status.store(ok ? EDenoiserStatus::kFiltering : EDenoiserStatus::kFailed);
+                                                            }
+                                                            catch (const std::exception &error)
+                                                            {
+                                                                session->SetError(error.what());
+                                                                session->_status.store(EDenoiserStatus::kFailed);
+                                                            }
+                                                            catch (...)
+                                                            {
+                                                                session->SetError("OIDN external filter failed with an unknown exception");
+                                                                session->_status.store(EDenoiserStatus::kFailed);
+                                                            }
                                                             session->_busy.store(false);
                                                         });
+                                                }
+                                                catch (...)
+                                                {
+                                                    session->_status.store(EDenoiserStatus::kFailed);
+                                                    session->_busy.store(false);
+                                                    throw;
+                                                }
                                             });
                                 });
                     });
@@ -505,6 +553,7 @@ namespace Ailu::Render
             ticket->_session = session;
             ticket->_phase = EDenoiserStatus::kUnpacking;
             const auto shared = graph.Import(buffer.get()), target = graph.Import(preview.get());
+            const u64 request = session->_request;
             graph.AddPass(
                     "OIDN Unpack HDR", RDG::PassDesc(RDG::EPassType::kCompute),
                     [shared, target](RDG::RenderGraphBuilder &builder)
@@ -512,10 +561,10 @@ namespace Ailu::Render
                         builder.Read(shared, EResourceUsage::kReadSRV);
                         (void) builder.Write(target, EResourceUsage::kWriteUAV);
                     },
-                    [session, buffer, preview, ticket](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
+                    [session, buffer, preview, ticket, request](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
                     {
                         cmd->RecordNativeCallback(
-                                [session, buffer, preview, ticket](RHICommandBuffer *rhi)
+                                [session, buffer, preview, ticket, request](RHICommandBuffer *rhi)
                                 {
                                     std::lock_guard lock(session->_mutex);
                                     if (session->_stop.load() ||
@@ -523,6 +572,9 @@ namespace Ailu::Render
                                         return;
                                     auto *cmd = static_cast<D3DCommandBuffer *>(rhi);
                                     auto *resource = preview->NativeResource().As<ID3D12Resource>();
+                                    if (resource == nullptr)
+                                        throw std::logic_error("OIDN unpack preview native resource is unavailable");
+                                    cmd->RetainResource(resource);
                                     auto cpu = session->_descriptors->GetCPUDescriptorHandleForHeapStart();
                                     cpu.ptr += session->_device->GetDescriptorHandleIncrementSize(
                                             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -532,7 +584,7 @@ namespace Ailu::Render
                                     session->_device->CreateUnorderedAccessView(resource, nullptr, &uav, cpu);
                                     Bind(*session, *cmd);
                                     cmd->SetComputePipelineState(session->_unpack.Get());
-                                    cmd->AddCompletedExternalGpuWait(session->_interop.DoneFence(), session->_request);
+                                    cmd->AddCompletedExternalGpuWait(session->_interop.DoneFence(), request);
                                     cmd->NativeCmdList()->Dispatch((session->_width + 7u) / 8u,
                                                                    (session->_height + 7u) / 8u, 1u);
                                     buffer->RequireState(cmd, EResourceState::kCommon);
@@ -560,6 +612,7 @@ namespace Ailu::Render
         u64 _next_request_id = 0u;
         u32 _next_spp = 4u, _front = 0u, _write = 1u;
         bool _active = false;
+        mutable std::string _reason_cache;
     };
 #else
     class OidnGpuDenoiser final : public IPathTracingDenoiser

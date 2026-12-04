@@ -1,5 +1,15 @@
 # Benchmark core v1
 
+Streaming Render Submission 的当前 M1 异步 CPU 诊断基线使用 `Test/RunStreamingSubmissionBaseline.py`，支持 `--configuration Debug|Develop`。
+它通过独立的 `--submission-profile-capture` 入口采集稳定的完成帧快照，保留 async render 与 Graphics Jobs；不使用下述强制串行的 E2E 时间戳采样器。
+默认每场景 180 帧预热、300 帧采样、3 个独立进程，包含 EmptyEditor、16K preparation 与关闭 CPU state batching 的 4K mixed DrawCall 压力。
+所有输入、副本配置、程序、源码快照和 CPU CSV 保存到新建的 `F:/AiluEngine/TestArtifacts/<task>`；原始输出可由同脚本的 `Analyze` 函数重算。
+Develop 及后续 A/B 必须传 `--fixtures-root <首次Debug基线目录>/fixtures`，复用同一份带资产 GUID 的冻结场景；不能仅依赖相同 seed 重新生成。
+使用 `Test/AnalyzeStreamingSubmissionBaseline.py <Debug目录> <Develop目录> --output <新汇总目录>` 独立重算，并校验跨配置的原生源码、场景与实际配置哈希。
+主线程边界间隔包含等待和 Present，native recording sum 可重叠，均不表示 GPU busy；Develop 也不是 Release 性能数据。
+M3 启用同帧 streaming 前必须将此入口的观察点迁移到同步 CPU-complete 发布接口。当前协议见
+`Doc/exec-plans/active/AiluEngine_Streaming_Render_Submission_ExecPlan/baseline-cpu.md`。
+
 统一导航：[性能测试与分析入口](PerformanceTesting.md)（适用场景、工具选择与文档索引）。
 
 M3 GPU adapters passed the 2026-11-05 local validation; the active plan's progress.md records the milestone gate and limitations. Native timestamp identity validation is independent:

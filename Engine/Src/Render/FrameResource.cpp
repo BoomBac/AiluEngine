@@ -8,6 +8,7 @@
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
+#include "Render/CommandBuffer.h"
 #include "RHI/DX12/UploadBuffer.h"
 #include <limits>
 #include <stdexcept>
@@ -220,6 +221,8 @@ namespace Ailu::Render
     }
     void FrameResourceManager::Shutdown()
     {
+        if (g_frame_resource_manager != nullptr)
+            g_frame_resource_manager->CloseFrontendUploadPhase();
         AL_DELETE(g_frame_resource_manager);
         LOG_INFO("FrameResourceManager shutdown.");
     }
@@ -240,6 +243,7 @@ namespace Ailu::Render
     }
     void FrameResourceManager::NewFrame()
     {
+        CloseFrontendUploadPhase();
         auto &gfx = GraphicsContext::Get();
         if (_has_active_slot)
         {
@@ -272,6 +276,9 @@ namespace Ailu::Render
             gfx.WaitForFence(slot_fence);
         }
 
+        // Release completed native geometry readers once at the frame boundary, never from each SetData call.
+        RHICommandBufferPool::ReleaseCompletedTrackedResources();
+
         for (const auto &handle: _retired_texture_frees[_active_slot])
             _texture_pool.Release(handle);
         _retired_texture_frees[_active_slot].clear();
@@ -285,13 +292,22 @@ namespace Ailu::Render
         _active_allocator->NewFrame(cur_frame);
         // 帧上传缓冲区随帧槽位复用：此时该槽位的上一帧GPU工作已完成，可安全重置
         ResetFrameUpload(_active_slot);
+        _frontend_upload_phase_open.store(true, std::memory_order_release);
+    }
+    void FrameResourceManager::CloseFrontendUploadPhase()
+    {
+        _frontend_upload_phase_open.store(false, std::memory_order_release);
+    }
+    bool FrameResourceManager::IsFrontendUploadPhaseOpen()
+    {
+        return g_frame_resource_manager != nullptr && g_frame_resource_manager->_frontend_upload_phase_open.load(std::memory_order_acquire);
     }
     FrameUploadAllocation FrameResourceManager::AllocFrameUpload(u32 size, u32 alignment)
     {
         std::lock_guard lock(_frame_upload_mutex);
         if (_frame_upload_buffers[_active_slot] == nullptr)
-            _frame_upload_buffers[_active_slot] = AdoptGpuResource(
-                    new RHI::DX12::UploadBuffer(std::format("FrameUploadBuffer_{}", _active_slot)));
+            _frame_upload_buffers[_active_slot] = PublishGpuResource(AdoptGpuResource(
+                    new RHI::DX12::UploadBuffer(std::format("FrameUploadBuffer_{}", _active_slot))));
         auto *upload_buf = static_cast<RHI::DX12::UploadBuffer *>(_frame_upload_buffers[_active_slot].get());
         auto alloc = upload_buf->Allocate(size, alignment);
         FrameUploadAllocation out;

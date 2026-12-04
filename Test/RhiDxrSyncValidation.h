@@ -118,8 +118,32 @@ struct Payload { uint _value; };
         transform[3][0] = 5.f;
         scene->UpdateInstance(instance, transform);
         verify("tlas-transform-refit-miss", 37, submit(false, true));
+
+        // Keep both builds/traces unsubmitted while growth replaces the scene's native TLAS and SRV.
+        auto original_output = GPUBuffer::CreateSync(output_desc, "M2 captured original TLAS output");
+        auto grown_output = GPUBuffer::CreateSync(output_desc, "M2 captured grown TLAS output");
+        auto unsubmitted = CommandBufferPool::Get("M2 unsubmitted TLAS growth and immutable scene bindings");
+        scene->UpdateInstance(instance, Matrix4x4f::Identity());
+        scene->RecordBuild(unsubmitted.get());
+        shader->SetBuffer("_SyncOutput", original_output.get());
+        unsubmitted->DispatchRays(shader.get(), scene.get(), 1, 1);
+        const auto original_tlas = scene->NativeResource()._res;
+        scene->UpdateInstance(instance, transform);
+        for (u32 index = 0u; index < 8u; ++index)
+            scene->AddInstance({geometry.get(), transform, index + 1u, 0u, 255u});
+        scene->RecordBuild(unsubmitted.get());
+        check(scene->NativeResource()._res != original_tlas, "unsubmitted growth actually replaces the native TLAS");
+        shader->SetBuffer("_SyncOutput", grown_output.get());
+        unsubmitted->DispatchRays(shader.get(), scene.get(), 1, 1);
+        context.ExecuteCommandBufferSync(unsubmitted);
+        CommandBufferPool::Release(unsubmitted);
         context.WaitForGpu();
+        std::array<u32, 4> original_actual{}, grown_actual{};
+        context.ReadBack(original_output.get(), reinterpret_cast<u8 *>(original_actual.data()), sizeof(original_actual));
+        context.ReadBack(grown_output.get(), reinterpret_cast<u8 *>(grown_actual.data()), sizeof(grown_actual));
+        check(original_actual[0] == 17u, "unsubmitted original TLAS build and binding preserve the origin hit");
+        check(grown_actual[0] == 37u, "unsubmitted grown TLAS uses the shifted instance snapshot and misses");
         std::ofstream(directory / "dxr-sync.json") << "{\"status\":\"PASS\",\"checks\":" << check_count
-            << ",\"dispatches\":4,\"blas_builds\":1,\"blas_updates\":2,\"tlas_builds\":1,\"tlas_updates\":3,\"gated_submissions\":1}\n";
+            << ",\"dispatches\":6,\"blas_builds\":1,\"blas_updates\":2,\"tlas_builds\":2,\"tlas_updates\":4,\"gated_submissions\":1}\n";
     }
 }

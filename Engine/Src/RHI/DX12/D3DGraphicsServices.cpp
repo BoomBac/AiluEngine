@@ -2,9 +2,9 @@
 
 namespace Ailu::Render
 {
-    void GraphicsServices::CompileShaderAsync(Shader &shader) { _context._cmd_worker->SubmitUpdateShader(&shader); }
-    void GraphicsServices::CompileShaderAsync(ComputeShader &shader) { _context._cmd_worker->SubmitUpdateShader(&shader); }
-    void GraphicsServices::CompileShaderAsync(RayTracingShader &shader) { _context._cmd_worker->SubmitUpdateShader(&shader); }
+    void GraphicsServices::CompileShaderAsync(Shader &shader) { _context.SubmitShaderUpdate(&shader); }
+    void GraphicsServices::CompileShaderAsync(ComputeShader &shader) { _context.SubmitShaderUpdate(&shader); }
+    void GraphicsServices::CompileShaderAsync(RayTracingShader &shader) { _context.SubmitShaderUpdate(&shader); }
     void GraphicsServices::TakeCapture() { _context.RequestCaptureImpl(); }
     void GraphicsServices::TakePixCapture(bool open_ui) { _context.RequestPixCaptureImpl(open_ui); }
     void GraphicsServices::TakeRenderDocCapture() { _context.RequestRenderDocCaptureImpl(); }

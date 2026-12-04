@@ -23,6 +23,7 @@ namespace Ailu
     namespace Render
     {
         struct CommandProfiler;
+        struct GeometryNativeBindings;
     }
 
     using Microsoft::WRL::ComPtr;
@@ -237,6 +238,10 @@ namespace Ailu
             }
             const Vector<ExternalGpuSignalRequest> &ExternalGpuWaits() const { return _external_gpu_waits; }
             void UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource);
+            // Per-resource upload result, reset before every Upload call; unclassified backends conservatively require submission.
+            void BeginResourceUpload() { _resource_upload_has_gpu_work = true; }
+            void MarkResourceUploadCpuOnly() { _resource_upload_has_gpu_work = false; }
+            [[nodiscard]] bool ResourceUploadHasGpuWork() const { return _resource_upload_has_gpu_work; }
             AILU_API bool EnsureBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
             AILU_API void ApplyBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
             AILU_API bool HasBufferVersion(const class D3DGPUBuffer *buffer) const;
@@ -256,6 +261,15 @@ namespace Ailu
             {
                 if (slice && (_constant_buffer_slices.empty() || _constant_buffer_slices.back() != slice))
                     _constant_buffer_slices.emplace_back(std::move(slice));
+            }
+            void RetainGeometryBindings(const Ref<const Render::GeometryNativeBindings> &bindings, bool index_buffer = false)
+            {
+                auto &last_binding = _last_geometry_bindings[index_buffer ? 1u : 0u];
+                if (bindings && last_binding != bindings.get())
+                {
+                    _geometry_bindings.push_back(bindings);
+                    last_binding = bindings.get();
+                }
             }
             void SetRayTracingPipelineState(ID3D12StateObject *state_object)
             {
@@ -658,8 +672,11 @@ namespace Ailu
             Vector<ComPtr<ID3D12Resource>> _barrier_resources;
             // Exact Upload slice leases; canceled recordings or completed submitted lists release them with other tracked resources.
             Vector<std::shared_ptr<void>> _constant_buffer_slices;
+            Vector<Ref<const Render::GeometryNativeBindings>> _geometry_bindings;
+            Array<const Render::GeometryNativeBindings *, 2u> _last_geometry_bindings{};
             Vector<ComPtr<IUnknown>> _pipeline_objects;
             bool _is_batching_barriers = false;
+            bool _resource_upload_has_gpu_work = true;
         };
     }// namespace ::RHI::DX12
 }// namespace Ailu

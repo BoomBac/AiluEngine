@@ -1,13 +1,15 @@
+#include "pch.h"
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
 #include "Render/Buffer.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
-#include "pch.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
 #include <unordered_set>
 #include <utility>
+#include <stdexcept>
+#include <limits>
 
 namespace Ailu::Render
 {
@@ -19,6 +21,7 @@ namespace Ailu::Render
 #endif
         // 最近一次帧边界快照，供自动化/UI 读取（与 RenderingStates::DisplayData 同语义）。
         GpuResourceResolveStats s_resolve_snapshot;
+        std::mutex s_resolve_snapshot_mutex;
     }
 
     GpuResourceRegistry &GpuResourceRegistry::Get()
@@ -34,12 +37,14 @@ namespace Ailu::Render
         stats._total_resolve_count = s_gpu_resolve_count.exchange(0u, std::memory_order_acq_rel);
         stats._invalid_handle_resolve_count = s_gpu_resolve_invalid_handle_count.exchange(0u, std::memory_order_acq_rel);
 #endif
+        std::lock_guard snapshot_lock(s_resolve_snapshot_mutex);
         s_resolve_snapshot = stats;
         return stats;
     }
 
     GpuResourceResolveStats GpuResourceRegistry::GetResolveStats()
     {
+        std::lock_guard snapshot_lock(s_resolve_snapshot_mutex);
         return s_resolve_snapshot;
     }
 
@@ -51,6 +56,54 @@ namespace Ailu::Render
 #endif
     }
 
+    GpuResourceRegistry::GpuResourceRegistry(u32 capacity) : _capacity(capacity)
+    {
+        if (capacity == 0u || capacity > kMaxSlots)
+            throw std::invalid_argument("GpuResourceRegistry capacity exceeds its fixed page directory");
+    }
+
+    GpuResourceRegistry::~GpuResourceRegistry()
+    {
+        Clear();
+    }
+
+    GpuResourceRegistry::ReadScope::ReadScope(const GpuResourceRegistry &registry) : _registry(&registry)
+    {
+        u32 observed = registry._reader_state.load(std::memory_order_acquire);
+        for (;;)
+        {
+            if ((observed & kQuiescentBit) != 0u || observed == kQuiescentBit - 1u)
+                throw std::logic_error("GPU resource borrow entered a quiescent mutation");
+            if (registry._reader_state.compare_exchange_weak(observed, observed + 1u, std::memory_order_acq_rel, std::memory_order_acquire))
+                break;
+        }
+    }
+
+    GpuResourceRegistry::ReadScope::~ReadScope()
+    {
+        _registry->_reader_state.fetch_sub(1u, std::memory_order_release);
+    }
+
+    GpuResourceRegistry::QuiescentMutation::QuiescentMutation(GpuResourceRegistry &registry) : _registry(registry)
+    {
+        u32 expected = 0u;
+        if (!registry._reader_state.compare_exchange_strong(expected, kQuiescentBit, std::memory_order_acq_rel, std::memory_order_acquire))
+            throw std::logic_error("GPU resource retirement/Clear requires CPU reader quiescence");
+    }
+
+    GpuResourceRegistry::QuiescentMutation::~QuiescentMutation()
+    {
+        _registry._reader_state.store(0u, std::memory_order_release);
+    }
+
+    GpuResourceSlot *GpuResourceRegistry::FindSlot(u32 index) const
+    {
+        if (index >= _capacity)
+            return nullptr;
+        auto *page = _published_pages[index / kSlotsPerPage].load(std::memory_order_acquire);
+        return page != nullptr ? &page->_slots[index % kSlotsPerPage] : nullptr;
+    }
+
     GpuResourceHandle GpuResourceRegistry::Add(std::unique_ptr<GpuResource> resource)
     {
         if (resource == nullptr)
@@ -58,56 +111,124 @@ namespace Ailu::Render
 
         std::lock_guard lock(_pending_mutation_mutex);
         GpuResourceHandle handle;
-        if (!_available_handles.empty())
+        const bool is_reused = !_available_handles.empty();
+        if (is_reused)
         {
             handle = _available_handles.back();
-            _available_handles.pop_back();
         }
         else
         {
-            handle = {_next_slot_index++, 1u};
+            if (_next_slot_index >= _capacity)
+                throw std::length_error("GpuResourceRegistry fixed slot capacity exhausted");
+            handle = {_next_slot_index, 1u};
+            const u32 page_index = handle._index / kSlotsPerPage;
+            if (_pages[page_index] == nullptr)
+            {
+                auto page = std::make_unique<SlotPage>();
+                auto *published_page = page.get();
+                _pages[page_index] = std::move(page);
+                _published_pages[page_index].store(published_page, std::memory_order_release);
+            }
         }
+        auto &slot = *FindSlot(handle._index);
+        AL_ASSERT(slot._state.load(std::memory_order_relaxed) == EGpuResourceSlotState::kFree && slot._resource == nullptr);
+        AL_ASSERT(slot._generation == handle._generation);
+        const u32 pending_index = static_cast<u32>(_pending_adds.size());
+        _pending_adds.emplace_back(handle);
         resource->SetHandle(handle);
-        _pending_adds.emplace_back(PendingGpuResourceAdd{handle, std::move(resource)});
+        slot._pending_add_index = pending_index;
+        slot._resource = std::move(resource);
+        slot._state.store(EGpuResourceSlotState::kStaged, std::memory_order_release);
+        if (is_reused)
+            _available_handles.pop_back();
+        else
+        {
+            ++_next_slot_index;
+            _allocated_slot_count.store(_next_slot_index, std::memory_order_release);
+        }
+#if defined(_DEBUG)
+        const u64 pending_count = _pending_adds.size();
+        if (pending_count > _max_pending_add_count.load(std::memory_order_relaxed))
+            _max_pending_add_count.store(pending_count, std::memory_order_relaxed);
+#endif
         return handle;
+    }
+
+    void GpuResourceRegistry::RemovePendingAddLocked(GpuResourceSlot &slot)
+    {
+        const u32 pending_index = slot._pending_add_index;
+        if (pending_index == kInvalidGpuHandleIndex)
+            return;
+        AL_ASSERT(pending_index < _pending_adds.size());
+        const auto replacement = _pending_adds.back();
+        _pending_adds[pending_index] = replacement;
+        FindSlot(replacement._index)->_pending_add_index = pending_index;
+        _pending_adds.pop_back();
+        slot._pending_add_index = kInvalidGpuHandleIndex;
+    }
+
+    bool GpuResourceRegistry::PublishLocked(GpuResourceHandle handle)
+    {
+        auto *slot = FindSlot(handle._index);
+        if (slot == nullptr || slot->_generation != handle._generation)
+            return false;
+        const auto state = slot->_state.load(std::memory_order_relaxed);
+        if (state == EGpuResourceSlotState::kAlive)
+            return true;
+        if (state != EGpuResourceSlotState::kStaged || slot->_resource == nullptr)
+            return false;
+        RemovePendingAddLocked(*slot);
+        slot->_state.store(EGpuResourceSlotState::kAlive, std::memory_order_release);
+        _alive_slot_count.fetch_add(1u, std::memory_order_release);
+#if defined(_DEBUG)
+        _applied_add_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
+        return true;
+    }
+
+    bool GpuResourceRegistry::Publish(GpuResourceHandle handle)
+    {
+        std::lock_guard state_lock(_slot_snapshot_mutex);
+        std::lock_guard pending_lock(_pending_mutation_mutex);
+        return PublishLocked(handle);
     }
 
     GpuResource *GpuResourceRegistry::Resolve(GpuResourceHandle handle)
     {
 #if defined(_DEBUG)
-        AL_ASSERT(!_is_syncing.load(std::memory_order_acquire));
+        AL_ASSERT((_reader_state.load(std::memory_order_acquire) & kQuiescentBit) == 0u);
         s_gpu_resolve_count.fetch_add(1u, std::memory_order_relaxed);
 #endif
-        if (handle._index >= _published_slot_count)
+        auto *slot = FindSlot(handle._index);
+        if (slot == nullptr)
         {
 #if defined(_DEBUG)
             s_gpu_resolve_invalid_handle_count.fetch_add(1u, std::memory_order_relaxed);
 #endif
             return nullptr;
         }
-        auto &slot = _published_slots[handle._index];
-        if (slot._state != EGpuResourceSlotState::kAlive || slot._generation != handle._generation)
+        if (slot->_state.load(std::memory_order_acquire) != EGpuResourceSlotState::kAlive || slot->_generation != handle._generation)
             return nullptr;
-        return slot._resource.get();
+        return slot->_resource.get();
     }
 
     const GpuResource *GpuResourceRegistry::Resolve(GpuResourceHandle handle) const
     {
 #if defined(_DEBUG)
-        AL_ASSERT(!_is_syncing.load(std::memory_order_acquire));
+        AL_ASSERT((_reader_state.load(std::memory_order_acquire) & kQuiescentBit) == 0u);
         s_gpu_resolve_count.fetch_add(1u, std::memory_order_relaxed);
 #endif
-        if (handle._index >= _published_slot_count)
+        auto *slot = FindSlot(handle._index);
+        if (slot == nullptr)
         {
 #if defined(_DEBUG)
             s_gpu_resolve_invalid_handle_count.fetch_add(1u, std::memory_order_relaxed);
 #endif
             return nullptr;
         }
-        const auto &slot = _published_slots[handle._index];
-        if (slot._state != EGpuResourceSlotState::kAlive || slot._generation != handle._generation)
+        if (slot->_state.load(std::memory_order_acquire) != EGpuResourceSlotState::kAlive || slot->_generation != handle._generation)
             return nullptr;
-        return slot._resource.get();
+        return slot->_resource.get();
     }
 
     void GpuResourceRegistry::Retire(GpuResourceHandle handle, u64 fence)
@@ -115,7 +236,15 @@ namespace Ailu::Render
         if (!handle.IsValid())
             return;
         std::lock_guard lock(_pending_mutation_mutex);
-        _pending_retires.emplace_back(PendingGpuResourceRetire{handle, fence});
+        auto *slot = FindSlot(handle._index);
+        if (slot == nullptr || slot->_generation != handle._generation || slot->_state.load(std::memory_order_relaxed) == EGpuResourceSlotState::kFree)
+            return;
+        if (!slot->_has_pending_retire)
+        {
+            _pending_retires.emplace_back(PendingGpuResourceRetire{handle, fence});
+            slot->_has_pending_retire = true;
+        }
+        slot->_pending_retire_fence = std::max(slot->_pending_retire_fence, fence);
     }
 
     void GpuResourceRegistry::Release(GpuResourceHandle handle)
@@ -247,9 +376,10 @@ namespace Ailu::Render
             if (res == nullptr)
                 return;
 
+            auto metadata_lock = res->LockMetadata();
             entry._object_id = res->ID();
             entry._allocation_owner_id = res->AllocationOwnerId();
-            entry._name = res->Name();
+            entry._name = res->NameSnapshot();
             entry._native_version = res->UploadRevision();
             entry._create_frame = res->CreateFrame();
             entry._last_used_frame = res->LastUsedFrame();
@@ -363,7 +493,7 @@ namespace Ailu::Render
                 entry._buffer_size = res->GetSize();
                 entry._logical_bytes = res->GetSize();
             }
-            else if (res->Name().find("UploadBuffer") != String::npos)
+            else if (entry._name.find("UploadBuffer") != String::npos)
             {
                 entry._kind = EGpuInventoryKind::kUploadBuffer;
                 entry._owner_tag = "UploadBuffer";
@@ -409,15 +539,43 @@ namespace Ailu::Render
             const GpuResource *_res = nullptr;
         };
 
-        std::lock_guard state_lock(_slot_snapshot_mutex);
+        ReadScope borrow(*this);
+        Vector<BorrowedEntry> borrowed_entries;
         u64 alive_count = 0u;
         u64 retiring_count = 0u;
         u64 pending_add_count = 0u;
         {
-            std::lock_guard pending_lock(_pending_mutation_mutex);
-            pending_add_count = static_cast<u64>(_pending_adds.size());
+            std::lock_guard state_lock(_slot_snapshot_mutex);
+            {
+                std::lock_guard pending_lock(_pending_mutation_mutex);
+                pending_add_count = static_cast<u64>(_pending_adds.size());
+            }
+            borrowed_entries.reserve(_alive_slot_count.load(std::memory_order_acquire) +
+                                     (include_retiring ? _retired_resources.size() : 0u));
+            const u32 allocated_slots = _allocated_slot_count.load(std::memory_order_acquire);
+            for (u32 index = 0u; index < allocated_slots; ++index)
+            {
+                const auto &slot = *FindSlot(index);
+                if (slot._state.load(std::memory_order_acquire) != EGpuResourceSlotState::kAlive || slot._resource == nullptr)
+                    continue;
+                ++alive_count;
+                borrowed_entries.emplace_back(BorrowedEntry{index, slot._generation, EGpuResourceLifecycleState::kAlive, 0u, slot._resource.get()});
+            }
+            for (const auto &retired : _retired_resources)
+            {
+                if (retired._resource == nullptr)
+                    continue;
+                ++retiring_count;
+                if (!include_retiring)
+                    continue;
+                const auto handle = retired._resource->Handle();
+                borrowed_entries.emplace_back(BorrowedEntry{handle._index, handle._generation, EGpuResourceLifecycleState::kRetiring,
+                                                            retired._fence, retired._resource.get()});
+            }
         }
 
+        // The borrow keeps owners alive while resource metadata locks are acquired without the registry lock.
+        // Upload may publish another wrapper while holding its resource lock; never invert that order here.
         // Logical inventory cannot discover all native versions/counters. Managed bytes come from the complete ledger once.
         if (g_pGfxContext)
         {
@@ -429,7 +587,7 @@ namespace Ailu::Render
             }
         }
         std::unordered_set<u64> seen_backing_ids;
-        seen_backing_ids.reserve(_slots.size() + _retired_resources.size());
+        seen_backing_ids.reserve(borrowed_entries.size());
 
         u64 total_matching = 0u;
         const u64 cap = max_entries == 0u ? std::numeric_limits<u64>::max() : static_cast<u64>(max_entries);
@@ -453,23 +611,9 @@ namespace Ailu::Render
             ++total_matching;
         };
 
-        for (u32 i = 0u; i < static_cast<u32>(_slots.size()); ++i)
+        for (const auto &borrowed : borrowed_entries)
         {
-            const auto &slot = _slots[i];
-            if (slot._state != EGpuResourceSlotState::kAlive || slot._resource == nullptr)
-                continue;
-            ++alive_count;
-            visit_resource(slot._resource.get(), i, slot._generation, EGpuResourceLifecycleState::kAlive, 0u);
-        }
-        for (const auto &retired : _retired_resources)
-        {
-            if (retired._resource == nullptr)
-                continue;
-            ++retiring_count;
-            if (!include_retiring)
-                continue;
-            const auto h = retired._resource->Handle();
-            visit_resource(retired._resource.get(), h._index, h._generation, EGpuResourceLifecycleState::kRetiring, retired._fence);
+            visit_resource(borrowed._res, borrowed._index, borrowed._generation, borrowed._state, borrowed._retire_fence);
         }
 
         out_summary._alive_count = alive_count;
@@ -479,136 +623,124 @@ namespace Ailu::Render
         out_summary._returned_count = static_cast<u64>(out_entries.size());
     }
 
-    void GpuResourceRegistry::Sync(u64 completed_fence)
+    void GpuResourceRegistry::PublishPendingAdds()
     {
-        PROFILE_BLOCK_CPU("GpuResourceRegistry::Sync")
-#if defined(_DEBUG)
-        const bool was_syncing = _is_syncing.exchange(true, std::memory_order_acq_rel);
-        AL_ASSERT(!was_syncing);
-#endif
-        Vector<PendingGpuResourceAdd> pending_adds;
-        Vector<PendingGpuResourceRetire> pending_retires;
+        QuiescentMutation mutation(*this);
+        std::lock_guard state_lock(_slot_snapshot_mutex);
+        std::lock_guard pending_lock(_pending_mutation_mutex);
+        // Compatibility only: every producer must already have finished initializing its staged wrappers.
+        while (!_pending_adds.empty())
         {
-            std::lock_guard pending_lock(_pending_mutation_mutex);
-            pending_adds.swap(_pending_adds);
-            pending_retires.swap(_pending_retires);
+            const bool published = PublishLocked(_pending_adds.back());
+            AL_ASSERT(published);
+            if (!published)
+                throw std::logic_error("GPU registry contains an invalid staged publication");
         }
+    }
 
-        Vector<GpuResourceHandle> available_handles;
+    void GpuResourceRegistry::RetireAndCollect(u64 completed_fence)
+    {
+        if (completed_fence == std::numeric_limits<u64>::max())
+            throw std::invalid_argument("Device removal/unsubmitted fence is not GPU completion");
         Vector<std::unique_ptr<GpuResource>> resources_to_destroy;
         {
+            QuiescentMutation mutation(*this);
             std::lock_guard state_lock(_slot_snapshot_mutex);
-            // 先 publish，确保同一批 Add -> Retire（发布前就释放的资源）不会丢失 retire 请求。
-            for (auto &pending : pending_adds)
+            std::lock_guard pending_lock(_pending_mutation_mutex);
+            _available_handles.reserve(_available_handles.size() + _pending_retires.size());
+#if defined(_DEBUG)
+            const u64 pending_count = _pending_retires.size();
+            if (pending_count > _max_pending_retire_count.load(std::memory_order_relaxed))
+                _max_pending_retire_count.store(pending_count, std::memory_order_relaxed);
+#endif
+            for (const auto &pending : _pending_retires)
             {
-                const auto handle = pending._handle;
-                if (handle._index >= _slots.size())
-                    _slots.resize(static_cast<size_t>(handle._index) + 1u);
-                auto &slot = _slots[handle._index];
-                AL_ASSERT(slot._state == EGpuResourceSlotState::kFree && slot._generation == handle._generation);
-                slot._resource = std::move(pending._resource);
-                slot._state = EGpuResourceSlotState::kAlive;
-            }
-
-            for (const auto &pending : pending_retires)
-            {
-                const auto handle = pending._handle;
-                if (handle._index >= _slots.size())
+                auto *slot = FindSlot(pending._handle._index);
+                if (slot == nullptr || slot->_generation != pending._handle._generation)
                     continue;
-                auto &slot = _slots[handle._index];
-                if (slot._state != EGpuResourceSlotState::kAlive || slot._generation != handle._generation)
+                const auto state = slot->_state.load(std::memory_order_relaxed);
+                if (state == EGpuResourceSlotState::kFree || slot->_resource == nullptr)
                     continue;
-                _retired_resources.emplace_back(RetiredGpuResource{pending._fence, std::move(slot._resource)});
-                slot._state = EGpuResourceSlotState::kFree;
-                if (++slot._generation == 0u)
-                    slot._generation = 1u;
-                available_handles.emplace_back(GpuResourceHandle{handle._index, slot._generation});
+                // Allocate the retirement record before moving ownership, keeping exception destruction outside the lock.
+                _retired_resources.emplace_back();
+                auto &retired = _retired_resources.back();
+                retired._fence = slot->_pending_retire_fence;
+                retired._resource = std::move(slot->_resource);
+                slot->_has_pending_retire = false;
+                slot->_pending_retire_fence = 0u;
+                _retiring_slot_count.fetch_add(1u, std::memory_order_release);
+                if (state == EGpuResourceSlotState::kStaged)
+                    RemovePendingAddLocked(*slot);
+                else
+                    _alive_slot_count.fetch_sub(1u, std::memory_order_release);
+                if (++slot->_generation == 0u)
+                    slot->_generation = 1u;
+                slot->_state.store(EGpuResourceSlotState::kFree, std::memory_order_release);
+                _available_handles.emplace_back(GpuResourceHandle{pending._handle._index, slot->_generation});
+#if defined(_DEBUG)
+                _applied_retire_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
             }
-            // 包括 fence 0 在内，收集待销毁对象并在锁外析构，不持有 pending/state mutex。
-            while (!_retired_resources.empty() && _retired_resources.front()._fence <= completed_fence)
+            _pending_retires.clear();
+            // Requests can arrive with nonmonotonic fences; an incomplete front entry must not retain completed owners behind it.
+            for (auto it = _retired_resources.begin(); it != _retired_resources.end();)
             {
-                resources_to_destroy.emplace_back(std::move(_retired_resources.front()._resource));
-                _retired_resources.pop_front();
+                if (it->_fence > completed_fence)
+                {
+                    ++it;
+                    continue;
+                }
+                resources_to_destroy.emplace_back(std::move(it->_resource));
+                it = _retired_resources.erase(it);
+                _retiring_slot_count.fetch_sub(1u, std::memory_order_release);
 #if defined(_DEBUG)
                 _collected_resource_count.fetch_add(1u, std::memory_order_relaxed);
 #endif
             }
-            u64 alive_count = 0u;
-            for (const auto &slot : _slots)
-            {
-                if (slot._state == EGpuResourceSlotState::kAlive && slot._resource != nullptr)
-                    ++alive_count;
-            }
-            _alive_slot_count.store(alive_count, std::memory_order_release);
-            _retiring_slot_count.store(static_cast<u64>(_retired_resources.size()), std::memory_order_release);
-            _published_slots = _slots.data();
-            _published_slot_count = static_cast<u32>(_slots.size());
         }
+        // Destructors may release nested Ref owners and re-enter this registry.
         resources_to_destroy.clear();
 #if defined(_DEBUG)
         _sync_count.fetch_add(1u, std::memory_order_relaxed);
-        _applied_add_count.fetch_add(pending_adds.size(), std::memory_order_relaxed);
-        _applied_retire_count.fetch_add(available_handles.size(), std::memory_order_relaxed);
-        if (pending_adds.size() > _max_pending_add_count.load(std::memory_order_relaxed))
-            _max_pending_add_count.store(pending_adds.size(), std::memory_order_relaxed);
-        if (pending_retires.size() > _max_pending_retire_count.load(std::memory_order_relaxed))
-            _max_pending_retire_count.store(pending_retires.size(), std::memory_order_relaxed);
 #endif
-        if (!available_handles.empty())
-        {
-            std::lock_guard pending_lock(_pending_mutation_mutex);
-            for (const auto handle : available_handles)
-                _available_handles.emplace_back(handle);
-        }
-#if defined(_DEBUG)
-        _is_syncing.store(false, std::memory_order_release);
-#endif
+    }
+
+    void GpuResourceRegistry::Sync(u64 completed_fence)
+    {
+        PROFILE_BLOCK_CPU("GpuResourceRegistry::Sync")
+        PublishPendingAdds();
+        RetireAndCollect(completed_fence);
     }
 
     void GpuResourceRegistry::Clear()
     {
-        // 仅用于 worker 停止后的 shutdown；pending 资源析构不能持有 pending/state mutex。
-#if defined(_DEBUG)
-        const bool was_syncing = _is_syncing.exchange(true, std::memory_order_acq_rel);
-        AL_ASSERT(!was_syncing);
-#endif
-        Vector<PendingGpuResourceAdd> pending_adds;
+        // Shutdown requires stopped producers, no borrowed readers and retired native/GPU users.
+        std::array<std::unique_ptr<SlotPage>, kMaxPages> pages_to_destroy;
+        std::deque<RetiredGpuResource> retired_to_destroy;
         {
-            std::lock_guard lock(_pending_mutation_mutex);
-            pending_adds.swap(_pending_adds);
+            QuiescentMutation mutation(*this);
+            std::lock_guard state_lock(_slot_snapshot_mutex);
+            std::lock_guard pending_lock(_pending_mutation_mutex);
+            for (u32 page_index = 0u; page_index < kMaxPages; ++page_index)
+                _published_pages[page_index].store(nullptr, std::memory_order_release);
+            pages_to_destroy.swap(_pages);
+            retired_to_destroy.swap(_retired_resources);
+            _pending_adds.clear();
             _pending_retires.clear();
             _available_handles.clear();
             _next_slot_index = 0u;
-        }
-        pending_adds.clear();
-        {
-            std::lock_guard lock(_pending_release_mutex);
-            _pending_releases.clear();
-        }
-
-        Vector<GpuResourceSlot> slots_to_destroy;
-        std::deque<RetiredGpuResource> retired_to_destroy;
-        {
-            std::lock_guard state_lock(_slot_snapshot_mutex);
-            slots_to_destroy.swap(_slots);
-            retired_to_destroy.swap(_retired_resources);
-            _published_slots = nullptr;
-            _published_slot_count = 0u;
+            _allocated_slot_count.store(0u, std::memory_order_release);
             _alive_slot_count.store(0u, std::memory_order_release);
             _retiring_slot_count.store(0u, std::memory_order_release);
         }
-        // Resource destructors may release nested Ref objects, which re-enter Release().
-        // Do not hold _pending_release_mutex or _slot_snapshot_mutex while destructors are running.
+        // Do not hold snapshot/pending/release locks while resource destructors release nested resources.
         retired_to_destroy.clear();
-        slots_to_destroy.clear();
-
+        for (auto &page : pages_to_destroy)
+            page.reset();
         {
-            std::lock_guard lock(_pending_release_mutex);
+            std::lock_guard release_lock(_pending_release_mutex);
             _pending_releases.clear();
         }
-#if defined(_DEBUG)
-        _is_syncing.store(false, std::memory_order_release);
-#endif
     }
 
     #pragma region GpuResource
@@ -643,14 +775,13 @@ namespace Ailu::Render
 
     GpuResource::~GpuResource()
     {
-        s_total_mem_size -= _mem_size;
+        s_total_mem_size.fetch_sub(_accounted_mem_size.load(std::memory_order_relaxed), std::memory_order_relaxed);
         //LOG_INFO("GpuResource::~GpuResource: {} released,mem size {}", _name, _mem_size);
     }
     void GpuResource::Apply()
     {
         // Async resource creation may be checked by UI/render code before the upload command runs.
         // Keep readiness independent from the per-queue resource state tracker.
-        SetCreatedFence(0xFFFFFFFFFFFFFFFFu);
         GraphicsContext::Get().CreateResource(this);
     }
     void GpuResource::ApplySync()
@@ -659,7 +790,7 @@ namespace Ailu::Render
     }
     void GpuResource::UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params)
     {
-        s_total_mem_size += _mem_size;
+        // Upload() accounts the completed physical/logical size once, including subsequent recreation changes.
     }
     void GpuResource::Bind(RHICommandBuffer *rhi_cmd, const BindParams& params)
     {
@@ -676,18 +807,65 @@ namespace Ailu::Render
     }
     void GpuResource::Upload(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params)
     {
+        auto metadata_lock = LockMetadata();
         FreezeAllocationOwner();
         UploadImpl(ctx,rhi_cmd,params);
+        const u64 size = GetSize();
+        const u64 previous = _accounted_mem_size.exchange(size, std::memory_order_relaxed);
+        if (size >= previous)
+            s_total_mem_size.fetch_add(size - previous, std::memory_order_relaxed);
+        else
+            s_total_mem_size.fetch_sub(previous - size, std::memory_order_relaxed);
         _upload_revision.fetch_add(1u, std::memory_order_release);
     }
 
     bool GpuResource::IsReady()
     {
-        if (!_is_ready_for_rendering)
-        {
-            const u64 gpu_fence_value = GraphicsContext::Get().GetFenceValueGPU();
-            _is_ready_for_rendering = gpu_fence_value >= _created_fence;
-        }
-        return _is_ready_for_rendering;
+        u64 fence = _created_fence.load(std::memory_order_acquire);
+        if (fence == 0u)
+            return true;
+        if (fence == ~u64(0) || g_pGfxContext == nullptr)
+            return false;
+        const u64 completed = g_pGfxContext->GetFenceValueGPU();
+        if (completed == ~u64(0) || completed < fence)
+            return false;
+        // Cache ready in the same atomic: an older check cannot overwrite a newer pending/submit state.
+        if (_created_fence.compare_exchange_strong(fence, 0u, std::memory_order_acq_rel, std::memory_order_acquire))
+            return true;
+        return fence == 0u;
+    }
+
+    void GpuResource::SetCreatedFence(u64 fence)
+    {
+        std::lock_guard lock(_creation_mutex);
+        ++_creation_revision;
+        _created_fence.store(fence, std::memory_order_release);
+    }
+
+    u64 GpuResource::BeginCreation()
+    {
+        std::lock_guard lock(_creation_mutex);
+        ++_creation_revision;
+        _created_fence.store(~u64(0), std::memory_order_release);
+        return _creation_revision;
+    }
+
+    void GpuResource::CompleteCreation(u64 revision, u64 fence)
+    {
+        std::lock_guard lock(_creation_mutex);
+        if (revision == _creation_revision)
+            _created_fence.store(fence, std::memory_order_release);
+    }
+
+    void GpuResource::Name(const String &value)
+    {
+        auto metadata_lock = LockMetadata();
+        Object::Name(value);
+    }
+
+    String GpuResource::NameSnapshot() const
+    {
+        auto metadata_lock = LockMetadata();
+        return _name;
     }
 }// namespace Ailu

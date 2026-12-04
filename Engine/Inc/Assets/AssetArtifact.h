@@ -19,7 +19,7 @@ namespace Ailu
     inline constexpr u32 kAnimationClipImporterVersion = 2u;
     inline constexpr u32 kTextureArtifactVersion = 3u;
     inline constexpr u32 kMeshArtifactVersion = 3u;
-    inline constexpr u32 kMeshImporterVersion = 5u;
+    inline constexpr u32 kMeshImporterVersion = 6u;
     inline constexpr u32 kAnimationClipArtifactVersion = 3u;
 
     enum class EAssetArtifactType : u16

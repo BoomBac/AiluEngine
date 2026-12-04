@@ -21,6 +21,7 @@ namespace Ailu::RHI::DX12
 {
     void D3DCommandBuffer::BindBindingSet(const Render::ShaderBindingLayout &layout, const BindingSetDesc &set, bool compute)
     {
+        GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         if (const auto *error = ValidateBindingSet(layout.ResourceLayout(), set)) throw std::invalid_argument(error);
         auto &manager = D3DDescriptorMgr::Get();
         auto &allocator = manager.GpuAllocator();
@@ -221,6 +222,8 @@ namespace Ailu::RHI::DX12
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();
         _constant_buffer_slices.clear();
+        _geometry_bindings.clear();
+        _last_geometry_bindings.fill(nullptr);
         _pipeline_objects.clear();
         _upload_version_resources.clear();
         _uploaded_buffer_versions.clear();
@@ -261,6 +264,12 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::Finalize()
     {
+        for (auto &[allocator, recording] : _descriptor_recordings)
+        {
+            (void) allocator;
+            recording->_statistics.MergeTo(Render::RenderingStates::RenderData());
+            recording->_statistics.Reset();
+        }
         _recording_context.RenderingStatesData().MergeTo(Render::RenderingStates::RenderData());
         _statistics.MergeTo(Render::RenderingStates::RenderData());
         _is_executed = true;
@@ -547,8 +556,19 @@ namespace Ailu::RHI::DX12
 
     bool D3DCommandBuffer::EnsureBufferVersion(D3DGPUBuffer *buffer, const BufferDataVersion &version)
     {
-        if (buffer == nullptr || !version.IsValid())
+        if (buffer == nullptr)
             return true;
+        if (!version.IsValid())
+        {
+            // An explicit base snapshot must not inherit the preceding command's upload selection.
+            for (auto &entry : _upload_version_resources)
+            {
+                if (entry._handle == buffer->Handle())
+                    entry._selected = false;
+            }
+            _active_vb = nullptr;
+            return true;
+        }
         if (buffer->GetResourceDesc()._memory == RHI::EMemoryUsage::kCpuUpload)
         {
             bool found = false;

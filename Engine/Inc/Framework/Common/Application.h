@@ -11,6 +11,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Render/RenderPipeline.h"
 #include <thread>
+#include <exception>
 #include "Framework/Common/Container.hpp"
 #include "Framework/Common/RawEventQueue.h"
 #include "Input/InputSystem.h"
@@ -223,6 +224,7 @@ namespace Ailu
         void WaitForMain();
         void NotifyMain();
         void NotifyRender();
+        void NotifyRenderFailure(const char *reason);
 
         void SetCursor(ECursorType type, ECursorPriority priority = ECursorPriority::kNormal);
 
@@ -342,6 +344,8 @@ namespace Ailu
         std::condition_variable _render_wait;
         bool _render_finished = false;
         bool _main_finished = false;
+        bool _render_notification_pending = false;
+        std::exception_ptr _render_failure;
         u64 _frame_count = 0u;
         Scope<Core::RawEventQueue> _raw_event_queue;
         Scope<EngineRuntime> _runtime;

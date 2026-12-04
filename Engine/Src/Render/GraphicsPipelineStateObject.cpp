@@ -1,3 +1,4 @@
+#include "pch.h"
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DPipelineDesc.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -13,7 +14,7 @@
 #include "Render/Renderer.h"
 #include "Render/RenderingStates.h"
 #include "Render/Shader.h"
-#include "pch.h"
+#include <stdexcept>
 
 namespace Ailu::Render
 {
@@ -49,7 +50,7 @@ namespace Ailu::Render
         if (Renderer::GetAPI() != RendererAPI::ERenderAPI::kDirectX12 ||
             dynamic_cast<const RHI::DX12::D3DGraphicsPsoRequest *>(request.get()) == nullptr)
             throw std::invalid_argument("Graphics PSO request has the wrong backend");
-        return AdoptGpuResource(new RHI::DX12::D3DGraphicsPipelineState(request));
+        return PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DGraphicsPipelineState(request)));
     }
 
     GraphicsPipelineStateObject::GraphicsPipelineStateObject(const Ref<const GraphicsPsoRequest> &request)
@@ -103,6 +104,11 @@ namespace Ailu::Render
     }
     void GraphicsPipelineStateMgr::Close()
     {
+        {
+            std::lock_guard notification_lock(_shader_compiled_mutex);
+            _shader_notifications_closed = true;
+            _shader_compiled_queue.clear();
+        }
         {
             std::lock_guard lock(_pso_lock);
             if (_shutting_down)
@@ -837,18 +843,62 @@ namespace Ailu::Render
         LOG_MODULE_DEBUG(ELogModule::kRHI, "Initialize PSO cache done after {}ms!", TimeMgr::Get().GetElapsedSinceLastMark());
     }
 
-    void GraphicsPipelineStateMgr::ProcessPendingShaderCompiles()
+    bool GraphicsPipelineStateMgr::HasPendingShaderCompiles() const
     {
-        u32 compiled_shader_num = 0;
-        while (!_shader_compiled_queue.Empty())
+        std::lock_guard notification_lock(_shader_compiled_mutex);
+        return !_shader_compiled_queue.empty();
+    }
+
+    void GraphicsPipelineStateMgr::OnShaderCompiled(Shader *shader, u16 pass_id, ShaderVariantHash variant_hash)
+    {
+        if (shader == nullptr)
+            throw std::invalid_argument("Shader compile notification requires a shader");
+        const auto handle = shader->Handle();
+        // Initial native compilation runs in D3DShader's constructor, before AdoptGpuResource owns the wrapper.
+        // Shader::Create publishes the completed wrapper, then emits the ready variant notifications.
+        if (!handle.IsValid())
+            return;
+        const ShaderCompiledInfo info{handle, shader->ID(), pass_id, variant_hash};
         {
-            if (auto info = _shader_compiled_queue.Pop(); info.has_value())
+            std::lock_guard notification_lock(_shader_compiled_mutex);
+            if (_shader_notifications_closed)
+                throw std::logic_error("Shader compile notifications are closed");
+            for (const auto &pending : _shader_compiled_queue)
             {
-                ProcessCompiledShader(info.value());
-                ++compiled_shader_num;
+                if (pending._shader_handle == info._shader_handle && pending._pass_index == pass_id && pending._variant_hash == variant_hash)
+                    return;
+            }
+            if (_shader_compiled_queue.size() < kMaxPendingShaderCompiles)
+            {
+                _shader_compiled_queue.push_back(info);
+                return;
             }
         }
-        if (compiled_shader_num != 0) LOG_INFO("Compiled {} shaders!", compiled_shader_num);
+        // Never spin on Main while Main is also the only consumer, or while it is joining initial-load jobs.
+        LOG_ERROR("Shader compile notification capacity exceeded: shader_id={} handle=({}, {}) pass={} variant={} capacity={}",
+                  info._shader_id, handle._index, handle._generation, pass_id, variant_hash, kMaxPendingShaderCompiles);
+        throw std::overflow_error("Shader compile notification capacity exceeded");
+    }
+
+    void GraphicsPipelineStateMgr::ProcessPendingShaderCompiles()
+    {
+        GpuResourceRegistry::ReadScope shader_borrow(GpuResourceRegistry::Get());
+        u32 processed_count = 0u;
+        // Bounded work per Main boundary. A failure leaves all unconsumed notifications queued.
+        for (; processed_count < kMaxPendingShaderCompiles; ++processed_count)
+        {
+            ShaderCompiledInfo info;
+            {
+                std::lock_guard notification_lock(_shader_compiled_mutex);
+                if (_shader_compiled_queue.empty())
+                    break;
+                info = _shader_compiled_queue.front();
+                _shader_compiled_queue.pop_front();
+            }
+            ProcessCompiledShader(info);
+        }
+        if (processed_count != 0u)
+            LOG_INFO("Processed {} shader compile notifications", processed_count);
     }
 
     GraphicsPipelineStateObject *GraphicsPipelineStateMgr::AddPSO(Ref<GraphicsPipelineStateObject> pso)
@@ -882,16 +932,23 @@ namespace Ailu::Render
 
     void GraphicsPipelineStateMgr::ProcessCompiledShader(const ShaderCompiledInfo &info)
     {
-        const auto snapshot = static_cast<RHI::DX12::D3DShader *>(info._shader)->CaptureGraphicsSnapshot(
-            info._pass_index, info._variant_hash);
-        if (snapshot == nullptr) return;
+        auto *shader = dynamic_cast<RHI::DX12::D3DShader *>(GpuResourceRegistry::Get().Resolve(info._shader_handle));
+        if (shader == nullptr || shader->ID() != info._shader_id)
+        {
+            LOG_DEBUG("Discarded retired/unsupported shader notification: shader_id={} handle=({}, {})",
+                      info._shader_id, info._shader_handle._index, info._shader_handle._generation);
+            return;
+        }
+        const auto snapshot = shader->CaptureGraphicsSnapshot(info._pass_index, info._variant_hash);
+        if (snapshot == nullptr)
+            return;
         Vector<GraphicsPipelineStateInitializer> states;
         {
             std::lock_guard lock(_pso_lock);
             for (const auto &[key, entry] : _pso_library)
             {
                 const auto &request = *entry->_request;
-                if (request._shader_id == info._shader->ID() && request._pixel_shader_id == request._shader_id &&
+                if (request._shader_id == info._shader_id && request._pixel_shader_id == request._shader_id &&
                     request._pass_name == snapshot->_pass_name && request._variant_hash == info._variant_hash)
                     states.push_back(request._state);
             }
@@ -903,7 +960,7 @@ namespace Ailu::Render
         states.push_back(std::move(defaults));
         for (auto &state : states)
         {
-            state._p_vertex_shader = state._p_pixel_shader = info._shader;
+            state._p_vertex_shader = state._p_pixel_shader = shader;
             state._topology = snapshot->_topology;
             if (auto request = GraphicsPipelineStateObject::BuildRequest(state, info._pass_index, info._variant_hash))
                 CreatePSO(request);

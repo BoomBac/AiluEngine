@@ -10,6 +10,7 @@
 #include "RHI/DX12/dxhelper.h"
 #include "Render/RenderConstants.h"
 #include "Render/RenderingData.h"
+#include "Framework/Common/Application.h"
 
 #include "pch.h"
 using namespace Ailu::Render;
@@ -19,6 +20,28 @@ namespace Ailu::RHI::DX12
     namespace
     {
         constexpr D3D12_HEAP_TYPE kUnknownHeapType = static_cast<D3D12_HEAP_TYPE>(0);
+
+        struct VertexNativeBindings final : GeometryNativeBindings
+        {
+            Vector<D3DResource> _resources;
+            Vector<D3D12_HEAP_TYPE> _heap_types;
+            Vector<D3D12_VERTEX_BUFFER_VIEW> _views;
+            NativeHandle NativeResource(u32 stream = 0u) const final
+            {
+                return {RendererAPI::ERenderAPI::kDirectX12, stream < _resources.size() ? _resources[stream].Get() : nullptr};
+            }
+        };
+
+        struct IndexNativeBindings final : GeometryNativeBindings
+        {
+            D3DResource _resource;
+            D3D12_HEAP_TYPE _heap_type = kUnknownHeapType;
+            D3D12_INDEX_BUFFER_VIEW _view{};
+            NativeHandle NativeResource(u32 stream = 0u) const final
+            {
+                return {RendererAPI::ERenderAPI::kDirectX12, _resource.Get()};
+            }
+        };
 
         inline String DebugResourceName(const char* prefix, const String& name)
         {
@@ -382,7 +405,7 @@ namespace Ailu::RHI::DX12
         if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
         {
             // Explicit views bind their creation-time native snapshot. SetData is followed automatically only by the legacy current-version bridge.
-            // Do not call wrapper RequireState here: it materializes CurrentDataVersion and would silently replace this explicit selection.
+            // Wrapper RequireState follows the command-local selection; explicit views retain their creation-time native allocation.
             if (command->HasBufferVersion(this) && command->ResolveBufferResource(this)._state_id != view->_resource._state_id)
                 throw std::invalid_argument("Buffer view belongs to another immutable upload version");
             const auto native_state = D3DConvertUtils::FromALResState(state);
@@ -391,7 +414,6 @@ namespace Ailu::RHI::DX12
         }
         else
         {
-            if (!command->HasBufferVersion(this)) command->EnsureBufferVersion(this, _current_data_version);
             if (command->ResolveBufferResource(this)._state_id != view->_resource._state_id)
                 throw std::invalid_argument("Buffer view belongs to another native resource version");
             if (RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kAccelerationStructure))
@@ -454,7 +476,6 @@ namespace Ailu::RHI::DX12
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         if (d3dcmd == nullptr)
             return;
-        if (!d3dcmd->HasBufferVersion(this)) d3dcmd->EnsureBufferVersion(this, _current_data_version);
         const auto &resource = d3dcmd->ResolveBufferResource(this);
         if (resource)
         {
@@ -514,6 +535,7 @@ namespace Ailu::RHI::DX12
 
     void D3DGPUBuffer::Name(const String &name)
     {
+        auto metadata_lock = LockMetadata();
         _name = name;
         if (_p_d3d_res)
             _p_d3d_res->SetName(ToWChar(name).c_str());
@@ -522,7 +544,7 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::GetCounter(std::function<void(u32)> callback)
     {
-        if (!_is_ready_for_rendering || !_counter_buffer || !callback)
+        if (!IsReady() || !_counter_buffer || !callback)
             return;
         static_cast<D3DContext &>(GraphicsContext::Get()).ReadBackAsync(_counter_buffer, 4u, [=](const u8* data){
             callback(*reinterpret_cast<const u32*>(data));
@@ -530,8 +552,12 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::SetCounter(u32 counter)
     {
-        GPUBuffer::SetCounter(counter);
-        if (!_is_ready_for_rendering) return;
+        {
+            auto metadata_lock = LockMetadata();
+            GPUBuffer::SetCounter(counter);
+        }
+        if (!IsReady())
+            return;
         if (!_counter_buffer) throw std::invalid_argument("Buffer has no counter");
         auto cmd = RHICommandBufferPool::Get();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
@@ -554,47 +580,74 @@ namespace Ailu::RHI::DX12
         for (auto& bindless_srv_index : _bindless_srv_indices)
             ReleaseBindlessSrvIndex(bindless_srv_index);
     }
+    Ref<const GeometryNativeBindings> D3DVertexBuffer::CaptureNativeBindings() const
+    {
+        if (_native_bindings)
+            return _native_bindings;
+        auto bindings = MakeRef<VertexNativeBindings>();
+        bindings->_resources = _vertex_buffers;
+        bindings->_heap_types = _vertex_buffer_heap_types;
+        bindings->_views = _buffer_views;
+        _native_bindings = std::move(bindings);
+        return _native_bindings;
+    }
     void D3DVertexBuffer::RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res)
     {
+        RequireStateSnapshot(rhi_cmd, state, *CaptureBindingSnapshot(), sub_res);
+    }
+    void D3DVertexBuffer::RequireStateSnapshot(RHICommandBuffer *rhi_cmd, EResourceState state,
+                                              const VertexBufferBindingSnapshot &snapshot, u32 sub_res)
+    {
+        static_cast<D3DCommandBuffer *>(rhi_cmd)->RetainGeometryBindings(snapshot._native_bindings);
         auto *d3d_cmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         if (d3d_cmd == nullptr)
             return;
+        const auto &native = static_cast<const VertexNativeBindings &>(*snapshot._native_bindings);
         // GPU stream versions are selected per recording; never publish a command-local native allocation into shared view storage.
-        for (u32 stream = 0u; stream < _vertex_buffers.size(); ++stream)
+        for (u32 stream = 0u; stream < snapshot._streams.size(); ++stream)
         {
-            if (auto *gpu_stream = GetGpuStream(static_cast<u8>(stream)); gpu_stream != nullptr)
+            if (auto *gpu_stream = snapshot._streams[stream]._gpu_buffer.get(); gpu_stream != nullptr)
             {
                 auto *d3d_stream = static_cast<D3DGPUBuffer *>(gpu_stream);
+                d3d_cmd->EnsureBufferVersion(d3d_stream, snapshot._streams[stream]._data_version);
                 d3d_stream->RequireState(rhi_cmd, state, sub_res);
                 continue;
             }
-            if (_vertex_buffers[stream])
+            if (native._resources[stream])
             {
                 // Retry unavailable metadata without mutating shared cache during parallel recording.
-                const auto heap_type = _vertex_buffer_heap_types[stream] == kUnknownHeapType ?
-                    GetResourceHeapType(_vertex_buffers[stream].Get()) : _vertex_buffer_heap_types[stream];
-                if (heap_type != D3D12_HEAP_TYPE_UPLOAD) d3d_cmd->RequireState(_vertex_buffers[stream], state, sub_res);
-                else d3d_cmd->RetainResource(_vertex_buffers[stream].Get());
+                const auto heap_type = native._heap_types[stream] == kUnknownHeapType ?
+                    GetResourceHeapType(native._resources[stream].Get()) : native._heap_types[stream];
+                if (heap_type != D3D12_HEAP_TYPE_UPLOAD)
+                    d3d_cmd->RequireState(native._resources[stream], state, sub_res);
+                else
+                    d3d_cmd->RetainResource(native._resources[stream].Get());
             }
         }
     }
 
     void D3DVertexBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams &params)
     {
+        BindSnapshot(rhi_cmd, params, *CaptureBindingSnapshot());
+    }
+    void D3DVertexBuffer::BindSnapshot(RHICommandBuffer *rhi_cmd, const BindParams &params, const VertexBufferBindingSnapshot &snapshot)
+    {
+        TouchUsageFrame(GraphicsContext::Get().GetFrameCount());
         auto *d3d_cmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
-        RequireState(rhi_cmd, EResourceState::kVertexAndConstantBuffer);
+        RequireStateSnapshot(rhi_cmd, EResourceState::kVertexAndConstantBuffer, snapshot);
 
         const auto &layout = *params._params._vb_binder._layout;
         const auto &resolved = ResolveLayout(layout);
+        const auto &native = static_cast<const VertexNativeBindings &>(*snapshot._native_bindings);
         const auto resolve_view = [&](u8 stream)
         {
-            auto view = _buffer_views[stream];
-            if (auto *gpu_stream = static_cast<D3DGPUBuffer *>(GetGpuStream(stream)))
+            auto view = native._views[stream];
+            if (auto *gpu_stream = static_cast<D3DGPUBuffer *>(snapshot._streams[stream]._gpu_buffer.get()))
             {
                 view.BufferLocation = gpu_stream->GetGPUVirtualAddress(d3d_cmd);
-                view.StrideInBytes = _buffer_layout.GetStride(stream);
-                view.SizeInBytes = static_cast<u32>(_stream_data[stream]._size);
             }
+            view.StrideInBytes = snapshot._streams[stream]._stride;
+            view.SizeInBytes = snapshot._streams[stream]._size;
             return view;
         };
 
@@ -620,7 +673,9 @@ namespace Ailu::RHI::DX12
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto d3d_dev = d3d_ctx->GetDevice();
-        for (u16 i = 0; i < _stream_data.size(); i++)
+        bool has_gpu_copy = false;
+        _buffer_layout_indexer.clear();
+        for (u16 i = 0; i < _buffer_layout.GetStreamCount(); i++)
         {
             if (auto *gpu_stream = GetGpuStream(static_cast<u8>(i)); gpu_stream != nullptr)
             {
@@ -645,10 +700,12 @@ namespace Ailu::RHI::DX12
                 CreateOwnedBuffer(*d3d_ctx, *this, physical, _vertex_buffers[stream_index]);
                 _vertex_buffer_heap_types[stream_index] = GetResourceHeapType(_vertex_buffers[stream_index].Get());
                 static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(_stream_data[i]._data, _stream_data[i]._size, _vertex_buffers[stream_index]);
+                has_gpu_copy = true;
             }
             else
             {
-                const u8 *initial_data = _stream_data[stream_index]._data;
+                const u8 *initial_data = _owned_stream_data[stream_index].empty()
+                    ? _stream_data[stream_index]._data : _owned_stream_data[stream_index].data();
                 const auto previous_resource = _vertex_buffers[stream_index];
                 const RHI::BufferDesc physical{_stream_data[i]._size, usage, RHI::EMemoryUsage::kCpuUpload};
                 CreateOwnedBuffer(*d3d_ctx, *this, physical, _vertex_buffers[stream_index]);
@@ -674,10 +731,15 @@ namespace Ailu::RHI::DX12
             }
         }
         ++_view_version;
+        _binding_snapshot.reset();
+        _native_bindings.reset();
+        if (!has_gpu_copy)
+            static_cast<D3DCommandBuffer *>(rhi_cmd)->MarkResourceUploadCpuOnly();
     }
 
     void D3DVertexBuffer::Name(const String &name)
     {
+        auto metadata_lock = LockMetadata();
         Object::Name(name);
         for (auto &it: _buffer_layout_indexer)
         {
@@ -698,16 +760,47 @@ namespace Ailu::RHI::DX12
     {
         ReleaseBindlessSrvIndex(_bindless_srv_index);
     }
+    Ref<const GeometryNativeBindings> D3DIndexBuffer::CaptureNativeBindings() const
+    {
+        if (_native_bindings)
+            return _native_bindings;
+        auto bindings = MakeRef<IndexNativeBindings>();
+        bindings->_resource = _index_buf;
+        bindings->_heap_type = _index_heap_type;
+        bindings->_view = _index_buf_view;
+        _native_bindings = std::move(bindings);
+        return _native_bindings;
+    }
+    void D3DIndexBuffer::BindSnapshot(RHICommandBuffer *rhi_cmd, const BindParams &params, const IndexBufferBindingSnapshot &snapshot)
+    {
+        TouchUsageFrame(GraphicsContext::Get().GetFrameCount());
+        auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
+        RequireStateSnapshot(command, EResourceState::kIndexBuffer, snapshot);
+        command->SetIndexBuffer(static_cast<const IndexNativeBindings &>(*snapshot._native_bindings)._view);
+    }
+    void D3DIndexBuffer::RequireStateSnapshot(RHICommandBuffer *rhi_cmd, EResourceState state, const IndexBufferBindingSnapshot &snapshot)
+    {
+        static_cast<D3DCommandBuffer *>(rhi_cmd)->RetainGeometryBindings(snapshot._native_bindings, true);
+        const auto &native = static_cast<const IndexNativeBindings &>(*snapshot._native_bindings);
+        if (!native._resource)
+            throw std::logic_error("Recorded index buffer snapshot has no native allocation");
+        auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
+        const auto heap_type = native._heap_type == kUnknownHeapType ? GetResourceHeapType(native._resource.Get()) : native._heap_type;
+        if (heap_type == D3D12_HEAP_TYPE_UPLOAD)
+            command->RetainResource(native._resource.Get());
+        else
+            command->RequireState(native._resource, state);
+    }
 
     void D3DIndexBuffer::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_conetxt = dynamic_cast<D3DContext *>(ctx);
-        const u8 *initial_data = _data;
+        const u8 *initial_data = _owned_data.empty() ? _data : _owned_data.data();
         const auto previous_resource = _index_buf;
         const auto usage = RHI::EBufferUsage::kIndex | RHI::EBufferUsage::kCopySource |
             (_bindless_srv_enabled ? RHI::EBufferUsage::kShaderResource : RHI::EBufferUsage::kNone);
-        const RHI::BufferDesc physical{_mem_size, _is_dynamic ? usage : usage | RHI::EBufferUsage::kCopyDestination,
+        const RHI::BufferDesc physical{GetSize(), _is_dynamic ? usage : usage | RHI::EBufferUsage::kCopyDestination,
             _is_dynamic ? RHI::EMemoryUsage::kCpuUpload : RHI::EMemoryUsage::kGpuOnly};
         CreateOwnedBuffer(*d3d_conetxt, *this, physical, _index_buf);
         _index_heap_type = GetResourceHeapType(_index_buf.Get());
@@ -716,43 +809,44 @@ namespace Ailu::RHI::DX12
         {
             const D3D12_RANGE no_read{0, 0};
             ThrowIfFailed(_index_buf->Map(0, &no_read, reinterpret_cast<void **>(&_data)));
-            if (initial_data) memcpy(_data, initial_data, _resize_data.empty() ? _mem_size : _resize_data.size());
-            _resize_data.clear();
+            if (initial_data)
+                memcpy(_data, initial_data, GetSize());
         }
         else if (initial_data)
-            static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(const_cast<u8 *>(initial_data), _mem_size, _index_buf);
+            static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(const_cast<u8 *>(initial_data), GetSize(), _index_buf);
 
         // Initialize the vertex buffer view.
         _index_buf_view.BufferLocation = _index_buf->GetGPUVirtualAddress();
         _index_buf_view.Format = DXGI_FORMAT_R32_UINT;
-        _index_buf_view.SizeInBytes = static_cast<u32>(_mem_size);
+        _index_buf_view.SizeInBytes = static_cast<u32>(GetSize());
+        _binding_snapshot.reset();
+        _native_bindings.reset();
 
         if (_bindless_srv_enabled)
         {
             ReleaseBindlessSrvIndex(_bindless_srv_index);
-            CreateBindlessBufferSrv(d3d_conetxt->GetDevice(), _index_buf.Get(), _mem_size, _bindless_srv_index);
+            CreateBindlessBufferSrv(d3d_conetxt->GetDevice(), _index_buf.Get(), GetSize(), _bindless_srv_index);
         }
         ++_view_version;
+        if (_is_dynamic)
+            static_cast<D3DCommandBuffer *>(rhi_cmd)->MarkResourceUploadCpuOnly();
     }
     void D3DIndexBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
     {
-        GpuResource::BindImpl(rhi_cmd, params);
-        auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-        RequireState(rhi_cmd, EResourceState::kIndexBuffer);
-        d3dcmd->SetIndexBuffer(_index_buf_view);
+        BindSnapshot(rhi_cmd, params, *CaptureBindingSnapshot());
     }
 
     void D3DIndexBuffer::RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res)
     {
-        if (!_index_buf) return;
-        auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
-        const auto heap_type = _index_heap_type == kUnknownHeapType ? GetResourceHeapType(_index_buf.Get()) : _index_heap_type;
-        if (heap_type == D3D12_HEAP_TYPE_UPLOAD) command->RetainResource(_index_buf.Get());
-        else command->RequireState(_index_buf, state, sub_res);
+        if (!_index_buf)
+            return;
+        RequireStateSnapshot(rhi_cmd, state, *CaptureBindingSnapshot());
     }
 
     void D3DIndexBuffer::Name(const String &name)
     {
+        auto metadata_lock = LockMetadata();
+        Object::Name(name);
         if (_index_buf)
             _index_buf->SetName(ToWChar(std::format("ib_{}", name).c_str()).c_str());
     }
@@ -761,16 +855,25 @@ namespace Ailu::RHI::DX12
     {
         if (_capacity == new_size || !_is_dynamic)
             return;
-        if (new_size == 0 || new_size > UINT32_MAX / sizeof(u32)) throw std::invalid_argument("Invalid index buffer capacity");
-        const u64 retained_bytes = (std::min)(_mem_size, static_cast<u64>(new_size) * sizeof(u32));
-        Vector<u8> initial_data(static_cast<size_t>(new_size) * sizeof(u32));
-        if (_data) memcpy(initial_data.data(), _data, retained_bytes);
-        _resize_data = std::move(initial_data);
-        _data = _resize_data.data();
-        _capacity = new_size;
-        _count = std::min<u32>(new_size, _count);
-        _mem_size = sizeof(u32) * new_size;
-        Apply();
+        if (new_size == 0 || new_size > UINT32_MAX / sizeof(u32))
+            throw std::invalid_argument("Invalid index buffer capacity");
+        if (!Application::IsMainThread())
+            throw std::logic_error("Index buffer resize requires the main thread");
+        GraphicsContext::Get().FlushPendingCommands();
+        {
+            auto metadata_lock = LockMetadata();
+            const u64 retained_bytes = (std::min)(GetSize(), static_cast<u64>(new_size) * sizeof(u32));
+            Vector<u8> initial_data(static_cast<size_t>(new_size) * sizeof(u32));
+            if (!_owned_data.empty())
+                memcpy(initial_data.data(), _owned_data.data(), retained_bytes);
+            _owned_data = std::move(initial_data);
+            _data = _owned_data.data();
+            _capacity = new_size;
+            _count = std::min<u32>(new_size, _count);
+            _mem_size = sizeof(u32) * new_size;
+            ++_content_revision;
+        }
+        ApplySync();
     }
 //-----------------------------------------------------------------IndexBuffer---------------------------------------------------------------------
 #pragma endregion
@@ -792,7 +895,7 @@ namespace Ailu::RHI::DX12
         if (_alloc._cpu_ptr == nullptr || _alloc._gpu_ptr == 0u) throw std::runtime_error("Constant buffer suballocation failed");
         _mem_size = size;
         _data = reinterpret_cast<u8 *>(_alloc._cpu_ptr);
-        _is_ready_for_rendering = true;
+        SetCreatedFence(0u);
     }
     D3DConstantBuffer::~D3DConstantBuffer()
     {

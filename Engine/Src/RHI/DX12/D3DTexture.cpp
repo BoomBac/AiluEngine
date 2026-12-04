@@ -1,3 +1,4 @@
+#include "pch.h"
 #include "RHI/DX12/D3DFormat.h"
 #include "Render/LegacyFormat.h"
 #include "RHI/DX12/D3DTexture.h"
@@ -12,7 +13,6 @@
 #include "Render/ImGuiRenderer.h"
 #include "Ext/imgui/imgui.h"
 #endif
-#include "pch.h"
 
 using namespace Ailu::Render;
 
@@ -257,7 +257,11 @@ namespace Ailu::RHI::DX12
         Texture2D::ReCreate(initializer);
     }
 
-    D3DTexture2D::~D3DTexture2D() { Release(); }
+    D3DTexture2D::~D3DTexture2D()
+    {
+        auto metadata_lock = LockMetadata();
+        ReleaseNativeData();
+    }
 
     void D3DTexture2D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
@@ -369,7 +373,14 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::Release()
     {
-        Texture2D::Release();
+        FlushBeforeMutation();
+        auto metadata_lock = LockMetadata();
+        ReleaseNativeData();
+    }
+
+    void D3DTexture2D::ReleaseNativeData()
+    {
+        ReleaseCpuData();
         _p_d3dres.Reset();
         _views.clear();
         _view_cache.Clear();
@@ -431,8 +442,10 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::Name(const String &new_name)
     {
-        _name = new_name;
-        if (_p_d3dres) _p_d3dres->SetName(ToWChar(new_name).c_str());
+        auto metadata_lock = LockMetadata();
+        GpuResource::Name(new_name);
+        if (_p_d3dres)
+            _p_d3dres->SetName(ToWChar(new_name).c_str());
     }
 
     void D3DTexture2D::UavBarrier(RHICommandBuffer *rhi_cmd)
@@ -773,8 +786,10 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture3D::Name(const String &new_name)
     {
-        Object::Name(new_name);
-        if (_p_d3dres) _p_d3dres->SetName(ToWChar(new_name).c_str());
+        auto metadata_lock = LockMetadata();
+        GpuResource::Name(new_name);
+        if (_p_d3dres)
+            _p_d3dres->SetName(ToWChar(new_name).c_str());
     }
 
     void D3DTexture3D::GenerateMipmap()
@@ -1199,27 +1214,21 @@ namespace Ailu::RHI::DX12
 
     void D3DRenderTexture::ReadBackAsync(std::function<void(void *)> callback, u16 mipmap, u16 array_slice, ECubemapFace face)
     {
-        // 使用引用捕获，处理异常并确保回调有效
-        auto ret = std::async(std::launch::async, [&, callback]()
-        {
-            try
-            {
-                void *result = ReadBack(mipmap, array_slice, face);
-                callback(result);
-            }
-            catch (const std::exception &e)
-            {
-                LOG_ERROR("Exception: {}", e.what());
-                std::cerr << "Exception: " << e.what() << std::endl;
-                callback(nullptr);
-            }
-        });
+        if (!callback)
+            throw std::invalid_argument("RenderTexture readback requires a completion callback");
+        if (!Application::IsMainThread())
+            throw std::logic_error("Legacy RenderTexture callback readback requires the main thread");
+        // The old local std::async future blocked on destruction. Keep that completion contract on its actual owner,
+        // without borrowing argument-stack references or submitting native work from an unowned background thread.
+        callback(ReadBack(mipmap, array_slice, face));
     }
 
     void D3DRenderTexture::Name(const String &value)
     {
-        _name = value;
-        if (_p_d3dres) _p_d3dres->SetName(ToWChar(value).c_str());
+        auto metadata_lock = LockMetadata();
+        GpuResource::Name(value);
+        if (_p_d3dres)
+            _p_d3dres->SetName(ToWChar(value).c_str());
     }
 
     void D3DRenderTexture::UavBarrier(RHICommandBuffer *rhi_cmd)

@@ -66,8 +66,8 @@ namespace Ailu
                     }
                     light._light._is_two_side = false;
                     light._shadow._is_cast_shadow = true;
-                    light._shadow._constant_bias = 0.01f;
-                    light._shadow._slope_bias = 0.01f;
+                    light._shadow._constant_bias = type == ECS::ELightType::kDirectional ? 0.1f : 0.01f;
+                    light._shadow._slope_bias = type == ECS::ELightType::kDirectional ? 0.2f : 0.01f;
                     light._shadow._padding = 0.0f;
                     SetSpawnPosition(context, entity);
                     return entity;

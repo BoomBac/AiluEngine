@@ -45,7 +45,7 @@ namespace Ailu::Render
         bool NeedWaitForRenderThread() const { return _is_need_wait_for_render_thread.load(); }
         void SetRenderThreadFramePending(bool is_pending) { _is_need_wait_for_render_thread.store(is_pending); }
     private:
-        std::atomic<bool> _is_need_wait_for_render_thread = true;
+        std::atomic<bool> _is_need_wait_for_render_thread = false;
         void Initialize();
         RenderTexture *RenderCameraViews(const Camera &camera, const Scene &scene, const RenderRequest &settings,
                                         u64 sequence, const CaptureGraphCompletion &completion = {});

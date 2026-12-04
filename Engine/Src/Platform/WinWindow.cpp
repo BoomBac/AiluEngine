@@ -555,6 +555,11 @@ namespace Ailu
 
     void WinWindow::SetPosition(i32 x, i32 y)
     {
+        if ((_data._flags & EWindowFlags::kWindow_Hidden) != 0u)
+        {
+            SetWindowPos(_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            return;
+        }
         SetWindowPos(_hwnd, HWND_TOP, x, y, (i32)_data.Width, (i32)_data.Height, SWP_SHOWWINDOW);
     }
 

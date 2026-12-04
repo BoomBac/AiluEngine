@@ -209,6 +209,31 @@ frame slot reuse
 
 “CPU 逻辑已经不再使用”不等于“render thread/GPU 已经不再使用”。
 
+`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains use the same PumpFrame and ordered ingress sequence.
+`FlushPendingCommands` is restricted to the constructing thread (Application Main when present), joins a previous pending frame, then serializes
+with the CPU pump and drains the captured ingress prefix without requiring a current-frame terminal/Seal. It completes CPU recording/submission,
+not GPU work. Foreign-thread and reentrant drains are rejected; this is not a blocking API for arbitrary JobSystem jobs. Stop/cancellation or a
+recording failure propagates failure from an incomplete drain. Cleanup joins dispatched jobs before cancelling lists and releasing captured state.
+
+`GpuResourceRegistry` uses stable 256-slot pages behind a fixed 4096-entry atomic directory; new pages/initialized slots publish with release/acquire,
+and Resolve takes no global lock. Add is staged; a producer explicitly publishes its completed wrapper before admitting dependent commands.
+`ReadScope` spans the complete raw-resource borrow. The worker holds it across PumpFrame, all record jobs and their failure join; immediate recording
+and shader-notification consumption hold their own scopes. Concurrent publication is allowed, but RetireAndCollect/Clear reject active readers.
+Main joins/drains CPU work before generation invalidation and slot reuse. The old GPU owner remains separately retained until its actual fence
+completes; CPU quiescence alone cannot destroy it. Bulk PublishPendingAdds/Sync require finished producers and full quiescence.
+Async retirement occurs at Main's joined pipeline boundary; single-thread offscreen retirement runs after RunSync returns and its whole ReadScope
+has exited. Ordinary EndFrame does not force a prefix Flush merely to retire resources, preserving the scheduler's terminal/whole-batch semantics.
+
+Draw/dispatch packets select owned VB/IB/Buffer data versions on Main. POD binding/version payloads use packet/group owner sidecars for persistent
+upload wrappers, and native recording retains exact native versions. TLAS build and scene-binding snapshots likewise pin their native resources
+instead of querying mutable scene data during replay. Frame upload storage is available only while the frontend upload phase is open between
+safe NewFrame reset and terminal admission; prelude/after-terminal updates use persistent owned storage. This does not authorize concurrent Scene mutation.
+
+Rendering statistics have separate frontend, group/batch and backend owners. Main seals frontend counters with a frame id; CPU completion publishes
+the merged display copy under a snapshot mutex. `RenderingStates::DisplayData()` returns an immutable value to each reader, not a mutable shared
+reference. Failed/stopped frames discard unpublished counters. Resolve-stat snapshots and capture ticks stay at their designated async or sync boundary.
+The recorder merges sealed group counters before ProcessGpuCommand, because a terminal may submit its native list inside that call.
+
 ## Native PSO compilation
 
 `D3DContext` owns a bounded `PsoCompiler` worker set for graphics, compute and DXR native creation. It has no global
@@ -219,7 +244,16 @@ before releasing device/cache state; running driver compilation is not interrupt
 configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
 
 Shader 实例可能在资源加载线程创建、在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
-遍历期间锁住借用的 Shader 指针，未注册的 cooked/default 临时 Shader 不参与注销。这只保护实例集合及其遍历寿命，不将任意 Material/Scene 修改变成线程安全操作。
+未注册的 cooked/default 临时 Shader 不参与注销。集合锁不替代完整 resource borrow、构造/销毁顺序或 Material/Scene 的 owner 契约。
+
+Shader reload requests retain Ref owners. Main's `ProcessPendingShaderUpdates` checks reload and PSO notifications, drains the CPU prefix only when
+pending, then preprocesses/compiles and updates authoring Materials at the joined frame/presentation boundary. Backend EndFrame no longer performs
+these mutations. Native PSO compiler workers still consume only immutable inputs.
+
+Graphics compile notifications use a mutex-protected MPSC queue capped at 256 unique handle/pass/variant entries; duplicates coalesce and overflow
+is logged and throws, never spins waiting for Main to consume. Payloads hold stable resource handle/ObjectId values, and Main consumes them inside
+ReadScope with Resolve/type/identity checks. Constructor-time compilation has no adopted handle and does not enqueue; Shader::Create emits Ready
+variants only after full construction, adoption and explicit publication. Queue capacity is a bound, not a measured startup-watermark guarantee.
 
 ## Physics3D synchronization
 
@@ -233,6 +267,15 @@ temporary/runtime retirement vectors belong to SceneMgr; they are not SDK-worker
 See [physics3d.md](physics3d.md) for world teardown and capacity failures after an advanced Step.
 
 ## GPU synchronization
+
+UIRenderer preparation runs on Main. The ordinary Editor overlay can record in one JobSystem job while Main records camera work; game-output/HUD
+dependencies keep their existing synchronous branch. Main joins the UI job and consumes its WaitHandle before submitting UI commands or exposing statistics.
+The UI command-buffer scope waits for an outstanding job during unwinding, clears unsubmitted packets and returns the pool slot on failure.
+UI Record remains a single producer for UI materials, cache bookkeeping and mapped geometry; other threads must not mutate those same objects concurrently.
+DrawerBlock geometry and widget-cache quads use the already fenced FrameResource slot; popup geometry is prepared before dispatch, not created inside Record.
+Dynamic CPU-upload VB/IB may update their existing mapping when their backing has no captured/native readers. Resource creation, layout/capacity changes,
+untracked bindless aliases and conflicting writes retain the resource-mutation boundary; a GPU fence remains distinct from a CPU job's completion.
+The completed UI CommandBuffer still enters GpuCommandWorker and backend Graphics Jobs. Waiting only for a JobGroup does not consume stored job exceptions.
 
 `GraphicsContext` 提供：
 
@@ -316,6 +359,8 @@ stop accepting work
 ## Render worker pause/restart
 
 Application clears the main/render completion flags when starting a new render worker and after joining a stopped one.
-The worker checks its stop flag immediately after WaitForMain: the notification used to stop/join it must not execute
-GpuResourceRegistry::Sync or signal completion for a nonexistent frame. Otherwise restarting during native Dock host
-changes can let the main and render threads both enter resource retirement, violating the registry frame-boundary contract.
+The worker checks its stop flag immediately after WaitForMain: the notification used to stop/join it must not begin
+another frame or signal completion for a nonexistent frame. Registry retirement belongs to Main's joined/drained safe points, not worker BeginFrame.
+Pause/restart during native Dock host changes preserves the same CPU borrow and frame-completion contract.
+Backend recording failures publish an exception through Application::NotifyRenderFailure and wake Main; WaitForRender propagates that failure.
+Starting a new worker clears the prior completion/failure state, so a previous worker's terminal notification or exception cannot satisfy the new frame.

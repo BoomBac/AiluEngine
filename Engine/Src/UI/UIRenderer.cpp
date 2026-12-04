@@ -150,7 +150,7 @@ namespace Ailu
                     for (auto *block: frame_blocks)
                         AL_DELETE(block);
                 }
-                AL_DELETE(entry._texture_cache_quad);
+                ReleaseTextureCacheQuads(entry);
             }
             for (auto &frame_window_blocks: _window_drawer_blocks)
             {
@@ -170,6 +170,21 @@ namespace Ailu
             }
         }
 
+        void UIRenderer::ReleaseTextureCacheQuad(WidgetDrawerBlocks &entry, u16 frame_slot)
+        {
+            if (frame_slot >= entry._texture_cache_quads.size())
+                return;
+            AL_DELETE(entry._texture_cache_quads[frame_slot]);
+            entry._texture_cache_quads[frame_slot] = nullptr;
+            entry._texture_cache_quad_rects[frame_slot] = Vector4f::kZero;
+        }
+
+        void UIRenderer::ReleaseTextureCacheQuads(WidgetDrawerBlocks &entry)
+        {
+            for (u16 frame_slot = 0u; frame_slot < entry._texture_cache_quads.size(); ++frame_slot)
+                ReleaseTextureCacheQuad(entry, frame_slot);
+        }
+
         void UIRenderer::Render(CommandBuffer *cmd)
         {
             Prepare();
@@ -181,6 +196,7 @@ namespace Ailu
             PROFILE_BLOCK_CPU("UIRenderer::Prepare")
             // NewFrame has waited for this slot's GPU work before any mapped UI buffers are rewritten.
             _frame_index = static_cast<u16>(FrameResourceManager::Get().GetActiveFrameSlot());
+            _popup_backdrop_block_index = 0u;
             ResetFrameStats();
             const bool collect_widget_draw_stats = Profiler::Get().IsRecording();
             _cur_global_block_index = 0u;
@@ -251,7 +267,7 @@ namespace Ailu
                         AL_DELETE(block);
                     frame_blocks.clear();
                 }
-                AL_DELETE(it->_texture_cache_quad);
+                ReleaseTextureCacheQuads(*it);
                 it = _widget_drawer_blocks.erase(it);
             }
             _widget_drawer_blocks.reserve(_widget_drawer_blocks.size() + visible_widgets.size());
@@ -324,6 +340,8 @@ namespace Ailu
             if (collect_widget_draw_stats)
                 _widget_draw_stats.reserve(visible_widgets.size());
             _cur_widget_index = 1u;
+            u32 required_backdrop_blocks = 0u;
+            auto *ui_manager = UIManager::Get();
             for (auto *canvas: visible_widgets)
             {
                 auto *entry = GetWidgetBlockEntry(canvas);
@@ -391,11 +409,7 @@ namespace Ailu
                 {
                     canvas->_texture_cache.reset();
                     entry->_texture_cache_valid = false;
-                    if (entry->_texture_cache_quad != nullptr)
-                    {
-                        AL_DELETE(entry->_texture_cache_quad);
-                        entry->_texture_cache_quad = nullptr;
-                    }
+                    ReleaseTextureCacheQuad(*entry, _frame_index);
                     ++_cur_widget_index;
                     continue;
                 }
@@ -457,17 +471,16 @@ namespace Ailu
                 {
                     canvas->_texture_cache.reset();
                     entry->_texture_cache_valid = false;
-                    if (entry->_texture_cache_quad != nullptr)
-                    {
-                        AL_DELETE(entry->_texture_cache_quad);
-                        entry->_texture_cache_quad = nullptr;
-                    }
+                    ReleaseTextureCacheQuad(*entry, _frame_index);
                 }
                 WidgetSubmitEntry submit_entry;
                 submit_entry._widget = canvas;
                 auto [color, depth] = canvas->GetOutput();
                 submit_entry._color = color;
                 submit_entry._depth = depth;
+                if (canvas->IsPopup() && !canvas->IsGameUI() && color != nullptr && ui_manager != nullptr &&
+                    ui_manager->ShouldRenderPopupBackdrop(canvas))
+                    ++required_backdrop_blocks;
                 if (is_texture_cache_supported && !use_cache_materials && _texture_cache_composite_material == nullptr)
                 {
                     auto cache_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ui_cache_opaque.alasset");
@@ -518,15 +531,14 @@ namespace Ailu
                         if (canvas->_texture_cache != nullptr)
                         {
                             const Vector4f cache_rect{cache_origin.x, cache_origin.y, cache_size.x, cache_size.y};
-                            if (entry->_texture_cache_quad == nullptr)
-                                entry->_texture_cache_quad = AL_NEW(DrawerBlock, cache_composite_material, 6u);
-                            auto *cache_quad = entry->_texture_cache_quad;
+                            if (entry->_texture_cache_quads[_frame_index] == nullptr)
+                                entry->_texture_cache_quads[_frame_index] = AL_NEW(DrawerBlock, cache_composite_material, 6u);
+                            auto *cache_quad = entry->_texture_cache_quads[_frame_index];
+                            auto &cache_quad_rect = entry->_texture_cache_quad_rects[_frame_index];
                             const bool needs_quad_build = cache_quad->_mat != cache_composite_material || cache_quad->_nodes.empty() ||
                                 cache_quad->_nodes[0]._main_tex != canvas->_texture_cache.get() ||
-                                entry->_texture_cache_quad_rect.x != cache_rect.x ||
-                                entry->_texture_cache_quad_rect.y != cache_rect.y ||
-                                entry->_texture_cache_quad_rect.z != cache_rect.z ||
-                                entry->_texture_cache_quad_rect.w != cache_rect.w;
+                                cache_quad_rect.x != cache_rect.x || cache_quad_rect.y != cache_rect.y ||
+                                cache_quad_rect.z != cache_rect.z || cache_quad_rect.w != cache_rect.w;
                             if (needs_quad_build)
                             {
                                 cache_quad->_mat = cache_composite_material;
@@ -553,7 +565,7 @@ namespace Ailu
                                 cache_quad->_index_buf[5] = 2u;
                                 cache_quad->AppendNode(4u, 6u, cache_composite_material.get(),
                                                        canvas->_texture_cache.get());
-                                entry->_texture_cache_quad_rect = cache_rect;
+                                cache_quad_rect = cache_rect;
                             }
                             submit_entry._use_texture_cache = true;
                             submit_entry._texture_cache_needs_repaint =
@@ -562,7 +574,7 @@ namespace Ailu
                             submit_entry._use_cache_materials = use_cache_materials;
                             submit_entry._texture_cache_origin = cache_origin;
                             submit_entry._texture_cache = canvas->_texture_cache;
-                            submit_entry._texture_cache_quad = entry->_texture_cache_quad;
+                            submit_entry._texture_cache_quad = entry->_texture_cache_quads[_frame_index];
                             submit_entry._texture_cache_state = entry;
                             _stats._ui_texture_cache_resident_bytes += static_cast<u64>(cache_width) * cache_height * 4u;
                             if (submit_entry._texture_cache_needs_repaint)
@@ -584,6 +596,11 @@ namespace Ailu
             _cur_widget_index = 0u;
             if (_overlay_draw_callback)
                 _overlay_draw_callback();
+
+            auto &backdrop_blocks = _popup_backdrop_blocks[_frame_index];
+            backdrop_blocks.reserve(std::max<size_t>(backdrop_blocks.size(), required_backdrop_blocks));
+            while (backdrop_blocks.size() < required_backdrop_blocks)
+                backdrop_blocks.push_back(AL_NEW(DrawerBlock, _default_material, 8u));
         }
 
         EWidgetTextureCacheStatus UIRenderer::GetWidgetTextureCacheStatus(const Widget *widget) const
@@ -597,6 +614,17 @@ namespace Ailu
         void UIRenderer::Record(CommandBuffer *cmd, RenderTexture *scene_color, RenderTexture *scene_target)
         {
             PROFILE_BLOCK_CPU("UIRenderer::Record")
+            struct UiRecordCleanup
+            {
+                Vector<RTHandle> &_pending_releases;
+                HashMap<Render::Texture *, Render::Texture *> &_blur_cache;
+                ~UiRecordCleanup()
+                {
+                    // CommandBuffer owns the leases, including partial recordings canceled by the caller.
+                    _pending_releases.clear();
+                    _blur_cache.clear();
+                }
+            } record_cleanup{_pending_backdrop_blur_release_handles, _frame_backdrop_blur_cache};
             HashMap<RenderTexture *, RTHandle> composite_target_handles;
             auto get_submit_color = [&](RenderTexture *color) -> RenderTexture *
             {
@@ -699,8 +727,6 @@ namespace Ailu
             }
             for (RTHandle handle: _pending_backdrop_blur_release_handles)
                 cmd->ReleaseTempRT(handle);
-            _pending_backdrop_blur_release_handles.clear();
-            _frame_backdrop_blur_cache.clear();
             //暂时所有文本都渲染到后备缓冲区
             //TextRenderer::Get()->Render(RenderTexture::s_backbuffer, cmd, _text_block);
             //_text_block->Clear();
@@ -1455,7 +1481,7 @@ namespace Ailu
 
             auto &backdrop_blocks = _popup_backdrop_blocks[_frame_index];
             if (_popup_backdrop_block_index >= backdrop_blocks.size())
-                backdrop_blocks.push_back(AL_NEW(DrawerBlock, _default_material, 8u));
+                throw std::logic_error("Popup backdrop blocks were not prepared for the active frame slot");
             DrawerBlock *backdrop_block = backdrop_blocks[_popup_backdrop_block_index++];
             backdrop_block->ResetBuildData();
             _frame_backdrop_blur_cache.erase(color);

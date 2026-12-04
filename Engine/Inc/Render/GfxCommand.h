@@ -37,6 +37,7 @@ namespace Ailu::Render
     class GPUBuffer;
     struct RayTracingGeometryDesc;
     class RayTracingScene;
+    struct RayTracingSceneBuildSnapshot;
     class RayTracingShader;
     enum class EGpuCommandType : u8
     {
@@ -111,6 +112,11 @@ namespace Ailu::Render
         MaterialDrawState _material_draw_state;
         BufferHandle _vb;
         BufferHandle _ib;
+        Ref<const VertexBufferBindingSnapshot> _vertex_bindings;
+        Ref<const IndexBufferBindingSnapshot> _index_bindings;
+        Ref<GPUBuffer> _argument_owner;
+        Ref<GpuResource> _argument_upload_owner;
+        BufferDataVersion _argument_version;
         ObjectId _material_id = kInvalidObjectId;
         u16 _pass_index;
         u32 _variant_override_hash = UINT32_MAX;
@@ -137,11 +143,15 @@ namespace Ailu::Render
         u16 _group_num_z;
         BufferHandle _arg_buffer;
         u16 _arg_offset;
+        Ref<GPUBuffer> _argument_owner;
+        BufferDataVersion _argument_version;
+        Ref<GpuResource> _argument_upload_owner;
     };
     struct CommandGpuResourceUpload : public TypedGfxCommand<EGpuCommandType::kResourceUpload>
     {
         GpuResourceHandle _res;
         UploadParams *_params = nullptr; // Packet owns params until its concrete destructor runs.
+        u64 _creation_revision = 0u;
         ~CommandGpuResourceUpload()
         {
             AL_DELETE(_params);
@@ -154,9 +164,21 @@ namespace Ailu::Render
         u32 _sub_res;
         RHI::ResourceAccessDesc _access;
         bool _uses_access = false;
+        BufferDataVersion _buffer_version;
+        Ref<GpuResource> _upload_owner;
         CommandRequireResourceState() : _res{}, _state(EResourceState::kCommon), _sub_res(kTotalSubRes) {}
         CommandRequireResourceState(GpuResource *res, EResourceState state, u32 sub_res = kTotalSubRes)
-            : _res(res != nullptr ? res->Handle() : GpuResourceHandle{}), _state(state), _sub_res(sub_res) {}
+            : _res(res != nullptr ? res->Handle() : GpuResourceHandle{}), _state(state), _sub_res(sub_res)
+        {
+            if (res != nullptr)
+            {
+                if (const auto *version = res->CurrentBufferDataVersion())
+                {
+                    _buffer_version = *version;
+                    _upload_owner = version->PinUploadOwner();
+                }
+            }
+        }
     };
     struct CommandUavBarrier : public TypedGfxCommand<EGpuCommandType::kUavBarrier>
     {
@@ -174,13 +196,16 @@ namespace Ailu::Render
         GpuResourceHandle _src;      // update用（BLAS/TLAS都可能用到）
 
         u64 _scratch_size;
+        Ref<const VertexBufferBindingSnapshot> _vertex_bindings;
+        Ref<VertexBuffer> _vertex_owner;
+        Vector<Ref<const IndexBufferBindingSnapshot>> _index_bindings;
+        Vector<Ref<IndexBuffer>> _index_owners;
 
         // ===== BLAS =====
         // ===== TLAS =====
         struct
         {
-            BufferHandle _instance_buffer;
-            u32 _instance_count;
+            Ref<const RayTracingSceneBuildSnapshot> _build_snapshot;
         } _tlas;
 
     };
@@ -207,17 +232,39 @@ namespace Ailu::Render
 
     struct CommandCopyCounter : public TypedGfxCommand<EGpuCommandType::kCopyCounter>
     {
+        BufferDataVersion _destination_version;
+        Ref<GpuResource> _upload_owner;
         BufferHandle _src;
         BufferHandle _dst;
         u32 _dst_offset;
     };
 
+    struct PendingResourceReleases
+    {
+        explicit PendingResourceReleases(Vector<GpuResourceHandle> handles) : _handles(std::move(handles)) {}
+        ~PendingResourceReleases()
+        {
+            // Cancel/failure returns unsubmitted requests instead of retiring with an invented fence.
+            for (const auto handle : _handles)
+                GpuResourceRegistry::Get().Release(handle);
+        }
+        void Retire(u64 fence)
+        {
+            for (const auto handle : _handles)
+                GpuResourceRegistry::Get().Retire(handle, fence);
+            _handles.clear();
+        }
+        Vector<GpuResourceHandle> _handles;
+    };
+
     struct CommandPresent : public TypedGfxCommand<EGpuCommandType::kPresent>
     {
+        Ref<PendingResourceReleases> _resource_releases;
     };
 
     struct CommandEndFrame : public TypedGfxCommand<EGpuCommandType::kEndFrame>
     {
+        Ref<PendingResourceReleases> _resource_releases;
     };
 
     struct CommandScissor : public TypedGfxCommand<EGpuCommandType::kScissorRect>
@@ -230,6 +277,8 @@ namespace Ailu::Render
     struct CommandReadBack : public TypedGfxCommand<EGpuCommandType::kReadBack>
     {
         GpuResourceHandle _res;
+        BufferDataVersion _buffer_version;
+        Ref<GpuResource> _upload_owner;
         bool _is_buffer;
         bool _is_counter_value;
         u32 _size;

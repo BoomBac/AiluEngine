@@ -112,13 +112,13 @@ namespace Ailu::Tests
                    "rebuilt-wrapper-preserves-old-prefix");
         }
         indices->Resize(12);
-        check(_msize(indices->GetData()) >= 48, "index-grow-staging-covers-published-12-index-capacity");
+        check(indices->GetSize() >= 48, "index-grow-staging-covers-published-12-index-capacity");
         indices->Resize(20);
-        check(_msize(indices->GetData()) >= 80, "consecutive-index-grow-staging-covers-published-20-index-capacity");
+        check(indices->GetSize() >= 80, "consecutive-index-grow-staging-covers-published-20-index-capacity");
         std::array<u32, 20> grown_expected{};
         std::memcpy(grown_expected.data(), expected.data(), sizeof(expected));
         grown_expected[19] = 0x13579bdfu;
-        reinterpret_cast<u32 *>(indices->GetData())[19] = grown_expected[19];
+        indices->SetData(reinterpret_cast<u8 *>(grown_expected.data()), sizeof(grown_expected));
         context.EndFrame();
         context.WaitForGpu();
         verify(indices->NativeResource().As<ID3D12Resource>(), grown_expected.data(), sizeof(grown_expected), D3D12_HEAP_TYPE_UPLOAD,

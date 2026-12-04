@@ -6,6 +6,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 #include "Render/Shader.h"
+#include "../Tools/DiagnosticsDashboard/native/CaptureExporter.h"
 #include <array>
 #include <set>
 #include <tuple>
@@ -234,6 +235,9 @@ namespace Ailu::Tests
                 << capture->Graphs().size() << ',' << pass_events << ',' << edge_count << ',' << dispatches << ',' << capture->Barriers().size() << '\n' << std::flush;
             RequirePool(pass_events == 12u && dispatches == 9u && !capture->Barriers().empty(),
                 "Graphics capture did not retain pass/dispatch/barrier execution metadata");
+            std::ofstream exported(directory / std::format("graphics-capture-{}-{}.json", asynchronous, parallel));
+            Diagnostics::WriteCapture(exported, *capture);
+            RequirePool(exported.good(), "Immutable graphics capture export failed");
             retained = capture;
         }
 

@@ -1,3 +1,4 @@
+#include "pch.h"
 #include "Render/Texture.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/GraphicsContext.h"
@@ -6,7 +7,6 @@
 #include "Framework/Parser/AssetParser.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "Render/Renderer.h"
-#include "pch.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "Ext/stb/stb_image_write.h"
@@ -488,6 +488,7 @@ namespace Ailu::Render
     }
     void Texture::ApplyLease(const TextureLeaseDesc &lease)
     {
+        auto metadata_lock = LockMetadata();
         _is_readble = lease._is_readable;
         _is_srgb = lease._is_srgb;
         if (auto *render_texture = dynamic_cast<RenderTexture *>(this))
@@ -522,6 +523,20 @@ namespace Ailu::Render
 
     void Texture::Release()
     {
+        FlushBeforeMutation();
+        auto metadata_lock = LockMetadata();
+        ReleaseCpuData();
+    }
+
+    void Texture::FlushBeforeMutation()
+    {
+        // Constructors have no published handle. Destructors use ReleaseCpuData directly after retirement.
+        if (Handle().IsValid() && g_pGfxContext != nullptr)
+            g_pGfxContext->FlushPendingCommands();
+    }
+
+    void Texture::ReleaseCpuData()
+    {
         _pixel_size = 0u;
         _pixel_format = EALGFormat::kALGFormatUNKOWN;
         _dimension = ETextureDimension::kUnknown;
@@ -531,7 +546,7 @@ namespace Ailu::Render
         _is_random_access = false;
         _is_have_total_view = false;
         _is_data_filled.clear();
-        _is_ready_for_rendering = false;
+        SetCreatedFence(~u64(0));
         for (size_t i = 0; i < _pixel_data.size(); i++)
         {
             AL_FREE(_pixel_data[i]);
@@ -541,7 +556,8 @@ namespace Ailu::Render
     }
     Texture::~Texture()
     {
-        Release();
+        auto metadata_lock = LockMetadata();
+        ReleaseCpuData();
     }
     u16 Texture::CalculateViewIndex(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
@@ -601,7 +617,7 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                return AdoptGpuResource(new RHI::DX12::D3DTexture2D(initializer));
+                return PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DTexture2D(initializer)));
             }
         }
         AL_ASSERT_MSG(false, "Unsupport render api!");
@@ -634,9 +650,12 @@ namespace Ailu::Render
     }
     void Texture2D::ReCreate(const TextureCreateDesc &initializer)
     {
+        // Drain before taking a resource lock: earlier upload/record jobs may need that same lock.
+        Release();
+        auto metadata_lock = LockMetadata();
         auto imported_pixel_data = std::move(_imported_pixel_data);
         auto imported_subresources = std::move(_imported_subresources);
-        Release();
+        _mem_size.store(0u, std::memory_order_relaxed);
         Construct(initializer);
         if (!imported_subresources.empty())
             SetImportedPixelDataInternal(std::move(imported_pixel_data), std::move(imported_subresources));
@@ -678,13 +697,14 @@ namespace Ailu::Render
             _pixel_data[i] = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
             _pixel_allocation_sizes[i] = cur_mipmap_byte_size;
             memset(_pixel_data[i], 0, cur_mipmap_byte_size);
-            _mem_size += cur_mipmap_byte_size;
+            _mem_size.fetch_add(cur_mipmap_byte_size, std::memory_order_relaxed);
         }
     }
 
     Texture2D::~Texture2D()
     {
-        Release();
+        auto metadata_lock = LockMetadata();
+        ReleaseCpuData();
     }
 
     void Texture2D::CreateView()
@@ -799,6 +819,7 @@ namespace Ailu::Render
 
     void Texture2D::SetPixel(u16 x, u16 y, Color color, u16 mipmap)
     {
+        auto metadata_lock = LockMetadata();
         if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr)
             throw std::out_of_range("Texture2D SetPixel mip is outside available CPU pixel data");
         auto [w, h] = CalculateMipSize(_width, _height, mipmap);
@@ -809,6 +830,7 @@ namespace Ailu::Render
 
     void Texture2D::SetPixel32(u16 x, u16 y, Color32 color, u16 mipmap)
     {
+        auto metadata_lock = LockMetadata();
         Color c = {
                 color.r / 255.f,
                 color.g / 255.f,
@@ -820,6 +842,7 @@ namespace Ailu::Render
 
     void Texture2D::SetPixelData(u8 *data, u16 mipmap, u64 offset)
     {
+        auto metadata_lock = LockMetadata();
         if (_pixel_size == 0) throw std::invalid_argument("Block-compressed CPU data requires an explicit imported subresource layout");
         AL_ASSERT(mipmap < _mipmap_count);
         _is_data_filled[mipmap] = true;
@@ -830,6 +853,7 @@ namespace Ailu::Render
     void Texture2D::SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data,
                                        HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources)
     {
+        auto metadata_lock = LockMetadata();
         if (UploadRevision() != 0) throw std::invalid_argument("Imported texture layout must be set before the first GPU upload");
         SetImportedPixelDataInternal(std::move(pixel_data), std::move(subresources));
     }
@@ -884,7 +908,7 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                return AdoptGpuResource(new RHI::DX12::D3DCubeMap(width, mipmap_chain, format, linear, random_access));
+                return PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DCubeMap(width, mipmap_chain, format, linear, random_access)));
             }
         }
         AL_ASSERT_MSG(false, "Unsupport render api!");
@@ -938,7 +962,7 @@ namespace Ailu::Render
                     AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
                 _pixel_allocation_sizes[face * _mipmap_count + mipmap] = cur_mipmap_byte_size;
                 memset(_pixel_data[face * _mipmap_count + mipmap], 0, cur_mipmap_byte_size);
-                _mem_size += cur_mipmap_byte_size;
+                _mem_size.fetch_add(cur_mipmap_byte_size, std::memory_order_relaxed);
             }
         }
     }
@@ -1041,7 +1065,7 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                return AdoptGpuResource(new RHI::DX12::D3DTexture3D(initializer));
+                return PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DTexture3D(initializer)));
             }
         }
         AL_ASSERT_MSG(false, "Unsupport render api!");
@@ -1080,7 +1104,7 @@ namespace Ailu::Render
             _pixel_data[i] = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
             _pixel_allocation_sizes[i] = cur_mipmap_byte_size;
             memset(_pixel_data[i], 0, cur_mipmap_byte_size);
-            _mem_size += cur_mipmap_byte_size;
+            _mem_size.fetch_add(cur_mipmap_byte_size, std::memory_order_relaxed);
         }
     }
 
@@ -1127,6 +1151,7 @@ namespace Ailu::Render
 
     void Texture3D::SetPixel(u16 x, u16 y, u16 z, Color color, u16 mipmap)
     {
+        auto metadata_lock = LockMetadata();
         if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr)
             throw std::out_of_range("Texture3D SetPixel mip is outside available CPU pixel data");
         auto [w, h, d] = CalculateMipSize(_width, _height, _depth, mipmap);
@@ -1137,12 +1162,14 @@ namespace Ailu::Render
 
     void Texture3D::SetPixel32(u16 x, u16 y, u16 z, Color32 color, u16 mipmap)
     {
+        auto metadata_lock = LockMetadata();
         Color c = Color(color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f);
         SetPixel(x, y, z, c, mipmap);
     }
 
     void Texture3D::SetPixelData(u8 *data, u16 mipmap, u64 offset)
     {
+        auto metadata_lock = LockMetadata();
         AL_ASSERT(mipmap < _mipmap_count);
         _is_data_filled[mipmap] = true;
         auto [w, h, d] = CalculateMipSize(_width, _height, _depth, mipmap);
@@ -1408,10 +1435,10 @@ namespace Ailu::Render
         {
             auto [w, h, d] = CalculateMipSize(_width, _height, _depth, i);
             u64 cur_mipmap_byte_size = std::max<u64>(w * h * _pixel_size, 4u);
-            _mem_size += cur_mipmap_byte_size;
+            _mem_size.fetch_add(cur_mipmap_byte_size, std::memory_order_relaxed);
         }
-        _mem_size *= slice_num;
-        s_render_texture_gpu_mem_usage += _mem_size;
+        _mem_size.store(_mem_size.load(std::memory_order_relaxed) * slice_num, std::memory_order_relaxed);
+        s_render_texture_gpu_mem_usage.fetch_add(GetSize(), std::memory_order_relaxed);
         g_pRenderTexturePool->Register(this);
         _res_type = EGpuResType::kRenderTexture;
         _clear_color = desc._lease._attachment._clear_color;
@@ -1469,7 +1496,7 @@ namespace Ailu::Render
 
     RenderTexture::~RenderTexture()
     {
-        s_render_texture_gpu_mem_usage -= _mem_size;
+        s_render_texture_gpu_mem_usage.fetch_sub(GetSize(), std::memory_order_relaxed);
         if (g_pRenderTexturePool)
             g_pRenderTexturePool->UnRegister(ID());
     }

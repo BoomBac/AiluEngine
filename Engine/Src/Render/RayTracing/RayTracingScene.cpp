@@ -14,7 +14,7 @@ namespace Ailu::Render
                 AL_ASSERT_MSG(false, "None render api used!");
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
-                return AdoptGpuResource(new RHI::DX12::D3DRayTracingScene());
+                return PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DRayTracingScene()));
         }
         AL_ASSERT_MSG(false, "Unsupported render api!");
         return nullptr;
@@ -34,6 +34,7 @@ namespace Ailu::Render
 
     u64 RayTracingScene::AddInstance(const RayTracingInstance &instance)
     {
+        auto metadata_lock = LockMetadata();
         _instances.emplace_back(instance);
         _is_need_rebuild = true;
         _is_need_refit = false;
@@ -42,6 +43,7 @@ namespace Ailu::Render
 
     bool RayTracingScene::RemoveInstance(u64 instance_handle)
     {
+        auto metadata_lock = LockMetadata();
         if (!HasInstance(instance_handle))
             return false;
 
@@ -53,6 +55,7 @@ namespace Ailu::Render
 
     void RayTracingScene::UpdateInstance(u64 instance_handle, const RayTracingInstance &instance)
     {
+        auto metadata_lock = LockMetadata();
         AL_ASSERT(HasInstance(instance_handle));
         const RayTracingInstance old_instance = _instances[instance_handle];
         _instances[instance_handle] = instance;
@@ -75,6 +78,7 @@ namespace Ailu::Render
 
     void RayTracingScene::UpdateInstance(u64 instance_handle, const Matrix4x4f &transform)
     {
+        auto metadata_lock = LockMetadata();
         AL_ASSERT(HasInstance(instance_handle));
         _instances[instance_handle]._transform = transform;
         if (!_is_need_rebuild)
@@ -96,6 +100,7 @@ namespace Ailu::Render
 
     void RayTracingScene::ClearInstances()
     {
+        auto metadata_lock = LockMetadata();
         if (_instances.empty())
             return;
 
@@ -117,7 +122,7 @@ namespace Ailu::Render
         const bool need_recreate_resource = _is_need_rebuild && NeedRecreateBuildResource();
         if (need_recreate_resource)
         {
-            _is_ready_for_rendering = false;
+            SetCreatedFence(~u64(0));
             ApplySync();
         }
 
@@ -155,7 +160,7 @@ namespace Ailu::Render
         const bool is_rebuild = _is_need_rebuild;
         if (is_rebuild && NeedRecreateBuildResource())
         {
-            _is_ready_for_rendering = false;
+            SetCreatedFence(~u64(0));
             ApplySync();
         }
         PrepareBuild(is_rebuild);

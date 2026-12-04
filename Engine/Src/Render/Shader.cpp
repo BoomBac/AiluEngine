@@ -274,7 +274,17 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                return AdoptGpuResource(new RHI::DX12::D3DShader(sys_path));
+                auto shader = PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DShader(sys_path)));
+                // Constructor-time compilation has no registry owner yet. Queue only after full construction/publication.
+                for (u16 pass_index = 0u; pass_index < shader->_variant_state.size(); ++pass_index)
+                {
+                    for (const auto &[variant_hash, state] : shader->_variant_state[pass_index])
+                    {
+                        if (state == EShaderVariantState::kReady)
+                            GraphicsPipelineStateMgr::Get().OnShaderCompiled(shader.get(), pass_index, variant_hash);
+                    }
+                }
+                return shader;
             }
         }
         AL_ASSERT_MSG(false, "Unsupported render api!");
@@ -439,7 +449,8 @@ namespace Ailu::Render
     {
         std::lock_guard lock(_compile_mutex);
         //LOG_INFO(L"Begin compile shader: {},pass: {},variant: {} with keywords {}...", _src_file_path, pass_id, variant_hash, ToWChar(su::Join(ActiveKeywords(pass_id, variant_hash), ",")));
-        TimeMgr::Get().Mark();
+        TimeMgr compile_timer;
+        compile_timer.MarkLocal();
         AL_ASSERT(pass_id < _passes.size());
         auto &pass = _passes[pass_id];
         AL_ASSERT(pass._variants.contains(variant_hash));
@@ -464,7 +475,7 @@ namespace Ailu::Render
             _variant_state[pass_id][variant_hash] = EShaderVariantState::kReady;
             GraphicsPipelineStateMgr::Get().OnShaderCompiled(this, pass_id, variant_hash);
             LOG_MODULE_DEBUG(ELogModule::kShader, "ShaderVariant READY shader={} pass={} variant={} total={}ms", _name, pass_id, variant_hash,
-                      TimeMgr::Get().GetElapsedSinceLastMark());
+                      compile_timer.GetElapsedSinceLastLocalMark());
         }
         else
         {
@@ -472,7 +483,7 @@ namespace Ailu::Render
                                                         ? EShaderVariantState::kReady
                                                         : EShaderVariantState::kError;
             LOG_ERROR("ShaderVariant FAILED shader={} pass={} variant={} total={}ms", _name, pass_id, variant_hash,
-                      TimeMgr::Get().GetElapsedSinceLastMark());
+                      compile_timer.GetElapsedSinceLastLocalMark());
         }
         return _variant_state[pass_id][variant_hash] == EShaderVariantState::kReady;
     }
@@ -1201,7 +1212,7 @@ namespace Ailu::Render
             {
                 auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path, nullptr, defer_compile));
                 s_global_variant_update_map[shader->ID()] = true;
-                return shader;
+                return PublishGpuResource(shader);
             }
         }
         AL_ASSERT_MSG(false, "Unsupported render api!");
@@ -1850,9 +1861,19 @@ namespace Ailu::Render
                 return;
             entry->_resource = resource->Handle();
             captured_resources[entry - captured.data()] = resource;
+            if (resource_type == EBindResDescType::kAccelerationStructure && resource->GetResourceType() == EGpuResType::kTopAS
+                && snapshot.FindSceneBinding(entry->_resource) == nullptr)
+            {
+                auto *scene = static_cast<RayTracingScene *>(resource);
+                snapshot._scene_bindings.push_back({entry->_resource, scene->CaptureBindingSnapshot()});
+            }
             entry->_data_version = {};
             if (const auto *data_version = resource->CurrentBufferDataVersion())
+            {
                 entry->_data_version = *data_version;
+                if (auto owner = data_version->PinUploadOwner())
+                    snapshot._upload_owners.emplace_back(std::move(owner));
+            }
             entry->_resource_type = resource_type;
             entry->_priority = priority;
             entry->_face = static_cast<u16>(params._face);

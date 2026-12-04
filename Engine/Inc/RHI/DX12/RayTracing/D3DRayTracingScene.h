@@ -15,6 +15,23 @@ namespace Ailu::RHI::DX12
     using Render::RHICommandBuffer;
     using Microsoft::WRL::ComPtr;
 
+    struct D3DRayTracingSceneBuildSnapshot final : Render::RayTracingSceneBuildSnapshot
+    {
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC _build_desc{};
+        D3DResource _scratch_resource;
+        D3DResource _tlas_resource;
+        D3DResource _instance_descs_resource;
+        Vector<ComPtr<ID3D12Resource>> _blas_resources;
+    };
+
+    struct D3DRayTracingSceneBindingSnapshot final : Render::RayTracingSceneBindingSnapshot
+    {
+        ~D3DRayTracingSceneBindingSnapshot() final;
+        void Bind(RHICommandBuffer *command, u16 slot) const final;
+        D3DResource _tlas_resource;
+        GPUVisibleDescriptorAllocation _srv;
+    };
+
     class D3DRayTracingScene : public Render::RayTracingScene
     {
         friend class D3DContext;
@@ -22,24 +39,18 @@ namespace Ailu::RHI::DX12
         D3DRayTracingScene();
         ~D3DRayTracingScene();
         D3D12_GPU_VIRTUAL_ADDRESS GetTLASGpuAddress() const { return _tlas_gpu_address; }
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC& GetBuildDesc(bool is_update);
+        Ref<const Render::RayTracingSceneBuildSnapshot> CaptureBuildSnapshot(bool is_update) final;
+        Ref<const Render::RayTracingSceneBindingSnapshot> CaptureBindingSnapshot() final;
     private:
         void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
         void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
-        void OnInstanceTransformChanged(u32 index) final;
-        void OnInstanceChanged(u32 index) final;
         bool NeedRecreateBuildResource() const final;
-        void PrepareBuild(bool is_rebuild) final;
     private:
         D3DResource _scratch_resource;
-        D3DResource _instance_descs_resource;
         D3DResource _tlas_resource;
-        GPUVisibleDescriptorAllocation _tlas_srv_alloc;
+        Ref<const D3DRayTracingSceneBindingSnapshot> _binding_snapshot;
         D3D12_GPU_VIRTUAL_ADDRESS _tlas_gpu_address = 0u;
-        void* _mapped_instance_descs = nullptr;
         u32 _instance_capacity = 0u;
-        Vector<D3D12_RAYTRACING_INSTANCE_DESC> _instance_descs;
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC _build_desc;
     };
 }
 

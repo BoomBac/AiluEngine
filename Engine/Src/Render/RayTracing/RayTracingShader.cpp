@@ -47,7 +47,7 @@ namespace Ailu::Render
         {
             auto shader = AdoptGpuResource(new RHI::DX12::D3DRayTracingShader(sys_path));
             shader->Name(name);
-            return shader;
+            return PublishGpuResource(std::move(shader));
         }
         }
         AL_ASSERT_MSG(false, "Unsupported render api!");
@@ -386,7 +386,11 @@ namespace Ailu::Render
     {
         snapshot = DispatchBindingSnapshot{};
         if (scene != nullptr)
+        {
+            snapshot._scene = scene->Handle();
+            snapshot._scene_binding = scene->CaptureBindingSnapshot();
             SetScene(scene);
+        }
         if (_binding_layout == nullptr)
             return;
 
@@ -444,9 +448,19 @@ namespace Ailu::Render
             if (entry->_resource.IsValid() && entry->_priority > priority)
                 return;
             entry->_resource = resource->Handle();
+            if (resource_type == EBindResDescType::kAccelerationStructure && resource->GetResourceType() == EGpuResType::kTopAS
+                && snapshot.FindSceneBinding(entry->_resource) == nullptr)
+            {
+                auto *bound_scene = static_cast<RayTracingScene *>(resource);
+                snapshot._scene_bindings.push_back({entry->_resource, bound_scene->CaptureBindingSnapshot()});
+            }
             entry->_data_version = {};
             if (const auto *data_version = resource->CurrentBufferDataVersion())
+            {
                 entry->_data_version = *data_version;
+                if (auto owner = data_version->PinUploadOwner())
+                    snapshot._upload_owners.emplace_back(std::move(owner));
+            }
             entry->_resource_type = resource_type;
             entry->_priority = priority;
             entry->_face = static_cast<u16>(params._face);
@@ -529,7 +543,7 @@ namespace Ailu::Render
         snapshot._entry_count = captured_count;
         snapshot._variant_hash = _active_variant.load();
         if (const auto it = _variants.find(snapshot._variant_hash); it != _variants.end())
-            snapshot._is_ready = it->second._is_ready;
+            snapshot._is_ready = it->second._is_ready && snapshot._scene_binding != nullptr;
     }
 
     bool RayTracingShader::Compile(EShaderCompilePolicy policy)

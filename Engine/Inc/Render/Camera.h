@@ -233,7 +233,7 @@ namespace Ailu
             Camera();
             Camera(const Camera &source);
             Camera &operator=(const Camera &source);
-            Camera(float aspect, float near_clip = 10.0f, float far_clip = 10000.0f, ECameraType camera_type = ECameraType::kPerspective);
+            Camera(float aspect, float near_clip = 0.01f, float far_clip = 1000.0f, ECameraType camera_type = ECameraType::kPerspective);
             void RecalculateMatrix(bool force = false);
             // Advance history once per rendered frame after render synchronization, then refresh projection jitter.
             void PrepareRenderFrame(u64 frame_index, f32 manual_texture_mip_bias = 0.0f);

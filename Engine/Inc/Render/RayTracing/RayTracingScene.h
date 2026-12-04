@@ -18,6 +18,17 @@ namespace Ailu::Render
         u8  _mask = 0xFF;
     };
 
+    struct RayTracingSceneBuildSnapshot
+    {
+        virtual ~RayTracingSceneBuildSnapshot() = default;
+    };
+
+    struct RayTracingSceneBindingSnapshot
+    {
+        virtual ~RayTracingSceneBindingSnapshot() = default;
+        virtual void Bind(RHICommandBuffer *command, u16 slot) const = 0;
+    };
+
     class AILU_API RayTracingScene : public GpuResource
     {
     public:
@@ -36,6 +47,8 @@ namespace Ailu::Render
         void Build();
         void Update();
         void RecordBuild(CommandBuffer *cmd);
+        virtual Ref<const RayTracingSceneBuildSnapshot> CaptureBuildSnapshot(bool is_update) { return {}; }
+        virtual Ref<const RayTracingSceneBindingSnapshot> CaptureBindingSnapshot() { return {}; }
         bool NeedsUpdate() const { return _is_need_rebuild || _is_need_refit; }
     private:
         virtual void OnInstanceTransformChanged(u32 index) {};

@@ -101,7 +101,7 @@ namespace Ailu::RHI::DX12
                              std::format("blas_{}_scratch", _desc._vertex_buffer->Name()),
                              D3D12_RESOURCE_STATE_COMMON,
                              _scratch_resource);
-        _mem_size += static_cast<u32>(scratch_size);
+        _mem_size.fetch_add(static_cast<u32>(scratch_size), std::memory_order_relaxed);
 
         CreateBufferResource(dynamic_cast<D3DContext *>(ctx),
                              bottomLevelPrebuildInfo.ResultDataMaxSizeInBytes,
@@ -111,7 +111,7 @@ namespace Ailu::RHI::DX12
                              _blas_resource);
         _blas_gpu_address = _blas_resource->GetGPUVirtualAddress();
         _native_resource = {Render::RendererAPI::ERenderAPI::kDirectX12, _blas_resource.Get()};
-        _mem_size += static_cast<u32>(bottomLevelPrebuildInfo.ResultDataMaxSizeInBytes);
+        _mem_size.fetch_add(static_cast<u32>(bottomLevelPrebuildInfo.ResultDataMaxSizeInBytes), std::memory_order_relaxed);
         //调用基类的UploadImpl以便正确统计内存使用量等
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
     }

@@ -550,6 +550,7 @@ namespace Ailu::Render
                 draw_state._is_ready &= res->IsReady();
                 binding._resource = res->Handle();
                 if (const auto *data_version = res->CurrentBufferDataVersion()) binding._data_version = *data_version;
+                draw_state._bindings._has_persistent_uploads |= binding._data_version._persistent_upload;
             }
             binding._resource_type = res_type;
             binding._slot = slot;

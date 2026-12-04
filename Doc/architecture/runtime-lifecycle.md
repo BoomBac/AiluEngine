@@ -288,6 +288,7 @@ SetMultiThreadRendering
 ```
 
 `RenderPipeline` 也通过 frame pending 状态与 Application 协调。
+该状态初始为 false，仅实际提交 Present/terminal 后置为 pending；`WaitForPendingRenderFrame` 只 join 真实 pending 工作，frame 0 的首次提交也必须恰好消费一次完成通知。
 
 因此修改以下内容时必须检查 render thread 同步：
 
@@ -415,7 +416,7 @@ When `Editor.exe` starts in UI-only launcher mode (`_require_project=false`, `_u
 `EngineRuntime::InitializeProjectServices` / `ShutdownProjectServices` (skipping `UIManager` re-init/teardown when
 launcher-owned) plus `Application::CreateAndPushImGuiLayerForHandoff` / `DestroyImGuiLayerForRollback`. While `_ui_only_mode`
 is true, `Application::RenderEditor()` skips ImGui frame recording even if `ImGUILayer` has been constructed during an
-uncommitted stage, and `D3DContext::GpuCommandWorker::Stop()` clears `_worker_thread` after join so `SetMultiThreadRendering`
+uncommitted stage, and `Render::GpuCommandWorker::Stop()` (owned by `GraphicsContext`) clears `_worker_thread` after join so `SetMultiThreadRendering`
 toggles safely across commit and rollback.
 
 ## Native window move/size frames

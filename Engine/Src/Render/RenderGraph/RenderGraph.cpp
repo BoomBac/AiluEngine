@@ -1212,7 +1212,7 @@ namespace Ailu
                 }
             }
             // ExecuteCommandBuffer 只把命令推给 worker，上面这段 pass 循环就是纯 CPU 命令录制时间。
-            auto &record_stats = RenderingStates::RenderData();
+            auto &record_stats = RenderingStates::FrontendData(context.GetFrameCount());
             record_stats.CpuRenderRecordingTimeMs += static_cast<f32>(
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - record_start).count());
             if (record_stats.CpuRenderRecordingFrameCount < 0xFFFFu)

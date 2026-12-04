@@ -23,6 +23,7 @@ public:
     explicit FrameCaptureSession(const FrameCaptureOptions &options);
     ~FrameCaptureSession();
 
+    // Publication is synchronized; each returned writer is exclusively mutated by one recording group.
     FrameCaptureWriter *CreateWriter(u32 submission_index, StringView command_buffer_name);
     bool TryReserveCaptureMemory(u64 size);
     Ref<const RDG::RenderGraphDebugSnapshot> CaptureGraphSnapshot(const RDG::RenderGraphDebugSnapshot &snapshot);

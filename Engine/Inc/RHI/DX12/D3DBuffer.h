@@ -88,12 +88,17 @@ namespace Ailu::RHI::DX12
 		void Name(const String& name) final;
 		void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _vertex_buffers.empty() ? nullptr : _vertex_buffers[0].Get()}; }
+        void BindSnapshot(Render::RHICommandBuffer *command, const Render::BindParams &params,
+                          const Render::VertexBufferBindingSnapshot &snapshot) final;
+        void RequireStateSnapshot(Render::RHICommandBuffer *command, Render::EResourceState state,
+                                  const Render::VertexBufferBindingSnapshot &snapshot, u32 sub_res = Render::kTotalSubRes) final;
 		Render::NativeHandle NativeResource(u16 stream_idx) { return {Render::RendererAPI::ERenderAPI::kDirectX12, _vertex_buffers.empty() ? nullptr : _vertex_buffers[stream_idx].Get()}; }
 	private:
         void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
         void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
 	private:
 		Vector<D3DResource> _vertex_buffers;
+        Ref<const Render::GeometryNativeBindings> CaptureNativeBindings() const final;
 		Vector<D3D12_HEAP_TYPE> _vertex_buffer_heap_types;
 		Vector<D3D12_VERTEX_BUFFER_VIEW> _buffer_views;
 	};
@@ -106,6 +111,10 @@ namespace Ailu::RHI::DX12
         void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
 		void Name(const String& name) final;
         void Resize(u32 new_size) final;
+        void BindSnapshot(Render::RHICommandBuffer *command, const Render::BindParams &params,
+                          const Render::IndexBufferBindingSnapshot &snapshot) final;
+        void RequireStateSnapshot(Render::RHICommandBuffer *command, Render::EResourceState state,
+                                  const Render::IndexBufferBindingSnapshot &snapshot) final;
 		void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _index_buf.Get()}; }
 		const D3DResource &Resource() const { return _index_buf; }
@@ -113,9 +122,9 @@ namespace Ailu::RHI::DX12
         void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
 	private:
 		D3DResource _index_buf;
+        Ref<const Render::GeometryNativeBindings> CaptureNativeBindings() const final;
 		D3D12_HEAP_TYPE _index_heap_type{};
 		D3D12_INDEX_BUFFER_VIEW _index_buf_view;
-        Vector<u8> _resize_data;
 	};
 
 	class D3DConstantBuffer : public Render::ConstantBuffer

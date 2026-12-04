@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <utility>
 
 #include "AlgFormat.h"
@@ -246,20 +247,15 @@ namespace Ailu::Render
         PsoPrewarmStats GetPrewarmStats() const;
         GraphicsPipelineStateObject *FindReadyPSO(const GraphicsPsoRequest &request);
         void ProcessPendingShaderCompiles();
-        void OnShaderCompiled(Shader *shader, u16 pass_id, ShaderVariantHash variant_hash)
-        {
-            ShaderCompiledInfo compile_info{shader, pass_id, variant_hash};
-            while (_shader_compiled_queue.Full())
-            {
-                std::this_thread::yield();
-            }
-            _shader_compiled_queue.Push(compile_info);
-        };
+        bool HasPendingShaderCompiles() const;
+        void OnShaderCompiled(Shader *shader, u16 pass_id, ShaderVariantHash variant_hash);
+        static constexpr u32 kMaxPendingShaderCompiles = 256u;
 
     private:
         struct ShaderCompiledInfo
         {
-            Shader *_shader;
+            GpuResourceHandle _shader_handle;
+            ObjectId _shader_id = kInvalidObjectId;
             u16 _pass_index;
             ShaderVariantHash _variant_hash;
         };
@@ -312,7 +308,9 @@ namespace Ailu::Render
         Vector<PsoRecipeArtifact> _prewarm_recipes;
         std::size_t _prewarm_cursor = 0u;
         PsoPrewarmBudget _prewarm_budget;
-        Core::LockFreeQueue<ShaderCompiledInfo, 256> _shader_compiled_queue;
+        mutable std::mutex _shader_compiled_mutex;
+        std::deque<ShaderCompiledInfo> _shader_compiled_queue;
+        bool _shader_notifications_closed = false;
     };
 
     // Recording-local graphics replay record. Names and compute state have already been resolved in the frame snapshot.

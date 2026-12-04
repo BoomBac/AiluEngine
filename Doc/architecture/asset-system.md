@@ -91,8 +91,12 @@ glTF static mesh import bakes node transforms, reflects Z into engine coordinate
 when the node world transform has nonnegative determinant. Negative-determinant nodes already cancel the Z reflection.
 This keeps geometric winding consistent with inverse-transpose transformed normals and the renderer's default clockwise/back-cull contract.
 Missing/requested normals and UV tangents are generated from the converted geometry; tangent handedness includes the reflection.
-TRIANGLE_STRIP/FAN remain explicitly unsupported and skipped. Mesh importer version 5 invalidates cached pre-fix mesh geometry;
+TRIANGLE_STRIP/FAN remain explicitly unsupported and skipped. Mesh importer version 6 invalidates cached pre-fix mesh geometry;
 the mesh artifact layout and authoring document format are unchanged.
+
+FBX bounds are computed after vertex deduplication from each final nonempty submesh's indices. The bounds list contains the overall AABB followed by
+one AABB per compacted submesh in the same order, including material slots that only reuse vertices from other submeshes. Existing 0.01-unit bounds
+padding is retained for both static and skinned imports. Importer version 6 invalidates the earlier incomplete bounds; no artifact layout change is required.
 
 ## AssetRegistry
 

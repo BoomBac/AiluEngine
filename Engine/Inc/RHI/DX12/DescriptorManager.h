@@ -47,6 +47,7 @@ namespace Ailu::RHI::DX12
     {
         DescriptorLifetime::OwnerRef _owner;
         Vector<D3DResource> _resources;
+        Render::CommandRenderingStatesData _statistics;
     };
 
 	#pragma region CPUDescriptorScope
@@ -378,7 +379,7 @@ namespace Ailu::RHI::DX12
 		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> GetOrCopy(
 			const GPUVisibleDescriptorAllocation& alloc, const Ref<DescriptorRecording> &recording);
         static u64 GraphicsContextCompletedFence();
-		void RecordDescriptorCopy(bool allocation);
+		void RecordDescriptorCopy(const Ref<DescriptorRecording> &recording, bool allocation);
 		ComPtr<ID3D12DescriptorHeap> _main_heap;
 		u16 _desc_size;
         // Allocations retain page pointers; appending staging pages must not relocate existing pages.
@@ -445,6 +446,8 @@ namespace Ailu::RHI::DX12
 		static void Init();
 		static void Shutdown();
 		static D3DDescriptorMgr& Get();
+        // Teardown is quiescent; detached immutable descriptor owners may outlive the allocator itself.
+        [[nodiscard]] static D3DDescriptorMgr *TryGet() noexcept;
 		D3DDescriptorMgr();
 		~D3DDescriptorMgr();
 		GPUVisibleDescriptorAllocation AllocGPU(u16 num = 1u,D3D12_DESCRIPTOR_HEAP_TYPE type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)

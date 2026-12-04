@@ -14,6 +14,8 @@
 #include <memory>
 #include <mutex>
 #include <atomic>
+#include <array>
+#include <stdexcept>
 #include <type_traits>
 #include "generated/GpuResource.gen.h"
 namespace Ailu
@@ -52,14 +54,18 @@ namespace Ailu::Render
     enum class EGpuResourceSlotState : u8
     {
         kFree,
+        kStaged,
         kAlive,
     };
 
     struct GpuResourceSlot
     {
         u32 _generation = 1u;
-        EGpuResourceSlotState _state = EGpuResourceSlotState::kFree;
+        std::atomic<EGpuResourceSlotState> _state{EGpuResourceSlotState::kFree};
         std::unique_ptr<GpuResource> _resource;
+        u32 _pending_add_index = kInvalidGpuHandleIndex;
+        u64 _pending_retire_fence = 0u;
+        bool _has_pending_retire = false;
     };
 
     struct RetiredGpuResource
@@ -107,9 +113,28 @@ namespace Ailu::Render
     class AILU_API GpuResourceRegistry
     {
     public:
-        GpuResourceRegistry() = default;
+        static constexpr u32 kSlotsPerPage = 256u;
+        static constexpr u32 kMaxPages = 4096u;
+        static constexpr u32 kMaxSlots = kSlotsPerPage * kMaxPages;
+
+        explicit GpuResourceRegistry(u32 capacity = kMaxSlots);
+        ~GpuResourceRegistry();
         GpuResourceRegistry(const GpuResourceRegistry &) = delete;
         GpuResourceRegistry &operator=(const GpuResourceRegistry &) = delete;
+
+        // Covers the complete lifetime of borrowed raw resources, not just the Resolve call.
+        // Concurrent publishing is allowed; retirement/Clear rejects an active scope.
+        class AILU_API ReadScope
+        {
+        public:
+            explicit ReadScope(const GpuResourceRegistry &registry);
+            ~ReadScope();
+            ReadScope(const ReadScope &) = delete;
+            ReadScope &operator=(const ReadScope &) = delete;
+
+        private:
+            const GpuResourceRegistry *_registry;
+        };
 
         static GpuResourceRegistry &Get();
         // 原子取走并清零当帧累计值，供帧边界快照使用（避免读取时与下一帧并发累加）。
@@ -118,6 +143,9 @@ namespace Ailu::Render
         static void ResetResolveStats();
 
         GpuResourceHandle Add(std::unique_ptr<GpuResource> resource);
+        // The producer calls this only after finishing wrapper initialization and before admitting dependent commands.
+        // Publication is add-only and does not establish native/GPU readiness.
+        bool Publish(GpuResourceHandle handle);
         GpuResource *Resolve(GpuResourceHandle handle);
         const GpuResource *Resolve(GpuResourceHandle handle) const;
         template<typename tag_t>
@@ -133,8 +161,13 @@ namespace Ailu::Render
         void Retire(GpuResourceHandle handle, u64 fence);
         void Release(GpuResourceHandle handle);
         Vector<GpuResourceHandle> TakePendingReleases();
-        // 只能在无 Resolve reader 的 frontend/RHI 同步点调用；两次 Sync 之间槽位完全冻结。
+        // Legacy bulk publication: only at a verified quiescent point with no unfinished producers.
+        void PublishPendingAdds();
+        // CPU readers must be quiescent; detached old owners remain alive until their actual GPU fence completes.
+        void RetireAndCollect(u64 completed_fence);
+        // Quiescent composition of bulk publication and retirement, retained for initialization and old safe points.
         void Sync(u64 completed_fence);
+        u32 Capacity() const { return _capacity; }
         GpuResourcePendingStats GetPendingStats() const;
         GpuResourceSyncStats GetSyncStats() const;
         void CaptureQuickSummary(GpuResourceInventorySummary &out_summary) const;
@@ -143,11 +176,32 @@ namespace Ailu::Render
         void Clear();
 
     private:
+        struct SlotPage
+        {
+            GpuResourceSlot _slots[kSlotsPerPage];
+        };
+
+        class QuiescentMutation
+        {
+        public:
+            explicit QuiescentMutation(GpuResourceRegistry &registry);
+            ~QuiescentMutation();
+            QuiescentMutation(const QuiescentMutation &) = delete;
+            QuiescentMutation &operator=(const QuiescentMutation &) = delete;
+        private:
+            GpuResourceRegistry &_registry;
+        };
+
+        GpuResourceSlot *FindSlot(u32 index) const;
+        bool PublishLocked(GpuResourceHandle handle);
+        void RemovePendingAddLocked(GpuResourceSlot &slot);
+        static constexpr u32 kQuiescentBit = 1u << 31u;
+        const u32 _capacity;
+        mutable std::atomic<u32> _reader_state{0u};
         mutable std::mutex _slot_snapshot_mutex;
         std::atomic<u64> _alive_slot_count{0u};
         std::atomic<u64> _retiring_slot_count{0u};
 #if defined(_DEBUG)
-        std::atomic<bool> _is_syncing{false};
         std::atomic<u64> _sync_count{0u};
         std::atomic<u64> _applied_add_count{0u};
         std::atomic<u64> _applied_retire_count{0u};
@@ -155,13 +209,12 @@ namespace Ailu::Render
         std::atomic<u64> _max_pending_add_count{0u};
         std::atomic<u64> _max_pending_retire_count{0u};
 #endif
-        Vector<GpuResourceSlot> _slots;
-        // Sync 发布的只读视图，避免 /Od 热路径重复展开 Vector 的 size/operator[]。
-        GpuResourceSlot *_published_slots = nullptr;
-        u32 _published_slot_count = 0u;
+        std::array<std::unique_ptr<SlotPage>, kMaxPages> _pages;
+        std::atomic<SlotPage *> _published_pages[kMaxPages]{};
+        std::atomic<u32> _allocated_slot_count{0u};
         std::deque<RetiredGpuResource> _retired_resources;
         mutable std::mutex _pending_mutation_mutex;
-        Vector<PendingGpuResourceAdd> _pending_adds;
+        Vector<GpuResourceHandle> _pending_adds;
         Vector<PendingGpuResourceRetire> _pending_retires;
         Vector<GpuResourceHandle> _available_handles;
         u32 _next_slot_index = 0u;
@@ -237,7 +290,7 @@ namespace Ailu::Render
     {
         GENERATED_BODY()
     public:
-        static u64 TotalMemSize() { return s_total_mem_size; }
+        static u64 TotalMemSize() { return s_total_mem_size.load(std::memory_order_relaxed); }
     public:
         GpuResource();
         virtual ~GpuResource() override;
@@ -257,7 +310,11 @@ namespace Ailu::Render
         void ApplySync();
         void Upload(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params);
         void Bind(RHICommandBuffer* rhi_cmd, const BindParams& params);
-        u64 GetSize() const {return _mem_size;}
+        u64 GetSize() const { return _mem_size.load(std::memory_order_relaxed); }
+        using Object::Name;
+        void Name(const String &value) override;
+        [[nodiscard]] String NameSnapshot() const;
+        [[nodiscard]] std::unique_lock<std::recursive_mutex> LockMetadata() const { return std::unique_lock(_resource_mutation_mutex); }
         u64 UploadRevision() const { return _upload_revision.load(std::memory_order_acquire); }
         // 热路径按绑定逐项查询物化数据版本；用虚函数替代 dynamic_cast<GPUBuffer*>。
         virtual const BufferDataVersion *CurrentBufferDataVersion() const { return nullptr; }
@@ -265,11 +322,9 @@ namespace Ailu::Render
         template<typename tag_t>
         GpuHandle<tag_t> TypedHandle() const { return {_handle._index, _handle._generation}; }
         void SetHandle(GpuResourceHandle handle) { _handle = handle; }
-        void SetCreatedFence(u64 fence)
-        {
-            _created_fence = fence;
-            _is_ready_for_rendering = false;
-        }
+        void SetCreatedFence(u64 fence);
+        u64 BeginCreation();
+        void CompleteCreation(u64 revision, u64 fence);
         EGpuResType GetResourceType() const {return _res_type;}
         bool IsReady();
         u64 CreateFrame() const { return _create_frame; }
@@ -285,16 +340,19 @@ namespace Ailu::Render
         virtual void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params){};
         virtual void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params);
     protected:
-        inline static u64 s_total_mem_size = 0u;
-        u64 _mem_size = 0u;
-        u64 _created_fence = ~u64(0);
+        inline static std::atomic<u64> s_total_mem_size{0u};
+        std::atomic<u64> _mem_size{0u};
+        std::atomic<u64> _accounted_mem_size{0u};
+        std::atomic<u64> _created_fence{~u64(0)};
+        std::mutex _creation_mutex;
+        u64 _creation_revision = 0u;
+        mutable std::recursive_mutex _resource_mutation_mutex;
         u64 _create_frame = 0u;
         std::atomic<u64> _last_used_frame{0u};
         GpuResourceHandle _handle;
         // 必须显式初始化：未初始化时 GetResourceType() 会返回调试填充值，
         // 依赖资源类型分派的逻辑（例如常量缓冲绑定）会随之走错分支。
         EGpuResType _res_type = EGpuResType::kBuffer;
-        bool _is_ready_for_rendering = false;
         std::atomic<u64> _upload_revision{0u};
         mutable std::mutex _allocation_owner_mutex;
         ObjectId _allocation_owner_override = kInvalidObjectId;
@@ -313,6 +371,15 @@ namespace Ailu::Render
         {
             GpuResourceRegistry::Get().Release(handle);
         });
+    }
+
+    template<typename resource_t>
+    Ref<resource_t> PublishGpuResource(Ref<resource_t> resource)
+    {
+        static_assert(std::is_base_of_v<GpuResource, resource_t>);
+        if (resource != nullptr && !GpuResourceRegistry::Get().Publish(resource->Handle()))
+            throw std::logic_error("GPU resource wrapper publication failed");
+        return resource;
     }
 }// namespace Ailu
 

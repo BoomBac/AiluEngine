@@ -574,7 +574,7 @@ namespace Ailu::Render
 	{
 		if (_vertex_buffer == nullptr || _vertices.empty())
 			return;
-		memcpy(_vertex_buffer->GetStream(0), _vertices.data(), _vertices.size() * sizeof(Vector3f));
+		_vertex_buffer->SetData(reinterpret_cast<const u8 *>(_vertices.data()), static_cast<u32>(_vertices.size() * sizeof(Vector3f)), 0u, 0u);
 	}
 
 	void SkeletonMesh::BuildSkinMatrixPalette(std::span<const Matrix4x4f> global_pose_palette,

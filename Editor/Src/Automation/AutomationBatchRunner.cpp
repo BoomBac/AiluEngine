@@ -554,6 +554,7 @@ return script
                 {"Rendering.MeshSnapshotPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.PsoWireframePreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.PsoHotReloadPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
+                {"Rendering.ShaderUpdateQueuePreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.OffscreenResize", "Rendering", "offscreen", ETestKind::kOffscreenResize, 45u},
                 {"Rendering.OffscreenGraphCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 45u},
                 {"Rendering.WireframeSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 60u},
@@ -2052,9 +2053,16 @@ return script
             if (test._kind == ETestKind::kPsoPreviewCapture)
             {
                 if (_app.GetFrameCount() < 12u) return;
-                const bool reload = test._name == "Rendering.PsoHotReloadPreviewCapture";
+                const bool reload_queue = test._name == "Rendering.ShaderUpdateQueuePreviewCapture";
+                const bool reload = test._name == "Rendering.PsoHotReloadPreviewCapture" || reload_queue;
                 const bool mesh_viewport = test._name == "Rendering.MeshViewportPreviewCapture";
                 const bool mesh_snapshot = test._name == "Rendering.MeshSnapshotPreviewCapture";
+                if (reload_queue && _pso_reload_stage == 1u && _capture_session == 0u)
+                {
+                    // Let one normal RenderPipeline frame boundary consume the queued shader update before capturing blue.
+                    _pso_reload_stage = 2u;
+                    return;
+                }
                 const auto fixture = std::filesystem::path(_options._report_path).parent_path() / "pso_reload.hlsl";
                 const auto write_fixture = [&](bool blue)
                 {
@@ -2177,8 +2185,12 @@ return script
                     if (!valid) error = "hot-reload preview pixel did not match the active shader payload";
                     if (valid && !blue)
                     {
-                        valid = write_fixture(true) && _pso_reload_shader->PreProcessShader() &&
-                            _pso_reload_shader->Compile(0, 0, Render::EShaderCompilePolicy::kForceCompile);
+                        valid = write_fixture(true);
+                        if (valid && reload_queue)
+                            Render::GraphicsContext::Get().SubmitShaderUpdate(_pso_reload_shader.get());
+                        else if (valid)
+                            valid = _pso_reload_shader->PreProcessShader() &&
+                                _pso_reload_shader->Compile(0, 0, Render::EShaderCompilePolicy::kForceCompile);
                         if (valid)
                         {
                             _pso_reload_stage = 1;
@@ -2187,6 +2199,13 @@ return script
                         }
                         error = "hot-reload fixture failed to compile";
                     }
+                }
+                if (reload_queue)
+                {
+                    result._actual = std::format(
+                        "shader_update_route=SubmitShaderUpdate(red->blue) queued={} render_boundary=ProcessPendingShaderUpdates "
+                        "frame_barrier=1 is_multi_thread_rendering={} enable_graphics_job={}",
+                        _pso_reload_stage != 0u, _app._is_multi_thread_rendering.load(), g_engine_config.enable_graphics_job);
                 }
                 result._status = valid ? "passed" : "failed";
                 if (!valid)
@@ -4144,6 +4163,8 @@ return script
                     continue;
                 entry.emplace("status", AutomationValue(result->_status));
                 entry.emplace("duration_ms", AutomationValue(result->_duration_ms));
+                if (result->_name == "Rendering.ShaderUpdateQueuePreviewCapture" && !result->_actual.empty())
+                    entry.emplace("actual", AutomationValue(result->_actual));
                 if (!result->_error_code.empty())
                     entry.emplace("error", MakeErrorValue(*result));
                 tests.emplace_back(AutomationValue(std::move(entry)));

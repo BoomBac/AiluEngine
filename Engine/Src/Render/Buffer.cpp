@@ -10,6 +10,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Common/Assert.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Application.h"
 #include <algorithm>
 #include <thread>
 
@@ -17,6 +18,15 @@ namespace Ailu::Render
 {
     namespace
     {
+        template<typename snapshot_t>
+        bool IsGeometryBackingWritable(Ref<const snapshot_t> &snapshot, const Ref<const GeometryNativeBindings> &native_bindings)
+        {
+            // Drop only an authoring-only cache. A recorded packet keeps its snapshot and backing alive independently.
+            if (snapshot && snapshot.use_count() == 1)
+                snapshot.reset();
+            return !native_bindings || native_bindings.use_count() == 1;
+        }
+
         BufferDesc NormalizeBufferAuthoringDesc(BufferDesc desc)
         {
             constexpr u32 kKnownTargets = 0x7ffu;
@@ -231,6 +241,12 @@ namespace Ailu::Render
 
         void GPUBuffer::SetDataInternal(const u8 *data, u32 size, bool persistent)
         {
+                // Prelude/after-terminal updates belong to a future submission, so the previous slot's fence cannot cover them.
+                persistent = persistent || !FrameResourceManager::IsFrontendUploadPhaseOpen();
+                {
+                auto metadata_lock = LockMetadata();
+                // Before native creation, the initial bytes may outlive the current frame-upload slot.
+                persistent = persistent || !IsPhysicalResourceCreated();
                 if ((data == nullptr && size != 0u) || size > _resource_desc._size)
                         throw std::invalid_argument("Buffer upload exceeds requested bytes or has null source");
                 if (_resource_desc._memory == RHI::EMemoryUsage::kCpuReadback ||
@@ -249,13 +265,12 @@ namespace Ailu::Render
                                 _initial_data_size = requested;
                         }
                         if (size != 0u) memcpy(_initial_data, data, size);
-                        if (!IsPhysicalResourceCreated()) return;
                         // Preserve unchanged requested bytes when a smaller prefix is updated; each recorded version remains immutable.
                         data = _initial_data;
                         size = requested;
                 }
 
-                if (!IsPhysicalResourceCreated())
+                if (_resource_desc._memory != RHI::EMemoryUsage::kCpuUpload && !IsPhysicalResourceCreated())
                 {
                         if (_initial_data != nullptr)
                                 AL_FREE(_initial_data);
@@ -266,16 +281,14 @@ namespace Ailu::Render
                                 _initial_data = reinterpret_cast<u8 *>(AL_ALLOC(u8, size));
                                 memcpy(_initial_data, data, size);
                         }
-                        _current_data_version = {};
-                        _persistent_upload.reset();
-                        return;
+                }
                 }
 
                 FrameUploadAllocation upload;
                 if (persistent && size != 0u)
                 {
-                        auto owner = AdoptGpuResource(new RHI::DX12::UploadBuffer(
-                                std::format("{}_persistent_upload", Name()), Math::AlignTo(static_cast<u64>(size), u64{256})));
+                        auto owner = PublishGpuResource(AdoptGpuResource(new RHI::DX12::UploadBuffer(
+                                std::format("{}_persistent_upload", Name()), Math::AlignTo(static_cast<u64>(size), u64{256}))));
                         const auto allocation = owner->Allocate(size, 16u);
                         upload._owner = owner.get();
                         upload._cpu_ptr = allocation.CPU;
@@ -294,6 +307,7 @@ namespace Ailu::Render
                 if (size != 0u)
                         memcpy(upload._cpu_ptr, data, size);
                 _current_data_version._upload = upload;
+                _current_data_version._persistent_upload = persistent && size != 0u;
                 _current_data_version._generation = ++_data_generation;
                 _current_data_version._size = size;
         }
@@ -385,7 +399,7 @@ namespace Ailu::Render
 		{
 			auto buf = new RHI::DX12::D3DVertexBuffer(layout);
             buf->Name(name);
-			return AdoptGpuResource(buf);
+			return PublishGpuResource(AdoptGpuResource(buf));
 		}
 		}
 		AL_ASSERT_MSG(false, "Unsupported render api!");
@@ -396,50 +410,194 @@ namespace Ailu::Render
 		_buffer_layout = std::move(layout);
 		u16 stream_count = _buffer_layout.GetStreamCount();
 		_stream_data.resize(RenderConstants::kMaxVertexAttrNum);
+		_owned_stream_data.resize(RenderConstants::kMaxVertexAttrNum);
 		_gpu_stream_buffers.resize(RenderConstants::kMaxVertexAttrNum);
 		_bindless_srv_indices.resize(RenderConstants::kMaxVertexAttrNum, -1);
 		_res_type = EGpuResType::kVertexBuffer;
 	}
-	void VertexBuffer::SetData(u8 *data, u32 size, u8 stream_index, u32 offset)
+	void VertexBuffer::PrepareLegacyMutation()
 	{
-		if (!IsReady())
-			return;
-		AL_ASSERT(stream_index < _stream_data.size());
-		AL_ASSERT(offset + size <= _stream_data[stream_index]._size);
-		memcpy(_stream_data[stream_index]._data, data + offset, size);
-		++_content_revision;
-		_vertices_count = size / _buffer_layout[stream_index].Size;
+        bool has_native_state = false;
+        {
+            auto metadata_lock = LockMetadata();
+            has_native_state = _binding_snapshot_serial != 0u || UploadRevision() != 0u;
+        }
+        if (has_native_state)
+        {
+            if (!Application::IsMainThread())
+                throw std::logic_error("Vertex buffer resource mutation requires the main thread");
+            GraphicsContext::Get().FlushPendingCommands();
+        }
 	}
-	void VertexBuffer::SetStream(u8 *data, u32 size, u8 stream_index, bool is_dynamic)
+	void VertexBuffer::SetData(const u8 *data, u32 size, u8 stream_index, u32 offset)
 	{
-		if (_buffer_layout.GetStride(stream_index) == 0)
+        {
+            auto metadata_lock = LockMetadata();
+            if (data == nullptr || stream_index >= _buffer_layout.GetStreamCount() || _buffer_layout.GetStride(stream_index) == 0u
+                || size > _stream_data[stream_index]._size || offset > _stream_data[stream_index]._size - size || GetGpuStream(stream_index) != nullptr)
+                throw std::invalid_argument("Invalid CPU vertex buffer update");
+            auto &stream = _stream_data[stream_index];
+            // Bindless aliases are not represented by geometry snapshots, so they retain the legacy mutation boundary.
+            if (stream._is_dynamic && _gpu_stream_count == 0u && !_bindless_srv_enabled && _bindless_srv_indices[stream_index] < 0
+                && UploadRevision() != 0u
+                && stream._data != nullptr && _owned_stream_data[stream_index].size() == stream._size
+                && IsGeometryBackingWritable(_binding_snapshot, _native_bindings))
+            {
+                memcpy(stream._data, data + offset, size);
+                memcpy(_owned_stream_data[stream_index].data(), data + offset, size);
+                ++_content_revision;
+                _vertices_count = size / _buffer_layout.GetStride(stream_index);
+                return;
+            }
+        }
+        PrepareLegacyMutation();
+        bool recreate = false;
+        {
+            auto metadata_lock = LockMetadata();
+            recreate = UploadRevision() != 0u;
+            if (data == nullptr || stream_index >= _buffer_layout.GetStreamCount() || _buffer_layout.GetStride(stream_index) == 0u
+                || size > _stream_data[stream_index]._size
+                || offset > _stream_data[stream_index]._size - size || GetGpuStream(stream_index) != nullptr)
+                throw std::invalid_argument("Invalid CPU vertex buffer update");
+            auto &stream = _stream_data[stream_index];
+            Vector<u8> replacement(stream._size);
+            if (!_owned_stream_data[stream_index].empty())
+                memcpy(replacement.data(), _owned_stream_data[stream_index].data(), stream._size);
+            memcpy(replacement.data(), data + offset, size);
+            _owned_stream_data[stream_index] = std::move(replacement);
+            stream._data = _owned_stream_data[stream_index].data();
+            ++_content_revision;
+            _vertices_count = size / _buffer_layout.GetStride(stream_index);
+            _binding_snapshot.reset();
+        }
+        if (recreate)
+            ApplySync();
+	}
+	void VertexBuffer::SetStream(const u8 *data, u32 size, u8 stream_index, bool is_dynamic)
+	{
+        PrepareLegacyMutation();
+        bool recreate = false;
+		{
+        auto metadata_lock = LockMetadata();
+        recreate = UploadRevision() != 0u;
+		if (stream_index >= _buffer_layout.GetStreamCount() || _buffer_layout.GetStride(stream_index) == 0)
 		{
 			AL_ASSERT_MSG(false, "Try to set a null stream!");
 			return;
 		}
 		_vertices_count = size / _buffer_layout.GetStride(stream_index);
-		_stream_data[stream_index] = {data, size, is_dynamic};
+        if (data == nullptr && size != 0u && !is_dynamic)
+            throw std::invalid_argument("Null vertex stream data");
+        Vector<u8> replacement(size);
+        if (data != nullptr && size != 0u)
+            memcpy(replacement.data(), data, size);
+        _owned_stream_data[stream_index] = std::move(replacement);
+		_stream_data[stream_index] = {_owned_stream_data[stream_index].data(), size, is_dynamic};
+        if (_gpu_stream_buffers[stream_index])
+            --_gpu_stream_count;
+        _gpu_stream_buffers[stream_index].reset();
 		++_content_revision;
-		_mem_size += size;
+        u64 owned_size = 0u;
+        for (u16 stream = 0u; stream < _buffer_layout.GetStreamCount(); ++stream)
+        {
+            if (!_gpu_stream_buffers[stream])
+                owned_size += _stream_data[stream]._size;
+        }
+        _mem_size = owned_size;
+        _binding_snapshot.reset();
+		}
+        if (recreate)
+            ApplySync();
 	}
 	void VertexBuffer::SetGpuStream(GPUBuffer *buffer, u32 size, u8 stream_index)
 	{
-		if (buffer == nullptr || _buffer_layout.GetStride(stream_index) == 0u)
+        auto metadata_lock = LockMetadata();
+		if (buffer == nullptr || stream_index >= _buffer_layout.GetStreamCount() || _buffer_layout.GetStride(stream_index) == 0u)
 		{
 			AL_ASSERT_MSG(false, "Try to set an invalid GPU vertex stream!");
 			return;
 		}
+		auto owner = std::dynamic_pointer_cast<GPUBuffer>(buffer->SharedFromThis());
+        if (!owner)
+            throw std::invalid_argument("GPU vertex stream must have shared ownership");
 		if (stream_index >= _gpu_stream_buffers.size())
 			_gpu_stream_buffers.resize(stream_index + 1u);
 		if (_gpu_stream_buffers[stream_index].get() != buffer || _stream_data[stream_index]._size != size)
 		{
 			++_view_version;
 			++_content_revision;
+            _binding_snapshot.reset();
+            _native_bindings.reset();
 		}
-		_gpu_stream_buffers[stream_index] = std::dynamic_pointer_cast<GPUBuffer>(buffer->SharedFromThis());
+        if (!_gpu_stream_buffers[stream_index])
+            ++_gpu_stream_count;
+        _gpu_stream_buffers[stream_index] = std::move(owner);
 		_stream_data[stream_index] = {nullptr, size, false};
 		_vertices_count = size / _buffer_layout.GetStride(stream_index);
 	}
+    void VertexBuffer::SetLayout(VertexBufferLayout layout)
+    {
+        PrepareLegacyMutation();
+        auto metadata_lock = LockMetadata();
+        if (_binding_snapshot_serial != 0u)
+            throw std::logic_error("Recorded vertex buffer source layout is immutable");
+        if (layout.GetStreamCount() != _buffer_layout.GetStreamCount())
+            throw std::invalid_argument("Vertex buffer layout cannot change stream count");
+        _buffer_layout = std::move(layout);
+        _buffer_layout_indexer.clear();
+        for (u16 stream = 0u; stream < _buffer_layout.GetStreamCount(); ++stream)
+            _buffer_layout_indexer.emplace(_buffer_layout[stream]._semantic, static_cast<u8>(stream));
+        for (auto &resolved : _resolved_layouts)
+            resolved._state.store(EResolvedVertexLayoutState::kEmpty, std::memory_order_release);
+        ++_view_version;
+        _binding_snapshot.reset();
+    }
+    Ref<const VertexBufferBindingSnapshot> VertexBuffer::CaptureBindingSnapshot()
+    {
+        // First use materializes the native backing on Main; recording workers only consume pinned immutable views.
+        if (UploadRevision() == 0u)
+        {
+            if (!Application::IsMainThread())
+                throw std::logic_error("First vertex buffer capture requires the main thread");
+            ApplySync();
+        }
+        auto metadata_lock = LockMetadata();
+        const u64 source_revision = GetViewVersion();
+        bool unchanged = _binding_snapshot && _binding_snapshot->_source_view_revision == source_revision
+            && _binding_snapshot->_vertex_count == _vertices_count;
+        for (u16 stream = 0u; unchanged && stream < _buffer_layout.GetStreamCount(); ++stream)
+        {
+            const auto &captured = _binding_snapshot->_streams[stream];
+            const auto &buffer = _gpu_stream_buffers[stream];
+            unchanged = captured._gpu_buffer == buffer && captured._size == _stream_data[stream]._size
+                && captured._stride == _buffer_layout.GetStride(stream)
+                && (!buffer || captured._data_version._generation == buffer->CurrentDataVersion()._generation);
+        }
+        if (unchanged)
+            return _binding_snapshot;
+        auto snapshot = MakeRef<VertexBufferBindingSnapshot>();
+        snapshot->_native_bindings = _binding_snapshot && _binding_snapshot->_source_view_revision == source_revision
+            ? _binding_snapshot->_native_bindings : CaptureNativeBindings();
+        snapshot->_source_view_revision = source_revision;
+        snapshot->_revision = ++_binding_snapshot_serial;
+        snapshot->_vertex_count = _vertices_count;
+        snapshot->_streams.resize(_buffer_layout.GetStreamCount());
+        for (u16 stream = 0u; stream < snapshot->_streams.size(); ++stream)
+        {
+            auto &captured = snapshot->_streams[stream];
+            captured._gpu_buffer = _gpu_stream_buffers[stream];
+            captured._size = _stream_data[stream]._size;
+            captured._stride = _buffer_layout.GetStride(stream);
+            if (captured._gpu_buffer)
+            {
+                captured._data_version = captured._gpu_buffer->CurrentDataVersion();
+                if (auto owner = captured._data_version.PinUploadOwner())
+                    snapshot->_upload_owners.emplace_back(std::move(owner));
+            }
+        }
+        _binding_snapshot = snapshot;
+        return snapshot;
+    }
 	const VertexBuffer::ResolvedVertexLayout& VertexBuffer::ResolveLayout(const VertexBufferLayout &layout)
 	{
 		auto hash = layout.Hash();
@@ -514,7 +672,7 @@ namespace Ailu::Render
 		{
 			auto buf = new RHI::DX12::D3DIndexBuffer(indices, count, is_dynamic);
 			buf->Name(name);
-			return AdoptGpuResource(buf);
+			return PublishGpuResource(AdoptGpuResource(buf));
         }
 		}
 		AL_ASSERT_MSG(false, "Unsupported render api!");
@@ -526,9 +684,34 @@ namespace Ailu::Render
                 if (count == 0 || count > UINT32_MAX / sizeof(u32)) throw std::invalid_argument("Invalid index buffer count");
 		_mem_size = static_cast<u64>(sizeof(u32)) * count;
 		_res_type = EGpuResType::kIndexBuffer;
+        _owned_data.resize(static_cast<size_t>(GetSize()));
+        if (indices != nullptr)
+            memcpy(_owned_data.data(), indices, GetSize());
+        _data = _owned_data.data();
 	}
-	void IndexBuffer::SetData(u8* data,u32 size)
+	void IndexBuffer::SetData(const u8* data,u32 size)
 	{
+        {
+            auto metadata_lock = LockMetadata();
+            if (_data != nullptr && data != nullptr && _is_dynamic && !_bindless_srv_enabled && _bindless_srv_index < 0 && UploadRevision() != 0u
+                && static_cast<u64>(size) <= static_cast<u64>(_capacity) * sizeof(u32)
+                && _owned_data.size() == static_cast<u64>(_capacity) * sizeof(u32)
+                && IsGeometryBackingWritable(_binding_snapshot, _native_bindings))
+            {
+                memcpy(_data, data, size);
+                memcpy(_owned_data.data(), data, size);
+                ++_content_revision;
+                _count = size / sizeof(u32);
+                return;
+            }
+        }
+        if (!Application::IsMainThread())
+            throw std::logic_error("Index buffer resource mutation requires the main thread");
+        GraphicsContext::Get().FlushPendingCommands();
+        bool recreate = false;
+        {
+        auto metadata_lock = LockMetadata();
+        recreate = UploadRevision() != 0u;
 		if (_data == nullptr || data == nullptr)
 		{
 			LOG_WARNING("Try to set a null data to index buffer!");
@@ -540,10 +723,36 @@ namespace Ailu::Render
 			size = max_size;
 			LOG_WARNING("Try to set a larger data to index buffer! ({} > {})", size, max_size);
 		}
-		memcpy(_data, data, size);
+        Vector<u8> replacement(static_cast<size_t>(_capacity) * sizeof(u32));
+        memcpy(replacement.data(), _owned_data.data(), GetSize());
+        memcpy(replacement.data(), data, size);
+        _owned_data = std::move(replacement);
+        _data = _owned_data.data();
 		++_content_revision;
 		_count = size / sizeof(u32);
+        }
+        if (recreate)
+            ApplySync();
 	}
+    Ref<const IndexBufferBindingSnapshot> IndexBuffer::CaptureBindingSnapshot()
+    {
+        if (UploadRevision() == 0u)
+        {
+            if (!Application::IsMainThread())
+                throw std::logic_error("First index buffer capture requires the main thread");
+            ApplySync();
+        }
+        auto metadata_lock = LockMetadata();
+        const u64 view_revision = GetViewVersion();
+        if (_binding_snapshot && _binding_snapshot->_view_revision == view_revision && _binding_snapshot->_index_count == _count)
+            return _binding_snapshot;
+        auto snapshot = MakeRef<IndexBufferBindingSnapshot>();
+        snapshot->_native_bindings = CaptureNativeBindings();
+        snapshot->_view_revision = view_revision;
+        snapshot->_index_count = _count;
+        _binding_snapshot = snapshot;
+        return snapshot;
+    }
 	#pragma endregion
 
 	#pragma region ConstantBuffer
@@ -558,7 +767,7 @@ namespace Ailu::Render
                 {
                         auto buffer = AdoptGpuResource(new RHI::DX12::D3DConstantBuffer(size));
                         buffer->Name(name);
-                        return buffer;
+                        return PublishGpuResource(buffer);
                 }
                 }
                 AL_ASSERT_MSG(false, "Unsupported render api!");

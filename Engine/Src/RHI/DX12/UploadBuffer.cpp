@@ -28,7 +28,7 @@ namespace Ailu::RHI::DX12
     {
         if (page_size == 0u || page_size > std::numeric_limits<size_t>::max()) throw std::invalid_argument("Invalid upload page size");
         _name = name;
-        _is_ready_for_rendering = true;
+        SetCreatedFence(0u);
     }
 
     UploadBuffer::Allocation UploadBuffer::Allocate(size_t sizeInBytes, size_t alignment)

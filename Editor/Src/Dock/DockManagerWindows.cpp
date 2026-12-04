@@ -480,15 +480,19 @@ namespace Ailu
 
         Window *DockManager::CreateNewWindow(String title, u16 ww, u16 wh, bool is_sync)
         {
+            u32 window_flags = kWindow_NoTitleBar;
+            if (Application::Get().GetGraphicsMode() == EApplicationGraphicsMode::kHiddenCompat)
+                window_flags |= kWindow_Hidden;
+
             if (!is_sync && !Application::IsMainThread())
             {
-                std::future<Scope<Window>> w = Application::Get()._dispatcher.Enqueue([&]()
-                                                                                      { return WindowFactory::Create(title, ww, wh, EWindowFlags::kWindow_NoTitleBar); });
+                std::future<Scope<Window>> w = Application::Get()._dispatcher.Enqueue(
+                    [title, ww, wh, window_flags]() { return WindowFactory::Create(title, ww, wh, window_flags); });
                 _float_windows.emplace_back(std::move(w.get()));
             }
             else
             {
-                _float_windows.emplace_back(WindowFactory::Create(title, ww, wh, EWindowFlags::kWindow_NoTitleBar));
+                _float_windows.emplace_back(WindowFactory::Create(title, ww, wh, window_flags));
             }
             auto new_window = _float_windows.back().get();
             new_window->SetEventHandler(std::bind(&DockManager::WindowEventHandler, this, std::placeholders::_1));

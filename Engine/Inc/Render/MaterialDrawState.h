@@ -11,6 +11,7 @@
 namespace Ailu::Render
 {
     class Shader;
+    struct RayTracingSceneBindingSnapshot;
 
     struct PipelineBindingSnapshotEntry
     {
@@ -36,6 +37,7 @@ namespace Ailu::Render
         u16 _entry_count = 0u;
         u16 _max_slot = 0u;
         u32 _binding_mask = 0u;
+        bool _has_persistent_uploads = false;
     };
 
     struct DispatchBindingSnapshotEntry
@@ -56,13 +58,36 @@ namespace Ailu::Render
 
     using ComputeBindingSnapshotEntry = DispatchBindingSnapshotEntry;
 
+    struct SceneBindingSnapshotOwner
+    {
+        GpuResourceHandle _resource;
+        Ref<const RayTracingSceneBindingSnapshot> _binding;
+    };
+
     struct DispatchBindingSnapshot
     {
+        // DXR binds the scene captured by this command, independently of later shader authoring changes.
+        GpuResourceHandle _scene;
+        Ref<const RayTracingSceneBindingSnapshot> _scene_binding;
         Array<DispatchBindingSnapshotEntry, 32> _entries{};
         Array<u8, 1024> _cbuf_data{};
         u16 _entry_count = 0u;
         u32 _variant_hash = 0u;
         bool _is_ready = false;
+        Vector<Ref<GpuResource>> _upload_owners;
+        Vector<SceneBindingSnapshotOwner> _scene_bindings;
+
+        [[nodiscard]] const RayTracingSceneBindingSnapshot *FindSceneBinding(GpuResourceHandle resource) const
+        {
+            if (resource == _scene && _scene_binding)
+                return _scene_binding.get();
+            for (const auto &binding : _scene_bindings)
+            {
+                if (binding._resource == resource)
+                    return binding._binding.get();
+            }
+            return nullptr;
+        }
     };
 
     using ComputeDispatchSnapshot = DispatchBindingSnapshot;
@@ -86,6 +111,7 @@ namespace Ailu::Render
     };
 
     static_assert(std::is_trivially_copyable_v<MaterialDrawState>, "MaterialDrawState must stay POD-like for command pool reset.");
+    static_assert(std::is_trivially_copyable_v<PipelineBindingSnapshotEntry>, "FrameAllocator binding entries must remain trivially copyable.");
 }
 
 #endif // __MATERIAL_DRAW_STATE_H__

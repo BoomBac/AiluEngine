@@ -112,7 +112,8 @@ namespace Ailu
             return;
 
         Render::RenderPipeline *pipeline = Render::RenderPipeline::Instance();
-        if (!enabled && pipeline && pipeline->NeedWaitForRenderThread() && GetFrameCount() > 0u)
+        if (!enabled && pipeline && pipeline->NeedWaitForRenderThread() && GetFrameCount() > 0u &&
+            State() != EApplicationState::EApplicationState_Exit)
         {
             NotifyRender();
             WaitForRender();
@@ -132,6 +133,8 @@ namespace Ailu
                 std::lock_guard lock(_mutex);
                 _main_finished = false;
                 _render_finished = false;
+                _render_notification_pending = false;
+                _render_failure = nullptr;
             }
             g_pGfxContext->SetMultiThreadRendering(true);
         }
@@ -144,6 +147,8 @@ namespace Ailu
             std::lock_guard lock(_mutex);
             _main_finished = false;
             _render_finished = false;
+            _render_notification_pending = false;
+            _render_failure = nullptr;
         }
 
         if (pipeline)
@@ -576,13 +581,18 @@ namespace Ailu
         _main_wait.wait(lock, [this]
                         { return _render_finished; });
         _render_finished = false;
+        if (_render_failure)
+            std::rethrow_exception(_render_failure);
     }
 
     void Application::WaitForPendingRenderFrame()
     {
         auto *pipeline = Render::RenderPipeline::Instance();
-        if (_is_multi_thread_rendering.load() && pipeline != nullptr && pipeline->NeedWaitForRenderThread() && GetFrameCount() > 0u)
+        if (_is_multi_thread_rendering.load() && pipeline != nullptr && pipeline->NeedWaitForRenderThread())
         {
+            // A Main callback may request an ordered drain after Present but before the normal EndFrame notification.
+            if (std::exchange(_render_notification_pending, false))
+                NotifyRender();
             WaitForRender();
             pipeline->SetRenderThreadFramePending(false);
         }
@@ -620,6 +630,16 @@ namespace Ailu
             _main_finished = true;
         }
         _render_wait.notify_one();
+    }
+
+    void Application::NotifyRenderFailure(const char *reason)
+    {
+        {
+            std::lock_guard lock(_mutex);
+            _render_failure = std::make_exception_ptr(std::runtime_error(reason));
+            _render_finished = true;
+        }
+        _main_wait.notify_all();
     }
 
     void Application::SetCursor(ECursorType type, ECursorPriority priority)
@@ -932,7 +952,7 @@ namespace Ailu
         const auto backbuffers = Render::RenderTexture::WindowBackBuffersSnapshot();
         if (backbuffers.empty())
             return;
-        Render::GpuResourceRegistry::Get().Sync(Render::GraphicsContext::Get().GetFenceValueGPU());
+        Render::GpuResourceRegistry::Get().RetireAndCollect(Render::GraphicsContext::Get().GetFenceValueGPU());
         Render::FrameResourceManager::Get().NewFrame();
         UI::UIRenderer::Get()->Prepare();
         auto command_buffer = Render::CommandBufferPool::Get("UIOnly");
@@ -1137,8 +1157,12 @@ namespace Ailu
                 Render::g_pRenderTexturePool->RelesaeUnusedRT();
             Render::FrameResourceManager::Get().FrameCleanup();
         }
-        if (_is_multi_thread_rendering.load() && !_ui_only_mode)
-            Render::RenderPipeline::Get().SetRenderThreadFramePending(true);
+        if (_is_multi_thread_rendering.load())
+        {
+            _render_notification_pending = true;
+            if (!_ui_only_mode)
+                Render::RenderPipeline::Get().SetRenderThreadFramePending(true);
+        }
         _render_lag -= s_target_lag;
     }
 
@@ -1147,7 +1171,7 @@ namespace Ailu
         PROFILE_BLOCK_CPU("Application::EndFrame")
         _after_update_delegate.Invoke();
 
-        if (_is_multi_thread_rendering.load())
+        if (_is_multi_thread_rendering.load() && std::exchange(_render_notification_pending, false))
             NotifyRender();
 
     #if defined(TRACY_ENABLE)

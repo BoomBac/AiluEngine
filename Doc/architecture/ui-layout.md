@@ -5,6 +5,11 @@ Editor UI 的配色、密度、字体/图标、控件状态与代码生成约束
 
 ## Ownership and update
 
+UIRenderer builds paint input on Main and can record the ordinary Editor overlay in a single joined job. Its mutable materials, statistics and command
+buffer have one producer during that job. DrawerBlock geometry and widget texture-cache quads are indexed by FrameResourceManager's fenced slot;
+Prepare reserves popup-backdrop blocks for that slot so Record does not create geometry resources on demand. Shared RT content still follows queue order.
+The pipeline consumes the job's completion result before submitting its commands, and cancels partial UI packets on failure.
+
 `Widget` owns a root `UIElement`. Elements own their children and each child has a slot created by its parent.
 `UIElement::MeasureDesiredSize` reports a desired size; containers arrange children into local rectangles during
 `Update`. Slot size policies are interpreted by the parent. Several controls also apply fixed slot dimensions when
@@ -436,6 +441,8 @@ Native title whitespace and outer edges belong to Win32 move/resize; only title 
 Dock transfer drains the previous render frame before changing widget hosts or cache resources. Empty native hosts
 are reclaimed through the main-thread dispatcher after submission, with render/GPU work drained before swapchain removal.
 A center merge can consume its source node; focus must be resolved from the surviving DockWindow after tree normalization.
+In hidden-compat mode, floating Dock hosts inherit the hidden window flag. Positioning a hidden WinWindow only moves it;
+it does not show or activate the window or change its Z order.
 
 
 Toolbar focus outlines use UIManager::IsFocusVisible in addition to actual element focus. UILayer switches the

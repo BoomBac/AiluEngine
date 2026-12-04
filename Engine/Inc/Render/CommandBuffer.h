@@ -228,6 +228,7 @@ namespace Ailu
         // Move out packet ownership for submission. The frontend can record new packets afterwards;
         // concurrent recording/submission of the same frontend is unsupported.
         Vector<GfxCommand *> TakeCommands();
+        Vector<Ref<GpuResource>> TakeResourceOwners();
         // Move-out temporary RTs whose pool leases can be released after GPU submission.
         Vector<RTHandle> TakeReleasedTempRTs();
         CommandRenderingStatesData TakeRenderingStatesData();

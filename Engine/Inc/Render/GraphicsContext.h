@@ -12,10 +12,12 @@ namespace Ailu::RHI { class RHIDevice; class RHIQueue; class RHISwapchain; }
 namespace Ailu
 {
     class IGPUTimer;
+    class Object;
     class Window;
     namespace Render
     {
         class CommandBuffer;
+        class GpuCommandWorker;
         class GpuResource;
         class RenderPipeline;
         class Shader;
@@ -25,6 +27,7 @@ namespace Ailu
         class GraphicsServices;
         struct SamplerDesc;
         struct GfxCommand;
+        struct SubmitParams;
         struct UploadParams;
         class AILU_API GraphicsContext
         {
@@ -34,7 +37,8 @@ namespace Ailu
             static void InitGlobalContext();
             static void FinalizeGlobalContext();
             static GraphicsContext &Get();
-            virtual ~GraphicsContext() = default;
+            GraphicsContext();
+            virtual ~GraphicsContext();
             virtual RHI::RHIDevice &Device() = 0;
             virtual RHI::RHIQueue &Queue() = 0;
             virtual RHI::RHISwapchain &Swapchains() = 0;
@@ -49,14 +53,14 @@ namespace Ailu
             virtual void EndFrame() = 0;
             virtual u64 GetPresentCount() const = 0;
             virtual u32 GetSwapchainCount() const = 0;
-            virtual void SetMultiThreadRendering(bool enabled) = 0;
+            virtual void SetMultiThreadRendering(bool enabled);
             virtual void RegisterWindow(Window* window) = 0;
             virtual void UnRegisterWindow(Window* window) = 0;
             virtual u64 GetFenceValueGPU() = 0;
             virtual u64 GetFenceValueCPU() const = 0;
             /// @brief 提交命令，帧结束时执行或者渲染线程异步执行
             /// @param cmd
-            virtual void ExecuteCommandBuffer(Ref<CommandBuffer> &cmd) = 0;
+            virtual void ExecuteCommandBuffer(Ref<CommandBuffer> &cmd);
             /// @brief 在主线程执行立即命令
             /// @param cmd
             virtual void ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd) = 0;
@@ -81,6 +85,10 @@ namespace Ailu
             /// @brief 提交一个ray tracing shader异步编译任务
             /// @param obj
             virtual void CompileShaderAsync(RayTracingShader *shader) = 0;
+            void SubmitShaderUpdate(Object *obj);
+            // Owner-thread ordered CPU drain; preserves the open frame and does not wait for GPU idle.
+            void FlushPendingCommands();
+            void ProcessPendingShaderUpdates();
 
             virtual void TakePixCapture(bool open_ui = true) = 0;
             virtual void TakeRenderDocCapture() = 0;
@@ -114,6 +122,36 @@ namespace Ailu
             }
 
         protected:
+            void StartCommandWorker();
+            void StopCommandWorker();
+            void ShutdownCommandWorker();
+            u64 SubmitWorkerCommands(Vector<GfxCommand *> &&cmds, SubmitParams &&params);
+            void RunWorkerSyncIfSingleThread();
+
+            virtual Ref<RHICommandBuffer> AcquireWorkerCommandBuffer(const String &name);
+            virtual void ReleaseWorkerCommandBuffer(Ref<RHICommandBuffer> &cmd);
+            virtual void BeginCommandGroupRecording(RHICommandBuffer *cmd_buffer, SubmitParams &params, u64 submission_index)
+            {
+                (void) cmd_buffer;
+                (void) params;
+                (void) submission_index;
+            }
+            virtual void EndCommandGroupRecording(RHICommandBuffer *cmd_buffer, const SubmitParams &params)
+            {
+                (void) cmd_buffer;
+                (void) params;
+            }
+            virtual bool IsWorkerGraphicsJobsEnabled() const;
+            virtual bool IsWorkerMultiThreadRendering() const;
+            virtual bool IsWorkerExitRequested() const;
+            virtual void WaitForWorkerFrameStart();
+            virtual void NotifyWorkerWake();
+            virtual void NotifyWorkerFrameComplete();
+            virtual void OnWorkerBeginFrame(bool is_sync_mode);
+            virtual void OnWorkerEndFrame(bool is_sync_mode);
+            virtual void OnWorkerAbortFrame(bool is_async_error, const char *reason);
+
+            Scope<GpuCommandWorker> _cmd_worker;
         };
         extern AILU_API GraphicsContext *g_pGfxContext;
     }// namespace Render

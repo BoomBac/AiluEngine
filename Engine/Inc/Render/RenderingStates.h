@@ -1,8 +1,14 @@
 #pragma once
 #include "Framework/Core/CoreMinimal.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <stdexcept>
 
 namespace Ailu::Render
 {
+    inline constexpr u64 kInvalidRenderingFrameId = ~u64(0);
+
     struct RenderingStatesData
     {
         // Counters — accumulated per frame by render thread
@@ -76,7 +82,17 @@ namespace Ailu::Render
         // CPU 命令录制（RenderGraph pass 循环）的累计耗时与图执行次数，用于热路径优化验收。
         f32 CpuRenderRecordingTimeMs = 0.0f;
         u32 CpuRenderRecordingFrameCount = 0u;
-        u32 _flag;
+        // Streaming submission timeline & queue/batch watermarks (populated per frame by GpuCommandWorker)
+        f32 _first_record_begin_ms = 0.0f;
+        f32 _first_submit_ms = 0.0f;
+        f32 _seal_ms = 0.0f;
+        f32 _end_frame_ms = 0.0f;
+        u32 _submit_before_seal_count = 0u;
+        u32 _peak_ingress_queue_depth = 0u;
+        u32 _peak_in_flight_batches = 0u;
+        u32 _head_of_line_wait_count = 0u;
+        u64 _frame_id = kInvalidRenderingFrameId;
+        u32 _flag = 0u;
 
         // Properties — set periodically by render thread
         f32 GpuLatency      = 0.0f;
@@ -149,12 +165,24 @@ namespace Ailu::Render
         // CPU 命令录制（RenderGraph pass 循环）的累计耗时与图执行次数，用于热路径优化验收。
         f32 CpuRenderRecordingTimeMs = 0.0f;
         u32 CpuRenderRecordingFrameCount = 0u;
-        u32 _flag;
+        // Only frontend-owned payloads carry this tag; ordinary recording-local counters remain untagged.
+        u64 _frontend_frame_id = kInvalidRenderingFrameId;
+        u32 _flag = 0u;
 
-        void Reset() { memset(this, 0, offsetof(CommandRenderingStatesData, _flag)); }
+        void Reset()
+        {
+            memset(this, 0, offsetof(CommandRenderingStatesData, _flag));
+            _frontend_frame_id = kInvalidRenderingFrameId;
+        }
 
         void Accumulate(const CommandRenderingStatesData &other)
         {
+            if (other._frontend_frame_id != kInvalidRenderingFrameId)
+            {
+                if (_frontend_frame_id != kInvalidRenderingFrameId && _frontend_frame_id != other._frontend_frame_id)
+                    throw std::logic_error("Cannot combine frontend rendering statistics from different frames");
+                _frontend_frame_id = other._frontend_frame_id;
+            }
             VertexNum += other.VertexNum;
             TriangleNum += other.TriangleNum;
             DrawCall += other.DrawCall;
@@ -222,6 +250,8 @@ namespace Ailu::Render
 
         void MergeTo(RenderingStatesData &data) const
         {
+            if (_frontend_frame_id != kInvalidRenderingFrameId && _frontend_frame_id != data._frame_id)
+                throw std::logic_error("Frontend rendering statistics do not belong to the recording frame");
             data.VertexNum += VertexNum;
             data.TriangleNum += TriangleNum;
             data.DrawCall += DrawCall;
@@ -290,18 +320,22 @@ namespace Ailu::Render
 
     struct AILU_API RenderingStates
     {
-        // Render thread writes here (accumulate / set)
+        // Backend owner only. Recording jobs merge their command-local statistics after join.
         static RenderingStatesData& RenderData()  { return s_render_data; }
 
-        // Main thread reads here (snapshot from last Reset)
-        static const RenderingStatesData& DisplayData() { return s_display_data; }
+        // Main owner only. The sealed payload travels through SubmitParams rather than a shared frontend/backend accumulator.
+        static CommandRenderingStatesData &FrontendData(u64 frame_id);
+        static CommandRenderingStatesData TakeFrontendData(u64 frame_id);
+        static void DiscardFrontendData();
 
-        // Called at frame boundary: snapshots render data for display, then zeros counters
-        static void Reset()
-        {
-            s_display_data = s_render_data;
-            memset(&s_render_data,0,offsetof(RenderingStatesData,_flag));
-        }
+        // Does not clear counters: ordered immediate drains may enter the same backend frame more than once.
+        static void BeginBackendFrame(u64 frame_id);
+        // Returned by value under the publication mutex; readers never retain a mutable shared-buffer reference.
+        static RenderingStatesData DisplayData();
+        // Backend CPU-complete boundary only; never called for a partial drain.
+        static void Reset();
+        // Backend owner, or the coordinator after join. Cancel accumulated work without publishing a completed snapshot.
+        static void DiscardBackendData();
     private:
         inline static RenderingStatesData s_render_data;
         inline static RenderingStatesData s_display_data;

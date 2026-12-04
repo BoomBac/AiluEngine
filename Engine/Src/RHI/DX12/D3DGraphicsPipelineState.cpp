@@ -158,7 +158,7 @@ namespace Ailu::RHI::DX12
         }
         request->_shader_id = initializer._p_vertex_shader->ID();
         request->_pixel_shader_id = initializer._p_pixel_shader->ID();
-        request->_shader_name = initializer._p_vertex_shader->Name();
+        request->_shader_name = initializer._p_vertex_shader->NameSnapshot();
         request->_shader_uri = ResourceMgr::Get().GetAssetPath(initializer._p_vertex_shader);
         request->_pass_name = request->_vertex->_pass_name;
         request->_shader_revision = request->_vertex->_revision;
@@ -187,8 +187,8 @@ namespace Ailu::RHI::DX12
         const auto &depth = initializer._depth_stencil_state;
         throw std::invalid_argument(std::format(
             "Graphics pipeline shader={} pixel_shader={} pass={} variant={} colors={} color0={} depth={} write={} compare={} stencil={} explicit={}: {}",
-            initializer._p_vertex_shader ? initializer._p_vertex_shader->Name() : "<null>",
-            initializer._p_pixel_shader ? initializer._p_pixel_shader->Name() : "<null>", pass_index, variant_hash,
+            initializer._p_vertex_shader ? initializer._p_vertex_shader->NameSnapshot() : "<null>",
+            initializer._p_pixel_shader ? initializer._p_pixel_shader->NameSnapshot() : "<null>", pass_index, variant_hash,
             initializer._rt_state._color_rt_num, static_cast<u32>(initializer._rt_state._color_rt[0]),
             static_cast<u32>(initializer._rt_state._depth_rt), depth._b_depth_write, static_cast<u32>(depth._depth_test_func),
             depth._b_front_stencil, pipeline_desc != nullptr, error.what()));

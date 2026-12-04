@@ -66,6 +66,7 @@ namespace Ailu
             _function = std::move(func);
             _promise = MakeRef<std::promise<void>>();
             _group = nullptr;
+            _post_promise_hook = nullptr;
         }
         const String &Name() const { return _name; }
 
@@ -81,6 +82,8 @@ namespace Ailu
             _continuations.emplace_back(dependent);
         }
 
+        void SetPostPromiseHook(std::function<void()> hook) { _post_promise_hook = std::move(hook); }
+
         void OnComplete(std::exception_ptr exception = nullptr);
 
         void SetJobSystem(JobSystem *system) { _system = system; }
@@ -93,6 +96,7 @@ namespace Ailu
             _function = nullptr;
             _promise.reset();
             _group = nullptr;
+            _post_promise_hook = nullptr;
         }
         const u32 Index() const { return _index; }
         Ref<std::future<void>> GetFuture()
@@ -122,6 +126,7 @@ namespace Ailu
         String _name;
         Ref<std::promise<void>> _promise;
         JobGroup *_group = nullptr;
+        std::function<void()> _post_promise_hook;
     };
 
     struct AILU_API JobHandle
@@ -153,9 +158,10 @@ namespace Ailu
         //{
         //    _future->wait();
         //}
+        bool IsValid() const { return _future != nullptr && _future->valid(); }
         bool IsReady() const
         {
-            return _future->wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            return _future != nullptr && _future->valid() && _future->wait_for(std::chrono::seconds(0)) == std::future_status::ready;
         }
         // Consume the completion result after Wait; failed jobs must not be treated as successful recordings.
         void Get() const { _future->get(); }
@@ -312,6 +318,7 @@ namespace Ailu
         };
         // Optional caller-owned diagnostics; the help/yield and completion policies are identical to ordinary Wait.
         void Wait(const WaitHandle &handle, WaitStats &stats);
+        bool TryHelpOnce(WaitStats *stats = nullptr) { return WorkOnce(stats); }
         void Wait(JobGroup &group);
 
         u32 GetWorkerCount() const { return static_cast<u32>(_queues.size()); }

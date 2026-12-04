@@ -533,9 +533,9 @@ namespace Ailu::RHI::DX12
         _bindless_uav_written[index] = 1u;
     }
 
-	void GPUVisibleDescriptorAllocator::RecordDescriptorCopy(bool allocation)
+	void GPUVisibleDescriptorAllocator::RecordDescriptorCopy(const Ref<DescriptorRecording> &recording, bool allocation)
 	{
-		auto &stats = Render::RenderingStates::RenderData();
+		auto &stats = recording->_statistics;
 		++stats.DescriptorCopyCount;
 		if (allocation)
 			++stats.DescriptorAllocationCount;
@@ -557,6 +557,7 @@ namespace Ailu::RHI::DX12
             throw std::logic_error("Descriptor owner reuse requires a completed or canceled recording");
         auto recording = reusable && reusable.use_count() == 1u ? std::move(reusable) : MakeRef<DescriptorRecording>();
         recording->_resources.clear();
+        recording->_statistics.Reset();
         recording->_owner = _lifetime.Begin(recording->_owner, completed);
         return recording;
     }
@@ -585,6 +586,8 @@ namespace Ailu::RHI::DX12
         _lifetime.Adopt(source->_owner, destination->_owner);
         destination->_resources.insert(destination->_resources.end(), source->_resources.begin(), source->_resources.end());
         source->_resources.clear();
+        destination->_statistics.Accumulate(source->_statistics);
+        source->_statistics.Reset();
     }
     void GPUVisibleDescriptorAllocator::CollectCompleted()
     {
@@ -605,7 +608,7 @@ namespace Ailu::RHI::DX12
 #if defined(_DEBUG)
         const auto validation_begin = _validation_statistics_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 #endif
-        auto &stats = Render::RenderingStates::RenderData();
+        auto &stats = recording->_statistics;
         ++stats.DescriptorCacheLookupCount;
         const DescriptorId descriptor_id = alloc.GetId();
         if (_descriptor_caches.size() <= descriptor_id._heap_index) _descriptor_caches.resize(descriptor_id._heap_index + 1u);
@@ -639,7 +642,7 @@ namespace Ailu::RHI::DX12
         auto gpu_handle = GetMainHeapGpuHandle(begin_index);
         _device->CopyDescriptorsSimple(alloc.DescriptorNum(), cpu_handle, std::get<0>(alloc.At(0u)), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         _ring_cursor = begin_index + alloc.DescriptorNum();
-        RecordDescriptorCopy(true);
+        RecordDescriptorCopy(recording, true);
 #if defined(_DEBUG)
         if (_validation_statistics_enabled)
         {
@@ -713,6 +716,10 @@ namespace Ailu::RHI::DX12
     D3DDescriptorMgr &D3DDescriptorMgr::Get()
     {
         return *g_DescriptorMgr;
+    }
+    D3DDescriptorMgr *D3DDescriptorMgr::TryGet() noexcept
+    {
+        return g_DescriptorMgr;
     }
     u32 D3DDescriptorMgr::GetSamplerIndex(const Render::SamplerDesc &desc)
     {

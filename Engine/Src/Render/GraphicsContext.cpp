@@ -1,17 +1,25 @@
+#include "pch.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/EngineConfig.h"
+#include "Framework/Common/RenderDebugConfig.h"
 #include "Framework/Common/TimeMgr.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/GPUResourceManager.h"
+#include "Render/GpuCommandWorker.h"
+#include "Render/GpuResource.h"
 #include "Render/GraphicsPipelineStateObject.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/Texture.h"
 #include "Render/FrameResource.h"
+#if AILU_ENABLE_FRAME_DEBUGGER
+#include "Render/FrameDebugger/FrameCaptureService.h"
+#endif
 #ifdef DEAR_IMGUI
 #include "Render/ImGuiRenderer.h"
 #include "Ext/imgui/imgui.h"
 #endif
-#include "pch.h"
 #include <Render/CommandBuffer.h>
 
 namespace Ailu::Render
@@ -79,5 +87,184 @@ namespace Ailu::Render
     GraphicsContext &GraphicsContext::Get()
     {
         return *g_pGfxContext;
+    }
+
+    GraphicsContext::GraphicsContext()
+    {
+        _cmd_worker = MakeScope<GpuCommandWorker>(this);
+    }
+
+    GraphicsContext::~GraphicsContext()
+    {
+        ShutdownCommandWorker();
+    }
+
+    void GraphicsContext::StartCommandWorker()
+    {
+        if (_cmd_worker)
+            _cmd_worker->Start();
+    }
+
+    void GraphicsContext::StopCommandWorker()
+    {
+        if (_cmd_worker)
+            _cmd_worker->Stop();
+        if (_cmd_worker && _cmd_worker->IsOwnerThread())
+        {
+            RenderingStates::DiscardFrontendData();
+            if (FrameResourceManager::IsFrontendUploadPhaseOpen())
+                FrameResourceManager::Get().CloseFrontendUploadPhase();
+        }
+    }
+
+    void GraphicsContext::ShutdownCommandWorker()
+    {
+        if (_cmd_worker)
+        {
+            _cmd_worker->Stop();
+            _cmd_worker.reset();
+        }
+    }
+
+    u64 GraphicsContext::SubmitWorkerCommands(Vector<GfxCommand *> &&cmds, SubmitParams &&params)
+    {
+        if (params._is_end_frame)
+            params._rendering_states_data.Accumulate(RenderingStates::TakeFrontendData(GetFrameCount()));
+        return _cmd_worker->Push(std::move(cmds), std::move(params));
+    }
+
+    void GraphicsContext::FlushPendingCommands()
+    {
+        if (auto *app = Application::Instance())
+        {
+            if (!Application::IsMainThread())
+                throw std::logic_error("Ordered immediate recording requires the application main thread");
+            app->WaitForPendingRenderFrame();
+        }
+        _cmd_worker->FlushPending();
+    }
+
+    void GraphicsContext::ProcessPendingShaderUpdates()
+    {
+        if (!_cmd_worker->HasPendingShaderUpdates() && !GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles())
+            return;
+        // Reload can modify authoring materials; jobs joined on the backend is insufficient while Main advances logic.
+        FlushPendingCommands();
+        _cmd_worker->ProcessPendingShaderUpdates();
+        GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
+    }
+
+    void GraphicsContext::RunWorkerSyncIfSingleThread()
+    {
+        if (!IsWorkerMultiThreadRendering())
+            _cmd_worker->RunSync();
+    }
+
+    void GraphicsContext::SetMultiThreadRendering(bool enabled)
+    {
+        if (enabled)
+            StartCommandWorker();
+        else
+            StopCommandWorker();
+    }
+
+    void GraphicsContext::ExecuteCommandBuffer(Ref<CommandBuffer> &cmd)
+    {
+        SubmitParams params{cmd->Name()};
+        params._is_render_graph_pass = cmd->IsRenderGraphCommandBuffer();
+        params._released_temp_rts = cmd->TakeReleasedTempRTs();
+        params._resource_owners = cmd->TakeResourceOwners();
+        params._rendering_states_data = cmd->TakeRenderingStatesData();
+#if AILU_ENABLE_FRAME_DEBUGGER
+        params._capture_pass_metadata = cmd->CapturePassMetadata();
+#endif
+        _cmd_worker->Push(cmd->TakeCommands(), std::move(params));
+    }
+
+    void GraphicsContext::SubmitShaderUpdate(Object *obj)
+    {
+        if (_cmd_worker && obj != nullptr)
+            _cmd_worker->SubmitUpdateShader(obj);
+    }
+
+    Ref<RHICommandBuffer> GraphicsContext::AcquireWorkerCommandBuffer(const String &name)
+    {
+        return RHICommandBufferPool::Get(name);
+    }
+
+    void GraphicsContext::ReleaseWorkerCommandBuffer(Ref<RHICommandBuffer> &cmd)
+    {
+        RHICommandBufferPool::Release(cmd);
+    }
+
+    bool GraphicsContext::IsWorkerGraphicsJobsEnabled() const
+    {
+        return g_engine_config.enable_graphics_job;
+    }
+
+    bool GraphicsContext::IsWorkerMultiThreadRendering() const
+    {
+        auto *app = Application::Instance();
+        return app != nullptr && app->_is_multi_thread_rendering.load();
+    }
+
+    bool GraphicsContext::IsWorkerExitRequested() const
+    {
+        auto *app = Application::Instance();
+        return app != nullptr && app->State() == EApplicationState::EApplicationState_Exit;
+    }
+
+    void GraphicsContext::WaitForWorkerFrameStart()
+    {
+        if (auto *app = Application::Instance())
+            app->WaitForMain();
+    }
+
+    void GraphicsContext::NotifyWorkerWake()
+    {
+        if (auto *app = Application::Instance())
+            app->NotifyRender();
+    }
+
+    void GraphicsContext::NotifyWorkerFrameComplete()
+    {
+        if (auto *app = Application::Instance(); app != nullptr && app->_is_multi_thread_rendering.load())
+            app->NotifyMain();
+    }
+
+    void GraphicsContext::OnWorkerBeginFrame(bool is_sync_mode)
+    {
+        RenderingStates::BeginBackendFrame(GetFrameCount());
+        if (!is_sync_mode)
+        {
+            // 帧边界取走本帧 Resolve 计数快照：与渲染无重叠，自动化读数稳定。
+            GpuResourceRegistry::TakeResolveStats();
+            ImageCaptureService::Tick();
+        }
+    }
+
+    void GraphicsContext::OnWorkerEndFrame(bool is_sync_mode)
+    {
+        (void) is_sync_mode;
+        if (auto *app = Application::Instance())
+            app->CleanupSubmittedRenderFrame();
+    }
+
+    void GraphicsContext::OnWorkerAbortFrame(bool is_async_error, const char *reason)
+    {
+        RenderingStates::DiscardBackendData();
+#if AILU_ENABLE_FRAME_DEBUGGER
+        if (FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
+            FrameDebugger::FrameCaptureService::State() == FrameDebugger::EFrameCaptureState::kArmed)
+            FrameDebugger::FrameCaptureService::CancelCapture();
+#endif
+        if (is_async_error)
+        {
+            if (auto *app = Application::Instance())
+            {
+                app->RequestExit();
+                app->NotifyRenderFailure(reason);
+            }
+        }
     }
 }

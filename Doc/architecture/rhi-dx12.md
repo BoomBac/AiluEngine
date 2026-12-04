@@ -13,8 +13,9 @@ Device creation retains the existing `Render::Texture` / `GPUBuffer` wrappers an
 permissions, a default SRV or bindless slots. Its binding requires an explicit typed view. `CreatePipeline` currently creates Graphics PSOs from
 an owned DX12 request containing shader snapshots, bytecode and root signature; Compute/DXR creation stays on existing paths.
 This does not provide independent shader ownership from a bare public pipeline description or complete Render/Asset separation.
-Resources use `AdoptGpuResource`, the existing registry and `CreateResourceSync`. Synchronous native creation/readiness does not make a pending
-registry handle immediately resolvable: publication still occurs through `GpuResourceRegistry::Sync` at the existing safe synchronization points.
+Resources use `AdoptGpuResource`, the existing registry and `CreateResourceSync`. Adoption installs a staged owner; producers explicitly
+`Publish(handle)` after wrapper initialization, or use `PublishGpuResource` for constructor-complete factories. `CreateResource/Sync` publish
+their specified resource rather than all pending adds. Registry visibility, native creation and GPU copy completion are separate states.
 Legacy Texture2D/CubeMap/Texture3D/RenderTexture wrappers prepare the same canonical physical description in their constructors,
 before asynchronous upload. `Texture`'s base `TexturePoolKey::_resource` is their sole retained physical description; `D3DDeviceTexture`
 does not keep a duplicate descriptor. Release clears native/view and CPU payload state while preserving that key, so physical queries remain
@@ -40,15 +41,16 @@ are established. Unregister drains submitted work, releases completed tracked re
 Each window has its own backbuffer fence, event and RTV allocation. RenderWindowCtx destruction explicitly returns its RTV allocation and closes
 its event after the lifecycle path drains GPU/recording references; the allocation value itself does not reclaim allocator space automatically.
 
-`GraphicsServices` routes Shader/Compute/DXR compile requests to the existing worker update queue, capture requests to the original native hooks,
-and timer queries to the context-owned timer. Compilation/preprocessing still occurs at the original EndFrame boundary; no additional compiler pool,
-Shader owner or cache is introduced. Returned service references and timer pointers must not outlive their context.
+`GraphicsServices` routes Shader/Compute/DXR compile requests to the existing owned update queue, capture requests to the original native hooks,
+and timer queries to the context-owned timer. `GraphicsContext::ProcessPendingShaderUpdates` processes reload/preprocessing and Material changes
+on Main after an ordered CPU prefix drain at a joined frame/presentation boundary; backend EndFrame does not mutate authoring Materials.
+The no-pending path adds no drain. Returned service references and timer pointers must not outlive their context.
 Native Present records optional ImGui drawing only when a window, ImGui context and finalized DrawData exist; independent RHI presentation does not require a UI frame.
 Packet decoding, readback and frame scheduling remain existing facade orchestration. RenderGraph and immediate recording continue to share
 `D3DCommandBuffer`, state tracking and the same submission path. Native FSR/Streamline and other SDK integrations retain backend escape hatches
 for native device/list and external state/fence handoff; native callbacks must preserve explicit resource access, state and lifetime contracts.
 The worker calls `Application::CleanupSubmittedRenderFrame` at its submission boundary after recorded lists have been submitted.
-Immediate recording on the main thread calls `Application::WaitForPendingRenderFrame` before publishing registry resources.
+Immediate recording on the main thread calls `Application::WaitForPendingRenderFrame` and drains the admitted command prefix before retirement/recording.
 Application resolves the active pipeline at those boundaries. The wait joins CPU recording, while native resource retirement still follows the GPU fence.
 
 PIX capture ends after all registered windows have presented, so choosing a later focused window does not truncate its presentation.
@@ -351,6 +353,11 @@ Failed compile/load restores mutable variant state and leaves the last published
 reindexes matching pass names/keyword sets when indices change. Legacy Shader reference getters remain compatibility
 APIs; concurrent consumers should use the snapshot API. Compute native publication uses the shared-future path described above; graphics Shader snapshot publication remains unchanged.
 
+Graphics compile notifications use a mutex MPSC queue of at most 256 distinct handle/pass/variant entries, coalescing duplicates and logging/throwing
+on overflow rather than spinning. Constructor-time compile cannot enqueue an unadopted Shader; the factory publishes the completed wrapper and
+then emits its Ready variants. Main consumes handle/ObjectId payloads under a full registry ReadScope and validates the resolved Shader type/identity.
+This notification path does not transfer live Material mutation to native compiler or recording workers.
+
 ## Purpose
 
 ### OIDN GPU interop
@@ -424,6 +431,8 @@ GPU memory/resource maintenance
 
 这仍是较宽的接口，但它是当前上层与 backend 的主要边界。
 
+`GraphicsContext` 唯一持有 `Render::GpuCommandWorker`（`Engine/Inc/Render/GpuCommandWorker.h`、`Engine/Src/Render/GpuCommandWorker.cpp`），承担 MPSC ingress 队列、统一单唤醒协议（`WakeState` + `JobSystem` post-promise hook）、有界动态合批与连续就绪前缀按序提交，以及 `RunAsync`/`RunSync` 共用的 `PumpFrame` 调度核心。`D3DContext` 不再拥有独立 worker 调度器，而是通过窄 backend hooks（`BeginCommandGroupRecording`、`EndCommandGroupRecording`、`OnWorkerEndFrame`、`OnWorkerAbortFrame`）及 `IBackendSubmissionPayload` 保留 DX12 descriptor/native list/Present 细节，并在 `D3DContext::Destroy()` 顶部优先调用 `ShutdownCommandWorker()`。
+
 ## GpuResource ownership
 
 GPU resource 必须同时考虑：
@@ -439,6 +448,23 @@ GPU fence completion
 CPU `delete`/Ref 归零不一定意味着 native resource 可以立即释放。
 
 延迟释放/keep-alive 应基于实际 GPU completion。
+
+`GpuResourceRegistry` has a fixed atomic directory of 4096 lazily allocated pages, each containing 256 stable slots (1,048,576 slots maximum).
+Capacity exhaustion fails explicitly. `Add` installs a staged unique owner; `Publish(handle)` releases only that initialized slot's visibility.
+`Resolve` acquires page/alive publication without a global mutex. A `ReadScope` covers the complete raw-resource borrow, including all record jobs
+and their failure cleanup, not merely the Resolve call. Publishing may overlap these readers; generation/owner mutation may not.
+
+`RetireAndCollect` and `Clear` require CPU reader quiescence and reject an active ReadScope. Main first joins/drains recording at the frame or immediate
+boundary. Retirement advances generation and permits slot reuse while the detached old GPU owner remains separately retained until its actual
+submission fence completes. Collection handles nonmonotonic fences; an unsubmitted/device-removal sentinel is not completion. Resource destruction
+runs outside registry locks and the quiescent writer gate. `PublishPendingAdds/Sync` are compatibility-only quiescent operations with finished producers,
+not concurrent publication APIs. Inventory borrows entries under ReadScope, releases the registry snapshot lock, then locks each resource's metadata.
+Async retirement stays at Main's joined RenderPipeline boundary. Single-thread offscreen EndFrame retires only after RunSync returns and its complete
+ReadScope has exited. Ordinary offscreen terminal admission does not force a prefix Flush; explicit immediate/rare update drains remain separate.
+
+Creation readiness uses a single atomic fence: 0 is ready, the pending sentinel is not. `BeginCreation/CompleteCreation(revision, fence)` prevent an old
+submission callback from replacing newer pending creation. Upload/name/native inventory access shares the resource metadata lock; public Texture
+release/recreate drains the Main prefix before taking that lock. These locks do not retire GPU usage.
 
 DX12 teardown stops recording and waits for GPU completion before releasing window swapchains, the GPU timer and
 the root-signature cache. The native swapchain reference is released before its Streamline proxy; the queue is
@@ -478,6 +504,14 @@ GPU completion
 
 提交函数返回或 command list record 完成不意味着 GPU 已完成。
 
+`GraphicsContext::FlushPendingCommands` is owner-only (Application Main when present). It joins a previous pending frame, then the worker's constructing
+thread serializes with the CPU pump and drains through the ingress sequence captured under the queue lock. It does not need a terminal packet or wait
+for the current producer to seal the whole frame, and does not imply GPU idle. Immediate APIs drain this prefix before quiescent registry retirement
+and hold ReadScope while recording/submitting. Native Graphics PSO/RenderTexture creation has its allocation-only inline path without nested retirement.
+Reentrant/foreign-thread drains are rejected. Stop changes the cancellation epoch; an incomplete/cancelled flush propagates failure. Failure cleanup
+joins dispatched record jobs before cancelling lists/groups and discards the aborted frame statistics rather than returning successful completion.
+Frontend terminal packets capture their release set; actual post-submit callbacks retire it, while cancellation returns unsubmitted releases.
+
 `CommandBuffer` 的暂存 viewport 是一次性状态：绑定 render target 时消费；`Clear()` 必须重置未消费值，避免池化复用把旧尺寸带到下一个目标。
 DX12 绑定 render target 时还需按当前 RTV/DSV 的最小有效尺寸裁剪 viewport 和 scissor，保证最终提交的绘制区域不越过任一附件；command buffer 缓存重置不能替代此校验。
 
@@ -494,6 +528,17 @@ slot reuse
 必须晚于 GPU 对该 slot 上一次使用完成。
 
 任何优化 upload ring、FrameBufferArena、descriptor arena、per-frame buffer 时都应保留这一约束。
+
+The frontend upload phase opens only after `NewFrame` safely resets its slot and closes before frontend Present/EndFrame terminal admission.
+Updates outside that phase (initialization/prelude or setters after terminal close) use owned persistent upload storage. They cannot borrow bytes
+that the next NewFrame may reset. Phase-local updates retain the existing frame-slot path; the phase flag does not replace CPU joins or GPU slot fences.
+
+`RenderingStates` separates Main-owned frontend counters, group/batch-owned recording data and the backend accumulator. Terminal admission transfers
+remaining frontend counters with their frame identity. CPU frame completion publishes a mutex-protected copy; `DisplayData()` returns that value,
+so a reader never borrows the mutable accumulator or a buffer being overwritten. Aborted frames discard their data. Batch-duration sums and maxima
+remain distinct from frame wall time and submission timeline measurements.
+RecordCommandGroup attaches sealed frontend counters, group count and submission index before ProcessGpuCommand: Present/EndFrame can submit the
+native list from that call, so appending those statistics afterwards would miss that submission's merge.
 
 ## Resource state tracking
 
@@ -592,7 +637,12 @@ Returning to an older version selects its native allocation again; GPUOnly retur
 another copy. Cancellation or Fence-ready command cleanup releases both caches. Parallel lists do not replace
 the shared GPUBuffer native pointer. Backend recording must resolve through `D3DCommandBuffer::ResolveBufferResource`
 or `GetGPUVirtualAddress(command)`; the no-command native accessor exposes the base allocation for discovery.
-The existing frontend mutation / record-job join boundary still applies.
+The existing frontend mutation / record-job join boundary still applies. Draw packets capture owned VB/IB binding snapshots; GPU stream handles,
+stride/count/format and `BufferDataVersion` are selected at frontend recording. Indirect arguments, copies, readbacks and bindings likewise carry
+their selected version. `BufferDataVersion` and bulk binding entries remain POD; packet/CommandBuffer → SubmitParams/CommandGroup owner sidecars pin
+persistent upload wrappers. Native lists retain the selected COM versions through their submission fences, rather than re-reading mutable current data.
+Dynamic vertex streams accept null SetStream data to restore allocation. Recreating a VB/IB native clears its wrapper-owned binding snapshot cache;
+already recorded packets retain independent older snapshots, while the next capture describes the new allocation.
 
 ### Allocation-only buffer readiness
 
@@ -606,6 +656,11 @@ FrameResource uses this factory for its primitive-index and Scene structured buf
 The asynchronous `Create` path, later versioned `SetData` copies, registry publication and native retirement remain unchanged. No global GPU wait is added;
 created fence 0 describes allocation readiness only and never certifies later uploads or GPU results. `BUFFER-READBACK` includes a gated DIRECT-queue
 regression that distinguishes allocation-only readiness from normalized implicit-counter initialization; the existence of that check is not a runtime PASS.
+
+Resource upload recording distinguishes actual GPU work from CPU-only updates. Dynamic CpuUpload VB/IB updates complete their creation revision
+with fence 0 and do not submit/signal an empty native list; an unrelated in-flight queue fence cannot make these CPU bytes unready. Static copies
+and other uploads that record GPU work retain their actual post-submit fence. The geometry gate oracle checks zero SetData fence increment and
+immediate VB/IB readiness, keeps subsequent real draws in flight, then validates both draws' pixels after explicitly releasing the gate.
 
 ### ConstantBuffer slice storage
 
@@ -700,6 +755,11 @@ Resize 属于危险的资源生命周期边界。
 
 DXR 使用 `D3DCommandBuffer::SetRayTracingPipelineState` 设置 native state object，同时使 graphics PSO 缓存失效。
 Compute 与 DXR 都会替换 command list 的 native pipeline state；之后的 Draw 必须重新绑定 graphics PSO。
+
+TLAS build packets own a `RayTracingSceneBuildSnapshot`: the DX12 build description, exact scratch/TLAS/instance storage and referenced BLAS natives.
+Dispatch bindings own a separate scene binding snapshot with its TLAS native version and SRV allocation. Later Main scene edits or TLAS replacement
+do not change an already recorded command's inputs. BLAS packets own captured vertex/index bindings and wrapper pins; replay validates stride,
+index/count/ranges and topology against the captured geometry before issuing the native build. Scene authoring mutation remains owner-thread work.
 
 ## Compute texture array SRVs
 
@@ -834,6 +894,18 @@ Bindless resource access/state declarations remain the caller's responsibility. 
 contiguous-table adapter; the current legacy adapter rejects them rather than binding only their first element.
 
 ## Vertex input slot contract
+
+Capacity-invariant SetData on an existing dynamic mapped CPU-upload VB/IB can run on its authoring job. The fast path uses the existing metadata lock,
+cached flags/bounds and the shared native-backing owner's reference count; it does not query heap properties, scan command pools, wait for GPU work,
+allocate a replacement vector or recreate the resource. It updates the mapped bytes and CPU shadow together. GPU-buffer-backed vertex streams and
+bindless aliases remain on the legacy mutation boundary because their consumers are outside the tracked CPU-geometry backing.
+
+Each physical geometry backing has one cached owner. Command snapshots retain it, and native recording retains that same owner through the actual
+submission fence, including BLAS and legacy Index binding. An authoring-only snapshot cache can be dropped before the exclusivity check; changing a
+binding snapshot's topology/count does not give it a different physical owner. Main may use the existing COW resource path on conflict; a job rejects it.
+FrameResource NewFrame waits for the reused slot and releases completed native owners once before UI preparation, so SetData never performs that scan.
+This protection covers the snapshot/retain protocol. Raw NativeResource()/Resource() borrowing still requires the existing externally synchronized contract.
+No frame-upload arena is borrowed by this path, so its lifetime proof uses backing ownership/fences rather than an upload-phase token.
 
 DX12 input slots use the shader reflection register / VertexBufferLayoutDesc::Stream. Reflection enumeration order is
 not the binding slot: system-value inputs such as SV_INSTANCEID can make them differ. Compiled and hydrated layouts

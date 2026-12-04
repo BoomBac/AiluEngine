@@ -3,6 +3,7 @@
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/dxhelper.h"
+#include "Framework/Common/Application.h"
 
 using namespace Ailu::Render;
 
@@ -103,77 +104,98 @@ namespace Ailu::RHI::DX12
 
     D3DRayTracingScene::~D3DRayTracingScene()
     {
-        if (_instance_descs_resource && _mapped_instance_descs)
-        {
-            _instance_descs_resource->Unmap(0, nullptr);
-            _mapped_instance_descs = nullptr;
-        }
-        D3DDescriptorMgr::Get().Free(std::move(_tlas_srv_alloc));
+    }
+    D3DRayTracingSceneBindingSnapshot::~D3DRayTracingSceneBindingSnapshot()
+    {
+        if (auto *descriptors = D3DDescriptorMgr::TryGet())
+            descriptors->Free(std::move(_srv));
+    }
+    void D3DRayTracingSceneBindingSnapshot::Bind(RHICommandBuffer *command, u16 slot) const
+    {
+        auto *native_command = static_cast<D3DCommandBuffer *>(command);
+        native_command->RequireAccess(_tlas_resource, {EAccessType::kAccelerationStructureRead, EPipelineStage::kRayTracingShader});
+        native_command->RetainResource(_tlas_resource.Get());
+        D3DDescriptorMgr::Get().CommitDescriptorsForDispatch(native_command, slot, _srv);
+    }
+    Ref<const RayTracingSceneBindingSnapshot> D3DRayTracingScene::CaptureBindingSnapshot()
+    {
+        if (!Application::IsMainThread())
+            throw std::logic_error("TLAS binding capture requires the main thread");
+        if (UploadRevision() == 0u)
+            ApplySync();
+        auto metadata_lock = LockMetadata();
+        if (_instances.empty())
+            return {};
+        return _binding_snapshot;
     }
 
-    const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC& D3DRayTracingScene::GetBuildDesc(bool is_update)
+    Ref<const RayTracingSceneBuildSnapshot> D3DRayTracingScene::CaptureBuildSnapshot(bool is_update)
     {
+        if (!Application::IsMainThread())
+            throw std::logic_error("TLAS instance capture requires the main thread");
+        const bool recreate = UploadRevision() == 0u || NeedRecreateBuildResource();
+        if (recreate && is_update)
+            throw std::logic_error("TLAS refit requires a previously built allocation with sufficient capacity");
+        if (recreate)
+            ApplySync();
+        auto metadata_lock = LockMetadata();
+        if (_instances.empty())
+            return {};
+        if (!_tlas_resource || !_scratch_resource)
+            throw std::logic_error("TLAS capture requires established native resources");
+        auto snapshot = MakeRef<D3DRayTracingSceneBuildSnapshot>();
+        snapshot->_tlas_resource = _tlas_resource;
+        snapshot->_scratch_resource = _scratch_resource;
+        Vector<D3D12_RAYTRACING_INSTANCE_DESC> instance_descs(_instances.size());
+        snapshot->_blas_resources.reserve(_instances.size());
+        for (u32 index = 0u; index < _instances.size(); ++index)
+        {
+            const auto &instance = _instances[index];
+            if (instance._geometry == nullptr)
+                throw std::invalid_argument("TLAS instance requires a geometry owner");
+            auto geometry_lock = instance._geometry->LockMetadata();
+            auto *native = instance._geometry->NativeResource().As<ID3D12Resource>();
+            if (native == nullptr)
+                throw std::logic_error("TLAS instance geometry has no established BLAS resource");
+            FillInstanceDesc(instance, instance_descs[index]);
+            snapshot->_blas_resources.emplace_back(native);
+        }
+        const u64 instance_bytes = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * instance_descs.size();
+        CreateUploadBufferResource(static_cast<D3DContext *>(&GraphicsContext::Get()), instance_descs.data(), instance_bytes,
+                                   "scene_instance_descs_snapshot", snapshot->_instance_descs_resource);
+        auto &build_desc = snapshot->_build_desc;
+        build_desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        build_desc.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        build_desc.Inputs.NumDescs = static_cast<UINT>(instance_descs.size());
+        build_desc.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
+                                 D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
         if (is_update)
         {
-            _build_desc.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-            _build_desc.SourceAccelerationStructureData = _tlas_gpu_address;
+            build_desc.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+            build_desc.SourceAccelerationStructureData = snapshot->_tlas_resource->GetGPUVirtualAddress();
         }
-        else
-        {
-            _build_desc.Inputs.Flags &= ~D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-            _build_desc.SourceAccelerationStructureData = 0u;
-        }
-        _build_desc.DestAccelerationStructureData = _tlas_gpu_address;
-        return _build_desc;
+        build_desc.Inputs.InstanceDescs = snapshot->_instance_descs_resource->GetGPUVirtualAddress();
+        build_desc.DestAccelerationStructureData = snapshot->_tlas_resource->GetGPUVirtualAddress();
+        build_desc.ScratchAccelerationStructureData = snapshot->_scratch_resource->GetGPUVirtualAddress();
+        return snapshot;
     }
 
     bool D3DRayTracingScene::NeedRecreateBuildResource() const
     {
-        if (_instances.empty())
-            return false;
-
-        if (_instance_capacity == 0u)
-            return false;
-
-        return _instances.size() > _instance_capacity;
+        auto metadata_lock = LockMetadata();
+        return !_instances.empty() && (!_tlas_resource || _instance_capacity < _instances.size());
     }
-
-    void D3DRayTracingScene::PrepareBuild(bool is_rebuild)
-    {
-        if (_instances.empty() || !_tlas_resource || !_instance_descs_resource)
-            return;
-
-        _native_resource = {Render::RendererAPI::ERenderAPI::kDirectX12, _tlas_resource.Get()};
-        _tlas_gpu_address = _tlas_resource->GetGPUVirtualAddress();
-        _build_desc.Inputs.NumDescs = static_cast<UINT>(_instances.size());
-        _build_desc.Inputs.InstanceDescs = _instance_descs_resource->GetGPUVirtualAddress();
-        _build_desc.DestAccelerationStructureData = _tlas_gpu_address;
-        _build_desc.ScratchAccelerationStructureData = _scratch_resource ? _scratch_resource->GetGPUVirtualAddress() : 0u;
-
-        if (is_rebuild)
-        {
-            for (u32 index = 0u; index < _instances.size(); ++index)
-                OnInstanceChanged(index);
-        }
-    }
-
     void D3DRayTracingScene::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
         if (_instances.empty())
         {
-            _instance_descs.clear();
             _tlas_gpu_address = 0u;
             _native_resource = {};
+            _binding_snapshot.reset();
             LOG_ERROR("RayTracingScene({}) has no instance, skip building TLAS",Name());
             return;
         }
 
-        if (_instance_descs_resource && _mapped_instance_descs)
-        {
-            _instance_descs_resource->Unmap(0, nullptr);
-            _mapped_instance_descs = nullptr;
-        }
-        D3DDescriptorMgr::Get().Free(std::move(_tlas_srv_alloc));
 
         AL_ASSERT(rhi_cmd != nullptr);
 
@@ -196,14 +218,15 @@ namespace Ailu::RHI::DX12
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO topLevelPrebuildInfo = {};
         dev->GetRaytracingAccelerationStructurePrebuildInfo(&allocationInputs, &topLevelPrebuildInfo);
         AL_ASSERT(topLevelPrebuildInfo.ResultDataMaxSizeInBytes > 0);
+        const u64 scratch_size = std::max(topLevelPrebuildInfo.ScratchDataSizeInBytes, topLevelPrebuildInfo.UpdateScratchDataSizeInBytes);
 
         CreateDefaultBufferResource(dynamic_cast<D3DContext *>(ctx),
-                         topLevelPrebuildInfo.ScratchDataSizeInBytes,
+                         scratch_size,
                          true,
                          "scene_scratch_buffer",
                          D3D12_RESOURCE_STATE_COMMON,
                          _scratch_resource);
-        _mem_size += static_cast<u32>(topLevelPrebuildInfo.ScratchDataSizeInBytes);
+        _mem_size = scratch_size;
 
         CreateDefaultBufferResource(dynamic_cast<D3DContext *>(ctx),
                          topLevelPrebuildInfo.ResultDataMaxSizeInBytes,
@@ -213,65 +236,29 @@ namespace Ailu::RHI::DX12
                          _tlas_resource);
         _tlas_gpu_address = _tlas_resource->GetGPUVirtualAddress();
         _native_resource = {Render::RendererAPI::ERenderAPI::kDirectX12, _tlas_resource.Get()};
-        _mem_size += static_cast<u32>(topLevelPrebuildInfo.ResultDataMaxSizeInBytes);
+        _mem_size.fetch_add(static_cast<u32>(topLevelPrebuildInfo.ResultDataMaxSizeInBytes), std::memory_order_relaxed);
 
-        _tlas_srv_alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-        auto [srv_cpu, srv_gpu] = _tlas_srv_alloc.At(0);
+        auto binding = MakeRef<D3DRayTracingSceneBindingSnapshot>();
+        binding->_tlas_resource = _tlas_resource;
+        binding->_srv = D3DDescriptorMgr::Get().AllocGPU(1u);
+        auto [srv_cpu, srv_gpu] = binding->_srv.At(0);
         D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
         srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         srv_desc.Format = DXGI_FORMAT_UNKNOWN;
         srv_desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
         srv_desc.RaytracingAccelerationStructure.Location = _tlas_gpu_address;
         dev->CreateShaderResourceView(nullptr, &srv_desc, srv_cpu);
-        _tlas_srv_alloc.MarkWritten();
+        binding->_srv.MarkWritten();
+        _binding_snapshot = std::move(binding);
 
-        _instance_descs.clear();
-        _instance_descs.resize(_instance_capacity);
-        for (u64 i = 0; i < _instances.size(); i++)
-        {
-            FillInstanceDesc(_instances[i], _instance_descs[i]);
-        }
-        const u64 instance_descs_size = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * _instance_capacity;
-        CreateUploadBufferResource(dynamic_cast<D3DContext *>(ctx),
-                                   _instance_descs.data(),
-                                   instance_descs_size,
-                                   "scene_instance_descs_buffer",
-                                   _instance_descs_resource,
-                                   &_mapped_instance_descs);
-        _mem_size += instance_descs_size;
-        
-        topLevelInputs.InstanceDescs = _instance_descs_resource->GetGPUVirtualAddress();
-        _build_desc.Inputs = topLevelInputs;
-        _build_desc.SourceAccelerationStructureData = 0u;
-        _build_desc.DestAccelerationStructureData = _tlas_gpu_address;
-        _build_desc.ScratchAccelerationStructureData = _scratch_resource->GetGPUVirtualAddress();
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
     }
     void D3DRayTracingScene::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams &params)
     {
         GpuResource::BindImpl(rhi_cmd, params);
-        auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-        _tlas_srv_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-    }
-
-    void D3DRayTracingScene::OnInstanceTransformChanged(u32 index)
-    {
-        FillTransform(_instances[index]._transform, _instance_descs[index]);
-        if (_mapped_instance_descs)
-        {
-            auto* mapped_descs = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC *>(_mapped_instance_descs);
-            mapped_descs[index] = _instance_descs[index];
-        }
-    }
-
-    void D3DRayTracingScene::OnInstanceChanged(u32 index)
-    {
-        FillInstanceDesc(_instances[index], _instance_descs[index]);
-        if (_mapped_instance_descs)
-        {
-            auto* mapped_descs = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC *>(_mapped_instance_descs);
-            mapped_descs[index] = _instance_descs[index];
-        }
+        if (!_binding_snapshot)
+            throw std::logic_error("TLAS binding has no native snapshot");
+        _binding_snapshot->Bind(rhi_cmd, params._slot);
     }
 
 }

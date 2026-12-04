@@ -6,6 +6,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/ShaderInterop.h"
 #include <optional>
+#include <unordered_set>
 #include <stdexcept>
 #include "Render/GfxCommand.h"
 #include "Render/Material.h"
@@ -30,6 +31,12 @@ namespace Ailu::Render
 {
     namespace
     {
+        struct UnsubmittedCommandDeleter
+        {
+            void operator()(GfxCommand *command) const { CommandPool::Get().DeAlloc(command); }
+        };
+        using UnsubmittedCommand = std::unique_ptr<GfxCommand, UnsubmittedCommandDeleter>;
+
         GpuResourceHandle GetResourceHandle(const GpuResource *resource)
         {
             return resource != nullptr ? resource->Handle() : GpuResourceHandle{};
@@ -197,6 +204,18 @@ namespace Ailu::Render
             return _resolved_command_bindings;
         }
 
+        void CaptureVertexBinding(CommandDraw *cmd, VertexBuffer *buffer)
+        {
+            cmd->_vb = GetBufferHandle(buffer);
+            if (buffer != nullptr)
+                cmd->_vertex_bindings = buffer->CaptureBindingSnapshot();
+        }
+        void CaptureIndexBinding(CommandDraw *cmd, IndexBuffer *buffer)
+        {
+            cmd->_ib = GetBufferHandle(buffer);
+            if (buffer != nullptr)
+                cmd->_index_bindings = buffer->CaptureBindingSnapshot();
+        }
         void PushMaterialState(CommandDraw *cmd, Material *mat, u32 variant_override_hash = UINT32_MAX,
                                ConstantBuffer *per_obj_cb = nullptr)
         {
@@ -233,6 +252,7 @@ namespace Ailu::Render
                                                                   _global_resource_snapshot,
                                                                   nullptr, &_rendering_states_data,
                                                                   cmd->_variant_override_hash);
+                RetainUploadOwners(cmd->_material_draw_state._bindings);
                 if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
                 return;
             }
@@ -280,6 +300,7 @@ namespace Ailu::Render
                                                               _global_resource_snapshot,
                                                               &resolved_bindings, &_rendering_states_data,
                                                               cmd->_variant_override_hash);
+            RetainUploadOwners(cmd->_material_draw_state._bindings);
             if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
         }
 
@@ -289,6 +310,18 @@ namespace Ailu::Render
             _render_graph = render_graph;
             _name = name;
         }
+        void RetainUploadOwners(const PipelineBindingSnapshot &bindings)
+        {
+            if (!bindings._has_persistent_uploads)
+                return;
+            for (u16 index = 0u; index < bindings._entry_count; ++index)
+            {
+                auto owner = bindings._entries[index]._data_version.PinUploadOwner();
+                if (owner && _resource_owner_ids.insert(owner.get()).second)
+                    _resource_owners.push_back(std::move(owner));
+            }
+        }
+
         void Clear()
         {
             _stencil_reference.reset();
@@ -300,6 +333,8 @@ namespace Ailu::Render
                     CommandPool::Get().DeAlloc(cmd);
             }
             _commands.clear();
+            _resource_owners.clear();
+            _resource_owner_ids.clear();
             for (Rect &viewport : _viewports)
                 viewport = Rect();
             _command_resources.clear();
@@ -509,8 +544,9 @@ namespace Ailu::Render
         void DrawIndexed(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat, u16 pass_index, u32 index_start, u32 index_num)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(vb);
-            cmd->_ib = GetBufferHandle(ib);
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, vb);
+            CaptureIndexBinding(cmd, ib);
             cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
             cmd->_pass_index = pass_index;
             cmd->_instance_count = 1u;
@@ -518,25 +554,29 @@ namespace Ailu::Render
             cmd->_index_start = index_start;
             cmd->_index_num = index_num;
             _commands.push_back(cmd);
+            packet_owner.release();
         }
         void DrawInstanced(VertexBuffer *vb, ConstantBuffer *per_obj_cb, Material *mat, u16 pass_index, u16 instance_count)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(vb);
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, vb);
             cmd->_ib = BufferHandle{};
             cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
             cmd->_pass_index = pass_index;
             cmd->_instance_count = instance_count;
             PushMaterialState(cmd, mat, UINT32_MAX, per_obj_cb);
             _commands.push_back(cmd);
+            packet_owner.release();
         }
         void DrawIndexedInstanced(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat,
                                   u16 pass_index, u32 instance_count, u32 start_instance, u32 index_start,
                                   u32 index_num)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(vb);
-            cmd->_ib = GetBufferHandle(ib);
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, vb);
+            CaptureIndexBinding(cmd, ib);
             cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
             cmd->_pass_index = pass_index;
             cmd->_instance_count = instance_count;
@@ -545,13 +585,15 @@ namespace Ailu::Render
             cmd->_index_start = index_start;
             cmd->_index_num = index_num;
             _commands.push_back(cmd);
+            packet_owner.release();
         }
         void DrawSceneMesh(VertexBuffer *vb, IndexBuffer *ib, Material *material, u16 submesh_index, u16 pass_index,
                            const CBufferPrimitiveDrawData &draw_data, u32 instance_count, u32 variant_override_hash)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(vb);
-            cmd->_ib = GetBufferHandle(ib);
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, vb);
+            CaptureIndexBinding(cmd, ib);
             cmd->_sub_mesh = submesh_index;
             cmd->_pass_index = pass_index;
             cmd->_primitive_draw_data = draw_data;
@@ -579,6 +621,7 @@ namespace Ailu::Render
             _last_scene_draw_state_version = material != nullptr ? material->DrawStateVersion() : 0u;
             _last_scene_command_resources_version = resource_version;
             _commands.push_back(cmd);
+            packet_owner.release();
         }
         void SetViewport(Rect viewport)
         {
@@ -664,13 +707,15 @@ namespace Ailu::Render
         void DrawFullScreenQuad(Material *mat, u16 pass_index)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(Mesh::s_fullscreen_triangle.lock()->GetVertexBuffer().get());
-            cmd->_ib = GetBufferHandle(Mesh::s_fullscreen_triangle.lock()->GetIndexBuffer().get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, Mesh::s_fullscreen_triangle.lock()->GetVertexBuffer().get());
+            CaptureIndexBinding(cmd, Mesh::s_fullscreen_triangle.lock()->GetIndexBuffer().get());
             cmd->_instance_count = 1u;
             cmd->_sub_mesh = 0u;
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, mat);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void SetGlobalBuffer(const String &name, void *data, u64 data_size)
         {
@@ -727,49 +772,57 @@ namespace Ailu::Render
             per_obj_data._MatrixWorld_Pre = per_obj_data._MatrixWorld;
             SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), sizeof(CBufferPerObjectData));
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, mesh->GetVertexBuffer().get());
+            CaptureIndexBinding(cmd, mesh->GetIndexBuffer(sub_mesh).get());
             cmd->_instance_count = instance_count;
             cmd->_sub_mesh = sub_mesh;
             cmd->_pass_index = 0u;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u32 instance_count)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(ResolveSkinningVertexBuffer(mesh, per_obj_cb));
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer().get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, ResolveSkinningVertexBuffer(mesh, per_obj_cb));
+            CaptureIndexBinding(cmd, mesh->GetIndexBuffer().get());
             cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
             cmd->_instance_count = instance_count;
             cmd->_sub_mesh = 0u;
             cmd->_pass_index = 0u;
             PushMaterialState(cmd, material, UINT32_MAX, per_obj_cb);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u16 sub_mesh, u32 instance_count)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(ResolveSkinningVertexBuffer(mesh, per_obj_cb));
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, ResolveSkinningVertexBuffer(mesh, per_obj_cb));
+            CaptureIndexBinding(cmd, mesh->GetIndexBuffer(sub_mesh).get());
             cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
             cmd->_instance_count = instance_count;
             cmd->_sub_mesh = sub_mesh;
             cmd->_pass_index = 0u;
             PushMaterialState(cmd, material, UINT32_MAX, per_obj_cb);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u16 sub_mesh, u16 pass_index, u32 instance_count)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(ResolveSkinningVertexBuffer(mesh, per_obj_cb));
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, ResolveSkinningVertexBuffer(mesh, per_obj_cb));
+            CaptureIndexBinding(cmd, mesh->GetIndexBuffer(sub_mesh).get());
             cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
             cmd->_instance_count = instance_count;
             cmd->_sub_mesh = sub_mesh;
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, material, UINT32_MAX, per_obj_cb);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, const Matrix4x4f &world_mat, u16 sub_mesh, u16 pass_index, u32 instance_count)
         {
@@ -779,31 +832,36 @@ namespace Ailu::Render
             per_obj_data._MatrixWorld_Pre = per_obj_data._MatrixWorld;
             SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), sizeof(CBufferPerObjectData));
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, mesh->GetVertexBuffer().get());
+            CaptureIndexBinding(cmd, mesh->GetIndexBuffer(sub_mesh).get());
             cmd->_instance_count = instance_count;
             cmd->_sub_mesh = sub_mesh;
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, const CBufferPerObjectData &per_obj_data, u16 sub_mesh, u16 pass_index, u32 instance_count)
         {
             SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), sizeof(CBufferPerObjectData));
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
-            cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
-            cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, mesh->GetVertexBuffer().get());
+            CaptureIndexBinding(cmd, mesh->GetIndexBuffer(sub_mesh).get());
             cmd->_instance_count = instance_count;
             cmd->_sub_mesh = sub_mesh;
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
 
         void DrawProcedural(Material *material, u16 pass_index, u32 vertex_count, u32 instance_count)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_vb = BufferHandle{};
             cmd->_ib = BufferHandle{};
             cmd->_sub_mesh = 0;
@@ -812,19 +870,28 @@ namespace Ailu::Render
             cmd->_instance_count = instance_count;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         void DrawProceduralIndirect(Material *material, u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_vb = BufferHandle{};
             cmd->_ib = BufferHandle{};
             cmd->_sub_mesh = 0;
             cmd->_pass_index = pass_index;
             cmd->_arg_buffer = GetBufferHandle(arg_buffer);
             cmd->_arg_offset = arg_offset;
+            if (arg_buffer != nullptr)
+            {
+                cmd->_argument_owner = std::dynamic_pointer_cast<GPUBuffer>(arg_buffer->SharedFromThis());
+                cmd->_argument_version = arg_buffer->CurrentDataVersion();
+                cmd->_argument_upload_owner = cmd->_argument_version.PinUploadOwner();
+            }
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         void Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, u16 thread_group_x, u16 thread_group_y)
@@ -839,6 +906,7 @@ namespace Ailu::Render
                 return;
             }
             auto cmd = CommandPool::Get().Alloc<CommandDispatch>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_cs = cs->TypedHandle<ShaderTag>();
             cmd->_group_num_x = std::max<u16>(1u, thread_group_x);
             cmd->_group_num_y = std::max<u16>(1u, thread_group_y);
@@ -848,6 +916,7 @@ namespace Ailu::Render
             cmd->_arg_offset = 0u;
             cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, GPUBuffer *arg_buffer, u16 arg_offset)
         {
@@ -857,6 +926,7 @@ namespace Ailu::Render
                 return;
             }
             auto cmd = CommandPool::Get().Alloc<CommandDispatch>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_cs = cs->TypedHandle<ShaderTag>();
             cmd->_kernel = kernel;
             cmd->_group_num_x = 1u;
@@ -865,11 +935,19 @@ namespace Ailu::Render
             cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources);
             cmd->_arg_buffer = GetBufferHandle(arg_buffer);
             cmd->_arg_offset = arg_offset;
+            if (arg_buffer != nullptr)
+            {
+                cmd->_argument_owner = std::dynamic_pointer_cast<GPUBuffer>(arg_buffer->SharedFromThis());
+                cmd->_argument_version = arg_buffer->CurrentDataVersion();
+                cmd->_argument_upload_owner = cmd->_argument_version.PinUploadOwner();
+            }
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void DispatchRays(RayTracingShader *shader, RayTracingScene *scene, u16 width, u16 height, u16 depth)
         {
             auto cmd = CommandPool::Get().Alloc<CommandDispatchRays>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_shader = shader != nullptr ? shader->TypedHandle<ShaderTag>() : ShaderHandle{};
             cmd->_scene = GetResourceHandle(scene);
             cmd->_w = std::max<u16>(1u, width);
@@ -878,6 +956,7 @@ namespace Ailu::Render
             if (shader != nullptr)
                 shader->CaptureDispatchState(scene, cmd->_bindings, &_command_resources);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void BeginProfiler(const String &name)
         {
@@ -895,10 +974,17 @@ namespace Ailu::Render
         void CopyCounterValue(GPUBuffer *src, GPUBuffer *dst, u32 dst_offset)
         {
             auto cmd = CommandPool::Get().Alloc<CommandCopyCounter>();
+            UnsubmittedCommand packet_owner(cmd);
+            if (dst != nullptr)
+            {
+                cmd->_destination_version = dst->CurrentDataVersion();
+                cmd->_upload_owner = cmd->_destination_version.PinUploadOwner();
+            }
             cmd->_src = GetBufferHandle(src);
             cmd->_dst = GetBufferHandle(dst);
             cmd->_dst_offset = dst_offset;
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void SetRenderTargetLoadAction(RenderTexture *tex, ELoadStoreAction action)
         {
@@ -925,6 +1011,11 @@ namespace Ailu::Render
             cmd->_res = GetResourceHandle(res);
             cmd->_state = state;
             cmd->_sub_res = sub_res;
+            if (res != nullptr && res->CurrentBufferDataVersion() != nullptr)
+            {
+                cmd->_buffer_version = *res->CurrentBufferDataVersion();
+                cmd->_upload_owner = cmd->_buffer_version.PinUploadOwner();
+            }
             _commands.emplace_back(cmd);
         }
         void RequireAccess(GpuResource *res, const RHI::ResourceAccessDesc &access)
@@ -935,6 +1026,11 @@ namespace Ailu::Render
             cmd->_res = GetResourceHandle(res);
             cmd->_access = access;
             cmd->_uses_access = true;
+            if (const auto *version = res->CurrentBufferDataVersion())
+            {
+                cmd->_buffer_version = *version;
+                cmd->_upload_owner = version->PinUploadOwner();
+            }
             _commands.emplace_back(cmd);
         }
 
@@ -948,12 +1044,19 @@ namespace Ailu::Render
         void ReadbackBuffer(GPUBuffer *buffer, bool is_counter, u32 size, ReadbackCallback callback)
         {
             auto cmd = CommandPool::Get().Alloc<CommandReadBack>();
+            UnsubmittedCommand packet_owner(cmd);
+            if (buffer != nullptr && !is_counter)
+            {
+                cmd->_buffer_version = buffer->CurrentDataVersion();
+                cmd->_upload_owner = cmd->_buffer_version.PinUploadOwner();
+            }
             cmd->_is_buffer = true;
             cmd->_is_counter_value = is_counter;
             cmd->_res = GetResourceHandle(buffer);
             cmd->_size = size;
             cmd->_callback = callback;
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         void DestroyGpuResource(GpuResource *resource)
@@ -967,26 +1070,45 @@ namespace Ailu::Render
 
         void BuildAS(RayTracingScene* scene,bool is_update = false)
         {
+            if (scene == nullptr)
+                throw std::invalid_argument("TLAS build requires a scene");
+            auto snapshot = scene->CaptureBuildSnapshot(is_update);
+            if (!snapshot)
+                return;
             auto cmd = CommandPool::Get().Alloc<CommandBuildAS>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_dst = GetResourceHandle(scene);
             cmd->_src = is_update ? cmd->_dst : GpuResourceHandle{};
             cmd->_scratch_size = 0u;
-            cmd->_tlas._instance_buffer = BufferHandle{};
-            cmd->_tlas._instance_count = 0u;
+            cmd->_tlas._build_snapshot = std::move(snapshot);
             cmd->_is_blas = false;
             cmd->_is_update = is_update;
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         void BuildAS(RayTracingGeometry* geometry,bool is_update = false)
         {
             auto cmd = CommandPool::Get().Alloc<CommandBuildAS>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_dst = GetResourceHandle(geometry);
             cmd->_src = is_update ? cmd->_dst : GpuResourceHandle{};
             cmd->_scratch_size = geometry->GetScratchBufferSize();
+            const auto &desc = geometry->GetDesc();
+            if (desc._vertex_buffer != nullptr)
+            {
+                cmd->_vertex_bindings = desc._vertex_buffer->CaptureBindingSnapshot();
+                cmd->_vertex_owner = std::dynamic_pointer_cast<VertexBuffer>(desc._vertex_buffer->SharedFromThis());
+            }
+            for (auto *index_buffer : desc._index_buffer)
+            {
+                cmd->_index_bindings.emplace_back(index_buffer != nullptr ? index_buffer->CaptureBindingSnapshot() : nullptr);
+                cmd->_index_owners.emplace_back(index_buffer != nullptr ? std::dynamic_pointer_cast<IndexBuffer>(index_buffer->SharedFromThis()) : nullptr);
+            }
             cmd->_is_blas = true;
             cmd->_is_update = is_update;
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         bool ReadbackTextureInternal(Texture *texture, const ImageCaptureTextureDesc &texture_desc,
@@ -1018,6 +1140,8 @@ namespace Ailu::Render
         String _name;
         ShaderGlobalResourceSnapshot _global_resource_snapshot;
         Vector<GfxCommand *> _commands;
+        Vector<Ref<GpuResource>> _resource_owners;
+        std::unordered_set<const GpuResource *> _resource_owner_ids;
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
         RDG::RenderGraph *_render_graph = nullptr;
         // CommandBuffer局部资源，以kPriorityCmd烘焙进draw state snapshot
@@ -1436,6 +1560,13 @@ namespace Ailu::Render
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         return _impl->TakeReleasedTempRTs();
+    }
+
+    Vector<Ref<GpuResource>> CommandBuffer::TakeResourceOwners()
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        _impl->_resource_owner_ids.clear();
+        return std::exchange(_impl->_resource_owners, {});
     }
 
     void CommandBuffer::AddDrawSubmissionStats(const CommandRenderingStatesData &stats)

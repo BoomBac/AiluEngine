@@ -55,101 +55,6 @@
 namespace Ailu::RHI::DX12
 {
     using Microsoft::WRL::ComPtr;
-    struct SubmitParams
-    {
-        String _name;
-        bool _is_end_frame = false;
-        bool _is_render_graph_pass = false;
-        Ref<DescriptorRecording> _descriptor_preparation;
-        Vector<Render::RTHandle> _released_temp_rts;
-        Render::CommandRenderingStatesData _rendering_states_data;
-#if AILU_ENABLE_FRAME_DEBUGGER
-        Render::FrameDebugger::CapturePassMetadata _capture_pass_metadata;
-#endif
-    };
-    class GpuCommandWorker
-    {
-    public:
-        GpuCommandWorker(Render::GraphicsContext* context);
-        ~GpuCommandWorker();
-        void Push(Vector<Render::GfxCommand *>&& cmds, SubmitParams&& params);
-        void RunSync();
-        //async scope
-        void Start();
-        void Stop();
-        void SubmitUpdateShader(Object* obj)
-        {
-            LOG_INFO("Submit shader update for {}", obj->Name());
-            _pending_update_shaders.Push(obj);
-        }
-    private:
-        struct CommandGroup
-        {
-            Vector<Render::GfxCommand *> _cmds;
-            SubmitParams _params;
-            u32 _submission_index = 0u;
-            CommandGroup() = default;
-            CommandGroup(Vector<Render::GfxCommand *>&& cmds, SubmitParams&& params, u32 submission_index)
-                : _cmds(std::move(cmds)), _params(std::move(params)), _submission_index(submission_index){}
-            ~CommandGroup()
-            {
-                CancelDescriptorPreparation();
-                for(auto& c : _cmds)
-                    Render::CommandPool::Get().DeAlloc(c);
-                _cmds.clear();
-                for (auto handle: _params._released_temp_rts) Render::RenderTexture::ReleaseTempRT(handle);
-            }
-            CommandGroup& operator=(CommandGroup&& other) noexcept
-            {
-                if (this == &other) return *this;
-                CancelDescriptorPreparation();
-                for(auto& c : _cmds)
-                    Render::CommandPool::Get().DeAlloc(c);
-                _cmds.clear();
-                for (auto handle: _params._released_temp_rts) Render::RenderTexture::ReleaseTempRT(handle);
-                _params = std::move(other._params);
-                _submission_index = other._submission_index;
-                _cmds = std::move(other._cmds);
-                other._params = SubmitParams{};
-                other._submission_index = 0u;
-                other._cmds.clear();
-                return *this;
-            }
-            void CancelDescriptorPreparation()
-            {
-                if (_params._descriptor_preparation)
-                    D3DDescriptorMgr::Get().GpuAllocator().CancelRecording(_params._descriptor_preparation);
-            }
-            CommandGroup(CommandGroup&& other) noexcept
-            {
-                for(auto& c : _cmds)
-                    Render::CommandPool::Get().DeAlloc(c);
-                _cmds.clear();
-                _params = std::move(other._params);
-                _submission_index = other._submission_index;
-                _cmds = std::move(other._cmds);
-                other._params = SubmitParams{};
-                other._submission_index = 0u;
-                other._cmds.clear();
-            }
-        };
-        void RecordCommandGroup(CommandGroup& group,Ref<Render::RHICommandBuffer>& cmd);
-        u32 EstimateRecordCost(const CommandGroup& group) const;
-        bool HasResourceUpload(const CommandGroup& group) const;
-        void SubmitRecordedCommandBuffers(Vector<Ref<Render::RHICommandBuffer>>& cmds);
-        void RunAsync();
-        void EndFrame();
-    private:
-        Core::LockFreeQueue<Object*,64> _pending_update_shaders;
-        Core::ParallelQueue<CommandGroup> _cmd_queue;
-        std::thread* _worker_thread;
-        Render::GraphicsContext* _ctx;
-        std::atomic<bool> _is_stop;
-        std::atomic<u32> _next_submission_index = 0u;
-        std::mutex _cmd_wait_mutex;
-        std::condition_variable _cmd_wait_cv;
-    };
-
     class D3DSwapchainTexture;
     class D3DContext : public Render::GraphicsContext
     {
@@ -175,7 +80,6 @@ namespace Ailu::RHI::DX12
         void EndFrame() final;
         u64 GetPresentCount() const final { return _present_count; }
         u32 GetSwapchainCount() const final;
-        void SetMultiThreadRendering(bool enabled) final;
         u64 GetFenceValueGPU() final;
         u64 GetFenceValueCPU() const final;
         void RegisterWindow(Window *window);
@@ -296,7 +200,6 @@ namespace Ailu::RHI::DX12
         void CompileShaderAsync(Render::ComputeShader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
         void CompileShaderAsync(Render::RayTracingShader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
         const u32 CurBackbufIndex() const;
-        void ExecuteCommandBuffer(Ref<Render::CommandBuffer>& cmd) final;
         void ExecuteCommandBufferSync(Ref<Render::CommandBuffer> &cmd) final;
         void ExecuteRHICommandBuffer(Render::RHICommandBuffer* cmd) final;
         u64 ExecuteRHICommandBuffers(const Vector<Render::RHICommandBuffer *> &cmds) final;
@@ -338,6 +241,10 @@ namespace Ailu::RHI::DX12
         void ResizeSwapChainImpl(const u32 width, const u32 height);
         void PresentImpl(D3DCommandBuffer* cmd);
         void EndFrameImpl(D3DCommandBuffer* cmd);
+        void BeginCommandGroupRecording(Render::RHICommandBuffer *cmd_buffer, Render::SubmitParams &params, u64 submission_index) final;
+        void EndCommandGroupRecording(Render::RHICommandBuffer *cmd_buffer, const Render::SubmitParams &params) final;
+        void OnWorkerEndFrame(bool is_sync_mode) final;
+        void OnWorkerAbortFrame(bool is_async_error, const char *reason) final;
 #ifdef _DIRECT_WRITE
         void InitDirectWriteContext();
 #endif
@@ -422,7 +329,6 @@ namespace Ailu::RHI::DX12
         std::atomic<bool> _is_renderdoc_capture_pending = false;
         std::atomic<u32> _renderdoc_capture_count_before = 0u;
         WString _pix_capture_name;
-        Scope<GpuCommandWorker> _cmd_worker;
         // Covers integer bindless indices captured before native command-list recording starts.
         Ref<DescriptorRecording> _descriptor_preparation;
         D3DQueueResourceStateTracker _queue_state_tracker;

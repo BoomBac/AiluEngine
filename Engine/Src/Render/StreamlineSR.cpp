@@ -216,10 +216,14 @@ namespace Ailu::Render
             frame_data._output_height == 0u || frame_data._render_width == 0u || frame_data._render_height == 0u)
             return false;
 
-        auto get_native = [](Texture* texture) -> void*
+        auto get_native = [dx_command_buffer](Texture* texture) -> void*
         {
             const auto handle = texture->NativeResource();
-            return handle && handle._type == RendererAPI::ERenderAPI::kDirectX12 ? handle.As<void>() : nullptr;
+            if (!handle || handle._type != RendererAPI::ERenderAPI::kDirectX12)
+                return nullptr;
+            auto *resource = handle.As<ID3D12Resource>();
+            dx_command_buffer->RetainResource(resource);
+            return resource;
         };
         auto result = context->GetFsrRuntime().Evaluate(
             dx_command_buffer->NativeCmdList(), get_native(color), get_native(depth), get_native(motion_vectors),
@@ -301,6 +305,12 @@ namespace Ailu::Render
             if (output_resource != nullptr) output_resource->Release();
             return false;
         }
+
+        // SDK tags borrow native pointers. The command owner retains the exact objects until its actual submission fence.
+        dx_command_buffer->RetainResource(color_resource);
+        dx_command_buffer->RetainResource(depth_resource);
+        dx_command_buffer->RetainResource(motion_resource);
+        dx_command_buffer->RetainResource(output_resource);
 
         const auto make_resource = [](ID3D12Resource* native, D3D12_RESOURCE_STATES state)
         {

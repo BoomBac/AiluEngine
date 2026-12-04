@@ -1,6 +1,8 @@
 """Exercise production render mode/notification methods and the worker stop-wake gate with real threads."""
 import argparse
+import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -9,19 +11,41 @@ sys.dont_write_bytecode = True
 from DockRegression import extract
 
 
+def FindVcvars(explicit):
+    if explicit:
+        return explicit
+    for candidate in (
+        Path('D:/VS2026/VC/Auxiliary/Build/vcvars64.bat'),
+        Path('C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Auxiliary/Build/vcvars64.bat'),
+        Path('C:/Program Files/Microsoft Visual Studio/18/Community/VC/Auxiliary/Build/vcvars64.bat'),
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def Main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--vcvars', type=Path)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     source = (repo / 'Engine/Src/Framework/Common/Application.cpp').read_text(encoding='utf-8-sig')
     methods = '\n'.join(extract(source, marker) for marker in [
         'void Application::SetMultiThreadRendering(', 'void Application::WaitForMain(',
-        'void Application::WaitForRender(', 'void Application::NotifyMain(', 'void Application::NotifyRender('])
-    worker = (repo / 'Engine/Src/RHI/DX12/D3DContext.cpp').read_text(encoding='utf-8-sig')
+        'void Application::WaitForRender(', 'void Application::NotifyMain(', 'void Application::NotifyRender(',
+        'void Application::NotifyRenderFailure(', 'void Application::WaitForPendingRenderFrame('])
+    pipeline_header = (repo / 'Engine/Inc/Render/RenderPipeline.h').read_text(encoding='utf-8-sig')
+    initial_pending = re.search(r'_is_need_wait_for_render_thread\s*=\s*(true|false)', pipeline_header)
+    if initial_pending is None:
+        raise ValueError('RenderPipeline initial pending state not found')
+    worker = (repo / 'Engine/Src/Render/GpuCommandWorker.cpp').read_text(encoding='utf-8-sig')
     loop = extract(worker, 'void GpuCommandWorker::RunAsync(')
     begin = loop.index('// Stop wakes WaitForMain')
-    gate = loop[begin:loop.index('GpuResourceRegistry::Get().Sync', begin)]
+    stop_check = re.search(r'if \(_is_stop\.load\(std::memory_order_acquire\)\)\s*break;', loop[begin:])
+    if stop_check is None:
+        raise ValueError('Production worker stop-wake check not found')
+    gate = loop[begin:begin + stop_check.end()]
     args.output.mkdir(parents=True, exist_ok=False)
     program = r'''
 #define PROFILE_BLOCK_CPU(...)
@@ -29,14 +53,20 @@ def Main():
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
 #include <iostream>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 #include <thread>
+#include <utility>
 namespace Render {
 struct RenderPipeline {
-    static RenderPipeline* Instance() { return nullptr; }
-    bool NeedWaitForRenderThread() { return false; }
-    void SetRenderThreadFramePending(bool) {}
+    inline static RenderPipeline* s_instance=nullptr;
+    bool _pending=PIPELINE_INITIAL_PENDING;
+    static RenderPipeline* Instance() { return s_instance; }
+    bool NeedWaitForRenderThread() { return _pending; }
+    void SetRenderThreadFramePending(bool pending) { _pending=pending; }
 };
 }
 enum class EApplicationState { EApplicationState_Exit, Running };
@@ -48,10 +78,15 @@ struct Application {
     std::mutex _mutex;
     std::condition_variable _render_wait, _main_wait;
     bool _main_finished=false, _render_finished=false;
+    bool _render_notification_pending=false;
+    std::exception_ptr _render_failure;
     EApplicationState State() { return EApplicationState::Running; }
-    int GetFrameCount() { return 10; }
+    int _frame_count=0;
+    int GetFrameCount() { return _frame_count; }
     void SetMultiThreadRendering(bool);
     void WaitForMain(); void WaitForRender(); void NotifyMain(); void NotifyRender();
+    void NotifyRenderFailure(const char *reason);
+    void WaitForPendingRenderFrame();
 };
 Application app;
 std::atomic<bool> _is_stop{false};
@@ -76,6 +111,25 @@ void Context::SetMultiThreadRendering(bool enabled) {
 }
 ''' + methods + r'''
 int main() {
+    Render::RenderPipeline pipeline;
+    Render::RenderPipeline::s_instance=&pipeline;
+    assert(!pipeline.NeedWaitForRenderThread());
+    app.SetMultiThreadRendering(true);
+    app.WaitForPendingRenderFrame();
+    assert(sync_count==0);
+    app.SetMultiThreadRendering(false);
+    assert(sync_count==0);
+
+    // First Present is pending even while application frame count is zero; early join must signal exactly once.
+    app.SetMultiThreadRendering(true);
+    pipeline.SetRenderThreadFramePending(true);
+    app._render_notification_pending=true;
+    app.WaitForPendingRenderFrame();
+    assert(sync_count==1 && !pipeline.NeedWaitForRenderThread() && !app._render_notification_pending);
+    assert(!std::exchange(app._render_notification_pending,false));
+    app.SetMultiThreadRendering(false);
+    assert(sync_count==1);
+    app._frame_count=10;
     for(int i=0;i<200;i++) {
         // A previous stop/completion must never be interpreted as new work on restart.
         {std::lock_guard lock(app._mutex);app._main_finished=true;app._render_finished=true;}
@@ -88,12 +142,28 @@ int main() {
         app.SetMultiThreadRendering(false);
         assert(sync_count==before+1);
     }
-    std::cout<<"PASS 200 real-thread restart cycles: one sync per submitted frame, no stop-wake frame, no stale completion\n";
+    app.NotifyRenderFailure("injected submission failure");
+    bool propagated=false;
+    try { app.WaitForRender(); }
+    catch (const std::runtime_error &error) { propagated=std::string(error.what()).find("injected")!=std::string::npos; }
+    assert(propagated);
+    app.SetMultiThreadRendering(true);
+    assert(!app._render_failure);
+    app.SetMultiThreadRendering(false);
+    std::cout<<"PASS startup without pending work, frame-zero Present early join exactly once, 200 restart cycles; failure propagated and reset\n";
 }
 '''
+    program = program.replace('PIPELINE_INITIAL_PENDING', initial_pending.group(1))
     (args.output / 'restart.cpp').write_text(program, encoding='utf-8')
+    vcvars = FindVcvars(args.vcvars)
     command = args.output / 'run.cmd'
-    command.write_text('@echo off\ncall "D:/VS2026/VC/Auxiliary/Build/vcvars64.bat" >nul\n'
+    if vcvars is not None:
+        vcvars_line = f'call "{vcvars}" >nul\n'
+    elif shutil.which('cl'):
+        vcvars_line = ''
+    else:
+        raise FileNotFoundError('Could not locate vcvars64.bat or cl.exe; pass --vcvars')
+    command.write_text('@echo off\n' + vcvars_line +
                        'cl /nologo /utf-8 /std:c++20 /EHsc restart.cpp /Fe:restart.exe\n'
                        'exit /b %errorlevel%\n', encoding='utf-8')
     subprocess.run(['cmd.exe', '/c', str(command.resolve())], cwd=args.output, check=True)

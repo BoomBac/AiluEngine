@@ -1393,13 +1393,6 @@ namespace Ailu
         Math::ALHash::VectorHash<Vector4D, u32> u4fhash{};
         TimeMgr mgr;
         mgr.Mark();
-        constexpr float minf = std::numeric_limits<float>::lowest();
-        constexpr float maxf = std::numeric_limits<float>::max();
-        Vector3f vertex_min{maxf, maxf, maxf};
-        Vector3f vertex_max{minf, minf, minf};
-        Vector3f mesh_vmin = vertex_min;
-        Vector3f mesh_vmax = vertex_max;
-        Map<u32, std::tuple<Vector3f, Vector3f>> subemesh_aabbs;
         const bool has_source_tangent = !raw_tangents.empty();
         const auto get_tangent = [&](u32 raw_index)
         {
@@ -1438,16 +1431,6 @@ namespace Ailu
                         tangents.emplace_back(get_tangent(static_cast<u32>(i)));
                     bone_indices.emplace_back(bi);
                     bone_weights.emplace_back(bw);
-                    if (subemesh_aabbs.contains(submesh_index))
-                    {
-                        auto &[exist_min, exist_max] = subemesh_aabbs[submesh_index];
-                        exist_min = Min(exist_min, p);
-                        exist_max = Max(exist_max, p);
-                    }
-                    else
-                    {
-                        subemesh_aabbs[submesh_index] = std::make_tuple(p, p);
-                    }
                     ++cur_index_count;
                 }
                 else
@@ -1478,16 +1461,6 @@ namespace Ailu
                     uv0s.emplace_back(uv);
                     if (has_source_tangent)
                         tangents.emplace_back(get_tangent(static_cast<u32>(i)));
-                    if (subemesh_aabbs.contains(submesh_index))
-                    {
-                        auto &[exist_min, exist_max] = subemesh_aabbs[submesh_index];
-                        exist_min = Min(exist_min, p);
-                        exist_max = Max(exist_max, p);
-                    }
-                    else
-                    {
-                        subemesh_aabbs[submesh_index] = std::make_tuple(p, p);
-                    }
                     ++cur_index_count;
                 }
                 else
@@ -1499,20 +1472,27 @@ namespace Ailu
 
         //LOG_INFO("indices gen takes {}ms", mgr.GetElapsedSinceLastMark());
         out_mesh->Clear();
-        f32 aabb_space = 0.01f;
-        out_mesh->_bounds.emplace_back(AABB(mesh_vmin, mesh_vmax));
-        for (auto &it: subemesh_aabbs)
+        constexpr f32 kBoundsPadding = 0.01f;
+        out_mesh->_bounds.reserve(submesh_indices.size() + 1u);
+        out_mesh->_bounds.emplace_back(AABB::Infinity());
+        // Match the final nonempty submesh order, including vertices reused across material slots.
+        for (const auto &indices : submesh_indices)
         {
-            auto &[exist_min, exist_max] = it.second;
-            mesh_vmin = Min(mesh_vmin, exist_min);
-            mesh_vmax = Max(mesh_vmax, exist_max);
-            out_mesh->_bounds.emplace_back(AABB(exist_min, exist_max));
+            if (indices.empty())
+                continue;
+            AABB submesh_bounds = AABB::Infinity();
+            for (u32 vertex_index : indices)
+            {
+                AABB::Encapsulate(submesh_bounds, positions[vertex_index]);
+            }
+            AABB::Encapsulate(out_mesh->_bounds[0], submesh_bounds._min);
+            AABB::Encapsulate(out_mesh->_bounds[0], submesh_bounds._max);
+            out_mesh->_bounds.emplace_back(submesh_bounds);
         }
-        out_mesh->_bounds[0] = AABB(mesh_vmin, mesh_vmax);
         for (auto &box: out_mesh->_bounds)
         {
-            box._min -= aabb_space;
-            box._max += aabb_space;
+            box._min -= kBoundsPadding;
+            box._max += kBoundsPadding;
         }
         vertex_count = (u32) positions.size();
         out_mesh->_vertex_count = vertex_count;

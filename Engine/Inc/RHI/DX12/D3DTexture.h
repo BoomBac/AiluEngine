@@ -49,6 +49,7 @@ namespace Ailu::RHI::DX12
         private:
         void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;
         void BindImpl(Render::RHICommandBuffer* rhi_cmd, const Render::BindParams& params) final;
+        void ReleaseNativeData();
     private:
         D3DResource _p_d3dres;
         Map<u16, D3DTextureViewInfo *> _views;

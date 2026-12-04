@@ -23,6 +23,7 @@
 #include "Render/RenderingStates.h"
 
 #include <shellapi.h>
+#include <psapi.h>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -184,6 +185,64 @@ namespace
         return output.good() && event_count > 0;
     }
 
+
+    struct SubmissionProfileFrame
+    {
+        u64 _observed_main_frame_id = 0u;
+        u64 _snapshot_frame_id = 0u;
+        double _frame_interval_ms = 0.0;
+        Render::RenderingStatesData _stats;
+        u64 _working_set_bytes = 0u;
+        u64 _peak_working_set_bytes = 0u;
+        u64 _private_commit_bytes = 0u;
+        bool _memory_available = false;
+        bool _async_rendering = false;
+        bool _graphics_jobs = false;
+        bool _vsync = false;
+        u64 _entity_count = 0u;
+        u32 _render_width = 0u;
+        u32 _render_height = 0u;
+    };
+
+    bool WriteSubmissionProfileCsv(const WString &output_path, const Vector<SubmissionProfileFrame> &frames)
+    {
+        std::filesystem::path path(output_path);
+        path.replace_extension(L".submission.csv");
+        if (!path.parent_path().empty())
+            std::filesystem::create_directories(path.parent_path());
+        std::ofstream output(path, std::ios::out | std::ios::trunc);
+        if (!output || frames.empty())
+            return false;
+        output << "observed_main_frame_id,snapshot_frame_id,frame_interval_ms,async_rendering,graphics_jobs,"
+                  "command_groups,command_lists,command_submits,fence_signals,record_batches,recording_sum_ms,submission_sum_ms,"
+                  "batch_sum_ms,batch_max_ms,batch_queue_sum_ms,batch_queue_max_ms,record_wait_ms,record_wait_help_ms,"
+                  "first_record_begin_ms,first_submit_ms,seal_ms,end_frame_ms,submit_before_seal_count,"
+                  "peak_ingress_queue_depth,peak_in_flight_batches,head_of_line_wait_count,draw_count,scene_draw_count,dispatch_count,"
+                  "pso_miss_count,pso_skip_count,gpu_latency_legacy_ms,working_set_bytes,peak_working_set_bytes,private_commit_bytes,"
+                  "build_configuration,vsync,entity_count,render_width,render_height\r\n";
+        output << std::setprecision(9);
+        for (const auto &frame : frames)
+        {
+            const auto &stats = frame._stats;
+            output << frame._observed_main_frame_id << ',' << frame._snapshot_frame_id << ',' << frame._frame_interval_ms << ','
+                   << frame._async_rendering << ',' << frame._graphics_jobs << ',' << stats.CommandGroupCount << ',' << stats.CommandListCount << ','
+                   << stats.CommandSubmitCount << ',' << stats.CommandFenceSignalCount << ',' << stats._record_batch_count << ','
+                   << stats.CommandRecordingTimeMs << ',' << stats.CommandSubmissionTimeMs << ',' << stats._record_batch_time_ms << ','
+                   << stats._record_batch_max_ms << ',' << stats._record_batch_queue_ms << ',' << stats._record_batch_queue_max_ms << ','
+                   << stats._record_wait_ms << ',' << stats._record_wait_help_ms << ',' << stats._first_record_begin_ms << ',' << stats._first_submit_ms << ','
+                   << stats._seal_ms << ',' << stats._end_frame_ms << ',' << stats._submit_before_seal_count << ',' << stats._peak_ingress_queue_depth << ','
+                   << stats._peak_in_flight_batches << ',' << stats._head_of_line_wait_count << ',' << stats.DrawCall << ',' << stats.SceneDrawCount << ','
+                   << stats.DispatchCall << ',' << stats.PsoCacheMissCount << ',' << stats.PsoDrawSkippedCount << ',' << stats.GpuLatency << ',';
+            if (frame._memory_available)
+                output << frame._working_set_bytes << ',' << frame._peak_working_set_bytes << ',' << frame._private_commit_bytes;
+            else
+                output << ",,";
+            output << ',' << QuoteCsv(GetEngineBuildIdentity()._configuration) << ',' << frame._vsync << ',' << frame._entity_count << ','
+                   << frame._render_width << ',' << frame._render_height << "\r\n";
+        }
+        output.flush();
+        return output.good();
+    }
 
     bool WriteUIWidgetDrawStatsCsv(const WString &output_path,
                                   const Vector<Vector<UI::UIWidgetDrawStats>> &stats)
@@ -408,6 +467,7 @@ int WINAPI WinMain(
     bool expect_smoke_autoload = false;
     u32 exit_after_frames = 0;
     std::optional<ProfileCaptureOptions> profile_capture;
+    std::optional<ProfileCaptureOptions> submission_profile_capture;
     std::optional<ProfileCaptureOptions> benchmark_capture;
     std::optional<ProfileCaptureOptions> e2e_capture;
     std::optional<std::filesystem::path> e2e_render_cpu_config;
@@ -637,7 +697,8 @@ int WINAPI WinMain(
                 e2e_render_cpu_config = path;
                 continue;
             }
-            if (argument == L"--profile-capture" || argument == L"--benchmark-frame-capture" || argument == L"--e2e-capture")
+            if (argument == L"--profile-capture" || argument == L"--submission-profile-capture" ||
+                argument == L"--benchmark-frame-capture" || argument == L"--e2e-capture")
             {
                 if (argument_index + 3 >= context._arguments.size())
                     throw std::invalid_argument("Missing profile-capture option values");
@@ -652,13 +713,18 @@ int WINAPI WinMain(
                 ProfileCaptureOptions options;
                 options._warmup_frames = parse_frame_count(context._arguments[argument_index + 1], 0, 100000);
                 options._sample_frames = parse_frame_count(context._arguments[argument_index + 2], 1,
-                    argument == L"--profile-capture" ? Profiler::kMaxCacheDataNum : 100000u);
+                    argument == L"--profile-capture" ? Profiler::kMaxCacheDataNum : argument == L"--submission-profile-capture" ? 10000u : 100000u);
                 options._output_path = std::filesystem::absolute(context._arguments[argument_index + 3])
                                            .lexically_normal().wstring();
                 argument_index += 3;
-                if (argument == L"--profile-capture") profile_capture = std::move(options);
-                else if (argument == L"--e2e-capture") e2e_capture = std::move(options);
-                else benchmark_capture = std::move(options);
+                if (argument == L"--profile-capture")
+                    profile_capture = std::move(options);
+                else if (argument == L"--submission-profile-capture")
+                    submission_profile_capture = std::move(options);
+                else if (argument == L"--e2e-capture")
+                    e2e_capture = std::move(options);
+                else
+                    benchmark_capture = std::move(options);
                 continue;
             }
             if (argument == L"--plugin-smoke" || argument == L"--plugin-smoke-autoload"
@@ -688,13 +754,16 @@ int WINAPI WinMain(
         if (is_batch || list_tests || run_tests || e2e_capture || physics_validation)
             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
 #endif
-        if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() ||
+        if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() || submission_profile_capture.has_value() ||
             benchmark_capture.has_value() || e2e_capture.has_value() || physics_validation.has_value() ||
             !smoke_plugin_path.empty() ||
             (graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kWindowed)))
             throw std::invalid_argument("launcher-shell cannot be combined with batch, test, capture, or non-windowed options");
         if (profile_capture && exit_after_frames != 0)
             throw std::invalid_argument("profile-capture cannot be combined with exit-after-frames");
+        if (submission_profile_capture && (profile_capture || benchmark_capture || e2e_capture || physics_validation || exit_after_frames ||
+            is_batch || !smoke_plugin_path.empty() || rhi_baseline))
+            throw std::invalid_argument("submission-profile-capture cannot be combined with other capture/lifecycle modes");
         if (benchmark_capture && (profile_capture || exit_after_frames != 0 || is_batch || !smoke_plugin_path.empty() || rhi_baseline))
             throw std::invalid_argument("benchmark-frame-capture cannot be combined with other capture/lifecycle modes");
         if (e2e_capture && (benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty() || rhi_baseline))
@@ -922,7 +991,7 @@ int WINAPI WinMain(
     if (rhi_baseline) { LogEditorStartupError(L"RHI baseline requires a Debug build."); app_finalizer.Finalize(); return 1; }
 #endif
     u32 observed_frames = 0;
-    bool profile_capture_passed = !profile_capture.has_value();
+    bool profile_capture_passed = !profile_capture.has_value() && !submission_profile_capture.has_value();
     if (exit_after_frames != 0)
     {
         exit_handle = app._before_update.Subscribe([&]
@@ -935,34 +1004,82 @@ int WINAPI WinMain(
     u32 warmup_frames = 0;
     u32 recorded_frames = 0;
     bool recording_started = false;
-    if (profile_capture && profile_capture->_warmup_frames == 0u)
+    const auto *cpu_capture = profile_capture ? &*profile_capture : submission_profile_capture ? &*submission_profile_capture : nullptr;
+    if (cpu_capture && cpu_capture->_warmup_frames == 0u)
     {
-        Profiler::Get().StartRecord();
+        if (profile_capture)
+            Profiler::Get().StartRecord();
         recording_started = true;
     }
     bool drain_frame_pending = false;
     Vector<UI::UIRenderStats> ui_stats;
+    Vector<SubmissionProfileFrame> submission_stats;
+    auto previous_profile_frame = std::chrono::steady_clock::now();
+    u64 observed_profile_frame_id = 0u;
+    Delegate<>::Handle submission_frame_handle = Delegate<>::kInvalidHandle;
     Vector<Vector<UI::UIWidgetDrawStats>> widget_draw_stats;
-    if (profile_capture)
+    if (cpu_capture)
     {
-        ui_stats.reserve(profile_capture->_sample_frames);
-        widget_draw_stats.reserve(profile_capture->_sample_frames);
+        auto &camera_controller = app.GetSceneCameraController();
+        const auto &editor_config = app.GetEditorConfig();
+        camera_controller.SnapTo(editor_config._position, editor_config._rotation);
+        camera_controller._lerp_speed_multifactor = 0.0f;
+        camera_controller._is_receive_input = false;
+        if (profile_capture)
+        {
+            ui_stats.reserve(cpu_capture->_sample_frames);
+            widget_draw_stats.reserve(cpu_capture->_sample_frames);
+        }
+        submission_stats.reserve(cpu_capture->_sample_frames);
+        submission_frame_handle = app._before_update.Subscribe([&] { observed_profile_frame_id = app.GetFrameCount(); });
         profile_capture_handle = app._after_update.Subscribe([&]
         {
+            const auto profile_frame_time = std::chrono::steady_clock::now();
+            const double frame_interval_ms = std::chrono::duration<double, std::milli>(profile_frame_time - previous_profile_frame).count();
+            previous_profile_frame = profile_frame_time;
             if (!recording_started)
             {
-                if (++warmup_frames >= profile_capture->_warmup_frames)
+                if (++warmup_frames >= cpu_capture->_warmup_frames)
                 {
-                    Profiler::Get().StartRecord();
+                    if (profile_capture)
+                        Profiler::Get().StartRecord();
                     recording_started = true;
                 }
                 return;
             }
-            if (recorded_frames < profile_capture->_sample_frames)
+            if (recorded_frames < cpu_capture->_sample_frames)
             {
-                if (++recorded_frames == profile_capture->_sample_frames)
+                if (++recorded_frames == cpu_capture->_sample_frames)
                     drain_frame_pending = true;
-                if (auto *ui_renderer = UI::UIRenderer::Get(); ui_renderer != nullptr)
+                // M1 admission: RenderPipeline joined the previous frame; NotifyRender follows this delegate.
+                // DisplayData is stable: previous frame in async mode, current frame in sync mode.
+                // M3 streaming must move this observation to a synchronized CPU-complete publication point.
+                SubmissionProfileFrame submission;
+                submission._observed_main_frame_id = observed_profile_frame_id;
+                submission._async_rendering = app._is_multi_thread_rendering.load();
+                submission._snapshot_frame_id = submission._observed_main_frame_id -
+                    (submission._async_rendering && submission._observed_main_frame_id > 0u ? 1u : 0u);
+                submission._graphics_jobs = g_engine_config.enable_graphics_job;
+                submission._vsync = g_engine_config._enable_vsync;
+                auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                submission._entity_count = scene ? scene->GetRegister().EntityNum() : 0u;
+                auto *pipeline = Render::RenderPipeline::Instance();
+                auto *target = pipeline ? pipeline->GetTarget(0u) : nullptr;
+                submission._render_width = target ? target->Width() : 0u;
+                submission._render_height = target ? target->Height() : 0u;
+                submission._frame_interval_ms = frame_interval_ms;
+                submission._stats = Render::RenderingStates::DisplayData();
+                PROCESS_MEMORY_COUNTERS_EX memory{};
+                memory.cb = sizeof(memory);
+                submission._memory_available = GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&memory), sizeof(memory));
+                if (submission._memory_available)
+                {
+                    submission._working_set_bytes = memory.WorkingSetSize;
+                    submission._peak_working_set_bytes = memory.PeakWorkingSetSize;
+                    submission._private_commit_bytes = memory.PrivateUsage;
+                }
+                submission_stats.push_back(std::move(submission));
+                if (auto *ui_renderer = profile_capture ? UI::UIRenderer::Get() : nullptr; ui_renderer != nullptr)
                 {
                     ui_stats.push_back(ui_renderer->GetFrameStats());
                     widget_draw_stats.push_back(ui_renderer->GetWidgetDrawStats());
@@ -973,6 +1090,17 @@ int WINAPI WinMain(
                 return;
 
             drain_frame_pending = false;
+            if (submission_profile_capture)
+            {
+                profile_capture_passed = submission_stats.size() == cpu_capture->_sample_frames &&
+                    WriteSubmissionProfileCsv(cpu_capture->_output_path, submission_stats);
+                LOG_INFO("[SubmissionProfile] Capture completed: requested_frames={} stored_frames={} result={}",
+                         cpu_capture->_sample_frames, submission_stats.size(), profile_capture_passed ? "PASS" : "FAIL");
+                if (!profile_capture_passed)
+                    LogEditorStartupError(L"Submission profile capture produced incomplete CPU submission statistics.");
+                PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                return;
+            }
             Profiler::Get().StopRecord();
             const auto &frames = Profiler::Get().GetFrameData();
             profile_capture_passed = WriteProfileCaptureCsv(profile_capture->_output_path, frames,
@@ -980,7 +1108,9 @@ int WINAPI WinMain(
                                      ui_stats.size() == profile_capture->_sample_frames &&
                                      WriteUIRenderStatsCsv(profile_capture->_output_path, ui_stats) &&
                                      widget_draw_stats.size() == profile_capture->_sample_frames &&
-                                     WriteUIWidgetDrawStatsCsv(profile_capture->_output_path, widget_draw_stats);
+                                     WriteUIWidgetDrawStatsCsv(profile_capture->_output_path, widget_draw_stats) &&
+                                     submission_stats.size() == profile_capture->_sample_frames &&
+                                     WriteSubmissionProfileCsv(profile_capture->_output_path, submission_stats);
 #if defined(_DEBUG)
             if (rhi_baseline)
             {
@@ -1029,6 +1159,7 @@ int WINAPI WinMain(
         (benchmark_frames->Write(benchmark_capture->_output_path) && CaptureRhiProfileScene(benchmark_capture->_output_path));
     app._before_update.Unsubscribe(exit_handle);
     app._after_update.Unsubscribe(profile_capture_handle);
+    app._before_update.Unsubscribe(submission_frame_handle);
     app._before_update.Unsubscribe(rhi_begin_handle);
     app._after_update.Unsubscribe(rhi_end_handle);
 #if defined(_DEBUG)
@@ -1074,7 +1205,7 @@ int WINAPI WinMain(
         LogEditorStartupError(L"[Plugin] Editor smoke failed: no activity or module still resident after Finalize.");
         return 1;
     }
-    if (profile_capture && !profile_capture_passed)
+    if (cpu_capture && !profile_capture_passed)
         return 1;
     if (!benchmark_passed) return 1;
     if (!test_harness_passed) return 1;

@@ -14,6 +14,7 @@
 #include "Framework/Common/Path.h"
 #include "Framework/Common/FileManager.h"
 #include "pch.h"
+#include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DStaticSamplers.h"
 
 using namespace Ailu::Render;
@@ -537,6 +538,7 @@ namespace Ailu::RHI::DX12
     bool D3DRayTracingShader::BindResources(RHICommandBuffer *cmd, const Render::DispatchBindingSnapshot &snapshot,
                                             const DxrVariant &variant)
     {
+        Render::GpuResourceRegistry::ReadScope readers(Render::GpuResourceRegistry::Get());
         auto *d3d_cmd = static_cast<D3DCommandBuffer *>(cmd);
         if (variant._material_sampler_slot != static_cast<u16>(-1))
         {
@@ -551,10 +553,12 @@ namespace Ailu::RHI::DX12
             auto *bind_res = Render::GpuResourceRegistry::Get().Resolve(entry._resource);
             if (bind_res == nullptr && entry._resource_type != EBindResDescType::kConstBufferRaw)
                 throw std::invalid_argument("Ray tracing binding snapshot contains a stale resource handle");
+            if (auto *buffer = dynamic_cast<D3DGPUBuffer *>(bind_res))
+                d3d_cmd->EnsureBufferVersion(buffer, entry._data_version);
             if (bind_res != nullptr && !Render::IsShaderResourceTypeCompatible(bind_res, entry._resource_type))
                 throw std::invalid_argument("Ray tracing binding snapshot resource type does not match reflection");
             if (entry._resource_type == EBindResDescType::kAccelerationStructure &&
-                bind_res == static_cast<Render::GpuResource *>(_scene))
+                snapshot._scene.IsValid() && entry._resource == snapshot._scene)
                 scene_bound = true;
             BindParams params;
             params._is_compute_pipeline = true;
@@ -612,8 +616,18 @@ namespace Ailu::RHI::DX12
                 break;
             case EBindResDescType::kBuffer:
             case EBindResDescType::kConstBuffer:
-            case EBindResDescType::kAccelerationStructure:
                 bind_res->Bind(cmd, params);
+                break;
+            case EBindResDescType::kAccelerationStructure:
+                if (bind_res->GetResourceType() == EGpuResType::kTopAS)
+                {
+                    const auto *scene_binding = snapshot.FindSceneBinding(entry._resource);
+                    if (scene_binding == nullptr)
+                        throw std::logic_error("DXR acceleration structure binding lacks its captured native scene");
+                    scene_binding->Bind(cmd, slot);
+                }
+                else
+                    bind_res->Bind(cmd, params);
                 break;
             default:
                 break;
@@ -632,8 +646,8 @@ namespace Ailu::RHI::DX12
                     scene_root_slot = scene_binding->_bind_slot;
             }
             LOG_ERROR("DXR DispatchRays aborted: Scene TLAS is missing from dispatch snapshot; "
-                      "scene={}, expected_root_slot={}, snapshot_entries={}",
-                      static_cast<const void *>(_scene), scene_root_slot, snapshot._entry_count);
+                      "scene_handle=({}, {}), expected_root_slot={}, snapshot_entries={}",
+                      snapshot._scene._index, snapshot._scene._generation, scene_root_slot, snapshot._entry_count);
             return false;
         }
 

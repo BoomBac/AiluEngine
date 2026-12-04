@@ -1,4 +1,6 @@
 #include "pch.h"
+#include "RHI/DX12/D3DBuffer.h"
+#include "Render/RayTracing/RayTracingScene.h"
 #include "RHI/DX12/D3DStaticSamplers.h"
 #include "RHI/Types/PipelineDesc.h"
 //#include <atlcomcli.h>
@@ -681,6 +683,7 @@ namespace Ailu::RHI::DX12
     {
         if (_cooked == nullptr)
         {
+            // Runtime notification publication is deferred until Shader::Create adopts this completed wrapper.
             if (!Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
                 throw std::runtime_error("PACKAGE_SHADER_VARIANT_FAILED: " + ToChar(sys_path));
         }
@@ -1348,6 +1351,7 @@ namespace Ailu::RHI::DX12
     void D3DComputeShader::Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel,
                                 const Render::ComputeDispatchSnapshot &snapshot)
     {
+        GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         if (!_is_valid || !IsKernelValid(kernel) || !snapshot._is_ready)
             return;
         const auto kernel_index = ResolveKernelIndex(kernel);
@@ -1371,6 +1375,8 @@ namespace Ailu::RHI::DX12
             auto *resource = GpuResourceRegistry::Get().Resolve(entry._resource);
             if (resource == nullptr && entry._resource_type != EBindResDescType::kConstBufferRaw)
                 throw std::invalid_argument("Compute binding snapshot contains a stale resource handle");
+            if (auto *buffer = dynamic_cast<D3DGPUBuffer *>(resource))
+                d3dcmd->EnsureBufferVersion(buffer, entry._data_version);
             BindParams params;
             params._is_compute_pipeline = true;
             params._slot = entry._slot;
@@ -1413,6 +1419,13 @@ namespace Ailu::RHI::DX12
                 params._params._texture_binder._sub_res = entry._sub_res;
                 params._params._texture_binder._view_idx = entry._view_index;
                 tex->Bind(cmd, params);
+            }
+            else if (entry._resource_type == EBindResDescType::kAccelerationStructure && resource->GetResourceType() == EGpuResType::kTopAS)
+            {
+                const auto *scene_binding = snapshot.FindSceneBinding(entry._resource);
+                if (scene_binding == nullptr)
+                    throw std::logic_error("Compute acceleration structure binding lacks its captured native scene");
+                scene_binding->Bind(cmd, entry._slot);
             }
             else if (entry._resource_type == EBindResDescType::kRWBuffer || entry._resource_type == EBindResDescType::kBuffer
                      || entry._resource_type == EBindResDescType::kConstBuffer ||

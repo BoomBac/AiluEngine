@@ -106,6 +106,9 @@ namespace Ailu::Render
         FrameResourceManager();
         ~FrameResourceManager();
         void NewFrame();
+        // NewFrame opens the slot after reset. Main closes it before enqueueing the frame terminal, after frontend jobs have joined.
+        void CloseFrontendUploadPhase();
+        [[nodiscard]] static bool IsFrontendUploadPhaseOpen();
         void FrameCleanup();
         TextureHandle AllocTexture(TextureDesc desc);
         BufferHandle AllocBuffer(BufferDesc desc);
@@ -117,7 +120,7 @@ namespace Ailu::Render
         FrameAllocator* GetActiveFrameAllocator() const { return _active_allocator; }
         u32 GetActiveFrameSlot() const { return _active_slot; }
         u32 GetPreviousFrameSlot() const { return _prev_slot; }
-        /// @brief 录制线程从当前帧槽位的上传缓冲区分配内存，返回CPU/GPU地址（可在录制阶段使用GPU句柄）
+        /// @brief 仅在NewFrame与frontend terminal之间分配；调用方必须保证所有消费者属于该slot的提交阶段。
         FrameUploadAllocation AllocFrameUpload(u32 size, u32 alignment = 256u);
         /// @brief 在帧槽位(fence等待后)重置该槽位的上传缓冲区
         void ResetFrameUpload(u32 frame_slot);
@@ -138,6 +141,7 @@ namespace Ailu::Render
         u32 _active_slot = 0u;
         u32 _prev_slot = 0u;
         bool _has_active_slot = false;
+        std::atomic<bool> _frontend_upload_phase_open{false};
     };
 
 }// namespace Ailu

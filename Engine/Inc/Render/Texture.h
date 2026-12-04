@@ -750,7 +750,9 @@ namespace Ailu
             i32 GetBindlessUAVIndex() const { return _bindless_uav_index; }
         protected:
         protected:
-            inline static u64 s_gpu_mem_usage = 0u;
+            void FlushBeforeMutation();
+            void ReleaseCpuData();
+            inline static std::atomic<u64> s_gpu_mem_usage{0u};
             u16 _pixel_size;
             bool _is_random_access;
             bool _is_have_total_view = false;
@@ -991,7 +993,7 @@ namespace Ailu
         private:
 
         protected:
-            inline static u64 s_render_texture_gpu_mem_usage = 0u;
+            inline static std::atomic<u64> s_render_texture_gpu_mem_usage{0u};
             inline static u64 s_temp_rt_count = 0u;
             u16 _slice_num;
             Vector4f _texel_size;

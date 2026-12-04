@@ -191,6 +191,8 @@ namespace Ailu
                 struct WidgetDrawerBlocks *_texture_cache_state = nullptr;
             };
             WidgetDrawerBlocks *GetWidgetBlockEntry(Widget *widget);
+            void ReleaseTextureCacheQuad(WidgetDrawerBlocks &entry, u16 frame_slot);
+            void ReleaseTextureCacheQuads(WidgetDrawerBlocks &entry);
             Vector<DrawerBlock *> &GetWidgetCpuBlocks(Widget *widget);
             Vector<DrawerBlock *> &GetWidgetFrameBlocks(Widget *widget);
             void SyncWidgetFrameBlocks(Widget *widget);
@@ -225,8 +227,8 @@ namespace Ailu
                 Array<u64, Render::FrameResourceManager::kFrameResourceSlotCount> _gpu_revisions = {};
                 u64 _build_revision = 0u;
                 bool _cache_built = false;
-                DrawerBlock *_texture_cache_quad = nullptr;
-                Vector4f _texture_cache_quad_rect = Vector4f::kZero;
+                Array<DrawerBlock *, Render::FrameResourceManager::kFrameResourceSlotCount> _texture_cache_quads = {};
+                Array<Vector4f, Render::FrameResourceManager::kFrameResourceSlotCount> _texture_cache_quad_rects = {};
                 bool _texture_cache_valid = false;
                 u64 _texture_cache_upload_revision = 0u;
             };

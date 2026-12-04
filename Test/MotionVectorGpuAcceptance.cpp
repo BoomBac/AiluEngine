@@ -654,8 +654,8 @@ int wmain(int argc, wchar_t **argv)
                 // The pass selects CPU_DEFORM from the vertex layout, without changing shared material keywords.
                 scene->GetRegister().GetComponent<ECS::StaticMeshComponent>(entity)->_p_mesh = deform_mesh;
                 const Vector<Vector3f> deformed{{-.8f, -1, 0}, {-.8f, 1, 0}, {1.2f, 1, 0}, {1.2f, -1, 0}};
-                std::memcpy(deform_mesh->GetVertexBuffer()->GetStream(0), deformed.data(),
-                    deformed.size() * sizeof(Vector3f));
+                deform_mesh->GetVertexBuffer()->SetData(reinterpret_cast<const u8 *>(deformed.data()),
+                    static_cast<u32>(deformed.size() * sizeof(Vector3f)), 0u, 0u);
                 scene->GetRegister().GetComponent<ECS::TransformComponent>(entity)->SetLocalPosition({0, 0, 0});
             }
         }

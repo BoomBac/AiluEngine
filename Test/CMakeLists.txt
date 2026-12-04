@@ -46,6 +46,22 @@ set_target_properties(GraphicsAnalyzerModelSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME GraphicsAnalyzerModelSmoke COMMAND GraphicsAnalyzerModelSmoke)
 
+add_executable(FrameCaptureOwnershipSmoke EXCLUDE_FROM_ALL FrameCaptureOwnershipSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/FrameCaptureSession.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/FrameCaptureWriter.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/FrameCaptureFinalizer.cpp")
+target_compile_features(FrameCaptureOwnershipSmoke PRIVATE cxx_std_20)
+target_include_directories(FrameCaptureOwnershipSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(FrameCaptureOwnershipSmoke PRIVATE AILU_BUILD_DLL UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(FrameCaptureOwnershipSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(FrameCaptureOwnershipSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME FrameCaptureOwnershipSmoke COMMAND FrameCaptureOwnershipSmoke)
+
+
+
 add_executable(ResourceLifetimeModelSmoke EXCLUDE_FROM_ALL ResourceLifetimeModelSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/ResourceLifetimeModel.cpp")
 target_link_libraries(ResourceLifetimeModelSmoke PRIVATE Engine)
@@ -320,6 +336,21 @@ function(ailu_configure_test_target target_name)
 
     target_link_libraries(${target_name} PRIVATE ${AILU_FBXSDK_LINK_LIB})
 endfunction()
+
+foreach(streaming_smoke IN ITEMS GpuResourceRegistryConcurrencySmoke RenderingStatesConcurrencySmoke)
+    add_executable(${streaming_smoke} EXCLUDE_FROM_ALL ${streaming_smoke}.cpp)
+    ailu_configure_test_target(${streaming_smoke})
+    set_target_properties(${streaming_smoke} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+    add_test(NAME ${streaming_smoke} COMMAND ${streaming_smoke})
+    add_custom_command(TARGET ${streaming_smoke} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${streaming_smoke}>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+            "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll"
+            "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:${streaming_smoke}>"
+        VERBATIM)
+endforeach()
 add_executable(RenderPathContractSmoke RenderPathContractSmoke.cpp)
 ailu_configure_test_target(RenderPathContractSmoke)
 add_test(NAME RenderPathContractSmoke COMMAND RenderPathContractSmoke)
@@ -692,6 +723,13 @@ target_link_libraries(AssetImportEncodingSmoke PRIVATE Engine ole32)
 target_compile_options(AssetImportEncodingSmoke PRIVATE /utf-8)
 add_custom_command(TARGET AssetImportEncodingSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetImportEncodingSmoke>"
+    VERBATIM)
+
+add_executable(FbxSubmeshBoundsSmoke FbxSubmeshBoundsSmoke.cpp)
+ailu_configure_test_target(FbxSubmeshBoundsSmoke)
+target_link_libraries(FbxSubmeshBoundsSmoke PRIVATE Engine)
+add_custom_command(TARGET FbxSubmeshBoundsSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:FbxSubmeshBoundsSmoke>"
     VERBATIM)
 
 add_executable(PathEncodingSmoke PathEncodingSmoke.cpp)
@@ -1129,6 +1167,22 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
+    VERBATIM)
+
+add_executable(GpuCommandWorkerSmoke GpuCommandWorkerSmoke.cpp)
+ailu_configure_test_target(GpuCommandWorkerSmoke)
+add_test(NAME GpuCommandWorkerSmoke COMMAND GpuCommandWorkerSmoke)
+add_custom_command(TARGET GpuCommandWorkerSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GpuCommandWorkerSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:GpuCommandWorkerSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:GpuCommandWorkerSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:GpuCommandWorkerSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GpuCommandWorkerSmoke>"
     VERBATIM)
 
 add_executable(RhiPipelineTypesSmoke RhiPipelineTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
@@ -1715,6 +1769,7 @@ set(AILU_TEST_TARGETS
     ToneMappingSmoke
     RhiValidation
     GfxCommandLifetimeSmoke
+    GpuCommandWorkerSmoke
     Test
     OidnGpuInteropSpike
     CameraTemporalHistorySmoke

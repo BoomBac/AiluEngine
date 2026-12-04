@@ -1,7 +1,6 @@
 #include "Render/RenderPipeline.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/GraphicsPipelineStateObject.h"
-#include "Framework/Common/JobSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Render/StreamlineSR.h"
 #include "Render/Material.h"
@@ -160,6 +159,7 @@ namespace Ailu::Render
         else if (!Application::Get()._is_multi_thread_rendering.load() || !NeedWaitForRenderThread())
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
+        GraphicsContext::Get().ProcessPendingShaderUpdates();
         const u64 frame_index = GraphicsContext::Get().GetFrameCount();
 #if AILU_ENABLE_FRAME_DEBUGGER
         FrameDebugger::FrameCaptureService::BeginFrame(frame_index);
@@ -169,7 +169,7 @@ namespace Ailu::Render
             return entry._texture != _game_view_output && frame_index > entry._last_used_frame && frame_index - entry._last_used_frame > 120u;
         });
         GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
-        GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());
+        GpuResourceRegistry::Get().RetireAndCollect(GraphicsContext::Get().GetFenceValueGPU());
         _frame_res_manager->NewFrame();
         Setup();
         for (auto *camera : _cameras)
@@ -206,6 +206,25 @@ namespace Ailu::Render
         const bool render_ui = !Application::Get().IsOffscreen();
         const bool has_game_ui = render_ui && UI::GameUIService::Get() != nullptr && UI::GameUIService::Get()->HasWidgets();
         auto ui_cmd = render_ui ? CommandBufferPool::Get("UI") : nullptr;
+        WaitHandle ui_job{nullptr};
+        bool ui_submitted = false;
+        struct UiCommandCleanup
+        {
+            Ref<CommandBuffer> &_commands;
+            WaitHandle &_job;
+            bool &_submitted;
+            ~UiCommandCleanup()
+            {
+                if (_job.IsValid())
+                    JobSystem::Get().Wait(_job);
+                if (_commands)
+                {
+                    if (!_submitted)
+                        _commands->Clear();
+                    CommandBufferPool::Release(_commands);
+                }
+            }
+        } ui_cleanup{ui_cmd, ui_job, ui_submitted};
         if (render_ui)
             UI::UIRenderer::Get()->Prepare();
         auto record_ui = [this, ui_cmd]() mutable
@@ -251,13 +270,10 @@ namespace Ailu::Render
                 }
             }
         };
-        JobGroup ui_group;
-        // The game HUD pass writes the game output target that the editor overlay samples in the same
-        // frame, so both passes stay on the main recording thread whenever game UI is present.
+        // UI owns its slot's mapped geometry; the game-output producer must finish before its HUD/UI consumer.
         const bool is_parallel_ui_record = render_ui && !_present_to_window && !has_game_ui;
         if (is_parallel_ui_record)
-            JobSystem::Get().Dispatch(ui_group, [record_ui]() mutable { record_ui(); });
-
+            ui_job = JobSystem::Get().Dispatch([record_ui]() mutable { record_ui(); });
         auto capture_jobs = std::move(_capture_jobs);
         _capture_jobs.clear();
         for (const auto &job : capture_jobs)
@@ -319,14 +335,17 @@ namespace Ailu::Render
                 CommandBufferPool::Release(game_ui_cmd);
             }
         }
-        if (is_parallel_ui_record)
-            JobSystem::Get().Wait(ui_group);
-        else if (render_ui)
-            record_ui();
         if (render_ui)
         {
+            if (is_parallel_ui_record)
+            {
+                JobSystem::Get().Wait(ui_job);
+                ui_job.Get();
+            }
+            else
+                record_ui();
             GraphicsContext::Get().ExecuteCommandBuffer(ui_cmd);
-            CommandBufferPool::Release(ui_cmd);
+            ui_submitted = true;
         }
     }
     RenderTexture *RenderPipeline::GetTarget(u16 index)
