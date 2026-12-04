@@ -2,18 +2,20 @@
 
 ## Current Milestone
 
-S0-M0 · **PASS**（2026-12-04）。接任协调者正在实施和验证 M1 共享前置修复，当前执行记录见 [shared-m1-repair.md](shared-m1-repair.md)。所有领域 M1 仍未通过；M2/S4 未启动。
+S0-M0 **PASS**。当前：S1/S2 的 M1 交付验证与领域修复；S3 M1 **PASS (approved_glue)**，已允许其独立 M2。S4 未启动。已发布共享 SHA、当前 blocker 和证据见 [shared-m1-repair.md](shared-m1-repair.md) 及 integration-reviews。用户最新要求：合批修改、减少中间编译、只做必要正确性测试。
 
 ## Progress
 
 | Gate | State | Commit / Evidence |
 | --- | --- | --- |
 | S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
-| S1-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 2c913265；IR-001 条件认可，002/003 NEEDS_CHANGE；见 integration-reviews |
-| S2-M1/M2/M3 | M1 BLOCKED / M2-M3 NOT_STARTED | owner checkpoint 069a8c98；IR-001 条件认可，002/003 NEEDS_CHANGE；见 integration-reviews |
-| S3-M1/M2/M3 | M1 IN_PROGRESS / M2-M3 NOT_STARTED | owner 交接；001/002-A/修订 002-B 批准本地 hashed glue，M1 未验收；见 integration-decisions.md |
+| S1-M1/M2/M3 | M1 VALIDATING / M2-M3 NOT_STARTED | 事务bundle574d已应用验证；新增自动Mesh/MCP bundle704075d6已发布，owner执行合并公开验收 |
+| S2-M1/M2/M3 | M1 NEEDS_CHANGE / M2-M3 NOT_STARTED | shared4ac5f634已应用；a7e8验证通过，但领域patch元数据/transition优先级/event顺序三项审查需修；Script回归待补 |
+| S3-M1/M2/M3 | M1 PASS approved_glue / M2 AUTHORIZED / M3 NOT_STARTED | 270b7c5a（parent ab52），120/42/69与既有native/cold验收，最终freeze复核通过；审批20716d18 |
 | S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
 | S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
+
+以下为 **S0 历史基线记录**，不代表当前工作树或当前二进制。不得回退到这些SHA。
 
 共同已提交源码起点：`974fa4a2fed7ed33bf9318813ef369d72138f5bf`。主树 master 有其他任务 dirty changes，本任务未纳入、stash、回退或提交它们。
 

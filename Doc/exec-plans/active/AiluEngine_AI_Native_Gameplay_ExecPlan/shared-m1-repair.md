@@ -7,19 +7,20 @@ Unblock S1/S2 M1 with shared commits; review S3 exact temporary glue and require
 Integration owns shared code. Domain owners alone edit their worktrees. Use PeripheralWorkspace integration-shared, build-debug, private F: artifacts and wrapper locks.
 No public writer relaxation, copied SDK ownership, blanket AssetEditor publication refresh, SDK changes or shared presets commits.
 
-## Baseline / Relevant Files
+## Baseline / Relevant Files (historical handoff snapshot)
 Integration 8abe11a52d81c1e33583d52bc7247137d0dda6e9, clean. S1 2c913265; S2 069a8c98; S3 8d2c21e7 with 21 dirty/untracked entries.
 Integration-shared 187c0ffd; only managed presets dirty. All suite/task manifests ready and preserve baseline ef805796.
 Shared entry points: AutomationCommand/SceneCommands/Transaction/WriteService, AssetEditor, AssetHandlers, BuildAssetGraph, Test/CMakeLists.
 
 ## Target Outcome / Milestones / Current Milestone
-Current: shared M1 prerequisite IMPLEMENTING. Independently validate generic recovery, S1 registration/final validation/source closure, S2 publication/dependency/dispatch/source closure.
-Supply exact common and domain-specific shared SHAs; owners apply and record provenance. Domain M1 remains blocked until all required acceptance passes.
+Current: shared prerequisites released; S1 M1 owner public acceptance and S2 domain review repairs remain. S3 M1 PASS approved_glue, own M2 authorized; S4 NOT_STARTED.
+Releases: S1 transaction574d29e1, S1 placement/MCP704075d6, S2 animation4ac5f634. Owners alone apply and record provenance. Latest user policy: batch edits, minimize intermediate builds and only run necessary correctness checks.
 
 ## Progress
-- Re-read handoff, global protocol/contract and current three reviews. Actual HEADs unchanged; S3 shared dirty files grew since handoff.
-- Requested owners update provenance/tests; S1/S2 asked to defer new full builds while shared batch is prepared.
-- Generic transaction recovery/details and 3D component snapshot restoration implementation in progress; NOT BUILT/NOT VALIDATED.
+- S1 latest reviewed base91ca507c; shared704075d6 released for one necessary owner Editor increment/MCP preparation and combined public acceptance.
+- S2 a7e8da68 passed existing127/224/33/Graph/baselines/defaultDebug/actualEditor183 exit0; three newly found preservation/order defects are being fixed together.
+- S3 followup270b7c5a passed required120/42/69 and final25source/6binary/6patch review; M1 closed, M2 authorized.
+- Main Integration owns all shared edits; private stage16a67a72 retains managed presets and approved UI graph test dirty hunks. No S4 merge/push.
 
 ## Decision Log
 - Failed rollback preserves actual revision and original cause plus rollback_failures, state_restored and undone_operation_indices.
@@ -29,21 +30,21 @@ Supply exact common and domain-specific shared SHAs; owners apply and record pro
 - Domain WIP may be imported only into private integration-shared validation context. Shared commit deltas must exclude domain code; this is not S4 integration.
 
 ## Surprises & Discoveries
-UI progress still says A/B unapplied while actual shared source is dirty; owner must reconcile, no external overwrite.
+Earlier UI missing-controls claim was a preview-tool interpretation error, disproved by raw PNGs; it is withdrawn. Actual native Undo sync and listener/parent validation defects were separately fixed. Animation exit AV was proved by native stack and fixed in production ClipLibrary cleanup before allocator shutdown.
 
 ## Validation
-Read-only HEAD/branch/dirty/manifests checked. Runtime/build tests NOT_RUN. Wrapper integration-shared Check exit0; durable state/approval receipt: F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/resume-20261204-01/receipt.json.
+Latest shared evidence: integration-shared/m1-shared-20261204-03 (animation127/146/29, Editor183+exit0, defaultDebug) and m1-placement-20261204-01 (Mesh57+exit0, affected4CPU PASS, explicit targets/PrepareMcp PASS, MCP conversion13 PASS). Real Editor-to-MCP failure projection remains S1 acceptance. Earlier failure reports are preserved below; source/compile/runtime/capture/visual layers are distinct.
 
 ## Blockers / Next Step
-Complete shared code and focused failure oracles, stage private WIP context, then minimum explicit target links/tests and default build-debug. Update reviews with exact SHAs only after verification.
+Follow S1 owner public acceptance on704075d6; review S2 batched domain fixes and remaining necessary Script tests; respond to new S3 M2 shared requests only when supplied. Do not repeat passed unaffected tests/builds/captures. CPU/native slots coordinate via wrapper and owner messages.
 
 ## Known Follow-ups / Outcomes
-S3 HUD lifetime tests and Button false foreground negative remain required. All three M1 gates unaccepted; no M2 or S4.
+S3 M1 required HUD lifetime/negative/native/cold checks are complete. S1/S2 M1 remain unaccepted. No S4 integration or Cook/Player result. Detailed prior attempts below are historical, not instructions to reapply old candidate chains.
 
 ## Resume Protocol
 Read README/progress/current reviews/this file, then actual status and current owner requests. Preserve all existing dirty state and failed evidence.
 
-## Shared implementation checkpoints (not yet released)
+## Historical implementation checkpoints (superseded by released bundles above)
 
 - Generic recovery: `4811d23d02de5af76836cea4fbf55e8c0e738024`; existing AutomationError overload correction: `d7ca554d77c381df1eeb19a4d6060ec914b47f9c`.
 - Animation scoped publication + preview collection: `8de9cb00c839d6c2d5c1934ab8352312cc7eb7df`.
