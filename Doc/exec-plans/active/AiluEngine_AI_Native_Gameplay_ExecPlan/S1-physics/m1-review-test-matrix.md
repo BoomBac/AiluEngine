@@ -41,6 +41,25 @@ All tested reparent, Undo, deletion and safe-point actions use existing producti
 Integration confirmed that missing/moved anchors are preflighted before Unlink, so these negative Undo cases require no mutation/revision change during the failed attempt.
 
 
+## Minimal verification plan · user update 2026-12-04
+
+This policy supersedes blanket rerun sequences in historical checkpoints. Batch related changes before one necessary compilation;
+static checks and the smallest defect-focused regression come first. Use only the own wrapper/build-debug and existing resource locks.
+
+| Trigger | Necessary next check / evidence reuse |
+| --- | --- |
+| Own docs/Python acceptance changes only | Parse/160-column/diff checks; no C++ build, CPU suite, Editor or capture solely for these changes |
+| Approved IR004 C++ placement/command delta | Inspect actual changed call/dependency paths; batch the final source/tests, build affected Editor/minimal smoke targets incrementally once; exercise real public placement/Undo/Redo/fit in the required own session |
+| Approved IR005 MCP error projection | Offline own PrepareMcp when source/binary changed; one public failed physics write verifies unchanged legacy text plus structured code/message/details/request_id |
+| Existing native transaction/VFX/source closure changed | Run only the corresponding minimal affected smoke; otherwise retain the 574d29e 463-check/nine-execution receipts |
+| Pending cold reload and Inspector/Gizmo gate | Combine outstanding checks in the same required private session; capture only missing states; one later cold process reopen verifies newly saved fit data |
+| Failure or new unresolved risk | Record the concrete reason, fix related source/tests together, then repeat only the failed/affected check; broaden solely when evidence requires it |
+
+The existing successful full build-debug is retained for its actual configuration. A new affected C++ target still needs Debug compile/link proof;
+no redundant full build is scheduled merely to follow an old checklist. Existing public four-actor creation/save results remain valid;
+read the saved actors during required cold reload rather than recreating and repeating their full workflow.
+Mandatory M1 acceptance and final Integration review remain gated; pending placement/structured errors/visual/cold reload are not marked PASS.
+
 ## Public acceptance · actual native MCP, no computer-use
 
 Evidence: `m1-live-20261204T1414184163`, approved shared commit context, own private Editor/session/project only.

@@ -52,6 +52,21 @@ Both ef80579663a948b9a581e9a509fd10f51fcb86af and 005b88504ad15d6edbeefbc6662e7e
 - Root-negative review case: SceneRoot has no PersistentId/GUID, and identity repair skips it. The fixture validates the real root/descendant native hook after an explicit internal setup,
   then restores its setup value; it does not invent public root authoring identity. Ordinary entity scale/parent transaction rollback is tested separately.
 
+## Validation policy · user update 2026-12-04
+
+- Batch related source/test changes before compiling. Start with static checks and the smallest regression that can expose the current defect.
+  Builds remain own PeripheralWorkspace wrapper + build-debug only; resource locks and Integration ownership are unchanged.
+- Reuse the recorded 574d29e 463-check fixture, nine CPU executions, default Debug and public authoring/save evidence where the new delta does not affect them.
+  Do not automatically repeat BuildOwner/OwnerTests, full build-debug, Editor startup or captures. Add a check only for a changed path, failure or named unresolved risk.
+- For pending IR004/005, first inspect the approved actual diff and update the affected-check list. Batch both shared changes and own test fixes before one necessary
+  incremental build-debug invocation for the affected Editor/smoke targets; use offline PrepareMcp only when the MCP source/binary needs updating.
+  Re-run native Physics transaction smoke only if shared placement/command changes affect its linked code or recovery semantics; VFX/other regressions need a concrete affected dependency.
+- The next required owned Editor session combines cold reload of the saved four actors, direct public Mesh placement/fit/Undo/Redo/idempotence,
+  structured error transport and the outstanding Inspector/Gizmo captures. Reuse that session; restart only for the still-unverified cold disk persistence requirement
+  or a new binary/lifecycle failure. Never count a cached Scene.open as disk reload.
+- Keep source/build/CPU/public/visual/cold-reload evidence distinct and state NOT_RUN/PENDING honestly. M1 still requires every mandatory item and final review;
+  M2/M3 do not begin early. All outputs remain under manifest.tests, no computer-use, no other task process termination.
+
 ## Validation
 
 Approved-shared-commit owner validation (574d29e13df3e07282905cd2e4ef70b5a4517fb3): BuildOwner 8 targets exit0, `m1-buildowner-20261204T2158118384/results.json`;
@@ -103,7 +118,8 @@ m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier v
 ## Next Step
 
 Await Integration's exact coordinated IR004/005 schema/SHA. Apply only that approved commit with provenance; coordinate the next CPU build window,
-run smallest related checks and own wrapper build-debug/PrepareMcp offline. Start the next private Editor through the wrapper Desktop lock.
+inspect actual affected paths, then run only the required minimal regression/incremental build-debug and offline PrepareMcp for the batched delta.
+Reuse unaffected successful evidence under the validation policy above. Start the next required private Editor through the wrapper Desktop lock.
 Use the already saved Main Scene for actual cold disk reload, then direct public Mesh placement/fit/apply and native window capture. No computer-use.
 
 Completed public run: `m1-live-20261204T1414184163`; all standard request/response traces retained. Scene GUID
