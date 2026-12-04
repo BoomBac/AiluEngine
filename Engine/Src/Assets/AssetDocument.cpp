@@ -33,6 +33,7 @@ namespace Ailu
             {
                 // Old unreflected enums saved {} and loaded the default. Their original event kind is unrecoverable.
                 _kind = EAnimationEventKind::kCosmetic;
+                LOG_WARNING("Legacy animation event {} has an empty kind object; retaining Cosmetic because the original kind is unavailable", _event_id);
                 return;
             }
             if (object)
