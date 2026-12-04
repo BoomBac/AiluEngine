@@ -295,6 +295,17 @@ Requests and reviewable exact shared hunks: [integration-request.md](integration
 - Public Recipe asset_refs / real scene.add_component positive/negative evidence remains the final independent real-Editor check;
   prepare only this targeted pipe session, never rerun the old183/capture merely for a new count. M1/M2 gate remains closed.
 
+## IR008 approved source and final focused validation preparation
+
+- Integration approved shared `527c81a0aeb8bdd0711c508f941eed827e61951f`: only BlendSpace handler std::sort -> std::stable_sort.
+  Source/diff review PASS, runtime NOT_RUN. Applied with -x onto domain c4bbb384 as local `c2e9ba9f5d09ce518535aab01df689d7c8105f66`.
+  The exact single-file/single-keyword diff was reviewed; no shared source edit or temporary glue by S2.
+- Source/static preparation is complete. Wait for S1's current coordinated CPU batch, then build only Engine/AnimationAutomationSmoke/current Editor runtime
+  and run the new public Blend/cold oracle. Prior 170/315/54/Script/Editor183/Graph/security evidence is retained, not unnecessarily repeated.
+- Artifact-only minimal Recipe runner is syntax-checked, NOT_RUN. It uses the actual existing length-prefixed native public pipe on this task's process/session/project,
+  CLI host authority, game.recipe.preview/apply, true add-component/property transaction, independent Scene save inspection and wrong-type rollback.
+  It posts normal WM_CLOSE only to the session-verified owned root window and records natural exit/runtime restore; no capture or old183 replay.
+
 ## Next Step
 
 1. Integration reviews IR008 and supplies an approved shared-only stable-sort commit; record its provenance and apply without draft glue.

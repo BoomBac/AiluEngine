@@ -390,7 +390,9 @@ S2 must still validate its own current source (including the later binding fixtu
 
 ### S2-IR-008 — preserve equal-X BlendSpace sample priority on handler load
 
-Status: REQUESTED; no shared edit or draft glue applied by S2.
+Status: APPROVED-FOR-OWNER-VALIDATION. Integration supplied `527c81a0aeb8bdd0711c508f941eed827e61951f` (one file, one insertion/deletion),
+source/diff review PASS; not separately built/run. S2 verified the exact single keyword hunk and applied `git cherry-pick -x` onto c4bbb384,
+producing local `c2e9ba9f5d09ce518535aab01df689d7c8105f66` without conflict. No independent shared edit or draft glue was applied.
 
 Confirmed source chain: BlendSpaceAsset::AddSample uses lower_bound(x), so rebuilding an already sorted valid 2D description reverses equal-X entries.
 2D AddSamples stable-sorts by distance then consumes at most four candidates. Five points (-13,0), (-12,-5), (-12,5), (-5,-12), (-5,12)
