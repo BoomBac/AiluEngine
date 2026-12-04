@@ -2,6 +2,7 @@
 
 #include "Dock/DockWindow.h"
 #include "Assets/Asset.h"
+#include "Assets/AssetRegistry.h"
 #include "Framework/Interface/IParser.h"
 
 #include <variant>
@@ -57,12 +58,17 @@ namespace Ailu
 
         private:
             void HandleAssetReloaded(Asset *asset);
+            void RemoveAssetListeners();
 
             String _editor_title;
             Asset *_asset = nullptr;
             std::variant<std::monostate, ImportSetting, TextureImportSetting, MeshImportSetting, ShaderImportSetting>
                 _editor_import_setting;
             u64 _asset_reload_listener_id = 0u;
+            u64 _asset_published_listener_id = 0u;
+            AssetHandle<Object> _publication_handle;
+            u64 _publication_revision = 0u;
+            std::shared_ptr<u8> _asset_listener_lifetime;
         };
     }// namespace Editor
 }// namespace Ailu

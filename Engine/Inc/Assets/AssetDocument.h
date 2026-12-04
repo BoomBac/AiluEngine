@@ -325,6 +325,9 @@ namespace Ailu
     {
         GENERATED_BODY()
 
+        // Preserve only the historical empty-object enum encoding; canonical values remain strict.
+        void Deserialize(FArchive &ar);
+
         APROPERTY()
         f32 _time = 0.0f;
         APROPERTY()

@@ -473,6 +473,8 @@ int WINAPI WinMain(
     std::optional<std::filesystem::path> e2e_render_cpu_config;
     std::optional<std::filesystem::path> physics_validation;
     std::optional<std::filesystem::path> vfx_preview_lifecycle;
+    std::optional<std::filesystem::path> animation_editor_lifecycle;
+    std::optional<std::filesystem::path> animation_editor_project;
     std::optional<std::filesystem::path> startup_dock_layout;
     Editor::AutomationPermissionSet automation_grant;
     bool automation_grant_specified = false;
@@ -678,6 +680,23 @@ int WINAPI WinMain(
                 startup_dock_layout = path;
                 continue;
             }
+            if (argument == L"--animation-editor-project")
+            {
+                if (++argument_index == context._arguments.size())
+                    throw std::invalid_argument("Missing expected animation editor project directory");
+                animation_editor_project = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
+                continue;
+            }
+            if (argument == L"--animation-editor-lifecycle")
+            {
+                if (++argument_index == context._arguments.size())
+                    throw std::invalid_argument("Missing animation editor lifecycle output directory");
+                animation_editor_lifecycle = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
+                if (std::filesystem::exists(*animation_editor_lifecycle))
+                    throw std::invalid_argument("Animation lifecycle output must be a fresh directory");
+                Application::SetAppCachePath((animation_editor_lifecycle->parent_path() / "animation-lifecycle-cache").wstring());
+                continue;
+            }
             if (argument == L"--vfx-preview-lifecycle")
             {
                 if (++argument_index == context._arguments.size())
@@ -761,7 +780,7 @@ int WINAPI WinMain(
             throw std::invalid_argument("Unknown Editor option");
         }
 #if !AILU_ENABLE_EDITOR_TEST_HARNESSES
-        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle)
+        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle || animation_editor_lifecycle)
             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
 #endif
         if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() || submission_profile_capture.has_value() ||
@@ -792,6 +811,14 @@ int WINAPI WinMain(
         if (vfx_preview_lifecycle && (is_batch || e2e_capture || physics_validation || benchmark_capture || profile_capture ||
                                       exit_after_frames || !smoke_plugin_path.empty() || launcher_shell))
             throw std::invalid_argument("vfx-preview-lifecycle cannot be combined with other lifecycle modes");
+        if (animation_editor_lifecycle.has_value() != animation_editor_project.has_value())
+            throw std::invalid_argument("animation-editor-lifecycle and animation-editor-project must be supplied together");
+        if (animation_editor_lifecycle && (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
+                                            benchmark_capture || profile_capture || submission_profile_capture || exit_after_frames ||
+                                            !smoke_plugin_path.empty() || launcher_shell || rhi_baseline))
+            throw std::invalid_argument("animation-editor-lifecycle cannot be combined with other lifecycle modes");
+        if (animation_editor_lifecycle && graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kHiddenCompat)
+            throw std::invalid_argument("animation-editor-lifecycle requires hidden-compat graphics");
         if (rhi_baseline && !profile_capture)
             throw std::invalid_argument("rhi-baseline requires profile-capture");
         if (list_tests && run_tests)
@@ -847,6 +874,11 @@ int WINAPI WinMain(
         run_id = startup_batch._run_id;
         if (report_path.empty())
             report_path = startup_batch._report_path;
+    }
+    if (animation_editor_lifecycle)
+    {
+        context._batch = true;
+        context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
     }
     if (vfx_preview_lifecycle)
     {
@@ -946,6 +978,8 @@ int WINAPI WinMain(
     test_options._render_cpu_config = e2e_render_cpu_config;
     test_options._physics_output = physics_validation;
     test_options._vfx_preview_lifecycle_output = vfx_preview_lifecycle;
+    test_options._animation_editor_lifecycle_output = animation_editor_lifecycle;
+    test_options._animation_editor_project = animation_editor_project;
     test_options._dynamic = e2e_dynamic;
     test_options._background = e2e_background;
     Editor::EditorTestHarness test_harness(app, std::move(test_options));

@@ -215,39 +215,93 @@ namespace Ailu
             return {true, "", ""};
         }
 
+        EditorCommandResult TransactionCommand::CheckScene(EditorCommandContext &context) const
+        {
+            const auto lifetime = _scene_lifetime.lock();
+            const auto *scene = context._scene != nullptr ? context._scene : SceneManagement::SceneMgr::Get().ActiveScene();
+            if (lifetime == nullptr || lifetime->_scene != _scene || scene != _scene || scene->AssetGuid() != _scene_guid)
+                return {false, AutomationErrors::kSceneRevisionConflict, "the original transaction Scene instance is no longer active"};
+            return {true, "", ""};
+        }
+
+        EditorCommandResult TransactionCommand::UndoPending(EditorCommandContext &context, EditorCommandResult result)
+        {
+            AutomationArray failures;
+            AutomationArray completed;
+            for (size_t index = _executed.size(); index > 0; --index)
+            {
+                const size_t operation_index = index - 1;
+                if (!_pending_undo[operation_index])
+                    continue;
+                const auto undone = _executed[operation_index]->Undo(context);
+                if (undone._success)
+                {
+                    _pending_undo[operation_index] = false;
+                    completed.emplace_back(static_cast<u64>(operation_index));
+                }
+                else
+                {
+                    if (result._success)
+                        result = undone;
+                    failures.emplace_back(AutomationObject{{"operation_index", AutomationValue(static_cast<u64>(operation_index))},
+                                                           {"operation", AutomationValue(_transaction._operations[operation_index]._operation)},
+                                                           {"code", AutomationValue(undone._error_code)},
+                                                           {"message", AutomationValue(undone._message)},
+                                                           {"details", AutomationValue(undone._details)}});
+                }
+            }
+            result._details["state_restored"] = AutomationValue(failures.empty());
+            result._details["rollback_failures"] = AutomationValue(std::move(failures));
+            result._details["undone_operation_indices"] = AutomationValue(std::move(completed));
+            return result;
+        }
+
         EditorCommandResult TransactionCommand::Execute(EditorCommandContext &context)
         {
-            SceneManagement::Scene *scene = context._scene != nullptr ? context._scene : SceneManagement::SceneMgr::Get().ActiveScene();
-            const u64 start_edit = scene != nullptr ? scene->EditRevision() : 0u;
-            const auto rollback = [&]()
+            if (_scene != nullptr)
             {
-                for (auto it = _executed.rbegin(); it != _executed.rend(); ++it)
-                    (*it)->Undo(context);
-                _executed.clear();
-                if (scene != nullptr)
+                const auto identity = CheckScene(context);
+                if (!identity._success)
+                    return identity;
+            }
+            for (bool pending : _pending_undo)
+            {
+                if (pending)
+                    return {false, AutomationErrors::kCommandFailed, "transaction still has pending undo operations",
+                            {{"state_restored", AutomationValue(false)}}};
+            }
+            SceneManagement::Scene *scene = context._scene != nullptr ? context._scene : SceneManagement::SceneMgr::Get().ActiveScene();
+            if (scene == nullptr)
+                return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
+            _scene = scene;
+            _scene_lifetime = scene->LifetimeReference();
+            _scene_guid = scene->AssetGuid();
+            const u64 start_edit = scene->EditRevision();
+            const auto rollback = [&](EditorCommandResult cause)
+            {
+                auto result = UndoPending(context, std::move(cause));
+                if (result._details.at("state_restored").AsBool())
                     scene->SetEditRevision(start_edit);
+                else if (scene->EditRevision() == start_edit)
+                    scene->MarkEdited();
+                return result;
             };
 
+            _execution_succeeded = false;
             _temp_results.clear();
             _executed.clear();
+            _pending_undo.clear();
             for (const AutomationTransactionOperation &operation : _transaction._operations)
             {
                 const AutomationObject resolved = ResolveTransactionTempRefs(operation._arguments, _temp_results);
                 Scope<IEditorCommand> command = Build(operation, resolved);
                 if (command == nullptr)
-                {
-                    rollback();
-                    return {false, AutomationErrors::kActionNotFound,
-                            std::format("unknown transaction operation '{}'", operation._operation)};
-                }
+                    return rollback({false, AutomationErrors::kActionNotFound, std::format("unknown transaction operation '{}'", operation._operation)});
                 EditorCommandResult result = command->Validate(context);
                 if (result._success)
                     result = command->Execute(context);
                 if (!result._success)
-                {
-                    rollback();
-                    return result;
-                }
+                    return rollback(std::move(result));
                 if (!operation._temporary_id.empty())
                 {
                     AutomationValue temporary;
@@ -255,27 +309,27 @@ namespace Ailu
                         _temp_results.emplace(operation._temporary_id, std::move(temporary));
                 }
                 _executed.emplace_back(std::move(command));
+                _pending_undo.push_back(true);
             }
 
             // The whole transaction counts as a single edit revision.
-            if (scene != nullptr)
-                scene->SetEditRevision(start_edit + 1u);
+            scene->SetEditRevision(start_edit + 1u);
+            _execution_succeeded = true;
             return {true, "", ""};
         }
 
         EditorCommandResult TransactionCommand::Undo(EditorCommandContext &context)
         {
-            SceneManagement::Scene *scene = context._scene != nullptr ? context._scene : SceneManagement::SceneMgr::Get().ActiveScene();
-            const u64 start_edit = scene != nullptr ? scene->EditRevision() : 0u;
-            for (auto it = _executed.rbegin(); it != _executed.rend(); ++it)
-            {
-                EditorCommandResult result = (*it)->Undo(context);
-                if (!result._success)
-                    return result;
-            }
-            if (scene != nullptr)
-                scene->SetEditRevision(start_edit + 1u);
-            return {true, "", ""};
+            const auto identity = CheckScene(context);
+            if (!identity._success)
+                return identity;
+            const u64 start_edit = _scene->EditRevision();
+            auto result = UndoPending(context, {true, "", ""});
+            if (result._success)
+                _scene->SetEditRevision(start_edit + 1u);
+            else if (_scene->EditRevision() == start_edit && !result._details.at("undone_operation_indices").AsArray().empty())
+                _scene->MarkEdited();
+            return result;
         }
     }// namespace Editor
 }// namespace Ailu

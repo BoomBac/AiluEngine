@@ -1908,7 +1908,7 @@ add_executable(VfxSimulationSmoke EXCLUDE_FROM_ALL VfxSimulationSmoke.cpp)
 ailu_configure_test_target(VfxSimulationSmoke)
 add_executable(VfxAuthoringSmoke EXCLUDE_FROM_ALL VfxAuthoringSmoke.cpp)
 foreach(source IN ITEMS
-    Automation/AutomationVfxService Automation/AutomationContentService Automation/AutomationAssetService
+    Automation/AutomationVfxService Automation/AutomationAnimationService Automation/AutomationContentService Automation/AutomationAssetService
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
@@ -1953,6 +1953,24 @@ add_executable(VfxRuntimeAutomationSmoke EXCLUDE_FROM_ALL VfxRuntimeAutomationSm
 get_target_property(vfx_authoring_sources VfxAuthoringSmoke SOURCES)
 list(FILTER vfx_authoring_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
 target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
+
+# S2 M1 authoring acceptance: explicit fresh manifest.tests directories are required.
+add_executable(AnimationAuthoringSmoke EXCLUDE_FROM_ALL AnimationAuthoringSmoke.cpp)
+add_executable(AnimationAutomationSmoke EXCLUDE_FROM_ALL AnimationAutomationSmoke.cpp ${vfx_authoring_sources})
+foreach(target IN ITEMS AnimationAuthoringSmoke AnimationAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+
 add_executable(VfxRenderSmoke EXCLUDE_FROM_ALL VfxRenderSmoke.cpp
     "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
 add_executable(VfxPipelineSmoke EXCLUDE_FROM_ALL VfxPipelineSmoke.cpp

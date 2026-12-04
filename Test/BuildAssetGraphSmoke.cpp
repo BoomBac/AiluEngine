@@ -88,7 +88,7 @@ namespace
             {"guid":"10000000-0000-0000-0000-000000000004","path":"project://Textures/main.altex","type":"Ailu::Render::Texture2D"},
             {"guid":"10000000-0000-0000-0000-000000000005","path":"project://Sprites/main.alatlas","type":"Ailu::Render::SpriteAtlas"},
             {"guid":"10000000-0000-0000-0000-000000000008","path":"project://Scenes/unused.almap","type":"Ailu::Scene"},
-            {"guid":"10000000-0000-0000-0000-000000000009","path":"project://Textures/build_input.altex","type":"Ailu::Render::Texture2D"},
+            {"guid":"10000000-0000-0000-0000-000000000009","path":"project://Meshes/preview.almesh","type":"Ailu::Render::Mesh"},
             {"guid":"10000000-0000-0000-0000-00000000000a","path":"project://Scripts/main.alasset","type":"Ailu::ScriptAsset"},
             {"guid":"10000000-0000-0000-0000-000000000010","path":"project://Sprites/main.alasset","type":"Ailu::Render::Sprite"},
             {"guid":"10000000-0000-0000-0000-000000000011","path":"project://Animations/main.alclip","type":"Ailu::AnimationClip"},
@@ -200,10 +200,11 @@ namespace
             "_file":"main.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
             "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
 
-        WriteText(root / "Assets/Textures/build_input.altex", R"({
-            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000009","_asset_type":"Ailu::Render::Texture2D","_asset_name":"build_input","_dependencies":[]},
-            "_file":"build_input.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
-            "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
+        MeshAssetDocument preview_mesh;
+        preview_mesh._header._guid = kBuildInputGuid;
+        preview_mesh._header._asset_type = "Ailu::Render::Mesh";
+        preview_mesh._header._asset_name = "PreviewMesh";
+        SaveDocument(root / "Assets/Meshes/preview.almesh", preview_mesh);
 
         WriteText(root / "Assets/Textures/hud.altex", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001d","_asset_type":"Ailu::Render::Texture2D","_asset_name":"hud","_dependencies":[]},
@@ -221,8 +222,10 @@ namespace
             "_texture":"10000000-0000-0000-0000-000000000004","_uv_rect":[0,0,1,1],"_pivot":[0.5,0.5],"_size":[1,1],"_border":[0,0,0,0]})");
 
         WriteText(root / "Assets/Animations/main.alclip", R"({
-            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000011","_asset_type":"Ailu::AnimationClip","_asset_name":"main","_dependencies":[]},
-            "_skeleton":"","_preview_mesh_guid":"10000000-0000-0000-0000-000000000009",
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000011","_asset_type":"Ailu::AnimationClip","_asset_name":"main",
+                "_dependencies":[{"_guid":"10000000-0000-0000-0000-000000000009","_type":"kRuntime"},
+                                 {"_guid":"10000000-0000-0000-0000-000000000017","_type":"kRuntime"}]},
+            "_skeleton":"10000000-0000-0000-0000-000000000017","_preview_mesh_guid":"10000000-0000-0000-0000-000000000009",
             "_sprite_frames":[{"_time":0,"_sprite":"10000000-0000-0000-0000-000000000010"}]})");
 
         WriteText(root / "Assets/Animations/main.alblend", R"({
@@ -363,6 +366,51 @@ int main(int argc, char **argv)
                 fs::last_write_time(root / "Assets/Sprites/main.alatlas") == atlas_time,
             "CPU-only scans do not modify source documents");
     Require(fs::exists(first._graph_path) && fs::exists(first._dependency_report_path), "reports written");
+
+    const auto has_reference = [](const Build::BuildAssetNode &node, const char *guid, const char *origin, Build::EBuildReferenceKind kind)
+    {
+        return std::any_of(node._references.begin(), node._references.end(), [&](const Build::BuildAssetReference &reference)
+        {
+            return reference._guid == Guid(guid) && reference._origin_field == origin && reference._kind == kind;
+        });
+    };
+    const fs::path clip_path = root / "Assets/Animations/main.alclip";
+    const auto clip_text = ReadText(clip_path);
+    const auto clip_time = fs::last_write_time(clip_path);
+    Build::BuildAssetNode clip_node = *FindNode(first, kClipGuid);
+    Vector<Build::BuildDiagnostic> clip_diagnostics;
+    Require(Build::BuildAssetGraphCollector::CollectDocumentReferences(clip_path.wstring(), clip_node, clip_diagnostics), "legacy Clip references");
+    for (const auto *node : {FindNode(first, kClipGuid), static_cast<const Build::BuildAssetNode *>(&clip_node)})
+    {
+        Require(has_reference(*node, kBuildInputGuid, "Header.Dependencies", Build::EBuildReferenceKind::kBuildInput), "legacy preview header is build input");
+        Require(!has_reference(*node, kBuildInputGuid, "Header.Dependencies", Build::EBuildReferenceKind::kRuntimeRequired), "legacy preview not runtime");
+        Require(has_reference(*node, kSkeletonGuid, "Skeleton", Build::EBuildReferenceKind::kRuntimeRequired), "Skeleton runtime edge retained");
+        Require(has_reference(*node, kSkeletonGuid, "Header.Dependencies", Build::EBuildReferenceKind::kRuntimeRequired), "unrelated runtime header retained");
+        Require(has_reference(*node, kSpriteAssetGuid, "SpriteFrames[0]", Build::EBuildReferenceKind::kRuntimeRequired), "Sprite runtime edge retained");
+    }
+    Require(ReadText(clip_path) == clip_text && fs::last_write_time(clip_path) == clip_time, "legacy correction never rewrites Clip source");
+    // A real mesh consumer must still promote the same preview-only mesh to the runtime package.
+    const fs::path scene_path = root / "Assets/Scenes/main.almap";
+    const auto scene_text = ReadText(scene_path);
+    auto runtime_mesh_scene = scene_text;
+    const auto mesh_offset = runtime_mesh_scene.find(kMeshGuid);
+    Require(mesh_offset != std::string::npos, "runtime mesh fixture reference exists");
+    runtime_mesh_scene.replace(mesh_offset, std::strlen(kMeshGuid), kBuildInputGuid);
+    WriteText(scene_path, runtime_mesh_scene);
+    const auto runtime_preview = Build::BuildAssetGraphCollector::Collect(request);
+    Require(runtime_preview._success && FindNode(runtime_preview, kBuildInputGuid)->_package_required, "independent runtime consumer retains preview mesh");
+    WriteText(scene_path, scene_text);
+    // Even when a GUID has both meanings in a Clip, only the header-origin edge is reclassified.
+    auto mixed_clip = clip_text;
+    const auto preview_offset = mixed_clip.find(kBuildInputGuid, mixed_clip.find("_preview_mesh_guid"));
+    Require(preview_offset != std::string::npos, "mixed preview fixture reference exists");
+    mixed_clip.replace(preview_offset, std::strlen(kBuildInputGuid), kSkeletonGuid);
+    WriteText(clip_path, mixed_clip);
+    Require(Build::BuildAssetGraphCollector::CollectDocumentReferences(clip_path.wstring(), clip_node, clip_diagnostics), "mixed Clip references");
+    Require(has_reference(clip_node, kSkeletonGuid, "Header.Dependencies", Build::EBuildReferenceKind::kBuildInput) &&
+            has_reference(clip_node, kSkeletonGuid, "Skeleton", Build::EBuildReferenceKind::kRuntimeRequired),
+            "genuine runtime edge survives header correction");
+    WriteText(clip_path, clip_text);
 
     WriteBuildProfile(root, "warn", "compatibility");
     const auto compatibility_shaders = Build::BuildAssetGraphCollector::Collect(request);

@@ -294,3 +294,5 @@ Scene::PrepareForRender is an owner-thread boundary for an independently owned S
 render-data phases, refreshes render transforms/bounds/acceleration data, and flushes completed entity work. It does not run scripts, advance
 the application/game clock, update Scene cameras or change Camera statics. VFX preview uses this boundary after bounded fixed-step simulation;
 ordinary SceneMgr gameplay scheduling retains its existing LateUpdate order. The owner keeps completed Scene state stable through capture recording.
+
+Automation reparent recovery uses `Scene::RestoreHierarchy` with a same-Scene command snapshot. It restores genuinely unparented entities, exact sibling insertion position, local transform and attach matrix. The owner validates parent/sibling generations and adjacency before mutation; stale insertion points fail explicitly instead of falling back to SceneRoot. Ordinary Reparent/Detach retain their existing root-fallback behavior. Restoration preserves child subtrees and authored enabled flags, recalculates inherited enablement and advances structure revision.

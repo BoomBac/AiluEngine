@@ -627,3 +627,13 @@ This factory still returns `Texture2D`: cube, array, volume and 1D files are rej
 The retired cube overloads had no working callers (DDS/HDR returned null and PNG did not populate its faces). Adding those shapes requires
 an explicit typed texture factory/artifact-upload contract in a later stage. Artifact schema/version and asset importer version are unchanged;
 ordinary authored asset import retains its existing conversion/compression policy. Failed decode clears the output artifact.
+
+## Animation editor publication consumers
+
+AssetEditor subscribes to publication only for AnimationClip, AnimationControllerAsset and BlendSpaceAsset. A successful Open caches the stable handle and publication revision; publication and the following legacy reload callback share that revision check. External edits may mark an asset dirty and still require synchronous cache refresh. Other asset editors retain their existing publication policy. Repeated Open of the same Asset is idempotent. Close, failed Open and destruction release the two subscriptions; per-open weak guards also invalidate callbacks already copied for dispatch.
+
+Clip PreviewMesh is a build dependency in newly saved headers. BuildAssetGraph corrects historical runtime-classified Clip preview header edges only when the document has a matching PreviewMesh build-input edge. Skeleton, SpriteFrames and other consumers keep independent runtime edges; actual runtime use still requires packaging. Collection does not rewrite historical documents.
+
+AnimationEventDocument has a local compatibility reader for the historical `_kind: {}` encoding produced before the event enum had reflection. Only the empty object retains the former Cosmetic default; its original Gameplay identity cannot be recovered. Missing fields retain defaults, canonical `kCosmetic`/`kGameplay` strings read normally, and nonempty objects or unknown values fail document loading. The generic enum serializer and JSON archive remain unchanged; historical source files are not rewritten on read.
+
+AnimationClipLibrary retains a strong first snapshot per name for legacy consumers. Its existing map is explicitly cleared by ResourceMgr during drained runtime resource release, so Clip payload owners die before the allocator. This does not change first-insert lookup semantics or introduce another registry.

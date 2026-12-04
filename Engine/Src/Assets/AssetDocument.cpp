@@ -9,9 +9,46 @@
 #include <Ext/rapidjson/inc/filereadstream.h>
 #include <Ext/rapidjson/inc/reader.h>
 #include <limits>
+#include <stdexcept>
 
 namespace Ailu
 {
+    void AnimationEventDocument::Deserialize(FArchive &ar)
+    {
+        const String kTime = "_time";
+        const String kEventId = "_event_id";
+        const String kKind = "_kind";
+        SerializerWrapper<f32>::Deserialize(&_time, ar, &kTime);
+        SerializerWrapper<u32>::Deserialize(&_event_id, ar, &kEventId);
+        auto *structured = dynamic_cast<FStructedArchive *>(&ar);
+        if (structured != nullptr && structured->IsLoading() && !structured->HasField(kKind))
+            return;
+        if (auto *json = dynamic_cast<JsonArchive *>(&ar))
+        {
+            json->BeginObject(kKind);
+            const bool object = json->IsCurrentNodeObject();
+            const bool empty_object = object && json->GetCurrentObjectKeys().empty();
+            json->EndObject();
+            if (empty_object)
+            {
+                // Old unreflected enums saved {} and loaded the default. Their original event kind is unrecoverable.
+                _kind = EAnimationEventKind::kCosmetic;
+                LOG_WARNING("Legacy animation event {} has an empty kind object; retaining Cosmetic because the original kind is unavailable", _event_id);
+                return;
+            }
+            if (object)
+                throw std::runtime_error("AnimationEventDocument._kind only accepts canonical names or the legacy empty object");
+        }
+        String kind;
+        SerializerWrapper<String>::Deserialize(&kind, ar, &kKind);
+        if (kind == "kCosmetic")
+            _kind = EAnimationEventKind::kCosmetic;
+        else if (kind == "kGameplay")
+            _kind = EAnimationEventKind::kGameplay;
+        else
+            throw std::runtime_error("AnimationEventDocument._kind is not a recognized event kind");
+    }
+
     namespace
     {
         bool ParseDependencyType(StringView name, EAssetDependencyType &type)

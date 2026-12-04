@@ -38,9 +38,15 @@ namespace Ailu
             EditorCommandResult Execute(EditorCommandContext &context) override;
             EditorCommandResult Undo(EditorCommandContext &context) override;
             StringView Name() const override { return "Transaction"; }
+            bool AllowRedo() const override { return _execution_succeeded; }
+            bool GetPropertyChange(AutomationPropertyChangedEvent &out) const override
+            {
+                return _execution_succeeded && _executed.size() == 1 && _executed.front()->GetPropertyChange(out);
+            }
 
         private:
-            EditorCommandResult ApplyAll(EditorCommandContext &context, bool is_undo);
+            EditorCommandResult UndoPending(EditorCommandContext &context, EditorCommandResult result);
+            EditorCommandResult CheckScene(EditorCommandContext &context) const;
             Scope<IEditorCommand> Build(const AutomationTransactionOperation &operation, const AutomationObject &resolved_arguments);
             static bool IsStructural(StringView operation_name);
 
@@ -48,6 +54,11 @@ namespace Ailu
             HashMap<String, TransactionOperationBuilder> _builders;
             HashMap<String, AutomationValue> _temp_results;
             Vector<Scope<IEditorCommand>> _executed;
+            Vector<bool> _pending_undo;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
+            SceneManagement::Scene *_scene = nullptr;
+            Guid _scene_guid;
+            bool _execution_succeeded = false;
         };
 
         // Parse the transaction from tool arguments. Returns false with an error on malformed input.

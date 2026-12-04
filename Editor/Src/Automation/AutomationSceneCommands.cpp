@@ -113,9 +113,16 @@ namespace Ailu
             const ComponentEditorInfo *info = FindComponentInfo(_component_type);
             if (info == nullptr)
                 return {false, AutomationErrors::kComponentNotFound, "component type is not supported"};
-            if (!info->_has_component(scene->GetRegister(), entity))
+            auto &registry = scene->GetRegister();
+            if (!info->_has_component(registry, entity))
                 return {false, AutomationErrors::kCommandFailed, "entity does not have the component"};
-            info->_remove_component(scene->GetRegister(), entity);
+            // These components are value-only. SDK bodies belong to Physics3DSystem, never to this snapshot.
+            if (_component_type == ECS::CRigidBody::StaticTypeName())
+                _rigid_body = *registry.GetComponent<ECS::CRigidBody>(entity);
+            else if (_component_type == ECS::CCollider::StaticTypeName())
+                _collider = *registry.GetComponent<ECS::CCollider>(entity);
+            _enabled = info->_is_enabled ? info->_is_enabled(registry, entity) : true;
+            info->_remove_component(registry, entity);
             scene->MarkStructureChanged();
             return {true, "", ""};
         }
@@ -131,7 +138,16 @@ namespace Ailu
             const ComponentEditorInfo *info = FindComponentInfo(_component_type);
             if (info == nullptr)
                 return {false, AutomationErrors::kComponentNotFound, "component type is not supported"};
-            info->_add_component(scene->GetRegister(), entity);
+            auto &registry = scene->GetRegister();
+            if (info->_has_component(registry, entity))
+                return {false, AutomationErrors::kCommandFailed, "component was already restored or replaced"};
+            info->_add_component(registry, entity);
+            if (_rigid_body)
+                *registry.GetComponent<ECS::CRigidBody>(entity) = *_rigid_body;
+            else if (_collider)
+                *registry.GetComponent<ECS::CCollider>(entity) = *_collider;
+            if (info->_set_enabled)
+                info->_set_enabled(registry, entity, _enabled);
             scene->MarkStructureChanged();
             return {true, "", ""};
         }
@@ -209,17 +225,28 @@ namespace Ailu
             if (entity == ECS::kInvalidEntity)
                 return {false, AutomationErrors::kEntityNotFound, "entity not found"};
 
+            if (_has_old_state)
+            {
+                const auto lifetime = _scene_lifetime.lock();
+                if (lifetime == nullptr || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid)
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original reparent Scene no longer exists"};
+            }
             const ECS::CHierarchy *hierarchy = scene->GetRegister().GetComponent<ECS::CHierarchy>(entity);
-            const ECS::Entity old_parent = hierarchy != nullptr ? hierarchy->_parent : ECS::kInvalidEntity;
-            _has_old_parent = old_parent != ECS::kInvalidEntity && !scene->IsSceneRoot(old_parent);
-            if (_has_old_parent)
-                _old_parent_guid = scene->GetEntityGuid(old_parent);
+            if (hierarchy == nullptr)
+                return {false, AutomationErrors::kComponentNotFound, "entity hierarchy is missing"};
+            _old_hierarchy = *hierarchy;
+            _old_local_transform.reset();
+            if (const auto *transform = scene->GetRegister().GetComponent<ECS::TransformComponent>(entity))
+                _old_local_transform = transform->_local_transform;
+            _scene_lifetime = scene->LifetimeReference();
+            _scene_guid = scene->AssetGuid();
 
             const ECS::Entity new_parent = _new_parent_guid.IsValid() ? scene->FindEntity(_new_parent_guid) : ECS::kInvalidEntity;
             if (_new_parent_guid.IsValid() && new_parent == ECS::kInvalidEntity)
                 return {false, AutomationErrors::kEntityNotFound, "new parent not found"};
             if (!scene->Reparent(entity, new_parent, true))
                 return {false, AutomationErrors::kCommandFailed, "failed to reparent entity"};
+            _has_old_state = true;
             return {true, "", ""};
         }
 
@@ -231,8 +258,11 @@ namespace Ailu
             const ECS::Entity entity = scene->FindEntity(_entity_guid);
             if (entity == ECS::kInvalidEntity)
                 return {false, AutomationErrors::kEntityNotFound, "entity not found"};
-            const ECS::Entity old_parent = _has_old_parent ? scene->FindEntity(_old_parent_guid) : ECS::kInvalidEntity;
-            scene->Reparent(entity, old_parent, true);
+            const auto lifetime = _scene_lifetime.lock();
+            if (!_has_old_state || lifetime == nullptr || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid)
+                return {false, AutomationErrors::kSceneRevisionConflict, "the original reparent Scene no longer exists"};
+            if (!scene->RestoreHierarchy(entity, _old_hierarchy, _old_local_transform ? &*_old_local_transform : nullptr))
+                return {false, AutomationErrors::kCommandFailed, "could not restore the original parent, sibling position and local transform"};
             return {true, "", ""};
         }
     }// namespace Editor

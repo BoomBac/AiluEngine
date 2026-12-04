@@ -2707,7 +2707,7 @@ bool AnimationClipAssetHandler::Save(const AssetSaveContext &context)
     if (!doc._skeleton.IsEmpty())
         doc._header._dependencies.push_back(AssetDependency{doc._skeleton, EAssetDependencyType::kRuntime});
     if (!doc._preview_mesh_guid.IsEmpty())
-        doc._header._dependencies.push_back(AssetDependency{doc._preview_mesh_guid, EAssetDependencyType::kRuntime});
+        doc._header._dependencies.push_back(AssetDependency{doc._preview_mesh_guid, EAssetDependencyType::kBuild});
     doc._tracks.reserve(clip->Size());
     doc._sprite_frames.reserve(clip->SpriteTrack().Frames().size());
     doc._events.reserve(clip->Events().size());

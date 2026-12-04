@@ -724,6 +724,76 @@ namespace Ailu::SceneManagement
         return true;
     }
 
+    bool Scene::RestoreHierarchy(ECS::Entity child, const ECS::CHierarchy &before, const Transform *local_transform)
+    {
+        if (!_register.IsAlive(child) || child == _scene_root || before._prev_sibling == child || before._next_sibling == child)
+            return false;
+        auto *hierarchy = _register.GetComponent<ECS::CHierarchy>(child);
+        auto *transform = _register.GetComponent<ECS::TransformComponent>(child);
+        if (hierarchy == nullptr || (local_transform != nullptr && transform == nullptr))
+            return false;
+        auto *parent = _register.IsAlive(before._parent) ? _register.GetComponent<ECS::CHierarchy>(before._parent) : nullptr;
+        auto *previous = _register.IsAlive(before._prev_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._prev_sibling) : nullptr;
+        auto *next = _register.IsAlive(before._next_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._next_sibling) : nullptr;
+        if (before._parent == ECS::kInvalidEntity)
+        {
+            if (before._prev_sibling != ECS::kInvalidEntity || before._next_sibling != ECS::kInvalidEntity)
+                return false;
+        }
+        else
+        {
+            if (parent == nullptr || before._parent == child || IsDescendantOf(before._parent, child))
+                return false;
+            // Check the old insertion point before mutating anything. A replaced/moved sibling is a conflict.
+            const auto first = parent->_first_child == child ? hierarchy->_next_sibling : parent->_first_child;
+            const auto last = parent->_last_child == child ? hierarchy->_prev_sibling : parent->_last_child;
+            if (before._prev_sibling == ECS::kInvalidEntity)
+            {
+                if (first != before._next_sibling)
+                    return false;
+            }
+            else if (previous == nullptr || previous->_parent != before._parent ||
+                     (previous->_next_sibling == child ? hierarchy->_next_sibling : previous->_next_sibling) != before._next_sibling)
+                return false;
+            if (before._next_sibling == ECS::kInvalidEntity)
+            {
+                if (last != before._prev_sibling)
+                    return false;
+            }
+            else if (next == nullptr || next->_parent != before._parent ||
+                     (next->_prev_sibling == child ? hierarchy->_prev_sibling : next->_prev_sibling) != before._prev_sibling)
+                return false;
+        }
+        if (hierarchy->_parent != ECS::kInvalidEntity && !UnlinkFromParent(child))
+            return false;
+        hierarchy->_parent = before._parent;
+        hierarchy->_prev_sibling = before._prev_sibling;
+        hierarchy->_next_sibling = before._next_sibling;
+        hierarchy->_inv_matrix_attach = before._inv_matrix_attach;
+        if (parent != nullptr)
+        {
+            if (previous != nullptr)
+                previous->_next_sibling = child;
+            else
+                parent->_first_child = child;
+            if (next != nullptr)
+                next->_prev_sibling = child;
+            else
+                parent->_last_child = child;
+            ++parent->_children_num;
+        }
+        if (local_transform != nullptr)
+        {
+            transform->SetLocalTransform(*local_transform);
+            transform->_local_dirty = true;
+            transform->_world_dirty = true;
+        }
+        RefreshEntityEnabledInHierarchy(child, before._parent == ECS::kInvalidEntity || IsEntityEnabled(before._parent));
+        _register.TouchHierarchy();
+        TouchStructure();
+        return true;
+    }
+
     bool Scene::Detach(ECS::Entity child, bool keep_world_transform)
     {
         return Reparent(child, ECS::kInvalidEntity, keep_world_transform);

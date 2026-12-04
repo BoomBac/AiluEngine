@@ -457,3 +457,5 @@ The existing `--exit-after-frames` lifecycle option requests application exit wh
 ImageCaptureService::ReleaseSession requests retirement of either file or memory session metadata. Existing Tick cleanup still requires a
 terminal state, no in-flight readbacks and ready encoding futures. VFX capture owners copy final metadata before release; read APIs use only
 their bounded retained manifest and internally generated artifact paths. ReleaseMemorySession keeps its memory-sink-only compatibility behavior.
+
+ResourceMgr::ReleaseRuntimeResources clears AnimationClipLibrary after BeginShutdown/Drain and before runtime/cache/registry owners and the allocator are destroyed. This legacy static map owns Clip snapshots, whose HeapVectors must not survive to CRT static destruction after Allocator::Shutdown. The Clear operation is idempotent; Add/Get first-snapshot semantics remain unchanged. Standalone hosts use the same ResourceMgr shutdown path, not fixture-specific late cleanup.
