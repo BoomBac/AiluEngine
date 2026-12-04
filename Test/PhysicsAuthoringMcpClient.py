@@ -17,6 +17,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--manifest", required=True)
 parser.add_argument("--run", required=True)
 parser.add_argument("--placement-checks", action="store_true")
+parser.add_argument("--baseline-oracle")
 args = parser.parse_args()
 manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
 run = Path(args.run).resolve()
@@ -88,7 +89,12 @@ try:
     Request("tools/call", {"name": "editor.get_state", "arguments": {}})
     if args.placement_checks:
         from PhysicsAuthoringPlacementChecks import RunPlacementChecks
-        RunPlacementChecks(Request, run)
+        if not args.baseline_oracle:
+            raise RuntimeError("Placement checks require the saved four-actor oracle")
+        baseline_oracle = Path(args.baseline_oracle).resolve()
+        if not baseline_oracle.is_relative_to(Path(manifest["tests"]).resolve()):
+            raise RuntimeError("Baseline oracle must belong to this task")
+        RunPlacementChecks(Request, run, baseline_oracle)
     print("READY private MCP; send standard {method,params} JSON, or __STOP_MCP__ for this client's normal teardown", flush=True)
     for line in sys.stdin:
         if line.strip() == "__STOP_MCP__":
@@ -120,9 +126,10 @@ finally:
         process.wait()
         receipt["forced"] = True
     receipt["mcp_exit_code"] = process.returncode
-    if receipt["forced"] or process.returncode != 0:
+    teardown_failed = receipt["forced"] or process.returncode != 0
+    if teardown_failed:
         receipt["result"] = "FAIL"
     (run / ("mcp-lifecycle-%s.json" % process.pid)).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     stderr_file.close()
-    if receipt["result"] == "FAIL":
+    if teardown_failed:
         raise RuntimeError("Private MCP did not exit normally; see lifecycle receipt")

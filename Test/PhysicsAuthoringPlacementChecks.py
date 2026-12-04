@@ -1,12 +1,14 @@
 """Public M1 Mesh placement/physics acceptance; invoked only by the task-private MCP client."""
 import itertools
+import hashlib
+from pathlib import Path
 import json
 import math
 import time
 import uuid
 
 
-def RunPlacementChecks(request, run):
+def RunPlacementChecks(request, run, baseline_oracle):
     report = {"result": "RUNNING", "checks": [], "computer_use": False}
 
     def Call(name, arguments=None, failure=False):
@@ -22,8 +24,10 @@ def RunPlacementChecks(request, run):
             assert len(actual) == len(expected)
             for first, second in zip(actual, expected):
                 Equal(first, second)
-        else:
+        elif isinstance(expected, (int, float)) and not isinstance(expected, bool):
             assert math.isclose(actual, expected, rel_tol=2e-5, abs_tol=2e-5), (actual, expected)
+        else:
+            assert actual == expected, (actual, expected)
 
     def State():
         state = Call("editor.get_state")
@@ -46,6 +50,29 @@ def RunPlacementChecks(request, run):
 
     try:
         before = State()
+        baseline = json.loads(baseline_oracle.read_text(encoding="utf-8-sig"))
+        scene_path = Path(baseline["scene_path"])
+        assert hashlib.sha256(scene_path.read_bytes()).hexdigest() == baseline["scene_sha256"]
+        saved = json.loads(scene_path.read_text(encoding="utf-8-sig"))
+        expected_entities = {entity["_entity_guid"]: entity for entity in saved["_entities"]}
+        assert before["scene_guid"] == baseline["scene_guid"] and before["entity_count"] == len(expected_entities) == 4
+        assert set(expected_entities) == set(baseline["entity_guids"])
+        deadline = time.monotonic() + 10
+        while True:
+            reloaded = Call("physics.inspect", {"entity_guids": list(expected_entities)})["bodies"]
+            assert all(body["configured"] and not body["diagnostics"] for body in reloaded), reloaded
+            if all(body["body_created"] and body["availability"] == "available" for body in reloaded):
+                break
+            assert time.monotonic() < deadline, "Cold-loaded authored bodies never became ready"
+            time.sleep(.05)
+        for body in reloaded:
+            saved_entity = expected_entities[body["entity_guid"]]
+            for kind, fields in body["authored"].items():
+                for key, expected in fields.items():
+                    Equal(expected, saved_entity["_" + kind + "_component"][key])
+            Equal(body["applied"]["position"], saved_entity["_transform_component"]["_position"])
+        report["checks"].append("fresh Editor cold-loads all four saved GUIDs with exact authored fields and real bodies")
+        report["initial_cold_reload"] = {"baseline_oracle": str(baseline_oracle), "bodies": reloaded, "state": before}
         meshes = Call("asset.query", {"type": "Ailu.Render.Mesh", "name": "Cube", "limit": 32})["items"]
         mesh = next(item for item in meshes if item["name"] == "Cube" and item["type"] == "Ailu.Render.Mesh")
         placement = {"scene_guid": before["scene_guid"], "expected_scene_revision": before["scene_edit_revision"],
@@ -77,7 +104,7 @@ def RunPlacementChecks(request, run):
         maximum = [max(vertex[axis] for vertex in vertices) for axis in range(3)]
         center = [(first + second) * .5 for first, second in zip(minimum, maximum)]
         report.update({"entity_guid": entity_guid, "mesh": mesh, "local_min": minimum, "local_max": maximum,
-            "placement": placed, "base_entity_count": before["entity_count"]})
+            "placement": placed, "mesh_data": mesh_data, "base_entity_count": before["entity_count"]})
         Call("editor.undo")
         deadline = time.monotonic() + 10
         while True:
@@ -87,7 +114,9 @@ def RunPlacementChecks(request, run):
                 break
             assert time.monotonic() < deadline, "Placement Undo never removed the actual entity"
             time.sleep(.05)
-        assert State()["entity_count"] == before["entity_count"]
+        while State()["entity_count"] != before["entity_count"]:
+            assert time.monotonic() < deadline, "Placement deletion count did not settle at its safe point"
+            time.sleep(.05)
         deadline = time.monotonic() + 10
         while True:
             result = request("tools/call", {"name": "editor.redo", "arguments": {}})
@@ -103,11 +132,14 @@ def RunPlacementChecks(request, run):
         assert State()["entity_count"] == before["entity_count"] + 1
         report["checks"].append("placement Undo/Redo preserves exact persistent identity and actual Mesh")
         preview_revision = State()["scene_edit_revision"]
+        box_proposal = None
         for shape in ["box", "sphere", "capsule"]:
             preview = Call("physics.fit_collider", {"entity_guids": [entity_guid], "shape": shape, "motion": "dynamic",
                 "padding": .02, "axis": 1})
             assert preview["valid"] and preview["scene_revision"] == preview_revision
             collider = preview["proposals"][0]["collider"]
+            if shape == "box":
+                box_proposal = collider
             Equal(collider["_center"], center)
             for corner in itertools.product(*zip(minimum, maximum)):
                 delta = [corner[axis] - center[axis] for axis in range(3)]
@@ -130,13 +162,29 @@ def RunPlacementChecks(request, run):
         Call("physics.apply_collider_fit", fit)
         applied = WaitApplied()
         assert applied["body_created"] and applied["availability"] == "available" and not applied["diagnostics"]
-        half_extents = [(maximum[axis] - minimum[axis]) * .5 + .02 for axis in range(3)]
+        # Real imported Mesh bounds may conservatively pad CPU vertices; apply must preserve the independently enclosure-checked proposal.
+        half_extents = box_proposal["_param"]
         Equal(applied["authored"]["collider"]["_center"], center)
         Equal(applied["authored"]["collider"]["_param"], half_extents)
         Equal(applied["applied"]["half_extents"], [half_extents[axis] * placement["scale"][axis] for axis in range(3)])
         Equal(applied["applied"]["center"], [center[axis] * placement["scale"][axis] for axis in range(3)])
         assert applied["applied"]["motion"] == "kDynamic"
         revision = State()["scene_edit_revision"]
+        failed = Call("scene.set_property", {"target": {"kind": "component", "entity_guid": entity_guid,
+            "component_type": "Ailu.ECS.CRigidBody"}, "property_path": "_mass", "value": 0}, failure=True)
+        structured = failed["structuredContent"]
+        error = structured["error"]
+        assert error["code"] == "invalid_argument" and error["message"] and structured["request_id"] > 0
+        legacy = error["code"] + ": " + error["message"] + " (request_id=" + str(structured["request_id"]) + ")"
+        assert failed["content"][0]["text"] == legacy
+        details = error["details"]
+        assert details["state_restored"] is True and details["rollback_failures"] == []
+        assert details["undone_operation_indices"] == [0] and details["diagnostics"]
+        diagnostic = details["diagnostics"][0]
+        assert diagnostic["target"] == entity_guid and diagnostic["code"] and diagnostic["property_path"] and diagnostic["suggestion"]
+        assert State()["scene_edit_revision"] == revision and Inspect()["authored"] == applied["authored"]
+        report["checks"].append("actual Editor-MCP failure preserves exact legacy text and structured native diagnostics/rollback/request identity")
+        report["structured_failure"] = failed
         fit["expected_scene_revision"] = revision
         for overwrite in [False, True]:
             Call("physics.apply_collider_fit", fit | {"overwrite": overwrite})

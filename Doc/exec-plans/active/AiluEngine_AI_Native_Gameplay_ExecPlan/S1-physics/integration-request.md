@@ -172,3 +172,48 @@ S1 accepts this explicit timing and will poll actual entity disappearance/Redo r
 Source-only public acceptance: Test/PhysicsAuthoringPlacementChecks.py, invoked by the own MCP client --placement-checks.
 Its actual asset.query supplies all Mesh identities; it independently uses returned real vertices as fit geometry oracle.
 Status: NOT_RUN until the approved exact shared SHA is delivered/applied/built. No shared file has been changed by S1.
+
+
+## IR004/005 exact application · 2026-12-04
+
+APPROVED-for-owner-validation shared-only SHA 704075d6033899f112c816cc3fab79499342f6e5, parent 91ca507c;
+S1 exact git cherry-pick --ff and own Check PASS. Seven shared paths only, no Animation/UI dependency or temporary glue.
+Provenance: m1-approved-placement-20261204T1507283016/provenance.json; Integration receipt:
+integration-shared/m1-placement-20261204-01/physics-placement-delivery.json.
+This supersedes historical pending-SHA lines. Own BuildPublic PASS at m1-buildpublic-20261204T2309293595/results.json.
+Actual Editor-MCP error schema: structuredContent:{error:{code,message,details},request_id}, exact legacy first text/isError retained.
+Remaining public/visual/cold gates plus new domain typed-failure/axis findings are not M1 PASS.
+
+
+## S1-IR-006 · Actual bound Mesh identity in public inspection
+
+- Status: PROPOSED after actual public 704075d6 session m1-live-20261204T1511438844.
+- Owner/real path: Editor/Src/Automation/AutomationSceneService.cpp, HandleInspectEntity mesh_data.mesh_guid projection / Integration.
+- Evidence: receipt22 scene.place_mesh succeeds for real asset.query Cube GUID d137d2a7-0d2b-40bc-9c76-6d2708923869;
+  receipt23 actual selected entity 450f8e3e-b0ab-4392-840b-6b85dc17cd54, count5, revision10.
+  receipt24 include_mesh_data returns the actual 24 vertices/12 triangles/material and positive-scale world matrix, but mesh_guid="".
+  Current projection reads StaticMeshComponent::_mesh_guid, which is empty although _p_mesh is loaded. The public fixture failed this specific identity assertion;
+  no public identity PASS or complete placement-suite PASS is claimed. Own MCP still exited0 normally; Editor remains live.
+- Minimal requested diff: return the persistent identity of the actual bound loaded Mesh through existing asset/registry ownership;
+  do not treat an unpopulated transient cached GUID as the sole truth. Integration chooses the correct source/fallback after auditing asset binding.
+  Do not introduce a second identity registry or hand-write asset bytes/GUIDs. If creation binding itself needs correction, explain exact owning-layer change.
+- Interface/lifetime/threading: synchronous existing read-only inspection, value GUID only, no retained Mesh/Scene pointers or mutation.
+- Serialization: a read projection fix needs no persisted schema change; actual save/cold-reload Mesh binding still independently required.
+- Test: same live entity inspection must return the asset.query/placement Mesh GUID; retain real vertices/materials and verify normal save/cold-reload binding.
+  Existing empty/unbound cases must not falsely claim a registered asset. No new fixture API/framework.
+- Rollback: revert only the additive/fallback projection after review; no stored-data migration. Await exact approved shared SHA, do not edit shared source locally.
+
+
+IR006 resolution: APPROVED-for-owner-validation source bc07fff01ca9df94d943bae6d57d1d45f5385b67, only AutomationSceneService.cpp.
+Owner cherry-pick -x result 2e2dbb2c; m1-approved-ir006-20261204T1526283169/provenance.json. No separate build/restart was run.
+Actual saved Mesh GUID is correct in m1-live-20261204T1511438844; current live readback FAIL is retained until the combined next binary check.
+
+## S1-IR-007 · Architecture note for current-configuration typed creation observation
+
+- Status: PROPOSED / documentation only. Integration owns Doc/architecture/physics3d.md.
+- Minimal update after domain review: document Physics3DSystem::ReadCreationFailure as owner-thread, read-only typed last creation-pipeline observation
+  guarded by full live Entity/Register/current canonical configuration, with Stop/Clear/rebind/Clone lifetime semantics; no implicit sync or string inference.
+  Public physics.inspect uses creation_failed/body_creation_failed + physics_error, preserving configured/authored/applied/not_ready distinctions.
+- No shared production code requested; no schema/serialization/thread/ownership change beyond the owned nonpersistent diagnostic cache.
+- Source and minimum real capacity/repair/identity/axis test are in the domain changes; behavior remains NOT_RUN until own batched Debug/focused check.
+- Rollback: remove the note if the domain correction is not accepted. Exact documentation SHA/approval pending; S1 does not edit shared architecture.

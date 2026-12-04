@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('BuildMinimal', 'BuildOwner', 'Tests', 'OwnerTests', 'BuildDebug')][string] $mode = 'Tests',
+    [ValidateSet('BuildMinimal', 'BuildOwner', 'Tests', 'OwnerTests', 'BuildDebug', 'BuildPublic')][string] $mode = 'Tests',
     [string] $suite_root = 'F:\AiluEngine\Parallel\ai-native-gameplay-20261204'
 )
 $ErrorActionPreference = 'Stop'
@@ -54,6 +54,10 @@ if ($mode -in @('BuildMinimal', 'BuildOwner')) {
     foreach ($target in $targets) {
         InvokeCheck "build-$target" @('-action', 'Build', '-targets', $target)
     }
+}
+elseif ($mode -eq 'BuildPublic') {
+    InvokeCheck 'build-Editor' @('-action', 'Build', '-targets', 'Editor')
+    InvokeCheck 'prepare-mcp' @('-action', 'PrepareMcp')
 }
 elseif ($mode -eq 'BuildDebug') {
     InvokeCheck 'build-debug' @('-action', 'Build')

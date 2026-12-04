@@ -108,7 +108,10 @@ m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier v
 
 ## Blockers
 
-- IR004 direct automated Mesh placement and IR005 MCP structured errors are approved in principle by Integration; exact shared SHA/schema pending.
+- IR004/005 are APPROVED-for-owner-validation and applied by exact shared-only SHA 704075d6033899f112c816cc3fab79499342f6e5.
+  Provenance: m1-approved-placement-20261204T1507283016/provenance.json; no temporary glue or shared-delivery blocker.
+- Additional M1 review issues: typed current-configuration CreateBody failure observation (capacity vs unsynchronized), and Fit axis u64-max overflow rejection.
+  Audit/fix both in own domain after the current public session, then one batched minimum build/regression. Neither is deferred to M2.
   The user prohibited computer-use. No UI control/drag occurred, and the earlier PlaceActor fixture route is superseded.
 - Remaining M1 gate: actual public Mesh fit/apply/Undo/idempotence, real native Inspector/Gizmo evidence and cold process save/reload, then final Integration review.
 - Own CPU tests and default Debug PASS on approved 574d29e; no CPU/default build remains outstanding for that configuration.
@@ -117,19 +120,24 @@ m1-builddebug-20261204T2013514952 (Editor C2440); both fixed as above. Earlier v
 
 ## Next Step
 
-Await Integration's exact coordinated IR004/005 schema/SHA. Apply only that approved commit with provenance; coordinate the next CPU build window,
-inspect actual affected paths, then run only the required minimal regression/incremental build-debug and offline PrepareMcp for the batched delta.
-Reuse unaffected successful evidence under the validation policy above. Start the next required private Editor through the wrapper Desktop lock.
-Use the already saved Main Scene for actual cold disk reload, then direct public Mesh placement/fit/apply and native window capture. No computer-use.
+Current source HEAD 2e2dbb2c contains approved IR006 source bc07fff01ca9df94d943bae6d57d1d45f5385b67 by cherry-pick -x;
+provenance m1-approved-ir006-20261204T1526283169/provenance.json. No temporary glue. Source-only approval, no readback PASS yet.
+Own typed creation-failure and axis fixes plus focused review-fixes fixture are prepared/static-checked; wait for S2 to release its actual CPU window,
+then one own wrapper build-debug invocation for Physics3DAuthoringAutomationSmoke + Editor, followed only by the new review-fixes CPU mode.
+MCP DLL is unchanged since the already passed IR005 preparation/public check, so no redundant PrepareMcp.
 
-Completed public run: `m1-live-20261204T1414184163`; all standard request/response traces retained. Scene GUID
-`cc69e703-7525-431c-9161-ca340d875a5e`; public receipt34 saved Main.almap normally, not by writing asset bytes.
-`public-authoring-oracle.json` verifies preview no mutation, four native bodies, invalid mass rejection, final-state transaction,
-Undo/Redo/Undo, all serialized authored field values and normal own lifecycle. Final runtime revision6, Dynamic mass2, no simulation steps.
-Saved scene SHA256: `a85eae5f5ed0eaed64c064c265c332f6e09c596d294b2f558b1cf0c8a8822c32`.
-SceneMgr::OpenScene caches scenes; same-path reopen is not a cold reload PASS. No camera/theme changes were made in this run.
+The required next cold private Editor session verifies saved Mesh/fit values and IR006 actual inspect GUID. Reuse existing editor.chrome to observe
+real native Inspector control values; no computer-use or generic UI facade. Existing native Gizmo capture and all unchanged public workflow checks are retained.
+Do not enter M2 until mandatory M1 findings and final Integration review are PASS.
 
-Do not enter M2 until every required M1 item passes and the final review gate is released.
+Completed live run m1-live-20261204T1511438844: old four-actor cold read PASS; public place/actual deletion/stable-GUID Redo, three-shape local preview enclosure,
+Box proposal-to-authored/applied scale once, true Editor-MCP structured failure, idempotence/stale rejection, fit Undo/Redo and disk save PASS.
+See public-continuation-oracle.json. Live inspect Mesh GUID empty is a retained known FAIL (IR006), while actual saved Mesh GUID is correct.
+Native native-inspector-gizmo-dark/session_1/window_0000.png shows correct green collision wire and real Mesh/Transform/Material Inspector;
+physics numeric controls are below the visible material region and remain unaccepted pending native control observation.
+Own MCP and Editor PID54604 exited normally with exit0; session archived and Desktop lock released; camera restored, theme unchanged.
+Saved fitted Scene SHA256: 87b6414a73381784a7a11da3fa785bb90e5d5cfdf3d673bf3d2b6af0c8c8618f.
+Scene.open cache hits are never counted as cold persistence proof.
 
 ## Known Follow-ups
 
@@ -153,3 +161,19 @@ Latest source-only preparation: `Test/PhysicsAuthoringPlacementChecks.py` implem
 `PhysicsAuthoringMcpClient.py --placement-checks` runs it using the same own standard MCP transport and retains every native response.
 Placement deletion/Redo readiness is observed with bounded retries, without flushing another entity or using computer-use.
 New placement checks remain NOT_RUN pending exact shared SHA. Python/PowerShell parsing, 160-column and diff checks do not replace that behavior gate.
+
+
+Latest approved shared dependency: 704075d6033899f112c816cc3fab79499342f6e5 (parent 91ca507c), exactly seven Integration-owned paths.
+Application was git cherry-pick --ff; own Check PASS and no glue. Integration-context native Mesh57/affected CPU4/MCP conversion13 are retained separately.
+Own affected Editor incremental build-debug and offline MCP preparation PASS; no repeated 463/nine CPU/default full Debug.
+Two new review issues remain M1 PENDING: distinguish genuine current-config CreateBody failures using typed state, and reject u64-max axis before signed conversion.
+Existing public acceptance remains valid. Complete this ready public session first, then fix both domain issues and compile/test once.
+
+
+Current review source: System stores typed creation-pipeline failure with full Entity, identity-only Register pointer and canonical creation description.
+ReadCreationFailure verifies live/current eligibility, pending deletion, current exact description and absent body; it never syncs or infers state from strings.
+Sync prunes stale entries; success/owner rebinding/Stop/Clear clear them; Clone does not carry failures. Public availability=creation_failed with
+body_creation_failed + physics_error classification distinguishes a real native failure from not_ready. No persisted fields, handles or threads were added.
+Axis integer range is checked as a numeric value before signed conversion, preserving signed -1 while rejecting raw JSON u64-max.
+Focused review-fixes fixture uses real default capacity + one (1025), native deletion/pool generation reuse and real Registry/JSON parsing; NOT_RUN until batch build.
+The public vertex oracle was corrected to check enclosure independently, then proposal->authored/applied scale; imported conservative bounds need not be tight vertex bounds.

@@ -1,6 +1,9 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $manifest_path)
+param(
+    [Parameter(Mandatory)][string] $manifest_path,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string] $approved_shared_sha
+)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\Scripts\Parallel\Peripheral.Common.ps1')
 $manifest_path = FullPath $manifest_path
@@ -20,7 +23,7 @@ NewDirectory $run
 $editor_path = Join-Path $manifest.binaries 'out\editor\bin\x64\debug\Editor.exe'
 $receipt = @{ result = 'RUNNING'; run = $run; project = $manifest.project; runtime = $manifest.runtime;
     source_head = (git.exe -C $manifest.worktree rev-parse HEAD).Trim(); validation_context = 'approved_shared_commit';
-    shared_sha = '574d29e13df3e07282905cd2e4ef70b5a4517fb3'; editor = $editor_path; session_archived = $false }
+    shared_sha = $approved_shared_sha; editor = $editor_path; session_archived = $false }
 $editor = $null
 $stdout = $null
 $stderr = $null

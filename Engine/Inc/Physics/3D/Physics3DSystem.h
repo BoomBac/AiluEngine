@@ -64,6 +64,9 @@ namespace Ailu::ECS
         uint64_t GetStepCount() const { return _step_count; }
         uint64_t GetDiagnosticCount() const { return _diagnostic_count; }
         String GetDiagnostic(Entity entity) const;
+        // Owner-thread observation of a failed creation attempt for this live Entity/current configuration; never synchronizes.
+        // A miss leaves failure unchanged. Clone, Stop and Clear do not carry creation failures.
+        bool ReadCreationFailure(Register &r, Entity entity, Physics3DResult &failure) const;
         // Read-only applied configuration and current collision pose; never synchronizes or rebuilds on the render thread.
         Physics3DResult ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const;
         ESystemPhase GetPhase() const override { return ESystemPhase::kPhysics; }

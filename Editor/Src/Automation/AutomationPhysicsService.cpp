@@ -73,6 +73,26 @@ namespace Ailu::Editor
             return Number(array[0], -1e30, 1e30, out.x) && Number(array[1], -1e30, 1e30, out.y) && Number(array[2], -1e30, 1e30, out.z);
         }
 
+        const char *PhysicsErrorName(EPhysics3DError error)
+        {
+            switch (error)
+            {
+                case EPhysics3DError::kInvalidArgument:
+                    return "invalid_argument";
+                case EPhysics3DError::kInvalidHandle:
+                    return "invalid_handle";
+                case EPhysics3DError::kInvalidState:
+                    return "invalid_state";
+                case EPhysics3DError::kBusy:
+                    return "busy";
+                case EPhysics3DError::kCapacity:
+                    return "capacity";
+                case EPhysics3DError::kSdk:
+                    return "sdk";
+                default:
+                    return "none";
+            }
+        }
         String MotionName(EPhysics3DMotion motion)
         {
             switch (motion)
@@ -425,6 +445,18 @@ namespace Ailu::Editor
             AutomationArray diagnostics;
             if (!result)
                 diagnostics.emplace_back(Diagnostic(guid, diagnostic._code, diagnostic._property_path, result._message, diagnostic._suggestion));
+            if (result && !created && physics != nullptr)
+            {
+                Physics3DResult failure;
+                if (physics->ReadCreationFailure(registry, entity, failure))
+                {
+                    body["availability"] = AutomationValue("creation_failed");
+                    auto creation = Diagnostic(guid, "body_creation_failed", "applied", failure._message,
+                                               "Resolve the reported native creation error, then retry at the normal synchronization safe point.");
+                    creation.SetMember("physics_error", AutomationValue(PhysicsErrorName(failure._error)));
+                    diagnostics.emplace_back(std::move(creation));
+                }
+            }
             AutomationValue applied;
             if (created)
             {
@@ -484,7 +516,7 @@ namespace Ailu::Editor
         if (arguments.contains("axis"))
         {
             const auto &value = arguments.at("axis");
-            if (!value.IsInt() || value.AsInt() < -1 || value.AsInt() > 2)
+            if (!value.IsInt() || value.AsFloat() < -1.0 || value.AsFloat() > 2.0)
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "axis must be -1/0/1/2");
             axis = static_cast<int>(value.AsInt());
         }

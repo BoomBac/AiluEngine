@@ -86,3 +86,14 @@ It checks invalid placement no mutation, real registered Mesh/vertex/material re
 all three local fit previews against independently read vertex corners, preview revision/configuration invariants, nonuniform Box applied scale exactly once,
 idempotence/stale rejection, fit Undo/Redo and public save. It leaves native capture and cold reload as explicit pending report fields.
 This new source is NOT_RUN pending approved IR004/005 delivery. Python parsing/160-column checks only; no new compilation or Editor launch.
+
+
+## Latest public continuation and focused review batch
+
+- m1-live-20261204T1511438844/public-continuation-oracle.json records actual cold four-actor load, public placement deletion/Redo,
+  three shape preview corner enclosure/no mutation, proposal->authored->applied scale once, real structured MCP failure, noop/stale, fit Undo/Redo/save PASS.
+- Actual serialized Mesh GUID matches real Cube asset. Public inspection GUID empty is a retained IR006 FAIL; approved read-only fix is applied source-only.
+- Native Gizmo visual and native Mesh/Transform/Material Inspector PASS; physics numeric controls remain PENDING (existing editor.chrome actual controls planned).
+- Newly required focused review-fixes mode (NOT_RUN): real 1025-vs-1024 native capacity; unsynchronized vs creation_failed; strict current description,
+  registry/full generation identity, disabled/invalid/deleted states, slot repair success, Clone/Stop/Clear; raw JSON u64-max axis rejection and signed -1 acceptance.
+- No blanket 463/nine-CPU/fullDebug/PrepareMcp/capture rerun. Compile affected Editor + one existing fixture target once after the full batch; then only review-fixes.
