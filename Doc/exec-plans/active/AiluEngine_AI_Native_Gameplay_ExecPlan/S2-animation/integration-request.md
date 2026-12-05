@@ -678,3 +678,14 @@ This source boundary finding is sent to Integration; shared importer expansion i
 No implicit first take, no arbitrary external path, no forced save of dirty working copies, and no atomic rollback claim for the existing multi-output importer.
 Incomplete import returns exact discovered outputs/source hash and rollback_claimed=false, retaining all diagnostic evidence.
 Actual fresh project import/preview/controlled repair/save/cold reload/Cook/contact-sheet acceptance remains NOT_RUN.
+
+
+IR011 native fixture completeness followup: AnimationClipTrimSmoke now also saves the real guarded-key candidate with the normal handler,
+extracts Clip/Skeleton persisted references with BuildAssetGraphCollector, executes actual CookPipeline, requires typed AnimationPayload (no compatibility fallback),
+decodes using the returned artifact key and repeats the independent5-time oracle. Same Engine-only target, no new closure/dependency.
+This preparation is NOT_RUN; the earlier artifact-only checkpoint is not retroactively called Cook PASS.
+Integration explicitly approved constrained animation-only import; guides/receipts must not describe it as public mesh import.
+Own Engine/Res persisted-header scan found no SkeletonAsset or skeletal Clip document, and only WaterTest/Alpha_Joints.alasset SkeletonMesh
+(GUID61719aa4-e2e6-4ba7-bab7-5d6e6b78935f, _skeleton empty, source WaterTest/YBot_Walking_M.fbx).
+No legitimate persisted matching Mesh/Skeleton/Clip pair has yet been established; public runtime query/inspect is NOT_RUN.
+This exact gap has been reported to Integration for the narrow importer decision; no GUID patch/guard weakening is allowed.

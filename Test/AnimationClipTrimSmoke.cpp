@@ -1,6 +1,10 @@
 #include "AnimationRuntimeFixture.h"
 #include "Animation/AnimationClipTrim.h"
 #include "Assets/AnimationClipArtifact.h"
+#include "BuildPipeline/CookPipeline.h"
+#include "Framework/Common/Utils.h"
+
+#include <iterator>
 
 #include <limits>
 
@@ -98,6 +102,47 @@ namespace
         const auto loaded = CreateAnimationClipFromArtifact(restored);
         Check(loaded != nullptr && Near(loaded->Duration(), 0.7f), "normal artifact load retains the clipped playable interval");
         PoseOracle(*loaded, 0.15f, 0.7f);
+        const Guid trimmed_guid = Save("TrimmedCook", clipped);
+        Build::BuildGraphResult graph;
+        graph._success = true;
+        for (const Guid &guid : {trimmed_guid, assets._skeleton})
+        {
+            const Asset *saved = ResourceMgr::Get().GetAsset(guid);
+            Check(saved != nullptr && saved->_asset_type != nullptr, "Cook closure resolves real persisted native identities");
+            Build::BuildAssetNode node;
+            node._guid = guid;
+            node._domain = EAssetDomain::kProject;
+            node._type = saved->_asset_type->FullName();
+            node._logical_path = ToWChar(saved->_asset_path);
+            Vector<Build::BuildDiagnostic> diagnostics;
+            Check(Build::BuildAssetGraphCollector::CollectDocumentReferences(ResourceMgr::GetResSysPath(saved->_asset_path).wstring(), node, diagnostics),
+                  "production graph extractor reads real trimmed Clip/Skeleton documents");
+            if (guid == trimmed_guid)
+                Check(std::any_of(node._references.begin(), node._references.end(), [&](const auto &reference)
+                      { return reference._guid == assets._skeleton; }), "trimmed Clip retains its real Skeleton Cook closure reference");
+            graph._nodes.push_back(std::move(node));
+        }
+        Build::CookRequest cook;
+        cook._project_asset_root = (std::filesystem::current_path() / "project/Assets").wstring();
+        cook._engine_asset_root = (std::filesystem::current_path() / "Engine").wstring();
+        cook._project_library_root = (std::filesystem::current_path() / "project/Library").wstring();
+        cook._intermediate_root = (std::filesystem::current_path() / "trim-cook").wstring();
+        cook._platform = "windows_x64";
+        cook._configuration = "debug";
+        const auto cooked = Build::CookPipeline::Execute(graph, cook);
+        Check(cooked._success, "production CookPipeline accepts the saved guarded-key Clip and Skeleton closure");
+        const auto record = std::find_if(cooked._records.begin(), cooked._records.end(), [&](const auto &value) { return value._guid == trimmed_guid; });
+        Check(record != cooked._records.end() && record->_is_cooked && record->_has_artifact_key &&
+              record->_format == Build::ECookFormat::kAnimationPayload, "actual Cook emits typed animation payload rather than compatibility fallback");
+        std::ifstream payload_file(std::filesystem::path(record->_payload_path), std::ios::binary);
+        Vector<u8> payload((std::istreambuf_iterator<char>(payload_file)), std::istreambuf_iterator<char>());
+        AnimationClipArtifact cooked_artifact;
+        Check(!payload.empty() && DeserializeAnimationClipArtifact(payload, record->_artifact_key, cooked_artifact),
+              "actual cooked payload decodes with its production artifact key");
+        const auto cooked_clip = CreateAnimationClipFromArtifact(cooked_artifact);
+        Check(cooked_clip != nullptr && Near(cooked_clip->Duration(), 0.7f) && cooked_clip->SkeletonGuid() == assets._skeleton &&
+              cooked_clip->Events().size() == 2u, "actual Cook roundtrip preserves duration, Skeleton and retained events");
+        PoseOracle(*cooked_clip, 0.15f, 0.7f);
         Check(Bytes(*source) == before, "source Clip bytes/metadata/events are unchanged after candidate creation and artifact roundtrip");
         options._event_rule = Authoring::ETrimEventRule::kDrop;
         options._loop = true;

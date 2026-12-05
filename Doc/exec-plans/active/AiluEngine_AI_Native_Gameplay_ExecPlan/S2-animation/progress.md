@@ -334,3 +334,7 @@ Exact2-target source closure and actual RPC schemas are appended to integration-
 No M3 wrapper build/native/Editor/MCP/capture/visual/Cook test has run. Managed presets, accepted M1/M2 evidence and original failures stay intact.
 Next: domain source review/freeze receipt; obtain precise approved self-contained IR011 shared SHA, verify provenance, then coordinate only necessary wrapper/build-debug
 and new native/adapter/public M3 validation. Do not use accepted M2 binaries as proof of new source. M3 remains NOT_PASS.
+
+M3 pre-build fixture followup: add actual typed CookPipeline + persisted dependency extraction + decoded5-time oracle to the existing native trim target.
+Integration approved restricted animation-only FBX import; source metadata scan found no existing strict matching renderable3D asset pair.
+Exact gap sent to Integration; runtime discovery remains NOT_RUN. No GUID rewrite or relaxed Skeleton guard. All new checks remain NOT_RUN.
