@@ -872,18 +872,54 @@ namespace Ailu::Editor
             Ref<Ailu::Object> candidate;
             Authoring::Result validation;
             const auto *source_clip = asset->As<AnimationClip>();
-            if (source_clip != nullptr && source_clip->Size() != 0u)
+            if (source_clip != nullptr)
             {
                 auto clip = MakeRef<AnimationClip>();
                 clip->CopyFrom(*source_clip);
                 for (const auto &item : operations)
                 {
                     const auto &operation = Object(item);
-                    Fields(operation, {"op", "events"});
-                    if (Text(Required(operation, "op")) != "set_events")
+                    const String op = Text(Required(operation, "op"));
+                    if (op == "set_events")
+                    {
+                        Fields(operation, {"op", "events"});
+                        const auto events = Events(Required(operation, "events"));
+                        clip->Events().clear();
+                        for (const auto &event : events)
+                            clip->AddEvent(event);
+                    }
+                    else if (source_clip->Size() != 0u)
                         throw InvalidInput("op", "Skeleton Clip M1 patch supports set_events only; import/trim belongs to M3.");
-                    const auto events = Events(Required(operation, "events"));
-                    clip->Events().assign(events.begin(), events.end());
+                    else if (op == "replace_frame")
+                    {
+                        Fields(operation, {"op", "frame", "sprite"});
+                        const u64 frame = Unsigned(Required(operation, "frame"));
+                        auto &frames = clip->SpriteTrack().Frames();
+                        if (frame >= frames.size())
+                            throw InvalidInput("frame", "Authored sprite frame is out of range.");
+                        frames[static_cast<size_t>(frame)]._sprite = Identity(Required(operation, "sprite"));
+                    }
+                    else if (op == "set_fps")
+                    {
+                        Fields(operation, {"op", "fps"});
+                        const f32 fps = Number(Required(operation, "fps"));
+                        if (fps <= 0.0f)
+                            throw InvalidInput("fps", "Expected finite positive Sprite FPS.");
+                        auto &frames = clip->SpriteTrack().Frames();
+                        if (frames.size() > std::numeric_limits<u32>::max())
+                            throw InvalidInput("frames", "Sprite frame count exceeds the native Clip capacity.");
+                        // FPS is the explicit retiming operation. Other edits retain original sparse times and opaque Clip metadata.
+                        for (size_t index = 0u; index < frames.size(); ++index)
+                            frames[index]._time = static_cast<f32>(index) / fps;
+                        clip->FrameCount(static_cast<u32>(frames.size()));
+                        clip->FrameRate(fps);
+                        clip->FrameDuration(1.0f / fps);
+                        clip->Duration(static_cast<f32>(frames.size()) / fps);
+                        clip->StartTime(0.0f);
+                        clip->EndTime(clip->Duration());
+                    }
+                    else
+                        throw InvalidInput("op", "Unsupported Sprite Clip patch operation.");
                 }
                 validation = Authoring::Validate(*clip, Resolver());
                 candidate = std::move(clip);
@@ -898,26 +934,6 @@ namespace Ailu::Editor
                     const String op = Text(Required(operation, "op"));
                     if (kind == "animation_controller")
                         ApplyControllerOperation(body, operation, op);
-                    else if (kind == "animation_clip" && op == "set_fps")
-                    {
-                        Fields(operation, {"op", "fps"});
-                        body["fps"] = Value(Number(Required(operation, "fps")));
-                    }
-                    else if (kind == "animation_clip" && op == "replace_frame")
-                    {
-                        Fields(operation, {"op", "frame", "sprite"});
-                        const u64 frame = Unsigned(Required(operation, "frame"));
-                        auto &sprites = body.at("sprites").Array();
-                        if (frame >= sprites.size())
-                            throw InvalidInput("frame", "Authored sprite frame is out of range.");
-                        sprites[static_cast<size_t>(frame)] = Value(Identity(Required(operation, "sprite")).ToString());
-                    }
-                    else if (kind == "animation_clip" && op == "set_events")
-                    {
-                        Fields(operation, {"op", "events"});
-                        (void)Events(Required(operation, "events"));
-                        body["events"] = CopyValue(Required(operation, "events"));
-                    }
                     else if (kind == "blend_space" && (op == "add_sample" || op == "replace_sample" || op == "remove_sample"))
                     {
                         if (op == "add_sample")
