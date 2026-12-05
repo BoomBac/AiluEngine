@@ -2,18 +2,15 @@
 
 ## Current Milestone
 
-**M3 · IMPLEMENTING / SOURCE_PREPARATION (2026-12-05). M1/M2 PASS; M3 NOT_PASS.**
-M3 explicitly arranged by current Integration under the overall user task after formal M2 gate5a3285a1; current milestone m3-preview.md loaded.
-Current checkpoint: [HANDOFF-M2-20261205.md](HANDOFF-M2-20261205.md). The relayed all-owner stop was withdrawn: user meant Integration only; S2 remains authorized to continue.
-Resume checks: actual HEAD79a7774b521bc2aabc6af8e3d9f880dbec6f8f1d, only managed presets dirty, index empty;
-M1 source03f6c2d6 is ancestor, manifests/preset hashes match and wrapper Check PASS. M1 remains accepted by451f71ca.
-Native snapshots/actual predicate observation/event provenance and fixtures are source-prepared.
-Historical first Integration compile failed C2664;0c9 repair and final common reload-safe correction later passed private build/native84/adapter55/Session88.
-Independent owner Debug/CPU and real C# MCP now PASS; M2 final gate PASS by5a3285a1. Private receipts retain separate contexts.
-IR010 origin07155439 is approved by8e5499d5 and applied-x as2ec26656; exact-tree/source provenance PASS.
-Owner Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS at2ec26656; final Integration gate PASS by5a3285a1.
-Do not duplicate shared application, successful build or unaffected tests without new cause.
-Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2 implementation state is recorded below, not inferred from M1 receipts.
+**M3 · OWNER_VALIDATED / INTEGRATION_REVIEW_PENDING (2026-12-05). M1/M2 PASS; formal M3 gate pending.**
+Compiled source:3b6d832e61516addc986ad47afa62a9df6c18a50. Current HEAD is a documentation-only descendant; exact current HEAD and doc hashes are in
+m3/local-20261205-01/final-owner-freeze-02.json. No Engine/Editor/Test changes after that compiled checkpoint.
+Current handoff:[M3-HANDOFF.md](M3-HANDOFF.md); acceptance:[m3-acceptance.md](m3-acceptance.md). Original HANDOFF.md/M2 handoffs remain historical.
+Shared d814/16948878, d9ed/3706d4b3 and430/a988ca01 were approved and applied-x, with10unique postimages verified. Managed presets dirty/unstaged; index empty.
+Owner Debug, affectedAdapter149, actualfresh/cold publicMCP,55nativePNG numerical/pixel/visual review, publicpackagingroots and realprojectCook allPASS.
+OriginalTrim86 reuses169/Engine9486 context. Exact source/binary contexts and all historical failures remain separated below and in acceptance.
+All acceptance starts in background via CREATE_NO_WINDOW+hidden-compat+wrapper locks. CPU/GPU/Desktop released; no owner native/session remains.
+No more implementation/build/Editor or broad old suite is needed. Await Integration finalM3 review, then only statusdocs/notify and stop. S4 not started.
 
 ## Progress
 
@@ -21,11 +18,33 @@ Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
 | M2 | Runtime observation, events and assertions | PASS approved_shared_commit; Integration5a3285a1 accepts085b08a2 / compiled2ec26656 / shared07155439 |
-| M3 | Preview/domain loop | IMPLEMENTING; trim/import/preview/CPU+adapter fixtures source-prepared; IR011 exact owner/CMake closure requested; all M3 compile/runtime/capture NOT_RUN |
+| M3 | Preview/domain loop | OWNER_VALIDATED / INTEGRATION_REVIEW_PENDING; Debug/Adapter149/fresh+cold/55PNG+visual/publicroots/Cook60 PASS; formal gate pending |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
 S0 release `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; suite baseline ef805796 and required fix005b8850 are ancestors, never reset targets.
 Latest own M2 Engine/Editor/Test freeze: `2ec266560bb29ce227c44862aa3949c8959d588c`. M1 IR009 remains at03f6c2d6; historical preservation evidence keeps its listed source context.
+
+## Current M3 Validation / Outcomes
+
+| Check | Actual source/context and result |
+| --- | --- |
+| Necessary Debug |build-bounds-own-01 PASS at3b6d; currentEditor796f129a/Engine0853ebef; no unrelated suite repeat. |
+| NativeTrim |86PASS retained original16948878/Engine94866e7b; actualartifact/Cook/rootMotion guards, not a currentDLL test claim. |
+| AffectedAdapter |149PASS at3b6d, including original140 plus9 realScene PrepareForRender bounds checks. |
+| BackgroundfreshMCP |06 main695checks/195calls; fullraw697/196 PASS, native+MCP normalexit0/restored/sessionabsent. |
+| BackgroundcoldMCP |cold01 main321/79; fullraw323/80 PASS, sameproject/Scene in a fresh nativeprocess, normalcleanup. |
+| Publicprofile roots |focused01 main23/8; fullraw25/9 PASS, realdelete/get/add/get, no sourceAssets/Scene bytechange. |
+| ActualprojectCook |02 PASS60checks/17packagenodes+payloads/5typedClip/1Mesh/1Skeleton; actualpublicprofileConfig55ff5ee7. |
+| Nativevisual |11sets/55PNG; independentpose/pixel/manifest/hash/C#bytes plus all11sheetvisualreview PASS for this scoped fixture. |
+
+No active owner blocker remains; formal Integration M3 acceptance is pending. Gate request, final-owner-freeze-02 and M3-HANDOFF are the current entrypoints.
+ColdSprite PNG is not promised byte-identical to fresh, but unchanged originalcolor/area42.041%/frame/time/camera/visual criteria pass;3D hashes match.
+Known limits: authorizedYBot/proceduralSprite only, conservative3Dframing, no generalized retargeting/performance/lighting/Player/S4 claim.
+
+## Historical implementation and validation records
+
+The following M1/M2 and chronological source-preparation snapshots retain their original context. Old NOT_RUN/failed/NextStep wording is historical,
+and does not override the current M3 matrix or the final acceptance. No old FAIL has been reclassified as PASS.
 
 Implemented:
 
@@ -74,7 +93,7 @@ No temporary glue or extra patch hash is required because none was used.
 - CPU fixture needed the existing adapter-registry initialization from real Editor bootstrap. Two compile-only test spelling/macro failures were corrected without weakening oracles.
 - Historical failures, exact source contexts and superseded status snapshots: [m1-validation-history.md](m1-validation-history.md). Read only when relevant.
 
-## Validation
+## Historical M1 Validation
 
 All local evidence is under `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation/m1/local-20261204-04/`.
 Receipts record exact HEAD/command/executable and relevant Engine DLL hashes. Failed attempts and fresh retry directories are retained.
@@ -102,7 +121,7 @@ It is semantic/lifecycle evidence, not visual, native-input, parallel-render, Co
 Normal generated EventKind outputs came from own prebuilt AHT SHA256 `6BB963C73B967175EA9AEAE25EFD168CAC19FCA040B71DEDCD8A401D0AFBC882`;
 wrapper Configure + ailu_reflection_codegen PASS; logs in m1/event-kind-repair. No generated file was hand-edited.
 
-## Blockers
+## Historical M1 Blockers (resolved by accepted IR009)
 
 User explicitly resumed on 2026-12-05. Integration approved f55190cf, applied -x as03f6c2d6; local Debug and Recipe97 PASS. Final M1 review PASS by Integration451f71ca.
 Historical recipe-own-02 failed edit/asset revision preservation. New recipe-ir009-01 preserves both revisions and all collected content; M1 final review PASS by Integration451f71ca.
@@ -111,13 +130,19 @@ S2-IR-009 records the subsequent read-only diagnosis and required owner repair/v
 
 ## Next Step
 
+1. Integration independently reviews final-owner-freeze-02, current acceptance and the completed background public/Cook evidence; issue formal M3 gate.
+2. Do not build/test/launch Editor again for completed owner checks. Preserve original failures and managed presets; no source/shared edits or S4.
+3. After gate, update only owner statusdocs and notify Integration, then stop expansion.
+
+### Historical M1 next-step snapshot (superseded)
+
 1. M1 final review is PASS; preserve [HANDOFF.md](HANDOFF.md), old failures and fresh PASS97 evidence. This IR009 follow-up is complete.
 2. IR009 provenance/application/local validation are complete; provide frozen source/binary receipts to Integration without repeating unaffected tests.
    Historical recipe-own-02 compound state check short-circuited; its missing comparisons stay NOT_RUN. New IR009 comparisons all executed and passed.
 3. Any required shared change belongs to Integration via exact IR/approved commit. Preserve prior passes and failed evidence; no retry merely to obtain PASS.
 4. Only after the true M1 gate passes may m2-runtime-observation.md be read and M2 begin. M3 stays unloaded.
 
-## Known Follow-ups
+## Historical M1 Follow-ups (later M3 validations supersede preview/Cook omissions)
 
 No live same-GUID Controller hot reload, root-motion descriptor completeness, per-field Prefab revert, visual preview, Cook/Player or S4 claim.
 Repeated Sprite GUIDs can duplicate existing Clip header dependencies; separate from IR003 preview classification.
@@ -125,13 +150,19 @@ ClipLibrary retains the first snapshot per name until cleanup; replacement seman
 Recipe preview resolves declared Animator refs; actual writer/apply enforces their type. Old recipe-own-02 revision failure is preserved; IR009 now verifies rejection and complete public-state preservation.
 Legacy empty event kinds cannot recover a prior Gameplay identity. 3D setup reuses the parser on a private input copy; it does not add M3 import/trim operations.
 
-## Outcomes
+## Historical M1 Outcomes
 
 Historical stop/failures remain in HANDOFF.md and old receipts. IR009 source/provenance/Debug/public Recipe PASS97 are complete. M1 final Integration review is PASS by451f71ca; M2/M3 untouched in this follow-up.
 No merge/push, main/other-worktree edits, other task process termination, SDK update or online setup.
 Only own source/tests/documents plus approved shared commits are in history; CMakePresets.json/CMakeUserPresets.json remain expected local environment changes.
 
 ## Resume Protocol
+
+Read actual AGENTS/root protocol/manifests and S2 README/currentM3/M3-HANDOFF/acceptance. Verify actual docs-only HEAD against compiled3b6d,
+10shared postimages, final-owner-freeze-02, dirty/index/preset hashes and resource/session state. No additional native run is needed before Integration review.
+Do not reset/clean/stash/merge/push or independently edit shared files. Historical M1/M2 milestones stay accepted in their own contexts.
+
+### Historical M1 resume snapshot (superseded)
 
 Read actual AGENTS and root README/PARALLEL_PROTOCOL/contract/root progress/agent-start, manifests, then S2 README/this file/current M1 only.
 Check actual branch/HEAD/ancestry/status and exact shared approval/source context. Read history only for a relevant failure; current evidence is summarized above.
@@ -490,3 +521,24 @@ Currentacceptance/handoff/guideupdates docs-only; exactsource/shared10paths/bina
 Alloriginal01..05/Cook01 failures and05abnormal latecleanup kept; laternormal06/cold areseparatefixedsourceevidence. M1/M2acceptedcontextsunchanged.
 Userbackgroundconstraint remains: CREATE_NO_WINDOW+hidden-compat+wrapperlocks/exactownsession. CPU/GPU/Desktopreleased, noownnativeprocess.
 Stopimplementation/testing now; awaitIntegrationindependentM3gate, thenonlystatusdocs/notify. S4notstarted. No stash/reset/clean/merge/push.
+
+
+## Historical M2 resume entry replaced at final M3 review
+
+The former top entry is retained verbatim here solely as a superseded checkpoint:
+
+### Superseded current heading
+
+**M3 · IMPLEMENTING / SOURCE_PREPARATION (2026-12-05). M1/M2 PASS; M3 NOT_PASS.**
+M3 explicitly arranged by current Integration under the overall user task after formal M2 gate5a3285a1; current milestone m3-preview.md loaded.
+Current checkpoint: [HANDOFF-M2-20261205.md](HANDOFF-M2-20261205.md). The relayed all-owner stop was withdrawn: user meant Integration only; S2 remains authorized to continue.
+Resume checks: actual HEAD79a7774b521bc2aabc6af8e3d9f880dbec6f8f1d, only managed presets dirty, index empty;
+M1 source03f6c2d6 is ancestor, manifests/preset hashes match and wrapper Check PASS. M1 remains accepted by451f71ca.
+Native snapshots/actual predicate observation/event provenance and fixtures are source-prepared.
+Historical first Integration compile failed C2664;0c9 repair and final common reload-safe correction later passed private build/native84/adapter55/Session88.
+Independent owner Debug/CPU and real C# MCP now PASS; M2 final gate PASS by5a3285a1. Private receipts retain separate contexts.
+IR010 origin07155439 is approved by8e5499d5 and applied-x as2ec26656; exact-tree/source provenance PASS.
+Owner Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS at2ec26656; final Integration gate PASS by5a3285a1.
+Do not duplicate shared application, successful build or unaffected tests without new cause.
+Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2 implementation state is recorded below, not inferred from M1 receipts.
+
