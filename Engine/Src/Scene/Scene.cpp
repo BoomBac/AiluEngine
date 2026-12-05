@@ -1273,6 +1273,7 @@ namespace Ailu::SceneManagement
             {
                 const auto *transform = reg.GetComponent<ECS::CSkeletonMesh, ECS::TransformComponent>(index);
                 auto &bound_box = component._p_mesh->BoundBox();
+                component._transformed_aabbs.resize(bound_box.size());
                 for (i32 i = 0; i < bound_box.size(); ++i)
                     component._transformed_aabbs[i] = bound_box[i] * transform->GetRenderWorldMatrix();
             }
