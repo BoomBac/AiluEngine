@@ -308,3 +308,15 @@ S2 batch during this window. S2 c7b63446 awaits the specifically approved domain
 command sources and independent variants prepared, NOT_BUILT/NOT_RELEASED. UI51f03193 remains product2dfd41a3 frozen M3 PASS.
 Next: receive S1 runtime/cleanup and S2 exact source freeze, private first Animation batch, independent S2 shared-only release, then
 owner public/preview/Cook and final M3 reviews. Only after both gates pass proceed formal branch integration and joint S4.
+
+
+## Latest runtime/build findings
+
+Physics first public oracle FAIL retained and normally cleaned up: domain unsupported-character support sentinel MAX vs ECS invalid0;
+owner source-only3a7d9b86 +three fixture regressions await necessary verification. x35-of60 horizontal movement remains separately
+unresolved, true fixed-callback/input evidence pending. No repair/cold PASS. Shared332177d7 remains exact; first own CPU PASS is its prior
+binary context only. External AssetSystemStreaming Editor occupies GPU after S1 normal exit; no contact/kill/bypass.
+Animation owna703 descriptor/strong Undo fixture privately combined7efc4e37; Check/Configure PASS, first near macro Engine FAIL retained.
+Owner c37 fix privately26b32f7f: Engine link PASS, four Editor API type/reference errors FAIL56.17s. Two new fixtures/runtime NOT_RUN;
+minimal owner followup then original3target incremental required. S2 independent9shared candidates NOT_RELEASED. UI M3 frozen PASS;
+S1/S2 M3 NOT_PASS, formal integration/S4 NOT_STARTED.
