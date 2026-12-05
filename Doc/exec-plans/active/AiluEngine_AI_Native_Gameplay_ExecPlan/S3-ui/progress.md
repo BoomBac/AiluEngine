@@ -3,7 +3,7 @@
 ## Current Milestone
 
 M1 · PASS after Integration final review of 270b7c5ad4889ab08f78b4e9bcef2dc6243b1797, `validation_context=approved_glue`.
-Current state: M3 OWNER_VALIDATED / INTEGRATION_REVIEW_PENDING. M2 identity addendum final PASS approved_glue at14eecf43, Integration12e4f006; user authorized domain continuation.
+Current state: M3 final PASS (approved_glue) at2dfd41a3, Integration approval9d43b373; feature expansion stopped. M2 identity addendum final PASS approved_glue at14eecf43, Integration12e4f006; user authorized domain continuation.
 Original M2 final PASS approved_glue at29044653, Integration c065399d remains historical exact-source evidence.
 S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; final M1 domain commit270b7c5a and M2 domain/repair/test commits f296738c/0db781a1/29044653 are accepted.
 Integration shared implementation/clean-head acceptance is separate; this does not claim S4 Cook/Player PASS.
@@ -14,7 +14,7 @@ Integration shared implementation/clean-head acceptance is separate; this does n
 | --- | --- | --- |
 | M1 Widget authoring / Patch | PASS, Integration reviewed | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration final PASS |
 | M2 Semantics / layout / input | PASS, Integration final reviewed | c065399d; review native32/public callback revision/full response budget and actual same-pipe followup PASS; old unaffected phases retained |
-| M3 Reuse / lists / animation | OWNER_VALIDATED, Integration review pending | Focused native/NoLua, public08, Cook01 + officialPlayer03 PASS |
+| M3 Reuse / lists / animation | PASS approved_glue, Integration reviewed | 9d43b373; focused native/NoLua, public08, Cook01 + officialPlayer03 |
 
 ## Decision Log
 
@@ -416,3 +416,14 @@ Readinesslog, correctScene/MainCamera, health.75/slider.35/checkedtrue/nonblocki
 Player03 naturalexit0/wrapperexit0/2liveprocess-module identity checks/package unchanged,3Assets inventories restored, inputcooksource unchanged.
 PlayerPNG separately inspected:10item labels,bar,typedcontrols,copycards/buttons readable with no clipped/missing UI. No general theme/performance/wholeEngineNoLua/S4 claim.
 All native processes exited; ownsession absent, wrapper locks released. Next only source/binary/glue freeze + domain-only commit + Integration independent final review.
+
+## Final independent M3 PASS / stop expansion
+
+Verified Integration approval9d43b37384a822911a0e155fec1b007040fde3dc committed S3-M3.md final section and independent receipt:
+F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s3-m3-final-review-20261205-01/receipt.json, gate PASS_APPROVED_GLUE.
+Accepted domain2dfd41a3cf08cbe9c5accc8c89cab9440c567443;31owned/21shared/12patch/16binary/23receipt and29domain paths independently rehashed.
+Integration reproduced ROI837(maxRGBdelta>2)/mean7.853381642512077 and inspected original PNGs; human interactive visual remains NOT_RUN.
+293package inventories in3locations,3Assets restored and two live module identity audits/naturalPlayerexit0 independently verified.
+Stable game-ui architecture contract synchronized by Integration. All prior failures and M2 limits remain; no formal branch integration or S4 acceptance.
+Per M3 plan stop feature expansion; no new build/native/production changes. Preserve all approved shared glue, managed presets, historical handoffs and proposals.
+Next action belongs to Integration after S1/S2 M3 gates: formal branch integration review. This follow-up records documentation only.

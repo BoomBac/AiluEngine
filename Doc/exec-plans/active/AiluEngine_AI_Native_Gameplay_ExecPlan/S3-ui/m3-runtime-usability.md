@@ -89,3 +89,9 @@ Public: m3-public-20261205-03 authoring reuse + fresh08 complete runtime, exact 
 Cook: m3-delivery-20261205-01 successful collect/build/verify/closure. Actual officialPlayer:03PASS/naturalexit0, exact01Cook inventory reuse.
 Actual PNGs inspected separately from readback/numeric checks. Player source Assets isolation and all restoration/inventory checks passed.
 Failures01..05/public06..07preflight and delivery01..02 remain retained. M3 owner validated; await Integration independent final gate before calling M3 final PASS.
+
+### Final independent acceptance
+
+Integration9d43b37384a822911a0e155fec1b007040fde3dc formally approves M3 PASS(approved_glue) at2dfd41a3.
+Independent receipt and exact scopes are indexed in progress.md. All required criteria above are closed; no feature expansion or new native/build is authorized by this closure.
+Preserve12exact patches/21shared paths outside domain commits. Formal branch integration and joint S4 wait for Integration's remaining domain gates.

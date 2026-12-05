@@ -1,4 +1,4 @@
-# M3 Game UI 工作流（owner 验证通过，Integration 复审待定）
+# M3 Game UI 工作流（M3 PASS，approved_glue）
 
 ## Authoring
 
@@ -52,7 +52,7 @@ fade_to/translate_to/scale_to复用UIAnimationSystem的presentation，duration 0
 reset_presentation只复位选择的presentation属性，不修改布局或 authored source。
 
 新native/局部NoLua、真实MCP authoring+layout/binding修复、动画图像/数值与实际Cook/官方Player已完成owner验证；receipt索引见progress.md。
-旧M1/M2无影响证据按精确scope复用。此文档描述当前实现契约，不代表M3 PASS，也不替代Integration approved_glue最终复审。
+旧M1/M2无影响证据按精确scope复用。Integration9d43b373已按精确范围完成M3 PASS复审；此工作流不代表正式分支集成或S4验收。
 
 ## 动态几何与真实输入证据
 
