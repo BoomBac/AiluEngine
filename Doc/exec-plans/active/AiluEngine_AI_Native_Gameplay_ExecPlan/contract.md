@@ -89,7 +89,10 @@ Use additive `data` (object) and `schema_version:1` for new typed domain event d
 Existing queue retains the earliest 128 events and drops new entries when full; `events_truncated` exposes loss. Snapshot reads do not consume events.
 Keep those old semantics and make new domain overflow visible. No always-on recording/stringification without an observer.
 Start installs Lua sink before EnterPlayMode and subscribes 2D contacts on the runtime scene. Stop/Fail/destructor clears sink, unsubscribes, exits Play and
-restores automatic updates/input polling. S1 adds per-entity 3D subscription tokens with matching teardown (no existing whole-world subscription).
+restores automatic updates/input polling. S1 may add an explicit all-contact observer to the existing Physics3DSystem subscription/token owner for run tracing;
+ordinary per-entity script subscriptions keep their current semantics. This approved IR008 extension covers bodies created inside fixed-script/PrePhysics before the same
+step's contact dispatch, without another registry or a whole-Scene scan per step. Observer dispatch is one canonical full-Entity pair value; teardown/epoch/overflow remain explicit.
+The extension is pending implementation/validation; see integration-reviews/S1-M2.md.
 Animation/UI observers follow the same run lifecycle. Queued controls must return target step/receipt/applied step; UI interaction uses real input routing.
 UI recording is explicitly opted in with `gameplay.start observe_domains:["ui"]`; omission preserves the legacy queue budget and does not subscribe a UI observer.
 `gameplay.snapshot domains.ui` reads state only and never enables/backfills event history. UI event assertions on an unobserved run report not_ready.
