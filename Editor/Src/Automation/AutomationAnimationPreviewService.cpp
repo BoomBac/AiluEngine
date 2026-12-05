@@ -31,6 +31,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <span>
 
 namespace Ailu::Editor
 {
@@ -466,7 +467,7 @@ namespace Ailu::Editor
                 {
                     Vector<Matrix4x4f> globals, palette;
                     frame._sample._pose.GetMatrixPalette(globals);
-                    mesh->BuildSkinMatrixPalette(globals, palette);
+                    mesh->BuildSkinMatrixPalette(std::span<const Matrix4x4f>(globals.data(), globals.size()), palette);
                     Require(!palette.empty(), "not_ready", "Preview skin palette is empty.");
                     for (const auto &matrix : palette)
                         AABB::Encapsulate(framing, mesh->BoundBox()[0u] * matrix);
@@ -528,7 +529,11 @@ namespace Ailu::Editor
         {
             auto &frame = job._frames[job._index];
             if (job._preview != nullptr)
-                job._preview->SetEvaluation(frame._sample._evaluation, frame._sample._clips, frame._sample._seconds);
+            {
+                const auto &clips = frame._sample._clips;
+                job._preview->SetEvaluation(frame._sample._evaluation,
+                    std::span<const AnimationPreviewClip>(clips.data(), clips.size()), frame._sample._seconds);
+            }
             else
             {
                 auto *renderer = job._scene->GetRegister().GetComponent<ECS::SpriteRendererComponent>(job._entity);
@@ -591,7 +596,7 @@ namespace Ailu::Editor
             };
             if (job._preview != nullptr)
             {
-                const auto commands = Render::CommandBufferPool::Get("AnimationPreviewCapture");
+                auto commands = Render::CommandBufferPool::Get("AnimationPreviewCapture");
                 Render::ImageCaptureTextureDesc texture;
                 texture._debug_name = "AnimationPreview3D";
                 texture._has_explicit_restore_state = true;
