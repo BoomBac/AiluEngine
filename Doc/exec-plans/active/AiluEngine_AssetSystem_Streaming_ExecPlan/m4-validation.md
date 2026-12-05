@@ -1,6 +1,6 @@
 # M4 residency and eviction validation
 
-Status: **PASS — 2026-12-05; STOPPED AT M4.** All six M4 criteria passed. Local checkpoint identity is recorded below after creation.
+Status: **PASS — 2026-12-05; STOPPED AT M4.** All six M4 criteria passed. Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`.
 No M5 implementation/validation or push. Historical failures remain failures; this is scoped milestone acceptance.
 
 ## Purpose / Scope / Non-goals
@@ -87,7 +87,7 @@ No third-party source edits, feature/thread disabling, module-guard bypass or AL
 | Layer / check | Final result | Evidence |
 | --- | --- | --- |
 | CPU/focused/M2-M3 regression | PASS25/25, source_drift=false, binary_drift=false | validation-06/summary.json and sealed-inputs.json |
-| RAII/group/trim/CPU cycles | PASS183 checks; copy/move/reset/generation/late destruction, no implicit IO, grace/reacquire, dirty/edit/keep, budgets, cancel/late completion,20 cycles, remount/shutdown | validation-06 AssetResidencySmoke output |
+| RAII/group/trim/CPU cycles | PASS183 final stdout checks (JSON records182 before its successful receipt-write assertion); copy/move/reset/generation/late destruction, no implicit IO, grace/reacquire, dirty/edit/keep, budgets, cancel/late completion,20 cycles, remount/shutdown | validation-06 AssetResidencySmoke output |
 | Registry / registration / persistence | PASS259 /52 /111; original OOM matrices and52/110 semantic assertions retained; persistence adds cleanup assertion | validation-06 individual receipts/logs |
 | M3 single-flight regression | PASS1224 checks;1000 owner-queued waiters =1 prepare/1 integrate/1 commit | validation-06 AssetLoadPipelineSmoke output |
 | Actual M4 GPU residency | PASS20 cycles,110 GBV frames, errors0/warnings313; shared B, Material V1, dynamic+retired cycles, persistent mesh alias, payload/native retirement | gpu-06/receipt.json and native/run-24470621231900/asset-residency-gpu.json |
@@ -161,6 +161,7 @@ The module guard is unchanged. Exact pins do not establish universal desktop-mod
 ## Outcomes / Resume Protocol
 
 M4 all six criteria PASS. Independent source/diff/architecture review and current native evidence complete; preserve the explicit limits above.
-Checkpoint identity will be appended after the authorized local save; final aggregator requires it. No push, no M5 reading/implementation.
+Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`; F-root code-checkpoint.json links it to the final Engine/suite identities.
+Subsequent identity-record changes are Markdown only; the final aggregator checks checkpoint ancestry and unchanged production/test source. No push, no M5 reading/implementation.
 On restoration: AGENTS.md, README.md, progress.md, m4-residency-eviction.md, this report, checkpoint/source status and final-native-acceptance.json.
 Default action is STOP AT M4. Any future milestone requires new explicit authorization; historical M2/M3 pause/handoff text is not current capability state.

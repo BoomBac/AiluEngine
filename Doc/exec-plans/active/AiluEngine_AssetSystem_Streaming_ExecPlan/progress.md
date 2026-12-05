@@ -3,7 +3,7 @@
 ## Current Milestone
 
 **M4 — PASS (2026-12-05); STOPPED AT M4.** All six residency/eviction criteria passed; M0–M3 remain accepted.
-Current implementation/evidence: m4-residency-eviction.md and m4-validation.md. Local checkpoint identity is recorded at the end after saving.
+Current implementation/evidence: m4-residency-eviction.md and m4-validation.md. Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`.
 Resumed HEAD424471d0; accepted M3 code31b5ffaa and identity e67b4185 were verified ancestors with only subsequent docs commits at resume.
 Initial local CMakePresets.json/untracked CMakeUserPresets.json and junctions are preserved/excluded from production. No reset/checkout or push.
 M5+ remains unread/unimplemented and USER HOLD. Current source, not old M2/M3 pause text below, is authoritative.
@@ -312,4 +312,6 @@ Default to context restoration and STOP. Only new explicit authorization permits
 - Failures remain in m4-validation.md: compile/fixture cleanup/alias attempts, original Editor startup timeout unresolved, diagnostic plugin-port errors and analyzer calibration.
   Existing process-local Blender port override used with plugin active; original manifest precisely restored. No unrelated native process touched.
 - Root/core/consumer source/diff/architecture review PASS; original assertions/MT/jobs/asyncPSO/reload/module guard retained; no third-party source edits.
-- Save the local checkpoint, complete independent sealed rehash/checkpoint aggregation, then STOP AT M4. No push; M5+ remains held/unread.
+- Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`. Identity-record changes afterward are documentation only.
+- Independent finalizer checks all source/binary/input/driver hashes and checkpoint identity; final-native-acceptance.json is the machine-readable receipt.
+- STOPPED AT M4. No push; M5+ remains held/unread. Only the original two local isolation presets remain dirty/untracked.
