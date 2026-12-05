@@ -346,7 +346,9 @@ namespace Ailu::Editor
                     EAutomationValueType::kString, true);
                 descriptor._input_schema.AddParam("element_guid", "Authored target GUID for click/focus.", EAutomationValueType::kGuid);
                 descriptor._input_schema.AddParam("direction", "navigate only: previous/next/up/down/left/right.", EAutomationValueType::kString);
-                descriptor._input_schema.AddParam("run_id", "Required active run identity; outside-run omission is explicit.", EAutomationValueType::kString);
+                descriptor._input_schema.AddParam("run_id", "Required active caller run ID; outside-run omission is explicit.", EAutomationValueType::kString);
+                descriptor._input_schema.AddParam("run_instance", "Required opaque instance token from active gameplay.status; unique on every Start.",
+                    EAutomationValueType::kGuid);
             }
             for (auto &parameter : descriptor._input_schema._params)
             {
@@ -373,7 +375,14 @@ namespace Ailu::Editor
             }
             if (descriptor._name == "ui.inspect")
             {
-                registry.Register(method, std::move(descriptor), InspectRuntime);
+                registry.Register(method, std::move(descriptor), [session](EditorAutomationContext &context, const AutomationObject &arguments)
+                {
+                    if (session != nullptr && session->IsStepInProgress())
+                    {
+                        return AutomationResult::Fail("not_ready", "UI inspection requires a completed gameplay step");
+                    }
+                    return InspectRuntime(context, arguments);
+                });
             }
             else if (descriptor._name == "ui.validate_layout")
             {
@@ -1080,7 +1089,11 @@ namespace Ailu::Editor
 {
     AutomationResult AutomationUIService::Interact(EditorAutomationContext &, const ObjectValue &arguments, GameplayRunSession *session)
     {
-        if (!UIFields(arguments, {"widget_handle", "element_guid", "expected_layout_revision", "action", "direction", "run_id"}) ||
+        if (session != nullptr && session->IsStepInProgress())
+        {
+            return AutomationResult::Fail("not_ready", "UI interaction requires a completed gameplay step");
+        }
+        if (!UIFields(arguments, {"widget_handle", "element_guid", "expected_layout_revision", "action", "direction", "run_id", "run_instance"}) ||
             !arguments.contains("widget_handle") || !arguments.contains("expected_layout_revision") || !arguments.contains("action"))
         {
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Full widget_handle, expected_layout_revision and action are required");
@@ -1130,9 +1143,10 @@ namespace Ailu::Editor
         if (in_run)
         {
             if (!arguments.contains("run_id") || !arguments.at("run_id").IsString() || arguments.at("run_id").AsString() != session->Status()._run_id ||
-                session->RuntimeScene() == nullptr)
+                !arguments.contains("run_instance") || !arguments.at("run_instance").IsString() ||
+                arguments.at("run_instance").AsString() != session->Status()._run_instance || session->RuntimeScene() == nullptr)
             {
-                return AutomationResult::Fail("run_identity_conflict", "Interaction must match this run and its actual runtime Scene");
+                return AutomationResult::Fail("run_identity_conflict", "Interaction must match this exact run instance and its actual runtime Scene");
             }
             UI::GameUIObservationRequest ownership;
             ownership._scene = session->RuntimeScene();
@@ -1145,10 +1159,13 @@ namespace Ailu::Editor
                 return AutomationResult::Fail(checked._reason, "Interaction Widget does not belong to this run");
             }
         }
-        else if (arguments.contains("run_id"))
+        else if (arguments.contains("run_id") || arguments.contains("run_instance"))
         {
             return AutomationResult::Fail(AutomationErrors::kGameplayNotRunning, "No matching active run");
         }
+        const String request_run_id = in_run ? session->Status()._run_id : String{};
+        const String request_run_instance = in_run ? session->Status()._run_instance : String{};
+        const u64 request_step = in_run ? session->CurrentStep() : 0u;
         const auto receipt = service->Interact(request);
         return AutomationResult::Ok(Value(ObjectValue{{"receipt_id", Value(std::to_string(receipt._receipt_id))},
             {"applied", Value(receipt._applied)}, {"consumed", Value(receipt._consumed)}, {"blocking", Value(receipt._blocking)},
@@ -1156,19 +1173,26 @@ namespace Ailu::Editor
             {"target", UIElementHandle(receipt._target)}, {"hit", UIElementHandle(receipt._hit)}, {"focus", UIElementHandle(receipt._focus)},
             {"window_point", UIVector(receipt._window_point)}, {"layout_revision", Value(std::to_string(receipt._layout_revision))},
             {"frame_index", Value(std::to_string(receipt._frame_index))}, {"execution", Value("synchronous_owner_input_route; no frame advancement")},
-            {"run_id", in_run ? Value(session->Status()._run_id) : Value(nullptr)},
-            {"applied_step", in_run ? Value(std::to_string(session->CurrentStep())) : Value(nullptr)}}));
+            {"run_id", in_run ? Value(request_run_id) : Value(nullptr)},
+            {"run_instance", in_run ? Value(request_run_instance) : Value(nullptr)},
+            {"applied_step", in_run ? Value(std::to_string(request_step)) : Value(nullptr)}}));
     }
 
     AutomationResult AutomationUIService::AssertOne(EditorAutomationContext &, const ObjectValue &assertion, const GameplayRunSession &session)
     {
-        if (!UIFields(assertion, {"type", "run_id", "scene_guid", "scene_revision", "step_index", "widget_handle", "element_guid", "visible", "focused",
-                                  "text", "value", "tolerance", "units", "layout_revision", "frame_index", "event_type", "after_sequence", "receipt_id"}) ||
+        if (session.IsStepInProgress())
+        {
+            return AutomationResult::Fail("not_ready", "UI assertions require a completed gameplay step");
+        }
+        if (!UIFields(assertion, {"type", "run_id", "run_instance", "scene_guid", "scene_revision", "step_index", "widget_handle", "element_guid",
+                                  "visible", "focused", "text", "value", "tolerance", "units", "layout_revision", "frame_index",
+                                  "event_type", "after_sequence", "receipt_id"}) ||
             !assertion.contains("type") || !assertion.at("type").IsString() || !assertion.contains("run_id") || !assertion.at("run_id").IsString() ||
+            !assertion.contains("run_instance") || !assertion.at("run_instance").IsString() ||
             !assertion.contains("scene_guid") || !assertion.at("scene_guid").IsString() || !assertion.contains("step_index") ||
             !assertion.contains("scene_revision") || !assertion.contains("widget_handle"))
         {
-            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "UI assertions require explicit type/run/scene/revision/step/Widget identities");
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "UI assertions require type/run/run_instance/Scene/revision/step/Widget identities");
         }
         u64 step = 0u, scene_revision = 0u;
         if (!UIUnsigned(assertion.at("step_index"), step, true) || !UIUnsigned(assertion.at("scene_revision"), scene_revision, true))
@@ -1177,10 +1201,11 @@ namespace Ailu::Editor
         }
         const auto *scene = session.RuntimeScene();
         const auto &status = session.Status();
-        if (scene == nullptr || assertion.at("run_id").AsString() != status._run_id || assertion.at("scene_guid").AsString() != status._scene_guid ||
+        if (scene == nullptr || assertion.at("run_id").AsString() != status._run_id ||
+            assertion.at("run_instance").AsString() != status._run_instance || assertion.at("scene_guid").AsString() != status._scene_guid ||
             step != status._step_index || scene_revision != scene->EditRevision())
         {
-            return AutomationResult::Fail("run_identity_conflict", "UI assertion does not match the current actual run/Scene/step");
+            return AutomationResult::Fail("run_identity_conflict", "UI assertion does not match the current actual run instance/Scene/step");
         }
         auto *service = UI::GameUIService::Get();
         UI::GameUIHandle handle;
@@ -1203,7 +1228,8 @@ namespace Ailu::Editor
                 {"message", Value(std::move(message))}}));
         };
         const String type = assertion.at("type").AsString();
-        std::set<String> allowed{"type", "run_id", "scene_guid", "scene_revision", "step_index", "widget_handle", "layout_revision", "frame_index"};
+        std::set<String> allowed{"type", "run_id", "run_instance", "scene_guid", "scene_revision", "step_index", "widget_handle",
+                                 "layout_revision", "frame_index"};
         if (type == "ui_widget_visible")
         {
             allowed.insert("visible");

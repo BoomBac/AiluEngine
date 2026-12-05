@@ -131,7 +131,8 @@ def Element(widget, name):
 
 def Assertion(snapshot, widget, kind, **extra):
     status = snapshot['status']
-    return dict(type=kind, run_id=status['run_id'], scene_guid=status['scene_guid'], scene_revision=status['scene_revision'],
+    return dict(type=kind, run_id=status['run_id'], run_instance=status['run_instance'], scene_guid=status['scene_guid'],
+                scene_revision=status['scene_revision'],
                 step_index=status['step_index'], widget_handle=widget['handle'], **extra)
 
 
@@ -340,7 +341,7 @@ def RuntimeAcceptance(rpc, native, identity, report, output):
         SaveJson(output / 'report.json', report)
         semantic = rpc.Call('ui.interact', dict(widget_handle=handle, element_guid=button['guid'],
                                              expected_layout_revision=widget['layout']['layout_revision'], action='pointer_click',
-                                             run_id=snapshot['status']['run_id']))
+                                             run_id=snapshot['status']['run_id'], run_instance=snapshot['status']['run_instance']))
         assert semantic['applied'] and semantic['clicked'] and semantic['execution'].startswith('synchronous_owner_input_route'), semantic
         report['runtime']['semantic'] = semantic
         SaveJson(output / 'report.json', report)
