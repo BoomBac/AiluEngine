@@ -2,13 +2,11 @@
 
 ## Scope and current evidence
 
-Current gate: M3 NOT_PASS. Approved independent shared provenance and the actual source/binary contexts are in progress.md and task receipts.
-Own baseline wrapper build and Trim86/Preview140 CPU checks passed. Native sampled rendering fix1c9ab51c also compiled/linked successfully.
-Actual05 validates Sprite42.041% area, five distinct3D walking PNGs and independent pose/manifest/hash/read checks, then crashes in Scene bounds
-following successful public Mesh Recipe. Original05 FAIL is retained; abnormal process/session cleanup and runtime restoration have separate receipts.
-Integration430d9c86 supplies derived skeletal bounds synchronization; exact-x application and fresh affected bounds regression are pending validation.
-Repair/replay, normal cold reload and actual saved-project Cook still need completion. All acceptance processes run in the background.
-Do not interpret CPU metadata-only Mesh binding as handler/GPU loading, or partial capture correctness as the final M3 gate.
+Current gate: owner validation COMPLETE, Integration M3 gate PENDING. CompiledHEAD3b6d832e; final acceptance updates are documentation only.
+NativeTrim86 remains in original169/Engine9486context; currentAdapter149 and actualfresh/cold/publicroots/Cook use final3b6d binary context.
+Actual55PNG/11sets have numerical/pixel and separate native-image review; actualCook02 covers5Clips/Mesh/Skeleton from the saved project.
+All validation ran in background and normal finalprocesses exited/restored their ownruntime/session. Originalfailures including05crash remain.
+See m3-acceptance.md for full evidence/context/limitations and M3-HANDOFF.md for resume. No more feature/test extension before finalreview.
 
 ## Public entrypoints
 
@@ -41,10 +39,10 @@ Completed requests retain plain metadata, not the scene/mesh clone/camera/target
 One active/retiring job prevents overlapping ownership. Up to8 result receipts are retained; eviction does not delete evidence files.
 
 The native Clip preview reuses AnimationClipPreview, SkeletonAnimationBinding, CPU skinning and AssetPreviewViewport3D.
-The actual04 render fix is source-prepared, NOT_BUILT: advance only the private CPU cache generation, retrieve its exact completed VB,
+The actual04 render fix is implemented and verified by distinct native PNGs: advance only the private CPU cache generation, retrieve its exact completed VB,
 and use existing DrawIndexed with original indices/material. Clear the borrowed override before cache/mesh destruction.
 BeginCpuFrame never changes the global runtime skinning owner; absent output refuses a successful sampled capture.
-Actual04 Sprite area FAIL also requires final camera matrix recalculation; 3D static PNG FAIL remains separate from passed pose/transport.
+Final camera matrix recalculation passes the unchanged Sprite2% area rule; actual04 area/staticPNG failures remain historical and separate.
 Sprite preview owns a separate Scene/Camera and uses the existing Sprite render feature and capture submission.
 Neither path swaps SceneMgr's active Scene, calls the user Scene Update, runs unknown Lua, or advances its Animator/event clock.
 

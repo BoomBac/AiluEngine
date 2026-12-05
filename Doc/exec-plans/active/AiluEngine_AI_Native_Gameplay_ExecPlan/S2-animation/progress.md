@@ -475,3 +475,18 @@ whilepreservingalloriginalpair-only/retainedRef/fullcomponentUndo assertions. Th
 Userexplicitlyrequiresbackgroundacceptance: allsubsequentnative/MCP useCREATE_NO_WINDOW andhidden-compat (nativekWindow_Hidden), taskresource locks.
 NextonlyEditor+PreviewAdapterincrement withEngine dependency, freshaffectedadapterCPU; Trim86originalcontextreused. NoextraConfigure/fulloldtests.
 ThenbackgroundfreshpublicRecipe/cold/actualsavedprojectCook; M3NOTPASS andallprevious01..05failureskept.
+
+
+## M3 owner validation complete / final Integration gate requested
+
+Compiled3b6d832e, shared430applieda988plus9priorpostimages. Finalbuild-bounds-own-01 PASS; affectedAdapter149PASS, originalTrim86retained169/Engine9486.
+Backgroundfresh06 main695/195/raw697/196 PASS; cold01 main321/79/raw323/80 PASS; actualnormalEditor/MCPexit0/runtime restored/baseunchanged/sessionabsent.
+Final11sets/55nativePNG independentpose/pixel+all11sheetvisualreview completed in final-public-visual-audit-01.json. No transport-onlyvisualclaim.
+ActualCook01 valid14node/3Clip defaultScene closure FAILunchanged>=4Clip becauseunusedtrim/Blendnotrooted; originalfailuregraph/logkept.
+OfflineadditionalAssetsprep is explicitlyfixtureNOTpublicPASS. FocusedbackgroundexistingMCP rootsget/set[]/get/set3/get realdelete/add/readbackPASS,
+main23/8/raw25/9, sourceAssets/Scene bytesunchangedthroughnormalclose, finalConfig55ff5ee7. actualprojectCook02 PASS60checks/5Clip/1Mesh/1Skeleton/17nodes,
+everypackage-requiredrecordandtyped5AnimationPayload, originalsourcebytesunchanged. No compile/preview/replay repeated for packaging configuration.
+Currentacceptance/handoff/guideupdates docs-only; exactsource/shared10paths/binary/runner/receipts frozen in final-owner-freeze-01.json.
+Alloriginal01..05/Cook01 failures and05abnormal latecleanup kept; laternormal06/cold areseparatefixedsourceevidence. M1/M2acceptedcontextsunchanged.
+Userbackgroundconstraint remains: CREATE_NO_WINDOW+hidden-compat+wrapperlocks/exactownsession. CPU/GPU/Desktopreleased, noownnativeprocess.
+Stopimplementation/testing now; awaitIntegrationindependentM3gate, thenonlystatusdocs/notify. S4notstarted. No stash/reset/clean/merge/push.
