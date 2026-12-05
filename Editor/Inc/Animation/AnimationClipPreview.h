@@ -3,8 +3,11 @@
 #include "Animation/Skeleton/SkeletonAnimationBinding.h"
 #include "Animation/SkinningSystem.h"
 #include "Animation/AssetPreviewViewport3D.h"
+#include "Animation/AnimationPreviewSample.h"
 #include "Animation/BlendSpace.h"
 #include "Framework/Core/SmartPtr.h"
+
+#include <span>
 
 namespace Ailu::Render
 {
@@ -27,6 +30,9 @@ namespace Ailu::Editor
         void SetBlendSpaceInput(Vector2f input, bool render = true);
         void SetMesh(Render::SkeletonMesh *mesh);
         void SetTime(f32 time);
+        void SetEvaluation(const AnimationEvaluation &evaluation, std::span<const AnimationPreviewClip> clips, f32 actual_seconds);
+        void SetFramingBounds(const AABB &bounds) { _viewport.SetFramingBounds(bounds); }
+        bool ReadCamera(AssetPreviewCameraSnapshot &out) const { return _viewport.ReadCamera(out); }
         void RefreshRootMotionTrajectory();
         void SetShowSkeleton(bool show_skeleton);
         void SetShowGrid(bool show_grid);
@@ -67,6 +73,9 @@ namespace Ailu::Editor
         void DrawSkeletonOverlay(Render::CommandBuffer *command_buffer, const Matrix4x4f &world_matrix,
                                  const Vector3f &center, const Vector3f &extents);
 
+        bool _has_external_evaluation = false;
+        AnimationEvaluation _external_evaluation;
+        Vector<AnimationPreviewClip> _external_clips;
         AnimationClip *_clip = nullptr;
         BlendSpaceAsset *_blend_space = nullptr;
         Vector2f _blend_space_input = Vector2f::kZero;

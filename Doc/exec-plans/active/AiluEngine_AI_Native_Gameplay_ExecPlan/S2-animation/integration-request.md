@@ -633,3 +633,48 @@ and return all discovered take/mesh/skeleton identities, requiring later explici
 Do not change importer/AssetDocument/BuildAssetGraph shared code speculatively. Existing handler deps should cover new real Clip; any actual missing closure gets a precise followup.
 Contact Sheet is external CLI composition from real captured PNGs; no engine texture-pack module, no generated placeholder/AI image.
 M3 all compile/native/capture/visual/public-Cook workflow remain NOT_RUN. Only source/static preparation currently authorized resource-wise.
+
+
+### IR011 final domain interface / source-only checkpoint (2026-12-05)
+
+The earlier proposed preview schema above is superseded by these actual registered fields:
+`animation.preview`: required project_guid,asset_guid,expected_revision,expected_snapshot_revision,times,units=s|normalized;
+optional state (required for Controller),parameters[{name,type=float|int|bool|trigger,value}],blend_position[x,y] (direct BlendSpace),
+loop=false,skeleton_guid,mesh_guid,resolution[width,height]. No arbitrary output path or caller-generated request ID.
+`animation.preview_status/preview_cancel`: required project_guid,request_id.
+`animation.preview_read`: required project_guid,request_id,sample_index; optional max_bytes1..8MiB.
+One active/retiring job,8retained receipts,8samples,8Mi total pixels,32..1024 dimensions,60s owner timeout,128 dependencies,256 receipt joints.
+Controller time is the actual private state clock; its native state speed is preserved. Motion values include normalized_time so phase is not called seconds.
+Preview never updates a Scene clock/Controller transition/Lua or live Animator. Default loop=false explicitly retains the terminal pose/frame.
+3D uses existing AnimationClipPreview native binding/skinning/RT, with a fixed conservative union of requested sampled skin bounds.
+2D uses existing RenderPipeline::SubmitCapture owning a dedicated Scene/orthographic camera, native SpriteRenderPass and ImageCaptureService.
+Sprite forces the existing deferred Camera route because SpriteRenderFeature excludes forward views; no new renderer/Shader/global recorder.
+Each used source/Clip/Controller/Blend/Skeleton/Mesh/Sprite/Texture pins object+edit+published+dirty and rechecks before rendering/completion/read.
+Dirty working copies are observed without saving or mutation. Completed receipts release owning refs but retain identities for stale-read rejection.
+Token expires before cancel/resource release. Queued Sprite callbacks capture only owning render values and a weak token, never service/job references.
+A cancelled in-flight capture retires without waiting on the RPC thread. Source PNG/metadata evidence is never recursively deleted.
+Capture completion is transport evidence only; numerical and visual acceptance remain independent NOT_RUN until actual verification.
+Integration owns EditorApp.h, Launcher/EditorAppProjectHandoff.cpp and the additional EditorApp.cpp complete-type include-only requirement.
+
+Exact new targets requested (2 total, no third sample-only target):
+- AnimationClipTrimSmoke: Test/AnimationClipTrimSmoke.cpp, existing Engine link/configuration/runtime-copy contract, no Editor source dependency.
+- AnimationPreviewAutomationSmoke: Test/AnimationPreviewAutomationSmoke.cpp + existing vfx_authoring_sources + these6 domain source files:
+  Editor/Src/Animation/AnimationPreviewSample.cpp; Editor/Src/Automation/AutomationAnimationPreviewService.cpp;
+  Editor/Src/Animation/AnimationClipPreview.cpp; Editor/Src/Animation/AssetPreviewViewport3D.cpp;
+  Editor/Src/Render/AssetPreviewMaterial.cpp; Editor/Src/Common/CameraControllers.cpp.
+  Test/AnimationPreviewSampleFixture.h includes the existing AnimationRuntimeFixture.h and supplies CPU value/oracle cases.
+  Fixture defines Ailu::Editor::g_pCommandMgr=nullptr with Common/Undo.h, matching the existing VFX/Animation adapter closure.
+  Do not add Physics/UI M3 sources or modify old M1/M2 targets. Use existing ailu_configure_test_target + Engine copy/runtime dependencies.
+Both targets require fresh manifest.tests descendants and --expected-tests. Source-ready does not mean built or tested.
+The adapter covers public trim/revision/fresh-target/permission/BuildAssetGraph references and preview public capability/parser/shutdown;
+no Application is created by the CPU fixture, so actual GPU/project/dirty/cancel/read assertions remain the real public MCP workflow.
+INT32 input finding: IsInt plus AsFloat range check before cast (signed32 integers are exact in f64); UINT64_MAX/max-1 reject, valid -1 parses.
+
+`animation.import` domain capability is intentionally scoped: project_guid + source_uri(project://*.fbx), dedicated otherwise empty project asset directory,
+source1..128MiB, all existing assets clean, no existing registered output in the directory. It calls the existing ImportResource with
+animation|skeleton, import_all_animation_stacks=true and is_copy=false; returns every take/Skeleton identity and requires later explicit Clip GUID.
+No mesh/material import: existing no-material mesh flow still loads external textures through embedded-material construction.
+This source boundary finding is sent to Integration; shared importer expansion is not self-authorized.
+No implicit first take, no arbitrary external path, no forced save of dirty working copies, and no atomic rollback claim for the existing multi-output importer.
+Incomplete import returns exact discovered outputs/source hash and rollback_claimed=false, retaining all diagnostic evidence.
+Actual fresh project import/preview/controlled repair/save/cold reload/Cook/contact-sheet acceptance remains NOT_RUN.

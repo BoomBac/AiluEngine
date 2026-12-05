@@ -19,6 +19,19 @@ namespace Ailu::UI { class Image; }
 
 namespace Ailu::Editor
 {
+    struct AssetPreviewCameraSnapshot
+    {
+        Vector3f _position = Vector3f::kZero;
+        Vector3f _target = Vector3f::kZero;
+        Vector3f _forward = Vector3f::kForward;
+        Vector3f _model_center = Vector3f::kZero;
+        f32 _vertical_fov_degrees = 60.0f;
+        f32 _near_plane = 0.001f;
+        f32 _far_plane = 1000000.0f;
+        u32 _width = 0u;
+        u32 _height = 0u;
+    };
+
     class AssetPreviewViewport3D
     {
     public:
@@ -28,6 +41,9 @@ namespace Ailu::Editor
         bool SetViewportSize(Vector2f size);
         void SetMesh(Render::Mesh *mesh);
         void SetPreviewBounds(const AABB &bounds);
+        // Optional conservative bounds for a fixed sample set; ordinary Editor previews retain their existing default framing.
+        void SetFramingBounds(const AABB &bounds);
+        bool ReadCamera(AssetPreviewCameraSnapshot &out) const;
         void SetMaterial(Render::Material *material);
         void SetOverlayCallback(OverlayCallback callback) { _overlay_callback = std::move(callback); }
         void SetShowGrid(bool show_grid);
@@ -68,6 +84,8 @@ namespace Ailu::Editor
         OverlayCallback _overlay_callback;
         OrbitCameraController _orbit_controller;
         AABB _preview_bounds;
+        AABB _framing_bounds;
+        bool _has_framing_bounds = false;
         Vector2f _viewport_size{360.0f, 300.0f};
         bool _camera_initialized = false;
         bool _show_grid = true;

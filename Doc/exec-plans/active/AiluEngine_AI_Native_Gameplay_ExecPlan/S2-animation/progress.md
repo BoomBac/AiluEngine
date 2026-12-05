@@ -21,7 +21,7 @@ Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
 | M2 | Runtime observation, events and assertions | PASS approved_shared_commit; Integration5a3285a1 accepts085b08a2 / compiled2ec26656 / shared07155439 |
-| M3 | Preview/domain loop | IMPLEMENTING; trim/native fixture source-prepared, preview lifecycle IR011 pending; all M3 compile/runtime/capture NOT_RUN |
+| M3 | Preview/domain loop | IMPLEMENTING; trim/import/preview/CPU+adapter fixtures source-prepared; IR011 exact owner/CMake closure requested; all M3 compile/runtime/capture NOT_RUN |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
 S0 release `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; suite baseline ef805796 and required fix005b8850 are ancestors, never reset targets.
@@ -320,3 +320,17 @@ Preview existingAnimationClipPreview owns cloned preview mesh/pose and AssetPrev
 ViewCaptureService captures current Scene/Game/camera only, so preview must submit its actual isolated RT via existing ImageCaptureService.
 Existing VFX preview owner pattern is EditorAppProjectHandoff Tick/BeforeRender/Shutdown; Registry retains handlers through Finalize and is not a safe sole GPU owner.
 IR011 proposes analogous domain-owned animation preview service plus minimal shared EditorApp/CMake lifecycle, not a global manager or renderer rewrite.
+
+
+## M3 domain source checkpoint (2026-12-05)
+
+Native trim checkpoint3b3c0eb6 remains source-only. Added domain public trim + constrained all-take FBX animation/Skeleton import,
+CPU native Clip/Controller/BlendSpace sampler, existing ClipPreview external-evaluation/fixed-framing extension and an Editor-owned async preview service.
+New Automation fixture includes independent5-time pose/Sprite/loop/typed-state/Blend weights and running-Animator noninterference checks;
+public trim preserves source/revisions/fresh target, ordinary persisted dependency extraction, permission and preview parser/shutdown checks.
+Integration input review found u64-to-int32 wrap; repaired in the same pre-build source batch with UINT64_MAX/max-1/-1 regression cases.
+Source audit corrected Camera::Size (full orthographic width), actual Sprite deferred routing, AABB API and native clock/normalized metadata.
+Exact2-target source closure and actual RPC schemas are appended to integration-request.md IR011; shared hooks/CMake remain Integration-owned.
+No M3 wrapper build/native/Editor/MCP/capture/visual/Cook test has run. Managed presets, accepted M1/M2 evidence and original failures stay intact.
+Next: domain source review/freeze receipt; obtain precise approved self-contained IR011 shared SHA, verify provenance, then coordinate only necessary wrapper/build-debug
+and new native/adapter/public M3 validation. Do not use accepted M2 binaries as proof of new source. M3 remains NOT_PASS.
