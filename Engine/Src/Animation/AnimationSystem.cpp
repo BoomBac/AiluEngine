@@ -757,7 +757,7 @@ namespace Ailu::ECS
                     if (clip != nullptr)
                         sprite_binding.Resolve(clip_id, clip);
                 }
-                runtime._sprite_bound = sprite_binding.Evaluate(runtime._evaluation, *sprite_renderer);
+                runtime._sprite_bound = sprite_binding.EvaluateBinding(runtime._evaluation, *sprite_renderer);
             }
         }
 

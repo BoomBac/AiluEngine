@@ -12,6 +12,11 @@ namespace Ailu
         _blend_spaces[asset_id] = blend_space;
     }
 
+    void AnimationController::Update(AnimationInstance &instance, f32 delta_time) const
+    {
+        Update(instance, delta_time, nullptr);
+    }
+
     void AnimationController::Update(AnimationInstance &instance, f32 delta_time, AnimationControllerObservation *observation) const
     {
         if (observation != nullptr)

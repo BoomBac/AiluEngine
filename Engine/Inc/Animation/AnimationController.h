@@ -23,7 +23,8 @@ namespace Ailu
         void BindBlendSpace(const Guid &asset_id, const BlendSpaceAsset *blend_space);
         void ClearBlendSpaces() { _blend_spaces.clear(); }
 
-        void Update(AnimationInstance &instance, f32 delta_time, AnimationControllerObservation *observation = nullptr) const;
+        void Update(AnimationInstance &instance, f32 delta_time) const;
+        void Update(AnimationInstance &instance, f32 delta_time, AnimationControllerObservation *observation) const;
         AnimationEvaluation Evaluate(const AnimationInstance &instance) const;
 
     private:
