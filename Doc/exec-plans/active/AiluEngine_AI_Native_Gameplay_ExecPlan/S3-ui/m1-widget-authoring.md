@@ -48,12 +48,36 @@ slot 属于父容器语义：Canvas anchors/offset/pivot 等以真实 `CanvasSlo
 
 ## Validation / Acceptance Criteria
 
-- [ ] 通过真实公开 Automation 从零创建 HUD + PauseMenu WidgetAsset，包含嵌套容器、基础控件、真实纹理/样式字段；在 WidgetEditor 打开、继续编辑和保存，重开后结构/属性/GUID 一致。
-- [ ] Patch 局部文本、slot、reparent、reorder、add/remove，未改节点 GUID 稳定；Undo/revision/dirty conflict 真实有效，非法修改不会部分提交。
-- [ ] 无效 class/child/slot/资源、重复 GUID、非有限尺寸、树深/数量限制、路径 traversal 等有结构化错误；预览不写资产，失败无残留。
-- [ ] 绑定 Scene HUD 后 Play 由既有 GameUIService 创建真实实例，源资产独立；BuildAssetGraph 正确收集 Widget 与纹理/字体依赖，元素 GUID 不当资产引用，保存后 reload。
-- [ ] 相关 GameUIRuntimeSmoke、Asset/BuildAssetGraph/Script/Widget editor smoke、公开 Automation 创建/Patch 证据、build-debug PASS。涉及现有 Editor UI 修改时按主题规则验收；未执行的既有 M4.A 不继承为通过。
+- [x] 通过真实公开 Automation 从零创建 HUD + PauseMenu WidgetAsset，包含嵌套容器、基础控件、真实纹理/样式字段；在 WidgetEditor 打开、继续编辑和保存，重开后结构/属性/GUID 一致。
+- [x] Patch 局部文本、slot、reparent、reorder、add/remove，未改节点 GUID 稳定；Undo/revision/dirty conflict 真实有效，非法修改不会部分提交。
+- [x] 无效 class/child/slot/资源、重复 GUID、非有限尺寸、树深/数量限制、路径 traversal 等有结构化错误；预览不写资产，失败无残留。
+- [x] 绑定 Scene HUD 后 Play 由既有 GameUIService 创建真实实例，源资产独立；BuildAssetGraph 正确收集 Widget 与纹理/字体依赖，元素 GUID 不当资产引用，保存后 reload。
+- [x] 相关 GameUIRuntimeSmoke、Asset/BuildAssetGraph/Script/Widget editor smoke、公开 Automation 创建/Patch 证据、build-debug PASS。涉及现有 Editor UI 修改时按主题规则验收；未执行的既有 M4.A 不继承为通过。
 
 ## Outcomes / Resume Protocol
 
 交付领域 factory/asset authoring adapter、validator、Patch、binding 与测试，记录实际 schema/allowlist 和 shared requests。更新 S3 progress，独立 commit，M1 PASS 后 M2。
+
+## Final M1 Acceptance Receipt
+
+Domain gate PASS, `validation_context=approved_glue`; shared source/test/CMake hunks are excluded from the domain commit.
+- Public create/Patch/preview/conflicts/save and actual HUD binding: m1-editor-20261204-17; native helper final102 and WidgetAuthoring final76.
+- Actual Light/Dark HUD Inspector keyboard/Undo/Redo/Save/reimport: -17; independent Editor cold open and repeat: -18.
+- Actual PauseMenu Light/Dark native open/edit/Undo/Redo/Save: -19; independent process -20 compares both persisted full trees/GUIDs.
+- Actual Application/GPU owner and public HUD Play instance/lifecycle: native-owner-20261204-05 PASS38; graph-negative01 exit0; existing asset/script/runtime regressions as progress.md.
+- Affected-theme assessment: m1-theme-native-assessment-20261204-01.json. Raw original PNG ROI presence/geometry PASS; earlier tool-preview missing-control conclusions withdrawn. No renderer/cache/thread workaround remains.
+- Final full wrapper build-debug: m1-build-debug-20261204-03.log exit0. Source/binary/glue freeze: m1-freeze-20261204-02.
+- Native Undo back to saved content previously restored revision without source data. The domain fix calls existing SyncRuntimeFromWorking in that branch; independent native/cold checks verify the complete tree and clean state.
+
+Text fonts currently use native font roles/styles, without a persisted font-asset GUID field; no phantom font dependency was invented.
+M2 multi-resolution/layout revision/routed game input and S4 Cook/Player remain separate gates.
+
+## Review follow-up (M1 REOPENED)
+
+Commit ab52b7b5 remains the historical domain delivery. Integration found raw-this copied-publication lifetime and invalid staged parent GUID gaps.
+Both repairs are implemented; exact approved S3-IR-004 real joined Editor harness is applied as temporary glue.
+Focused CPU120, actual owner42, WidgetEditor lifecycle69 and default Debug all PASS; Integration re-review remains pending. Previous native/visual receipts remain valid for their frozen source and are not repeated as proof of the new lifetime behavior.
+M2 implementation stays held until Integration completes re-review.
+
+Validation policy: batch related edits then compile only when needed; use the smallest direct defect regression first. Do not repeat unaffected passing
+smokes/full Debug/native GUI/captures. Add checks only for new edits, failures or concrete unresolved risks; preserve source/binary identity and independent gates.

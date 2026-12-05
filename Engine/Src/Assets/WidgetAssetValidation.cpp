@@ -118,7 +118,8 @@ namespace Ailu
                 if (children.Empty())
                     return true;
                 if (IsDerivedFrom(element_type, UI::Text::StaticType()) || IsDerivedFrom(element_type, UI::Image::StaticType()) ||
-                    IsDerivedFrom(element_type, UI::ProgressBar::StaticType()))
+                    IsDerivedFrom(element_type, UI::ProgressBar::StaticType()) || IsDerivedFrom(element_type, UI::Slider::StaticType()) ||
+                    IsDerivedFrom(element_type, UI::CheckBox::StaticType()))
                     return Fail(_diagnostics, _asset_path, path + "._children", "WIDGET_LEAF_CHILDREN_INVALID", type_name, "empty child array",
                                 "This leaf control does not render children; place sibling controls in a Canvas or LinearBox");
                 if (IsDerivedFrom(element_type, UI::Border::StaticType()) && children.Size() > 1u)

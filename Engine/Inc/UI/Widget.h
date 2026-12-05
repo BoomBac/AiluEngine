@@ -35,6 +35,15 @@ namespace Ailu
         };
 
 
+        // Native value stamp; not serialized. Revision/frame identify the first completed boundary for the current layout inputs.
+        struct WidgetLayoutStamp
+        {
+            u64 _revision = 0u;
+            u64 _frame_index = 0u;
+            bool _ready = false;
+            bool _has_frame_index = false;
+        };
+
         ASTRUCT()
         struct SlotItemData
         {
@@ -81,6 +90,8 @@ namespace Ailu
             bool NeedsUpdate() const { return _update_mode == EWidgetUpdateMode::kEveryFrame || _is_update_dirty; }
             void RequestUpdate() { _is_update_dirty = true; }
             void Update(f32 dt);
+            [[nodiscard]] WidgetLayoutStamp CompletedLayout() const;
+            [[nodiscard]] bool HasCurrentFrameLayout() const;
             void PostUpdate(f32 dt);
             void Render(UIRenderer &r);
             void InvalidatePaint(EUIInvalidationReason reason, UIElement *source = nullptr);
@@ -173,6 +184,11 @@ namespace Ailu
             UIElement *_last_invalidation_source = nullptr;
             EUIInvalidationReason _last_invalidation_reasons = EUIInvalidationReason::kNone;
             u64 _invalidation_count = 0u;
+            u64 _layout_input_revision = 1u;
+            u64 _completed_layout_input_revision = 0u;
+            u64 _last_layout_update_frame = 0u;
+            bool _has_layout_update_frame = false;
+            WidgetLayoutStamp _completed_layout;
             Array<bool, Render::FrameResourceManager::kFrameResourceSlotCount> _is_paint_cache_frame_valid = {};
             Vector<UIElement*> _prev_hover_path;
             f32 _applied_content_scale = 1.0f;

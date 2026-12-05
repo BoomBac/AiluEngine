@@ -34,12 +34,64 @@ Widget 复用优先 `WidgetAsset::CreateInstance`/CloneUIElementTree；支持实
 
 ## Validation / Acceptance Criteria
 
-- [ ] 可复用样式与模板能从公开 authoring 接口使用，局部 override 有确定优先级；保存/reload/依赖闭包正确；Editor theme 不被 game preset 污染。
-- [ ] 动态列表增删/更新、item keys/GUID identity、事件、focus/selection 正常；空列表、容量、重复 key、错误模板、销毁/切场景/reload/回调自毁测试，无 stale handles 或 leaked subscriptions。
-- [ ] Lua typed value 操作、脚本热重载和 NoLua 构建（若受影响）；重复相同值不造成不必要的 layout/paint，有限压力测试验证不每帧重建树，不要求盲目优化到某性能数字。
-- [ ] 动画预设真实输出采样、暂停策略、取消/restart、销毁正确；不伪造表现层状态，截图及数值分开验收。
-- [ ] 真实公开 MCP 领域 E2E/缺陷修复、GameUIRuntimeSmoke/GameUIInputScalingSmoke/UIAnimationSmoke、相关 Editor 控件/Script regression、build-debug PASS；至少一个隔离 Cook/Player smoke 证明真实运行时依赖（已有 GameUIM4AcceptanceSmoke 优先复用）。涉及 Editor UI 改动时 B1 Light/Dark 原生交互/视觉通过。
+- [x] 可复用样式与模板能从公开 authoring 接口使用，局部 override 有确定优先级；保存/reload/依赖闭包正确；Editor theme 不被 game preset 污染。
+- [x] 动态列表增删/更新、item keys/GUID identity、事件、focus/selection 正常；空列表、容量、重复 key、错误模板、销毁/切场景/reload/回调自毁测试，无 stale handles 或 leaked subscriptions。
+- [x] Lua typed value 操作、脚本热重载和 NoLua 构建（若受影响）；重复相同值不造成不必要的 layout/paint，有限压力测试验证不每帧重建树，不要求盲目优化到某性能数字。
+- [x] 动画预设真实输出采样、暂停策略、取消/restart、销毁正确；不伪造表现层状态，截图及数值分开验收。
+- [x] 真实公开 MCP 领域 E2E/缺陷修复、GameUIRuntimeSmoke/GameUIInputScalingSmoke/UIAnimationSmoke、相关 Editor 控件/Script regression、build-debug PASS；至少一个隔离 Cook/Player smoke 证明真实运行时依赖（已有 GameUIM4AcceptanceSmoke 优先复用）。涉及 Editor UI 改动时 B1 Light/Dark 原生交互/视觉通过。
 
 ## Outcomes / Resume Protocol
 
 交付 Widget/Style/列表/Lua/动画预设最小工作流指南（API/ownership/lifetime/threading/data flow/失败行为/验证）、3 个 milestone commits、fixture/截图和共享 glue 请求。明确暂未支持的完整 MVVM/世界空间 UI 等。M3 PASS 后停止扩展并通知集成者。
+
+## Architecture Constraints / Baseline / Target Outcome · implementation checkpoint
+
+M2 final Integration PASS at29044653, approvalc065399d;19 shared paths/eight exact patches remain local. M3 starts only after that gate.
+There is no registered game StyleAsset or per-Widget theme resolver. Initial presets copy persistent control override fields from existing WidgetAssets,
+with local override bits winning. Templates flatten into ordinary asset trees, remapping every element GUID and retaining copy provenance; no linked recursion.
+Runtime dynamic list uses existing ordinary VerticalBox/HorizontalBox child slots (128 items, bounded template/tree), rather than modifying Editor ListView.
+Stable keys reconcile with staged new clones, MoveChild ordering and incremental Button channel changes. Runtime values never mutate authored source.
+Script facade uses typed Widget asset values, existing value setters and complete Widget/list/item identities. Borrowed HUD lists/tweens need IR007 script-owner cleanup;
+old copied Lua subscription callbacks need exact per-instance epoch. Both remain Integration-owned and are not locally invented shared implementations.
+Animations reuse existing UIManager/UIAnimationSystem translation/scale/opacity presentation, real-time UI clock, explicit cancel/restart and honest playing/inactive state.
+
+## Milestones / Current Milestone / Progress
+
+Current S3 milestone is M3 VALIDATING (not passed). Implementation sequence within this gate: copy authoring/styles; keyed runtime/list+typed Lua; presentation;
+then targeted native/NoLua/public MCP defect-repair and real isolated Cook/Player smoke. No later milestone is started before all M3 acceptance criteria pass.
+The three S3 milestone deliveries remain independently reviewable; M1/M2 prior commits and all failed receipts are retained. M3 focused build/native receipts are recorded in progress.md; full public/Cook/actualPlayer acceptance remains pending.
+
+## Decision Log / Surprises & Discoveries
+
+Prefer baked Widget control presets over introducing a StyleAsset handler/global theme, and a simple bounded keyed container over virtualized Editor ListView changes.
+Existing GameUIM4AcceptanceSmoke writes a player-stub, so it can support packaged-runtime closure but cannot alone prove actual Player.exe execution.
+Real Player smoke must reuse the actual Player delivery runner or equivalent current executable path; do not relabel a stub as Player PASS.
+
+## Validation / Known Follow-ups / Outcomes / Resume Protocol
+
+Build only once related domain code, exact approved shared glue and fixtures are ready. New native targets plus affected Script/animation regressions, scoped NoLua,
+public MCP E2E/controlled layout+binding repairs and actual isolated Cook/Player are required. Reuse old unaffected M2 PNG/theme/input phase evidence explicitly.
+No full MVVM, custom renderer, global game theme, linked prefab graph, virtualized game list or new animation clock is added. These remain follow-ups.
+Resume at this file + S3 README/progress and IR007; verify latest head/dirty/shared provenance. Outcome remains NOT_VALIDATED until actual receipts cover this gate.
+
+### Current validation context
+
+M2 identity final closure12e4f006 at14eecf43 supersedes the historical start baseline above. M3 uses12approved exact glue patches/21shared paths,
+including IR010 manual Session reload synchronization. Native focused results and failed public attempts remain independently indexed in progress.md.
+No game UI theme or Editor geometry was modified; unaffected exact M1/M2 Light/Dark/input/capture evidence is reused, never relabelled as new M3 visual proof.
+Pending required gates: complete fresh public runtime with real animation output and input, actual isolated Cook/officialPlayer, PNG inspection, final freeze/review.
+
+### Owner acceptance checkpoint / independent review pending
+
+All five required domain criteria above have owner evidence. Source context is approved_glue12patch/21shared, not clean HEAD or integrated S4.
+Native receipt: manifest.tests/m3-native-receipt-20261205-01/receipt.json; build aggregate plus necessary07 Editor/package_player increment.
+Public: m3-public-20261205-03 authoring reuse + fresh08 complete runtime, exact saved trees, real input and animation output, natural Editor exit0/restoration.
+Cook: m3-delivery-20261205-01 successful collect/build/verify/closure. Actual officialPlayer:03PASS/naturalexit0, exact01Cook inventory reuse.
+Actual PNGs inspected separately from readback/numeric checks. Player source Assets isolation and all restoration/inventory checks passed.
+Failures01..05/public06..07preflight and delivery01..02 remain retained. M3 owner validated; await Integration independent final gate before calling M3 final PASS.
+
+### Final independent acceptance
+
+Integration9d43b37384a822911a0e155fec1b007040fde3dc formally approves M3 PASS(approved_glue) at2dfd41a3.
+Independent receipt and exact scopes are indexed in progress.md. All required criteria above are closed; no feature expansion or new native/build is authorized by this closure.
+Preserve12exact patches/21shared paths outside domain commits. Formal branch integration and joint S4 wait for Integration's remaining domain gates.

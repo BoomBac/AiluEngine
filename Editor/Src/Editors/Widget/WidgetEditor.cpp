@@ -18,6 +18,7 @@
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
 #include "UI/Widget.h"
+#include "UI/WidgetObservation.h"
 #include "UI/Style/UIStyleBasic.h"
 #include "Render/Texture.h"
 
@@ -1228,11 +1229,13 @@ namespace Ailu
 
         WidgetEditor::~WidgetEditor()
         {
+            StopPublicationObservation();
             DestroyPreview();
         }
 
         void WidgetEditor::Update(f32 dt)
         {
+            RefreshPublishedAsset();
             AssetEditor::Update(dt);
             if (_asset == nullptr)
                 return;
@@ -1273,15 +1276,49 @@ namespace Ailu
                 RenameSelectedElement(Input::GetGlobalMousePos());
         }
 
+        void WidgetEditor::StopPublicationObservation()
+        {
+            // Editor publication runs on main. Invalidate copied dispatch callbacks before removing the registered listener.
+            if (_publication_lifetime != nullptr)
+            {
+                _publication_lifetime->_owner = nullptr;
+                _publication_lifetime.reset();
+            }
+            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
+            {
+                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
+            }
+            _asset_publication_listener_id = 0u;
+        }
+
         bool WidgetEditor::OnOpen()
         {
+            StopPublicationObservation();
             WidgetAsset *asset = GetAssetObject<WidgetAsset>();
             if (asset == nullptr)
                 return false;
             _validation_summary.clear();
             SetPreviewMode(false);
             DestroyPreview();
-            _asset = asset;
+            _source_snapshot = std::dynamic_pointer_cast<WidgetAsset>(GetAsset()->_p_obj);
+            _asset = _source_snapshot.get();
+            _publication_lifetime = MakeRef<PublicationLifetime>();
+            _publication_lifetime->_owner = this;
+            const Weak<PublicationLifetime> lifetime = _publication_lifetime;
+            _asset_publication_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener([lifetime](const AssetPublishedEvent &event)
+            {
+                const auto observation = lifetime.lock();
+                WidgetEditor *owner = observation == nullptr ? nullptr : observation->_owner;
+                if (owner == nullptr || owner->GetAsset() == nullptr)
+                {
+                    return;
+                }
+                const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(owner->GetAsset()->GetGuid());
+                if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
+                {
+                    owner->RefreshPublishedAsset();
+                }
+            });
             _working_asset = _asset == nullptr ? nullptr : MakeRef<WidgetAsset>(_asset->Name());
             if (_working_asset != nullptr)
             {
@@ -1307,9 +1344,11 @@ namespace Ailu
 
         void WidgetEditor::OnClose()
         {
+            StopPublicationObservation();
             SetPreviewMode(false);
             DestroyPreview();
             _asset = nullptr;
+            _source_snapshot.reset();
             _working_asset.reset();
             _saved_root.reset();
             _edit_session.reset();
@@ -1352,6 +1391,28 @@ namespace Ailu
             RefreshDirtyState();
         }
 
+        void WidgetEditor::RefreshPublishedAsset()
+        {
+            if (GetAsset() == nullptr || GetAssetObject<WidgetAsset>() == _asset)
+            {
+                return;
+            }
+            // Publication replaces the asset snapshot. Keep the on-disk baseline and selected identity while rebuilding isolated editor/preview copies.
+            const auto saved_root = _saved_root;
+            const Vector2f saved_size = _saved_design_size;
+            const Guid selected_guid = _selected_guid;
+            if (OnOpen())
+            {
+                _saved_root = saved_root;
+                _saved_design_size = saved_size;
+                if (auto *selected = WorkingRoot()->FindChildByGuid(selected_guid))
+                {
+                    SetSelectedElement(selected);
+                }
+                RefreshDirtyState();
+            }
+        }
+
         void WidgetEditor::OnAssetReloaded()
         {
             _asset = GetAssetObject<WidgetAsset>();
@@ -1373,6 +1434,7 @@ namespace Ailu
             }
             if (IsWorkingTreeSaved())
             {
+                SyncRuntimeFromWorking();
                 if (GetAsset() != nullptr && GetAsset()->IsDirty())
                     GetAsset()->RestoreRevision(GetAsset()->GetSavedRevision());
             }
@@ -2327,65 +2389,13 @@ namespace Ailu
         Vector<String> WidgetEditor::ValidateWorkingAsset() const
         {
             Vector<String> diagnostics;
-            if (WorkingAsset() == nullptr || WorkingRoot() == nullptr)
-                return diagnostics;
-
-            const Vector2f design_size = WorkingAsset()->DesignSize();
-            if (!std::isfinite(design_size.x) || !std::isfinite(design_size.y) || design_size.x <= 0.0f || design_size.y <= 0.0f)
-                diagnostics.emplace_back("Asset design size must be finite and positive.");
-
-            std::unordered_map<Guid, String, GuidHasher> guid_paths;
-            const auto check_texture = [&diagnostics](const String &element_path, const String &texture_guid)
+            if (WorkingAsset() != nullptr)
             {
-                if (texture_guid.empty())
-                    return;
-                const Guid guid(texture_guid);
-                if (guid.IsEmpty())
+                for (const auto &diagnostic : UI::InspectWidgetAssetDiagnostics(*WorkingAsset()))
                 {
-                    diagnostics.emplace_back(std::format("{} has an invalid texture GUID '{}'", element_path, texture_guid));
-                    return;
+                    diagnostics.push_back(diagnostic._code + " " + diagnostic._path + ": " + diagnostic._message);
                 }
-                if (ResourceMgr::Get().GuidToAssetPath(guid).empty())
-                    diagnostics.emplace_back(std::format("{} references missing texture {}", element_path, texture_guid));
-            };
-            const auto check_brush = [&check_texture](const String &element_path, const UI::UIBrush &brush,
-                                                       const char *brush_name)
-            {
-                if (brush._type == UI::EUIBrushType::kTexture || brush._type == UI::EUIBrushType::kNineSlice)
-                    check_texture(element_path + "." + brush_name, brush._texture_guid);
-            };
-
-            std::function<void(UI::UIElement *, const String &)> visit = [&](UI::UIElement *element, const String &parent_path)
-            {
-                if (element == nullptr)
-                    return;
-                const String element_name = element->Name().empty() ? element->GetType()->Name() : element->Name();
-                const String element_path = parent_path.empty() ? element_name : parent_path + "/" + element_name;
-                const Guid &element_guid = element->GuidValue();
-                if (!element_guid.IsEmpty())
-                {
-                    const auto [it, inserted] = guid_paths.emplace(element_guid, element_path);
-                    if (!inserted)
-                        diagnostics.emplace_back(std::format("{} duplicates element GUID from {} ({})", element_path,
-                                                             it->second, element_guid.ToString()));
-                }
-                if (auto *canvas_slot = dynamic_cast<UI::CanvasSlot *>(element->GetSlot().get()); canvas_slot != nullptr &&
-                    (!std::isfinite(canvas_slot->_size.x) || !std::isfinite(canvas_slot->_size.y) ||
-                     canvas_slot->_size.x < 0.0f || canvas_slot->_size.y < 0.0f ||
-                     !std::isfinite(canvas_slot->_position.x) || !std::isfinite(canvas_slot->_position.y)))
-                    diagnostics.emplace_back(std::format("{} has invalid CanvasSlot position/size", element_path));
-
-                if (auto *image = element->As<UI::Image>(); image != nullptr)
-                    check_texture(element_path, image->_texture_guid);
-                if (auto *progress_bar = element->As<UI::ProgressBar>(); progress_bar != nullptr)
-                {
-                    check_brush(element_path, progress_bar->BackgroundBrush(), "background");
-                    check_brush(element_path, progress_bar->FillBrush(), "fill");
-                }
-                for (const Ref<UI::UIElement> &child : element->GetChildren())
-                    visit(child.get(), element_path);
-            };
-            visit(WorkingRoot(), {});
+            }
             return diagnostics;
         }
 

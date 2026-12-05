@@ -37,12 +37,19 @@ Preview capture 使用真实 GameView/preview surface 与现有 capture transpor
 
 ## Validation / Acceptance Criteria
 
-- [ ] HUD/Popup Semantic Tree 含真实 element GUID、rect/clip/focus/text/value；runtime 两实例及 asset/preview 隔离，destroy/reload/scene switch 后 stale handle 明确失败；未完成布局不会返回旧状态假装当前。
-- [ ] 多分辨率/scale/DPI fixture：anchor 正常、故意固定坐标越界、长文本、裁剪/ScrollView、重复 GUID/名称、丢纹理、被遮挡按钮、不可达 focus；正常 case PASS，缺陷 case 命中具体诊断，有意裁剪不误报 hard error。
-- [ ] 真实 UI 预览 PNG 与相应 layout/asset revision 对齐，1920×1080、3440×1440、800×600 至少各一；逐图检查可读性、相对布局。按指定 fixture 验证竖屏，不强行要求所有 UI 适配未声明目标。
-- [ ] 正常按钮触发 Lua 回调，遮挡/disabled 按钮不触发；HUD 空白区域 input pass-through，Popup 阻断 gameplay，关闭后恢复；键盘导航和模拟手柄，真实桌面输入至少一次。旧 GameUIInputScalingSmoke/GameUIRuntimeSmoke 回归。
-- [ ] 公开 Automation/MCP 运行、UI snapshot/assert/capture（不伪造 click）、build-debug PASS；视觉检查与自动化行为检查分别记录。M4.A 历史未验收项不等价本轮 PASS，物理手柄非本轮必需，模拟与真实键鼠证据明确。
+- [x] HUD/Popup Semantic Tree 含真实 element GUID、rect/clip/focus/text/value；runtime 两实例及 asset/preview 隔离，destroy/reload/scene switch 后 stale handle 明确失败；未完成布局不会返回旧状态假装当前。
+- [x] 多分辨率/scale/DPI fixture：anchor 正常、故意固定坐标越界、长文本、裁剪/ScrollView、重复 GUID/名称、丢纹理、被遮挡按钮、不可达 focus；正常 case PASS，缺陷 case 命中具体诊断，有意裁剪不误报 hard error。
+- [x] 真实 UI 预览 PNG 与相应 layout/asset revision 对齐，1920×1080、3440×1440、800×600 至少各一；逐图检查可读性、相对布局。按指定 fixture 验证竖屏，不强行要求所有 UI 适配未声明目标。
+- [x] 正常按钮触发 Lua 回调，遮挡/disabled 按钮不触发；HUD 空白区域 input pass-through，Popup 阻断 gameplay，关闭后恢复；键盘导航和模拟手柄，真实桌面输入至少一次。旧 GameUIInputScalingSmoke/GameUIRuntimeSmoke 回归。
+- [x] 公开 Automation/MCP 运行、UI snapshot/assert/capture（不伪造 click）、build-debug PASS；视觉检查与自动化行为检查分别记录。M4.A 历史未验收项不等价本轮 PASS，物理手柄非本轮必需，模拟与真实键鼠证据明确。
 
 ## Outcomes / Resume Protocol
 
 交付 semantic snapshot/validation/preview/interaction、独立数据及截图报告、公共接入请求。记录实际可观测性边界（例如不支持复杂遮挡证明）。更新 progress，独立 commit，M2 PASS 后 M3。
+
+## M2 validation checkpoint · 2026-12-05
+
+Required domain gates PASS using approved_glue. See progress.md final M2 table and manifest.tests/m2-freeze-20261205-01 for exact source/binary/glue scope.
+Integration independent review remains separate. Stable layout-version frame and current natural preparation are independent clocks; actual capture/readback frames
+are recorded separately. Editor host mapping is supplied by the existing real GameView route, never inferred from direct Widget.InputWindow alone.
+The public driver uses reversible public Camera/HUD setup and actual SendInput. Failed attempts are preserved, and passed phases are reused only with explicit provenance.

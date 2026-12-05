@@ -794,11 +794,13 @@ namespace
 
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc < 3 || argc > 4)
+    if (argc < 3 || argc > 5 || (argc == 5 && std::wstring(argv[4]) != L"--m3-input-cleanup-only"))
+    {
         return 2;
-
+    }
+    const bool m3_input_cleanup_only = argc == 5;
     const std::filesystem::path artifact_root =
-        argc == 4 ? std::filesystem::path(argv[3]) : std::filesystem::path(L"F:/AiluEngine/TestArtifacts/GameUI/m3");
+        argc >= 4 ? std::filesystem::path(argv[3]) : std::filesystem::path(L"F:/AiluEngine/TestArtifacts/GameUI/m3");
     const std::filesystem::path capture_dir = artifact_root / "captures";
 
     LogMgr::Init();
@@ -831,10 +833,17 @@ int wmain(int argc, wchar_t **argv)
 
     try
     {
-        std::cout << "[stage 1] Resolution & DPI matrix..." << std::endl;
-        CheckResolutionAndDpiMatrix(app, camera, *pipeline, capture_dir);
-        std::cout << "[stage 2] Editor GameView sub-rect routing..." << std::endl;
-        CheckEditorGameViewSubRectRouting(app, camera, *pipeline);
+        if (!m3_input_cleanup_only)
+        {
+            std::cout << "[stage 1] Resolution & DPI matrix..." << std::endl;
+            CheckResolutionAndDpiMatrix(app, camera, *pipeline, capture_dir);
+            std::cout << "[stage 2] Editor GameView sub-rect routing..." << std::endl;
+            CheckEditorGameViewSubRectRouting(app, camera, *pipeline);
+        }
+        else
+        {
+            std::cout << "M3 focused mode: reuse unaffected M2 resolution/DPI/sub-rect evidence; run cleanup and focus routes only\n";
+        }
         std::cout << "[stage 3] Blocking shield & capture cleanup..." << std::endl;
         CheckBlockingInputShieldAndCaptureCleanup(app, camera, *pipeline);
         std::cout << "[stage 4] Keyboard/Gamepad navigation & Focus Scope..." << std::endl;

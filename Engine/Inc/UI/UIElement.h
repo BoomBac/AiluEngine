@@ -329,6 +329,9 @@ namespace Ailu
             /// </summary>
             /// <returns>ltwh</returns>
             [[nodiscard]] Vector4f GetArrangeRect() const;
+            // Readonly layout inspection: transform all four local corners for rotated geometry instead of using legacy _abs_rect.
+            [[nodiscard]] Vector4f GetLocalLayoutRect() const { return _arrange_rect; }
+            [[nodiscard]] Matrix4x4f GetLayoutWorldMatrix() const { return _matrix; }
             /// <summary>
             /// 返回所分配内容区rect，基于屏幕空间,有旋转的话这个值就是无效的
             /// </summary>
