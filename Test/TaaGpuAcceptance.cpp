@@ -1,5 +1,4 @@
 #include "Framework/Common/Application.h"
-#include "Assets/Asset.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/Features/TemporalAA.h"
 #include <fstream>
@@ -10,6 +9,7 @@
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/Material.h"
+#include "Render/RenderDefaults.h"
 #include "Render/Mesh.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
@@ -471,7 +471,8 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
     const auto grid_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/plane_grid.alasset");
     if (!grid_shader)
         return false;
-    auto grid_material = ResourceMgr::Get().GetRef<Material>("Runtime/Material/GridPlane");
+    const auto defaults = Application::Get().GetRenderDefaults();
+    auto grid_material = defaults ? defaults->GridMaterial() : nullptr;
     if (grid_material == nullptr)
     {
         return false; // A normal initialized runtime owns this builtin; a fixture must not invent a persistent Asset for it.

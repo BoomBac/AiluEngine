@@ -132,7 +132,7 @@ namespace Ailu
 
         void InputActionAssetEditor::OnAssetSaved()
         {
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
         }
 
@@ -152,13 +152,13 @@ namespace Ailu
             if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Undo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
             if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Redo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
         }
@@ -168,7 +168,7 @@ namespace Ailu
             _input_asset = GetAssetObject<InputActionAsset>();
             if (_input_asset == nullptr)
                 return false;
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             if (!ActionMaps().empty())
                 SelectActionMap(0);
             else if (!Contexts().empty())
@@ -288,18 +288,18 @@ namespace Ailu
 
         void InputActionAssetEditor::MarkDirty()
         {
-            if (GetAsset() != nullptr)
+            if (HasAsset())
             {
-                const String snapshot = CaptureAssetObject(GetAsset());
+                const String snapshot = CaptureAssetObject(GetEditSession());
                 if (snapshot != _last_edit_snapshot)
                 {
                     const String before = _last_edit_snapshot;
                     _last_edit_snapshot = snapshot;
                     if (g_pCommandMgr != nullptr)
                         g_pCommandMgr->ExecuteCommand(std::make_unique<AssetSnapshotCommand>(
-                            GetAsset(), before, snapshot, "Input Action Edit"));
-                    else if (!GetAsset()->IsDirty())
-                        GetAsset()->MarkModified();
+                            GetEditSession(), before, snapshot, "Input Action Edit"));
+                    else
+                        MarkAssetDirty();
                 }
             }
             RefreshSummary();
@@ -357,12 +357,12 @@ namespace Ailu
                 return;
             if (_txt_asset_name)
                 _txt_asset_name->SetText("Name: " + _input_asset->Name());
-            if (auto *linked = ResourceMgr::Get().GetLinkedAsset(_input_asset))
+            if (const auto linked = GetAssetRecord())
             {
                 if (_txt_asset_path)
-                    _txt_asset_path->SetText("Path: " + linked->Record()._uri);
+                    _txt_asset_path->SetText("Path: " + (*linked)._uri);
                 if (_txt_asset_guid)
-                    _txt_asset_guid->SetText("GUID: " + linked->GetGuid().ToString());
+                    _txt_asset_guid->SetText("GUID: " + linked->_guid.ToString());
             }
         }
 

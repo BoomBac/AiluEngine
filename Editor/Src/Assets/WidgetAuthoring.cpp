@@ -26,7 +26,7 @@ namespace Ailu::Editor::WidgetAuthoring
             Result result;
             result._success = operation._success;
             result._reused = operation._reused;
-            result._asset = operation._asset;
+            result._guid = operation._guid;
             result._code = operation._code.starts_with("asset_") ? "widget_" + operation._code.substr(6u) : operation._code;
             result._message = operation._message;
             return result;
@@ -34,7 +34,7 @@ namespace Ailu::Editor::WidgetAuthoring
 
         bool ResolveWidgetPath(const String &input, String &uri, fs::path &path, String &error)
         {
-            return ResourceMgr::Get().ResolveWritableAssetPath(input, uri, path, error) && uri.ends_with(".alasset");
+            return ResourceMgr::Get().Authoring().ResolveWritablePath(input, uri, path, error) && uri.ends_with(".alasset");
         }
 
         String Body(const WidgetAsset &asset)
@@ -92,7 +92,7 @@ namespace Ailu::Editor::WidgetAuthoring
             validation._message = "Widget control tree is invalid: " + uri;
             return validation;
         }
-        if (ResourceMgr::Get().GetAsset(uri) != nullptr)
+        if (ResourceMgr::Get().Database().Find(uri).has_value())
         {
             if (!ValidateWidgetDocumentFile(path.wstring(), validation._diagnostics))
             {
@@ -100,12 +100,12 @@ namespace Ailu::Editor::WidgetAuthoring
                 validation._message = "Registered Widget document is invalid: " + uri;
                 return validation;
             }
-            Result result = FromOperation(ResourceMgr::Get().RegisterAssetDocument(uri, WidgetAsset::StaticType()));
-            if (result._success && !widget_json.empty() && Body(*result._asset->As<WidgetAsset>()) != Body(*widget))
+            Result result = FromOperation(ResourceMgr::Get().Authoring().RegisterDocument(uri, WidgetAsset::StaticType()));
+            if (result._success && !widget_json.empty() && Body(*ResourceMgr::Get().Load<WidgetAsset>(result._guid)) != Body(*widget))
                 return Failure("widget_content_conflict", "Existing Widget content differs; edit and save it without replacing its identity: " + uri);
             return result;
         }
-        return FromOperation(ResourceMgr::Get().CreateAndSaveAsset(uri, widget));
+        return FromOperation(ResourceMgr::Get().Authoring().CreateAndSave(uri, widget));
     }
 
     Result RegisterExisting(const String &asset_uri)
@@ -122,6 +122,6 @@ namespace Ailu::Editor::WidgetAuthoring
             validation._message = "Widget document is invalid: " + uri;
             return validation;
         }
-        return FromOperation(ResourceMgr::Get().RegisterAssetDocument(uri, WidgetAsset::StaticType()));
+        return FromOperation(ResourceMgr::Get().Authoring().RegisterDocument(uri, WidgetAsset::StaticType()));
     }
 }

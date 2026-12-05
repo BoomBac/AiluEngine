@@ -3,7 +3,6 @@
 #include "Render/ShaderInterop.h"
 #include "Animation/SkeletonAsset.h"
 #include "Render/GraphicsContext.h"
-#include "Assets/Asset.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/TimeMgr.h"

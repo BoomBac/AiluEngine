@@ -87,14 +87,14 @@ namespace Ailu::Render
         ResourceMgr::Get().Load<Texture2D>(guid);
         if (Ref<Texture2D> texture = ResourceMgr::Get().GetRef<Texture2D>(guid))
         {
-            revision = ResourceMgr::Get().GetOrCreateAssetHandle<Texture2D>(guid).GetRevision();
+            revision = ResourceMgr::Get().GetAssetHandle<Texture2D>(guid).GetRevision();
             return texture;
         }
 
         ResourceMgr::Get().Load<CubeMap>(guid);
         if (Ref<CubeMap> texture = ResourceMgr::Get().GetRef<CubeMap>(guid))
         {
-            revision = ResourceMgr::Get().GetOrCreateAssetHandle<CubeMap>(guid).GetRevision();
+            revision = ResourceMgr::Get().GetAssetHandle<CubeMap>(guid).GetRevision();
             return texture;
         }
         return nullptr;

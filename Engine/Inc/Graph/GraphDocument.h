@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graph/GraphAsset.h"
+#include "Assets/AssetEditor.h"
 #include "Graph/GraphSchema.h"
 #include "Graph/GraphValidation.h"
 #include "Framework/Core/Containers/Map.h"
@@ -8,7 +9,7 @@
 
 namespace Ailu
 {
-    class Asset;
+    struct AssetEditSession;
 
     struct AILU_API GraphDocumentSnapshot
     {
@@ -73,7 +74,7 @@ namespace Ailu
         GraphDocument();
         ~GraphDocument();
 
-        bool Open(GraphAsset *asset, ::Ailu::Asset *asset_wrapper = nullptr);
+        bool Open(GraphAsset *asset, Ref<AssetEditSession> session = nullptr);
         void Close();
         bool Apply();
         void Revert();
@@ -141,11 +142,12 @@ namespace Ailu
         void RepairLoadedNodePins();
         void CanonicalizeLoadedLinks();
         void SyncAssetFromEditing();
+        void RestoreEditRevision(u64 revision);
         void MarkDirty();
 
     private:
         GraphAsset *_asset = nullptr;
-        ::Ailu::Asset *_asset_wrapper = nullptr;
+        Ref<AssetEditSession> _session;
         Vector<GraphNodeData> _original_nodes;
         Vector<GraphLinkData> _original_links;
         Vector<GraphCommentData> _original_comments;

@@ -330,7 +330,8 @@ namespace Ailu
                 return left._name < right._name;
             });
 
-            Asset *selected_asset = state._selected_guid.IsEmpty() ? nullptr : rm.GetAsset(state._selected_guid);
+            auto selected_asset = rm.Database().Find(state._selected_guid);
+            auto selected_object = rm.GetRef<Object>(state._selected_guid);
 
             // --- Two-column layout ---
             const float left_width = ImGui::GetContentRegionAvail().x * 0.4f;
@@ -359,21 +360,22 @@ namespace Ailu
                     {
                         state._selected_index = i;
                         state._selected_guid = record._guid;
-                        selected_asset = rm.GetAsset(record._guid);
+                        selected_asset = record;
+                        selected_object = rm.GetRef<Object>(record._guid);
                     }
 
                     // Right-click context menu
                     if (ImGui::BeginPopupContextItem())
                     {
-                        Asset *asset = rm.GetAsset(record._guid);
+                        auto object = rm.GetRef<Object>(record._guid);
                         if (ImGui::MenuItem("Copy Path"))
                         {
                             auto path_str = record._uri;
                             ImGui::SetClipboardText(path_str.c_str());
                         }
-                        if (asset != nullptr && asset->_p_obj != nullptr && ImGui::MenuItem("Copy Object Name"))
+                        if (object != nullptr && ImGui::MenuItem("Copy Object Name"))
                         {
-                            ImGui::SetClipboardText(asset->_p_obj->Name().c_str());
+                            ImGui::SetClipboardText(object->Name().c_str());
                         }
                         ImGui::EndPopup();
                     }
@@ -400,25 +402,25 @@ namespace Ailu
             // Right panel: detail view
             if (ImGui::BeginChild("AssetDetail", ImVec2(0.0f, -footer_height), ImGuiChildFlags_Border))
             {
-                if (selected_asset != nullptr)
+                if (selected_asset.has_value())
                 {
                     // Header info
-                    auto name_str = selected_asset->Name();
+                    auto name_str = selected_asset->_name;
                     ImGui::TextUnformatted(name_str.c_str());
                     ImGui::SameLine();
-                    ImGui::TextDisabled(" | %s", selected_asset->Record()._type ? selected_asset->Record()._type->Name().c_str() : "Unknown");
+                    ImGui::TextDisabled(" | %s", selected_asset->_type ? selected_asset->_type->Name().c_str() : "Unknown");
 
                     ImGui::Separator();
 
                     // Path info
-                    auto path_str = selected_asset->Record()._uri;
+                    auto path_str = selected_asset->_uri;
                     ImGui::TextDisabled("Path:");
                     ImGui::SameLine();
                     ImGui::TextUnformatted(path_str.c_str());
 
-                    if (!selected_asset->_addi_info.empty())
+                    if (!selected_asset->_source_reference.empty())
                     {
-                        auto addi_str = selected_asset->_addi_info;
+                        auto addi_str = selected_asset->_source_reference;
                         ImGui::TextDisabled("Addi Info:");
                         ImGui::SameLine();
                         ImGui::TextUnformatted(addi_str.c_str());
@@ -426,17 +428,17 @@ namespace Ailu
 
                     ImGui::TextDisabled("Domain:");
                     ImGui::SameLine();
-                    ImGui::Text("%d", (int)selected_asset->Record()._domain);
+                    ImGui::Text("%d", (int)selected_asset->_domain);
 
                     ImGui::TextDisabled("GUID:");
                     ImGui::SameLine();
-                    ImGui::TextUnformatted(selected_asset->GetGuid().ToString().c_str());
+                    ImGui::TextUnformatted(selected_asset->_guid.ToString().c_str());
 
                     ImGui::TextDisabled("Object ID:");
                     ImGui::SameLine();
-                    if (selected_asset->_p_obj)
+                    if (selected_object)
                     {
-                        ImGui::Text("%llu", static_cast<unsigned long long>(selected_asset->_p_obj->ID()));
+                        ImGui::Text("%llu", static_cast<unsigned long long>(selected_object->ID()));
                     }
                     else
                         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "(not loaded)");
@@ -451,16 +453,16 @@ namespace Ailu
                         RenderTexture *sprite_preview_rt = nullptr;
                         Texture2D *preview_tex = nullptr;
 
-                        if (selected_asset->Record()._type == StaticClass<Sprite>())
+                        if (selected_asset->_type == StaticClass<Sprite>())
                         {
                             // Auto-load sprite if not loaded
-                            if (selected_asset->_p_obj == nullptr)
+                            if (selected_object == nullptr)
                             {
-                                selected_asset->_p_obj =
-                                        ResourceMgr::Get().Load<Sprite>(selected_asset->Record()._uri);
+                                selected_object =
+                                        ResourceMgr::Get().Load<Sprite>(selected_asset->_uri);
                             }
 
-                            sprite = selected_asset->As<Sprite>();
+                            sprite = dynamic_cast<Sprite *>(selected_object.get());
                             if (sprite)
                             {
                                 // Generate preview via full rendering pipeline (matches actual render)
@@ -476,10 +478,10 @@ namespace Ailu
                                 sprite_preview_rt = state._sprite_previews.contains(sprite->ID()) ? state._sprite_previews[sprite->ID()].get() : nullptr;
                             }
                         }
-                        else if (selected_asset->_p_obj)
+                        else if (selected_object)
                         {
                             // Fallback: if the object itself is a Texture2D, preview it directly
-                            preview_tex = dynamic_cast<Texture2D *>(selected_asset->_p_obj.get());
+                            preview_tex = dynamic_cast<Texture2D *>(selected_object.get());
                         }
 
                         if (sprite_preview_rt || preview_tex)
@@ -522,7 +524,7 @@ namespace Ailu
                     }
 
                     // Dependencies
-                    const auto dependencies = selected_asset->Record()._dependencies;
+                    const auto dependencies = selected_asset->_dependencies;
                     if (!dependencies.empty())
                     {
                         ImGui::SeparatorText("Dependencies");
@@ -537,12 +539,27 @@ namespace Ailu
                     ImGui::SeparatorText("Object Properties");
 
                     // Object property inspection
-                    if (selected_asset->_p_obj != nullptr)
+                    if (selected_object != nullptr)
                     {
-                        const Type *obj_type = selected_asset->_p_obj->GetType();
+                        const Type *obj_type = selected_object->GetType();
                         if (obj_type != nullptr)
                         {
-                            DrawProperties(obj_type, selected_asset->_p_obj.get());
+                            auto session = rm.Authoring().BeginEdit(selected_asset->_guid);
+                            if (session && session->_working)
+                            {
+                                if (DrawProperties(obj_type, session->_working.get()))
+                                {
+                                    String error;
+                                    if (!rm.Authoring().PublishEdit(*session, error))
+                                        LOG_ERROR("ResourceBrowser: publication failed: {}", error);
+                                }
+                            }
+                            else
+                            {
+                                ImGui::BeginDisabled();
+                                DrawProperties(obj_type, selected_object.get());
+                                ImGui::EndDisabled();
+                            }
                         }
                         else
                         {

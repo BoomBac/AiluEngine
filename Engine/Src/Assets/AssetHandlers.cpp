@@ -1,6 +1,9 @@
 #include "Framework/Core/FnvHash.h"
 #include "AssetDocumentHelpers.h"
 #include "Assets/AssetHandlers.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetRegistry.h"
+#include "Assets/AssetStorage.h"
 #include <fstream>
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/BlendSpace.h"
@@ -8,7 +11,6 @@
 #include "Animation/SkeletonAsset.h"
 #include "Animation/TransformTrack.h"
 #include "Assets/AssetDocument.h"
-#include "Assets/AssetPersistence.h"
 #include "Assets/AssetReferences.h"
 #include "Assets/AssetArtifact.h"
 #include "Assets/DerivedDataCache.h"
@@ -67,11 +69,13 @@
 #include <limits>
 #include <filesystem>
 #include <unordered_set>
+#include <type_traits>
 
 namespace Ailu
 {
 using AssetDocumentInternal::LoadAssetDocument;
 using AssetDocumentInternal::MakeStoredExternalAssetPath;
+using AssetDocumentInternal::SerializeAssetDocument;
 
 using namespace Render;
 using namespace SceneManagement;
@@ -79,6 +83,28 @@ using namespace SceneManagement;
 namespace
 {
     String ResolveExternalAssetPath(const String &asset_path, const String &stored_external_path);
+
+    AssetLoadResult BeginAssetLoad(const AssetLoadContext &context, const AssetDocumentHeader &header)
+    {
+        AssetLoadResult result;
+        result._document_guid = Guid(header._guid);
+        result._document_type = header._asset_type;
+        result._name = header._asset_name;
+        result._dependencies = header._dependencies;
+        if (context._record == nullptr || context._storage == nullptr || result._document_guid.IsEmpty() ||
+            result._document_guid != context._record->_guid || FindAssetType(header._asset_type) != context._record->_type)
+        {
+            result._error = "Asset document identity/type does not match its requested catalog record";
+            return result;
+        }
+        if (result._name.empty())
+        {
+            result._name = context._record->_name;
+        }
+        result._source_reference = context._record->_source_reference;
+        return result;
+    }
+
 
     u64 ElapsedMicroseconds(const std::chrono::steady_clock::time_point start)
     {
@@ -129,8 +155,8 @@ namespace
 }
 
 template<typename TDocument>
-bool SaveAssetDocument(const Path &sys_path, TDocument &document);
-AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset);
+AssetSaveResult FinishAssetSave(const AssetSaveContext &context, TDocument &document);
+AssetDocumentHeader MakeAssetDocumentHeader(const AssetRecord &record);
 
 // ============================================================
 // ScriptAssetHandler
@@ -143,12 +169,12 @@ const Type *ScriptAssetHandler::AssetType() const
 
 namespace
 {
-    bool DeriveScriptDependencies(ResourceMgr &resources, const String &owner_uri, const String &source_file,
-                                  const Vector<AssetDependency> &previous, Vector<AssetDependency> &dependencies, bool &has_dynamic_resources)
+    bool DeriveScriptDependencies(const AssetDatabase &database, const AssetStorage &storage, const String &owner_uri,
+                                  const String &source_file, const Vector<AssetDependency> &previous,
+                                  Vector<AssetDependency> &dependencies, bool &has_dynamic_resources)
     {
         const String resolved_source = ResolveExternalAssetPath(owner_uri, source_file);
-        const Path source_path = PathUtils::IsSystemPath(resolved_source) ? PathUtils::FromUtf8(resolved_source)
-                                                                       : resources.GetResSysPath(resolved_source);
+        const Path source_path = storage.ResolvePath(resolved_source);
         std::ifstream input(source_path, std::ios::binary | std::ios::ate);
         const auto length = input ? input.tellg() : std::streampos(-1);
         if (length < 0 || static_cast<u64>(length) > 4u * 1024u * 1024u)
@@ -159,98 +185,102 @@ namespace
         String source(static_cast<size_t>(length), '\0');
         input.seekg(0);
         if (!input.read(source.data(), static_cast<std::streamsize>(source.size())) || source.find('\0') != String::npos)
+        {
             return false;
+        }
         const auto analysis = AnalyzeScriptDeclarations(source);
         has_dynamic_resources = analysis._has_dynamic_resources;
         for (const auto &diagnostic : analysis._diagnostics)
+        {
             LOG_WARNING("Script declaration {}:{} [{}]: {}", owner_uri, diagnostic._line, diagnostic._code, diagnostic._message);
+        }
         std::map<Guid, EAssetDependencyType> merged;
         for (const auto &edge : previous)
+        {
             if (edge._type == EAssetDependencyType::kBuild || edge._type == EAssetDependencyType::kBuildAndRuntime)
+            {
                 merged[edge._guid] = EAssetDependencyType::kBuild;
-        const auto sub_assets = resources.GetSubAssets();
+            }
+        }
         for (const auto &reference : analysis._resources)
         {
             String uri;
-            Asset *target = nullptr;
-            Guid guid;
-            if (reference._reference.find("://") != String::npos && ResourceMgr::TryNormalizeAssetUri(reference._reference, uri))
-            {
-                target = resources.GetAsset(uri);
-                if (target != nullptr) guid = target->GetGuid();
-            }
-            else
-            {
-                guid = Guid(reference._reference);
-                uri = resources.GuidToAssetPath(guid);
-                target = uri.empty() ? nullptr : resources.GetAsset(uri);
-            }
-            const Type *target_type = target != nullptr ? target->Record()._type : nullptr;
-            if (target != nullptr && guid != target->GetGuid())
-            {
-                const auto sub = std::find_if(sub_assets.begin(), sub_assets.end(), [&guid](const auto &entry) { return entry._guid == guid; });
-                target_type = sub == sub_assets.end() ? nullptr : sub->_type;
-            }
+            const auto target = reference._reference.find("://") != String::npos && AssetStorage::NormalizeUri(reference._reference, uri)
+                ? database.Find(uri) : database.Find(Guid(reference._reference));
+            const auto owner = target && target->_sub_asset ? database.Find(target->_sub_asset->_owner_guid) : target;
             AssetDocumentHeader target_header;
-            if (target == nullptr || target_type == nullptr || target->Record()._domain == EAssetDomain::kEditor ||
-                !ScriptAssetValue::IsTypeCompatible(reference._asset_type, target_type) ||
-                !LoadAssetDocumentHeader(resources.GetResSysPath(uri).wstring(), target_header) ||
-                Guid(target_header._guid) != target->GetGuid() || target_header._asset_type != target->Record()._type->FullName())
+            if (!target || !owner || target->_type == nullptr || target->_domain == EAssetDomain::kEditor ||
+                !ScriptAssetValue::IsTypeCompatible(reference._asset_type, target->_type) ||
+                !LoadAssetDocumentHeader(storage.ResolvePath(owner->_uri).wstring(), target_header) ||
+                Guid(target_header._guid) != owner->_guid || FindAssetType(target_header._asset_type) != owner->_type)
             {
                 LOG_ERROR("Script {}:{} property {} requires registered {} resource {} with matching document identity",
                           owner_uri, reference._line, reference._name, reference._asset_type, reference._reference);
                 return false;
             }
-            const auto existing = merged.find(guid);
+            const auto existing = merged.find(target->_guid);
             const bool build = existing != merged.end() && existing->second != EAssetDependencyType::kRuntime;
-            merged[guid] = build ? EAssetDependencyType::kBuildAndRuntime : EAssetDependencyType::kRuntime;
+            merged[target->_guid] = build ? EAssetDependencyType::kBuildAndRuntime : EAssetDependencyType::kRuntime;
         }
         dependencies.clear();
-        for (const auto &[guid, kind] : merged) dependencies.emplace_back(guid, kind);
+        for (const auto &[guid, kind] : merged)
+        {
+            dependencies.emplace_back(guid, kind);
+        }
         return true;
     }
 }
 
-Scope<Asset> ScriptAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult ScriptAssetHandler::Load(const AssetLoadContext &context)
 {
     ScriptAssetDocument document;
     if (!LoadAssetDocument(context._system_path, document))
-        return nullptr;
-
-    const String source_file = ResolveExternalAssetPath(context._asset_path, document._file);
+    {
+        return {._error = "Script document could not be read"};
+    }
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
+    const String source_file = ResolveExternalAssetPath(context._record->_uri, document._file);
     auto script_asset = MakeRef<ScriptAsset>(source_file);
-    if (!DeriveScriptDependencies(*context._resource_mgr, context._asset_path, source_file, document._header._dependencies,
-                                 script_asset->_resource_dependencies, script_asset->_has_dynamic_resources))
-        return nullptr;
-    script_asset->Name(document._header._asset_name);
-    auto asset = MakeScope<Asset>(Guid(document._header._guid), ScriptAsset::StaticType(), context._asset_path);
-    asset->_p_obj = script_asset;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    bool has_dynamic_resources = false;
+    if (!DeriveScriptDependencies(context._resource_mgr->Database(), *context._storage, context._record->_uri, source_file,
+                                 document._header._dependencies, result._dependencies, has_dynamic_resources))
+    {
+        result._error = "Script resource declarations could not be resolved";
+        return result;
+    }
+    script_asset->Name(result._name);
+    result._source_reference = document._file;
+    result._dependency_state = EAssetDependencyState::kComplete;
+    result._object = std::move(script_asset);
+    return result;
 }
 
-bool ScriptAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult ScriptAssetHandler::Save(const AssetSaveContext &context)
 {
-    ScriptAsset *script_asset = context._asset->As<ScriptAsset>();
-    if (script_asset == nullptr)
-        return false;
-
+    const auto *script_asset = dynamic_cast<const ScriptAsset *>(context._snapshot.get());
+    if (script_asset == nullptr || context._database == nullptr || context._storage == nullptr)
+    {
+        return {._error = "Script snapshot and metadata/storage are required"};
+    }
     ScriptAssetDocument document;
-    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header = MakeAssetDocumentHeader(*context._record);
     AssetDocumentHeader previous;
     const auto &previous_dependencies = std::filesystem::is_regular_file(context._system_path) &&
-        LoadAssetDocumentHeader(context._system_path.wstring(), previous)
-        ? previous._dependencies : script_asset->ResourceDependencies();
+        LoadAssetDocumentHeader(context._system_path.wstring(), previous) ? previous._dependencies : context._record->_dependencies;
     bool has_dynamic_resources = false;
-    if (!DeriveScriptDependencies(*context._resource_mgr, context._asset_path, script_asset->SourceFile(), previous_dependencies,
-                                 document._header._dependencies, has_dynamic_resources))
-        return false;
-    document._file = MakeStoredExternalAssetPath(script_asset->SourceFile(), context._asset_path);
-    const auto dependencies = document._header._dependencies;
-    if (!SaveAssetDocument(context._system_path, document)) return false;
-    script_asset->_resource_dependencies = dependencies;
-    script_asset->_has_dynamic_resources = has_dynamic_resources;
-    return true;
+    if (!DeriveScriptDependencies(*context._database, *context._storage, context._record->_uri, script_asset->SourceFile(),
+                                 previous_dependencies, document._header._dependencies, has_dynamic_resources))
+    {
+        return {._error = "Script resource declarations could not be serialized"};
+    }
+    document._file = MakeStoredExternalAssetPath(script_asset->SourceFile(), context._record->_uri);
+    auto result = FinishAssetSave(context, document);
+    result._dependency_state = EAssetDependencyState::kComplete;
+    return result;
 }
 
 // ============================================================
@@ -258,39 +288,81 @@ bool ScriptAssetHandler::Save(const AssetSaveContext &context)
 // ============================================================
 
 template<typename TDocument>
-bool SaveAssetDocument(const Path &sys_path, TDocument &document)
+AssetSaveResult FinishAssetSave(const AssetSaveContext &context, TDocument &document)
 {
-    const Type *type = document.GetType();
-    if (type == nullptr)
+    AssetSaveResult result;
+    result._source_reference = context._record->_source_reference;
+    if constexpr (requires { document._file; })
     {
-        LOG_ERROR("Save asset document to {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
-        return false;
+        result._source_reference = document._file;
     }
-    JsonArchive ar;
-    if constexpr (Serializable<TDocument>)
+    else if constexpr (requires { document._source_file; })
     {
-        // 文档类自定义 Serialize 优先（例如 SceneAssetDocument 需显式写出场景格式版本）。
-        document.Serialize(ar);
+        result._source_reference = document._source_file;
     }
-    else
+    result._dependencies = document._header._dependencies;
+    if constexpr (std::is_same_v<TDocument, SceneAssetDocument> || std::is_same_v<TDocument, PrefabAssetDocument>)
     {
-        for (auto &prop : type->GetProperties())
+        Vector<AssetReference> references;
+        if constexpr (std::is_same_v<TDocument, SceneAssetDocument>)
         {
-            prop.Serialize(&document, ar);
+            references = ExtractSceneAssetReferences(document);
+        }
+        else
+        {
+            references = ExtractPrefabAssetReferences(document);
+        }
+        for (const auto &reference : references)
+        {
+            result._dependencies.emplace_back(reference._guid, reference._dependency_type);
+        }
+        result._dependency_state = EAssetDependencyState::kComplete;
+    }
+    std::map<Guid, EAssetDependencyType> merged;
+    for (const auto &dependency : result._dependencies)
+    {
+        if (dependency._guid.IsEmpty())
+        {
+            continue;
+        }
+        const auto previous = merged.find(dependency._guid);
+        if (previous == merged.end())
+        {
+            merged.emplace(dependency._guid, dependency._type);
+        }
+        else if (previous->second != dependency._type)
+        {
+            previous->second = EAssetDependencyType::kBuildAndRuntime;
         }
     }
-    return SaveAssetArchiveAtomically(ar, sys_path);
+    result._dependencies.clear();
+    for (const auto &[guid, type] : merged)
+    {
+        result._dependencies.emplace_back(guid, type);
+    }
+    document._header._dependencies = result._dependencies;
+    result._document = SerializeAssetDocument(document);
+    if (result._document.empty())
+    {
+        result._error = "Asset document serialization failed";
+    }
+    return result;
 }
 
-
-AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset)
+AssetDocumentHeader MakeAssetDocumentHeader(const AssetRecord &record)
 {
     AssetDocumentHeader header;
     header._format_version = kSerializedAssetDocumentVersion;
-    const auto record = asset->Record();
     header._guid = record._guid.ToString();
     header._asset_type = record._type ? record._type->FullName() : String{};
     header._asset_name = record._name;
+    for (const auto &dependency : record._dependencies)
+    {
+        if (dependency._type == EAssetDependencyType::kBuild || dependency._type == EAssetDependencyType::kBuildAndRuntime)
+        {
+            header._dependencies.emplace_back(dependency._guid, EAssetDependencyType::kBuild);
+        }
+    }
     return header;
 }
 
@@ -309,7 +381,8 @@ namespace
         const bool has_directory = normalized_stored_path.find('/') != String::npos;
         if (has_directory)
         {
-            return ResourceMgr::NormalizeAssetPath(normalized_stored_path, ResourceMgr::GetAssetPathDomain(asset_path));
+            String normalized;
+            return AssetStorage::NormalizeUri(normalized_stored_path, normalized, AssetStorage::GetDomain(asset_path)) ? normalized : String{};
         }
 
         String asset_dir = asset_path;
@@ -617,11 +690,16 @@ const Type *SpriteAssetHandler::AssetType() const
     return Sprite::StaticType();
 }
 
-Scope<Asset> SpriteAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult SpriteAssetHandler::Load(const AssetLoadContext &context)
 {
     SpriteAssetDocument document;
     if (!LoadAssetDocument(context._system_path, document))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     Ref<Texture2D> texture;
     if (document._texture != Guid::EmptyGuid())
@@ -635,24 +713,25 @@ Scope<Asset> SpriteAssetHandler::Load(const AssetLoadContext &context)
     // Keep those assets loadable by using the old height as the new uniform base size.
     sprite->_size = std::max(document._size.y, 0.0001f);
     sprite->_border = document._border;
+    result._object = sprite;
 
-    auto asset = MakeScope<Asset>(Guid(document._header._guid),Sprite::StaticType(),context._asset_path);
-    asset->_p_obj = sprite;
-
-    return asset;
+    return result;
 }
 
-bool SpriteAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult SpriteAssetHandler::Save(const AssetSaveContext &context)
 {
-    const Sprite *sprite = context._asset->As<Sprite>();
+    const Sprite *sprite = dynamic_cast<const Sprite *>(context._snapshot.get());
     if (sprite == nullptr)
-        return false;
+        return {._error = "SpriteAssetHandler serialization failed"};
 
     SpriteAssetDocument document;
-    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header = MakeAssetDocumentHeader(*context._record);
     document._texture = sprite->_texture.GetGuid();
-    if (document._texture.IsEmpty() && sprite->_texture != nullptr)
-        document._texture = context._resource_mgr->GetAssetGuid(sprite->_texture.get());
+    const auto texture = sprite->_texture.Get();
+    if (document._texture.IsEmpty() && texture && context._registry != nullptr)
+    {
+        document._texture = context._registry->FindCurrent(texture->ID())._guid;
+    }
     if (!document._texture.IsEmpty())
         document._header._dependencies.push_back(AssetDependency{document._texture, EAssetDependencyType::kRuntime});
     document._uv_rect = sprite->_uv_rect;
@@ -660,7 +739,7 @@ bool SpriteAssetHandler::Save(const AssetSaveContext &context)
     document._size = sprite->GetRenderSize();
     document._border = sprite->_border;
 
-    return SaveAssetDocument(context._system_path, document);
+    return FinishAssetSave(context, document);
 }
 
 // ============================================================
@@ -672,28 +751,36 @@ const Type *SpriteAtlasAssetHandler::AssetType() const
     return SpriteAtlas::StaticType();
 }
 
-Scope<Asset> SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
 {
     SpriteAtlasAssetDocument document;
     if (!LoadAssetDocument(context._system_path, document))
-        return nullptr;
-
-    Ref<Texture2D> texture;
-    if (document._texture != Guid::EmptyGuid())
-        texture = context._resource_mgr->Load<Texture2D>(document._texture);
-
-    auto atlas = MakeRef<SpriteAtlas>(document._header._asset_name);
-    atlas->SetTexture(document._texture, std::move(texture));
-    auto asset = MakeScope<Asset>(Guid(document._header._guid), SpriteAtlas::StaticType(), context._asset_path);
-    asset->_p_obj = atlas;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-
-    for (const auto &entry : document._sprites)
     {
-        Guid sprite_guid = entry._guid;
-        if (sprite_guid.IsEmpty())
-            sprite_guid = Guid::Generate();
-
+        return {._error = "Sprite atlas document could not be read"};
+    }
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
+    const auto extracted = ExtractSpriteAtlasSubAssets(context._record->_guid, document);
+    if (!extracted._errors.empty() || extracted._sub_assets.size() != document._sprites.size())
+    {
+        result._error = extracted._errors.empty() ? "Sprite atlas child identity is incomplete" : extracted._errors.front();
+        return result;
+    }
+    Ref<Texture2D> texture;
+    if (!document._texture.IsEmpty())
+    {
+        texture = context._resource_mgr->Load<Texture2D>(document._texture);
+        result._dependencies.emplace_back(document._texture, EAssetDependencyType::kRuntime);
+    }
+    auto atlas = MakeRef<SpriteAtlas>(result._name);
+    atlas->SetTexture(document._texture, texture);
+    for (size_t index = 0u; index < document._sprites.size(); ++index)
+    {
+        const auto &entry = document._sprites[index];
+        const auto &identity = extracted._sub_assets[index];
         auto sprite = MakeRef<Sprite>(entry._name);
         sprite->_texture.Set(document._texture, texture);
         sprite->_uv_rect = entry._uv_rect;
@@ -701,76 +788,84 @@ Scope<Asset> SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
         sprite->_size = std::max(entry._size, 0.0001f);
         sprite->_border = entry._border;
         atlas->Sprites().push_back(sprite);
-        context._resource_mgr->RegisterSubAsset(asset.get(), sprite_guid, sprite, entry._name);
+        SubAssetLoadResult child;
+        child._guid = identity._guid;
+        child._local_id = identity._local_id;
+        child._name = identity._name;
+        child._aliases = identity._legacy_aliases;
+        child._dependencies.emplace_back(context._record->_guid, EAssetDependencyType::kRuntime);
+        if (!document._texture.IsEmpty())
+        {
+            child._dependencies.emplace_back(document._texture, EAssetDependencyType::kRuntime);
+        }
+        child._object = std::move(sprite);
+        result._sub_assets.emplace_back(std::move(child));
     }
-
-    return asset;
+    result._object = std::move(atlas);
+    result._dependency_state = EAssetDependencyState::kComplete;
+    return result;
 }
 
-bool SpriteAtlasAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult SpriteAtlasAssetHandler::Save(const AssetSaveContext &context)
 {
-    const auto *atlas = context._asset->As<SpriteAtlas>();
+    const auto *atlas = dynamic_cast<const SpriteAtlas *>(context._snapshot.get());
     if (atlas == nullptr)
-        return false;
-
+    {
+        return {._error = "Sprite atlas snapshot is required"};
+    }
     SpriteAtlasAssetDocument document;
-    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header = MakeAssetDocumentHeader(*context._record);
     document._texture = atlas->TextureRef().GetGuid();
-    if (document._texture.IsEmpty() && atlas->Texture() != nullptr)
-        document._texture = context._resource_mgr->GetAssetGuid(atlas->Texture().get());
+    const auto texture = atlas->Texture();
+    if (document._texture.IsEmpty() && texture && context._registry != nullptr)
+    {
+        document._texture = context._registry->FindCurrent(texture->ID())._guid;
+    }
     if (!document._texture.IsEmpty())
+    {
         document._header._dependencies.emplace_back(document._texture, EAssetDependencyType::kRuntime);
-
+    }
     for (const auto &sprite : atlas->Sprites())
     {
         if (sprite == nullptr)
-            continue;
-        SpriteAtlasEntryDocument entry;
-        entry._guid = context._resource_mgr->GetAssetGuid(sprite.get());
-        if (entry._guid.IsEmpty())
         {
-            entry._guid = Guid::Generate();
+            continue;
         }
+        const auto identity = std::find_if(context._sub_assets.begin(), context._sub_assets.end(), [&sprite](const SubAssetLoadResult &child)
+        {
+            return child._object.get() == sprite.get();
+        });
+        if (identity == context._sub_assets.end() || identity->_guid.IsEmpty())
+        {
+            return {._error = "Sprite atlas child identities must be assigned by authoring before serialization"};
+        }
+        SpriteAtlasEntryDocument entry;
+        entry._guid = identity->_guid;
         entry._name = sprite->Name();
         entry._uv_rect = sprite->_uv_rect;
         entry._pivot = sprite->_pivot;
         entry._size = sprite->_size;
         entry._border = sprite->_border;
-        document._sprites.emplace_back(entry);
+        document._sprites.emplace_back(std::move(entry));
     }
-
-    const auto extracted = ExtractSpriteAtlasSubAssets(context._asset->GetGuid(), document);
+    const auto extracted = ExtractSpriteAtlasSubAssets(context._record->_guid, document);
     if (!extracted._errors.empty())
     {
-        LOG_ERROR("Sprite atlas save rejected: {}", extracted._errors.front());
-        return false;
+        return {._error = extracted._errors.front()};
     }
     for (const auto &child : extracted._sub_assets)
     {
-        const auto existing = context._resource_mgr->Database().Find(child._guid);
+        const auto existing = context._database != nullptr ? context._database->Find(child._guid) : std::optional<AssetRecord>{};
         if (existing && (existing->_guid != child._guid || !existing->_sub_asset ||
-            existing->_sub_asset->_owner_guid != context._asset->GetGuid() || existing->_sub_asset->_local_id != child._local_id ||
+            existing->_sub_asset->_owner_guid != context._record->_guid || existing->_sub_asset->_local_id != child._local_id ||
             existing->_type != Sprite::StaticType()))
         {
-            LOG_ERROR("Sprite atlas save child identity conflict: {}", child._guid.ToString());
-            return false;
+            return {._error = "Sprite atlas child identity conflicts with the catalog"};
         }
     }
-    if (!SaveAssetDocument(context._system_path, document))
-    {
-        return false;
-    }
-    size_t entry_index = 0u;
-    for (const auto &sprite : atlas->Sprites())
-    {
-        if (sprite == nullptr)
-        {
-            continue;
-        }
-        const auto &entry = document._sprites[entry_index++];
-        context._resource_mgr->RegisterSubAsset(const_cast<Asset *>(context._asset), entry._guid, sprite, entry._name);
-    }
-    return true;
+    auto result = FinishAssetSave(context, document);
+    result._dependency_state = EAssetDependencyState::kComplete;
+    return result;
 }
 
 // ============================================================
@@ -782,47 +877,44 @@ const Type *AudioClipAssetHandler::AssetType() const
     return AudioClip::StaticType();
 }
 
-Scope<Asset> AudioClipAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult AudioClipAssetHandler::Load(const AssetLoadContext &context)
 {
     AudioClipDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     const String source_file = doc._source_file;
-    const String resolved_file = ResolveExternalAssetPath(context._asset_path, source_file);
-        auto clip = MakeRef<AudioClip>();
-        clip->Name(doc._header._asset_name);
+    const String resolved_file = ResolveExternalAssetPath(context._record->_uri, source_file);
+    auto clip = MakeRef<AudioClip>();
+    clip->Name(doc._header._asset_name);
     clip->_load_mode = doc._load_mode;
     clip->_channel_mode = doc._channel_mode;
     clip->_force_mono = doc._force_mono;
-    clip->_runtime_path = PathUtils::ToUtf8(context._resource_mgr->GetResSysPath(resolved_file));
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), AudioClip::StaticType(), context._asset_path);
-    asset->CandidateRecord()._source_reference = source_file;
-    asset->_p_obj = clip;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    clip->_runtime_path = PathUtils::ToUtf8(context._storage->ResolvePath(resolved_file));
+    result._source_reference = source_file;
+    result._object = clip;
+    return result;
 }
 
-bool AudioClipAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult AudioClipAssetHandler::Save(const AssetSaveContext &context)
 {
-    const AudioClip *clip = context._asset->As<AudioClip>();
+    const AudioClip *clip = dynamic_cast<const AudioClip *>(context._snapshot.get());
     if (clip == nullptr)
-        return false;
+        return {._error = "AudioClipAssetHandler serialization failed"};
 
     AudioClipDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._source_file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
+    doc._header = MakeAssetDocumentHeader(*context._record);
+    doc._source_file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
     doc._load_mode = clip->_load_mode;
     doc._channel_mode = clip->_channel_mode;
     doc._force_mono = clip->_force_mono;
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save audio clip to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -834,37 +926,39 @@ const Type *ShaderAssetHandler::AssetType() const
     return Shader::StaticType();
 }
 
-Scope<Asset> ShaderAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult ShaderAssetHandler::Load(const AssetLoadContext &context)
 {
     auto sys_path = context._system_path;
     ShaderAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),Shader::StaticType(),context._asset_path);
-    asset->CandidateRecord()._source_reference = file;
-    asset->_p_obj = Shader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(), context._asset_path);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
+    result._source_reference = file;
+    result._object = Shader::Create(context._storage->ResolvePath(resolved_file).wstring(), context._record->_uri);
+    return result;
 }
 
-bool ShaderAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult ShaderAssetHandler::Save(const AssetSaveContext &context)
 {
-    auto shader = context._asset->As<Shader>();
+    const auto *shader = dynamic_cast<const Shader *>(context._snapshot.get());
+    if (shader == nullptr)
+    {
+        return {._error = "Shader snapshot is required"};
+    }
     auto [vs, ps] = shader->GetShaderEntry();
     ShaderAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
+    doc._header = MakeAssetDocumentHeader(*context._record);
+    doc._file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
     doc._vs_entry = vs;
     doc._ps_entry = ps;
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save shader to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -876,34 +970,37 @@ const Type *ComputeShaderAssetHandler::AssetType() const
     return ComputeShader::StaticType();
 }
 
-Scope<Asset> ComputeShaderAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult ComputeShaderAssetHandler::Load(const AssetLoadContext &context)
 {
     auto sys_path = context._system_path;
     ComputeShaderAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),ComputeShader::StaticType(),context._asset_path);
-    asset->CandidateRecord()._source_reference = file;
+    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
+    result._source_reference = file;
     bool defer_compile = false;
     if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(context._import_setting))
         defer_compile = shader_setting->_defer_compile;
-    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(), defer_compile, context._asset_path);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = ComputeShader::Create(context._storage->ResolvePath(resolved_file).wstring(), defer_compile, context._record->_uri);
+    return result;
 }
 
-bool ComputeShaderAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult ComputeShaderAssetHandler::Save(const AssetSaveContext &context)
 {
     ComputeShaderAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
+    doc._header = MakeAssetDocumentHeader(*context._record);
+    doc._file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
     doc._kernel = "Noname";
 
     // Check import settings for kernel name
-    if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
+    if (const auto *setting = context._import_setting)
     {
         if (auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
         {
@@ -912,12 +1009,7 @@ bool ComputeShaderAssetHandler::Save(const AssetSaveContext &context)
         }
     }
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save compute shader to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -929,34 +1021,32 @@ const Type *RayTracingShaderAssetHandler::AssetType() const
     return RayTracingShader::StaticType();
 }
 
-Scope<Asset> RayTracingShaderAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult RayTracingShaderAssetHandler::Load(const AssetLoadContext &context)
 {
     auto sys_path = context._system_path;
     ShaderAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), RayTracingShader::StaticType(), context._asset_path);
-    asset->CandidateRecord()._source_reference = file;
-    asset->_p_obj = RayTracingShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(),
+    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
+    result._source_reference = file;
+    result._object = RayTracingShader::Create(context._storage->ResolvePath(resolved_file).wstring(),
                                              doc._header._asset_name);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    return result;
 }
 
-bool RayTracingShaderAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult RayTracingShaderAssetHandler::Save(const AssetSaveContext &context)
 {
     ShaderAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save ray tracing shader to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    doc._header = MakeAssetDocumentHeader(*context._record);
+    doc._file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -968,17 +1058,22 @@ const Type *TextureAssetHandler::AssetType() const
     return Texture2D::StaticType();
 }
 
-Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult TextureAssetHandler::Load(const AssetLoadContext &context)
 {
     auto sys_path = context._system_path;
     Texture2DAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
     auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
+    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
     auto json_setting = doc._import_setting;
 
-    const Path source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
+    const Path source_system_path = context._storage->ResolvePath(resolved_file);
     AssetArtifactKey artifact_key;
     SourceFingerprint source_fingerprint;
     artifact_key._importer_version = kTextureImporterVersion;
@@ -1021,9 +1116,9 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
         artifact_data.clear();
         if (tex == nullptr)
         {
-            LOG_ERROR("Texture cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+            LOG_ERROR("Texture cooked payload failed: asset_path={}, payload_path={}", context._record->_uri,
                       PathUtils::ToUtf8(context._runtime_payload_path));
-            return nullptr;
+            return {};
         }
     }
     if (!context._has_runtime_payload && has_source_fingerprint)
@@ -1105,16 +1200,16 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
                   "artifact_loaded={}, artifact_deserialized={}, native_imported={}, artifact_store_attempted={}, "
                   "artifact_serialized={}, artifact_stored={}, artifact_read={} us, native_import={} us, "
                   "runtime_create={} us, artifact_write={} us)",
-                  context._asset_path, PathUtils::ToUtf8(source_system_path), PathUtils::ToUtf8(artifact_path),
+                  context._record->_uri, PathUtils::ToUtf8(source_system_path), PathUtils::ToUtf8(artifact_path),
                   has_source_fingerprint, context._derived_data_cache != nullptr, artifact_exists_before_load,
                   artifact_loaded, artifact_deserialized, native_imported, artifact_store_attempted,
                   artifact_serialized, artifact_stored, artifact_read_us, native_import_us, runtime_create_us,
                   artifact_write_us);
-        return nullptr;
+        return {};
     }
     const String texture_name = !doc._header._asset_name.empty()
         ? doc._header._asset_name
-        : PathUtils::GetFileName(context._asset_path);
+        : PathUtils::GetFileName(context._record->_uri);
     tex->Name(texture_name);
     tex->SetSamplerDesc(json_setting._sampler_desc);
     const auto gpu_upload_start = std::chrono::steady_clock::now();
@@ -1132,24 +1227,22 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
                      artifact_exists_before_load, artifact_store_attempted, artifact_serialized, artifact_stored,
                      artifact_exists_after_store, artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
                      artifact_write_us, artifact_size);
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),Texture2D::StaticType(),context._asset_path);
-    asset->CandidateRecord()._source_reference = file;
-    asset->_artifact_key = artifact_key;
-    asset->_p_obj = tex;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
+    result._source_reference = file;
+    result._artifact_key = artifact_key;
+    result._object = tex;
 
-    // Store import setting
-    context._resource_mgr->SetImportSetting(context._asset_path, json_setting);
-    return asset;
+    // Return the effective import settings with the unpublished candidate.
+    result._import_setting = MakeRef<TextureImportSetting>(json_setting);
+    return result;
 }
 
-bool TextureAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult TextureAssetHandler::Save(const AssetSaveContext &context)
 {
     Texture2DAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
+    doc._header = MakeAssetDocumentHeader(*context._record);
+    doc._file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
 
-    if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
+    if (const auto *setting = context._import_setting)
     {
         if (auto *tex_setting = dynamic_cast<const TextureImportSetting *>(setting))
         {
@@ -1157,15 +1250,10 @@ bool TextureAssetHandler::Save(const AssetSaveContext &context)
         }
     }
 
-    if (auto *texture = context._asset->As<Texture2D>())
+    if (auto *texture = dynamic_cast<const Texture2D *>(context._snapshot.get()))
         doc._import_setting._sampler_desc = texture->GetSamplerDesc();
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save texture2d to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -1177,12 +1265,17 @@ const Type *MaterialAssetHandler::AssetType() const
     return Material::StaticType();
 }
 
-Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult MaterialAssetHandler::Load(const AssetLoadContext &context)
 {
     Path sys_path = context._system_path;
     MaterialAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     const Guid shader_guid(doc._shader_guid);
     Ref<Shader> shader_asset = shader_guid.IsEmpty() ? nullptr : context._resource_mgr->Load<Shader>(shader_guid);
@@ -1197,7 +1290,10 @@ Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
     mat->SavedKeyworkds().clear();
     for (auto &kw : doc._keywords)
     {
-        if (!kw.empty()) mat->SavedKeyworkds().insert(kw);
+        if (!kw.empty())
+        {
+            mat->SavedKeyworkds().insert(kw);
+        }
     }
     if (shader != nullptr)
     {
@@ -1226,7 +1322,7 @@ Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
             continue;
         const Guid texture_guid(prop._texture_guid);
         mat->SetTextureGuid(prop._name, texture_guid);
-        auto texture_asset_path = ResourceMgr::Get().GuidToAssetPath(texture_guid);
+        auto texture_asset_path = context._resource_mgr->GuidToAssetPath(texture_guid);
         if (!texture_asset_path.empty())
         {
             Ref<Texture2D> texture = context._resource_mgr->Load<Texture2D>(texture_asset_path);
@@ -1247,20 +1343,17 @@ Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
         mat->SurfaceType((ESurfaceType)mat->GetUint("_surface"));
         mat->MaterialID((EMaterialID)mat->GetUint("_MaterialID"));
     }
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),Material::StaticType(),context._asset_path);
-    asset->_p_obj = mat;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = mat;
+    return result;
 }
 
-bool MaterialAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult MaterialAssetHandler::Save(const AssetSaveContext &context)
 {
-    Material *mat = context._asset->As<Material>();
+    const Material *mat = dynamic_cast<const Material *>(context._snapshot.get());
     if (mat == nullptr)
     {
         LOG_ERROR("Save material to {} failed, asset is not a Material", PathUtils::ToUtf8(context._system_path));
-        return false;
+        return {._error = "MaterialAssetHandler serialization failed"};
     }
 
     std::multimap<std::string, ShaderPropertyInfo *> props;
@@ -1268,10 +1361,12 @@ bool MaterialAssetHandler::Save(const AssetSaveContext &context)
         props.insert(std::make_pair(prop->_value_name, prop));
 
     MaterialAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     Guid shader_guid = mat->ShaderGuid();
-    if (shader_guid.IsEmpty() && mat->GetShader() != nullptr)
-        shader_guid = context._resource_mgr->GetAssetGuid(mat->GetShader());
+    if (shader_guid.IsEmpty() && mat->GetShader() != nullptr && context._registry != nullptr)
+    {
+        shader_guid = context._registry->FindCurrent(mat->GetShader()->ID())._guid;
+    }
     doc._shader_guid = shader_guid.ToString();
     if (!shader_guid.IsEmpty())
         doc._header._dependencies.emplace_back(shader_guid, EAssetDependencyType::kRuntime);
@@ -1329,9 +1424,12 @@ bool MaterialAssetHandler::Save(const AssetSaveContext &context)
             Guid tex_guid = mat->TextureGuid(prop->_value_name);
             if (tex)
             {
-                Asset *linked_asset = context._resource_mgr->GetLinkedAsset(tex);
-                if (linked_asset && linked_asset->Record()._type == Texture2D::StaticType())
-                    tex_guid = linked_asset->GetGuid();
+                const Guid current_guid = context._registry != nullptr ? context._registry->FindCurrent(tex->ID())._guid : Guid::EmptyGuid();
+                const auto linked_record = context._database != nullptr ? context._database->Find(current_guid) : std::optional<AssetRecord>{};
+                if (linked_record && linked_record->_type == Texture2D::StaticType())
+                {
+                    tex_guid = linked_record->_guid;
+                }
                 else if (tex_guid.IsEmpty())
                 {
                     AL_ASSERT(true);
@@ -1362,13 +1460,7 @@ bool MaterialAssetHandler::Save(const AssetSaveContext &context)
         }
     }
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save material to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    LOG_WARNING("Save material to {}", PathUtils::ToUtf8(context._system_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -1380,11 +1472,16 @@ const Type *SkeletonAssetHandler::AssetType() const
     return SkeletonAsset::StaticType();
 }
 
-Scope<Asset> SkeletonAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult SkeletonAssetHandler::Load(const AssetLoadContext &context)
 {
     SkeletonAssetDocument document;
     if (!LoadAssetDocument(context._system_path, document))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto skeleton_asset = MakeRef<SkeletonAsset>();
     skeleton_asset->Name(document._header._asset_name);
@@ -1400,21 +1497,18 @@ Scope<Asset> SkeletonAssetHandler::Load(const AssetLoadContext &context)
         skeleton.SetBindPoseLocalTransform(skeleton.JointNum() - 1u, joint_document._bind_local_transform);
     }
     skeleton_asset->Rebuild();
-
-    auto asset = MakeScope<Asset>(Guid(document._header._guid), SkeletonAsset::StaticType(), context._asset_path);
-    asset->_p_obj = std::move(skeleton_asset);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = std::move(skeleton_asset);
+    return result;
 }
 
-bool SkeletonAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult SkeletonAssetHandler::Save(const AssetSaveContext &context)
 {
-    const SkeletonAsset *skeleton_asset = context._asset->As<SkeletonAsset>();
+    const SkeletonAsset *skeleton_asset = dynamic_cast<const SkeletonAsset *>(context._snapshot.get());
     if (skeleton_asset == nullptr)
-        return false;
+        return {._error = "SkeletonAssetHandler serialization failed"};
 
     SkeletonAssetDocument document;
-    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header = MakeAssetDocumentHeader(*context._record);
     const Skeleton &skeleton = skeleton_asset->GetSkeleton();
     document._joints.reserve(skeleton.JointNum());
     for (u32 index = 0u; index < skeleton.JointNum(); ++index)
@@ -1426,7 +1520,7 @@ bool SkeletonAssetHandler::Save(const AssetSaveContext &context)
         joint_document._inverse_bind_pose = joint._inv_bind_pos;
         joint_document._bind_local_transform = skeleton.GetBindPose().GetLocalTransform(index);
     }
-    return SaveAssetDocument(context._system_path, document);
+    return FinishAssetSave(context, document);
 }
 
 // ============================================================
@@ -1438,26 +1532,32 @@ const Type *MeshAssetHandler::AssetType() const
     return Mesh::StaticType();
 }
 
-static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
+static AssetLoadResult LoadMeshImpl(const AssetLoadContext &context)
 {
     auto sys_path = context._system_path;
     List<Ref<AnimationClip>> clips;
     MeshAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
     if (doc._material_identity_version > 1u)
     {
         LOG_ERROR("Unsupported mesh material identity version {}", doc._material_identity_version);
-        return nullptr;
+        return {};
     }
 
     auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
+    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
     MeshImportSetting setting = doc._import_setting;
     setting._import_flag |= MeshImportSetting::kImportFlagMesh;
     setting._mesh_name = doc._inner_file_name;
     if (!doc._skeleton.IsEmpty())
         setting._skeleton = doc._skeleton;
+    result._import_setting = MakeRef<MeshImportSetting>(setting);
     // 文档里按 submesh 记录了导入时生成的材质资产，重新走原生导入时要把这些槽位接回去
     Vector<Guid> slot_material_guids;
     slot_material_guids.reserve(doc._materials.size());
@@ -1487,19 +1587,22 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
             !DeserializeMeshArtifact(payload, context._runtime_artifact_key, artifact))
         {
-            LOG_ERROR("Mesh cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+            LOG_ERROR("Mesh cooked payload failed: asset_path={}, payload_path={}", context._record->_uri,
                       PathUtils::ToUtf8(context._runtime_payload_path));
-            return nullptr;
+            return {};
         }
 
         Ref<Mesh> mesh = CreateMeshFromArtifact(artifact);
         if (mesh == nullptr)
         {
             LOG_ERROR("Mesh cooked payload created no runtime mesh: asset_path={}, payload_path={}",
-                      context._asset_path, PathUtils::ToUtf8(context._runtime_payload_path));
-            return nullptr;
+                      context._record->_uri, PathUtils::ToUtf8(context._runtime_payload_path));
+            return {};
         }
-        if (!apply_doc_material_refs(mesh)) return nullptr;
+        if (!apply_doc_material_refs(mesh))
+        {
+            return {};
+        }
         if (!doc._skeleton.IsEmpty())
         {
             Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
@@ -1508,26 +1611,21 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
             auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get());
             if (skeleton_mesh == nullptr)
             {
-                LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._asset_path,
+                LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._record->_uri,
                           doc._skeleton.ToString());
-                return nullptr;
+                return {};
             }
             skeleton_mesh->SetSkeletonAsset(doc._skeleton, std::move(skeleton_asset));
         }
         mesh->Apply();
-        const bool is_skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get()) != nullptr;
-        auto asset = MakeScope<Asset>(Guid(doc._header._guid), Mesh::StaticType(), context._asset_path);
-        asset->CandidateRecord()._type = is_skeleton_mesh ? static_cast<const Type *>(SkeletonMesh::StaticType())
-                                              : static_cast<const Type *>(Mesh::StaticType());
-        asset->CandidateRecord()._source_reference = file;
-        asset->_artifact_key = context._runtime_artifact_key;
-        asset->_p_obj = mesh;
-        asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-        context._resource_mgr->CreateAndRegisterEmbeddedMaterial(mesh.get(), slot_material_guids);
-        return asset;
+        result._source_reference = file;
+        result._artifact_key = context._runtime_artifact_key;
+        result._object = mesh;
+        result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh, slot_material_guids);
+        return result;
     }
 
-    const Path source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
+    const Path source_system_path = context._storage->ResolvePath(resolved_file);
     // Durable procedural mesh source, independent of disposable DDC and external DCC files.
     if (std::filesystem::path(source_system_path).extension() == ".almesh")
     {
@@ -1537,15 +1635,21 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         AssetArtifactKey native_key;
         native_key._artifact_version = kMeshArtifactVersion;
         if (!source.is_open() || source.bad() || !DeserializeMeshArtifact(bytes, native_key, artifact))
-            return nullptr;
+            return {};
         auto mesh = CreateMeshFromArtifact(artifact);
-        if (!mesh) return nullptr;
-        if (!apply_doc_material_refs(mesh)) return nullptr;
+        if (!mesh)
+        {
+            return {};
+        }
+        if (!apply_doc_material_refs(mesh))
+        {
+            return {};
+        }
         mesh->Apply();
-        auto asset = MakeScope<Asset>(Guid(doc._header._guid), Mesh::StaticType(), context._asset_path);
-        asset->_p_obj = mesh;
-        asset->CandidateRecord()._source_reference = file;
-        return asset;
+        result._object = mesh;
+        result._source_reference = file;
+        result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh, slot_material_guids);
+        return result;
     }
     AssetArtifactKey artifact_key;
     SourceFingerprint source_fingerprint;
@@ -1570,7 +1674,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
             artifact_path = context._derived_data_cache->GetArtifactPath(Guid(doc._header._guid), artifact_key);
         Vector<u8> artifact_data;
         const auto artifact_read_start = std::chrono::steady_clock::now();
-    const bool artifact_loaded = !context._force_reimport && context._derived_data_cache != nullptr &&
+        const bool artifact_loaded = !context._force_reimport && context._derived_data_cache != nullptr &&
                                      context._derived_data_cache->TryLoad(Guid(doc._header._guid), artifact_key,
                                                                           artifact_data);
         artifact_read_us = ElapsedMicroseconds(artifact_read_start);
@@ -1598,7 +1702,10 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     const auto apply_doc_material_refs_to_list = [&apply_doc_material_refs, &mesh_list]() -> bool
     {
         for (const Ref<Mesh> &mesh : mesh_list)
-            if (!apply_doc_material_refs(mesh)) return false;
+            if (!apply_doc_material_refs(mesh))
+            {
+                return false;
+            }
         return true;
     };
 
@@ -1608,7 +1715,10 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         const auto native_import_start = std::chrono::steady_clock::now();
         mesh_list = std::move(context._resource_mgr->LoadExternalMesh(source_system_path, setting, clips));
         native_import_us = ElapsedMicroseconds(native_import_start);
-        if (!apply_doc_material_refs_to_list()) return nullptr;
+        if (!apply_doc_material_refs_to_list())
+        {
+            return {};
+        }
         if (!mesh_list.empty() && artifact_key._source_hash != 0u && context._derived_data_cache != nullptr)
         {
             const auto artifact_write_start = std::chrono::steady_clock::now();
@@ -1624,8 +1734,11 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         }
     }
     if (mesh_list.empty())
-        return nullptr;
-    if (!apply_doc_material_refs_to_list()) return nullptr;
+        return {};
+    if (!apply_doc_material_refs_to_list())
+    {
+        return {};
+    }
     if (!doc._skeleton.IsEmpty())
     {
         Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
@@ -1634,16 +1747,16 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh_list.front().get());
         if (skeleton_mesh == nullptr)
         {
-            LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._asset_path,
+            LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._record->_uri,
                       doc._skeleton.ToString());
-            return nullptr;
+            return {};
         }
         if (skeleton_asset != nullptr)
             skeleton_mesh->SetSkeletonAsset(doc._skeleton, std::move(skeleton_asset));
         else
         {
             skeleton_mesh->SetSkeletonAsset(doc._skeleton, nullptr);
-            LOG_WARNING("Mesh {} has missing SkeletonAsset reference {}", context._asset_path,
+            LOG_WARNING("Mesh {} has missing SkeletonAsset reference {}", context._record->_uri,
                         doc._skeleton.ToString());
         }
     }
@@ -1661,20 +1774,15 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
             PathUtils::ToUtf8(artifact_path), artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
             artifact_write_us, artifact_size);
 
-    bool is_sk_mesh = dynamic_cast<SkeletonMesh *>(mesh_list.front().get()) != nullptr;
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),Mesh::StaticType(),context._asset_path);
-    asset->CandidateRecord()._type = is_sk_mesh ? (const Type*)SkeletonMesh::StaticType() : (const Type*)Mesh::StaticType();
-    asset->CandidateRecord()._source_reference = file;
-    asset->_artifact_key = artifact_key;
-    asset->_p_obj = mesh_list.front();
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
+    result._source_reference = file;
+    result._artifact_key = artifact_key;
+    result._object = mesh_list.front();
 
-    context._resource_mgr->CreateAndRegisterEmbeddedMaterial(mesh_list.front().get(), slot_material_guids);
-    context._resource_mgr->SetImportSetting(context._asset_path, setting);
-    return asset;
+    result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh_list.front(), slot_material_guids);
+    return result;
 }
 
-Scope<Asset> MeshAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult MeshAssetHandler::Load(const AssetLoadContext &context)
 {
     return LoadMeshImpl(context);
 }
@@ -1732,72 +1840,65 @@ namespace
 {
     void PopulateMeshAssetDocument(const AssetSaveContext &context, MeshAssetDocument &doc)
     {
-        doc._header = MakeAssetDocumentHeader(context._asset);
+        doc._header = MakeAssetDocumentHeader(*context._record);
         if (doc._file.empty())
-            doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
-        doc._inner_file_name = context._asset->_p_obj->Name();
+            doc._file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
+        doc._inner_file_name = context._snapshot->Name();
 
-        if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
+        if (const auto *setting = context._import_setting)
         {
             if (auto *mesh_setting = dynamic_cast<const MeshImportSetting *>(setting))
             {
                 doc._import_setting = *mesh_setting;
             }
         }
-        if (const auto *skeleton_mesh = dynamic_cast<const SkeletonMesh *>(context._asset->_p_obj.get()))
+        if (const auto *skeleton_mesh = dynamic_cast<const SkeletonMesh *>(context._snapshot.get()))
         {
             const Guid &skeleton_guid = skeleton_mesh->GetSkeletonAsset().GetGuid();
             doc._skeleton = skeleton_guid;
             if (!skeleton_guid.IsEmpty())
                 doc._header._dependencies.emplace_back(skeleton_guid, EAssetDependencyType::kRuntime);
         }
-        CollectMeshMaterialRefs(dynamic_cast<const Render::Mesh *>(context._asset->_p_obj.get()), doc);
+        CollectMeshMaterialRefs(dynamic_cast<const Render::Mesh *>(context._snapshot.get()), doc);
 
     }
 }
 
-bool MeshAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult MeshAssetHandler::Save(const AssetSaveContext &context)
 {
-    MeshAssetDocument doc;
-    auto *runtime_mesh = dynamic_cast<Mesh *>(context._asset->_p_obj.get());
-    if (runtime_mesh == nullptr) return false;
-    String identity_error;
-    if (!ResolveEmbeddedMaterialIdentitiesForDocument(*runtime_mesh, Path(context._system_path), identity_error))
+    const auto *mesh = dynamic_cast<const Mesh *>(context._snapshot.get());
+    if (mesh == nullptr)
     {
-        LOG_ERROR("Cannot save mesh material identities: {}", identity_error);
-        return false;
+        return {._error = "Mesh snapshot is required"};
     }
-    doc._material_identity_version = 1u;
-    doc._header = MakeAssetDocumentHeader(context._asset);
-    if (context._asset->Record()._source_reference.empty()
-        || context._asset->Record()._source_reference.ends_with(".almesh"))
+    MeshAssetDocument document;
+    document._material_identity_version = 1u;
+    PopulateMeshAssetDocument(context, document);
+    const auto extracted = ExtractMeshSubAssets(context._record->_guid, document);
+    if (!extracted._errors.empty())
     {
-        const auto *mesh = dynamic_cast<const Mesh*>(context._asset->_p_obj.get());
-        if (!mesh || dynamic_cast<const SkeletonMesh*>(mesh)) return false;
+        return {._error = extracted._errors.front()};
+    }
+    std::optional<Vector<u8>> sidecar;
+    if (context._record->_source_reference.empty() || context._record->_source_reference.ends_with(".almesh"))
+    {
+        if (dynamic_cast<const SkeletonMesh *>(mesh) != nullptr)
+        {
+            return {._error = "A procedural SkeletonMesh requires an explicit durable source"};
+        }
         MeshArtifact artifact;
-        Vector<u8> bytes;
         AssetArtifactKey native_key;
         native_key._artifact_version = kMeshArtifactVersion;
-        const String sidecar_uri = context._asset_path + ".almesh";
-        const Path native_system_path = context._resource_mgr->GetResSysPath(sidecar_uri);
-        std::filesystem::create_directories(std::filesystem::path(native_system_path).parent_path());
-        if (!BuildMeshArtifact(*mesh, artifact) || !SerializeMeshArtifact(artifact, native_key, bytes)) return false;
-        std::ofstream source(native_system_path, std::ios::binary | std::ios::trunc);
-        source.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        source.close();
-        if (!source) return false;
-        doc._file = MakeStoredExternalAssetPath(sidecar_uri, context._asset_path);
+        sidecar.emplace();
+        if (!BuildMeshArtifact(*mesh, artifact) || !SerializeMeshArtifact(artifact, native_key, *sidecar))
+        {
+            return {._error = "Durable mesh source serialization failed"};
+        }
+        document._file = MakeStoredExternalAssetPath(context._record->_uri + ".almesh", context._record->_uri);
     }
-    if (doc._file.empty())
-        doc._file = MakeStoredExternalAssetPath(context._asset->Record()._source_reference, context._asset_path);
-    PopulateMeshAssetDocument(context, doc);
-
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save mesh to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    auto result = FinishAssetSave(context, document);
+    result._mesh_sidecar = std::move(sidecar);
+    return result;
 }
 
 // ============================================================
@@ -1809,22 +1910,21 @@ const Type *SkeletonMeshAssetHandler::AssetType() const
     return SkeletonMesh::StaticType();
 }
 
-Scope<Asset> SkeletonMeshAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult SkeletonMeshAssetHandler::Load(const AssetLoadContext &context)
 {
     return LoadMeshImpl(context);
 }
 
-bool SkeletonMeshAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult SkeletonMeshAssetHandler::Save(const AssetSaveContext &context)
 {
+    if (dynamic_cast<const SkeletonMesh *>(context._snapshot.get()) == nullptr)
+    {
+        return {._error = "Skeleton mesh snapshot is required"};
+    }
     MeshAssetDocument doc;
     PopulateMeshAssetDocument(context, doc);
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save skeleton mesh to {} failed!", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -1841,105 +1941,88 @@ const Type *PrefabAssetHandler::AssetType() const
     return PrefabAssetDocument::StaticType();
 }
 
-Scope<Asset> PrefabAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult PrefabAssetHandler::Load(const AssetLoadContext &context)
 {
     auto prefab = MakeRef<PrefabAssetDocument>();
     if (!LoadAssetDocument(context._system_path, *prefab))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, prefab->_header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     for (const auto &entity : prefab->_entities)
-        if (!ValidateScenePhysics3DDocument(entity._entity)) return nullptr;
+        if (!ValidateScenePhysics3DDocument(entity._entity))
+        {
+            return {};
+        }
 
     // Object initializes _name to object_xxx. Restore the persisted asset name after loading;
     // otherwise the Asset Browser changes the displayed name as soon as the prefab is loaded.
     const String prefab_name = !prefab->_header._asset_name.empty()
         ? prefab->_header._asset_name
-        : PathUtils::GetFileName(context._asset_path);
+        : PathUtils::GetFileName(context._record->_uri);
     prefab->Name(prefab_name);
-
-    auto asset = MakeScope<Asset>(Guid(prefab->_header._guid), PrefabAssetDocument::StaticType(), context._asset_path);
-    asset->CandidateRecord()._type = PrefabAssetDocument::StaticType();
-    asset->_p_obj = std::move(prefab);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = std::move(prefab);
+    return result;
 }
 
-bool PrefabAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult PrefabAssetHandler::Save(const AssetSaveContext &context)
 {
-    auto *prefab = context._asset->As<PrefabAssetDocument>();
+    const auto *prefab = dynamic_cast<const PrefabAssetDocument *>(context._snapshot.get());
     if (prefab == nullptr)
-        return false;
-
-    prefab->_header = MakeAssetDocumentHeader(context._asset);
-    auto add_dependency = [&header = prefab->_header](const Guid &guid)
     {
-        if (guid.IsEmpty() || std::any_of(header._dependencies.begin(), header._dependencies.end(),
-                                          [&guid](const AssetDependency &dependency) { return dependency._guid == guid; }))
-            return;
-        header._dependencies.emplace_back(AssetDependency{guid, EAssetDependencyType::kRuntime});
-    };
-    auto add_dependency_string = [&add_dependency](const String &guid_string)
+        return {._error = "Prefab snapshot is required"};
+    }
+    PrefabAssetDocument document;
+    document._header = MakeAssetDocumentHeader(*context._record);
+    document._root = prefab->_root;
+    document._entities = prefab->_entities;
+    for (auto &entity : document._entities)
     {
-        if (!guid_string.empty())
-            add_dependency(Guid(guid_string));
-    };
-    for (PrefabEntityDocument &entity : prefab->_entities)
-    {
-        SceneEntityDocument &document = entity._entity;
-        if (!ValidateScenePhysics3DDocument(document)) return false;
-        if (document._has_rigidbody_component)
+        auto &fields = entity._entity;
+        if (!ValidateScenePhysics3DDocument(fields))
+        {
+            return {._error = "Prefab contains invalid physics data"};
+        }
+        if (fields._has_rigidbody_component)
         {
             ECS::CRigidBody component;
-            document._rigidbody_component.ApplyTo(component);
-            document._rigidbody_component.CaptureFrom(component);
+            fields._rigidbody_component.ApplyTo(component);
+            fields._rigidbody_component.CaptureFrom(component);
         }
-        if (document._has_collider_component)
+        if (fields._has_collider_component)
         {
             ECS::CCollider component;
-            document._collider_component.ApplyTo(component);
-            document._collider_component.CaptureFrom(component);
-        }
-        if (document._has_script_component)
-            add_dependency(document._script_component._script_asset);
-        if (document._has_static_mesh_component)
-        {
-            add_dependency_string(document._static_mesh_component._mesh_guid);
-            for (const String &guid : document._static_mesh_component._material_guids)
-                add_dependency_string(guid);
-        }
-        if (document._has_skeleton_mesh_component)
-        {
-            add_dependency_string(document._skeleton_mesh_component._mesh_guid);
-            for (const String &guid : document._skeleton_mesh_component._material_guids)
-                add_dependency_string(guid);
-        }
-        if (document._has_animator_component)
-        {
-            add_dependency_string(document._animator_component._controller_guid);
-            add_dependency_string(document._animator_component._clip_guid);
-        }
-        if (document._has_sprite_renderer_component)
-        {
-            add_dependency_string(document._sprite_renderer_component._sprite_guid);
-            add_dependency_string(document._sprite_renderer_component._material_guid);
+            fields._collider_component.ApplyTo(component);
+            fields._collider_component.CaptureFrom(component);
         }
     }
-    return SaveAssetDocument(context._system_path, *prefab);
+    return FinishAssetSave(context, document);
 }
 
-Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
 {
     Path sys_path = context._system_path;
     SceneAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     const String scene_name = !doc._header._asset_name.empty()
         ? doc._header._asset_name
-        : PathUtils::GetFileName(context._asset_path);
+        : PathUtils::GetFileName(context._record->_uri);
 
     for (const auto &entity_doc : doc._entities)
-        if (!ValidateScenePhysics3DDocument(entity_doc)) return nullptr;
+        if (!ValidateScenePhysics3DDocument(entity_doc))
+        {
+            return {};
+        }
     Ref<Scene> loaded_scene = MakeRef<Scene>(scene_name, !context._resource_mgr->IsCpuOnly());
     loaded_scene->SetAssetGuid(Guid(doc._header._guid));
     auto &reg = loaded_scene->GetRegister();
@@ -2015,7 +2098,21 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
             }
             if (loaded_material == nullptr && mesh != nullptr)
             {
-                loaded_material = context._resource_mgr->GetEmbeddedMaterial(mesh, static_cast<u16>(index));
+                const Guid mesh_guid = context._resource_mgr->GetAssetGuid(mesh);
+                const auto &imported = mesh->GetCacheMaterials();
+                if (!mesh_guid.IsEmpty() && index < imported.size())
+                {
+                    const String local_id = Render::GetImportedMaterialLocalId(imported[index]);
+                    for (const auto &child_guid : context._resource_mgr->Database().Children(mesh_guid))
+                    {
+                        const auto child = context._resource_mgr->Database().Find(child_guid);
+                        if (child && child->_type == Material::StaticType() && child->_sub_asset && child->_sub_asset->_local_id == local_id)
+                        {
+                            loaded_material = context._resource_mgr->GetRef<Material>(child_guid);
+                            break;
+                        }
+                    }
+                }
             }
             if (loaded_material != nullptr)
             {
@@ -2438,31 +2535,26 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
     // 旧场景在内存中迁移，标记 Dirty 使下一次保存升级到 SceneRoot 格式。
     if (!has_entity_guids || !has_scene_root_order)
         loaded_scene->MarkDirty();
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),Scene::StaticType(),context._asset_path);
-    asset->CandidateRecord()._type = Scene::StaticType();
-    asset->_p_obj = loaded_scene;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = loaded_scene;
+    return result;
 }
 
-bool SceneAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult SceneAssetHandler::Save(const AssetSaveContext &context)
 {
-    Scene *scene = context._asset->As<Scene>();
-    auto sys_path = context._system_path;
+    const auto *scene = dynamic_cast<const Scene *>(context._snapshot.get());
+    if (scene == nullptr)
+    {
+        return {._error = "Scene snapshot is required"};
+    }
     SceneAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     doc._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
     doc._prefab_instances = scene->PrefabInstances();
     doc._game_ui_asset_guid = scene->GameUIAssetGuid().ToString();
 
-    // 保存前校验身份索引；Release 发现缺失时修复，Debug 额外触发断言。
-    const bool index_valid = scene->ValidateEntityGuidIndex();
-    if (!index_valid)
+    if (!scene->ValidateEntityGuidIndex())
     {
-        LOG_ERROR("SceneAssetHandler::Save: entity guid index invalid for scene '{}', repairing", scene->Name());
-        POW2_ASSERT(index_valid);
-        scene->EnsureValidEntityIdentities();
+        return {._error = "Scene identity must be normalized at the authoring owner boundary before serialization"};
     }
 
     const ECS::Register &reg = scene->GetRegister();
@@ -2503,7 +2595,10 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
         const auto sibling_it = entity_sibling_index.find(entity);
         const u32 sibling_index = sibling_it != entity_sibling_index.end() ? sibling_it->second : 0u;
         SceneEntityDocument entity_doc = EntitySerializer::BuildEntityDocument(*scene, entity, sibling_index);
-        if (!ValidateScenePhysics3DDocument(entity_doc)) return false;
+        if (!ValidateScenePhysics3DDocument(entity_doc))
+        {
+            return {._error = "SceneAssetHandler serialization failed"};
+        }
         doc._entities.emplace_back(std::move(entity_doc));
     }
 
@@ -2525,7 +2620,10 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
     }
     for (const auto &entity : doc._entities)
     {
-        if (!entity._has_vfx_component || entity._vfx_component._asset_guid.empty()) continue;
+        if (!entity._has_vfx_component || entity._vfx_component._asset_guid.empty())
+        {
+            continue;
+        }
         const Guid vfx_guid(entity._vfx_component._asset_guid);
         if (vfx_guid.IsEmpty() || std::any_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
                                               [&vfx_guid](const AssetDependency &dependency) { return dependency._guid == vfx_guid; }))
@@ -2548,13 +2646,7 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
               [](const SceneEntityDocument &a, const SceneEntityDocument &b)
               { return a._entity_guid.ToString() < b._entity_guid.ToString(); });
 
-    if (!SaveAssetDocument(sys_path, doc))
-    {
-        LOG_ERROR("Save scene failed to {}", PathUtils::ToUtf8(sys_path));
-        return false;
-    }
-    LOG_INFO("Save scene to {}", PathUtils::ToUtf8(sys_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -2566,12 +2658,17 @@ const Type *AnimationClipAssetHandler::AssetType() const
     return AnimationClip::StaticType();
 }
 
-Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
 {
     const auto load_start = std::chrono::steady_clock::now();
     Path sys_path = context._system_path;
     AssetDocumentHeader header;
     const bool has_header = LoadAssetDocumentHeader(sys_path, header);
+    auto result = BeginAssetLoad(context, header);
+    if (!has_header || !result._error.empty())
+    {
+        return result;
+    }
     AssetArtifactKey artifact_key;
     artifact_key._importer_version = kAnimationClipImporterVersion;
     artifact_key._artifact_version = kAnimationClipArtifactVersion;
@@ -2587,23 +2684,20 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
         if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
             !DeserializeAnimationClipArtifact(payload, context._runtime_artifact_key, artifact))
         {
-            LOG_ERROR("Animation cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+            LOG_ERROR("Animation cooked payload failed: asset_path={}, payload_path={}", context._record->_uri,
                       PathUtils::ToUtf8(context._runtime_payload_path));
-            return nullptr;
+            return {};
         }
         Ref<AnimationClip> loaded_clip = CreateAnimationClipFromArtifact(artifact);
         if (loaded_clip == nullptr)
         {
             LOG_ERROR("Animation cooked payload created no runtime clip: asset_path={}, payload_path={}",
-                      context._asset_path, PathUtils::ToUtf8(context._runtime_payload_path));
-            return nullptr;
+                      context._record->_uri, PathUtils::ToUtf8(context._runtime_payload_path));
+            return {};
         }
-        auto asset = MakeScope<Asset>(Guid(header._guid), AnimationClip::StaticType(), context._asset_path);
-        asset->_artifact_key = context._runtime_artifact_key;
-        asset->_p_obj = loaded_clip;
-        asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-        AnimationClipLibrary::AddClip(loaded_clip);
-        return asset;
+        result._artifact_key = context._runtime_artifact_key;
+        result._object = loaded_clip;
+        return result;
     }
 
     if (!context._force_reimport && has_header && has_source_fingerprint && context._derived_data_cache != nullptr)
@@ -2621,14 +2715,11 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
             const u64 runtime_create_us = ElapsedMicroseconds(runtime_create_start);
             if (loaded_clip != nullptr)
             {
-                auto asset = MakeScope<Asset>(Guid(header._guid), AnimationClip::StaticType(), context._asset_path);
-                asset->_artifact_key = artifact_key;
-                asset->_p_obj = loaded_clip;
-                asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-                AnimationClipLibrary::AddClip(loaded_clip);
+                result._artifact_key = artifact_key;
+                result._object = loaded_clip;
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip artifact cache hit: {} (read {} us, build {} us)",
                                  PathUtils::ToUtf8(sys_path), artifact_read_us, runtime_create_us);
-                return asset;
+                return result;
             }
             LOG_WARNING("AnimationClip artifact rejected, rebuilding from JSON: {}", PathUtils::ToUtf8(sys_path));
         }
@@ -2637,7 +2728,14 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     AnimationClipAssetDocument doc;
     const auto json_load_start = std::chrono::steady_clock::now();
     if (!LoadAssetDocument(sys_path, doc))
-        return nullptr;
+    {
+        return {._error = "Animation document could not be read"};
+    }
+    result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
     const u64 json_load_us = ElapsedMicroseconds(json_load_start);
 
     Ref<AnimationClip> loaded_clip = MakeRef<AnimationClip>();
@@ -2713,21 +2811,20 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
 
     LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip JSON load: {} (load {} us, total {} us)",
                      PathUtils::ToUtf8(sys_path), json_load_us, ElapsedMicroseconds(load_start));
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid),AnimationClip::StaticType(),context._asset_path);
-    asset->_artifact_key = artifact_key;
-    asset->_p_obj = loaded_clip;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    AnimationClipLibrary::AddClip(loaded_clip);
-    return asset;
+    result._artifact_key = artifact_key;
+    result._object = loaded_clip;
+    return result;
 }
 
-bool AnimationClipAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult AnimationClipAssetHandler::Save(const AssetSaveContext &context)
 {
-    AnimationClip *clip = context._asset->As<AnimationClip>();
-    auto sys_path = context._system_path;
+    const AnimationClip *clip = dynamic_cast<const AnimationClip *>(context._snapshot.get());
+    if (clip == nullptr)
+    {
+        return {._error = "Animation clip snapshot is required"};
+    }
     AnimationClipAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     doc._clip_name = clip->Name();
     doc._frame_count = clip->FrameCount();
     doc._duration = clip->Duration();
@@ -2798,13 +2895,7 @@ bool AnimationClipAssetHandler::Save(const AssetSaveContext &context)
         doc._events.emplace_back(std::move(event_doc));
     }
 
-    if (!SaveAssetDocument(sys_path, doc))
-    {
-        LOG_ERROR("Save animclip failed to {}", PathUtils::ToUtf8(sys_path));
-        return false;
-    }
-    LOG_INFO("Save animclip to {}", PathUtils::ToUtf8(sys_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -2816,11 +2907,16 @@ const Type *AnimationControllerAssetHandler::AssetType() const
     return AnimationControllerAsset::StaticType();
 }
 
-Scope<Asset> AnimationControllerAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult AnimationControllerAssetHandler::Load(const AssetLoadContext &context)
 {
     AnimationControllerAssetDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     Ref<AnimationControllerAsset> controller = MakeRef<AnimationControllerAsset>(
         !doc._header._asset_name.empty() ? doc._header._asset_name : "AnimationControllerAsset");
@@ -2829,21 +2925,18 @@ Scope<Asset> AnimationControllerAssetHandler::Load(const AssetLoadContext &conte
     controller->Transitions() = doc._transitions;
     controller->AnyStateTransitions() = doc._any_state_transitions;
     controller->EntryState(doc._entry_state);
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), AnimationControllerAsset::StaticType(), context._asset_path);
-    asset->_p_obj = controller;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = controller;
+    return result;
 }
 
-bool AnimationControllerAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult AnimationControllerAssetHandler::Save(const AssetSaveContext &context)
 {
-    const auto *controller = context._asset->As<AnimationControllerAsset>();
+    const auto *controller = dynamic_cast<const AnimationControllerAsset *>(context._snapshot.get());
     if (controller == nullptr)
-        return false;
+        return {._error = "AnimationControllerAssetHandler serialization failed"};
 
     AnimationControllerAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     doc._parameters = controller->Parameters();
     doc._states = controller->States();
     doc._transitions = controller->Transitions();
@@ -2858,13 +2951,7 @@ bool AnimationControllerAssetHandler::Save(const AssetSaveContext &context)
         doc._header._dependencies.emplace_back(AssetDependency{guid, EAssetDependencyType::kRuntime});
     }
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save animation controller failed to {}", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    LOG_INFO("Save animation controller to {}", PathUtils::ToUtf8(context._system_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -2876,11 +2963,16 @@ const Type *BlendSpaceAssetHandler::AssetType() const
     return BlendSpaceAsset::StaticType();
 }
 
-Scope<Asset> BlendSpaceAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult BlendSpaceAssetHandler::Load(const AssetLoadContext &context)
 {
     BlendSpaceAssetDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     Ref<BlendSpaceAsset> blend_space = MakeRef<BlendSpaceAsset>(
         !doc._header._asset_name.empty() ? doc._header._asset_name : "BlendSpaceAsset");
@@ -2891,21 +2983,18 @@ Scope<Asset> BlendSpaceAssetHandler::Load(const AssetLoadContext &context)
     std::sort(blend_space->Samples().begin(), blend_space->Samples().end(),
               [](const BlendSpaceSample &lhs, const BlendSpaceSample &rhs)
               { return lhs._position.x < rhs._position.x; });
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), BlendSpaceAsset::StaticType(), context._asset_path);
-    asset->_p_obj = blend_space;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = blend_space;
+    return result;
 }
 
-bool BlendSpaceAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult BlendSpaceAssetHandler::Save(const AssetSaveContext &context)
 {
-    const auto *blend_space = context._asset->As<BlendSpaceAsset>();
+    const auto *blend_space = dynamic_cast<const BlendSpaceAsset *>(context._snapshot.get());
     if (blend_space == nullptr)
-        return false;
+        return {._error = "BlendSpaceAssetHandler serialization failed"};
 
     BlendSpaceAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     doc._samples = blend_space->Samples();
     doc._x_range = blend_space->XRange();
     doc._y_range = blend_space->YRange();
@@ -2919,13 +3008,7 @@ bool BlendSpaceAssetHandler::Save(const AssetSaveContext &context)
         doc._header._dependencies.emplace_back(AssetDependency{sample._clip, EAssetDependencyType::kRuntime});
     }
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save blend space failed, {}", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    LOG_INFO("Save blend space to {}", PathUtils::ToUtf8(context._system_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -2937,44 +3020,40 @@ const Type *InputActionAssetHandler::AssetType() const
     return InputActionAsset::StaticType();
 }
 
-Scope<Asset> InputActionAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult InputActionAssetHandler::Load(const AssetLoadContext &context)
 {
     InputActionAssetDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto input_asset = MakeRef<InputActionAsset>(doc._header._asset_name);
     for (const auto &action_map_doc : doc._action_maps)
         input_asset->AddActionMap(FromInputActionMapDocument(action_map_doc));
     for (const auto &context_doc : doc._contexts)
         input_asset->AddContext(FromInputContextDocument(context_doc));
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), InputActionAsset::StaticType(), context._asset_path);
-    asset->_p_obj = input_asset;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = input_asset;
+    return result;
 }
 
-bool InputActionAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult InputActionAssetHandler::Save(const AssetSaveContext &context)
 {
-    const InputActionAsset *input_asset = context._asset->As<InputActionAsset>();
+    const InputActionAsset *input_asset = dynamic_cast<const InputActionAsset *>(context._snapshot.get());
     if (input_asset == nullptr)
-        return false;
+        return {._error = "InputActionAssetHandler serialization failed"};
 
     InputActionAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     for (const auto &action_map : input_asset->GetActionMaps())
         doc._action_maps.emplace_back(ToInputActionMapDocument(action_map));
     for (const auto &input_context : input_asset->GetContexts())
         doc._contexts.emplace_back(ToInputContextDocument(input_context));
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save input action asset failed to {}", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    LOG_INFO("Save input action asset to {}", PathUtils::ToUtf8(context._system_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -2986,45 +3065,41 @@ const Type *GraphAssetHandler::AssetType() const
     return GraphAsset::StaticType();
 }
 
-Scope<Asset> GraphAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult GraphAssetHandler::Load(const AssetLoadContext &context)
 {
     GraphAssetDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto graph = MakeRef<GraphAsset>(doc._header._asset_name);
     graph->SchemaType(doc._schema_type.empty() ? "FlowGraphSchema" : doc._schema_type);
     graph->MutableNodes() = doc._nodes;
     graph->MutableLinks() = doc._links;
     graph->MutableComments() = doc._comments;
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), GraphAsset::StaticType(), context._asset_path);
-    asset->_p_obj = graph;
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = graph;
+    return result;
 }
 
-bool GraphAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult GraphAssetHandler::Save(const AssetSaveContext &context)
 {
-    const GraphAsset *graph = context._asset->As<GraphAsset>();
+    const GraphAsset *graph = dynamic_cast<const GraphAsset *>(context._snapshot.get());
     if (graph == nullptr)
-        return false;
+        return {._error = "GraphAssetHandler serialization failed"};
 
     GraphAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     doc._version = graph->Version();
     doc._schema_type = graph->SchemaType();
     doc._nodes = graph->Nodes();
     doc._links = graph->Links();
     doc._comments = graph->Comments();
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save graph asset failed to {}", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    LOG_INFO("Save graph asset to {}", PathUtils::ToUtf8(context._system_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 // ============================================================
@@ -3036,11 +3111,16 @@ const Type *StaticDiffuseProbeDataAssetHandler::AssetType() const
     return Render::StaticDiffuseProbeData::StaticType();
 }
 
-Scope<Asset> StaticDiffuseProbeDataAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult StaticDiffuseProbeDataAssetHandler::Load(const AssetLoadContext &context)
 {
     StaticDiffuseProbeDataAssetDocument document;
     if (!LoadAssetDocument(context._system_path, document))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto data = MakeRef<Render::StaticDiffuseProbeData>(document._header._asset_name);
     data->_grid = document._grid;
@@ -3060,27 +3140,24 @@ Scope<Asset> StaticDiffuseProbeDataAssetHandler::Load(const AssetLoadContext &co
                 data->_probes[probe_index]._coefficients[coefficient] = document._coefficients[flat_index];
         }
     }
-    auto asset = MakeScope<Asset>(Guid(document._header._guid), Render::StaticDiffuseProbeData::StaticType(),
-                                  context._asset_path);
-    asset->_p_obj = std::move(data);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = std::move(data);
+    return result;
 }
 
-bool StaticDiffuseProbeDataAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult StaticDiffuseProbeDataAssetHandler::Save(const AssetSaveContext &context)
 {
-    const auto *data = context._asset->As<Render::StaticDiffuseProbeData>();
+    const auto *data = dynamic_cast<const Render::StaticDiffuseProbeData *>(context._snapshot.get());
     if (data == nullptr)
-        return false;
+        return {._error = "StaticDiffuseProbeDataAssetHandler serialization failed"};
     StaticDiffuseProbeDataAssetDocument document;
-    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header = MakeAssetDocumentHeader(*context._record);
     document._grid = data->_grid;
     document._revision = data->_revision;
     document._coefficients.reserve(data->_probes.size() * Render::SphericalHarmonicsL2::kCoefficientCount);
     for (const auto &probe : data->_probes)
         for (const auto &coefficient : probe._coefficients)
             document._coefficients.emplace_back(coefficient);
-    return SaveAssetDocument(context._system_path, document);
+    return FinishAssetSave(context, document);
 }
 
 // ============================================================
@@ -3092,7 +3169,7 @@ const Type *WidgetAssetHandler::AssetType() const
     return WidgetAsset::StaticType();
 }
 
-Scope<Asset> WidgetAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult WidgetAssetHandler::Load(const AssetLoadContext &context)
 {
     Vector<WidgetValidationDiagnostic> diagnostics;
     if (!ValidateWidgetDocumentFile(context._system_path.wstring(), diagnostics))
@@ -3100,27 +3177,29 @@ Scope<Asset> WidgetAssetHandler::Load(const AssetLoadContext &context)
         for (const auto &diagnostic : diagnostics)
             LOG_ERROR("{}: {} at {} [{}], actual={}, expected={}", diagnostic._code, diagnostic._message,
                       PathUtils::ToUtf8(context._system_path), diagnostic._element_path, diagnostic._actual_type, diagnostic._expected_type);
-        return nullptr;
+        return {};
     }
     WidgetAssetDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
-        return nullptr;
+        return {};
+    auto result = BeginAssetLoad(context, doc._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
 
     auto widget_asset = MakeRef<WidgetAsset>(doc._header._asset_name);
     widget_asset->SetDesignSize(doc._design_size);
     widget_asset->SetRoot(std::move(doc._root));
-
-    auto asset = MakeScope<Asset>(Guid(doc._header._guid), WidgetAsset::StaticType(), context._asset_path);
-    asset->_p_obj = std::move(widget_asset);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(asset->Record()._uri);
-    return asset;
+    result._object = std::move(widget_asset);
+    return result;
 }
 
-bool WidgetAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult WidgetAssetHandler::Save(const AssetSaveContext &context)
 {
-    const WidgetAsset *widget_asset = context._asset->As<WidgetAsset>();
+    const WidgetAsset *widget_asset = dynamic_cast<const WidgetAsset *>(context._snapshot.get());
     if (widget_asset == nullptr)
-        return false;
+        return {._error = "WidgetAssetHandler serialization failed"};
 
     Vector<WidgetValidationDiagnostic> diagnostics;
     if (!ValidateWidgetAsset(*widget_asset, context._system_path.wstring(), diagnostics))
@@ -3128,21 +3207,15 @@ bool WidgetAssetHandler::Save(const AssetSaveContext &context)
         for (const auto &diagnostic : diagnostics)
             LOG_ERROR("{}: {} at {} [{}], actual={}, expected={}", diagnostic._code, diagnostic._message,
                       PathUtils::ToUtf8(context._system_path), diagnostic._element_path, diagnostic._actual_type, diagnostic._expected_type);
-        return false;
+        return {._error = "WidgetAssetHandler serialization failed"};
     }
 
     WidgetAssetDocument doc;
-    doc._header = MakeAssetDocumentHeader(context._asset);
+    doc._header = MakeAssetDocumentHeader(*context._record);
     doc._design_size = widget_asset->DesignSize();
     doc._root = widget_asset->RootRef();
 
-    if (!SaveAssetDocument(context._system_path, doc))
-    {
-        LOG_ERROR("Save widget asset failed to {}", PathUtils::ToUtf8(context._system_path));
-        return false;
-    }
-    LOG_INFO("Save widget asset to {}", PathUtils::ToUtf8(context._system_path));
-    return true;
+    return FinishAssetSave(context, doc);
 }
 
 const Type *VfxAssetHandler::AssetType() const
@@ -3150,32 +3223,41 @@ const Type *VfxAssetHandler::AssetType() const
     return VfxAsset::StaticType();
 }
 
-Scope<Asset> VfxAssetHandler::Load(const AssetLoadContext &context)
+AssetLoadResult VfxAssetHandler::Load(const AssetLoadContext &context)
 {
     VfxAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document)) return nullptr;
+    if (!LoadAssetDocument(context._system_path, document))
+    {
+        return {};
+    }
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+    {
+        return result;
+    }
     VfxEffectDesc description;
     VfxCodecResult validation;
     if (!DecodeVfxEffect(document._body, description, &validation))
     {
         for (const auto &diagnostic : validation._diagnostics)
             LOG_ERROR("VFX {} at {}: {}", diagnostic._code, diagnostic._path, diagnostic._message);
-        return nullptr;
+        return {};
     }
     auto object = MakeRef<VfxAsset>(document._header._asset_name);
     object->SetDescription(std::move(description));
-    auto asset = MakeScope<Asset>(Guid(document._header._guid), VfxAsset::StaticType(), context._asset_path);
-    asset->_p_obj = std::move(object);
-    asset->CandidateRecord()._domain = context._resource_mgr->GetAssetPathDomain(context._asset_path);
-    return asset;
+    result._object = std::move(object);
+    return result;
 }
 
-bool VfxAssetHandler::Save(const AssetSaveContext &context)
+AssetSaveResult VfxAssetHandler::Save(const AssetSaveContext &context)
 {
-    const auto *object = context._asset->As<VfxAsset>();
-    if (object == nullptr || !ValidateVfxEffect(object->GetDescription())) return false;
+    const auto *object = dynamic_cast<const VfxAsset *>(context._snapshot.get());
+    if (object == nullptr || !ValidateVfxEffect(object->GetDescription()))
+    {
+        return {._error = "VfxAssetHandler serialization failed"};
+    }
     VfxAssetDocument document;
-    document._header = MakeAssetDocumentHeader(context._asset);
+    document._header = MakeAssetDocumentHeader(*context._record);
     document._header._dependencies.clear();
     for (const auto &emitter : object->GetDescription()._emitters)
         for (const auto &renderer : emitter._renderers)
@@ -3184,7 +3266,7 @@ bool VfxAssetHandler::Save(const AssetSaveContext &context)
                     [&](const AssetDependency &dependency) { return dependency._guid == guid; }))
                     document._header._dependencies.push_back({guid, EAssetDependencyType::kRuntime});
     document._body = EncodeVfxEffect(object->GetDescription());
-    return SaveAssetDocument(context._system_path, document);
+    return FinishAssetSave(context, document);
 }
 
 } // namespace Ailu

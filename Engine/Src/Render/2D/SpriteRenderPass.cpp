@@ -91,15 +91,14 @@ namespace Ailu::Render
             Guid sprite_guid = sprite_renderer._sprite_guid;
             if (sprite_guid.IsEmpty() && sprite_renderer._sprite != nullptr)
             {
-                if (Asset *asset = ResourceMgr::Get().GetLinkedAsset(sprite_renderer._sprite); asset != nullptr)
-                    sprite_guid = asset->GetGuid();
+                sprite_guid = ResourceMgr::Get().GetAssetGuid(sprite_renderer._sprite);
             }
             if (sprite_renderer._sprite_handle_guid != sprite_guid)
             {
                 sprite_renderer._sprite_handle_guid = sprite_guid;
                 sprite_renderer._sprite_handle = sprite_guid.IsEmpty()
                     ? AssetHandle<Sprite>{}
-                    : ResourceMgr::Get().GetOrCreateAssetHandle<Sprite>(sprite_guid);
+                    : ResourceMgr::Get().GetAssetHandle<Sprite>(sprite_guid);
             }
             Ref<const Sprite> sprite_snapshot = sprite_renderer._sprite_handle.Resolve();
             if (sprite_snapshot == nullptr)
@@ -112,7 +111,7 @@ namespace Ailu::Render
                 sprite_renderer._material_handle_guid = sprite_renderer._material_guid;
                 sprite_renderer._material_handle = sprite_renderer._material_guid.IsEmpty()
                     ? AssetHandle<Material>{}
-                    : ResourceMgr::Get().GetOrCreateAssetHandle<Material>(sprite_renderer._material_guid);
+                    : ResourceMgr::Get().GetAssetHandle<Material>(sprite_renderer._material_guid);
             }
             Ref<const Material> material_snapshot = sprite_renderer._material_handle.Resolve();
             if (material_snapshot == nullptr && sprite_renderer._material != nullptr)

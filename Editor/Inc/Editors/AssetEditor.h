@@ -1,14 +1,13 @@
 #pragma once
 
 #include "Dock/DockWindow.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Interface/IParser.h"
 
 #include <variant>
 
 namespace Ailu
 {
-    class Asset;
     namespace UI
     {
         class HorizontalBox;
@@ -22,7 +21,7 @@ namespace Ailu
             AssetEditor(const String &title, Vector2f size);
             ~AssetEditor() override;
 
-            bool Open(Asset *asset);
+            bool Open(const Guid &guid);
             virtual void Close();
 
             void Update(f32 dt) override;
@@ -31,12 +30,22 @@ namespace Ailu
             bool IsDirty() const;
             bool Save();
             bool DiscardChanges();
-            Asset *GetAsset() const { return _asset; }
+            bool HasAsset() const { return _session != nullptr; }
+            Guid GetAssetGuid() const { return _session ? _session->_guid : Guid::EmptyGuid(); }
+            std::optional<AssetRecord> GetAssetRecord() const;
+            Ref<AssetEditSession> GetEditSession() const { return _session; }
+            AssetEditState EditState() const;
+            bool PublishChanges();
+            void MarkAssetDirty();
 
             template<typename T>
             T *GetAssetObject() const
             {
-                return _asset != nullptr ? _asset->As<T>() : nullptr;
+                if (!_session)
+                {
+                    return nullptr;
+                }
+                return dynamic_cast<T *>((_session->_working ? _session->_working : _session->_snapshot).get());
             }
 
         protected:
@@ -56,10 +65,11 @@ namespace Ailu
             void ShowClosePrompt();
 
         private:
-            void HandleAssetReloaded(Asset *asset);
+            void HandleAssetReloaded(const Guid &guid);
 
             String _editor_title;
-            Asset *_asset = nullptr;
+            Ref<AssetEditSession> _session;
+            bool _publishing_changes = false;
             std::variant<std::monostate, ImportSetting, TextureImportSetting, MeshImportSetting, ShaderImportSetting>
                 _editor_import_setting;
             u64 _asset_reload_listener_id = 0u;

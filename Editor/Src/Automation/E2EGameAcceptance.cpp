@@ -1251,7 +1251,7 @@ namespace Ailu
                     }
                 }
                 ++_next_project_asset;
-                if (ResourceMgr::Get().GetAsset(asset_path) != nullptr)
+                if (ResourceMgr::Get().Database().Find(asset_path).has_value())
                     continue;
                 _phase = EPhase::kAwaitProjectAsset;
                 Submit("asset.create", object,
@@ -1476,7 +1476,7 @@ namespace Ailu
                 error = "no active scene";
                 return false;
             }
-            if (ResourceMgr::Get().GetAsset("project://Input/M6InputActions.alasset") == nullptr)
+            if (!ResourceMgr::Get().Database().Find("project://Input/M6InputActions.alasset"))
             {
                 error = "persisted project is missing project://Input/M6InputActions.alasset (play-mode input)";
                 return false;

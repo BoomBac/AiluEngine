@@ -2,7 +2,7 @@
 
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -246,7 +246,7 @@ namespace Ailu::Editor
         _skeleton_dropdown->SetAllowNone(true);
         _skeleton_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
             .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
-        _skeleton_dropdown->_on_object_asset_selected += [this](Asset *, Object *, const Guid &guid)
+        _skeleton_dropdown->_on_object_asset_selected += [this](const Guid &guid, const Ref<Object> &)
         {
             SelectSkeletonAsset(guid);
         };
@@ -431,20 +431,19 @@ namespace Ailu::Editor
     {
         if (_mesh == nullptr)
             return;
-        Ref<SkeletonAsset> skeleton_asset;
-        if (!guid.IsEmpty())
+        const auto *existing = dynamic_cast<const MeshImportSetting *>(ResourceMgr::Get().Authoring().GetImportSetting(GetAssetGuid()));
+        const MeshImportSetting previous = existing ? *existing : MeshImportSetting::Default();
+        MeshImportSetting candidate = previous;
+        candidate._skeleton = guid;
+        ResourceMgr::Get().Authoring().SetImportSetting(GetAssetGuid(), candidate);
+        if (!ResourceMgr::Get().ReimportAsset(GetAssetGuid()))
         {
-            skeleton_asset = ResourceMgr::Get().GetRef<SkeletonAsset>(guid);
-            if (skeleton_asset == nullptr)
-                skeleton_asset = ResourceMgr::Get().Load<SkeletonAsset>(guid);
+            ResourceMgr::Get().Authoring().SetImportSetting(GetAssetGuid(), previous);
+            LOG_ERROR("SkeletonMeshEditor: skeleton reimport failed for {}", GetAssetGuid().ToString());
+            return;
         }
-        _mesh->SetSkeletonAsset(guid, std::move(skeleton_asset));
-        _selected_joint = Joint::kInvalidJointIndex;
-        _preview.SetMesh(nullptr);
-        _preview.SetMesh(_mesh);
-        _preview.SetTime(_preview_time);
-        if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-            GetAsset()->MarkModified();
+        SetEditorImportSetting(candidate);
+        MarkAssetDirty();
         RefreshAllUI();
     }
 

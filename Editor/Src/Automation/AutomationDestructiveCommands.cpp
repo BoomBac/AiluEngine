@@ -1,6 +1,6 @@
 #include "Automation/AutomationDestructiveCommands.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Scene/Scene.h"
 
@@ -68,9 +68,10 @@ namespace Ailu
             Scene *scene = ResolveScene(context);
             if (scene == nullptr)
                 return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
-            if (Asset *asset = ResourceMgr::Get().GetLinkedAsset(scene); asset != nullptr)
+            if (const Guid guid = ResourceMgr::Get().GetAssetGuid(scene); !guid.IsEmpty())
             {
-                ResourceMgr::Get().SaveAsset(asset);
+                if (!ResourceMgr::Get().Authoring().Save(guid))
+                    return {false, AutomationErrors::kCommandFailed, "scene save failed"};
                 return {true, "", ""};
             }
             return {false, AutomationErrors::kAssetNotFound, "active scene is not registered as an asset"};
@@ -89,17 +90,18 @@ namespace Ailu
         {
             if (!_asset_guid.IsValid() || _asset_guid.IsEmpty())
                 return {false, AutomationErrors::kInvalidGuid, "asset_guid is invalid"};
-            if (ResourceMgr::Get().GetAsset(_asset_guid) == nullptr)
+            if (!ResourceMgr::Get().Database().Find(_asset_guid))
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             return {true, "", ""};
         }
 
         EditorCommandResult AssetDeleteCommand::Execute(EditorCommandContext &)
         {
-            const Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
-            if (asset == nullptr)
+            const auto asset = ResourceMgr::Get().Database().Find(_asset_guid);
+            if (!asset)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
-            ResourceMgr::Get().DeleteAsset(const_cast<Asset *>(asset));
+            if (!ResourceMgr::Get().Authoring().Delete(_asset_guid))
+                return {false, AutomationErrors::kCommandFailed, "asset delete failed"};
             return {true, "", ""};
         }
 
@@ -116,18 +118,18 @@ namespace Ailu
         {
             if (!_asset_guid.IsValid() || _asset_guid.IsEmpty())
                 return {false, AutomationErrors::kInvalidGuid, "asset_guid is invalid"};
-            if (ResourceMgr::Get().GetAsset(_asset_guid) == nullptr)
+            if (!ResourceMgr::Get().Database().Find(_asset_guid))
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             return {true, "", ""};
         }
 
         EditorCommandResult AssetReimportCommand::Execute(EditorCommandContext &)
         {
-            const Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
-            if (asset == nullptr)
+            const auto asset = ResourceMgr::Get().Database().Find(_asset_guid);
+            if (!asset)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
 
-            const bool succeeded = ResourceMgr::Get().ReimportAsset(const_cast<Asset *>(asset));
+            const bool succeeded = ResourceMgr::Get().ReimportAsset(_asset_guid);
             return succeeded ? EditorCommandResult{true, "", ""}
                              : EditorCommandResult{false, AutomationErrors::kCommandFailed, "asset reimport failed"};
         }

@@ -2,7 +2,7 @@
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/AnimationClipEditor.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Common/EditorPopup.h"
 #include "Common/Undo.h"
 #include "Framework/Common/Application.h"
@@ -126,7 +126,7 @@ namespace Ailu
             _skeleton_dropdown->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                     .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
-            _skeleton_dropdown->_on_object_asset_selected += [this](Asset *, Object *, const Guid &guid)
+            _skeleton_dropdown->_on_object_asset_selected += [this](const Guid &guid, const Ref<Object> &)
             {
                 if (guid.IsEmpty() || !MapToSkeleton(guid))
                 {
@@ -142,13 +142,13 @@ namespace Ailu
             _preview_mesh_dropdown->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
                     .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
-            _preview_mesh_dropdown->_on_object_asset_selected += [this](Asset *, Object *object, const Guid &guid)
+            _preview_mesh_dropdown->_on_object_asset_selected += [this](const Guid &guid, const Ref<Object> &object)
             {
                 _preview_mesh_guid = guid;
                 if (_clip != nullptr)
                     _clip->PreviewMeshGuid(guid);
                 _preview_mesh.reset();
-                if (auto *mesh = dynamic_cast<Render::SkeletonMesh *>(object); mesh != nullptr)
+                if (auto *mesh = dynamic_cast<Render::SkeletonMesh *>(object.get()); mesh != nullptr)
                     _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(guid);
                 MarkDirty();
                 RefreshPreview();
@@ -266,7 +266,7 @@ namespace Ailu
 
         void AnimationClipEditor::OnAssetSaved()
         {
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
         }
 
@@ -295,13 +295,13 @@ namespace Ailu
             if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Undo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
             if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Redo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
             if (_is_previewing)
@@ -354,7 +354,7 @@ namespace Ailu
                 _animation_preview->SetShowSkeleton(false);
                 _animation_preview->SetSelectedJoint(_selected_joint);
             }
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
             return true;
         }
@@ -386,8 +386,10 @@ namespace Ailu
                 return;
             // AnimationClip is stored through AnimationClipAssetDocument and its runtime fields are
             // intentionally not reflected.  The generic object snapshot therefore cannot detect edits.
-            if (Asset *asset = GetAsset(); asset != nullptr && !asset->IsDirty())
-                asset->MarkModified();
+            if (HasAsset())
+            {
+                MarkAssetDirty();
+            }
             if (_txt_status)
                 _txt_status->SetText("Modified");
         }

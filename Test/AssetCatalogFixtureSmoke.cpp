@@ -68,7 +68,7 @@ int wmain(int argc, wchar_t **argv)
             config._cpu_only = true;
             Require(resources.Initialize(config) == 0, "CPU-only metadata mount succeeds");
             const auto records = resources.Database().Query();
-            Require(!records.empty() && resources.LoadedAdapterCount() == 0u && resources.HandlerLoadCount() == 0u,
+            Require(!records.empty() && resources.GetAssetRegistry().QueryResident().empty() && resources.HandlerLoadCount() == 0u,
                     "mount creates metadata only, with zero payload adapters and zero handler invocations");
             for (const auto &record : records)
             {
@@ -92,8 +92,8 @@ int wmain(int argc, wchar_t **argv)
                 const auto alias = resources.Database().Find(legacy);
                 Require(alias && alias->_guid != legacy && alias->_sub_asset && alias->_sub_asset->_owner_guid == mesh->_guid,
                         "unloaded legacy material aliases resolve to canonical child identities");
-                const auto alias_handle = resources.GetOrCreateAssetHandle<Object>(legacy);
-                const auto canonical_handle = resources.GetOrCreateAssetHandle<Object>(alias->_guid);
+                const auto alias_handle = resources.GetAssetHandle<Object>(legacy);
+                const auto canonical_handle = resources.GetAssetHandle<Object>(alias->_guid);
                 Require(alias_handle._index == canonical_handle._index && alias_handle._slot_generation == canonical_handle._slot_generation,
                         "legacy and canonical GUIDs acquire one stable handle slot without loading");
             }
@@ -110,7 +110,7 @@ int wmain(int argc, wchar_t **argv)
             const auto prefab = resources.Database().Find("project://Fixture/Prefabs/Pair.alprefab");
             Require(prefab && resources.GetAssetDependencies(prefab->_guid)._state == EAssetDependencyState::kComplete,
                     "Prefab dependency query enriches typed CPU metadata");
-            Require(resources.HandlerLoadCount() == 0u && resources.LoadedAdapterCount() == 0u && Render::g_pGfxContext == nullptr,
+            Require(resources.HandlerLoadCount() == 0u && resources.GetAssetRegistry().QueryResident().empty() && Render::g_pGfxContext == nullptr,
                     "dependency queries invoke zero runtime handlers and create no graphics device");
             CpuAssetPayloadStats payload;
             resources.CaptureCpuAssetPayloadStats(payload);

@@ -1,6 +1,5 @@
 #include "Framework/Script/ScriptSpriteRenderer.h"
 
-#include "Assets/Asset.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Component.h"
@@ -22,9 +21,8 @@ namespace Ailu
     {
         const auto *component = ResolveSpriteRenderer(_scene, _entity);
         if (component == nullptr || component->_sprite == nullptr) return ScriptAssetValue::Sprite();
-        const Asset *asset = ResourceMgr::Get().GetLinkedAsset(component->_sprite);
-        if (asset == nullptr) return ScriptAssetValue::Sprite();
-        return {asset->GetGuid(), "Sprite"};
+        const Guid guid = !component->_sprite_guid.IsEmpty() ? component->_sprite_guid : ResourceMgr::Get().GetAssetGuid(component->_sprite);
+        return guid.IsEmpty() ? ScriptAssetValue::Sprite() : ScriptAssetValue{guid, "Sprite"};
     }
     void ScriptSpriteRenderer::SetSprite(const ScriptAssetValue &sprite) const
     {

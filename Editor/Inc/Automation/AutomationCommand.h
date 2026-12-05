@@ -3,6 +3,7 @@
 #define __AUTOMATION_COMMAND_H__
 
 #include "Automation/AutomationAdapter.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationTypes.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/Delegate.h"
@@ -14,7 +15,6 @@
 
 namespace Ailu
 {
-    class Asset;
 
     namespace Editor
     {
@@ -87,7 +87,7 @@ namespace Ailu
             ECS::Entity _entity = ECS::kInvalidEntity;
             void *_instance = nullptr;
             String _stable_type;
-            const Asset *_asset = nullptr;
+            Ref<AssetEditSession> _asset_session;
         };
         ResolvedAutomationTarget ResolveTarget(EditorCommandContext &context, const AutomationTargetRef &target);
 

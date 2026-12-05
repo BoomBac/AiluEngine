@@ -203,8 +203,16 @@ namespace Ailu
                 resources->Load<Render::Material>(guid);
                 material = resources->GetRef<Render::Material>(guid);
             }
-            if (!material && component._p_mesh && slot <= std::numeric_limits<u16>::max())
-                material = resources->GetEmbeddedMaterial(component._p_mesh.get(), static_cast<u16>(slot));
+            if (!material && resources && component._p_mesh && slot <= std::numeric_limits<u16>::max())
+            {
+                const auto &imported = component._p_mesh->GetCacheMaterials();
+                const auto source = std::find_if(imported.begin(), imported.end(), [slot](const auto &entry) { return entry._slot == slot; });
+                if (source != imported.end())
+                {
+                    const Guid child_guid(std::format("{}:EmbeddedMaterial:{}", component._mesh_guid.ToString(), Render::GetImportedMaterialLocalId(*source)));
+                    material = resources->GetRef<Render::Material>(child_guid);
+                }
+            }
             if (!material && resources)
                 LOG_WARNING("Load material slot {} failed for mesh {}", slot, component._p_mesh ? component._p_mesh->Name() : String("null"));
             component._p_mats.emplace_back(std::move(material));

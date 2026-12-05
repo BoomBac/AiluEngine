@@ -1,3 +1,5 @@
+#include "Render/RenderDefaults.h"
+#include "Framework/Common/EngineRuntime.h"
 #include "Render/PickPass.h"
 #include "Common/Selection.h"
 #include "Framework/Common/Application.h"
@@ -238,13 +240,12 @@ namespace Ailu
             // Selection and physics debug state belong to the active Editor scene. Never interpret their entity IDs in another View's scene.
             if (rendering_data._scene_data._scene == nullptr || rendering_data._scene_data._scene != SceneMgr::Get().ActiveScene())
                 return;
-            auto mat_point_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/point-light");
-            auto mat_directional_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/directional-light");
-            auto mat_spot_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/spot-light");
-            auto mat_area_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/area-light");
-            auto mat_camera = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/camera");
-            static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
-            auto mat_lightprobe = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/light-probe");
+            auto mat_point_light = _billboard_materials._point_light;
+            auto mat_directional_light = _billboard_materials._directional_light;
+            auto mat_spot_light = _billboard_materials._spot_light;
+            auto mat_area_light = _billboard_materials._area_light;
+            auto mat_camera = _billboard_materials._camera;
+            auto mat_lightprobe = _billboard_materials._light_probe;
             const auto read_sprite_resources = [this](RDG::RenderGraphBuilder &builder)
             {
                 if (auto *instance_buffer = _sprite_batcher->InstanceBuffer(); instance_buffer != nullptr)
@@ -646,6 +647,7 @@ namespace Ailu
         void Ailu::Render::PickFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
                                                         const ResolvedRenderViewConfig &view_config)
         {
+            _pick.SetBillboardMaterials(renderer.GetBillboardMaterials());
             if (view_config._is_scene_camera)
             {
                 if (_pick_buf == nullptr || _pick_buf->Width() != rendering_data._view._width || _pick_buf->Height() != rendering_data._view._height)

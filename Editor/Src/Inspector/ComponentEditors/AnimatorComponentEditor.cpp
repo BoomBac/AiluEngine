@@ -21,7 +21,7 @@ namespace Ailu
 
             auto *controller_dropdown = AddObjectAssetDropdownRow(context._content, "Controller",
                                                                   AnimationControllerAsset::StaticType(), component->_controller);
-            controller_dropdown->_on_object_asset_selected += [component](Asset *, Object *, const Guid &guid)
+            controller_dropdown->_on_object_asset_selected += [component](const Guid &guid, const Ref<Object> &)
             {
                 component->_controller = guid;
                 if (!guid.IsEmpty())
@@ -31,7 +31,7 @@ namespace Ailu
             };
 
             auto *clip_dropdown = AddObjectAssetDropdownRow(context._content, "Clip", AnimationClip::StaticType(), component->_clip);
-            clip_dropdown->_on_object_asset_selected += [component](Asset *, Object *, const Guid &guid)
+            clip_dropdown->_on_object_asset_selected += [component](const Guid &guid, const Ref<Object> &)
             {
                 component->_clip = guid;
                 if (!guid.IsEmpty())

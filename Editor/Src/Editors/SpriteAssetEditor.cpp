@@ -62,31 +62,43 @@ namespace Ailu
         {
             DECLARE_COMMAND(SpriteAssetEdit)
         public:
-            SpriteAssetEditCommand(SpriteAssetEditor* editor,
-                                   const SpriteAssetEditData& old_data,
-                                   const SpriteAssetEditData& new_data)
-                : AssetEditCommand(editor != nullptr ? editor->GetAsset() : nullptr),
-                  _editor(editor), _old_data(old_data), _new_data(new_data) {}
-
+            SpriteAssetEditCommand(SpriteAssetEditor *editor, const SpriteAssetEditData &old_data, const SpriteAssetEditData &new_data)
+                : AssetEditCommand(editor ? editor->GetEditSession() : nullptr),
+                  _editor(editor ? std::dynamic_pointer_cast<SpriteAssetEditor>(editor->SharedFromThis()) : nullptr),
+                  _old_data(old_data), _new_data(new_data)
+            {
+                if (editor && editor->_sprite_asset)
+                {
+                    editor->SyncAtlasCandidates();
+                    _sprite = std::dynamic_pointer_cast<Sprite>(editor->_sprite_asset->SharedFromThis());
+                }
+            }
         protected:
-            bool ApplyEdit(bool) override
-            {
-                if (_editor == nullptr)
-                    return false;
-                _editor->ApplyEditData(_new_data);
-                return true;
-            }
-
-            bool UndoEdit() override
-            {
-                if (_editor == nullptr)
-                    return false;
-                _editor->ApplyEditData(_old_data);
-                return true;
-            }
-
+            bool ApplyEdit(bool) override { return Apply(_new_data); }
+            bool UndoEdit() override { return Apply(_old_data); }
         private:
-            SpriteAssetEditor* _editor;
+            bool Apply(const SpriteAssetEditData &data)
+            {
+                if (!_sprite || !_session)
+                    return false;
+                auto texture = data._texture.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Texture2D>(data._texture);
+                _sprite->_texture.Set(data._texture, std::move(texture));
+                _sprite->_uv_rect = data._uv_rect;
+                _sprite->_pivot = data._pivot;
+                _sprite->_size = data._size;
+                _sprite->_border = data._border;
+                auto editor = _editor.lock();
+                if (editor && editor->GetEditSession() == _session && editor->_sprite_asset == _sprite.get())
+                {
+                    editor->_editing = data;
+                    editor->StoreSelectedSprite();
+                    editor->RefreshAllUI();
+                    editor->RefreshPreview();
+                }
+                return true;
+            }
+            Weak<SpriteAssetEditor> _editor;
+            Ref<Sprite> _sprite;
             SpriteAssetEditData _old_data;
             SpriteAssetEditData _new_data;
         };
@@ -145,10 +157,8 @@ namespace Ailu
 
         void SpriteAssetEditor::OnBeforeSave()
         {
-            if (GetAsset() == nullptr || !HasDraftChanges())
+            if (!HasAsset() || !HasDraftChanges())
                 return;
-            if (!GetAsset()->IsDirty())
-                GetAsset()->MarkModified();
 
             if (_sprite_atlas != nullptr)
             {
@@ -170,7 +180,7 @@ namespace Ailu
                 _original_atlas_sprites = _sprite_atlas->Sprites();
                 _original_atlas_sprite_guids.clear();
                 for (const auto &sprite : _original_atlas_sprites)
-                    _original_atlas_sprite_guids.push_back(ResourceMgr::Get().GetAssetGuid(sprite.get()));
+                    _original_atlas_sprite_guids.push_back([this, &sprite]() { for (const auto &child : GetEditSession()->_sub_assets) { if (child._object == sprite) return child._guid; } return Guid::EmptyGuid(); }());
                 _original_sprite_count = static_cast<u32>(_sprite_items.size());
                 for (auto &item : _sprite_items)
                 {
@@ -240,8 +250,20 @@ namespace Ailu
                     const String display_name = sprite->Name().empty()
                         ? MakeAtlasSpriteName(sprite_index) : sprite->Name();
                     _sprite_items.push_back(SpriteAssetEditItem{
-                        ResourceMgr::Get().GetAssetGuid(sprite), display_name, display_name, sprite, _original, _editing});
-                    _original_atlas_sprite_guids.push_back(ResourceMgr::Get().GetAssetGuid(sprite));
+                        [this, sprite]()
+                        {
+                            for (const auto &child : GetEditSession()->_sub_assets)
+                                if (child._object.get() == sprite)
+                                    return child._guid;
+                            return Guid::EmptyGuid();
+                        }(), display_name, display_name, sprite, _original, _editing});
+                    _original_atlas_sprite_guids.push_back([this, sprite]()
+                        {
+                            for (const auto &child : GetEditSession()->_sub_assets)
+                                if (child._object.get() == sprite)
+                                    return child._guid;
+                            return Guid::EmptyGuid();
+                        }());
                     ++sprite_index;
                 }
                 _selected_sprite_index = _sprite_items.empty() ? -1 : 0;
@@ -313,8 +335,8 @@ namespace Ailu
             AssetEditor::Update(dt);
             if (!_sprite_asset && !_sprite_atlas) return;
 
-            if (GetAsset() != nullptr && !GetAsset()->IsDirty() && HasDraftChanges())
-                GetAsset()->MarkModified();
+            if (HasAsset() && HasDraftChanges() && !IsDirty())
+                GetEditSession()->_edit_revision = ResourceMgr::Get().Authoring().MarkModified(GetAssetGuid());
 
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL);
 
@@ -376,9 +398,7 @@ namespace Ailu
             _editing._texture = _sprite_asset->_texture.GetGuid();
             if (_editing._texture.IsEmpty() && _sprite_asset->_texture)
             {
-                auto* linked = ResourceMgr::Get().GetLinkedAsset(_sprite_asset->_texture.get());
-                if (linked)
-                    _editing._texture = linked->GetGuid();
+                _editing._texture = ResourceMgr::Get().GetAssetGuid(_sprite_asset->_texture.get());
             }
             _editing._uv_rect = _sprite_asset->_uv_rect;
             _editing._pivot   = _sprite_asset->_pivot;
@@ -406,7 +426,7 @@ namespace Ailu
                 return;
 
             ValidateEditingData();
-            if (mark_dirty && _editing != _original && GetAsset() != nullptr && g_pCommandMgr)
+            if (mark_dirty && _editing != _original && HasAsset() && g_pCommandMgr)
             {
                 const SpriteAssetEditData old_data = _original;
                 const SpriteAssetEditData new_data = _editing;
@@ -418,36 +438,14 @@ namespace Ailu
                 _sprite_asset->Name(_sprite_items[_selected_sprite_index]._name);
             _original = _editing;
             StoreSelectedSprite();
-            if (mark_dirty && GetAsset() != nullptr && !GetAsset()->IsDirty())
-                GetAsset()->MarkModified();
+            if (mark_dirty && HasAsset())
+                MarkAssetDirty();
         }
 
         void SpriteAssetEditor::Apply()
         {
-            if ((!_sprite_asset && !_sprite_atlas) || !IsDirty())
-                return;
-
-            if (_sprite_atlas)
-            {
-                StoreSelectedSprite();
-                WriteAtlasToAssets();
-                auto *linked = ResourceMgr::Get().GetLinkedAsset(_sprite_atlas);
-                if (linked)
-                {
-                    ResourceMgr::Get().MarkAssetDirty(linked);
-                    ResourceMgr::Get().SaveAsset(linked);
-                    LOG_INFO("SpriteAtlasEditor: Applied");
-                }
-                _original_atlas_sprites = _sprite_atlas->Sprites();
-                _original_atlas_sprite_guids.clear();
-                for (const auto &sprite : _original_atlas_sprites)
-                    _original_atlas_sprite_guids.push_back(ResourceMgr::Get().GetAssetGuid(sprite.get()));
-                _original_sprite_count = static_cast<u32>(_sprite_items.size());
-                RefreshAllUI();
-                return;
-            }
-
-            AssetEditor::Save();
+            if ((_sprite_asset || _sprite_atlas) && (IsDirty() || HasDraftChanges()))
+                AssetEditor::Save();
         }
 
         void SpriteAssetEditor::WriteAtlasToAssets()
@@ -481,49 +479,42 @@ namespace Ailu
             _selected_sprite_index = selected_index;
             LoadSelectedSprite();
             OnTextureChanged();
+            SyncAtlasCandidates();
+        }
+
+        void SpriteAssetEditor::SyncAtlasCandidates()
+        {
+            const auto session = GetEditSession();
+            if (!session || !_sprite_atlas)
+                return;
+            Vector<SubAssetLoadResult> candidates;
+            for (const auto &item : _sprite_items)
+            {
+                if (!item._asset || item._guid.IsEmpty())
+                    continue;
+                SubAssetLoadResult child;
+                for (const auto &previous : session->_sub_assets)
+                    if (previous._guid == item._guid)
+                        child = previous;
+                child._guid = item._guid;
+                child._local_id = item._guid.ToString();
+                child._name = item._name;
+                child._dependencies.clear();
+                if (!item._asset->_texture.GetGuid().IsEmpty())
+                    child._dependencies.emplace_back(item._asset->_texture.GetGuid(), EAssetDependencyType::kRuntime);
+                for (const auto &sprite : _sprite_atlas->Sprites())
+                    if (sprite.get() == item._asset)
+                        child._object = sprite;
+                if (child._object)
+                    candidates.push_back(std::move(child));
+            }
+            session->_sub_assets = std::move(candidates);
         }
 
         void SpriteAssetEditor::Revert()
         {
-            if (!IsDirty()) return;
-            if (_sprite_atlas)
-            {
-                for (const auto &item : _sprite_items)
-                    ResourceMgr::Get().UnregisterSubAsset(item._guid);
-                _sprite_atlas->Sprites() = _original_atlas_sprites;
-                auto *owner = ResourceMgr::Get().GetLinkedAsset(_sprite_atlas);
-                for (u32 i = 0u; owner != nullptr && i < _original_atlas_sprites.size(); ++i)
-                {
-                    const Guid guid = i < _original_atlas_sprite_guids.size()
-                        ? _original_atlas_sprite_guids[i] : Guid::Generate();
-                    ResourceMgr::Get().RegisterSubAsset(owner, guid, _original_atlas_sprites[i],
-                                                        _original_atlas_sprites[i]->Name());
-                }
-                _sprite_items.clear();
-                _sprite_asset = nullptr;
-                _selected_sprite_indices.clear();
-                _selected_sprite_index = -1;
-                for (const auto &sprite_ref : _original_atlas_sprites)
-                {
-                    if (!sprite_ref)
-                        continue;
-                    _sprite_asset = sprite_ref.get();
-                    ReadFromAsset();
-                    _original = _editing;
-                    const Guid guid = ResourceMgr::Get().GetAssetGuid(sprite_ref.get());
-                    _sprite_items.push_back(SpriteAssetEditItem{
-                        guid, sprite_ref->Name(), sprite_ref->Name(), sprite_ref.get(), _original, _editing});
-                }
-                _selected_sprite_index = _sprite_items.empty() ? -1 : 0;
-                if (_selected_sprite_index >= 0)
-                    _selected_sprite_indices = {_selected_sprite_index};
-                LoadSelectedSprite();
-                OnTextureChanged();
-                RefreshAllUI();
-                RefreshPreview();
-                return;
-            }
-            AssetEditor::DiscardChanges();
+            if (IsDirty())
+                AssetEditor::DiscardChanges();
         }
 
         void SpriteAssetEditor::ValidateEditingData()
@@ -738,10 +729,9 @@ namespace Ailu
             sprite->_size = _editing._size;
             sprite->_border = _editing._border;
             const Guid guid = Guid::Generate();
-            auto *owner = ResourceMgr::Get().GetLinkedAsset(_sprite_atlas);
+            const auto owner = GetEditSession();
             if (!owner)
                 return;
-            ResourceMgr::Get().RegisterSubAsset(owner, guid, sprite, name);
             _sprite_atlas->Sprites().push_back(sprite);
 
             SpriteAssetEditItem item;
@@ -782,7 +772,6 @@ namespace Ailu
                 if (index < 0 || index >= static_cast<i32>(_sprite_items.size()))
                     continue;
                 const SpriteAssetEditItem item = _sprite_items[index];
-                ResourceMgr::Get().UnregisterSubAsset(item._guid);
                 _sprite_atlas->Sprites().erase(
                     std::remove_if(_sprite_atlas->Sprites().begin(), _sprite_atlas->Sprites().end(),
                                    [&item](const Ref<Sprite> &sprite) { return sprite.get() == item._asset; }),
@@ -877,7 +866,7 @@ namespace Ailu
             const u32 texture_height = _texture->Height();
             if (texture_width == 0u || texture_height == 0u || padding >= texture_width || padding >= texture_height)
                 return;
-            auto *owner = ResourceMgr::Get().GetLinkedAsset(_sprite_atlas);
+            const auto owner = GetEditSession();
             if (!owner)
                 return;
             if (!_editing._texture.IsEmpty())
@@ -887,8 +876,6 @@ namespace Ailu
             }
 
             StoreSelectedSprite();
-            for (const auto &item : _sprite_items)
-                ResourceMgr::Get().UnregisterSubAsset(item._guid);
             _sprite_atlas->Sprites().clear();
             _sprite_items.clear();
 
@@ -909,7 +896,6 @@ namespace Ailu
                                                 static_cast<f32>(cell_width) / texture_width,
                                                 static_cast<f32>(cell_height) / texture_height);
                     const Guid guid = Guid::Generate();
-                    ResourceMgr::Get().RegisterSubAsset(owner, guid, sprite, name);
                     _sprite_atlas->Sprites().push_back(sprite);
                     SpriteAssetEditItem item;
                     item._guid = guid;
@@ -951,7 +937,7 @@ namespace Ailu
                 return;
             }
             threshold = std::clamp(threshold, 0.0f, 1.0f);
-            auto *owner = ResourceMgr::Get().GetLinkedAsset(_sprite_atlas);
+            const auto owner = GetEditSession();
             if (!owner)
                 return;
 
@@ -1007,8 +993,6 @@ namespace Ailu
             }
 
             StoreSelectedSprite();
-            for (const auto &item : _sprite_items)
-                ResourceMgr::Get().UnregisterSubAsset(item._guid);
             _sprite_atlas->Sprites().clear();
             _sprite_items.clear();
             const Guid texture_guid = ResourceMgr::Get().GetAssetGuid(atlas_texture.get());
@@ -1025,7 +1009,6 @@ namespace Ailu
                                             static_cast<f32>(sprite_width) / width,
                                             static_cast<f32>(sprite_height) / height);
                 const Guid guid = Guid::Generate();
-                ResourceMgr::Get().RegisterSubAsset(owner, guid, sprite, name);
                 _sprite_atlas->Sprites().push_back(sprite);
                 SpriteAssetEditItem item;
                 item._guid = guid;
@@ -1075,12 +1058,12 @@ namespace Ailu
             if (!_sprite_asset && !_sprite_atlas)
                 return;
             Object *asset_object = _sprite_atlas ? static_cast<Object *>(_sprite_atlas) : _sprite_asset;
-            auto* linked = ResourceMgr::Get().GetLinkedAsset(asset_object);
+            const auto linked = GetAssetRecord();
             if (_txt_asset_name) _txt_asset_name->SetText(_sprite_atlas ? _sprite_atlas->Name() : _sprite_asset->Name());
             if (_txt_asset_type) _txt_asset_type->SetText(_sprite_atlas ? "SpriteAtlas" : "SpriteAsset");
-            if (_txt_asset_guid) _txt_asset_guid->SetText(linked ? linked->GetGuid().ToString() : "-");
+            if (_txt_asset_guid) _txt_asset_guid->SetText(linked ? linked->_guid.ToString() : "-");
             if (linked && _txt_asset_path)
-                _txt_asset_path->SetText(linked->Record()._uri);
+                _txt_asset_path->SetText(linked->_uri);
             if (_texture)
             {
                 if (_txt_tex_name) _txt_tex_name->SetText(_texture->Name());
@@ -1588,8 +1571,8 @@ namespace Ailu
                             else
                             {
                                 ApplyEditData(data);
-                                if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                                    GetAsset()->MarkModified();
+                                if (HasAsset())
+                                    MarkAssetDirty();
                             }
                             UI::UIManager::Get()->HidePopup();
                             event._is_handled = true;
@@ -1637,8 +1620,8 @@ namespace Ailu
                 else
                 {
                     ApplyEditData(data);
-                    if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                        GetAsset()->MarkModified();
+                    if (HasAsset())
+                        MarkAssetDirty();
                 }
                 e._is_handled = true;
             };

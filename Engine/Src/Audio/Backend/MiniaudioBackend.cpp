@@ -128,27 +128,26 @@ namespace Ailu
         if (slot_index == kInvalidBackendSlot)
             return {};
 
-        auto *resources = ResourceMgr::TryGet();
-        if (resources == nullptr)
+        Ref<AudioClip> clip = create_info._clip_snapshot;
+        String asset_path;
+        if (!clip)
         {
-            LOG_ERROR("Audio: clip {} cannot be resolved before ResourceMgr initialization", create_info._clip.ToString());
-            return {};
-        }
-        Ref<AudioClip> clip = resources->GetRef<AudioClip>(create_info._clip);
-        const auto &asset_path = resources->GuidToAssetPath(create_info._clip);
-        if (!clip && !asset_path.empty())
-        {
-            if (auto *asset = resources->GetAsset(asset_path); asset != nullptr && asset->As<AudioClip>() != nullptr)
+            auto *resources = ResourceMgr::TryGet();
+            if (resources == nullptr)
             {
-                LOG_ERROR("Audio: clip {} ({}) has asset metadata but no resource-pool entry; use RegisterRuntimeResource for generated clips",
-                          create_info._clip.ToString(), asset_path);
+                LOG_ERROR("Audio: clip {} cannot be resolved before ResourceMgr initialization", create_info._clip.ToString());
                 return {};
             }
-            clip = resources->Load<AudioClip>(create_info._clip);
+            clip = resources->GetRef<AudioClip>(create_info._clip);
+            asset_path = resources->GuidToAssetPath(create_info._clip);
+            if (!clip && !asset_path.empty())
+            {
+                clip = resources->Load<AudioClip>(create_info._clip);
+            }
         }
         if (!clip)
         {
-            LOG_ERROR("Audio: clip {} ({}) is not a registered AudioClip; use RegisterRuntimeResource for generated clips",
+            LOG_ERROR("Audio: clip {} ({}) is not available; pass an owned AudioClip snapshot for generated audio",
                       create_info._clip.ToString(), asset_path);
             return {};
         }
@@ -161,7 +160,7 @@ namespace Ailu
 
         if (sound_path.empty())
         {
-            LOG_ERROR("Audio: clip {} ({}) has no playable source; set AudioClip::_runtime_path before registration",
+            LOG_ERROR("Audio: clip {} ({}) has no playable source; set AudioClip::_runtime_path before playback",
                       create_info._clip.ToString(), asset_path);
             return {};
         }

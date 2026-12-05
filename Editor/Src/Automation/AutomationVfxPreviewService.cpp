@@ -590,15 +590,15 @@ namespace Ailu::Editor
             if (!ReadAssetGuid(arguments, asset_guid, error))
                 return AutomationResult::Fail(AutomationErrors::kInvalidGuid, std::move(error));
             auto &resources = ResourceMgr::Get();
-            Asset *registered_asset = resources.GetAsset(asset_guid);
-            if (registered_asset == nullptr)
+            const auto registered_asset = resources.Database().Find(asset_guid);
+            if (!registered_asset)
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "VFX asset metadata is not registered");
-            if (registered_asset->Record()._type != VfxAsset::StaticType())
+            if (registered_asset->_type != VfxAsset::StaticType())
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "asset_guid does not identify a VFX asset");
             Ref<VfxAsset> loaded_asset = resources.Load<VfxAsset>(asset_guid);
             if (loaded_asset == nullptr)
                 return AutomationResult::Fail("asset_pending", "VFX asset snapshot is not ready; retry preview creation");
-            auto handle = resources.GetMutableAssetRegistry().GetOrCreateHandle<VfxAsset>(asset_guid);
+            auto handle = resources.GetAssetHandle<VfxAsset>(asset_guid);
             Ref<const VfxAsset> asset = handle.Resolve();
             if (asset == nullptr)
                 return AutomationResult::Fail("asset_pending", "VFX asset snapshot is not published; retry preview creation");
@@ -678,7 +678,7 @@ namespace Ailu::Editor
                 }
 
             Ref<VfxPreview> preview =
-                VfxPreview::Create(registered_asset->GetGuid(), registered_asset->GetRevision(), asset, handle.GetRevision(), settings, error);
+                VfxPreview::Create(registered_asset->_guid, ResourceMgr::Get().Authoring().EditState(registered_asset->_guid)._revision, asset, handle.GetRevision(), settings, error);
             if (preview == nullptr)
                 return AutomationResult::Fail("preview_create_failed", error.empty() ? "failed to create independent VFX preview" : std::move(error));
             const u64 id = _state->_next_session_id++;
@@ -1514,9 +1514,9 @@ namespace Ailu::Editor
             return false;
         auto handle = ResourceMgr::Get().GetMutableAssetRegistry().GetOrCreateHandle<VfxAsset>(pinned._asset_guid);
         const Ref<const VfxAsset> current_asset = handle.Resolve();
-        const Asset *current_metadata = ResourceMgr::Get().GetAsset(pinned._asset_guid);
-        if (current_asset != nullptr && current_metadata != nullptr && current_metadata->Record()._type == VfxAsset::StaticType() &&
-            current_metadata->GetRevision() == pinned._asset_revision && handle.GetRevision() == pinned._snapshot_revision)
+        const auto current_metadata = ResourceMgr::Get().Database().Find(pinned._asset_guid);
+        if (current_asset != nullptr && current_metadata.has_value() && current_metadata->_type == VfxAsset::StaticType() &&
+            ResourceMgr::Get().Authoring().EditState(current_metadata->_guid)._revision == pinned._asset_revision && handle.GetRevision() == pinned._snapshot_revision)
             return false;
         session._preview->MarkStale();
         return true;

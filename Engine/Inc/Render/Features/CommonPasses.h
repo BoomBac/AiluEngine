@@ -13,6 +13,17 @@ namespace Ailu
     {
         class ShadowSystem;
 
+        // Editor-created materials retained by their render consumers; no asset/runtime-ID registration.
+        struct BillboardMaterials
+        {
+            Ref<Material> _point_light;
+            Ref<Material> _directional_light;
+            Ref<Material> _spot_light;
+            Ref<Material> _area_light;
+            Ref<Material> _camera;
+            Ref<Material> _light_probe;
+        };
+
         class ForwardPass : public RenderPass
         {
         public:
@@ -137,7 +148,11 @@ namespace Ailu
         {
         public:
             GizmoPass();
+            void SetBillboardMaterials(BillboardMaterials materials) { _billboard_materials = std::move(materials); }
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
+
+        private:
+            BillboardMaterials _billboard_materials;
         };
 
         class WireFramePass : public RenderPass

@@ -1,6 +1,6 @@
 #include "Editors/TextureAssetEditor.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Interface/IParser.h"
@@ -164,7 +164,7 @@ namespace Ailu::Editor
         if (_texture == nullptr)
             return false;
         const auto *setting = dynamic_cast<const TextureImportSetting *>(
-            ResourceMgr::Get().GetImportSetting(GetAsset()->Record()._uri));
+            ResourceMgr::Get().Authoring().GetImportSetting(GetAssetRecord().value()._uri));
         SetEditorImportSetting(setting != nullptr ? *setting : TextureImportSetting::Default());
         _preview->SetTexture(_texture);
         RefreshAllUI();
@@ -198,14 +198,14 @@ namespace Ailu::Editor
 
     void TextureAssetEditor::RefreshAssetInfo()
     {
-        if (_texture == nullptr || GetAsset() == nullptr)
+        if (_texture == nullptr || !HasAsset())
             return;
         if (_txt_asset_name) _txt_asset_name->SetText(_texture->Name());
         if (_txt_asset_path)
-            _txt_asset_path->SetText(GetAsset()->Record()._uri);
+            _txt_asset_path->SetText(GetAssetRecord().value()._uri);
         if (_txt_source_path)
-            _txt_source_path->SetText(GetAsset()->Record()._source_reference);
-        if (_txt_asset_guid) _txt_asset_guid->SetText(GetAsset()->GetGuid().ToString());
+            _txt_source_path->SetText(GetAssetRecord().value()._source_reference);
+        if (_txt_asset_guid) _txt_asset_guid->SetText(GetAssetGuid().ToString());
         if (_txt_width) _txt_width->SetText(std::format("{}", _texture->Width()));
         if (_txt_height) _txt_height->SetText(std::format("{}", _texture->Height()));
         if (_txt_format) _txt_format->SetText(FormatFormat(_texture->PixelFormat()));
@@ -261,16 +261,16 @@ namespace Ailu::Editor
 
     void TextureAssetEditor::Reimport()
     {
-        if (GetAsset() == nullptr)
+        if (!HasAsset())
             return;
         if (IsDirty() && !Save())
             return;
-        ResourceMgr::Get().ReimportAsset(GetAsset());
+        ResourceMgr::Get().ReimportAsset(GetAssetGuid());
     }
 
     void TextureAssetEditor::MarkDirty()
     {
-        if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-            GetAsset()->MarkModified();
+        if (HasAsset())
+            MarkAssetDirty();
     }
 }

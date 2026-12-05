@@ -12,13 +12,6 @@ namespace Ailu
     // Persistent type names retain the existing serialized StandardMaterial spelling on read.
     AILU_API const Type *FindAssetType(StringView type_name);
 
-    enum class EAssetDependencyState : u8
-    {
-        kUnknown,
-        kError,
-        kComplete
-    };
-
     struct SubAssetLocation
     {
         Guid _owner_guid = Guid::EmptyGuid();
@@ -104,6 +97,8 @@ namespace Ailu
         void Clear();
 
     private:
+        friend class ResourceMgr;
+        friend class AssetEditor;
         void CheckOwner() const;
         Guid ResolveAlias(const Guid &guid) const;
         AssetDatabaseResult Validate(AssetRecord &record, bool updating) const;
@@ -117,6 +112,7 @@ namespace Ailu
         std::map<Guid, AssetRecord> _records;
         std::map<String, Guid> _uri_to_guid;
         std::map<Guid, Guid> _aliases;
+        std::map<Guid, std::set<Guid>> _aliases_by_child;
         std::map<Guid, std::set<Guid>> _children;
         std::map<Guid, std::map<Guid, EAssetDependencyType>> _dependents;
         std::map<Guid, AssetEditState> _edit_states;

@@ -235,20 +235,4 @@ namespace Ailu
         }
         _duration = _end_time - _start_time;
     }
-    void AnimationClipLibrary::AddClip(const String &name, Ref<AnimationClip> clip)
-    {
-        s_clips.insert(std::make_pair(name, clip));
-    }
-    void AnimationClipLibrary::AddClip(Ref<AnimationClip> clip)
-    {
-        s_clips.insert(std::make_pair(clip->Name(), clip));
-    }
-    void AnimationClipLibrary::Clear()
-    {
-        s_clips.clear();
-    }
-    Ref<AnimationClip> AnimationClipLibrary::GetClip(const String &name)
-    {
-        return s_clips.contains(name) ? s_clips[name] : nullptr;
-    }
 }// namespace Ailu

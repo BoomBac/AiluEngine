@@ -1,4 +1,5 @@
 #include "Audio/Audio.h"
+#include "Assets/AssetEditor.h"
 #include "Audio/AudioClip.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
@@ -28,8 +29,14 @@ namespace
     concept HasLegacyRegisterResource = requires(T &resources, const String &path, Ref<Object> object) { resources.RegisterResource(path, object); };
     template<typename T>
     concept HasLegacyUnRegisterResource = requires(T &resources, const String &path) { resources.UnRegisterResource(path); };
-    static_assert(!HasLegacyRegisterResource<ResourceMgr>, "SDK must expose only complete asset/runtime registration operations");
+    static_assert(!HasLegacyRegisterResource<ResourceMgr>, "SDK must not expose a global resource registration pool");
     static_assert(!HasLegacyUnRegisterResource<ResourceMgr>, "SDK must not expose pool-only unregistration");
+    template<typename T>
+    concept HasTransientResourcePool = requires(T &resources, const String &path, Ref<Object> object)
+    {
+        resources.RegisterRuntimeResource(path, object);
+    };
+    static_assert(!HasTransientResourcePool<ResourceMgr>, "Generated resources must remain with their actual caller/consumer owner");
 
     int s_failures = 0;
     int s_detach_count = 0;
@@ -109,161 +116,143 @@ namespace
     void ExerciseResources(ResourceMgr &resources, const fs::path &wave_path, bool audio)
     {
         const auto asset_count = resources.AssetNum();
-        auto persistent_clip = MakeRef<AudioClip>();
-        persistent_clip->_runtime_path = wave_path.generic_string();
-        const Guid persistent_guid = Guid::Generate();
-        const String persistent_uri = "project://Sdk/registered-tone.alasset";
-        auto persistent = MakeScope<Asset>(persistent_guid, AudioClip::StaticType(), persistent_uri);
-        persistent->_p_obj = persistent_clip;
-        persistent->CandidateRecord()._domain = EAssetDomain::kProject;
-        auto *persistent_asset = resources.RegisterAsset(std::move(persistent));
-        Check(persistent_asset != nullptr, "persistent asset single registration succeeds");
-        if (persistent_asset == nullptr) throw std::runtime_error("Persistent SDK asset registration failed");
-        auto persistent_handle = resources.GetOrCreateAssetHandle<AudioClip>(persistent_guid);
-        Check(resources.GetAsset(persistent_guid) == persistent_asset && resources.GetAsset(persistent_uri) == persistent_asset &&
-              resources.AssetNum() == asset_count + 1u, "persistent registration installs one metadata row");
-        Check(resources.GetRef<AudioClip>(persistent_guid) == persistent_clip && resources.Load<AudioClip>(persistent_guid) == persistent_clip &&
-              resources.GetRef<AudioClip>(persistent_uri) == persistent_clip && resources.Load<AudioClip>(persistent_uri) == persistent_clip &&
-              persistent_handle.IsValid() && persistent_handle.Resolve().get() == persistent_clip.get(),
-              "persistent single registration publishes GUID URI cache and handle coherently");
-        Check(resources.GetAssetGuid(persistent_clip.get()) == persistent_guid && resources.GetAssetPath(persistent_clip.get()) == persistent_uri,
-              "persistent single registration installs reverse identity");
-        if (audio)
+        const fs::path project = wave_path.parent_path() / "sdk-project";
+        fs::create_directories(project / "Assets/Sdk");
+        fs::create_directories(project / "Library");
         {
-            AudioPlayOptions options;
-            options._is_3d = true;
-            options._position = Vector3f(1.0f, 0.0f, 2.0f);
-            options._loop = true;
-            auto voice = Audio::Play(persistent_guid, options);
-            Check(voice.IsValid() && Audio::GetDevice()->IsPlaying(voice), "persistent single registration plays on the real backend");
-            Audio::Stop(voice);
-            Check(!Audio::GetDevice()->IsValid(voice), "persistent audio voice stops before asset release");
+            std::ofstream database(project / "Library/AssetDatabase.json", std::ios::binary);
+            database << "{\"assets\":[]}";
+            Check(database.good(), "isolated SDK project database created");
         }
-        resources.UnRegisterAsset(persistent_asset);
-        Check(resources.AssetNum() == asset_count && resources.GetAsset(persistent_guid) == nullptr &&
-              resources.GetRef<AudioClip>(persistent_guid) == nullptr && resources.GetRef<AudioClip>(persistent_uri) == nullptr &&
-              !persistent_handle.IsValid() && !persistent_handle.Resolve(), "persistent unregistration retires metadata cache and handle");
+        ResourceMgrProjectMountConfig mount;
+        mount._project_root = project;
+        mount._project_asset_root = project / "Assets";
+        mount._project_library_root = project / "Library";
+        mount._project_database_path = project / "Library/AssetDatabase.json";
+        mount._cache_root = project / "Library";
+        Check(resources.MountProject(mount) == 0, "SDK mounts explicit isolated project roots");
 
-        auto clip = MakeRef<AudioClip>();
-        clip->_runtime_path = wave_path.generic_string();
-        clip->Name("sdk-generated-tone");
-        const auto registered = resources.RegisterRuntimeResource("runtime://sdk/tone", clip);
-        Check(registered._success, "one-step registration");
-        if (!registered._success) throw std::runtime_error(registered._message);
-        const auto guid = registered._guid;
-        auto handle = resources.GetOrCreateAssetHandle<AudioClip>(guid);
-        Check(handle.IsValid() && handle.Resolve().get() == clip.get(), "stable handle publication");
-        Check(resources.GetRef<AudioClip>(guid) == clip && resources.Load<AudioClip>(guid) == clip &&
-              resources.GetRef<AudioClip>("runtime://sdk/tone") == clip && resources.Load<AudioClip>("runtime://sdk/tone") == clip,
-              "GUID and ID lookup/load agree");
-        Check(resources.GetAssetGuid(clip.get()) == guid && resources.GetAssetPath(clip.get()) == "runtime://sdk/tone", "reverse identity");
-        Check(resources.GetRef<Render::Mesh>(guid) == nullptr, "wrong typed lookup rejected");
-        Check(resources.AssetNum() == asset_count && resources.GetAsset("runtime://sdk/tone") == nullptr, "transient has no asset database row");
-        auto other = MakeRef<AudioClip>();
-        Check(resources.RegisterRuntimeResource("runtime://sdk/tone", other)._code == "runtime_id_conflict", "ID conflict rejected");
-        Check(resources.RegisterRuntimeResource("runtime://sdk/other", other, guid)._code == "runtime_guid_conflict", "GUID conflict rejected");
-        Check(resources.RegisterRuntimeResource("runtime://sdk/alias", clip)._code == "runtime_object_conflict", "object identity conflict rejected");
-        Check(!resources.RegisterRuntimeResource("project://illegal", other)._success &&
-              !resources.RegisterRuntimeResource("runtime://sdk/null", nullptr)._success, "invalid input rejected");
-        Check(resources.GetRef<AudioClip>(guid) == clip && handle.Resolve().get() == clip.get(), "conflicts preserve previous publication");
-        RuntimeResourceResult worker_result;
-        bool worker_release = true;
-        std::thread worker([&]
+        const String uri = "project://Sdk/registered-tone.alasset";
+        auto first = MakeRef<AudioClip>();
+        first->_runtime_path = PathUtils::ToUtf8(wave_path);
+        const auto created = resources.Authoring().CreateAndSave(uri, first);
+        Check(created._success, "persistent SDK clip is saved through common authoring");
+        if (!created)
         {
-            worker_result = resources.RegisterRuntimeResource("runtime://sdk/worker", other);
-            worker_release = resources.ReleaseRuntimeResource(guid);
-        });
-        worker.join();
-        Check(worker_result._code == "runtime_wrong_thread" && !worker_release && handle.Resolve().get() == clip.get(), "worker mutations rejected");
+            throw std::runtime_error("Persistent SDK asset creation failed: " + created._message);
+        }
+        const Guid guid = created._guid;
+        const auto record = resources.Database().Find(guid);
+        auto handle = resources.GetAssetHandle<AudioClip>(guid);
+        const auto old_snapshot = handle.Resolve();
+        Check(record && record->_uri == uri && record->_type == AudioClip::StaticType() &&
+              resources.GetRef<AudioClip>(uri) == first && old_snapshot.get() == first.get(),
+              "persistent metadata/current/handle share one identity");
+        Check(resources.GetAssetGuid(first.get()) == guid && resources.GetAssetPath(first.get()) == uri,
+              "persistent current has nonowning reverse identity");
+        auto replacement = MakeRef<AudioClip>();
+        replacement->_runtime_path = PathUtils::ToUtf8(wave_path);
+        const auto replaced = resources.Authoring().Create(uri, replacement, true);
+        Check(replaced._success && replaced._guid == guid && handle.Resolve().get() == replacement.get() && old_snapshot.get() == first.get(),
+              "publishing V2 retains exact V1 snapshot and stable handle identity");
+        Check(resources.GetAssetGuid(first.get()).IsEmpty(), "old snapshot is not falsely indexed as current");
+        Check(!resources.Authoring().Create(uri, first, false)._success && handle.Resolve().get() == replacement.get(),
+              "non-overwriting creation preserves the current version");
 
-        const auto listener = resources.GetMutableAssetRegistry().AddPublishedListener([](const auto &) { throw std::runtime_error("listener failure"); });
-        const auto rollback_guid = Guid::Generate();
-        Check(resources.RegisterRuntimeResource("runtime://sdk/rollback", other, rollback_guid)._code == "runtime_publish_failed", "publication failure reported");
-        resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
-        Check(resources.GetRef<AudioClip>(rollback_guid) == nullptr && resources.GetRef<AudioClip>("runtime://sdk/rollback") == nullptr &&
-              resources.GuidToAssetPath(rollback_guid).empty(), "publication failure rolls back both lookup paths");
-        const auto retry = resources.RegisterRuntimeResource("runtime://sdk/rollback", other, rollback_guid);
-        Check(retry._success && resources.ReleaseRuntimeResource(retry._guid), "failed publication can retry");
-
-        const Guid concurrent_guid = Guid::Generate();
-        auto concurrent_clip = MakeRef<AudioClip>();
-        concurrent_clip->Name("concurrent-generation");
-        Check(resources.RegisterRuntimeResource("runtime://sdk/concurrent", concurrent_clip, concurrent_guid)._success, "seed concurrent resource");
-        std::atomic<bool> running{true}, ready{false}, snapshots_valid{true};
+        std::atomic<bool> running{true};
+        std::atomic<bool> ready{false};
+        std::atomic<bool> snapshots_valid{true};
+        std::atomic<bool> uri_query_rejected{false};
         std::atomic<u32> snapshots{0u};
         std::thread reader([&]
         {
+            try
+            {
+                resources.GetRef<AudioClip>(uri);
+            }
+            catch (const std::logic_error &)
+            {
+                uri_query_rejected = true;
+            }
             while (running.load())
             {
-                auto by_guid = resources.Load<AudioClip>(concurrent_guid);
-                auto by_id = resources.GetRef<AudioClip>("runtime://sdk/concurrent");
-                if (by_guid)
+                const auto snapshot = handle.ResolveMutableSnapshot();
+                if (!snapshot || snapshot->GetType() != AudioClip::StaticType())
+                {
+                    snapshots_valid = false;
+                }
+                else
                 {
                     ++snapshots;
-                    if (by_guid->Name() != "concurrent-generation") snapshots_valid = false;
                 }
-                if (by_id && by_id->Name() != "concurrent-generation") snapshots_valid = false;
                 ready = true;
             }
         });
-        while (!ready.load()) std::this_thread::yield();
-        resources.ReleaseRuntimeResource(concurrent_guid);
-        bool mutations_valid = true;
+        while (!ready.load())
+        {
+            std::this_thread::yield();
+        }
+        bool publications_valid = true;
         for (int round = 0; round < 200; ++round)
         {
-            auto generation = MakeRef<AudioClip>();
-            generation->Name("concurrent-generation");
-            mutations_valid &= resources.RegisterRuntimeResource("runtime://sdk/concurrent", generation, concurrent_guid)._success;
-            mutations_valid &= resources.ReleaseRuntimeResource(concurrent_guid);
+            auto current = MakeRef<AudioClip>();
+            current->_runtime_path = PathUtils::ToUtf8(wave_path);
+            publications_valid = resources.Authoring().Create(uri, current, true)._success && publications_valid;
         }
         running = false;
         reader.join();
-        Check(mutations_valid && snapshots_valid.load() && snapshots.load() > 0u, "async owning snapshots survive 200 register/release interleavings");
-
+        Check(publications_valid && snapshots_valid && snapshots > 0u && uri_query_rejected,
+              "worker resolves exact snapshots during200 owner publications without Catalog access");
+        Check(resources.Authoring().Save(guid), "latest persistent current saves after publication");
         if (audio)
         {
             AudioPlayOptions options;
             options._is_3d = true;
-            options._position = Vector3f(1.0f, 0.0f, 2.0f);
             options._loop = true;
-            auto voice = Audio::Play(guid, options);
-            Check(voice.IsValid() && Audio::GetDevice()->IsPlaying(voice), "real 3D audio voice starts");
-            Check(resources.ReleaseRuntimeResource(guid), "release while voice holds decoder");
-            Check(Audio::GetDevice()->IsPlaying(voice), "existing voice survives registration release");
+            options._position = Vector3f(1.0f, 0.0f, 2.0f);
+            const auto voice = Audio::Play(guid, options);
+            Check(voice.IsValid() && Audio::GetDevice()->IsPlaying(voice), "persistent SDK clip plays on the real backend");
             Audio::Stop(voice);
-            Check(!Audio::GetDevice()->IsValid(voice), "voice stops and retires");
-            Check(!Audio::Play(guid).IsValid(), "released clip cannot start another voice");
         }
-        else Check(resources.ReleaseRuntimeResource(guid), "release succeeds");
-        Check(!handle.IsValid() && !handle.Resolve() && resources.GuidToAssetPath(guid).empty(), "release immediately invalidates handle and identity");
-        Check(!resources.ReleaseRuntimeResource(guid), "second release reports absent");
-        for (int round = 0; round < 3; ++round)
-        {
-            const auto reopened = resources.RegisterRuntimeResource("runtime://sdk/tone", clip, guid);
-            Check(reopened._success && !handle.IsValid(), "reopen retains old handle invalidity");
-            if (audio)
-            {
-                auto voice = Audio::Play(reopened._guid);
-                Check(voice.IsValid() && Audio::GetDevice()->IsPlaying(voice), "reopened resource plays");
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
-                Audio::Stop(voice);
-            }
-            resources.ReleaseRuntimeResource(reopened._guid);
-        }
-        Check(resources.AssetNum() == asset_count, "asset database row count unchanged after reopen/release");
+        Check(resources.Authoring().Delete(guid) && !handle.IsValid() && !handle.Resolve() &&
+              !resources.Database().Find(guid) && old_snapshot.get() == first.get(),
+              "persistent deletion invalidates handle immediately while old exact snapshot survives");
+        const auto reopened = resources.Authoring().CreateAndSave(uri, replacement);
+        Check(reopened._success && !handle.IsValid() && resources.GetAssetHandle<AudioClip>(reopened._guid).IsValid(),
+              "slot reuse cannot revive an old handle");
+        Check(resources.Authoring().Delete(reopened._guid), "SDK deletes its second persistent document");
+
+        auto owned = MakeRef<AudioClip>();
+        owned->_runtime_path = PathUtils::ToUtf8(wave_path);
+        s_shutdown_probe = owned;
+        Check(resources.GetAssetGuid(owned.get()).IsEmpty() && resources.GetAssetPath(owned.get()).empty(),
+              "generated clip has caller ownership and no fabricated asset identity");
         if (audio)
         {
+            AudioPlayOptions options;
+            options._is_3d = true;
+            options._loop = true;
+            const auto voice = Audio::Play(owned, options);
+            Check(voice.IsValid() && Audio::GetDevice()->IsPlaying(voice), "owned generated AudioClip starts without registration");
+            owned.reset();
+            Check(!s_shutdown_probe.expired() && Audio::GetDevice()->IsPlaying(voice), "voice retains its exact generated clip after caller release");
+            Audio::Stop(voice);
+            Check(s_shutdown_probe.expired(), "stopping the voice releases its generated clip owner");
             auto missing = MakeRef<AudioClip>();
-            missing->_runtime_path = (wave_path.parent_path() / "does-not-exist.wav").generic_string();
-            auto missing_result = resources.RegisterRuntimeResource("runtime://sdk/missing", missing);
-            Check(missing_result._success && !Audio::Play(missing_result._guid).IsValid(), "missing source fails on real backend");
-            resources.ReleaseRuntimeResource(missing_result._guid);
-
+            missing->_runtime_path = PathUtils::ToUtf8(wave_path.parent_path() / "does-not-exist.wav");
+            Check(!Audio::Play(missing).IsValid(), "missing owned source fails on the real backend");
         }
-        auto abandoned = MakeRef<AudioClip>();
-        s_shutdown_probe = abandoned;
-        Check(resources.RegisterRuntimeResource("runtime://sdk/shutdown", abandoned)._success, "runtime owns a resource until shutdown");
+        else
+        {
+            owned.reset();
+            Check(s_shutdown_probe.expired(), "unregistered generated clip ends with its actual caller owner");
+        }
+        Check(resources.AssetNum() == asset_count && fs::is_regular_file(wave_path),
+              "generated audio adds no Catalog rows and authoring deletion preserves external source");
+        resources.UnmountProject();
+        Check(resources.AssetNum() == asset_count, "isolated SDK project unmount preserves builtin Catalog");
     }
+
 }
 
 int main(int argc, char **argv)
@@ -349,7 +338,7 @@ int main(int argc, char **argv)
         finalizer._app = nullptr;
         Check(s_detach_count == 1, "application owns and destroys successful Layer exactly once");
         Check(Application::Instance() == nullptr && ResourceMgr::TryGet() == nullptr, "native runtime exits cleanly");
-        Check(s_shutdown_probe.expired(), "runtime shutdown releases abandoned transient resource");
+        Check(s_shutdown_probe.expired(), "caller/voice generated owners do not outlive runtime shutdown");
         LogMgr::Flush();
         LogMgr::Shutdown();
         std::cout << "Native SDK consumer: " << s_failures << " failures\n";

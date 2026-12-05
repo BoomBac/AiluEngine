@@ -1825,12 +1825,17 @@ namespace
         ResourceMgr resource_mgr;
         const Guid owner_guid = Guid::Generate();
         const Guid sprite_guid = Guid::Generate();
-        Asset owner(owner_guid, Render::SpriteAtlas::StaticType(), "project://TestAtlas.alasset");
+        AssetRegistry registry;
         auto sprite = MakeRef<Render::Sprite>("idle_00");
-        resource_mgr.RegisterSubAsset(&owner, sprite_guid, sprite, sprite->Name());
-        return resource_mgr.Get<Render::Sprite>(sprite_guid) == sprite.get() &&
-               resource_mgr.GetRef<Render::Sprite>(sprite_guid) == sprite &&
-               resource_mgr.GetAssetGuid(sprite.get()) == sprite_guid;
+        AssetCommitEntry owner;
+        owner._guid = owner_guid;
+        owner._object = MakeRef<Render::SpriteAtlas>("TestAtlas");
+        AssetCommitEntry child;
+        child._guid = sprite_guid;
+        child._object = sprite;
+        const auto committed = registry.CommitGroup(owner_guid, {std::move(owner), std::move(child)}, {}, EAssetUpdateReason::kInitialLoad);
+        const AssetHandle<Render::Sprite> handle(registry.FindHandle(sprite_guid));
+        return committed._success && handle.Resolve().get() == sprite.get() && registry.FindCurrent(sprite->ID())._guid == sprite_guid;
     }
 
     bool TestAssetRegistrySnapshotPublish()

@@ -1339,8 +1339,8 @@ namespace Ailu
                 for (const String &diagnostic : diagnostics)
                     LOG_WARNING("WidgetEditor: {}", diagnostic);
             }
-            if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                GetAsset()->MarkModified();
+            if (HasAsset())
+                MarkAssetDirty();
         }
 
         void WidgetEditor::OnAssetSaved()
@@ -1366,21 +1366,24 @@ namespace Ailu
             _validation_summary.clear();
             if (IsDetailValueDragActive())
             {
-                if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                    GetAsset()->MarkModified();
+                if (HasAsset())
+                    MarkAssetDirty();
                 RefreshDirtyState();
                 return;
             }
             if (IsWorkingTreeSaved())
             {
-                if (GetAsset() != nullptr && GetAsset()->IsDirty())
-                    GetAsset()->RestoreRevision(GetAsset()->GetSavedRevision());
+                if (HasAsset() && IsDirty())
+                {
+                    ResourceMgr::Get().Authoring().RestoreRevision(GetAssetGuid(), EditState()._saved_revision);
+                    GetEditSession()->_edit_revision = EditState()._saved_revision;
+                }
             }
             else
             {
                 SyncRuntimeFromWorking();
-                if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                    GetAsset()->MarkModified();
+                if (HasAsset())
+                    MarkAssetDirty();
             }
             RefreshDirtyState();
         }

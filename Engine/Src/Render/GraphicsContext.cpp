@@ -12,6 +12,7 @@
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/Texture.h"
+#include "Render/Shader.h"
 #include "Render/FrameResource.h"
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureService.h"
@@ -24,6 +25,10 @@
 
 namespace Ailu::Render
 {
+    Ref<ComputeShader> GraphicsContext::MipmapShader() const
+    {
+        return _mipmap_shader.ResolveMutableSnapshot();
+    }
 	GraphicsContext* g_pGfxContext;
 	RenderTexturePool* g_pRenderTexturePool;
 	void GraphicsContext::InitGlobalContext(const Path &pso_library_root, bool pso_cache_writable)

@@ -4,7 +4,6 @@
 #ifndef __MESH_H__
 #define __MESH_H__
 #include "Animation/SkeletonAsset.h"
-#include "Assets/Asset.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Geometry.h"
 #include "Framework/Core/CoreMinimal.h"

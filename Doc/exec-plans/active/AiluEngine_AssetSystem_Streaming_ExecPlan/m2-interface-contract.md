@@ -1,8 +1,7 @@
 # M2 implementation interface and ownership agreement
 
-Status: PAUSED / UNVALIDATED WIP. M1 passed at 7a6e663c. User requested stop and handoff.
-This is an interface agreement, not proof of implementation. AssetEditor.cpp and several agreed session/Save APIs do not exist; see handoff-2026-12-05.md.
-Do not resume or read/start M3 without user instruction.
+Status: IMPLEMENTED / M2 ACCEPTED, 2026-12-05. The original paused agreement is now implemented; evidence and limits are in m2-validation.md.
+M2 is complete. Do not read/start M3 without a new user instruction. Concurrent file ownership below records the historical migration work split.
 
 ## Ownership and thread contract
 

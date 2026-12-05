@@ -18,7 +18,6 @@ namespace Ailu
 {
     namespace fs = std::filesystem;
 
-    class Asset;
     class Object;
     class Type;
 
@@ -39,7 +38,7 @@ namespace Ailu
             bool _needs_retry = false;
         };
         // target 为空时创建，非空时复用同一张贴图（内容更新后图标会自动跟着变）
-        using AssetPreviewProvider = std::function<AssetPreviewResult(Asset *, Ref<Render::RenderTexture> &target)>;
+        using AssetPreviewProvider = std::function<AssetPreviewResult(const Ref<Object> &, Ref<Render::RenderTexture> &target)>;
 
         struct AssetCreatorDesc
         {
@@ -59,9 +58,7 @@ namespace Ailu
         public:
             static AssetTypeRegistry &Get();
 
-            Render::Texture *GetIcon(Asset *asset);
             Render::Texture *GetIcon(const Guid &guid, const Type *type, const Ref<Object> &object);
-            Render::Texture *GetTypeIcon(Asset *asset);
             Render::Texture *GetTypeIcon(const Type *type);
             void RegisterPreview(const Type *type, AssetPreviewProvider provider);
             void RegisterCreator(AssetCreatorDesc creator);
@@ -77,7 +74,6 @@ namespace Ailu
             Render::Texture *GetStaticIcon(const Type *type);
             String ResolveIconPath(const Type *type);
             void RetirePreview(const Ref<Render::Texture> &preview);
-            void CachePreview(Asset *asset, const Ref<Render::Texture> &preview);
             void RetryPendingPreviews();
 
             // 预览还没生成（或输入资源还没就绪）；先给静态图标占位，成功后通知 UI 重建
@@ -88,16 +84,16 @@ namespace Ailu
                 // 子资产没有稳定的 Asset 句柄，重试时用它重建临时的 asset
                 Ref<Object> _object;
                 const Type *_type = nullptr;
+                u64 _revision = 0u;
             };
             inline static constexpr u32 kPreviewRetryDelayFrames = 4u;
 
             Map<const Type *, AssetPreviewProvider> _preview_providers;
             Map<const Type *, String> _resolved_icon_paths;
             Map<const Type *, Ref<Render::Texture2D>> _icon_cache;
-            HashMap<Asset *, Ref<Render::Texture>> _preview_cache;
-            HashMap<Asset *, PendingPreview> _pending_previews;
             HashMap<Guid, PendingPreview, GuidHasher> _pending_sub_previews;
             HashMap<Guid, Ref<Render::Texture>, GuidHasher> _sub_asset_preview_cache;
+            HashMap<Guid, u64, GuidHasher> _preview_revisions;
             Array<Vector<Ref<Render::RenderTexture>>, Render::RenderConstants::kFrameCount> _retired_previews;
             u16 _retired_preview_index = 0u;
             u32 _preview_revision = 0u;

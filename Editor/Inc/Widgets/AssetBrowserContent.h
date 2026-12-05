@@ -17,7 +17,6 @@ namespace Ailu
 {
     namespace fs = std::filesystem;
 
-    class Asset;
     class Type;
     namespace Render { class Texture2D; }
     namespace Editor
@@ -70,7 +69,7 @@ namespace Ailu
 
             String GetAssetDirectory(const fs::path &path) const;
 
-            Vector<Asset *> CollectAssetsUnderDirectory(const String &directory_asset_path) const;
+            Vector<Guid> CollectAssetsUnderDirectory(const String &directory_asset_path) const;
         };
 
         class DirectoryTreeDataSource final : public UI::ITreeViewDataSource

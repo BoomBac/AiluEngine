@@ -4,7 +4,6 @@
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Framework/Common/ResourceMgr.h"
-#include "Assets/Asset.h"
 #include "Render/Buffer.h"
 #include "Render/FrameAllocator.h"
 #include "Render/FrameResource.h"
@@ -18,6 +17,7 @@
 #include "CpuPayloadAnimationCases.h"
 #include "CpuPayloadDocumentCases.h"
 
+#include <map>
 #include <chrono>
 #include <array>
 #include <algorithm>
@@ -98,19 +98,25 @@ namespace
         return it == stats._types.end() ? CpuAssetPayloadTypeStats{} : *it;
     }
 
+    std::map<String, Guid> s_payload_fixture_ids;
+
     void RegisterPayloadFixture(ResourceMgr &resources, const String &uri, Ref<Object> object)
     {
-        auto asset = MakeScope<Asset>(object->GetType(), uri);
-        asset->CandidateRecord()._domain = EAssetDomain::kEngine;
-        asset->_p_obj = std::move(object);
-        Check(resources.RegisterAsset(std::move(asset)) != nullptr, "Payload fixture registers through persistent asset ownership");
+        const Guid guid = Guid::Generate();
+        AssetCommitEntry candidate;
+        candidate._guid = guid;
+        candidate._object = std::move(object);
+        auto result = resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad);
+        Check(result._success, "Payload fixture publishes solely into Registry current ownership");
+        s_payload_fixture_ids.emplace(uri, guid);
     }
 
     void UnregisterPayloadFixture(ResourceMgr &resources, const String &uri)
     {
-        auto *asset = resources.GetAsset(uri);
-        Check(asset != nullptr, "Payload fixture metadata remains registered until cleanup");
-        resources.UnRegisterAsset(asset);
+        const auto asset = s_payload_fixture_ids.find(uri);
+        Check(asset != s_payload_fixture_ids.end(), "Payload fixture identity remains available until cleanup");
+        resources.GetMutableAssetRegistry().Unregister(asset->second);
+        s_payload_fixture_ids.erase(asset);
     }
 
     class PayloadFixtureAsset final : public Object, public ICpuPayloadProvider
@@ -253,9 +259,9 @@ namespace
         const auto mesh_usage = mesh->GetCpuPayloadUsage();
         Check(mesh_rows == 1 && mesh_row->_payload_bytes == mesh_usage._used_bytes && mesh_row->_capacity_bytes == mesh_usage._capacity_bytes,
               "Mesh aliases join to one typed ObjectId payload row with independent used/capacity metrics");
-        for (const auto &row : mesh_capture._objects)
-            if (row._identity == "resource_mgr:default_font")
-                Check(row._object_id == kInvalidObjectId, "Font provider has no fabricated Object identity");
+        Check(std::none_of(mesh_capture._objects.begin(), mesh_capture._objects.end(),
+                           [](const auto &row) { return row._identity == "resource_mgr:default_font"; }),
+              "Native font stays with RenderDefaults and is not fabricated as a registered asset");
         UnregisterPayloadFixture(resources, prefix + "mesh");
         UnregisterPayloadFixture(resources, prefix + "mesh_alias");
 

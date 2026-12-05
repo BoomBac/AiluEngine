@@ -414,7 +414,12 @@ namespace Ailu
         {
             _uri_to_guid.erase(found->second._uri);
         }
-        std::erase_if(_aliases, [&guid](const auto &alias) { return alias.second == guid; });
+        if (const auto aliases = _aliases_by_child.find(guid); aliases != _aliases_by_child.end())
+        {
+            for (const auto &alias : aliases->second)
+                _aliases.erase(alias);
+            _aliases_by_child.erase(aliases);
+        }
         _edit_states.erase(guid);
         _records.erase(found);
     }
@@ -457,7 +462,18 @@ namespace Ailu
         {
             return existing->second == target ? AssetDatabaseResult{true, target, {}, {}} : Failure(alias, "guid_conflict", "Alias GUID conflict");
         }
-        _aliases.emplace(alias, target);
+        _aliases_by_child[target].insert(alias);
+        try
+        {
+            _aliases.emplace(alias, target);
+        }
+        catch (...)
+        {
+            _aliases_by_child[target].erase(alias);
+            if (_aliases_by_child[target].empty())
+                _aliases_by_child.erase(target);
+            throw;
+        }
         const auto reverse = _dependents.find(alias);
         if (reverse != _dependents.end())
         {
@@ -476,10 +492,17 @@ namespace Ailu
     AssetDatabaseResult AssetDatabase::RemoveAlias(const Guid &alias)
     {
         CheckOwner();
-        if (_aliases.erase(alias) == 0u)
-        {
+        const auto found = _aliases.find(alias);
+        if (found == _aliases.end())
             return Failure(alias, "alias_not_found", "The alias GUID is not registered");
+        const auto reverse = _aliases_by_child.find(found->second);
+        if (reverse != _aliases_by_child.end())
+        {
+            reverse->second.erase(alias);
+            if (reverse->second.empty())
+                _aliases_by_child.erase(reverse);
         }
+        _aliases.erase(found);
         return {true, alias, {}, {}};
     }
 
@@ -515,6 +538,7 @@ namespace Ailu
         _records.clear();
         _uri_to_guid.clear();
         _aliases.clear();
+        _aliases_by_child.clear();
         _children.clear();
         _dependents.clear();
         _edit_states.clear();

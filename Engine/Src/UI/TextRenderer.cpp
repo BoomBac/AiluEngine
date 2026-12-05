@@ -1,4 +1,7 @@
-﻿//
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Render/RenderDefaults.h"
+//
 // Created by 22292 on 2024/10/24.
 //
 #include "UI/TextRenderer.h"
@@ -79,7 +82,13 @@ namespace Ailu
         Font *TextRenderer::GetDefaultFont()
         {
             const auto *manager = UIManager::Get();
-            return manager && manager->GetDefaultFont() ? manager->GetDefaultFont() : s_default_font;
+            if (manager && manager->GetDefaultFont())
+            {
+                return manager->GetDefaultFont();
+            }
+            const auto *application = Application::Instance();
+            const auto *defaults = application ? application->GetRenderDefaults() : nullptr;
+            return defaults ? defaults->DefaultFont().get() : nullptr;
         }
         Font *TextRenderer::GetFont(EUIFontRole role)
         {
@@ -97,15 +106,15 @@ namespace Ailu
         void TextRenderer::Initialize()
         {
             TIMER_BLOCK("TextRenderer::Init")
-            s_default_font = ResourceMgr::Get()._default_font.get();
+            Font *default_font = GetDefaultFont();
             _bitmap_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
                                             "DefaultTextMaterial");
             _msdf_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
                                           "DefaultTextMaterial");
-            if (s_default_font != nullptr && !s_default_font->_pages.empty())
+            if (default_font != nullptr && !default_font->_pages.empty())
             {
-                _bitmap_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
-                _msdf_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
+                _bitmap_mat->SetTexture("_MainTex", default_font->_pages[0]._texture.get());
+                _msdf_mat->SetTexture("_MainTex", default_font->_pages[0]._texture.get());
             }
             else
             {

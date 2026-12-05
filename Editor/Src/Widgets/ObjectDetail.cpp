@@ -301,14 +301,17 @@ namespace Ailu
             { SceneManagement::PrefabSystem::RevertAll(scene, root, prefab); });
             add_prefab_action("Apply", [](SceneManagement::Scene &scene, ECS::Entity root, PrefabAssetDocument &prefab)
             {
-                auto *asset = ResourceMgr::Get().GetLinkedAsset(&prefab);
-                if (!asset || !g_pCommandMgr) return;
-                const auto before = CaptureAssetObject(asset);
-                if (SceneManagement::PrefabSystem::UpdatePrefabDocument(scene, root, prefab))
+                const Guid guid = ResourceMgr::Get().GetAssetGuid(&prefab);
+                auto session = ResourceMgr::Get().Authoring().BeginEdit(guid);
+                auto working = session ? std::dynamic_pointer_cast<PrefabAssetDocument>(session->_working) : nullptr;
+                if (!working || !g_pCommandMgr)
+                    return;
+                const auto before = CaptureAssetObject(session);
+                if (SceneManagement::PrefabSystem::UpdatePrefabDocument(scene, root, *working))
                 {
-                    const auto after = CaptureAssetObject(asset);
+                    const auto after = CaptureAssetObject(session);
                     if (before != after)
-                        g_pCommandMgr->ExecuteCommand(MakeScope<AssetSnapshotCommand>(asset, before, after, "Apply Prefab"));
+                        g_pCommandMgr->ExecuteCommand(MakeScope<AssetSnapshotCommand>(session, before, after, "Apply Prefab"));
                 }
             });
             _vb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);

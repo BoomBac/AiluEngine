@@ -411,7 +411,7 @@ namespace Ailu::Render
                         const auto existing_texture = material->BoundTextures().find(color_property);
                         if (existing_texture != material->BoundTextures().end() && existing_texture->second != nullptr)
                         {
-                            texture_snapshot = std::dynamic_pointer_cast<const Texture>(existing_texture->second->SharedFromThis());
+                            texture_snapshot = existing_texture->second;
                             if (texture_snapshot == nullptr)
                             {
                                 ++diagnostics._missing_resources;

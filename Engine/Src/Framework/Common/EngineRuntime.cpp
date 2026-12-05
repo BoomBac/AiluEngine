@@ -14,6 +14,7 @@
 #include "Physics/3D/Physics3DRuntime.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Gizmo.h"
+#include "Render/RenderDefaults.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #include "Framework/Common/RenderDebugConfig.h"
@@ -158,6 +159,15 @@ namespace Ailu
             Shutdown();
             return false;
         }
+        if (!cpu_only)
+        {
+            _render_defaults = MakeScope<Render::RenderDefaults>();
+            if (!_render_defaults->Initialize(*_resources))
+            {
+                Shutdown();
+                return false;
+            }
+        }
         log_initialize_stage("resource_system");
         MemoryDebugService::Get().RecordLifecycleMarker("engine_ready", cpu_only ? "base_cpu_only" : "base");
         return true;
@@ -220,6 +230,7 @@ namespace Ailu
             if (!_ui_initialized)
             {
                 UI::UIManager::Init();
+                UI::UIManager::Get()->SetDefaultFont(_render_defaults->DefaultFont());
                 _ui_initialized = true;
             }
             UI::GameUIService::Init();
@@ -238,6 +249,10 @@ namespace Ailu
         if (!_is_initialized || _resources == nullptr || _ui_initialized)
             return _ui_initialized;
         UI::UIManager::Init();
+        if (_render_defaults)
+        {
+            UI::UIManager::Get()->SetDefaultFont(_render_defaults->DefaultFont());
+        }
         _ui_initialized = true;
         _ui_only_manager_owned = true;
         return true;
@@ -369,6 +384,7 @@ namespace Ailu
             _ui_initialized = false;
         }
 
+        _render_defaults.reset();
         if (_resources)
         {
             _resources->ReleaseRuntimeResources();

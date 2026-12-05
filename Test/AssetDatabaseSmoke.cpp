@@ -1,5 +1,4 @@
 #include "Assets/AssetDatabase.h"
-#include "Assets/Asset.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Objects/Object.h"
 #include "Render/GraphicsContext.h"
@@ -199,23 +198,17 @@ int main()
         Require(database.Unregister(owner_guid)._success && !database.Find(child_a) && !database.Find(child_b) && !database.Find(alias) &&
                     !database.GetEditState(child_a), "owner removal cleans child identities, aliases and edit state");
         Require(database.GetDependencies(owner_guid)._state == EAssetDependencyState::kError, "missing identity is not a complete empty dependency list");
-        const Guid adapter_guid("adapter");
-        Asset adapter(adapter_guid, material_type, "project://Adapter.alasset");
-        const u64 candidate_revision = adapter.MarkModified();
-        Require(database.Register(adapter.Record())._success && database.SetEditState(adapter_guid, adapter.EditState())._success,
-                "candidate metadata and editing state commit once into the database");
-        adapter.BindDatabase(&database);
-        adapter.Name("registered adapter");
-        adapter.MarkSaved(candidate_revision);
-        Require(database.Find(adapter_guid)->_name == "registered adapter" && !adapter.IsDirty(), "registered adapter delegates name and editing");
-        bool candidate_write_rejected = false;
-        try { adapter.CandidateRecord(); }
-        catch (const std::logic_error &) { candidate_write_rejected = true; }
-        Require(candidate_write_rejected, "registered payload adapter cannot retain a second writable metadata authority");
-        Asset replacement(Guid("different-candidate"), texture_type, "project://Different.alasset");
-        adapter.CopyFrom(replacement);
-        Require(adapter.GetGuid() == adapter_guid && adapter.Record()._type == material_type && adapter.Name() == "registered adapter",
-                "payload replacement cannot change committed identity, type or edit metadata");
+        const Guid edit_guid("edit-state");
+        auto editable = Record(edit_guid, "project://Editable.alasset", material_type);
+        AssetEditState edit_state;
+        const u64 edit_revision = edit_state.MarkModified();
+        Require(database.Register(editable)._success && database.SetEditState(edit_guid, edit_state)._success,
+                "metadata and editing state commit into the sole database authority");
+        editable._name = "registered record";
+        edit_state.MarkSaved(edit_revision);
+        Require(database.Update(editable)._success && database.SetEditState(edit_guid, edit_state)._success &&
+                    database.Find(edit_guid)->_name == "registered record" && !database.GetEditState(edit_guid)->IsDirty(),
+                "metadata updates and editing revisions remain independent from runtime payload ownership");
         database.Clear();
         Require(database.Size() == 0u && database.Query().empty(), "catalog clear removes all metadata and indices");
         Require(ResourceMgr::TryGet() == nullptr && g_pGfxContext == nullptr,

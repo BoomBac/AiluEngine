@@ -1,6 +1,6 @@
 #include "UI/ObjectAssetDropdown.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Objects/Type.h"
 #include "Render/2D/Sprite.h"
@@ -31,7 +31,7 @@ namespace Ailu
             DropHandler drop_handler;
             drop_handler._can_drop = [this](const DragPayload &payload)
             {
-                if (payload._data == nullptr)
+                if (payload._asset_guid.IsEmpty())
                     return false;
                 switch (payload._type)
                 {
@@ -47,8 +47,8 @@ namespace Ailu
                 case EDragType::kPhysicsAsset:
                 case EDragType::kBlueprint:
                 {
-                    const auto *asset = static_cast<const Asset *>(payload._data);
-                    return asset != nullptr && IsTypeCompatible(_object_type, asset->Record()._type);
+                    const auto record = ResourceMgr::Get().Database().Find(payload._asset_guid);
+                    return record && IsTypeCompatible(_object_type, record->_type);
                 }
                 default:
                     return false;
@@ -56,13 +56,13 @@ namespace Ailu
             };
             drop_handler._on_drop = [this](const DragPayload &payload, f32, f32)
             {
-                const auto *asset = static_cast<const Asset *>(payload._data);
-                if (asset == nullptr || !IsTypeCompatible(_object_type, asset->Record()._type))
+                const auto record = ResourceMgr::Get().Database().Find(payload._asset_guid);
+                if (!record || !IsTypeCompatible(_object_type, record->_type))
                 {
                     return;
                 }
                 RefreshItems();
-                SetSelectedGuid(asset->GetGuid(), true);
+                SetSelectedGuid(record->_guid, true);
             };
             SetDropHandler(std::move(drop_handler));
             RefreshItems();
@@ -101,7 +101,7 @@ namespace Ailu
             Dropdown::SetSelectedIndex(index);
             _is_syncing_selection = false;
             if (notify && index < 0)
-                _on_object_asset_selected_delegate.Invoke(nullptr, nullptr, Guid::EmptyGuid());
+                _on_object_asset_selected_delegate.Invoke(Guid::EmptyGuid(), Ref<Object>{});
         }
 
         void ObjectAssetDropdown::SetUnregisteredSelectionLabel(const String &label)
@@ -111,25 +111,14 @@ namespace Ailu
                 SetDisplayText(_unregistered_selection_label);
         }
 
-        Asset *ObjectAssetDropdown::GetSelectedAsset() const
-        {
-            const i32 index = FindEntryIndex(_selected_guid) - (_allow_none ? 1 : 0);
-            if (index < 0 || index >= static_cast<i32>(_entries.size()) || _entries[index]._is_missing)
-            {
-                return nullptr;
-            }
-            const Entry &entry = _entries[index];
-            return ResourceMgr::Get().GetAsset(entry._record._sub_asset ? entry._record._sub_asset->_owner_guid : entry._guid);
-        }
-
-        Object *ObjectAssetDropdown::GetSelectedObject() const
+        Ref<Object> ObjectAssetDropdown::GetSelectedObject() const
         {
             const i32 index = FindEntryIndex(_selected_guid) - (_allow_none ? 1 : 0);
             if (index < 0 || index >= static_cast<i32>(_entries.size()))
             {
                 return nullptr;
             }
-            return ResourceMgr::Get().GetRef<Object>(_entries[index]._guid).get();
+            return ResourceMgr::Get().GetRef<Object>(_entries[index]._guid);
         }
 
         void ObjectAssetDropdown::RefreshItems()
@@ -200,7 +189,7 @@ namespace Ailu
             {
                 _selected_guid = Guid::EmptyGuid();
                 if (notify)
-                    _on_object_asset_selected_delegate.Invoke(nullptr, nullptr, _selected_guid);
+                    _on_object_asset_selected_delegate.Invoke(_selected_guid, Ref<Object>{});
                 return;
             }
             const i32 entry_index = index - (_allow_none ? 1 : 0);
@@ -213,12 +202,11 @@ namespace Ailu
                 _selected_guid = entry._guid;
                 return;
             }
-            Asset *asset = ResourceMgr::Get().GetAsset(entry._record._sub_asset ? entry._record._sub_asset->_owner_guid : entry._guid);
             const Ref<Object> object = ResourceMgr::Get().Load<Object>(entry._guid);
             _selected_guid = entry._guid;
             if (notify)
             {
-                _on_object_asset_selected_delegate.Invoke(asset, object.get(), _selected_guid);
+                _on_object_asset_selected_delegate.Invoke(_selected_guid, object);
             }
         }
 

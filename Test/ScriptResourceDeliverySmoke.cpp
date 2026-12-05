@@ -84,7 +84,7 @@ namespace
         config._mount_project = true;
         config._mount_editor = false;
         config._cpu_only = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0 && ResourceMgr::Get().SaveAssetDB(EAssetDomain::kProject),
+        Require(ResourceMgr::Get().Initialize(config) == 0 && ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject),
                 "CPU project mounted with public index save");
     }
 
@@ -203,14 +203,14 @@ int wmain(int argc, wchar_t **argv)
         InitializeSource(root);
         auto &resources = ResourceMgr::Get();
         const String texture_uri = "project://Textures/Accent.alasset";
-        const auto texture = resources.CreateAndSaveAsset(texture_uri, MakeRef<Render::Texture2D>());
+        const auto texture = resources.Authoring().CreateAndSave(texture_uri, MakeRef<Render::Texture2D>());
         Require(texture._success, "typed CPU texture metadata created through common authoring API");
         WriteTga(root / "project/Assets/Textures/Accent.tga");
-        AssetRecord texture_record = texture._asset->Record();
-        texture_record._source_reference = "project://Textures/Accent.tga";
-        Require(static_cast<bool>(resources.Database().Update(std::move(texture_record))), "registered texture source metadata updated");
-        texture._asset->MarkModified();
-        Require(resources.SaveAsset(texture._asset), "texture source identity saved through common handler");
+        const auto texture_source = resources.Authoring().Create(texture_uri, resources.GetRef<Render::Texture2D>(texture._guid), true,
+                                                                "project://Textures/Accent.tga");
+        Require(texture_source._success && texture_source._guid == texture._guid, "registered texture source metadata updated");
+        resources.Authoring().MarkModified(texture._guid);
+        Require(resources.Authoring().Save(texture._guid), "texture source identity saved through common handler");
         const std::array<const char *, 5> names{"HUD", "MainMenu", "Pause", "Upgrade", "Result"};
         Vector<Guid> pages;
         for (const char *name : names)
@@ -219,17 +219,17 @@ int wmain(int argc, wchar_t **argv)
             auto *canvas = dynamic_cast<UI::Canvas *>(widget->Root());
             canvas->AddChild<UI::Text>(name);
             canvas->AddChild<UI::Button>("Continue");
-            if (String(name) == "HUD") canvas->AddChild<UI::Image>()->_texture_guid = texture._asset->GetGuid().ToString();
-            const auto created = resources.CreateAndSaveAsset("project://Widgets/" + String(name) + ".alasset", widget);
+            if (String(name) == "HUD") canvas->AddChild<UI::Image>()->_texture_guid = texture._guid.ToString();
+            const auto created = resources.Authoring().CreateAndSave("project://Widgets/" + String(name) + ".alasset", widget);
             Require(created._success, String("registered normal page ") + name);
-            pages.push_back(created._asset->GetGuid());
+            pages.push_back(created._guid);
         }
-        const auto unused = resources.CreateAndSaveAsset("project://Widgets/Unused.alasset", MakeRef<WidgetAsset>("Unused"));
-        const String unused_guid = unused._asset->GetGuid().ToString();
-        const auto input = resources.CreateAndSaveAsset("project://Input/Actions.alasset", MakeRef<InputActionAsset>("Actions"));
+        const auto unused = resources.Authoring().CreateAndSave("project://Widgets/Unused.alasset", MakeRef<WidgetAsset>("Unused"));
+        const String unused_guid = unused._guid.ToString();
+        const auto input = resources.Authoring().CreateAndSave("project://Input/Actions.alasset", MakeRef<InputActionAsset>("Actions"));
         Require(unused._success && input._success, "unreferenced page and Input created through common API");
         const fs::path script_source = root / "project/Assets/Scripts/Controller.lua";
-        Vector<Guid> declared{pages[1], pages[2], pages[3], pages[4], input._asset->GetGuid()};
+        Vector<Guid> declared{pages[1], pages[2], pages[3], pages[4], input._guid};
         const auto make_source = [&](const Vector<Guid> &references, bool dynamic)
         {
             String source = "local Controller = {}\n";
@@ -237,7 +237,7 @@ int wmain(int argc, wchar_t **argv)
             {
                 String reference = resources.GuidToAssetPath(references[index]);
                 if (reference.empty()) reference = references[index].ToString();
-                const String constructor = references[index] == input._asset->GetGuid() ? "InputAction" : "Widget";
+                const String constructor = references[index] == input._guid ? "InputAction" : "Widget";
                 source += "-- @property\nController.resource_" + std::to_string(index) + " = " + constructor + "(\"" + reference + "\")\n";
             }
             if (dynamic)
@@ -246,25 +246,25 @@ int wmain(int argc, wchar_t **argv)
         };
         Write(script_source, make_source(declared, false));
         const String script_uri = "project://Scripts/Controller.alasset";
-        const auto script = resources.CreateAndSaveAsset(script_uri, MakeRef<ScriptAsset>("project://Scripts/Controller.lua"));
-        Require(script._success && script._asset->As<ScriptAsset>()->ResourceDependencies().size() == 5u,
+        const auto script = resources.Authoring().CreateAndSave(script_uri, MakeRef<ScriptAsset>("project://Scripts/Controller.lua"));
+        Require(script._success && resources.GetAssetDependencies(script._guid)._dependencies.size() == 5u,
                 "source declarations create the ScriptAsset and derive four page/default Input dependencies automatically");
         const auto save_source = [&](const Vector<Guid> &references, bool dynamic = false)
         {
             Write(script_source, make_source(references, dynamic));
-            script._asset->MarkModified();
-            return resources.SaveAsset(script._asset);
+            resources.Authoring().MarkModified(script._guid);
+            return resources.Authoring().Save(script._guid);
         };
         auto scene = MakeRef<SceneManagement::Scene>("Delivery", false);
         scene->SetGameUIAssetGuid(pages[0]);
         const ECS::Entity actor = scene->AddObject("Controller");
-        auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(actor, script._asset->GetGuid());
+        auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(actor, script._guid);
         ECS::ScriptPropertyData property;
         property._name = "actions";
         property._type = ECS::EScriptPropertyType::kAsset;
-        property._guid_value = input._asset->GetGuid();
+        property._guid_value = input._guid;
         component._properties.push_back(property);
-        const auto scene_asset = resources.CreateAndSaveAsset("project://Scenes/Delivery.almap", scene);
+        const auto scene_asset = resources.Authoring().CreateAndSave("project://Scenes/Delivery.almap", scene);
         Require(scene_asset._success, "Scene HUD and ScriptComponent asset property persisted through normal scene handler");
         const fs::path profiles = root / "project/Config/BuildProfiles.json";
         const String settings = R"({"platform":"windows_x64","configuration":"development","scenes":["project://Scenes/Delivery.almap"],)"
@@ -287,7 +287,7 @@ int wmain(int argc, wchar_t **argv)
         Require(first._success && second._success && first._profile._additional_assets.empty() && second._profile._additional_assets.empty(),
                 "two profiles collect normal resources with empty additionalAssets");
         const auto normal_guids = Guids(first);
-        Require(normal_guids == Guids(second) && normal_guids.size() == 9u && !normal_guids.contains(unused._asset->GetGuid()),
+        Require(normal_guids == Guids(second) && normal_guids.size() == 9u && !normal_guids.contains(unused._guid),
                 "normal closure is Scene/Script/five pages/Input/texture and excludes the unreferenced page");
         declared.erase(declared.begin() + 3);
         Require(save_source(declared), "editing the source declaration removes the only Result page reference");
@@ -295,12 +295,12 @@ int wmain(int argc, wchar_t **argv)
         property._name = "secondary_page";
         property._guid_value = pages[4];
         component._properties.push_back(property);
-        scene_asset._asset->MarkModified();
-        Require(resources.SaveAsset(scene_asset._asset) && Guids(collect("normal_a", "secondary-edge")).contains(pages[4]),
+        resources.Authoring().MarkModified(scene_asset._guid);
+        Require(resources.Authoring().Save(scene_asset._guid) && Guids(collect("normal_a", "secondary-edge")).contains(pages[4]),
                 "another ScriptComponent asset property keeps the page in the closure");
         component._properties.pop_back();
-        scene_asset._asset->MarkModified();
-        Require(resources.SaveAsset(scene_asset._asset), "temporary secondary reference removed through scene save");
+        resources.Authoring().MarkModified(scene_asset._guid);
+        Require(resources.Authoring().Save(scene_asset._guid), "temporary secondary reference removed through scene save");
         declared.push_back(pages[4]);
         Require(save_source(declared), "normal source declarations saved through the common handler");
         const auto source = root / "project/Assets/Textures/Accent.tga";
@@ -398,7 +398,7 @@ int wmain(int argc, wchar_t **argv)
         Require(std::count_if(manifest._assets.begin(), manifest._assets.end(),
                 [](const auto &asset) { return asset._domain == EAssetDomain::kProject; }) == 9 &&
                 std::any_of(manifest._assets.begin(), manifest._assets.end(), [&](const auto &asset)
-                { return asset._guid == texture._asset->GetGuid() && asset._has_artifact_key; }),
+                { return asset._guid == texture._guid && asset._has_artifact_key; }),
                 "normal texture edge produces a cooked artifact in the package");
         const auto package_before_load = Snapshot(package_path);
         ShutdownResources();
@@ -426,13 +426,13 @@ int wmain(int argc, wchar_t **argv)
             {
                 const String uri = "project://Widgets/" + String(names[index]) + ".alasset";
                 const auto page = ResourceMgr::Get().Load<WidgetAsset>(uri);
-                Require(page && page->CreateInstance() && ResourceMgr::Get().GetAsset(uri)->GetGuid() == pages[index],
+                Require(page && page->CreateInstance() && ResourceMgr::Get().Database().Find(uri)->_guid == pages[index],
                         String("source-free native Widget load and clone: ") + names[index]);
             }
             Require(ResourceMgr::Get().Load<InputActionAsset>("project://Input/Actions.alasset") != nullptr,
                     "source-free native InputActionAsset load succeeds");
             const auto loaded_script = ResourceMgr::Get().Load<ScriptAsset>(script_uri);
-            Require(loaded_script && !loaded_script->HasDynamicResources() && loaded_script->ResourceDependencies().size() == 5u,
+            Require(loaded_script && ResourceMgr::Get().GetAssetDependencies(script._guid)._dependencies.size() == 5u,
                     "source-free native ScriptAsset re-derives its five default resource references from packaged Lua");
             ShutdownResources();
         }

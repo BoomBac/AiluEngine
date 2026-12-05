@@ -16,7 +16,7 @@ namespace Ailu
         [[nodiscard]] static AssetHandleBase ResolveHandle(const Guid &guid);
     };
 
-    // Persistent references keep only Guid. The runtime handle resolves the current immutable
+    // Persistent references keep only Guid. The runtime handle resolves the current retained
     // snapshot and therefore cannot pin an old asset version alive across a hot reload.
     template<typename T>
     class AssetRef
@@ -25,13 +25,15 @@ namespace Ailu
         [[nodiscard]] const Guid &GetGuid() const noexcept { return _guid; }
         [[nodiscard]] Ref<T> Get() const
         {
-            if (Ref<const T> snapshot = _handle.Resolve(); snapshot != nullptr)
-                return std::const_pointer_cast<T>(snapshot);
-            return _unregistered_snapshot.lock();
+            if (Ref<T> snapshot = _handle.ResolveMutableSnapshot(); snapshot != nullptr)
+            {
+                return snapshot;
+            }
+            return _guid.IsEmpty() ? _unregistered_snapshot.lock() : nullptr;
         }
 
         [[nodiscard]] bool IsAssigned() const noexcept { return !_guid.IsEmpty(); }
-        [[nodiscard]] bool IsResolved() const { return _handle.Resolve() != nullptr || !_unregistered_snapshot.expired(); }
+        [[nodiscard]] bool IsResolved() const { return Get() != nullptr; }
         [[nodiscard]] bool IsMissing() const { return IsAssigned() && _handle.Resolve() == nullptr; }
 
         void SetGuid(const Guid &guid)
@@ -54,7 +56,7 @@ namespace Ailu
             _unregistered_snapshot.reset();
         }
 
-        // Compatibility helpers keep existing runtime call sites concise while the
+        // Existing runtime helpers keep call sites concise while the
         // reference's Guid remains the authoritative persistence value.
         AssetRef &operator=(const Ref<T> &asset)
         {

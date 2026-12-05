@@ -2,9 +2,9 @@
 
 ## Current Milestone
 
-**M2 — PAUSED / NOT ACCEPTED (explicit user stop, 2026-12-05).** Latest accepted checkpoint: M1 `7a6e663c`.
-M2 WIP is frozen and unbuilt; current source is not a runnable checkpoint. Handoff: handoff-2026-12-05.md.
-Do not resume without a new user instruction. The earlier stop-after-M2 boundary remains; M3+ stays on user hold.
+**M2 — PASS (2026-12-05).** Implementation, scoped build/runtime/image/package acceptance and root final review passed.
+Evidence and limits: m2-validation.md; artifact summary M2/final-native-acceptance.json.
+STOP after M2. M3 and later milestones remain on user hold and were not read or started.
 
 ## Baseline
 
@@ -26,7 +26,7 @@ Do not resume without a new user instruction. The earlier stop-after-M2 boundary
 |---|---|---|
 | M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
 | M1 | PASS | m1-validation.md; final build/native evidence and root diff review passed |
-| M2 | PAUSED / NOT ACCEPTED | User stop; partial source migration, no M2 build/test; handoff-2026-12-05.md |
+| M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
 | M3 | USER HOLD | Stop after M2; wait for new user instruction |
 | M4 | USER HOLD | Stop after M2 |
 | M5 | USER HOLD | Stop after M2 |
@@ -123,13 +123,13 @@ Historical failures and rejected preflight evidence were preserved:
 ## Blockers
 
 No remaining M0 acceptance blocker after the two explicitly approved prerequisite fixes.
-Current M2 is paused and source-incoherent: new headers/handlers versus old facade cpp, missing authoring implementation and partial consumers/tests. See handoff-2026-12-05.md; do not build or resume without user instruction.
+No remaining M2 acceptance blocker. The original paused handoff is historical; implementation and scoped acceptance are complete. Limits are recorded in m2-validation.md.
 Future gate owners: M3 must validate candidate/worker affinity and upload-before-consume semantics; M4 must prove pins/raw-borrow ownership, lock-free final retirement and
 actual last-pin/old-Ref/fence convergence; M5 must prove no-side-effect document load and independent instances. Audit details remain in m0-audit.md.
 
 ## Next Step
 
-STOPPED at user request. Deliver the handoff; do not continue implementation, builds or tests.
+M2 is accepted. STOP; do not read or start M3 without a new explicit user instruction.
 If the user later resumes M2, follow handoff-2026-12-05.md and complete the partial migration before any acceptance build.
 Latest accepted source remains M1 7a6e663c. Preserve all M2 WIP and local environment adaptations; never reset them to create an apparent clean checkpoint.
 
@@ -181,3 +181,38 @@ Do not read/start M3+. Finish M2 implementation → necessary verification → d
 - Exact state, blockers, file inventory and recovery order: handoff-2026-12-05.md; frozen source copy and hashes under M2/handoff-20261205/.
 - Source WIP stays uncommitted. Only handoff/status documents are committed; local CMake preset adaptations remain outside the commit.
 - Preservation snapshot:86 code files including4 new files, all copied hashes verified; tracked source diff --check exit0, no NUL/CRCRLF. This is not M2 functional validation.
+
+## M2 resumed execution — 2026-12-05
+
+- User explicitly authorized completing all M2 core migration, old API removal and verification, batching changes before builds; stop after M2 acceptance, do not enter M3.
+- Work remains in the original isolated worktree. Existing WIP was preserved. Core/authoring, Editor consumers, runtime/default owners and Test migrations were integrated.
+- Removed old Asset payload adapter and 50 obsolete ResourceMgr function definitions. Registry remains sole registered-current owner; default payload creation is under EngineRuntime-owned RenderDefaults.
+- Candidate/owner-child commit, Catalog local-node rollback, atomic Registry group staging, metadata-only group registration, exact save snapshots and durable-file rollback are implemented but not accepted.
+- Static old Asset pointer/pool scan and diff check passed at the integration point. These are not compilation/runtime evidence.
+- Build attempt 01 failed: Engine target, AssetCommon generated include ordering (AHT skipped regeneration), missing Shader Queue/Material declarations, protected runtime getter consumers, const handler getter, TextRenderer internal BOM. Causes were batch repaired; generated outputs use normal AHT build flow only.
+- Build attempt 02 is running. Logs: M2/logs/build-m2-01.log and build-m2-02.log under the task artifact root. No M2 smoke/native/visual/package result yet.
+- RegisterDocument new-owner metadata atomicity is being closed in the same IndexSubAssets/Registry CommitMetadata operation; latest edits must be included in the next build if necessary.
+- Earlier PAUSED/frozen descriptions above are historical handoff state, superseded by this explicit resumption section. M2 AC remain unchecked until actual evidence passes.
+### M2 integration validation update
+
+- Full Debug + focused asset_system_m2_acceptance_targets + package_player first passed in build-m2-06, then build-m2-07 after test harness fixes. Official suite 07 ID: 8b4accd11e1eac7945e49c226c772f1299d2cd22a6c1de4eaebae88271928170.
+- All logs/receipts/runners are under task-root M2/. Current test runner is Run-M2Validation.ps1 (Seal/Run); F-only fixture/temp/log paths, actual code/exe/DLL/suite SHA recorded.
+- validation-01 stopped at Registry exit3. Read-only Windows debugger proved Debug STL noexcept vector move allocated an iterator proxy before Registry and process aborted. Fault harness now excludes sizeof(std::_Container_proxy) allocations; this size filter also excludes unrelated same-size allocations and is explicitly reported, not claimed exhaustive.
+- validation-02 Registry PASS243 checks; four fault modes rejected89/39/13/70 allocation points. 1k/10k publication+removal operation counts passed. Database10000/0payload, shared references and real Catalog fixture checks also passed.
+- validation-02 stopped at ResourceRegistrationSmoke check37: conflicting reload header reached handler before rejection. Production Reload now validates header identity first and retains last-known-good; build-m2-08 and validation-03 are running.
+- Independent SDK build initially caught nonconst reflection GetType call through const handle view; switched that test acquisition to explicit mutable snapshot without payload mutation. SDK build-02 and six native cases passed (CPU, exception, assertion, symbols, direct-owned Audio, graphics), evidence M2/sdk/run-20261205-133648-504/. Later Reload fix requires final matching-binary verification before acceptance.
+- No M2 Editor scenario, image analysis or strict project package/Player run has passed yet. Wrapper prepared as M2/RunEditorWithStagedPlugin.py, adapted from accepted M1 environment staging with the same plugin containment/restoration checks.
+- Next: finish CPU/Registry/handler/migration suite; no-project lifecycle, independent SDK final identity, one Editor cold/hot pair and FinalBlit continuity/pixel inspection; strict package and native Player; final diff/architecture/AC review; mark M2 accepted and stop. M3 remains unread/on hold.
+
+## M2 final outcome — 2026-12-05
+
+- PASS. All five M2 acceptance criteria are checked in m2-single-registry.md. Root source/diff/architecture review passed.
+- Final CPU/Registry/handler/migration summary: M2/validation-final/summary.json PASS23 checks; Registry243, Registration52, Persistence110.
+- Native Editor cold/hot pair, scoped FinalBlit continuity/pixel inspection, exact Recipe URI, no-project CPU/GPU, independent SDK six cases,
+  strict133-asset/513-file package and one real Player run passed. All final Engine DLL copies share the same SHA.
+- Asset/child/startup/strict Shader variant closure matches M1. Package net extra file is the actual project PSO Recipe; optional non-catalog recipe skip is recorded.
+- Final lifecycle smoke assertion was migrated from the removed Font pseudo-asset cache to the actual RenderDefaults Font/page owner and passed build/run16.
+- Production code remained unchanged after the passing native/CPU package suite; later changes were targeted test-oracle migration and documentation.
+- Evidence and explicit limits: m2-validation.md; M2/final-native-acceptance.json. Earlier failures remain historical evidence, not retroactively passing runs.
+- Local CMakePresets/CMakeUserPresets adaptations remain environment-only. Main checkout dirty work was preserved. Create local M2 checkpoint, no push.
+- M3+ remains user-held. No worker prepare/pin/eviction/entity-streaming claim is made. STOP after checkpoint delivery.

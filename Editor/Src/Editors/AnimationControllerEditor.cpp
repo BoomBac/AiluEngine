@@ -3,7 +3,7 @@
 
 #include "Animation/Clip.h"
 #include "Animation/BlendSpace.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Common/Undo.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
@@ -206,7 +206,7 @@ namespace Ailu
 
         void AnimationControllerEditor::OnAssetSaved()
         {
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
         }
 
@@ -281,7 +281,7 @@ namespace Ailu
             if (_controller == nullptr)
                 return false;
             ReadFromAsset();
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             _selected_state = _editing_states.empty() ? -1 : 0;
             _selected_transition = _editing_transitions.empty() ? -1 : 0;
             _transition_link_map.clear();
@@ -333,18 +333,18 @@ namespace Ailu
         {
             if (_controller != nullptr)
                 WriteToAsset();
-            if (GetAsset() != nullptr)
+            if (HasAsset())
             {
-                const String snapshot = CaptureAssetObject(GetAsset());
+                const String snapshot = CaptureAssetObject(GetEditSession());
                 if (snapshot != _last_edit_snapshot)
                 {
                     const String before = _last_edit_snapshot;
                     _last_edit_snapshot = snapshot;
                     if (g_pCommandMgr != nullptr)
                         g_pCommandMgr->ExecuteCommand(std::make_unique<AssetSnapshotCommand>(
-                            GetAsset(), before, snapshot, "Animation Controller Edit"));
-                    else if (!GetAsset()->IsDirty())
-                        GetAsset()->MarkModified();
+                            GetEditSession(), before, snapshot, "Animation Controller Edit"));
+                    else
+                        MarkAssetDirty();
                 }
             }
             if (_txt_status)

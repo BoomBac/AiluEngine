@@ -430,35 +430,26 @@ namespace Ailu
                 ResourceMgr::Get().Load<Texture2D>(path, &color_tex_setting);
             }
             ResourceMgr::Get().Load<Texture2D>("engine://Textures/T_Default_Material_Grid_N.alasset", &normal_tex_setting);
-            const auto register_billboard = [](const String &runtime_id, const String &mat_name, const String &icon_name)
+            auto &resources = ResourceMgr::Get();
+            const auto billboard_shader = resources.Load<Shader>("engine://Shaders/hlsl/billboard.alasset");
+            if (!billboard_shader)
             {
-                auto &resources = ResourceMgr::Get();
-                auto *shader = resources.Get<Shader>("engine://Shaders/hlsl/billboard.alasset");
-                if (shader == nullptr)
-                    throw std::runtime_error("Editor billboard shader is unavailable");
-                // A failed Editor-service stage can retry with the same runtime owner still registered.
-                if (auto existing = resources.GetRef<Material>(runtime_id); existing != nullptr)
-                {
-                    if (existing->Name() != mat_name || existing->GetShader() != shader)
-                        throw std::runtime_error(std::format("Editor billboard identity is owned by another material: {}", runtime_id));
-                    existing->SetTexture("_MainTex", "engine://Icons/" + icon_name + ".alasset");
-                    return;
-                }
-                auto material = MakeRef<Material>(shader, mat_name);
-                material->SetTexture("_MainTex", "engine://Icons/" + icon_name + ".alasset");
-                const auto result = resources.RegisterRuntimeResource(runtime_id, material);
-                if (!result._success)
-                {
-                    LOG_ERROR("Failed to register Editor billboard {}: {} ({})", runtime_id, result._message, result._code);
-                    throw std::runtime_error(std::format("Failed to register Editor billboard {}: {}", runtime_id, result._message));
-                }
+                throw std::runtime_error("Editor billboard shader is unavailable");
+            }
+            const auto create_billboard = [&billboard_shader](const String &name, const String &icon)
+            {
+                auto material = MakeRef<Material>(billboard_shader.get(), name);
+                material->SetTexture("_MainTex", "engine://Icons/" + icon + ".alasset");
+                return material;
             };
-            register_billboard("runtime://editor/billboard/point-light", "PointLightBillboard", "point_light");
-            register_billboard("runtime://editor/billboard/directional-light", "DirectionalLightBillboard", "directional_light");
-            register_billboard("runtime://editor/billboard/spot-light", "SpotLightBillboard", "spot_light");
-            register_billboard("runtime://editor/billboard/area-light", "AreaLightBillboard", "area_light");
-            register_billboard("runtime://editor/billboard/camera", "CameraBillboard", "camera");
-            register_billboard("runtime://editor/billboard/light-probe", "LightProbeBillboard", "light_probe");
+            Render::BillboardMaterials billboards;
+            billboards._point_light = create_billboard("PointLightBillboard", "point_light");
+            billboards._directional_light = create_billboard("DirectionalLightBillboard", "directional_light");
+            billboards._spot_light = create_billboard("SpotLightBillboard", "spot_light");
+            billboards._area_light = create_billboard("AreaLightBillboard", "area_light");
+            billboards._camera = create_billboard("CameraBillboard", "camera");
+            billboards._light_probe = create_billboard("LightProbeBillboard", "light_probe");
+            _pipeline->GetRenderer()->SetBillboardMaterials(std::move(billboards));
             Material::s_checker =
                     ResourceMgr::Get().Load<Material>("engine://Materials/M_Default.alasset");
         }

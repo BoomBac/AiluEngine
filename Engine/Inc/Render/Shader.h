@@ -4,6 +4,7 @@
 #include "Buffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Common/CpuPayload.h"
+#include "Framework/Core/Containers/Queue.h"
 #include <shared_mutex>
 #include <mutex>
 #include "Objects/Object.h"
@@ -337,6 +338,11 @@ namespace Ailu::Render
         void AddMaterialRef(class Material *mat);
         void RemoveMaterialRef(class Material *mat);
         std::tuple<String &, String &> GetShaderEntry(u16 pass_index = 0)
+        {
+            AL_ASSERT(pass_index < _passes.size());
+            return std::tie(_passes[pass_index]._vert_entry, _passes[pass_index]._pixel_entry);
+        }
+        std::tuple<const String &, const String &> GetShaderEntry(u16 pass_index = 0) const
         {
             AL_ASSERT(pass_index < _passes.size());
             return std::tie(_passes[pass_index]._vert_entry, _passes[pass_index]._pixel_entry);

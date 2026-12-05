@@ -25,6 +25,7 @@ Application
     ├── Core::ThreadPool
     ├── JobSystem
     ├── ResourceSystem / ResourceMgr
+    ├── RenderDefaults
     ├── ScriptSystem
     ├── Physics3DRuntime
     ├── SceneMgr
@@ -224,12 +225,19 @@ Drain
 Shutdown
 ```
 
-ResourceMgr 自身持有 Catalog（AssetDatabase）、Storage、Registry 和按需 payload adapters；没有新独立 singleton。
-Catalog 持有全部持久化 metadata/edit state，Storage 持有实例 roots/DDC/manifest/cooked locators；配置从显式 init/project mount 参数传入，
-旧静态 `Config*` setter 已删除。卸载工程先停止/排空 owner queue 和 watcher，再清 project Catalog/children/aliases 及 runtime owners，保留内置域。
-GraphicsContext 的 PSO cache root/可写策略从显式 resource config 传入，窗口 icon root 从启动 Engine root 显式传入；两者不依赖尚未创建的 Storage，保持原初始化顺序。
-当前 builtin loads 和 LoadAsync queue 在 owner 线程串行执行，是 M1/M2 临时桥接；worker prepare/integrate 与 M2 强 cache/pin 收敛尚未实现。
-这些是 M1 当前源码事实，集中验证尚在进行，不表示该里程碑已验收。详见 [asset-system.md](asset-system.md)。
+ResourceMgr owns Catalog (`AssetDatabase`), Storage, Registry and its concrete Engine `AssetEditor`. Registry is the sole registered-current cache;
+there are no Asset payload adapters or parallel global/subasset owning pools. Catalog owns persistent metadata/edit state; Storage owns roots/DDC/locators.
+Explicit init/project-mount configuration supplies paths. Unmount drains the owner queue/watcher and removes only project-domain Catalog/Registry identities,
+retaining Engine/Editor domains. Current `LoadAsync` is an owner-queue synchronous loading bridge; worker prepare and RAII residency pins are not implemented.
+See [asset-system.md](asset-system.md) for the current candidate/session/group-commit contracts; validation status remains in ExecPlan.
+
+In graphical base initialization, EngineRuntime creates GraphicsContext, initializes ResourceMgr metadata, then constructs and initializes its `RenderDefaults`.
+Defaults serially load the existing builtin shader/mesh assets and own generated textures/materials/fullscreen geometry/Font. Project services, Gizmo and UI
+consumers initialize afterwards; UIManager receives the default Font through its existing setter. CPU-only base initialization does not create RenderDefaults.
+Full shutdown stops/drains resources/jobs/GPU, shuts down project services (including scenes, scripts, Gizmo, GameUI, UI and audio), then releases remaining
+UIManager state. It destroys RenderDefaults before clearing ResourceMgr's Registry and before graphics teardown, so generated defaults release while their
+asset handles and graphics services still exist. JobSystem/ThreadPool and Allocator outlive these resource owners. Project unmount does not destroy defaults.
+GraphicsContext PSO-cache paths and window icon root still come from explicit startup configuration before Storage exists.
 
 这是新增长期 runtime subsystem 时优先考虑的 owner。
 

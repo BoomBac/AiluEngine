@@ -1,5 +1,4 @@
 #include "Render/Material.h"
-#include "Assets/Asset.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/GraphicsContext.h"
@@ -36,9 +35,10 @@ namespace Ailu::Render
         _shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
         _active_shader_ref = _shader_ref;
         _p_active_shader = _p_shader;
-        if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(_p_shader); linked_asset != nullptr)
+        const Guid shader_guid = ResourceMgr::Get().GetAssetGuid(_p_shader);
+        if (!shader_guid.IsEmpty())
         {
-            _shader_guid = linked_asset->GetGuid();
+            _shader_guid = shader_guid;
             UpdateShaderHandle();
         }
         else
@@ -51,7 +51,7 @@ namespace Ailu::Render
             Construct(true);
             _p_active_shader->AddMaterialRef(this);
         }
-        RegisterAssetReferenceListener();
+        CaptureRegistryLifetime();
         ++s_total_material_num;
     }
 
@@ -67,15 +67,8 @@ namespace Ailu::Render
     {
         if (this == &other)
             return *this;
-        // Existing listener for this object remains valid. Remove the source listener because
-        // its callback captures the source object's address.
-        if (other._asset_listener_id != 0u)
-        {
-            ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(other._asset_listener_id);
-            other._asset_listener_id = 0u;
-        }
-        if (_asset_listener_id == 0u)
-            RegisterAssetReferenceListener();
+        _asset_registry_lifetime = std::move(other._asset_registry_lifetime);
+        _resolved_publication_epoch = other._resolved_publication_epoch;
         if (_p_active_shader != nullptr)
             _p_active_shader->RemoveMaterialRef(this);
         _name = other._name;
@@ -216,13 +209,8 @@ namespace Ailu::Render
         _property_data_version = other._property_data_version;
         _resource_binding_version = other._resource_binding_version;
         _draw_state_version = other._draw_state_version;
-        // The listener captures an object address, so rebind it after moving the state.
-        if (other._asset_listener_id != 0u)
-        {
-            ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(other._asset_listener_id);
-            other._asset_listener_id = 0u;
-        }
-        RegisterAssetReferenceListener();
+        _asset_registry_lifetime = std::move(other._asset_registry_lifetime);
+        _resolved_publication_epoch = other._resolved_publication_epoch;
         _asset_reference_version.store(other._asset_reference_version.load(std::memory_order_relaxed),
                                        std::memory_order_relaxed);
         _resolved_asset_reference_version = other._resolved_asset_reference_version;
@@ -237,68 +225,87 @@ namespace Ailu::Render
         if (std::getenv("AILU_MATERIAL_LIFETIME_DIAGNOSTICS") != nullptr)
             LOG_INFO("MaterialLifetime destroy name={} object={}", _name, static_cast<void*>(this));
 #endif
-        if (_asset_listener_id != 0u)
-            ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_listener_id);
         if (_p_active_shader != nullptr)
             _p_active_shader->RemoveMaterialRef(this);
         --s_total_material_num;
     }
 
-    void Material::RegisterAssetReferenceListener()
+    void Material::CaptureRegistryLifetime()
     {
-        // shader / texture 资产发布是资产引用唯一需要重新解析的时机；
-        // 监听器只递增一个原子版本号，真正的解析推迟到下一次 RefreshAssetReferences。
-        _asset_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener(
-                [this](const AssetPublishedEvent &)
-                { MarkAssetReferencesDirty(); });
+        _asset_registry_lifetime = ResourceMgr::Get().GetAssetRegistry().GetLifetime();
     }
 
     void Material::UpdateShaderHandle()
     {
+        CaptureRegistryLifetime();
+        MarkAssetReferencesDirty();
         _shader_handle = _shader_guid.IsEmpty() ? AssetHandle<Shader>{}
-                                                : ResourceMgr::Get().GetOrCreateAssetHandle<Shader>(_shader_guid);
+                                                : ResourceMgr::Get().GetAssetHandle<Shader>(_shader_guid);
     }
 
     void Material::UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid)
     {
+        CaptureRegistryLifetime();
+        MarkAssetReferencesDirty();
         if (guid.IsEmpty())
+        {
             _texture_handles_by_id.erase(property_id);
+        }
         else
-            _texture_handles_by_id[property_id] = ResourceMgr::Get().GetOrCreateAssetHandle<Texture>(guid);
+        {
+            _texture_handles_by_id[property_id] = ResourceMgr::Get().GetAssetHandle<Texture>(guid);
+        }
     }
 
     Material::AssetSnapshot Material::CaptureAssetSnapshots() const
     {
         AssetSnapshot snapshot;
-        snapshot._shader = _shader_handle.Resolve();
-        snapshot._shader_revision = _shader_handle.GetRevision();
-        for (const auto &[property_id, handle]: _texture_handles_by_id)
+        auto *resources = ResourceMgr::TryGet();
+        if (resources == nullptr)
         {
-            Ref<const Texture> texture = handle.Resolve();
-            if (texture == nullptr)
-                continue;
-            snapshot._texture_revisions[property_id] = handle.GetRevision();
-            snapshot._textures[property_id] = std::move(texture);
+            return snapshot;
+        }
+        Vector<AssetHandleBase> handles;
+        handles.reserve(1u + _texture_handles_by_id.size());
+        handles.emplace_back(_shader_handle);
+        for (const auto &[property_id, handle] : _texture_handles_by_id)
+        {
+            handles.emplace_back(handle);
+        }
+        const auto resolved = resources->GetAssetRegistry().ResolveGroup(handles);
+        snapshot._shader = std::dynamic_pointer_cast<Shader>(resolved.front()._object);
+        snapshot._shader_revision = resolved.front()._state._revision;
+        size_t index = 1u;
+        for (const auto &[property_id, handle] : _texture_handles_by_id)
+        {
+            const auto &entry = resolved[index++];
+            Ref<Texture> texture = std::dynamic_pointer_cast<Texture>(entry._object);
+            if (texture != nullptr)
+            {
+                snapshot._texture_revisions[property_id] = entry._state._revision;
+                snapshot._textures[property_id] = std::move(texture);
+            }
         }
         return snapshot;
     }
 
-    void Material::RefreshAssetReferencesImpl(u32 version)
+    void Material::RefreshAssetReferencesImpl(u32 version, u64 epoch)
     {
         AssetSnapshot snapshot = CaptureAssetSnapshots();
         if (snapshot._shader != nullptr && snapshot._shader.get() != _p_shader)
-            ChangeShader(const_cast<Shader *>(snapshot._shader.get()));
+            ChangeShader(snapshot._shader.get());
 
         for (const auto &[property_id, texture]: snapshot._textures)
         {
             auto bound_texture = _bind_textures_by_id.find(property_id);
-            if (bound_texture == _bind_textures_by_id.end() || bound_texture->second != texture.get())
-                SetTexture(property_id, const_cast<Texture *>(texture.get()));
+            if (bound_texture == _bind_textures_by_id.end() || bound_texture->second != texture)
+                SetTexture(property_id, texture.get());
         }
         // 在标记“已解析”版本之前重新读取：解析期间新发布的资产保持待处理状态，
         // 由下一次 RefreshAssetReferences 处理，不会被这次解析吞掉。
         const u32 latest_version = _asset_reference_version.load(std::memory_order_relaxed);
         _resolved_asset_reference_version = latest_version == version ? version : version + 1u;
+        _resolved_publication_epoch = epoch;
     }
 
     void Material::ApplyResolvedResource(BindState &state, const ResolvedResourceBinding &binding,
@@ -415,7 +422,7 @@ namespace Ailu::Render
             {
                 ResolvedResourceBinding resolved_binding;
                 if (resolve_resource(property_id, resolved_binding))
-                    ApplyResolvedResource(state, resolved_binding, texture, PipelineResource::kPriorityLocal);
+                    ApplyResolvedResource(state, resolved_binding, texture.get(), PipelineResource::kPriorityLocal);
             }
             for (const auto &[property_id, buffer] : _bind_buffers_by_id)
             {
@@ -610,9 +617,10 @@ namespace Ailu::Render
         _active_shader_ref = std::move(shader_ref);
         _p_shader = shader;
         _p_active_shader = shader;
-        if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(_p_shader); linked_asset != nullptr)
+        const Guid shader_guid = ResourceMgr::Get().GetAssetGuid(_p_shader);
+        if (!shader_guid.IsEmpty())
         {
-            _shader_guid = linked_asset->GetGuid();
+            _shader_guid = shader_guid;
             UpdateShaderHandle();
         }
         else
@@ -954,20 +962,24 @@ namespace Ailu::Render
 
     void Material::SetTexture(const String &name, Texture *texture)
     {
-        if (texture == nullptr)
-            _texture_guids[name] = Guid::EmptyGuid();
-        else if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(texture); linked_asset != nullptr)
-            _texture_guids[name] = linked_asset->GetGuid();
+        _texture_guids[name] = ResourceMgr::Get().GetAssetGuid(texture);
         SetTexture(ShaderPropertyRegistry::Get().Intern(name), texture);
     }
 
     void Material::SetTexture(ShaderPropertyId property_id, Texture *texture)
     {
-        if (auto it = _bind_textures_by_id.find(property_id); it != _bind_textures_by_id.end() && it->second == texture)
+        if (auto it = _bind_textures_by_id.find(property_id); it != _bind_textures_by_id.end() && it->second.get() == texture)
             return;
-        _bind_textures_by_id[property_id] = texture;
-        if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(texture); linked_asset != nullptr)
-            _texture_handles_by_id[property_id] = ResourceMgr::Get().GetOrCreateAssetHandle<Texture>(linked_asset->GetGuid());
+        Ref<Texture> texture_ref = texture == nullptr ? nullptr : std::dynamic_pointer_cast<Texture>(texture->SharedFromThis());
+        if (texture != nullptr && !texture_ref)
+        {
+            throw std::invalid_argument("Material texture binding requires an owned texture snapshot");
+        }
+        _bind_textures_by_id[property_id] = std::move(texture_ref);
+        CaptureRegistryLifetime();
+        const Guid texture_guid = ResourceMgr::Get().GetAssetGuid(texture);
+        if (!texture_guid.IsEmpty())
+            _texture_handles_by_id[property_id] = ResourceMgr::Get().GetAssetHandle<Texture>(texture_guid);
         else
             _texture_handles_by_id.erase(property_id);
         const auto &name = ShaderPropertyRegistry::Get().GetName(property_id);
@@ -976,10 +988,7 @@ namespace Ailu::Render
             if (_properties.find(name) != _properties.end())
                 _properties[name]._value_ptr = reinterpret_cast<void *>(texture);
         }
-        if (texture == nullptr)
-            _texture_guids[name] = Guid::EmptyGuid();
-        else if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(texture); linked_asset != nullptr)
-            _texture_guids[name] = linked_asset->GetGuid();
+        _texture_guids[name] = ResourceMgr::Get().GetAssetGuid(texture);
         if (_is_standard_lit)
         {
             if (name == StandardMaterialProperty::kAlbedo._tex_name)
@@ -1134,7 +1143,7 @@ namespace Ailu::Render
         SetTexture(name, static_cast<Texture *>(nullptr));
     }
 
-    List<std::tuple<String, float>> Material::GetAllFloatValue()
+    List<std::tuple<String, float>> Material::GetAllFloatValue() const
     {
         u16 pass_index = 0;
         Map<String, f32> value_map{};
@@ -1158,7 +1167,7 @@ namespace Ailu::Render
         return ret;
     }
 
-    List<std::tuple<String, Vector4f>> Material::GetAllVectorValue()
+    List<std::tuple<String, Vector4f>> Material::GetAllVectorValue() const
     {
         u16 pass_index = 0;
         Map<String, Vector4f> value_map{};
@@ -1192,7 +1201,7 @@ namespace Ailu::Render
         }
         return ret;
     }
-    List<std::tuple<String, Vector4Int>> Material::GetAllIntVectorValue()
+    List<std::tuple<String, Vector4Int>> Material::GetAllIntVectorValue() const
     {
         u16 pass_index = 0;
         Map<String, Vector4Int> value_map{};
@@ -1233,7 +1242,7 @@ namespace Ailu::Render
         return ret;
     }
 
-    List<std::tuple<String, u32>> Material::GetAllUintValue()
+    List<std::tuple<String, u32>> Material::GetAllUintValue() const
     {
         Map<String, u32> value_map{};
         const auto is_sampler_runtime_property = [](const String &name)
@@ -1366,7 +1375,7 @@ namespace Ailu::Render
                 if (prop_info._type == EShaderPropertyType::kTexture2D)
                 {
                     if (auto it = _bind_textures_by_id.find(prop_info._property_id); it != _bind_textures_by_id.end())
-                        cur_prop._value_ptr = it->second;
+                        cur_prop._value_ptr = it->second.get();
                 }
                 else if (auto it = bind_info.find(prop_info._value_name); it != bind_info.end())
                 {

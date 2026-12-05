@@ -5,8 +5,11 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "UI/UIFramework.h"
 #include "Render/Shader.h"
+#include "Render/RenderDefaults.h"
+#include "Render/Font.h"
 
 #include <chrono>
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -276,13 +279,17 @@ int main(int argc, char **argv)
     {
         ResourceMgr &resources = ResourceMgr::Get();
         Path project_path;
+        const auto defaults = app.GetRenderDefaults();
+        const auto font = defaults ? defaults->DefaultFont() : nullptr;
+        const bool font_ready = font && !font->_pages.empty() &&
+            std::all_of(font->_pages.begin(), font->_pages.end(), [](const auto &page) { return page._texture != nullptr; });
         if (!resources.HasMountedDomain(EAssetDomain::kEngine) ||
             !resources.HasMountedDomain(EAssetDomain::kEditor) ||
             resources.HasMountedDomain(EAssetDomain::kProject) ||
             ResourceMgr::TryResolveAssetUri("project://Assets/Main.almap", project_path) || !project_path.empty() ||
             app.GetPhysics3DRuntime() != nullptr ||
             resources.Get<Render::Shader>("engine://Shaders/hlsl/default_ui.alasset") == nullptr ||
-            resources.Get<Render::Texture2D>("engine://Fonts/msdf/Open_Sans/atlas.png") == nullptr ||
+            !font_ready || resources.Database().Find("engine://Fonts/msdf/Open_Sans/atlas.png").has_value() ||
             Render::Texture::s_p_default_white == nullptr || UI::UIManager::Get() != nullptr)
         {
             std::cerr << "FAIL no-project base missing built-in resources or initialized project services\n";

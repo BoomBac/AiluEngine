@@ -492,7 +492,7 @@ namespace Ailu
             handler._on_drop = [this](const DragPayload &payload, f32 x, f32 y)
             {
                 LOG_INFO("SceneView {} drop", StaticEnum<EDragType>()->GetNameByEnum(payload._type));
-                if (payload._data == nullptr)
+                if (payload._type == EDragType::kCustomUserData && payload._data == nullptr)
                     return;
                 auto *scene = SceneMgr::Get().ActiveScene();
                 if (scene == nullptr)
@@ -509,10 +509,9 @@ namespace Ailu
                     _pending_place_actor_spawns.push_back({place_payload->_id, context._position, scene});
                     return;
                 }
-                auto *asset = static_cast<Asset *>(payload._data);
                 if (payload._type == EDragType::kPrefab)
                 {
-                    Ref<PrefabAssetDocument> prefab = asset->AsRef<PrefabAssetDocument>();
+                    Ref<PrefabAssetDocument> prefab = ResourceMgr::Get().Load<PrefabAssetDocument>(payload._asset_guid);
                     if (prefab == nullptr)
                         return;
                     const SceneManagement::PrefabInstantiateResult result = SceneManagement::PrefabSystem::Instantiate(*scene, *prefab);
@@ -525,18 +524,34 @@ namespace Ailu
                 }
                 if (payload._type != EDragType::kMesh)
                     return;
-                auto mesh = asset->AsRef<Render::Mesh>();
+                auto mesh = ResourceMgr::Get().Load<Render::Mesh>(payload._asset_guid);
                 if (mesh == nullptr)
                     return;
                 _drag_preview_mesh = mesh;
                 Vector<Ref<Render::Material>> mats;
                 for (u16 i = 0; i < mesh->SubmeshCount(); i++)
                 {
-                    auto mat = ResourceMgr::Get().GetEmbeddedMaterial(mesh.get(), i);
+                    Ref<Render::Material> mat;
+                    for (const auto &material_info : mesh->GetCacheMaterials())
+                    {
+                        if (material_info._slot != i)
+                            continue;
+                        if (!material_info._asset_guid.IsEmpty())
+                            mat = ResourceMgr::Get().Load<Render::Material>(material_info._asset_guid);
+                        if (mat)
+                            break;
+                        const String local_id = Render::GetImportedMaterialLocalId(material_info);
+                        for (const Guid &child_guid : ResourceMgr::Get().Database().Children(payload._asset_guid))
+                        {
+                            const auto child = ResourceMgr::Get().Database().Find(child_guid);
+                            if (child && child->_sub_asset && child->_sub_asset->_local_id == local_id)
+                                mat = ResourceMgr::Get().Load<Render::Material>(child_guid);
+                        }
+                    }
                     mats.push_back(mat? mat : Render::Material::s_checker.lock());
                 }
                 ECS::Entity new_entity = ECS::kInvalidEntity;
-                if (auto skeleton_mesh = asset->AsRef<Render::SkeletonMesh>(); skeleton_mesh != nullptr)
+                if (auto skeleton_mesh = std::dynamic_pointer_cast<Render::SkeletonMesh>(mesh); skeleton_mesh != nullptr)
                 {
                     new_entity = scene->AddObject();
                     auto &component = scene->GetRegister().AddComponent<ECS::CSkeletonMesh>(new_entity);
@@ -680,7 +695,7 @@ namespace Ailu
 
         void SceneView::UpdateDragPreview()
         {
-            static Asset *s_last_drag_asset = nullptr;
+            static Guid s_last_drag_asset = Guid::EmptyGuid();
             static Render::Mesh *s_last_preview_mesh = nullptr;
             static bool s_logged_preview_position = false;
             const auto &payload = DragDropManager::Get().GetPayload();
@@ -690,14 +705,14 @@ namespace Ailu
             {
                 _drag_preview_mesh = nullptr;
                 _drag_preview_material = nullptr;
-                s_last_drag_asset = nullptr;
+                s_last_drag_asset = Guid::EmptyGuid();
                 s_last_preview_mesh = nullptr;
                 s_logged_preview_position = false;
                 return;
             }
 
-            auto *asset = is_mesh_drag && payload && payload->_data != nullptr ? static_cast<Asset *>(payload->_data) : nullptr;
-            _drag_preview_mesh = asset != nullptr ? asset->AsRef<Render::Mesh>() : nullptr;
+            const Guid asset = is_mesh_drag && payload ? payload->_asset_guid : Guid::EmptyGuid();
+            _drag_preview_mesh = !asset.IsEmpty() ? ResourceMgr::Get().Load<Render::Mesh>(asset) : nullptr;
             if (is_mesh_drag && (asset != s_last_drag_asset || _drag_preview_mesh.get() != s_last_preview_mesh))
             {
                 auto *vertex_buffer = _drag_preview_mesh != nullptr ? _drag_preview_mesh->GetVertexBuffer().get() : nullptr;
@@ -706,8 +721,8 @@ namespace Ailu
                                          : nullptr;
                 LOG_INFO("[SceneView] DragPreview type={} asset={} obj={} mesh={} submeshes={} vb={} vb_ready={} ib={} ib_ready={}",
                          payload ? StaticEnum<EDragType>()->GetNameByEnum(payload->_type) : "<none>",
-                         asset != nullptr ? asset->Name() : "<null>",
-                         asset != nullptr && asset->_p_obj != nullptr ? asset->_p_obj->Name() : "<null>",
+                         asset.ToString(),
+                         _drag_preview_mesh ? _drag_preview_mesh->Name() : "<null>",
                          _drag_preview_mesh != nullptr ? _drag_preview_mesh->Name() : "<null>",
                          _drag_preview_mesh != nullptr ? _drag_preview_mesh->SubmeshCount() : 0u,
                          reinterpret_cast<std::uintptr_t>(vertex_buffer),

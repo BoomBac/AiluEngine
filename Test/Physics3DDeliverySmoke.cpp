@@ -1,3 +1,4 @@
+#include "AssetHandlerFixture.h"
 #include "Physics3DDeliveryFixture.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/MeshArtifact.h"
@@ -211,11 +212,14 @@ int main(int argc, char **argv)
                 SceneAssetHandler handler;
                 AssetLoadContext context;
                 context._resource_mgr = &resources;
-                context._asset_path = "project://Scenes/JoltDelivery.almap";
+                const auto record = Test::ReadFixtureRecord(project_root / "Assets/Scenes/JoltDelivery.almap",
+                                                            "project://Scenes/JoltDelivery.almap", SceneManagement::Scene::StaticType());
+                context._record = &record;
+                context._storage = &resources.Storage();
                 context._system_path = (project_root / "Assets/Scenes/JoltDelivery.almap").wstring();
                 auto asset = static_cast<IAssetHandler &>(handler).Load(context);
-                Check(asset != nullptr, "Load shared scene asset through production SceneAssetHandler");
-                auto *scene = asset->As<SceneManagement::Scene>();
+                Check(static_cast<bool>(asset), "Load shared scene asset through production SceneAssetHandler");
+                auto *scene = std::dynamic_pointer_cast<SceneManagement::Scene>(asset._object).get();
                 Check(scene != nullptr, "Scene asset type");
                 scene->EnablePhysics3D(runtime);
                 scene->SetPhysics3DSimulating(true);

@@ -75,7 +75,6 @@ namespace Ailu
             void AppendText(const String &text, Vector2f pos,Matrix4x4f matrix, f32 font_size, Vector2f scale, Color color, Vector2f padding,Font *font, DrawerBlock *block);
             void AppendTextLayout(const Render::TextLayoutResult &layout, Vector2f pos, Matrix4x4f matrix, Color color, Font *font, DrawerBlock *block);
         private:
-            inline static Font* s_default_font;
             inline static f32 s_current_pixel_ratio = 1.0f;
             Ref<Render::Material> _bitmap_mat,_msdf_mat;
             DrawerBlock *_default_block = nullptr;

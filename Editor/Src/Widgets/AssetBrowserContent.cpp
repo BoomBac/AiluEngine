@@ -2,7 +2,7 @@
 #include "UI/UIFramework.h"
 #include "Common/EditorIconButton.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
@@ -269,9 +269,9 @@ namespace Ailu
             return GetRelativeAssetDirectory(path);
         }
 
-        Vector<Asset *> AssetBrowserContent::CollectAssetsUnderDirectory(const String &directory_asset_path) const
+        Vector<Guid> AssetBrowserContent::CollectAssetsUnderDirectory(const String &directory_asset_path) const
         {
-            Vector<Asset *> assets;
+            Vector<Guid> assets;
             const String normalized_dir = NormalizeLogicalPathWithoutTrailingSlash(directory_asset_path);
             const String normalized_prefix = NormalizeLogicalDirectoryPath(normalized_dir);
             AssetQuery query;
@@ -285,10 +285,7 @@ namespace Ailu
                 const String asset_path = NormalizeLogicalPathWithoutTrailingSlash(record._uri);
                 if (asset_path == normalized_dir || asset_path.compare(0, normalized_prefix.size(), normalized_prefix) == 0)
                 {
-                    if (Asset *asset = ResourceMgr::Get().GetAsset(record._guid); asset != nullptr)
-                    {
-                        assets.push_back(asset);
-                    }
+                    assets.push_back(record._guid);
                 }
             }
             return assets;

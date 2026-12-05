@@ -213,9 +213,10 @@ namespace Ailu
     {
         u16 count = 0;
         const WString normalized_path = Render::NormalizeShaderDependencyPath(sys_path);
-        for (auto it = ResourceMgr::Get().ResourceBegin<Render::Shader>(); it != ResourceMgr::Get().ResourceEnd<Render::Shader>(); it++)
+        auto &resources = ResourceMgr::Get();
+        for (const auto &record : resources.Database().Query(AssetQuery{{}, Render::Shader::StaticType()}))
         {
-            auto shader = ResourceMgr::IterToRefPtr<Render::Shader>(it);
+            auto shader = resources.GetAssetHandle<Render::Shader>(record._guid).Resolve();
             if (!shader)
                 continue;
 
@@ -230,10 +231,7 @@ namespace Ailu
                     if (source_file == normalized_path)
                     {
                         match_file = true;
-                        if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(shader.get()); linked_asset != nullptr)
-                            ResourceMgr::Get().MarkAssetForReload(linked_asset);
-                        else if (Render::g_pGfxContext != nullptr)
-                            Render::g_pGfxContext->CompileShaderAsync(shader.get());
+                        resources.MarkAssetForReload(record._guid, EAssetUpdateReason::kSourceChanged);
                         ++count;
                         break;
                     }
@@ -246,15 +244,13 @@ namespace Ailu
     u16 ResourceReloadService::ReloadComputeShaderDependencies(const WString &sys_path) const
     {
         u16 count = 0;
-        for (auto it = ResourceMgr::Get().ResourceBegin<Render::ComputeShader>(); it != ResourceMgr::Get().ResourceEnd<Render::ComputeShader>(); it++)
+        auto &resources = ResourceMgr::Get();
+        for (const auto &record : resources.Database().Query(AssetQuery{{}, Render::ComputeShader::StaticType()}))
         {
-            auto cs = ResourceMgr::IterToRefPtr<Render::ComputeShader>(it);
+            auto cs = resources.GetAssetHandle<Render::ComputeShader>(record._guid).Resolve();
             if (cs && cs->IsDependencyFile(sys_path))
             {
-                if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(cs.get()); linked_asset != nullptr)
-                    ResourceMgr::Get().MarkAssetForReload(linked_asset);
-                else if (Render::g_pGfxContext != nullptr)
-                    Render::g_pGfxContext->CompileShaderAsync(cs.get());
+                resources.MarkAssetForReload(record._guid, EAssetUpdateReason::kSourceChanged);
                 ++count;
             }
         }
@@ -268,8 +264,9 @@ namespace Ailu
         {
             if (shader != nullptr && shader->IsDependencyFile(sys_path))
             {
-                if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(shader); linked_asset != nullptr)
-                    ResourceMgr::Get().MarkAssetForReload(linked_asset);
+                const Guid guid = ResourceMgr::Get().GetAssetGuid(shader);
+                if (!guid.IsEmpty())
+                    ResourceMgr::Get().MarkAssetForReload(guid, EAssetUpdateReason::kSourceChanged);
                 else if (Render::g_pGfxContext != nullptr)
                     Render::g_pGfxContext->CompileShaderAsync(shader);
                 ++count;
@@ -281,14 +278,20 @@ namespace Ailu
     u16 ResourceReloadService::ReloadTextureDependencies(const WString &sys_path) const
     {
         u16 count = 0;
-        const String cur_asset_path = PathUtils::ToUtf8(Path(PathUtils::ExtractAssetPath(sys_path)));
-        for (auto it = ResourceMgr::Get().ResourceBegin<Render::Texture2D>(); it != ResourceMgr::Get().ResourceEnd<Render::Texture2D>(); it++)
+        const auto normalized_path = fs::path(sys_path).lexically_normal();
+        auto &resources = ResourceMgr::Get();
+        for (const auto &record : resources.Database().Query(AssetQuery{{}, Render::Texture2D::StaticType()}))
         {
-            auto tex = ResourceMgr::IterToRefPtr<Render::Texture2D>(it);
-            auto linked_asset = ResourceMgr::Get().GetLinkedAsset(tex.get());
-            if (linked_asset && !linked_asset->Record()._source_reference.empty() && cur_asset_path == linked_asset->Record()._source_reference)
+            auto tex = resources.GetAssetHandle<Render::Texture2D>(record._guid).Resolve();
+            if (!tex || record._source_reference.empty())
+                continue;
+            String source = record._source_reference;
+            if (!PathUtils::IsSystemPath(source) && source.find("://") == String::npos && source.find('/') == String::npos)
+                source = record._uri.substr(0u, record._uri.find_last_of('/') + 1u) + source;
+            const Path source_path = PathUtils::IsSystemPath(source) ? PathUtils::FromUtf8(source) : resources.Storage().ResolvePath(source);
+            if (source_path.lexically_normal() == normalized_path)
             {
-                ResourceMgr::Get().MarkAssetForReload(linked_asset);
+                resources.MarkAssetForReload(record._guid, EAssetUpdateReason::kSourceChanged);
                 ++count;
             }
         }

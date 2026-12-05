@@ -29,10 +29,10 @@ namespace Ailu
             {
                 auto *dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Sprite", Render::Sprite::StaticType(),
                     comp->_sprite_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(comp->_sprite) : comp->_sprite_guid);
-                dropdown->_on_object_asset_selected += [comp](Asset *, Object *selected, const Guid &)
+                dropdown->_on_object_asset_selected += [comp](const Guid &, const Ref<Object> &selected)
                 {
-                    comp->_sprite = dynamic_cast<Render::Sprite *>(selected);
-                    comp->_sprite_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected);
+                    comp->_sprite = dynamic_cast<Render::Sprite *>(selected.get());
+                    comp->_sprite_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected.get());
                     SceneMgr::Get().MarkCurSceneDirty();
                 };
             }
@@ -41,10 +41,10 @@ namespace Ailu
                 auto *dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Material", Render::Material::StaticType(),
                     comp->_material_guid.IsEmpty() ?
                         ResourceMgr::Get().GetAssetGuid(comp->_material.get()) : comp->_material_guid);
-                dropdown->_on_object_asset_selected += [comp](Asset *, Object *selected, const Guid &)
+                dropdown->_on_object_asset_selected += [comp](const Guid &, const Ref<Object> &selected)
                 {
-                    comp->_material = selected == nullptr ? nullptr : std::dynamic_pointer_cast<Render::Material>(selected->SharedFromThis());
-                    comp->_material_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected);
+                    comp->_material = selected == nullptr ? nullptr : std::dynamic_pointer_cast<Render::Material>(selected);
+                    comp->_material_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected.get());
                     SceneMgr::Get().MarkCurSceneDirty();
                 };
             }

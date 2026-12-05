@@ -4,7 +4,7 @@
 
 #include "Dock/DockWindow.h"
 #include "Editors/AssetEditor.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -13,7 +13,6 @@
 
 namespace Ailu
 {
-    class Asset;
     class Type;
 
     namespace Editor
@@ -21,8 +20,8 @@ namespace Ailu
         class AssetEditorRegistry
         {
         public:
-            using CreateEditorFunc = std::function<Ref<DockWindow>(Asset *)>;
-            using AssetOpenHandler = std::function<void(Asset *)>;
+            using CreateEditorFunc = std::function<Ref<DockWindow>(const Guid &)>;
+            using AssetOpenHandler = std::function<void(const Guid &)>;
 
             static AssetEditorRegistry &Get();
             void RegisterEditor(const Type *asset_type, CreateEditorFunc create_editor);
@@ -30,28 +29,22 @@ namespace Ailu
             template<typename TAsset, typename TEditor>
             void RegisterEditor()
             {
-                RegisterEditor(TAsset::StaticType(), [](Asset *asset) -> Ref<DockWindow>
+                RegisterEditor(TAsset::StaticType(), [](const Guid &guid) -> Ref<DockWindow>
                 {
-                    if (asset == nullptr)
-                        return nullptr;
-                    if (asset->_p_obj == nullptr)
-                        ResourceMgr::Get().Load<TAsset>(asset->Record()._uri);
-                    auto *asset_object = asset->As<TAsset>();
-                    if (asset_object == nullptr)
+                    if (!ResourceMgr::Get().Load<TAsset>(guid))
                         return nullptr;
                     auto editor = MakeRef<TEditor>();
-                    editor->Open(asset);
-                    return editor;
+                    return editor->Open(guid) ? editor : nullptr;
                 });
             }
-            Ref<DockWindow> CreateEditor(Asset *asset) const;
+            Ref<DockWindow> CreateEditor(const Guid &guid) const;
             bool HasEditor(const Type *asset_type) const;
 
             // 普通打开行为（不创建 DockWindow，例如 Scene / Prefab / Script / Mesh）。
             void RegisterOpenHandler(const Type *asset_type, AssetOpenHandler handler);
             bool HasOpenHandler(const Type *asset_type) const;
             bool CanOpen(const Type *asset_type) const;
-            bool Open(Asset *asset);
+            bool Open(const Guid &guid);
 
         private:
             AssetEditorRegistry();

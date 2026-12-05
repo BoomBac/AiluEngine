@@ -74,12 +74,15 @@ struct AssetLoadResult
 
 ## Validation / Acceptance Criteria
 
-- [ ] 搜索确认无 `_p_obj` 长期资产持有、`_global_resources`、`_sub_assets` 独立强缓存、`RebuildResourceLookups`，所有旧 runtime raw ID owner 已迁移。
-- [ ] 新旧版本测试：V1 snapshot 持有期间发布 V2，Handle Resolve V2、旧 snapshot V1 仍合法；失败 candidate 不污染 V1/metadata/child，事件在完整 commit 后只触发一次。回调中查询无死锁。
-- [ ] Unregister 立即使旧 handle 无效；slot reuse 不会复活它；Rename 保持 generation；owner/child/alias 的发布和失败一致。
-- [ ] N=1k/10k 注册/移除的索引操作计数为线性规模，不调用全量重建；不以总耗时绝对值声称 O(N) CPU（容器本身可能 logN）。
-- [ ] Mesh/Texture/Shader/Material/Scene/Prefab/SpriteAtlas、各 Handler smoke、Editor default resources、FileWatcher、GPU/渲染 smoke、Player package 基线通过；没有新增常驻 owner；build-debug PASS。
+- [x] 搜索确认无 `_p_obj` 长期资产持有、`_global_resources`、`_sub_assets` 独立强缓存、`RebuildResourceLookups`，所有旧 runtime raw ID owner 已迁移。
+- [x] 新旧版本测试：V1 snapshot 持有期间发布 V2，Handle Resolve V2、旧 snapshot V1 仍合法；失败 candidate 不污染 V1/metadata/child，事件在完整 commit 后只触发一次。回调中查询无死锁。
+- [x] Unregister 立即使旧 handle 无效；slot reuse 不会复活它；Rename 保持 generation；owner/child/alias 的发布和失败一致。
+- [x] N=1k/10k 注册/移除的索引操作计数为线性规模，不调用全量重建；不以总耗时绝对值声称 O(N) CPU（容器本身可能 logN）。
+- [x] Mesh/Texture/Shader/Material/Scene/Prefab/SpriteAtlas、各 Handler smoke、Editor default resources、FileWatcher、GPU/渲染 smoke、Player package 基线通过；没有新增常驻 owner；build-debug PASS。
 
 ## Outcomes / Next
 
 M2 结束时只有 Registry 管理 registered current；暂时不自动驱逐，M3 统一异步、M4 加 pin。遗留的薄转发接口须在 M6 清零。
+
+
+M2 PASS (2026-12-05): validation, root review and limits are recorded in m2-validation.md. STOP; M3 remains user-held.

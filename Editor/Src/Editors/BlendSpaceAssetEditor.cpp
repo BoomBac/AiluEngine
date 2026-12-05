@@ -3,7 +3,7 @@
 #include "Editors/BlendSpaceAssetEditor.h"
 
 #include "Animation/Clip.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
@@ -812,8 +812,10 @@ namespace Ailu::Editor
     {
         if (_is_refreshing_ui)
             return;
-        if (Asset *asset = GetAsset(); asset != nullptr && !asset->IsDirty())
-            asset->MarkModified();
+        if (HasAsset())
+            {
+                MarkAssetDirty();
+            }
         if (_txt_status != nullptr)
             _txt_status->SetText("Modified");
     }
@@ -1078,7 +1080,7 @@ namespace Ailu::Editor
         _sample_clip_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
                 .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
         _sample_clip_dropdown->SetSelectedGuid(sample._clip, false);
-        _sample_clip_dropdown->_on_object_asset_selected += [this, sample_index](Asset *, Object *, const Guid &guid)
+        _sample_clip_dropdown->_on_object_asset_selected += [this, sample_index](const Guid &guid, const Ref<Object> &)
         {
             if (_blend_space == nullptr || sample_index >= static_cast<i32>(_blend_space->Samples().size()))
                 return;

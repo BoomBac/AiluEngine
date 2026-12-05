@@ -578,7 +578,7 @@ namespace Ailu
                     {
                         LOG_INFO("Save dirty assets...");
                         //只保存被修改过的 Asset，且在主线程直接序列化，避免 worker 线程修改正在编辑的 live Object。
-                        ResourceMgr::Get().SaveAllDirtyAssets();
+                        ResourceMgr::Get().Authoring().SaveAllDirty();
                     }
                 }
                 if (key_e.GetKeyCode() == EKey::kZ)
@@ -1373,7 +1373,7 @@ namespace Ailu
         {
             _editor_status_message = "Save assets queued";
             LOG_INFO("EditorToolbar: Save Scene clicked, saving assets...");
-            ResourceMgr::Get().SaveAllDirtyAssets();
+            ResourceMgr::Get().Authoring().SaveAllDirty();
         }
 
 

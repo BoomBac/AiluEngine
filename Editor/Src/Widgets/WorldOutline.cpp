@@ -395,7 +395,7 @@ namespace Ailu
             _game_ui_asset_dropdown->SetStyleId("Editor.PropertyDropdown");
             _game_ui_asset_dropdown->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill)
                 .Margin(Padding(2.0f, 1.0f, 4.0f, 1.0f));
-            _game_ui_asset_dropdown->_on_object_asset_selected += [this](Asset *, Object *, const Guid &guid)
+            _game_ui_asset_dropdown->_on_object_asset_selected += [this](const Guid &guid, const Ref<Object> &)
             {
                 Scene *scene = SceneMgr::Get().ActiveScene();
                 auto &scene_mgr = SceneMgr::Get();
@@ -906,18 +906,15 @@ namespace Ailu
             {
                 const Guid &asset_guid = scene_mgr.TemporaryPrefabAssetGuid();
                 const String &asset_path = ResourceMgr::Get().GuidToAssetPath(asset_guid);
-                Asset *asset = ResourceMgr::Get().GetAsset(asset_path);
-                auto *prefab = asset != nullptr ? asset->As<PrefabAssetDocument>() : nullptr;
-                if (asset == nullptr || prefab == nullptr ||
-                    !SceneManagement::PrefabSystem::UpdatePrefabDocument(*scene, scene_mgr.TemporaryPrefabRootEntity(), *prefab))
+                auto session = ResourceMgr::Get().Authoring().BeginEdit(asset_guid);
+                auto prefab = session ? std::dynamic_pointer_cast<PrefabAssetDocument>(session->_working) : nullptr;
+                if (!prefab || !SceneManagement::PrefabSystem::UpdatePrefabDocument(*scene, scene_mgr.TemporaryPrefabRootEntity(), *prefab))
                 {
-                    LOG_ERROR(L"WorldOutline: failed to update prefab document before leaving prefab edit mode");
+                    LOG_ERROR("WorldOutline: failed to update prefab document before leaving prefab edit mode");
                 }
-                else
+                else if (!ResourceMgr::Get().Authoring().Save(*session))
                 {
-                    ResourceMgr::Get().MarkAssetDirty(asset);
-                    if (!ResourceMgr::Get().SaveAsset(asset))
-                        LOG_ERROR("WorldOutline: failed to save prefab asset {}", asset_path);
+                    LOG_ERROR("WorldOutline: failed to save prefab asset {}", asset_path);
                 }
             }
 

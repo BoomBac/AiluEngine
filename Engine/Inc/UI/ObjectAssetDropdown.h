@@ -6,7 +6,6 @@
 
 namespace Ailu
 {
-    class Asset;
     class Object;
     class Type;
 
@@ -19,7 +18,7 @@ namespace Ailu
     {
         class AILU_API ObjectAssetDropdown final : public Dropdown
         {
-            DECLARE_DELEGATE(on_object_asset_selected, Asset *, Object *, const Guid &);
+            DECLARE_DELEGATE(on_object_asset_selected, const Guid &, const Ref<Object> &);
 
         public:
             using AssetIconProvider = std::function<Render::Texture *(const Guid &, const Type *, const Ref<Object> &)>;
@@ -35,8 +34,7 @@ namespace Ailu
             void SetSelectedGuid(const Guid &guid, bool notify = false);
             void SetUnregisteredSelectionLabel(const String &label);
             const Guid &GetSelectedGuid() const { return _selected_guid; }
-            Asset *GetSelectedAsset() const;
-            Object *GetSelectedObject() const;
+            Ref<Object> GetSelectedObject() const;
             void RefreshItems();
 
         private:

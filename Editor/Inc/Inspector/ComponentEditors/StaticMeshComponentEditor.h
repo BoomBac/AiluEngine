@@ -24,6 +24,7 @@ namespace Ailu
         struct MaterialPropertyBinding
         {
             Render::Material *_material = nullptr;
+            Ref<Render::Material> _snapshot;
             Render::ShaderPropertyId _property_id = Render::kInvalidShaderPropertyId;
             UI::InputBlock *_input = nullptr;
             UI::Slider *_slider = nullptr;

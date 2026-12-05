@@ -1,4 +1,5 @@
-#include "Assets/Asset.h"
+#include "Input/InputActionAsset.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/ScriptAsset.h"
 #include "Automation/AutomationAdapter.h"
@@ -217,10 +218,9 @@ int main(int argc, char **argv)
                 {{"kind", AutomationValue("vfx")}, {"asset_path", AutomationValue("project://Vfx/RuntimeSmoke.alasset")}, {"vfx", ParseJson(document)}}, all);
         Require(asset_created._success, "asset.create did not create the runtime VFX asset through Registry");
         const Guid asset_guid(asset_created._data.AsObject().at("asset_guid").AsString());
-        Asset *asset = ResourceMgr::Get().GetAsset(asset_guid);
-        Require(asset != nullptr && asset->As<VfxAsset>() != nullptr, "created VFX asset is not registered");
-        const u64 asset_revision = asset->GetRevision();
-        const auto asset_handle = ResourceMgr::Get().GetOrCreateAssetHandle<VfxAsset>(asset_guid);
+        Require(ResourceMgr::Get().Database().Find(asset_guid) && ResourceMgr::Get().GetRef<VfxAsset>(asset_guid), "created VFX asset is not registered");
+        const u64 asset_revision = ResourceMgr::Get().Authoring().EditState(asset_guid)._revision;
+        const auto asset_handle = ResourceMgr::Get().GetAssetHandle<VfxAsset>(asset_guid);
         const u64 asset_snapshot_revision = asset_handle.GetRevision();
 
         test_scene = MakeRef<SceneManagement::Scene>("VfxRuntimeAutomationSmoke", false);
@@ -289,10 +289,10 @@ int main(int argc, char **argv)
                 "rejected VFX numeric write partially changed component, scene revision, or undo history");
         const Guid no_component_guid = Guid::Generate();
         scene.AddObject("NoVfxComponent", no_component_guid);
-        Asset *wrong_type_asset = ResourceMgr::Get().CreateAsset("project://Vfx/WrongType.alasset", MakeRef<ScriptAsset>("WrongType"));
-        Require(wrong_type_asset != nullptr, "could not register wrong-type component asset fixture");
+        const auto wrong_type_asset = ResourceMgr::Get().Authoring().Create("project://Vfx/WrongType.alasset", MakeRef<InputActionAsset>("WrongType"));
+        Require(wrong_type_asset._success, "could not register wrong-type component asset fixture");
         u64 configured_scene_revision = scene.EditRevision();
-        const u64 configured_asset_revision = asset->GetRevision();
+        const u64 configured_asset_revision = ResourceMgr::Get().Authoring().EditState(asset_guid)._revision;
         const u64 configured_asset_snapshot = asset_handle.GetRevision();
         const size_t component_command_count = EditorCommandManager::Get().UndoCount();
         AutomationObject malformed_asset_target{{"kind", AutomationValue("component")},
@@ -326,7 +326,7 @@ int main(int argc, char **argv)
         AutomationResult wrong_type_set = Invoke(automation, "scene.set_property",
                                                  {{"target", AutomationValue(std::move(wrong_type_target))},
                                                   {"property_path", AutomationValue("_asset_guid")},
-                                                  {"value", AutomationValue(wrong_type_asset->GetGuid().ToString())}},
+                                                  {"value", AutomationValue(wrong_type_asset._guid.ToString())}},
                                                  all);
         Require(!wrong_type_set._success && scene.GetRegister().GetComponent<ECS::VfxComponent>(entity)->_asset_guid == asset_guid &&
                         scene.EditRevision() == configured_scene_revision && EditorCommandManager::Get().UndoCount() == component_command_count,
@@ -364,7 +364,7 @@ int main(int argc, char **argv)
         scene.GetRegister().SetComponentEnabled<ECS::VfxComponent>(entity, false);
         RequireFailure(Control(automation, scene_guid, entity_guid, "play", all), "vfx_component_disabled", "vfx.control accepted a disabled VfxComponent");
         const u64 disabled_component_scene_revision = scene.EditRevision();
-        const u64 disabled_component_asset_revision = asset->GetRevision();
+        const u64 disabled_component_asset_revision = ResourceMgr::Get().Authoring().EditState(asset_guid)._revision;
         const u64 disabled_component_snapshot_revision = asset_handle.GetRevision();
         const size_t disabled_component_undo_count = EditorCommandManager::Get().UndoCount();
         RequireFailure(SetSpeed(automation, scene_guid, entity_guid, 2.0f, all), "vfx_component_disabled", "set_speed accepted a disabled VfxComponent");
@@ -372,7 +372,7 @@ int main(int argc, char **argv)
         Require(disabled_component_inspect._success && !disabled_component_inspect._data.AsObject().at("available").AsBool() &&
                         disabled_component_inspect._data.AsObject().at("playback_speed").AsFloat() == 1.0,
                 "disabled-component set_speed created or changed a runtime entry");
-        Require(scene.EditRevision() == disabled_component_scene_revision && asset->GetRevision() == disabled_component_asset_revision &&
+        Require(scene.EditRevision() == disabled_component_scene_revision && ResourceMgr::Get().Authoring().EditState(asset_guid)._revision == disabled_component_asset_revision &&
                         asset_handle.GetRevision() == disabled_component_snapshot_revision &&
                         EditorCommandManager::Get().UndoCount() == disabled_component_undo_count,
                 "rejected disabled-component set_speed changed authoring state");
@@ -382,7 +382,7 @@ int main(int argc, char **argv)
 
         Require(scene.SetEntityEnabled(entity, false), "could not disable VFX target entity fixture");
         const u64 disabled_entity_scene_revision = scene.EditRevision();
-        const u64 disabled_entity_asset_revision = asset->GetRevision();
+        const u64 disabled_entity_asset_revision = ResourceMgr::Get().Authoring().EditState(asset_guid)._revision;
         const u64 disabled_entity_snapshot_revision = asset_handle.GetRevision();
         const size_t disabled_entity_undo_count = EditorCommandManager::Get().UndoCount();
         RequireFailure(SetSpeed(automation, scene_guid, entity_guid, 3.0f, all), "vfx_entity_disabled", "set_speed accepted a disabled entity");
@@ -390,7 +390,7 @@ int main(int argc, char **argv)
         Require(disabled_entity_inspect._success && !disabled_entity_inspect._data.AsObject().at("available").AsBool() &&
                         disabled_entity_inspect._data.AsObject().at("playback_speed").AsFloat() == 1.0,
                 "disabled-entity set_speed created or changed a runtime entry");
-        Require(scene.EditRevision() == disabled_entity_scene_revision && asset->GetRevision() == disabled_entity_asset_revision &&
+        Require(scene.EditRevision() == disabled_entity_scene_revision && ResourceMgr::Get().Authoring().EditState(asset_guid)._revision == disabled_entity_asset_revision &&
                         asset_handle.GetRevision() == disabled_entity_snapshot_revision &&
                         EditorCommandManager::Get().UndoCount() == disabled_entity_undo_count,
                 "rejected disabled-entity set_speed changed authoring state");
@@ -398,7 +398,7 @@ int main(int argc, char **argv)
 
         scene.GetRegister().SetComponentEnabled<ECS::TransformComponent>(entity, false);
         const u64 disabled_transform_scene_revision = scene.EditRevision();
-        const u64 disabled_transform_asset_revision = asset->GetRevision();
+        const u64 disabled_transform_asset_revision = ResourceMgr::Get().Authoring().EditState(asset_guid)._revision;
         const u64 disabled_transform_snapshot_revision = asset_handle.GetRevision();
         const size_t disabled_transform_undo_count = EditorCommandManager::Get().UndoCount();
         RequireFailure(SetSpeed(automation, scene_guid, entity_guid, 4.0f, all), "vfx_transform_missing",
@@ -407,7 +407,7 @@ int main(int argc, char **argv)
         Require(disabled_transform_inspect._success && !disabled_transform_inspect._data.AsObject().at("available").AsBool() &&
                         disabled_transform_inspect._data.AsObject().at("playback_speed").AsFloat() == 1.0,
                 "disabled-transform set_speed created or changed a runtime entry");
-        Require(scene.EditRevision() == disabled_transform_scene_revision && asset->GetRevision() == disabled_transform_asset_revision &&
+        Require(scene.EditRevision() == disabled_transform_scene_revision && ResourceMgr::Get().Authoring().EditState(asset_guid)._revision == disabled_transform_asset_revision &&
                         asset_handle.GetRevision() == disabled_transform_snapshot_revision &&
                         EditorCommandManager::Get().UndoCount() == disabled_transform_undo_count,
                 "rejected disabled-transform set_speed changed authoring state");
@@ -415,7 +415,7 @@ int main(int argc, char **argv)
 
         scene.GetRegister().RemoveComponent<ECS::TransformComponent>(entity);
         const u64 missing_transform_scene_revision = scene.EditRevision();
-        const u64 missing_transform_asset_revision = asset->GetRevision();
+        const u64 missing_transform_asset_revision = ResourceMgr::Get().Authoring().EditState(asset_guid)._revision;
         const u64 missing_transform_snapshot_revision = asset_handle.GetRevision();
         const size_t missing_transform_undo_count = EditorCommandManager::Get().UndoCount();
         RequireFailure(SetSpeed(automation, scene_guid, entity_guid, 5.0f, all), "vfx_transform_missing",
@@ -424,7 +424,7 @@ int main(int argc, char **argv)
         Require(missing_transform_inspect._success && !missing_transform_inspect._data.AsObject().at("available").AsBool() &&
                         missing_transform_inspect._data.AsObject().at("playback_speed").AsFloat() == 1.0,
                 "missing-transform set_speed created or changed a runtime entry");
-        Require(scene.EditRevision() == missing_transform_scene_revision && asset->GetRevision() == missing_transform_asset_revision &&
+        Require(scene.EditRevision() == missing_transform_scene_revision && ResourceMgr::Get().Authoring().EditState(asset_guid)._revision == missing_transform_asset_revision &&
                         asset_handle.GetRevision() == missing_transform_snapshot_revision &&
                         EditorCommandManager::Get().UndoCount() == missing_transform_undo_count,
                 "rejected missing-transform set_speed changed authoring state");
@@ -490,7 +490,7 @@ int main(int argc, char **argv)
         AutomationResult stopped = Invoke(automation, "vfx.inspect_runtime", RuntimeTarget(scene_guid, entity_guid), read_only);
         Require(stopped._success && stopped._data.AsObject().at("state").AsString() == "stopped" && stopped._data.AsObject().at("alive").AsUInt() == 0u,
                 "stop_clear did not return the runtime to an empty stopped state");
-        Require(scene.EditRevision() == configured_scene_revision && asset->GetRevision() == configured_asset_revision &&
+        Require(scene.EditRevision() == configured_scene_revision && ResourceMgr::Get().Authoring().EditState(asset_guid)._revision == configured_asset_revision &&
                         asset_handle.GetRevision() == configured_asset_snapshot,
                 "ephemeral VFX control changed Scene or Asset authoring revisions");
 

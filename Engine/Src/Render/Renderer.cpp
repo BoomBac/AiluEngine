@@ -1,3 +1,6 @@
+#include "pch.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Render/RenderDefaults.h"
 #include "Render/Renderer.h"
 #include "SceneRenderPreparation.h"
 #include "RenderGraph/RenderGraphTextureDebugger.h"
@@ -29,7 +32,6 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/ShaderInterop.h"
 
-#include "pch.h"
 #include <chrono>
 #include <cmath>
 
@@ -462,6 +464,12 @@ namespace Ailu::Render
         });
     }
 
+    void Renderer::SetBillboardMaterials(BillboardMaterials materials)
+    {
+        _billboard_materials = std::move(materials);
+        _gizmo_pass->SetBillboardMaterials(_billboard_materials);
+    }
+
     void Renderer::BindViewGlobals(const Camera &cam, const Scene &s, const RenderPassContext &rendering_data)
     {
         PrepareSceneRenderData(s).BindGlobals(*_cur_fs);
@@ -469,8 +477,8 @@ namespace Ailu::Render
         ComputeShader::SetGlobalBuffer("_RasterAreaLights", rendering_data._view._raster_area_light_buffer);
         Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, rendering_data._view._p_per_scene_cbuf);
         Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, rendering_data._view._p_per_camera_cbuf);
-        Shader::SetGlobalTexture("_LTC_Lut1", ResourceMgr::Get().Get<Texture2D>("Runtime/ltc_lut1"));
-        Shader::SetGlobalTexture("_LTC_Lut2", ResourceMgr::Get().Get<Texture2D>("Runtime/ltc_lut2"));
+        Shader::SetGlobalTexture("_LTC_Lut1", Application::Get().GetRenderDefaults()->LtcLut1().get());
+        Shader::SetGlobalTexture("_LTC_Lut2", Application::Get().GetRenderDefaults()->LtcLut2().get());
         ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, rendering_data._view._p_per_scene_cbuf);
         ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, rendering_data._view._p_per_camera_cbuf);
     }
@@ -888,7 +896,7 @@ namespace Ailu::Render
                 auto *dst = graph.Resolve<RenderTexture>(target_handle);
                 if (src == nullptr || dst == nullptr)
                     return;
-                auto blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+                auto blit_material = Application::Get().GetRenderDefaults()->BlitMaterial().get();
                 const u16 pass_index = point_sampling ? 1u : 0u;
                 if (output_view_index >= 0)
                     cmd->Blit(src, dst, 0, static_cast<u16>(output_view_index), blit_material, pass_index);

@@ -3,6 +3,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Core/String.h"
+#include "Framework/Math/Guid.h"
 #include "Framework/Core/Containers/Map.h"
 #include <optional>
 #include <functional>
@@ -45,6 +46,7 @@ namespace Ailu
         {
             EDragType _type;
             void* _data = nullptr;
+            Guid _asset_guid = Guid::EmptyGuid();
         };
 
         using DropCallback = std::function<void(const DragPayload &, f32 x, f32 y)>;

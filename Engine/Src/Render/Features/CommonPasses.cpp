@@ -1,3 +1,7 @@
+#include "pch.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Render/RenderDefaults.h"
 #include "Render/Features/CommonPasses.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Allocator.hpp"
@@ -15,7 +19,6 @@
 #include "Render/ShaderFeatureInterop.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
-#include "pch.h"
 
 #include "Framework/Common/EngineConfig.h"
 
@@ -621,10 +624,10 @@ namespace Ailu::Render
         _radiance_map = RenderTexture::Create(size / 4, source_name + "_radiance", ERenderTargetFormat::kDefaultHDR, false);
         _radiance_map->_load_action = ELoadStoreAction::kNotCare;
         _p_gen_material = source_material != nullptr ? source_material
-                                                     : ResourceMgr::Get().Get<Material>("Runtime/Material/CubemapGen");
+                                                     : Application::Get().GetRenderDefaults()->CubemapGenMaterial().get();
         if (!_is_procedural_source)
             _p_gen_material->SetTexture("env", src_tex);
-        _p_filter_material = ResourceMgr::Get().Get<Material>("Runtime/Material/EnvmapFilter");
+        _p_filter_material = Application::Get().GetRenderDefaults()->EnvmapFilterMaterial().get();
         Matrix4x4f view, proj;
         BuildPerspectiveFovLHMatrix(proj, 90 * k2Radius, 1.0f, 0.01f, 100.f);
         //BuildPerspectiveFovLHMatrix(proj, 2.0 * atan((f32)size / ((f32)size - 0.5)), 1.0, 1.0, 100000);
@@ -986,9 +989,8 @@ namespace Ailu::Render
     {
         _p_skybox_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/skybox.alasset"), "Skybox");
         _p_procedural_material = _p_skybox_material;
-        auto texture_sky_shader = ResourceMgr::Get().GetRef<Shader>("Shaders/hlsl/texture_sky.alasset");
-        if (texture_sky_shader == nullptr)
-            texture_sky_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/texture_sky.alasset");
+        // SkyPass is constructed on the owner; the Material retains the concrete Shader for later recording.
+        const auto texture_sky_shader = ResourceMgr::Get().Load<Shader>("engine://Shaders/hlsl/texture_sky.alasset");
         _p_texture_material = MakeRef<Material>(texture_sky_shader.get(), "TextureSky");
         _p_skybox_material->SetCullMode(ECullMode::kFront);
         _p_texture_material->SetCullMode(ECullMode::kFront);
@@ -1146,13 +1148,13 @@ namespace Ailu::Render
 
     void Ailu::Render::GizmoPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        auto mat_point_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/point-light");
-        auto mat_directional_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/directional-light");
-        auto mat_spot_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/spot-light");
-        auto mat_area_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/area-light");
-        auto mat_camera = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/camera");
-        auto mat_gird_plane = ResourceMgr::Get().GetRef<Material>("Runtime/Material/GridPlane");
-        auto mat_lightprobe = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/light-probe");
+        auto mat_point_light = _billboard_materials._point_light;
+        auto mat_directional_light = _billboard_materials._directional_light;
+        auto mat_spot_light = _billboard_materials._spot_light;
+        auto mat_area_light = _billboard_materials._area_light;
+        auto mat_camera = _billboard_materials._camera;
+        auto mat_gird_plane = Application::Get().GetRenderDefaults()->GridMaterial();
+        auto mat_lightprobe = _billboard_materials._light_probe;
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                 { 
                     // Gizmo 叠加在后处理结果之上，不再读写场景颜色。

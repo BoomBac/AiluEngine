@@ -1,3 +1,6 @@
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Render/RenderDefaults.h"
 #include "Animation/AssetPreviewViewport3D.h"
 
 #include "Framework/Common/ResourceMgr.h"
@@ -358,7 +361,7 @@ namespace Ailu::Editor
         {
             if (_grid_material == nullptr)
             {
-                auto grid_source = ResourceMgr::Get().Get<Render::Material>("Runtime/Material/GridPlane");
+                auto grid_source = Application::Get().GetRenderDefaults()->GridMaterial().get();
                 if (grid_source != nullptr && grid_source->GetShader() != nullptr)
                 {
                     _grid_material = MakeRef<Render::Material>(grid_source->GetShader(), "AssetPreviewViewport3DGrid");

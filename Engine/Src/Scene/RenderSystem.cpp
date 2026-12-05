@@ -353,29 +353,15 @@ namespace Ailu
             auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
             const String asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", scene->GetEntityGuid(state->_group).ToString());
             auto &resources = ResourceMgr::Get();
-            const Asset *previous_asset = resources.GetAsset(asset_path);
-            auto candidate = MakeScope<Asset>(previous_asset != nullptr ? previous_asset->GetGuid() : Guid::Generate(),
-                                               StaticDiffuseProbeData::StaticType(), asset_path);
-            candidate->CandidateRecord()._domain = EAssetDomain::kProject;
-            candidate->_p_obj = bake_data;
-            candidate->MarkDirty();
-            // Persist a private candidate before replacing the published object. Failed saves preserve the previous bake and scene revision.
-            if (!resources.SaveAsset(candidate.get()) ||
-                (previous_asset == nullptr && !resources.SaveAssetDB(EAssetDomain::kProject, candidate.get())))
+            // Persist the independent bake before replacing current; a failed save preserves the previous asset and scene revision.
+            const auto saved = resources.Authoring().CreateAndSave(asset_path, bake_data, true);
+            if (!saved)
             {
-                LOG_ERROR("Failed to save static diffuse probe bake to {}", asset_path);
+                LOG_ERROR("Failed to save and publish static diffuse probe bake to {}", asset_path);
                 system->CancelStaticDiffuseProbeBake();
                 return;
             }
-            Asset *asset = previous_asset != nullptr ? resources.CreateAsset(asset_path, bake_data, true) : resources.RegisterAsset(std::move(candidate));
-            if (asset == nullptr)
-            {
-                LOG_ERROR("Failed to publish saved static diffuse probe bake to {}", asset_path);
-                system->CancelStaticDiffuseProbeBake();
-                return;
-            }
-            asset->MarkSaved(asset->GetRevision());
-            scene->GetRegister().GetComponent<CLightProbeGroup>(state->_group)->_baked_data = asset->GetGuid();
+            scene->GetRegister().GetComponent<CLightProbeGroup>(state->_group)->_baked_data = saved._guid;
             scene->MarkEdited();
             LOG_INFO("Baked {} static diffuse probes (pass {}/{}) to {}", bake_data->_probes.size(),
                      system->_static_probe_bake_pass + 1u, system->_static_probe_bake_pass_count, asset_path);

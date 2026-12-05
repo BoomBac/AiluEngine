@@ -1,6 +1,6 @@
 #include "Widgets/AssetEditorRegistry.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
@@ -63,18 +63,16 @@ namespace Ailu
             RegisterEditor<AudioClip, AudioClipEditor>();
             RegisterEditor<SkeletonAsset, SkeletonAssetEditor>();
 
-            RegisterOpenHandler(StaticClass<SceneManagement::Scene>(), [](Asset *asset)
+            RegisterOpenHandler(StaticClass<SceneManagement::Scene>(), [](const Guid &guid)
             {
                 // 切换场景前清理 Selection，避免另一 Scene 中相同运行时句柄被误认为原对象。
                 Selection::RemoveSlection();
-                SceneManagement::SceneMgr::Get().OpenScene(asset->Record()._uri);
+                SceneManagement::SceneMgr::Get().OpenScene(ResourceMgr::Get().Database().Find(guid)->_uri);
             });
 
-            RegisterOpenHandler(PrefabAssetDocument::StaticType(), [](Asset *asset)
+            RegisterOpenHandler(PrefabAssetDocument::StaticType(), [](const Guid &guid)
             {
-                if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<PrefabAssetDocument>(asset->Record()._uri);
-                auto *prefab = asset->As<PrefabAssetDocument>();
+                auto prefab = ResourceMgr::Get().Load<PrefabAssetDocument>(guid);
                 if (prefab == nullptr)
                     return;
 
@@ -87,15 +85,13 @@ namespace Ailu
                     return;
                 }
                 Selection::RemoveSlection();
-                SceneManagement::SceneMgr::Get().OpenTemporaryScene(std::move(temporary_scene), asset->GetGuid(), result._root);
+                SceneManagement::SceneMgr::Get().OpenTemporaryScene(std::move(temporary_scene), guid, result._root);
                 Selection::SetSelection(result._root);
             });
 
-            RegisterOpenHandler(ScriptAsset::StaticType(), [](Asset *asset)
+            RegisterOpenHandler(ScriptAsset::StaticType(), [](const Guid &guid)
             {
-                if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<ScriptAsset>(asset->Record()._uri);
-                auto *script = asset->As<ScriptAsset>();
+                auto script = ResourceMgr::Get().Load<ScriptAsset>(guid);
                 if (script == nullptr)
                     return;
                 const WString script_sys_path = ResourceMgr::GetResSysPath(script->SourceFile());
@@ -129,14 +125,15 @@ namespace Ailu
             _editors[asset_type] = std::move(create_editor);
         }
 
-        Ref<DockWindow> AssetEditorRegistry::CreateEditor(Asset *asset) const
+        Ref<DockWindow> AssetEditorRegistry::CreateEditor(const Guid &guid) const
         {
-            if (asset == nullptr || asset->Record()._type == nullptr)
+            const auto record = ResourceMgr::Get().Database().Find(guid);
+            if (!record || record->_type == nullptr)
                 return nullptr;
-            auto iter = _editors.find(asset->Record()._type);
+            auto iter = _editors.find(record->_type);
             if (iter == _editors.end())
                 return nullptr;
-            return iter->second(asset);
+            return iter->second(guid);
         }
 
         bool AssetEditorRegistry::HasEditor(const Type *asset_type) const
@@ -161,16 +158,17 @@ namespace Ailu
             return HasEditor(asset_type) || HasOpenHandler(asset_type);
         }
 
-        bool AssetEditorRegistry::Open(Asset *asset)
+        bool AssetEditorRegistry::Open(const Guid &guid)
         {
-            if (asset == nullptr || asset->Record()._type == nullptr)
+            const auto record = ResourceMgr::Get().Database().Find(guid);
+            if (!record || record->_type == nullptr)
                 return false;
-            if (auto iter = _open_handlers.find(asset->Record()._type); iter != _open_handlers.end())
+            if (auto iter = _open_handlers.find(record->_type); iter != _open_handlers.end())
             {
-                iter->second(asset);
+                iter->second(guid);
                 return true;
             }
-            if (auto editor = CreateEditor(asset); editor != nullptr)
+            if (auto editor = CreateEditor(guid); editor != nullptr)
             {
                 DockManager::Get().AddDock(editor);
                 return true;

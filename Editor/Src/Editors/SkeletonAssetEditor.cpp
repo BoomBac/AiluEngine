@@ -1,7 +1,7 @@
 #include "Editors/SkeletonAssetEditor.h"
 
 #include "Animation/SkeletonAsset.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -302,7 +302,7 @@ namespace Ailu::Editor
         if (_txt_asset_name != nullptr)
             _txt_asset_name->SetText(_skeleton_asset != nullptr ? _skeleton_asset->Name() : "-");
         if (_txt_asset_guid != nullptr)
-            _txt_asset_guid->SetText(GetAsset() != nullptr ? GetAsset()->GetGuid().ToString() : "-");
+            _txt_asset_guid->SetText(HasAsset() ? GetAssetGuid().ToString() : "-");
         if (_txt_joint_count != nullptr)
             _txt_joint_count->SetText(_skeleton_asset != nullptr ?
                                           std::format("{}", _skeleton_asset->GetSkeleton().JointNum()) : "-");

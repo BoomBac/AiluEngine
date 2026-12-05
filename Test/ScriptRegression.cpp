@@ -13,7 +13,7 @@
 #include <Framework/Common/ResourceMgr.h>
 #include <Framework/Common/TimeMgr.h>
 #include <Framework/Script/ScriptSystem.h>
-#include <Assets/Asset.h>
+#include <Assets/AssetDatabase.h>
 #include <Assets/ScriptAsset.h>
 #include <Scene/Scene.h>
 #include <Physics/2D/Physics2DComponents.h>
@@ -104,8 +104,11 @@ namespace
     ECS::ScriptComponent &AddScript(SceneManagement::Scene &scene, ECS::Entity entity, const String &path)
     {
         const Guid script_guid = Guid::Generate();
-        const String runtime_id = "runtime://script-regression/" + script_guid.ToString();
-        if (!ResourceMgr::Get().RegisterRuntimeResource(runtime_id, MakeRef<ScriptAsset>(path), script_guid)._success)
+        AssetCommitEntry candidate;
+        candidate._guid = script_guid;
+        candidate._object = MakeRef<ScriptAsset>(path);
+        if (!ResourceMgr::Get().GetMutableAssetRegistry().CommitGroup(script_guid, {std::move(candidate)}, {},
+                                                                   EAssetUpdateReason::kInitialLoad)._success)
         {
             throw std::runtime_error("Generated script registration failed");
         }

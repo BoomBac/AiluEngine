@@ -11,6 +11,7 @@ namespace Ailu
         AudioHandle _handle;
         BackendVoiceHandle _backend_handle;
         Guid _clip;
+        Ref<AudioClip> _clip_snapshot;
         Guid _event;
         ECS::Entity _owner = ECS::kInvalidEntity;
         EAudioBus _bus = EAudioBus::kSfx;

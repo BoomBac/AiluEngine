@@ -83,7 +83,7 @@ namespace Ailu
             _asset = asset;
             if (_document == nullptr)
                 _document = MakeScope<GraphDocument>();
-            if (!_document->Open(asset, GetAsset()))
+            if (!_document->Open(asset, GetEditSession()))
                 return false;
             if (_canvas != nullptr)
             {

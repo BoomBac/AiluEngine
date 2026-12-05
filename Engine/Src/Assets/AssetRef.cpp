@@ -10,20 +10,24 @@ namespace Ailu
 
     void AssetReferenceRuntime::SetHandleResolver(HandleResolver resolver)
     {
-        std::lock_guard<std::mutex> lock(s_handle_resolver_mutex);
-        s_handle_resolver = std::move(resolver);
+        HandleResolver retired;
+        {
+            std::lock_guard<std::mutex> lock(s_handle_resolver_mutex);
+            retired = std::move(s_handle_resolver);
+            s_handle_resolver = std::move(resolver);
+        }
     }
 
     AssetHandleBase AssetReferenceRuntime::ResolveHandle(const Guid &guid)
     {
         if (guid.IsEmpty())
-            return {};
-
-        HandleResolver resolver;
         {
-            std::lock_guard<std::mutex> lock(s_handle_resolver_mutex);
-            resolver = s_handle_resolver;
+            return {};
         }
-        return resolver ? resolver(guid) : AssetHandleBase{};
+
+        // Reset waits for this complete lookup before the facade owner can be destroyed.
+        // The resolver performs only identity lookup; lock order is resolver mutex then registry read gate.
+        std::lock_guard<std::mutex> lock(s_handle_resolver_mutex);
+        return s_handle_resolver ? s_handle_resolver(guid) : AssetHandleBase{};
     }
 }

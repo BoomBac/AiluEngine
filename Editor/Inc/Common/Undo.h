@@ -6,7 +6,8 @@
 #define AILU_UNDO_H
 
 #include "Framework/Common/Log.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "Objects/JsonArchive.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
@@ -27,80 +28,100 @@ namespace Ailu
             virtual const String &ToString() const = 0;
         };
 
-        // Base for asset commands.  A command owns the revision transitions while
-        // derived classes only apply and undo their domain-specific value changes.
+        // Commands retain independent working state; current payloads are replaced only by owner publication.
         class AssetEditCommand : public ICommand
         {
         public:
-            explicit AssetEditCommand(Asset *asset) : _asset(asset) {}
-
+            explicit AssetEditCommand(Ref<AssetEditSession> session) : _session(std::move(session)) {}
             void Execute() final
             {
-                if (_asset == nullptr)
-                    return;
-                if (!_has_executed)
+                if (!_session || !_session->_working)
                 {
-                    _before_revision = _asset->GetRevision();
-                    if (!ApplyEdit(false))
-                        return;
-                    _after_revision = _asset->MarkModified();
-                    _has_executed = true;
                     return;
                 }
-
-                if (ApplyEdit(true))
-                    _asset->RestoreRevision(_after_revision);
+                const u64 before = ResourceMgr::Get().Authoring().EditState(_session->_guid)._revision;
+                if (!ApplyEdit(_has_executed) || !PublishWorking())
+                {
+                    return;
+                }
+                if (!_has_executed)
+                {
+                    _before_revision = before;
+                    _after_revision = _session->_edit_revision;
+                    _has_executed = true;
+                }
+                else
+                {
+                    ResourceMgr::Get().Authoring().RestoreRevision(_session->_guid, _after_revision);
+                    _session->_edit_revision = _after_revision;
+                }
             }
-
             void Undo() final
             {
-                if (_asset != nullptr && _has_executed && UndoEdit())
-                    _asset->RestoreRevision(_before_revision);
+                if (_session && _has_executed && UndoEdit() && PublishWorking())
+                {
+                    ResourceMgr::Get().Authoring().RestoreRevision(_session->_guid, _before_revision);
+                    _session->_edit_revision = _before_revision;
+                }
             }
-
-            Asset *GetAsset() const { return _asset; }
-            Asset::Revision BeforeRevision() const { return _before_revision; }
-            Asset::Revision AfterRevision() const { return _after_revision; }
-
+            Ref<AssetEditSession> GetEditSession() const { return _session; }
+            u64 BeforeRevision() const { return _before_revision; }
+            u64 AfterRevision() const { return _after_revision; }
         protected:
             virtual bool ApplyEdit(bool is_redo) = 0;
             virtual bool UndoEdit() = 0;
-
-        protected:
-            Asset *_asset = nullptr;
-            Asset::Revision _before_revision = 0;
-            Asset::Revision _after_revision = 0;
+            bool PublishWorking()
+            {
+                String error;
+                if (!ResourceMgr::Get().Authoring().PublishEdit(*_session, error))
+                {
+                    LOG_ERROR("Asset undo publication failed: {}", error);
+                    return false;
+                }
+                return true;
+            }
+            Ref<AssetEditSession> _session;
+            u64 _before_revision = 0u;
+            u64 _after_revision = 0u;
             bool _has_executed = false;
         };
 
-        inline String CaptureAssetObject(const Asset *asset)
+        inline String CaptureAssetObject(const Ref<AssetEditSession> &session)
         {
-            if (asset == nullptr || asset->_p_obj == nullptr)
+            if (!session || !session->_working)
+            {
                 return {};
-            Object *object = asset->_p_obj.get();
+            }
+            Object *object = session->_working.get();
             JsonArchive archive;
-            for (const Type *type = object->GetType(); type != nullptr && type != Object::StaticType();
-                 type = type->BaseType())
+            for (const Type *type = object->GetType(); type != nullptr && type != Object::StaticType(); type = type->BaseType())
             {
                 for (const PropertyInfo &property : type->GetProperties())
+                {
                     property.Serialize(object, archive);
+                }
             }
             return archive.SaveToString();
         }
 
-        inline bool ApplyAssetObjectSnapshot(Asset *asset, const String &snapshot)
+        inline bool ApplyAssetObjectSnapshot(const Ref<AssetEditSession> &session, const String &snapshot)
         {
-            if (asset == nullptr || asset->_p_obj == nullptr || snapshot.empty())
+            if (!session || !session->_working || snapshot.empty())
+            {
                 return false;
+            }
             JsonArchive archive;
             if (!archive.LoadFromString(snapshot))
+            {
                 return false;
-            Object *object = asset->_p_obj.get();
-            for (const Type *type = object->GetType(); type != nullptr && type != Object::StaticType();
-                 type = type->BaseType())
+            }
+            Object *object = session->_working.get();
+            for (const Type *type = object->GetType(); type != nullptr && type != Object::StaticType(); type = type->BaseType())
             {
                 for (const PropertyInfo &property : type->GetProperties())
+                {
                     property.Deserialize(object, archive);
+                }
             }
             return true;
         }
@@ -108,34 +129,16 @@ namespace Ailu
         class AssetSnapshotCommand final : public AssetEditCommand
         {
         public:
-            AssetSnapshotCommand(Asset *asset, String before, String after, String name = "Asset Edit")
-                : AssetEditCommand(asset), _before(std::move(before)), _after(std::move(after)), _name(std::move(name))
-            {
-            }
-
+            AssetSnapshotCommand(Ref<AssetEditSession> session, String before, String after, String name = "Asset Edit")
+                : AssetEditCommand(std::move(session)), _before(std::move(before)), _after(std::move(after)), _name(std::move(name)) {}
             const String &ToString() const final { return _name; }
-
         protected:
-            bool ApplyEdit(bool is_redo) override
-            {
-                if (!is_redo && _initial_state_applied)
-                {
-                    _initial_state_applied = false;
-                    return true;
-                }
-                return ApplyAssetObjectSnapshot(_asset, _after);
-            }
-
-            bool UndoEdit() override
-            {
-                return ApplyAssetObjectSnapshot(_asset, _before);
-            }
-
+            bool ApplyEdit(bool is_redo) override { return !is_redo || ApplyAssetObjectSnapshot(_session, _after); }
+            bool UndoEdit() override { return ApplyAssetObjectSnapshot(_session, _before); }
         private:
             String _before;
             String _after;
             String _name;
-            bool _initial_state_applied = true;
         };
 #define DECLARE_COMMAND(name)                                             \
 public:                                                                   \

@@ -353,7 +353,8 @@ namespace Ailu::Tests
         struct Restore { bool _jobs; ~Restore() { g_engine_config.enable_graphics_job = _jobs; } } restore{previous_jobs};
         g_engine_config.enable_graphics_job = false;
         CapturedTextureNativeDetail::EndFrame(false);
-        auto *blit = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+        const auto defaults = Application::Get().GetRenderDefaults();
+        auto *blit = defaults ? defaults->BlitMaterial().get() : nullptr;
         RequirePool(blit && blit->GetShader() && blit->GetShader()->Compile(EShaderCompilePolicy::kForceCompile), "Typed preview shader compile failed");
         for (u16 pass = 2u; pass < 8u; ++pass) RequirePool(blit->IsReadyForDraw(pass), "Typed preview shader pass is not ready");
         std::ofstream observations(directory / "integer-bc-pixels.csv");

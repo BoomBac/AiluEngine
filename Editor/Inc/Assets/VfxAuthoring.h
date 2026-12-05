@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationTypes.h"
 #include "Vfx/VfxCodec.h"
 #include "Vfx/VfxTypes.h"
@@ -22,7 +22,7 @@ namespace Ailu::Editor::VfxAuthoring
     Result Validate(StringView json);
     bool ValidateResourceReferences(const VfxEffectDesc &description, String &error);
     Result ApplyPatch(const VfxEffectDesc &source, const AutomationArray &operations);
-    Result CommitPatch(Asset *asset, StringView patched_json, u64 expected_revision, u64 expected_snapshot_revision);
-    bool ReadDescription(const Asset &asset, VfxEffectDesc &out, String &error);
-    bool PublishDescription(Asset *asset, const VfxEffectDesc &description, u64 expected_revision, u64 expected_snapshot_revision, String &error);
+    Result CommitPatch(const Guid &guid, StringView patched_json, u64 expected_revision, u64 expected_snapshot_revision);
+    bool ReadDescription(const Guid &guid, VfxEffectDesc &out, String &error);
+    bool PublishDescription(const Guid &guid, const VfxEffectDesc &description, u64 expected_revision, u64 expected_snapshot_revision, String &error);
 }// namespace Ailu::Editor::VfxAuthoring

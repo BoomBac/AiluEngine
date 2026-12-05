@@ -8,7 +8,6 @@
 
 namespace Ailu
 {
-    class Asset;
     class Type;
     namespace Render { class RenderTexture; }
     namespace Editor

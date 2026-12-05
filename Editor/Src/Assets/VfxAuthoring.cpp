@@ -357,8 +357,8 @@ namespace Ailu::Editor::VfxAuthoring
                     const VfxRendererDesc &renderer = emitter._renderers[renderer_index];
                     if (!renderer._material_guid.IsEmpty())
                     {
-                        Asset *material = ResourceMgr::Get().GetAsset(renderer._material_guid);
-                        if (material == nullptr || material->Record()._type != Render::Material::StaticType())
+                        const auto material = ResourceMgr::Get().Database().Find(renderer._material_guid);
+                        if (!material || material->_type != Render::Material::StaticType())
                         {
                             error = std::format("emitters[{}].renderers[{}].material_guid must refer to a registered Material asset", emitter_index,
                                                 renderer_index);
@@ -367,8 +367,8 @@ namespace Ailu::Editor::VfxAuthoring
                     }
                     if (!renderer._texture_guid.IsEmpty())
                     {
-                        Asset *texture = ResourceMgr::Get().GetAsset(renderer._texture_guid);
-                        if (texture == nullptr || texture->Record()._type != Render::Texture2D::StaticType())
+                        const auto texture = ResourceMgr::Get().Database().Find(renderer._texture_guid);
+                        if (!texture || texture->_type != Render::Texture2D::StaticType())
                         {
                             error = std::format("emitters[{}].renderers[{}].texture_guid must refer to a registered Texture2D asset", emitter_index,
                                                 renderer_index);
@@ -402,21 +402,21 @@ namespace Ailu::Editor::VfxAuthoring
 
             EditorCommandResult Validate(EditorCommandContext &) override
             {
-                Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
-                if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+                const auto asset = ResourceMgr::Get().Database().Find(_asset_guid);
+                if (!asset || asset->_type != VfxAsset::StaticType())
                     return {false, "asset_not_found", "VFX asset no longer exists"};
-                const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(_asset_guid);
+                const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(_asset_guid);
                 if (!_has_executed)
                 {
-                    if (asset->GetRevision() != _expected_revision || handle.GetRevision() != _expected_snapshot_revision)
+                    if (ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision != _expected_revision || handle.GetRevision() != _expected_snapshot_revision)
                         return {false, "asset_revision_conflict", "VFX asset changed since the patch was prepared"};
                     return {true, {}, {}};
                 }
-                const VfxAsset *vfx = asset->As<VfxAsset>();
+                const VfxAsset *vfx = ResourceMgr::Get().GetRef<VfxAsset>(asset->_guid).get();
                 const VfxEffectDesc &expected = _is_undone ? _before : _after;
                 if (vfx == nullptr || EncodeVfxEffect(vfx->GetDescription()) != EncodeVfxEffect(expected))
                     return {false, "asset_revision_conflict", "VFX asset content changed outside this command stack"};
-                _expected_revision = asset->GetRevision();
+                _expected_revision = ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision;
                 _expected_snapshot_revision = handle.GetRevision();
                 return {true, {}, {}};
             }
@@ -428,29 +428,29 @@ namespace Ailu::Editor::VfxAuthoring
         private:
             EditorCommandResult Apply(const VfxEffectDesc &description, bool undone)
             {
-                Asset *asset = ResourceMgr::Get().GetAsset(_asset_guid);
-                if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+                const auto asset = ResourceMgr::Get().Database().Find(_asset_guid);
+                if (!asset || asset->_type != VfxAsset::StaticType())
                     return {false, "asset_not_found", "VFX asset no longer exists"};
-                const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(_asset_guid);
+                const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(_asset_guid);
                 u64 expected_revision = _expected_revision;
                 u64 expected_generation = _expected_snapshot_revision;
                 if (_has_executed)
                 {
-                    const VfxAsset *current = asset->As<VfxAsset>();
+                    const VfxAsset *current = ResourceMgr::Get().GetRef<VfxAsset>(asset->_guid).get();
                     const VfxEffectDesc &expected = _is_undone ? _before : _after;
                     if (current == nullptr || EncodeVfxEffect(current->GetDescription()) != EncodeVfxEffect(expected))
                         return {false, "asset_revision_conflict", "VFX asset content changed outside this command stack"};
-                    expected_revision = asset->GetRevision();
+                    expected_revision = ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision;
                     expected_generation = handle.GetRevision();
                 }
-                else if (asset->GetRevision() != expected_revision || handle.GetRevision() != expected_generation)
+                else if (ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision != expected_revision || handle.GetRevision() != expected_generation)
                     return {false, "asset_revision_conflict", "VFX asset changed since the patch was prepared"};
                 String error;
                 if (!ValidateResourceReferences(description, error)) return {false, "asset_reference_invalid", error};
-                auto candidate = MakeRef<VfxAsset>(asset->_p_obj->Name());
+                auto candidate = MakeRef<VfxAsset>(asset->_name);
                 candidate->SetDescription(description);
                 AssetEditPublication publication;
-                if (!ResourceMgr::Get().PublishEditedAsset(asset, std::static_pointer_cast<Object>(candidate), expected_revision, expected_generation, error,
+                if (!ResourceMgr::Get().Authoring().PublishEditedAsset(asset->_guid, std::static_pointer_cast<Object>(candidate), expected_revision, expected_generation, error,
                                                            BuildDependencies(description), &publication))
                     return {false, "asset_revision_conflict", error};
                 _expected_revision = publication._revision;
@@ -533,13 +533,14 @@ namespace Ailu::Editor::VfxAuthoring
         return result;
     }
 
-    Result CommitPatch(Asset *asset, StringView patched_json, u64 expected_revision, u64 expected_snapshot_revision)
+    Result CommitPatch(const Guid &guid, StringView patched_json, u64 expected_revision, u64 expected_snapshot_revision)
     {
-        if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+        const auto asset = ResourceMgr::Get().Database().Find(guid);
+        if (!asset || asset->_type != VfxAsset::StaticType())
             return Failure("invalid_asset_type", "asset is not a registered VFX asset");
         VfxEffectDesc before;
         String error;
-        if (!ReadDescription(*asset, before, error)) return Failure("vfx_asset_invalid", error);
+        if (!ReadDescription(asset->_guid, before, error)) return Failure("vfx_asset_invalid", error);
         VfxEffectDesc after;
         VfxCodecResult codec;
         if (!DecodeVfxEffect(patched_json, after, &codec))
@@ -548,7 +549,7 @@ namespace Ailu::Editor::VfxAuthoring
         if (!ValidateResourceReferences(after, error)) return Failure("asset_reference_invalid", error);
         auto publication = std::make_shared<AssetEditPublication>();
         auto command =
-                MakeScope<PatchCommand>(asset->GetGuid(), std::move(before), std::move(after), expected_revision, expected_snapshot_revision, publication);
+                MakeScope<PatchCommand>(asset->_guid, std::move(before), std::move(after), expected_revision, expected_snapshot_revision, publication);
         const EditorCommandResult applied = EditorCommandManager::Get().ExecuteCommand(std::move(command));
         if (!applied._success) return Failure(applied._error_code, applied._message);
         Result result;
@@ -558,9 +559,9 @@ namespace Ailu::Editor::VfxAuthoring
         result._new_snapshot_revision = publication->_snapshot_revision;
         return result;
     }
-    bool ReadDescription(const Asset &asset, VfxEffectDesc &out, String &error)
+    bool ReadDescription(const Guid &guid, VfxEffectDesc &out, String &error)
     {
-        const VfxAsset *vfx = asset.As<VfxAsset>();
+        const auto vfx = ResourceMgr::Get().GetRef<VfxAsset>(guid);
         if (vfx == nullptr)
         {
             error = "asset is not a VfxAsset";
@@ -576,9 +577,10 @@ namespace Ailu::Editor::VfxAuthoring
         return true;
     }
 
-    bool PublishDescription(Asset *asset, const VfxEffectDesc &description, u64 expected_revision, u64 expected_snapshot_revision, String &error)
+    bool PublishDescription(const Guid &guid, const VfxEffectDesc &description, u64 expected_revision, u64 expected_snapshot_revision, String &error)
     {
-        if (asset == nullptr || asset->Record()._type != VfxAsset::StaticType())
+        const auto asset = ResourceMgr::Get().Database().Find(guid);
+        if (!asset || asset->_type != VfxAsset::StaticType())
         {
             error = "asset is not a registered VFX asset";
             return false;
@@ -590,10 +592,10 @@ namespace Ailu::Editor::VfxAuthoring
             return false;
         }
         if (!ValidateResourceReferences(description, error)) return false;
-        auto candidate = MakeRef<VfxAsset>(asset->_p_obj->Name());
+        auto candidate = MakeRef<VfxAsset>(asset->_name);
         candidate->SetDescription(description);
         AssetEditPublication publication;
-        return ResourceMgr::Get().PublishEditedAsset(asset, std::static_pointer_cast<Object>(candidate), expected_revision, expected_snapshot_revision, error,
+        return ResourceMgr::Get().Authoring().PublishEditedAsset(asset->_guid, std::static_pointer_cast<Object>(candidate), expected_revision, expected_snapshot_revision, error,
                                                      BuildDependencies(description), &publication);
     }
 }// namespace Ailu::Editor::VfxAuthoring

@@ -49,8 +49,11 @@ namespace Ailu
                 for (const auto &[property_id, texture]: material->BoundTextures())
                 {
                     (void) property_id;
-                    if (texture != nullptr && !texture->IsReady())
+                    auto *bound_texture = texture.get();
+                    if (bound_texture != nullptr && !bound_texture->IsReady())
+                    {
                         return false;
+                    }
                 }
                 return true;
             }

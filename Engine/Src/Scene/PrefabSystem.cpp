@@ -230,7 +230,16 @@ namespace Ailu::SceneManagement
                     material = ResourceMgr::Get().GetRef<Material>(material_guid);
                 }
                 if (material == nullptr && mesh != nullptr)
-                    material = ResourceMgr::Get().GetEmbeddedMaterial(mesh, static_cast<u16>(index));
+                {
+                    const auto &imported = mesh->GetCacheMaterials();
+                    const auto source = std::find_if(imported.begin(), imported.end(), [index](const auto &entry) { return entry._slot == index; });
+                    if (source != imported.end())
+                    {
+                        const Guid owner_guid = ResourceMgr::Get().GetAssetGuid(mesh);
+                        const Guid child_guid(std::format("{}:EmbeddedMaterial:{}", owner_guid.ToString(), GetImportedMaterialLocalId(*source)));
+                        material = ResourceMgr::Get().GetRef<Material>(child_guid);
+                    }
+                }
                 if (material != nullptr)
                     materials.emplace_back(std::move(material));
             }

@@ -15,7 +15,6 @@
 
 namespace Ailu
 {
-    class Asset;
     class Event;
     class Window;
     class WidgetAsset;
@@ -294,7 +293,7 @@ namespace Ailu
             GameUIHandle AddInstance(Ref<Widget> widget, Ref<WidgetAsset> asset, const Guid &asset_guid,
                                      SceneManagement::Scene *scene, EGameUIOwnership ownership, EGameUILayer layer);
             void EnsureAssetReloadListener();
-            void OnAssetReloaded(Asset *asset);
+            void OnAssetReloaded(const Guid &guid);
             void ReleaseInstance(u32 index);
             void BindButtonChannels(Instance &instance);
             void ReleaseButtonChannels(Instance &instance);

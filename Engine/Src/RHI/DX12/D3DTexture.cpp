@@ -458,10 +458,10 @@ namespace Ailu::RHI::DX12
     {
         if (_mipmap_count <= 1) return;
         auto cmd = CommandBufferPool::Get("MipmapGen2D");
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = GraphicsContext::Get().MipmapShader();
         if (s_mipmap_gen == nullptr)
             return;
-        static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
+        const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         s_mipmap_gen->SetInt("SrcMipLevel", 0);
         s_mipmap_gen->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
         s_mipmap_gen->SetBool("IsSRGB", sRGB());
@@ -651,10 +651,9 @@ namespace Ailu::RHI::DX12
     {
         if (_p_mipmapgen_cs0 == nullptr)
         {
-            _p_mipmapgen_cs0 =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
-            _p_mipmapgen_cs1 =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+            const auto shader_handle = GraphicsContext::Get().MipmapShaderHandle();
+            _p_mipmapgen_cs0.SetGuid(shader_handle.ReadState()._guid);
+            _p_mipmapgen_cs1.SetGuid(shader_handle.ReadState()._guid);
         }
         _mipmap_gen_3d_kernel = _p_mipmapgen_cs0->FindKernel("MipmapGen3D");
     }
@@ -1026,10 +1025,10 @@ namespace Ailu::RHI::DX12
         if (cmd == nullptr)
             return;
         cmd->RequireState(this, D3DConvertUtils::ToALResState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = GraphicsContext::Get().MipmapShader();
         if (s_mipmap_gen == nullptr)
             return;
-        static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
+        const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         GenerateMipmap(cmd, 0u, std::min<u16>(_mipmap_count > 1u ? _mipmap_count - 1u : 0u, 4u));
         if (_mipmap_count > 5u)
         {
@@ -1046,10 +1045,10 @@ namespace Ailu::RHI::DX12
 
         output_mip_count = std::min<u16>(output_mip_count, 4u);
         output_mip_count = std::min<u16>(output_mip_count, _mipmap_count - source_mip - 1u);
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = GraphicsContext::Get().MipmapShader();
         if (s_mipmap_gen == nullptr)
             return;
-        static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
+        const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         for (int i = 1; i < 7; i++)
         {
             s_mipmap_gen->SetInt("SrcMipLevel", source_mip);

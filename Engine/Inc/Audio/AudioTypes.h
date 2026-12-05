@@ -3,6 +3,7 @@
 #define __AUDIO_TYPES_H__
 
 #include "Audio/AudioHandle.h"
+#include "Framework/Core/SmartPtr.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Core/String.h"
@@ -13,6 +14,7 @@
 
 namespace Ailu
 {
+    class AudioClip;
     AENUM()
     enum class EAudioLoadMode
     {
@@ -89,6 +91,7 @@ namespace Ailu
     struct AILU_API BackendVoiceCreateInfo
     {
         Guid _clip;
+        Ref<AudioClip> _clip_snapshot;
         EAudioBus _bus = EAudioBus::kSfx;
         Vector3f _position = Vector3f::kZero;
         Vector3f _velocity = Vector3f::kZero;

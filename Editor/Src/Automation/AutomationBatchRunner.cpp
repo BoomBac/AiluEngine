@@ -3241,7 +3241,7 @@ return script
                         ResourceMgr::GetResSysPath("project://Sprites/M4Blocked.alasset");
                     const bool leaked_asset = std::filesystem::exists(script_asset_path) ||
                                               std::filesystem::exists(script_source_path) ||
-                                              ResourceMgr::Get().GetAsset("project://Scripts/M4Rollback.alasset") != nullptr;
+                                              ResourceMgr::Get().Database().Find("project://Scripts/M4Rollback.alasset").has_value();
                     const bool leaked_entity =
                         FindEntityGuidByName(BatchScene(), "Rollback Player").IsValid();
                     const bool blocked_preserved = std::filesystem::is_directory(blocked_path);

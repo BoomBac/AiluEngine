@@ -51,7 +51,7 @@ namespace
         config._mount_project = true;
         config._mount_editor = false;
         config._cpu_only = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0 && ResourceMgr::Get().SaveAssetDB(EAssetDomain::kProject),
+        Require(ResourceMgr::Get().Initialize(config) == 0 && ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject),
                 "real CPU-only ResourceMgr initialized with a normal project index");
     }
 
@@ -81,7 +81,7 @@ namespace
 
     bool Near(f32 left, f32 right) { return std::abs(left - right) < 0.0001f; }
 
-    Asset *RegisterMeshMetadata(const String &uri, const Type *type)
+    Guid RegisterMeshMetadata(const String &uri, const Type *type)
     {
         MeshAssetDocument document;
         const Guid guid = Guid::Generate();
@@ -93,9 +93,9 @@ namespace
         JsonArchive archive;
         for (const auto &property : document.GetType()->GetProperties()) property.Serialize(&document, archive);
         Require(archive.Save(path.wstring()), "real MeshAssetDocument fixture saved with its concrete reflected type");
-        Asset *asset = ResourceMgr::Get().RegisterAsset(MakeScope<Asset>(guid, type, uri), false);
-        Require(asset != nullptr && asset->_p_obj == nullptr, "Mesh metadata fixture registered without instantiating Mesh or SkeletonMesh");
-        return asset;
+        const auto asset = ResourceMgr::Get().Authoring().RegisterDocument(uri, type);
+        Require(asset._success && !ResourceMgr::Get().GetRef<Object>(guid), "Mesh metadata fixture registered without instantiating Mesh or SkeletonMesh");
+        return asset._guid;
     }
 }
 
@@ -123,16 +123,16 @@ int wmain(int argc, wchar_t **argv)
         const String page_a_uri = "project://Widgets/PageA.alasset";
         const String page_b_uri = "project://Widgets/PageB.alasset";
         const String input_uri = "project://Input/Actions.alasset";
-        const auto page_a = resources.CreateAndSaveAsset(page_a_uri, MakeRef<WidgetAsset>("PageA"));
-        const auto page_b = resources.CreateAndSaveAsset(page_b_uri, MakeRef<WidgetAsset>("PageB"));
-        const auto input = resources.CreateAndSaveAsset(input_uri, MakeRef<InputActionAsset>("Actions"));
+        const auto page_a = resources.Authoring().CreateAndSave(page_a_uri, MakeRef<WidgetAsset>("PageA"));
+        const auto page_b = resources.Authoring().CreateAndSave(page_b_uri, MakeRef<WidgetAsset>("PageB"));
+        const auto input = resources.Authoring().CreateAndSave(input_uri, MakeRef<InputActionAsset>("Actions"));
         Require(page_a._success && page_b._success && input._success, "real Widget and Input targets created through common asset authoring");
-        const Guid page_a_guid = page_a._asset->GetGuid();
-        const Guid page_b_guid = page_b._asset->GetGuid();
-        const Guid input_guid = input._asset->GetGuid();
-        Asset *skinned_mesh = RegisterMeshMetadata("project://Meshes/Skinned.alasset", Render::SkeletonMesh::StaticType());
-        Asset *static_mesh = RegisterMeshMetadata("project://Meshes/Static.alasset", Render::Mesh::StaticType());
-        Require(resources.SaveAssetDB(EAssetDomain::kProject), "Mesh metadata-only targets use the ordinary persistent project index");
+        const Guid page_a_guid = page_a._guid;
+        const Guid page_b_guid = page_b._guid;
+        const Guid input_guid = input._guid;
+        const Guid skinned_mesh = RegisterMeshMetadata("project://Meshes/Skinned.alasset", Render::SkeletonMesh::StaticType());
+        const Guid static_mesh = RegisterMeshMetadata("project://Meshes/Static.alasset", Render::Mesh::StaticType());
+        Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "Mesh metadata-only targets use the ordinary persistent project index");
         ScriptSystem::Init();
         auto &scripts = ScriptSystem::Get();
         Require(scripts.Initialize() == 0 && scripts.IsEnabled(), "real Lua ScriptSystem initialized without Application or a GPU scene");
@@ -163,8 +163,8 @@ reference_top_level_counter = 0
                                   "assert(not pcall(function() SkeletonMesh('project://Meshes/Static.alasset') end))\n",
                                   "derived_mesh_factories"),
                 "Lua Mesh factory accepts SkeletonMesh metadata while the reverse SkeletonMesh-to-Mesh assignment is rejected");
-        Require(ScriptAssetValue::FromReference("Mesh", "project://Meshes/Skinned.alasset")._guid == skinned_mesh->GetGuid() &&
-                skinned_mesh->_p_obj == nullptr && static_mesh->_p_obj == nullptr,
+        Require(ScriptAssetValue::FromReference("Mesh", "project://Meshes/Skinned.alasset")._guid == skinned_mesh &&
+                !resources.GetRef<Object>(skinned_mesh) && !resources.GetRef<Object>(static_mesh),
                 "native base Mesh reference retains the concrete SkeletonMesh GUID without loading either mesh");
         Require(ScriptAssetValue::FromReference("WidgetAsset", page_a_uri)._guid == page_a_guid &&
                 ScriptAssetValue::FromReference("InputActionAsset", input_guid.ToString())._guid == input_guid,
@@ -219,10 +219,10 @@ return M
                 "fixture is valid Lua, including its unexecuted top-level error");
         Require(scripts.GetGlobalInt("reference_top_level_counter", -1) == 0, "compile-only validation leaves the top-level counter untouched");
         Write(source_path, initial_source);
-        const auto script = resources.CreateAndSaveAsset("project://Scripts/Defaults.alasset", MakeRef<ScriptAsset>("project://Scripts/Defaults.lua"));
+        const auto script = resources.Authoring().CreateAndSave("project://Scripts/Defaults.alasset", MakeRef<ScriptAsset>("project://Scripts/Defaults.lua"));
         Require(script._success && scripts.GetGlobalInt("reference_top_level_counter", -1) == 0,
                 "common Script asset creation derives references without running source top-level code");
-        ECS::ScriptComponent component(script._asset->GetGuid());
+        ECS::ScriptComponent component(script._guid);
         ECS::ScriptPropertyData legacy;
         legacy._name = "legacy_page";
         legacy._type = ECS::EScriptPropertyType::kAsset;

@@ -1,7 +1,6 @@
 #include "Framework/Script/ScriptInput.h"
 #include "Framework/Script/ScriptSystem.h"
 
-#include "Assets/Asset.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"

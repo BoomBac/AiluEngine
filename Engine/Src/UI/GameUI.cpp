@@ -1433,27 +1433,30 @@ namespace Ailu::UI
             return;
         if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
         {
-            _asset_reload_listener_id = resources->AddAssetReloadedListener([this](Asset *asset)
+            _asset_reload_listener_id = resources->AddAssetReloadedListener([this](const Guid &guid)
             {
-                OnAssetReloaded(asset);
+                OnAssetReloaded(guid);
             });
         }
     }
 
-    void GameUIService::OnAssetReloaded(Asset *asset)
+    void GameUIService::OnAssetReloaded(const Guid &guid)
     {
-        if (_is_shutting_down || asset == nullptr || asset->GetGuid().IsEmpty())
+        if (_is_shutting_down || guid.IsEmpty())
             return;
-        if (asset->Record()._type == Render::Texture2D::StaticType())
+        const auto asset = ResourceMgr::Get().Database().Find(guid);
+        if (!asset)
+            return;
+        if (asset->_type == Render::Texture2D::StaticType())
         {
-            if (!asset->Record()._uri.empty())
-                _bound_textures.erase(asset->Record()._uri);
+            if (!asset->_uri.empty())
+                _bound_textures.erase(asset->_uri);
             return;
         }
-        if (asset->Record()._type != WidgetAsset::StaticType())
+        if (asset->_type != WidgetAsset::StaticType())
             return;
 
-        const Guid reloaded_guid = asset->GetGuid();
+        const Guid reloaded_guid = asset->_guid;
         bool rebuild_auto_hud = _auto_scene != nullptr && _auto_scene->GameUIAssetGuid() == reloaded_guid;
         Vector<u32> stale_indices;
         for (u32 index = 0u; index < _instances.size(); ++index)

@@ -1,7 +1,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "Ext/stb/stb_image_write.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
@@ -96,9 +96,9 @@ namespace
         Require(decoded, codec_result._message);
         auto effect = MakeRef<VfxAsset>(String(asset_uri));
         effect->SetDescription(std::move(description));
-        const auto created = ResourceMgr::Get().CreateAndSaveAsset(String(asset_uri), effect);
-        Require(created._success && created._asset != nullptr, created._message.empty() ? "could not save VFX fixture asset" : created._message);
-        return created._asset->AsRef<VfxAsset>();
+        const auto created = ResourceMgr::Get().Authoring().CreateAndSave(String(asset_uri), effect);
+        Require(created._success && !created._guid.IsEmpty(), created._message.empty() ? "could not save VFX fixture asset" : created._message);
+        return ResourceMgr::Get().GetRef<VfxAsset>(created._guid);
     }
 
     struct FixtureAssets
@@ -147,16 +147,16 @@ namespace
 
     void SaveScene(SceneManagement::Scene &scene)
     {
-        const auto result = ResourceMgr::Get().CreateAndSaveAsset("project://Scenes/VfxPipelineSmoke.almap", scene.SharedFromThis());
-        Require(result._success && result._asset != nullptr, result._message.empty() ? "could not save VFX fixture scene" : result._message);
-        Require(ResourceMgr::Get().SaveAssetDB(EAssetDomain::kProject), "could not persist isolated VFX project asset index");
+        const auto result = ResourceMgr::Get().Authoring().CreateAndSave("project://Scenes/VfxPipelineSmoke.almap", scene.SharedFromThis());
+        Require(result._success && !result._guid.IsEmpty(), result._message.empty() ? "could not save VFX fixture scene" : result._message);
+        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "could not persist isolated VFX project asset index");
     }
 
     void UnregisterFixtureAsset(StringView asset_uri)
     {
-        Asset *asset = ResourceMgr::Get().GetAsset(asset_uri);
-        Require(asset != nullptr, "saved VFX pipeline fixture asset was not registered");
-        ResourceMgr::Get().UnRegisterAsset(asset);
+        const auto asset = ResourceMgr::Get().Database().Find(asset_uri);
+        Require(asset.has_value(), "saved VFX pipeline fixture asset was not registered");
+        ResourceMgr::Get().Unregister(asset->_guid);
     }
 
     CaptureResult Capture(RenderTexture *texture, const fs::path &output_dir, StringView name)

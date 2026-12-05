@@ -4,7 +4,6 @@
 #include "Framework/Math/Transform.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
-#include "Assets/Asset.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
@@ -498,24 +497,22 @@ namespace Ailu
         if (resources == nullptr || reference.find('\0') != String::npos)
             throw std::invalid_argument("Script asset reference cannot be resolved: " + reference);
 
-        const Asset *asset = nullptr;
         if (reference.find("://") != String::npos)
         {
             String uri;
-            if (ResourceMgr::TryNormalizeAssetUri(reference, uri)) asset = resources->GetAsset(uri);
-            if (asset != nullptr && IsTypeCompatible(asset_type, asset->Record()._type))
-                value._guid = asset->GetGuid();
+            if (ResourceMgr::TryNormalizeAssetUri(reference, uri))
+            {
+                const auto record = resources->Database().Find(uri);
+                if (record && IsTypeCompatible(asset_type, record->_type))
+                    value._guid = record->_guid;
+            }
         }
         else
         {
             const Guid guid(reference);
-            const String &uri = resources->GuidToAssetPath(guid);
-            asset = uri.empty() ? nullptr : resources->GetAsset(uri);
-            if (asset != nullptr && asset->GetGuid() == guid && IsTypeCompatible(asset_type, asset->Record()._type))
+            const auto record = resources->Database().Find(guid);
+            if (record && IsTypeCompatible(asset_type, record->_type))
                 value._guid = guid;
-            else if (asset != nullptr)
-                for (const auto &sub_asset : resources->GetSubAssets(expected_type))
-                    if (sub_asset._guid == guid) { value._guid = guid; break; }
         }
         if (value._guid.IsEmpty()) throw std::invalid_argument("Missing or incompatible " + asset_type + " reference: " + reference);
         return value;

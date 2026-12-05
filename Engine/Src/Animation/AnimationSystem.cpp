@@ -173,7 +173,7 @@ namespace Ailu::ECS
             return nullptr;
 
         ResourceMgr &resource_mgr = ResourceMgr::Get();
-        AssetHandle<AnimationClip> handle = resource_mgr.GetOrCreateAssetHandle<AnimationClip>(clip_id);
+        AssetHandle<AnimationClip> handle = resource_mgr.GetAssetHandle<AnimationClip>(clip_id);
         Ref<const AnimationClip> loaded_clip = handle.Resolve();
         if (loaded_clip == nullptr)
         {

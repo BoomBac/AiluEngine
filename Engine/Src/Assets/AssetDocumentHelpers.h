@@ -42,6 +42,29 @@ namespace Ailu::AssetDocumentInternal
         return true;
     }
 
+    template<typename TDocument>
+    String SerializeAssetDocument(TDocument &document)
+    {
+        const Type *type = document.GetType();
+        if (type == nullptr)
+        {
+            return {};
+        }
+        JsonArchive archive;
+        if constexpr (Serializable<TDocument>)
+        {
+            document.Serialize(archive);
+        }
+        else
+        {
+            for (auto &property : type->GetProperties())
+            {
+                property.Serialize(&document, archive);
+            }
+        }
+        return archive.SaveToString();
+    }
+
     inline String MakeStoredExternalAssetPath(const String &external_asset_path, StringView owner_uri)
     {
         if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path))

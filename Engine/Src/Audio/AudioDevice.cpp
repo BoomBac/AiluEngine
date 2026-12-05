@@ -113,11 +113,24 @@ namespace Ailu
 
     AudioHandle AudioDevice::Play(const Guid &clip, const AudioPlayOptions &options)
     {
-        if (!_initialized || clip == Guid::EmptyGuid())
+        return PlayClip(clip, {}, options);
+    }
+
+    AudioHandle AudioDevice::Play(Ref<AudioClip> clip, const AudioPlayOptions &options)
+    {
+        return PlayClip(Guid::EmptyGuid(), std::move(clip), options);
+    }
+
+    AudioHandle AudioDevice::PlayClip(const Guid &clip, Ref<AudioClip> snapshot, const AudioPlayOptions &options)
+    {
+        if (!_initialized || (clip.IsEmpty() && !snapshot))
+        {
             return AudioHandle::Invalid();
+        }
 
         AudioVoice voice;
         voice._clip = clip;
+        voice._clip_snapshot = std::move(snapshot);
         voice._owner = options._owner;
         voice._bus = options._bus;
         voice._base_volume = std::max(options._volume, 0.0f);
@@ -142,6 +155,7 @@ namespace Ailu
 
         BackendVoiceCreateInfo create_info;
         create_info._clip = clip;
+        create_info._clip_snapshot = allocated->_clip_snapshot;
         create_info._bus = allocated->_bus;
         create_info._position = allocated->_position;
         create_info._velocity = allocated->_velocity;

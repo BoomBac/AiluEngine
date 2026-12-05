@@ -264,8 +264,10 @@ namespace Ailu::SceneManagement
         _dirty = true;
         _tlas_dirty = true;
         //编辑行为（MarkEdited / TouchStructure）均汇聚于此；由 Editor 驱动时才标记所属 Asset。
-        //运行时 Scene 副本不会被注册为 Asset，GetLinkedAsset 返回 nullptr 自动规避。
-        ResourceMgr::Get().MarkAssetDirty(this);
+        // Runtime Scene copies are not registered assets and have no catalog edit revision.
+        const Guid asset_guid = ResourceMgr::Get().GetAssetGuid(this);
+        if (!asset_guid.IsEmpty())
+            ResourceMgr::Get().Authoring().MarkModified(asset_guid);
     }
 
     void Scene::TouchStructure()

@@ -94,7 +94,7 @@ namespace Ailu
             }
 
             void CreateMaterialPropWidget(UIElement *root, Render::ShaderPropertyInfo &prop, Render::Material *obj,
-                                          Vector<MaterialPropertyBinding> &bindings)
+                                          Vector<MaterialPropertyBinding> &bindings, const std::function<void()> &on_changed)
             {
                 HorizontalBox *value_box = nullptr;
                 Editor::AddPropertyRow(root, prop._prop_name, &value_box);
@@ -106,6 +106,7 @@ namespace Ailu
                 {
                     auto &binding = bindings.emplace_back();
                     binding._material = obj;
+                    binding._snapshot = std::dynamic_pointer_cast<Render::Material>(obj->SharedFromThis());
                     binding._property_id = property_id;
                     binding._input = input;
                     binding._slider = slider;
@@ -130,18 +131,18 @@ namespace Ailu
                     input->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
                             .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kAuto).Size({kPropNumberWidth, 0.0f});
                     input->SetContent(std::format("{:.2f}", prop.GetValue<f32>()));
-                    input->_on_content_changed += [property_id, obj, slider](String content)
+                    input->_on_content_changed += [property_id, obj, slider, on_changed](String content)
                     {
                         if (auto opt = StringUtils::ParseFloat(content); opt.has_value())
                         {
                             obj->SetFloat(property_id, opt.value());
-                            ResourceMgr::Get().MarkAssetDirty(obj);
+                            on_changed();
                             slider->SetValue(opt.value(), false);
                         }
                     };
-                    slider->_on_value_change += [property_id, obj, input](f32 v) {
+                    slider->_on_value_change += [property_id, obj, input, on_changed](f32 v) {
                         obj->SetFloat(property_id, v);
-                        ResourceMgr::Get().MarkAssetDirty(obj);
+                        on_changed();
                         input->SetContent(std::format("{:.2f}", v), false);
                     };
                     subscribe(input, slider, nullptr, nullptr);
@@ -152,12 +153,12 @@ namespace Ailu
                     input->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
                             .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
                     input->SetContent(std::format("{:.2f}", prop.GetValue<f32>()));
-                    input->_on_content_changed += [property_id, obj](String content)
+                    input->_on_content_changed += [property_id, obj, on_changed](String content)
                     {
                         if (auto opt = StringUtils::ParseFloat(content); opt.has_value())
                         {
                             obj->SetFloat(property_id, opt.value());
-                            ResourceMgr::Get().MarkAssetDirty(obj);
+                            on_changed();
                         }
                     };
                     subscribe(input, nullptr, nullptr, nullptr);
@@ -169,16 +170,16 @@ namespace Ailu
                             .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
                     UpdateEditorColorButton(btn, prop.GetValue<Vector4f>());
                     btn->SetText(FormatColorButtonText(prop.GetValue<Vector4f>(), true));
-                    btn->OnMouseClick() += [property_id, obj, btn](UIEvent &e)
+                    btn->OnMouseClick() += [property_id, obj, btn, on_changed](UIEvent &e)
                     {
                         auto *property = obj->GetShaderProperty(property_id);
                         if (property == nullptr)
                             return;
                         ShowEditorColorPicker(e._current_target, Color(property->GetValue<Vector4f>()),
-                            std::format("ColorPicker_{}", property_id), [property_id, obj, btn](Color color)
+                            std::format("ColorPicker_{}", property_id), [property_id, obj, btn, on_changed](Color color)
                         {
                             obj->SetVector(property_id, color);
-                            ResourceMgr::Get().MarkAssetDirty(obj);
+                            on_changed();
                         });
                     };
                     subscribe(nullptr, nullptr, btn, nullptr);
@@ -193,17 +194,17 @@ namespace Ailu
                         dropdown->SetSelectedGuid(ResourceMgr::Get().GetAssetGuid(texture));
                     if (texture != nullptr && ResourceMgr::Get().GetAssetGuid(texture).IsEmpty())
                         dropdown->SetUnregisteredSelectionLabel(std::format("Runtime: {}", texture->Name()));
-                    dropdown->_on_object_asset_selected += [property_id, obj](Asset *, Object *selected, const Guid &)
+                    dropdown->_on_object_asset_selected += [property_id, obj, on_changed](const Guid &, const Ref<Object> &selected)
                     {
-                        obj->SetTexture(property_id, dynamic_cast<Render::Texture2D *>(selected));
-                        ResourceMgr::Get().MarkAssetDirty(obj);
+                        obj->SetTexture(property_id, dynamic_cast<Render::Texture2D *>(selected.get()));
+                        on_changed();
                     };
                     subscribe(nullptr, nullptr, nullptr, dropdown);
                 }
             }
 
             void BuildMaterialSettings(UIElement *root, const Ref<Render::Material> &material,
-                                       Vector<MaterialPropertyBinding> &bindings)
+                                       Vector<MaterialPropertyBinding> &bindings, const std::function<void()> &on_changed)
             {
                 if (root == nullptr || material == nullptr)
                     return;
@@ -211,13 +212,14 @@ namespace Ailu
                 auto surface_dropdown = Editor::AddDropdownRow(root, "Surface Type",
                     Vector<String>{"Opaque", "Transparent", "Alpha Test"});
                 surface_dropdown->SetSelectedIndex(static_cast<i32>(material->SurfaceType()));
-                surface_dropdown->_on_selected_changed += [material](i32 idx)
+                surface_dropdown->_on_selected_changed += [material, on_changed](i32 idx)
                 {
                     material->SurfaceType(static_cast<Render::ESurfaceType>(idx));
-                    ResourceMgr::Get().MarkAssetDirty(material.get());
+                    on_changed();
                 };
                 auto &surface_binding = bindings.emplace_back();
                 surface_binding._material = material.get();
+                surface_binding._snapshot = material;
                 surface_binding._property_id = Render::Material::SurfacePropertyId();
                 surface_binding._dropdown = surface_dropdown;
                 surface_binding._subscription = material->_on_property_changed.Subscribe(
@@ -230,13 +232,13 @@ namespace Ailu
 
                 auto cull_dropdown = Editor::AddDropdownRow(root, "Cull Mode", Vector<String>{"Off", "Front", "Back"});
                 cull_dropdown->SetSelectedIndex(static_cast<i32>(material->GetCullMode()));
-                cull_dropdown->_on_selected_changed += [material](i32 idx)
+                cull_dropdown->_on_selected_changed += [material, on_changed](i32 idx)
                 {
                     material->SetCullMode(static_cast<Render::ECullMode>(idx));
-                    ResourceMgr::Get().MarkAssetDirty(material.get());
+                    on_changed();
                 };
                 for (auto &prop : material->GetShaderProperty())
-                    CreateMaterialPropWidget(root, *prop, material.get(), bindings);
+                    CreateMaterialPropWidget(root, *prop, material.get(), bindings, on_changed);
             }
         }// namespace
 
@@ -260,11 +262,11 @@ namespace Ailu
                         ? std::format("Runtime: {}", tag->_name)
                         : std::format("Runtime: {}", comp->_p_mesh->Name()));
                 }
-                dropdown->_on_object_asset_selected += [comp, request_rebuild](Asset *, Object *selected, const Guid &)
+                dropdown->_on_object_asset_selected += [comp, request_rebuild](const Guid &, const Ref<Object> &selected)
                 {
                     comp->_p_mesh = selected == nullptr ? nullptr :
-                        std::dynamic_pointer_cast<TMesh>(selected->SharedFromThis());
-                    comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected);
+                        std::dynamic_pointer_cast<TMesh>(selected);
+                    comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected.get());
                     SceneMgr::Get().MarkCurSceneDirty();
                     if (request_rebuild)
                         request_rebuild();
@@ -330,21 +332,37 @@ namespace Ailu
                         material_dropdown->SetUnregisteredSelectionLabel(
                             std::format("Runtime: {}", material->Name()));
                     material_dropdown->_on_object_asset_selected += [comp, slot_index, request_rebuild]
-                        (Asset *, Object *selected, const Guid &)
+                        (const Guid &, const Ref<Object> &selected)
                     {
                         if (comp->_p_mats.size() <= slot_index)
                             comp->_p_mats.resize(slot_index + 1u);
                         comp->_p_mats[slot_index] = selected == nullptr ? nullptr :
-                            std::dynamic_pointer_cast<Render::Material>(selected->SharedFromThis());
+                            std::dynamic_pointer_cast<Render::Material>(selected);
                         if (comp->_material_guids.size() <= slot_index)
                             comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
                         comp->_material_guids[slot_index] = selected == nullptr ? Guid::EmptyGuid() :
-                            ResourceMgr::Get().GetAssetGuid(selected);
+                            ResourceMgr::Get().GetAssetGuid(selected.get());
                         SceneMgr::Get().MarkCurSceneDirty();
                         if (request_rebuild)
                             request_rebuild();
                     };
-                    BuildMaterialSettings(materials_content, material, bindings);
+                    const auto edit_session = selected_guid.IsEmpty() ? nullptr : ResourceMgr::Get().Authoring().BeginEdit(selected_guid);
+                    auto editable = edit_session ? std::dynamic_pointer_cast<Render::Material>(edit_session->_working) : material;
+                    const auto on_changed = [edit_session, comp, slot_index, request_rebuild]()
+                    {
+                        if (!edit_session)
+                            return;
+                        String error;
+                        if (!ResourceMgr::Get().Authoring().PublishEdit(*edit_session, error))
+                        {
+                            LOG_ERROR("Inspector material publication failed: {}", error);
+                            return;
+                        }
+                        comp->_p_mats[slot_index] = ResourceMgr::Get().GetRef<Render::Material>(edit_session->_guid);
+                        if (request_rebuild)
+                            request_rebuild();
+                    };
+                    BuildMaterialSettings(materials_content, editable, bindings, on_changed);
                 }
             }
         }

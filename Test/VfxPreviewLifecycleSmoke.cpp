@@ -265,20 +265,20 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             ResourceMgr &resources = ResourceMgr::Get();
             Require(resources.HasMountedDomain(EAssetDomain::kEngine), "Engine resources are not mounted before project handoff");
             Require(resources.HasMountedDomain(EAssetDomain::kProject), "first project asset domain is not mounted");
-            AssetOperationResult registered = resources.RegisterAssetDocument(kFixtureVfxUri, VfxAsset::StaticType());
-            Require(registered._success && registered._asset != nullptr, "first project VFX fixture did not load");
-            _asset_guid = registered._asset->GetGuid();
+            AssetOperationResult registered = resources.Authoring().RegisterDocument(kFixtureVfxUri, VfxAsset::StaticType());
+            Require(registered._success && !registered._guid.IsEmpty(), "first project VFX fixture did not load");
+            _asset_guid = registered._guid;
 
             {
                 const Ref<VfxAsset> asset = resources.Load<VfxAsset>(_asset_guid);
                 Require(asset != nullptr, "projection regression fixture asset did not load");
-                const auto handle = resources.GetOrCreateAssetHandle<VfxAsset>(_asset_guid);
+                const auto handle = resources.GetAssetHandle<VfxAsset>(_asset_guid);
                 VfxPreviewSettings settings;
                 settings._width = settings._height = 256u;
                 settings._camera_auto_fit = false;
                 settings._camera_fov = 45.0f;
                 String error;
-                auto preview = VfxPreview::Create(_asset_guid, registered._asset->GetRevision(), asset, handle.GetRevision(), settings, error);
+                auto preview = VfxPreview::Create(_asset_guid, resources.Authoring().EditState(registered._guid)._revision, asset, handle.GetRevision(), settings, error);
                 Require(preview != nullptr, error.empty() ? "projection regression preview did not initialize" : error);
                 const auto require_projection_aspect = [&preview](f32 expected_aspect)
                 {
@@ -485,8 +485,8 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             Require(main_camera != nullptr, "project B fixture scene has no main camera");
             Render::Camera::sMain = main_camera;
             Render::Camera::sCurrent = main_camera;
-            const AssetOperationResult loaded = resources.RegisterAssetDocument(kFixtureVfxUri, VfxAsset::StaticType());
-            Require(loaded._success && loaded._asset != nullptr && loaded._asset->GetGuid() == _asset_guid,
+            const AssetOperationResult loaded = resources.Authoring().RegisterDocument(kFixtureVfxUri, VfxAsset::StaticType());
+            Require(loaded._success && !loaded._guid.IsEmpty() && loaded._guid == _asset_guid,
                     "project B did not load its own copy of the same fixture VFX identity");
             Record("project_b_scene_guid", AutomationValue(opened_scene->AssetGuid().ToString()));
             Record("project_b_scene_edit_revision", AutomationValue(opened_scene->EditRevision()));

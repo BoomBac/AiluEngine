@@ -1896,6 +1896,13 @@ add_custom_command(TARGET TextureExternalDecodeSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets TextureExternalDecodeSmoke)
 
+add_executable(AssetRegistrySmoke EXCLUDE_FROM_ALL AssetRegistrySmoke.cpp)
+ailu_configure_test_target(AssetRegistrySmoke)
+add_custom_command(TARGET AssetRegistrySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetRegistrySmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetRegistrySmoke)
+
 add_executable(ResourceRegistrationSmoke EXCLUDE_FROM_ALL ResourceRegistrationSmoke.cpp)
 ailu_configure_test_target(ResourceRegistrationSmoke)
 add_custom_command(TARGET ResourceRegistrationSmoke POST_BUILD
@@ -2001,3 +2008,15 @@ foreach(target IN ITEMS AssetDatabaseSmoke AssetReferencesSmoke AssetCatalogFixt
         VERBATIM)
     add_dependencies(ailu_test_targets ${target})
 endforeach()
+
+# Focused M2 asset acceptance compilation; native runs remain explicit and use isolated F-drive fixtures.
+set(asset_system_m2_build_targets AssetRegistrySmoke AssetDatabaseSmoke AssetReferencesSmoke AssetCatalogFixtureSmoke
+    ResourceRegistrationSmoke AssetPersistenceSmoke AssetPathSmoke AssetImportEncodingSmoke AssetMigrationSmoke
+    ScriptDeclarationSmoke ScriptDependencySmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke
+    ScriptRegression BuildAssetGraphSmoke CookPipelineSmoke ShaderCookUriSmoke WidgetAssetValidationSmoke WidgetAuthoringSmoke MemoryTelemetrySmoke)
+foreach(target IN ITEMS EngineRuntimeBaseSmoke NativeSdkConsumer)
+    if(TARGET ${target})
+        list(APPEND asset_system_m2_build_targets ${target})
+    endif()
+endforeach()
+add_custom_target(asset_system_m2_acceptance_targets DEPENDS ${asset_system_m2_build_targets})

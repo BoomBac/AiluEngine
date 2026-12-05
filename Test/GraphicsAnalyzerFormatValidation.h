@@ -4,6 +4,7 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/Camera.h"
 #include "Render/Material.h"
+#include "Render/RenderDefaults.h"
 #include "Render/Shader.h"
 #include "RHI/Device.h"
 #include "../Engine/Src/Render/RenderGraph/RenderGraphTextureDebugger.h"
@@ -523,7 +524,8 @@ namespace Ailu::Tests
         Application::Get().SetMultiThreadRendering(false);
         g_engine_config.enable_graphics_job = false;
         CapturedTextureNativeDetail::EndFrame(false);
-        auto *blit = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+        const auto defaults = Application::Get().GetRenderDefaults();
+        auto *blit = defaults ? defaults->BlitMaterial().get() : nullptr;
         RequirePool(blit && blit->GetShader() && blit->GetShader()->Compile(EShaderCompilePolicy::kForceCompile),
             "Production live format preview shader failed to compile");
         RequirePool(blit->IsReadyForDraw(2u) && blit->IsReadyForDraw(3u), "Production live 2D/array format preview shader pass is not ready");

@@ -6,6 +6,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/String.h"
 #include "Framework/Math/ALMath.hpp"
+#include "Framework/Math/Guid.h"
 #include "Scene/Entity.h"
 
 #include <filesystem>
@@ -16,7 +17,6 @@ namespace Ailu
 {
     namespace fs = std::filesystem;
 
-    class Asset;
 
     namespace Render
     {
@@ -54,13 +54,13 @@ namespace Ailu
         class AssetBrowserOperations
         {
         public:
-            bool RenameAsset(Asset *asset, const String &new_name);
+            bool RenameAsset(Guid asset, const String &new_name);
             bool RenameFolder(const fs::path &folder, const String &new_name);
-            bool DeleteAsset(Asset *asset);
+            bool DeleteAsset(Guid asset);
             bool DeleteFolder(const fs::path &folder);
             bool CreateFolder(const fs::path &directory, const String &name);
-            bool MoveAssets(const Vector<Asset *> &assets, const fs::path &target_directory);
-            bool CopyAssets(const Vector<Asset *> &assets, const fs::path &target_directory);
+            bool MoveAssets(const Vector<Guid> &assets, const fs::path &target_directory);
+            bool CopyAssets(const Vector<Guid> &assets, const fs::path &target_directory);
 
             String MakeUniqueEntryName(const fs::path &directory, const String &base_name, const String &extension,
                                        bool is_directory) const;
