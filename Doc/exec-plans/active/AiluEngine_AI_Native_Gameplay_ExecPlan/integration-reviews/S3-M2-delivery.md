@@ -46,3 +46,36 @@ case, prove identical decodedRGBA, record the variant hash/size, and restore the
 This tests serialized-response limits and connection survival; it does not prove native PNG compression, new rendering quality or additional visual acceptance.
 Native Down Scene-switch fix must also avoid Widget::OnEvent overwriting a capture deliberately changed by the Down callback; owner may fix that narrow owned path
 and test both oldcapture cleanup and preservation of a new callback-owned capture, without new global capture machinery.
+
+
+## Repair checkpoint review · 0db781a1
+
+All three production findings closed at source review: actualScene revision, full serialized response budget, and Down callback Scene/capture identity protection.
+Native32 focused checks PASS; current source/binary/IR006 and public revision/PNG-budget/restoration receipts verified. Existing passed phases remain reusable.
+One evidence wording gap remains before final gate: RpcClient.Call opens a new pipe per request, so publicReview01 proves the same client can call again,
+not that the same OS pipe connection survives the error. Owner will perform only a fresh budget-only session with two requests over one open handle,
+retain current production freeze, and supply a test-only followup/receipt. No extra compilation or full-phase replay is required. M2 final gate pending this precise check.
+
+
+## Final gate · M2 PASS (approved_glue) · 2026-12-05
+
+Accepted domain repair0db781a16188aad0120eddb7a6076d5c9927a90d plus test-only followup29044653c17dceb7a342f338e312dffd015e6881.
+All three required findings close at independent source review and focused evidence: actualScene revision with fixedstep unchanged; full encoded-response budget;
+Down callbacks switching actualScene without Tick, with original capture cancellation and preservation of new callback-owned capture.
+Current22 owned,19 shared,8 approvedpatches,7 binary hashes and new receipts match. Followup290 changes only the Python test driver; remaining21 owned/source,
+allproduction/shared/binary hashes remain exactly the0db repairfreeze. No extra product compilation occurred for the final pipe evidence.
+
+Native review32/32 PASS and relevant Editor/ObservationDebug link, publicreview01 actual Lua Scene mutation6→7 with step fixed, oldtoken reject/newtoken success,
+generic statusassert and encodedbudget/losslessoriginalrestoration all pass. Budget-pipe02 proves two requests900000001/2 on one open OS handle616:
+first returns structured artifact_too_large, second preview_inspect succeeds without closing/reopening. Driver source explicitly owns one handle; responses correlate IDs.
+PID41728 naturalexit0/runtime restored/session absent. This closes the prior same-client versus same-connection evidence distinction, without rewriting oldreceipt.
+
+Owner evidence: native-ui/m2-review-freeze-20261205-01 and m2-review-budget-pipe-20261205-02/{followup-freeze,persistent-pipe,report}.json.
+Integration independent receipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s3-m2-final-review-20261205-01/receipt.json.
+Initial frozen235/layout profiles/stale/route/defaultobserver/queue, realMCP/threePNG/B1/physicalinput, associated+legacycapture and preview cancel/recapture evidence
+remain valid in their stated contexts. No blanket replay was needed for these scoped repairs; old compile/runtime failures remain visible.
+
+Preserve all previously documented qualifiers: nativepointprobe is not full Editorocclusion; lossless largePNG is reader input not nativecompression/visual proof;
+old beforehost SHA is reconstructed; Basic/Container AHT logs incomplete rather than invented; this review did not repeat visual inspection.
+**S3 M2 PASS, validation_context=approved_glue.** Owner may proceed to its M3 as explicitly requested by the user, with new shared requests still Integration-owned.
+Keep all19shared hunks out of domaincommits and preserve8patch provenance. No clean-head integration, jointCook/Player/E2E or S4 PASS is implied.

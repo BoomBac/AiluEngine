@@ -17,8 +17,8 @@
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
 | Animation M2/M3 | M2 AUTHORIZED / M3 HELD | M1已明确PASS，可按既有逐milestone协议开始M2；shared必须独立请求 |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
-| UI M2 | **NEEDS_CHANGE** after frozen review | f296738c的22owned/19shared/7patch/7binary/receipts匹配；actualScene revision、encodedresponse上限、Down后Scene切换三个finding，owner合批修复中 |
-| UI M3 | HELD | M2修复证据复审PASS前不启动 |
+| UI M2 | **PASS approved_glue** | 0db781a三修复+29044653同OS pipe补证；22owned/19shared/8patch/7binary核对，32专项+public回归/自然exit0，旧通过phase按范围复用 |
+| UI M3 | AUTHORIZED | M2明确PASS，用户已要求随后继续M3；新shared仍需精确批准 |
 | S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
 
 ## Current coordination / Next Step
@@ -31,7 +31,7 @@
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
 Physics已结束M1窗口并获用户后续M2授权；Animation必要build/publicRecipe已完成、M1 PASS并释放资源；UI可在三修复/static准备后进行一次相关batch与必要native验证，仍以wrapper锁实际检查为准。
-Integration审查UI三项修复及后续Physics/Animation共享M2契约；无占用native资源。
+Integration已关闭UI M2三finding与补证，继续Physics/Animation共享M2契约及UI M3接入；无占用native资源。
 
 ## Shared delivery / Validation
 
@@ -50,7 +50,7 @@ Integration审查UI三项修复及后续Physics/Animation共享M2契约；无占
 S1原failed-create/Physics最终校验回滚缺口已经正式共享应用+owner83闭合，M1 PASS。
 历史0f Engine metadata重链SOURCE_EQUIVALENT_NOT_BINARY_IDENTICAL继续保留；89d有真实生产改动，只主张新scopedDebug/CPU和未影响原生路径的证据复用。
 S2 M1已PASS，原01/02 FAIL保留；新97证明实际writer拒绝且执行5op后的回滚；公开API没返回saved_revision/dirty，精确状态由共享native83提供，不冒称public字段。
-UI冻结/已过phase未作废，但源码finding未闭合前M2不PASS；不重复未影响的PNG/主题/原生输入。新大响应夹具允许仅新run原PNG无损重编码，保留原字节备份和RGBA一致证明，结束恢复；只证明read预算/连接，不计native编码或视觉。
+UI三项finding与同OS pipe补证已闭合，M2 PASS；不重复未影响的PNG/主题/原生输入。新大响应夹具允许仅新run原PNG无损重编码，保留原字节备份和RGBA一致证明，结束恢复；只证明read预算/连接，不计native编码或视觉。
 
 ## Resume Protocol
 
