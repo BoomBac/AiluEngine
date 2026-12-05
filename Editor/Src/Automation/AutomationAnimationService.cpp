@@ -1,6 +1,13 @@
 #include "Automation/AutomationAnimationService.h"
 #include "Animation/AnimationAuthoring.h"
+#include "Animation/AnimationClipTrim.h"
 #include "Animation/AnimationSystem.h"
+#include "BuildPipeline/RuntimeSuite.h"
+#include "Project/ProjectManager.h"
+#include "Render/Mesh.h"
+#include "Animation/SkeletonAsset.h"
+#include <filesystem>
+#include <unordered_set>
 #include "Automation/AutomationJson.h"
 #include "Scene/Scene.h"
 #include "Assets/Asset.h"
@@ -618,6 +625,32 @@ namespace Ailu::Editor
             return Inspect(context, arguments);
         }, false);
         add("animation.patch", EAutomationPermission::kDestructiveWrite, Patch, true);
+        AutomationMethodDesc import_method;
+        import_method._name = "animation.import";
+        import_method._description =
+            "Import all FBX animation takes/Skeleton; optional no-material meshes require strict empty texture-reference preflight.";
+        import_method._permission = EAutomationPermission::kSafeWrite;
+        import_method._run_mode = EAutomationRunMode::kEdit;
+        import_method._input_schema.AddParam("project_guid", "Exact current project identity.", EAutomationValueType::kGuid, true);
+        import_method._input_schema.AddParam("source_uri", "Authorized project:// FBX in an otherwise empty dedicated directory.",
+                                             EAutomationValueType::kString, true);
+        import_method._input_schema.AddParam("include_mesh", "Optional no-material FBX mesh import after empty texture-reference preflight.",
+                                             EAutomationValueType::kBool);
+        registry.Register("animation.import", std::move(import_method), Import);
+        AutomationMethodDesc trim;
+        trim._name = "animation.trim";
+        trim._description = "Create a new native Clip from a published source interval; source unchanged, linear bracketing keys preserved.";
+        trim._permission = EAutomationPermission::kSafeWrite;
+        trim._run_mode = EAutomationRunMode::kEdit;
+        trim._input_schema.AddParam("source_guid", "Published source AnimationClip GUID.", EAutomationValueType::kGuid, true);
+        trim._input_schema.AddParam("expected_revision", "Inspected source edit revision.", EAutomationValueType::kInteger, true);
+        trim._input_schema.AddParam("expected_snapshot_revision", "Inspected source published revision.", EAutomationValueType::kInteger, true);
+        trim._input_schema.AddParam("start_seconds", "Inclusive source playback seconds.", EAutomationValueType::kFloat, true);
+        trim._input_schema.AddParam("end_seconds", "Exclusive source playback seconds.", EAutomationValueType::kFloat, true);
+        trim._input_schema.AddParam("target_uri", "Fresh writable project://*.alasset.", EAutomationValueType::kString, true);
+        trim._input_schema.AddParam("loop", "Explicit new Clip loop semantic; does not inherit a Controller state.", EAutomationValueType::kBool, true);
+        trim._input_schema.AddParam("event_rule", "keep_window (default) or drop.", EAutomationValueType::kString);
+        registry.Register("animation.trim", std::move(trim), Trim);
     }
 
     AutomationResult AutomationAnimationService::Create(EditorAutomationContext &, const Body &arguments)
@@ -642,6 +675,213 @@ namespace Ailu::Editor
             if (!created._success)
                 return AutomationResult::Fail(created._code, created._message);
             return InspectAsset(*created._asset);
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+
+    AutomationResult AutomationAnimationService::Import(EditorAutomationContext &, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"project_guid", "source_uri", "include_mesh"});
+            const bool include_mesh = Boolean(arguments, "include_mesh", false);
+            if (!ProjectManager::Get().HasOpenedProject() ||
+                Identity(Required(arguments, "project_guid")) != ProjectManager::Get().CurrentProject().Descriptor()._project_guid)
+                return AutomationResult::Fail("project_identity_mismatch", "Import requires the exact currently opened project.");
+            namespace fs = std::filesystem;
+            auto &resources = ResourceMgr::Get();
+            const String input = Text(Required(arguments, "source_uri"));
+            String normalized;
+            Path source;
+            if (!input.starts_with("project://") || !ResourceMgr::TryNormalizeAssetUri(input, normalized, EAssetDomain::kProject) ||
+                !ResourceMgr::TryResolveAssetUri(normalized, source, EAssetDomain::kProject) || source.extension() != L".fbx")
+                return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Expected an authorized project://*.fbx source URI.");
+            std::error_code file_error;
+            const Path root = fs::weakly_canonical(ProjectManager::Get().CurrentProject().AssetDirectory(), file_error);
+            if (file_error || root.empty() || root == root.root_path())
+                return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Project asset directory unavailable.");
+            source = fs::weakly_canonical(source, file_error);
+            const Path relative = source.lexically_relative(root);
+            if (file_error || relative.empty() || relative.is_absolute() || *relative.begin() == L".." ||
+                source.parent_path() == root || !fs::is_regular_file(source, file_error) || file_error)
+                return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Source must be a real file in a dedicated project asset subdirectory.");
+            const u64 size = fs::file_size(source, file_error);
+            if (file_error || size == 0u || size > 128ull * 1024ull * 1024ull)
+                return AutomationResult::Fail("import_source_invalid", "FBX source must contain1..128MiB.");
+            // The existing SDK may extract embedded media beside its input. A fresh owned directory cannot overwrite existing sidecars.
+            for (fs::directory_iterator iterator(source.parent_path(), file_error), end; iterator != end; iterator.increment(file_error))
+            {
+                if (file_error || iterator->path() != source)
+                    return AutomationResult::Fail("import_destination_not_fresh", "Dedicated source directory must contain only this FBX.");
+            }
+            if (file_error)
+                return AutomationResult::Fail("import_source_invalid", "Cannot enumerate the dedicated source directory.");
+            const String prefix = ResourceMgr::GetAssetUri(source.parent_path()) + "/";
+            std::unordered_set<String> before;
+            for (auto iterator = resources.Begin(); iterator != resources.End(); ++iterator)
+            {
+                const Asset *asset = iterator->second.get();
+                if (asset == nullptr)
+                    continue;
+                // ImportResource ends with SaveAllUnsavedAssets. Reject unrelated dirty/pending assets instead of persisting their working copies.
+                if (asset->IsDirty())
+                    return AutomationResult::Fail("import_dirty_assets", "Save or discard unrelated dirty assets before using the existing import pipeline.");
+                if (asset->_asset_path.starts_with(prefix))
+                    return AutomationResult::Fail("import_destination_not_fresh", "Import directory already owns registered assets.");
+                before.insert(asset->GetGuid().ToString());
+            }
+            const String source_hash = Build::RuntimeSuiteReader::Sha256File(source.wstring());
+            if (source_hash.size() != 64u)
+                return AutomationResult::Fail("import_source_invalid", "Could not hash authorized FBX source.");
+            MeshImportSetting settings;
+            settings._is_copy = false;
+            settings._import_flag = MeshImportSetting::kImportFlagAnimation | MeshImportSetting::kImportFlagSkeleton;
+            settings._import_all_animation_stacks = true;
+            List<Ref<Render::Mesh>> preflight_meshes;
+            List<Ref<AnimationClip>> preflight_clips;
+            Ref<SkeletonAsset> preflight_skeleton;
+            u64 preflight_materials = 0u;
+            if (include_mesh)
+            {
+                settings._import_flag |= MeshImportSetting::kImportFlagMesh;
+                // The existing FBX parser disables IMP_FBX_MATERIAL/TEXTURE under these flags. It only parses path metadata;
+                // inspect that metadata before ImportResource can reach embedded-material texture loading. Hold cache owners through import.
+                preflight_meshes = resources.LoadExternalMesh(source, settings, preflight_clips, &preflight_skeleton);
+                if (preflight_meshes.empty() || preflight_clips.empty() || preflight_skeleton == nullptr)
+                    return AutomationResult::Fail("animation_import_preflight_failed", "FBX did not yield a matching Mesh/Skeleton/animation set.");
+                for (const auto &mesh : preflight_meshes)
+                {
+                    if (mesh == nullptr)
+                        return AutomationResult::Fail("animation_import_preflight_failed", "FBX produced an unavailable mesh.");
+                    for (const auto &material : mesh->GetCacheMaterials())
+                    {
+                        ++preflight_materials;
+                        for (const auto &texture : material._textures)
+                        {
+                            if (!texture.empty())
+                                return AutomationResult::Fail("animation_import_external_texture",
+                                                              "No-material mesh preflight found an external texture reference; import refused.");
+                        }
+                    }
+                }
+                if (Build::RuntimeSuiteReader::Sha256File(source.wstring()) != source_hash)
+                    return AutomationResult::Fail("animation_import_source_changed", "FBX source changed during no-material mesh preflight.");
+            }
+            const u64 settings_hash = HashMeshImportSetting(settings);
+            const auto imported = resources.ImportResource(source, source.parent_path(), settings);
+            Array outputs, takes;
+            Vector<Asset *> created;
+            for (auto iterator = resources.Begin(); iterator != resources.End(); ++iterator)
+            {
+                Asset *asset = iterator->second.get();
+                if (asset != nullptr && !before.contains(asset->GetGuid().ToString()))
+                    created.push_back(asset);
+            }
+            std::sort(created.begin(), created.end(), [](const auto *left, const auto *right) { return left->_asset_path < right->_asset_path; });
+            bool complete = imported != nullptr;
+            for (const Asset *asset : created)
+            {
+                complete = complete && asset->_asset_path.starts_with(prefix) && !asset->IsDirty();
+                Body item{{"asset_guid", Value(asset->GetGuid().ToString())}, {"asset_path", Value(asset->_asset_path)},
+                    {"type", Value(asset->_asset_type == nullptr ? String{} : asset->_asset_type->FullName())},
+                    {"revision", Value(asset->GetRevision())},
+                    {"snapshot_revision", Value(resources.GetOrCreateAssetHandle<Object>(asset->GetGuid()).GetRevision())}};
+                if (const auto mesh = asset->As<Render::SkeletonMesh>(); mesh != nullptr)
+                {
+                    item.emplace("skeleton_guid", Value(mesh->GetSkeletonAsset().GetGuid().ToString()));
+                }
+                if (const auto clip = asset->As<AnimationClip>(); clip != nullptr)
+                {
+                    item.emplace("take", Value(clip->Name()));
+                    item.emplace("duration_seconds", Value(clip->Duration()));
+                    item.emplace("skeleton_guid", Value(clip->SkeletonGuid().ToString()));
+                    takes.emplace_back(Value(item));
+                }
+                outputs.emplace_back(Value(std::move(item)));
+            }
+            const bool unchanged = Build::RuntimeSuiteReader::Sha256File(source.wstring()) == source_hash;
+            complete = complete && HashMeshImportSetting(settings) == settings_hash;
+            Body receipt{{"source_uri", Value(normalized)}, {"source_sha256", Value(source_hash)}, {"source_unchanged", Value(unchanged)},
+                {"all_takes", Value(std::move(takes))}, {"outputs", Value(std::move(outputs))},
+                {"selection", Value("explicit_clip_guid_and_matching_mesh_guid_required")}, {"include_mesh", Value(include_mesh)},
+                {"mesh_import", Value(include_mesh ? "no_material_empty_texture_preflight" : "not_requested")},
+                {"settings_hash", Value(std::to_string(settings_hash))}, {"import_flags", Value(static_cast<u32>(settings._import_flag))},
+                {"material_import", Value(false)}, {"all_animation_stacks", Value(true)},
+                {"preflight_mesh_count", Value(static_cast<u64>(preflight_meshes.size()))},
+                {"preflight_material_count", Value(preflight_materials)},
+                {"preflight_external_texture_count", Value(0u)}};
+            if (!complete || !unchanged || receipt.at("all_takes").AsArray().empty())
+            {
+                AutomationError error = AutomationError::Make("animation_import_incomplete",
+                                                              "Existing importer did not produce a complete animation take set.");
+                error._details = std::move(receipt);
+                error._details.emplace("rollback_claimed", Value(false));
+                return AutomationResult::Fail(std::move(error));
+            }
+            return AutomationResult::Ok(Value(std::move(receipt)));
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+
+    AutomationResult AutomationAnimationService::Trim(EditorAutomationContext &, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"source_guid", "expected_revision", "expected_snapshot_revision", "start_seconds", "end_seconds",
+                "target_uri", "loop", "event_rule"});
+            const Guid source_guid = Identity(Required(arguments, "source_guid"));
+            auto &resources = ResourceMgr::Get();
+            Asset *source_asset = resources.GetAsset(source_guid);
+            const auto source = source_asset != nullptr ? source_asset->AsRef<AnimationClip>() : nullptr;
+            if (source == nullptr)
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source_guid must identify a ready published AnimationClip.");
+            const u64 revision = Unsigned(Required(arguments, "expected_revision"));
+            const u64 snapshot = Unsigned(Required(arguments, "expected_snapshot_revision"));
+            if (source_asset->GetRevision() != revision || resources.GetOrCreateAssetHandle<Ailu::Object>(source_guid).GetRevision() != snapshot)
+                return AutomationResult::Fail("asset_revision_conflict", "Source Clip edit or published revision changed.");
+            String uri, error;
+            Path path;
+            if (!resources.ResolveWritableAssetPath(Text(Required(arguments, "target_uri")), uri, path, error) ||
+                !uri.starts_with("project://") || !uri.ends_with(".alasset"))
+                return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Expected fresh writable project://*.alasset: " + error);
+            Authoring::ClipTrimOptions options;
+            options._start_seconds = Number(Required(arguments, "start_seconds"));
+            options._end_seconds = Number(Required(arguments, "end_seconds"));
+            Required(arguments, "loop");
+            options._loop = Boolean(arguments, "loop", false);
+            const String rule = arguments.contains("event_rule") ? Text(Required(arguments, "event_rule")) : String("keep_window");
+            if (rule != "keep_window" && rule != "drop")
+                throw InvalidInput("event_rule", "Expected keep_window or drop.");
+            options._event_rule = rule == "drop" ? Authoring::ETrimEventRule::kDrop : Authoring::ETrimEventRule::kKeepWindow;
+            Ref<AnimationClip> candidate;
+            Authoring::ClipTrimReport report;
+            const auto validation = Authoring::TrimClip(*source, options, Resolver(), candidate, report);
+            if (!validation.Succeeded())
+                return Failure(validation);
+            candidate->Name(PathUtils::ToUtf8(path.stem()));
+            const auto created = resources.CreateAndSaveAsset(uri, candidate);
+            if (!created._success)
+                return AutomationResult::Fail(created._code, created._message);
+            auto inspected = InspectAsset(*created._asset);
+            if (!inspected._success)
+                return inspected;
+            Body data = inspected._data.AsObject();
+            data.emplace("trim", Value(Body{{"source_guid", Value(source_guid.ToString())}, {"source_revision", Value(revision)},
+                {"source_snapshot_revision", Value(snapshot)}, {"start_seconds", Value(options._start_seconds)}, {"end_seconds", Value(options._end_seconds)},
+                {"duration_seconds", Value(report._duration_seconds)}, {"terminal_source_seconds", Value(report._terminal_source_seconds)},
+                {"guard_key_count", Value(report._guard_key_count)}, {"output_key_count", Value(report._output_key_count)},
+                {"kept_event_count", Value(report._kept_event_count)}, {"dropped_event_count", Value(report._dropped_event_count)},
+                {"event_rule", Value(rule)}, {"interval", Value("inclusive_start_exclusive_end")},
+                {"boundary_policy", Value("native_bracketing_keys_and_sprite_terminal_hold")}}));
+            return AutomationResult::Ok(Value(std::move(data)));
         }
         catch (const InvalidInput &input)
         {

@@ -14,5 +14,7 @@ namespace Ailu::Editor
     private:
         static AutomationResult Inspect(EditorAutomationContext &context, const AutomationObject &arguments);
         static AutomationResult Patch(EditorAutomationContext &context, const AutomationObject &arguments);
+        static AutomationResult Import(EditorAutomationContext &context, const AutomationObject &arguments);
+        static AutomationResult Trim(EditorAutomationContext &context, const AutomationObject &arguments);
     };
 }

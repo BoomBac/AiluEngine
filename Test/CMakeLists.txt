@@ -2112,3 +2112,26 @@ foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke Ph
         VERBATIM)
     add_dependencies(ailu_test_targets ${target})
 endforeach()
+
+# AI Native Animation M3: Engine-only trim and existing real Automation preview closure.
+add_executable(AnimationClipTrimSmoke EXCLUDE_FROM_ALL AnimationClipTrimSmoke.cpp)
+add_executable(AnimationPreviewAutomationSmoke EXCLUDE_FROM_ALL AnimationPreviewAutomationSmoke.cpp ${vfx_authoring_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Animation/AnimationPreviewSample.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationAnimationPreviewService.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Animation/AnimationClipPreview.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Animation/AssetPreviewViewport3D.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Render/AssetPreviewMaterial.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/CameraControllers.cpp")
+foreach(target IN ITEMS AnimationClipTrimSmoke AnimationPreviewAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()

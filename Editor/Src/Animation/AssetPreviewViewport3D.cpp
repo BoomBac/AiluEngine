@@ -276,6 +276,34 @@ namespace Ailu::Editor
         return _viewport_size.y * world_radius / (depth * tan_half_fov);
     }
 
+    void AssetPreviewViewport3D::SetFramingBounds(const AABB &bounds)
+    {
+        if (_has_framing_bounds && _framing_bounds._min == bounds._min && _framing_bounds._max == bounds._max)
+            return;
+        _framing_bounds = bounds;
+        _has_framing_bounds = bounds._min.x <= bounds._max.x && bounds._min.y <= bounds._max.y && bounds._min.z <= bounds._max.z;
+        _camera_initialized = false;
+        RequestRender();
+    }
+
+    bool AssetPreviewViewport3D::ReadCamera(AssetPreviewCameraSnapshot &out) const
+    {
+        if (!_camera_initialized || _render_texture == nullptr || _render_pending || _render_width == 0u || _render_height == 0u)
+            return false;
+        const bool has_mesh = IsDrawableMesh(_mesh) && !_mesh->BoundBox().empty();
+        const AABB &bounds = _has_framing_bounds ? _framing_bounds : has_mesh ? _mesh->BoundBox()[0] : _preview_bounds;
+        out._position = _orbit_controller.GetCameraPosition();
+        out._target = _orbit_controller.GetTarget();
+        out._forward = _orbit_controller.GetCameraForward();
+        out._model_center = (bounds._min + bounds._max) * 0.5f;
+        out._vertical_fov_degrees = kPreviewFov;
+        out._near_plane = kPreviewNearPlane;
+        out._far_plane = kPreviewFarPlane;
+        out._width = _render_width;
+        out._height = _render_height;
+        return true;
+    }
+
     void AssetPreviewViewport3D::Render()
     {
         const bool has_mesh = IsDrawableMesh(_mesh) && !_mesh->BoundBox().empty();
@@ -316,7 +344,7 @@ namespace Ailu::Editor
         cmd->SetRenderTargetLoadAction(_render_texture.get(), Render::ELoadStoreAction::kClear);
         cmd->SetRenderTarget(_render_texture.get(), Render::g_pRenderTexturePool->Get(depth));
 
-        const AABB &aabb = has_mesh ? _mesh->BoundBox()[0] : _preview_bounds;
+        const AABB &aabb = _has_framing_bounds ? _framing_bounds : has_mesh ? _mesh->BoundBox()[0] : _preview_bounds;
         const Vector3f center = (aabb._min + aabb._max) * 0.5f;
         const Vector3f extents = (aabb._max - aabb._min) * 0.5f;
         const f32 radius = std::max(Magnitude(extents), 0.001f);
