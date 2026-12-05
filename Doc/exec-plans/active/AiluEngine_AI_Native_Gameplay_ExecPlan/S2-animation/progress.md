@@ -365,3 +365,11 @@ M3 Integration private26b32f7f increment02: Engine linked PASS; Editor FAIL56.17
 implicit matrix Vector-to-span, const command Ref passed to2nonconst APIs). Source-only fix qualifies Ailu::Object, explicitly constructs matrix/clip spans,
 and uses mutable auto commands. Original integration-shared/m3-animation-20261205-02 receipts/logs retained. No native API/contract/assertion change.
 Editor/new target completion and all M3 runtime tests remain NOT_RUN; owner still no build/native. Integration only resumes failed/unreached targets.
+
+M3 private141c8f09 increment03: Engine/Editor/new2target compile/link PASS67.85s. First two new CPU runs FAIL in in-memory artifact serialization,
+not filesystem output. Both fixtures passed AssetArtifactKey{} (version0) to SerializeAnimationClipArtifact, which requires its real format version3;
+AssetArtifact.cpp203 rejects mismatched key by design. Fixture-only fix now supplies kAnimationClipImporterVersion/kAnimationClipArtifactVersion,
+and uses the same key for non-Cook Deserialize, matching existing accepted native artifact tests. Container/schema/sampler assertions unchanged.
+Actual Cook still decodes using returned record->_artifact_key, never the fixture key. Old direct-20261205-01 FAIL logs and new-binary context retained.
+No production source change, no owner native/build. Integration will compile only the2changed fixture targets and rerun their failed fresh CPU cases after S1 releases CPU.
+M3 numerical/preview/typed Undo/public MCP/Cook outcomes remain unproved; build PASS is not CPU PASS, M3 remains NOT_PASS.

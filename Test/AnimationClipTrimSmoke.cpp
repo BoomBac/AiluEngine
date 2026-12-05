@@ -23,12 +23,20 @@ namespace
         };
     }
 
+    AssetArtifactKey FixtureArtifactKey()
+    {
+        AssetArtifactKey key;
+        key._importer_version = kAnimationClipImporterVersion;
+        key._artifact_version = kAnimationClipArtifactVersion;
+        return key;
+    }
+
     Vector<u8> Bytes(const AnimationClip &clip)
     {
         AnimationClipArtifact artifact;
         Check(BuildAnimationClipArtifact(clip, artifact), "existing native artifact builder accepts the Clip");
         Vector<u8> bytes;
-        Check(SerializeAnimationClipArtifact(artifact, {}, bytes), "existing artifact serializer persists the native candidate");
+        Check(SerializeAnimationClipArtifact(artifact, FixtureArtifactKey(), bytes), "existing artifact serializer persists the native candidate");
         return bytes;
     }
 
@@ -98,7 +106,7 @@ namespace
         Check(BuildAnimationClipArtifact(*clipped, artifact), "candidate uses the unchanged Cook artifact representation");
         const auto encoded = Bytes(*clipped);
         AnimationClipArtifact restored;
-        Check(DeserializeAnimationClipArtifact(encoded, {}, restored), "persisted artifact decodes through the production format");
+        Check(DeserializeAnimationClipArtifact(encoded, FixtureArtifactKey(), restored), "persisted artifact decodes through the production format");
         const auto loaded = CreateAnimationClipFromArtifact(restored);
         Check(loaded != nullptr && Near(loaded->Duration(), 0.7f), "normal artifact load retains the clipped playable interval");
         PoseOracle(*loaded, 0.15f, 0.7f);
