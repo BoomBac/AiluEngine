@@ -2,16 +2,17 @@
 
 ## Current Milestone
 
-M1 · REOPENED / REPAIR_VALIDATED (both review repairs passed focused checks; Integration re-review pending). M2/M3 implementation NOT_STARTED.
-S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; domain commit ab52b7b5 is frozen for review; this checkpoint repairs its two review findings.
+M1 · PASS after Integration final review of 270b7c5ad4889ab08f78b4e9bcef2dc6243b1797, `validation_context=approved_glue`.
+Current milestone: M2 · domain validation PASS (2026-12-05), validation_context=approved_glue; freezing for Integration independent review. M3 NOT_STARTED and not loaded.
+S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; final M1 domain commit270b7c5a is accepted. M2 work remains uncommitted.
 Integration shared implementation/clean-head acceptance is separate; this does not claim S4 Cook/Player PASS.
 
 ## Progress
 
 | Gate | State | Evidence |
 | --- | --- | --- |
-| M1 Widget authoring / Patch | REOPENED, repair validated | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration re-review pending |
-| M2 Semantics / layout / input | NOT_STARTED | Requires M1 PASS |
+| M1 Widget authoring / Patch | PASS, Integration reviewed | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration re-review pending |
+| M2 Semantics / layout / input | PASS domain validation; Integration review pending | Build05, native04 PASS235, regression02, public05, preview lifecycle01 and raw visual review |
 | M3 Reuse / lists / animation | NOT_STARTED | Requires M1/M2 PASS |
 
 ## Decision Log
@@ -145,3 +146,110 @@ Both production review repairs are unchanged since the first target build. Corre
 User iteration policy relayed by Integration on 2026-12-04: reduce intermediate compilation; batch related implementation/tests, use static checks and the smallest regression that exposes the current defect first. Do not repeat passed and unaffected tests, full build-debug, Editor launches or captures. Add checks only for new edits, a failure or a concrete unresolved risk. All builds still use build-debug/wrapper and owner/resource locks. This policy governs remaining milestones; passing receipts and milestone gates remain mandatory.
 
 No additional compilation/test launch is planned for this frozen repair. M1 stays REOPENED until Integration explicitly finishes re-review; M2 implementation held.
+
+## M2 implementation checkpoint / source ownership audit
+
+Integration explicitly released M1 after independent 25-source/6-binary/6-patch matching and closed both findings. Historical REOPENED notes above
+are retained as chronology; the current gate table is authoritative. M2 is authorized; M3 remains held.
+
+Ownership/data flow: ResourceMgr owns authored WidgetAsset snapshots; GameUIService Instance owns runtime Widget and immutable origin asset Ref;
+WidgetEditor owns separate working and preview copies. Layout mutates only on UI owner main thread in Widget::Update, reached from
+UIRenderer::Prepare (Application/RenderPipeline). Gameplay fixed-step alone is not that boundary. Read RPC copies bounded values only; no Scene/
+render advancement. Widget generation+element GUID remain identities, asset origin revision must not be confused with current published revision.
+No serializer format, persisted fields, theme/Dock/layout algorithm changes are planned.
+
+Implementation sequence: add completed-layout/invalidation stamp and readonly actual geometry access; bounded native inspection with real probe,
+shared asset/preview diagnostics; isolated multi-resolution preview clones; domain Automation inspection/validation/interaction. Reuse GameUIService
+HandleMouseEvent and focus/navigation/submit/cancel. New shared gameplay snapshot/assert/run-observer/capture wiring requires exact integration request.
+CPU preview layout is explicit isolated work; live inspect never Tick/Render/Present. Geometry includes actual transformed corners, GameView host
+mapping and known clipping; unproven occlusion/complex clip returns unknown. Hard bounds/truncation and stale/not-ready are distinct.
+
+Validation policy remains minimum sufficient: prepare related implementation/tests then build once; add only tests for new/changed behavior and
+mandatory direct regressions. No repeated M1 GUI/visual suite. M2 required real preview captures and routed/native input will have independent receipts.
+
+M2 source checkpoint (NOT_COMPILED / NOT_RUN): UI/WidgetObservation.h native value types; Widget completed layout stamp and invalidation generation;
+UIElement local geometry/matrix, Text cached metrics and ScrollView clip getters; GameUI origin asset/Scene-instance values, bounded Inspect, native
+point probes, synchronous Interact and opt-in actual click delegate. Domain AutomationUIService now contains runtime inspection/selectors, isolated
+layout profiles/mock setters, public LayoutValue/PreparePreview helpers, run-aware synchronous interactions and AssertOne using the IR005 proposed
+RuntimeScene/EventsTruncated/IsUIObservationEnabled/_ui_event API. AutomationUIPreviewService h/cpp owns two previews, bounded capture/read/cancel and
+weak registry lifetime guard; after-render-only RecordWidgets + existing ImageCaptureService, explicit RT pin and teardown synchronization. WidgetEditor
+uses the shared native asset diagnostic helper; no second validation rule set. No Renderer/RHI/global source edit.
+
+IR005 PROPOSED: exact stable shared-call declarations in manifest.tests/m2-ir005-interface-checkpoint-20261204-01.json (historical header hash snapshot,
+subsequent native readonly metadata/helper refinements noted to Integration; shared-call signatures unchanged). Shared patch not yet applied.
+Native preview uses existing GameUI render role strictly for viewport/raster scaling and RecordWidgets submission, never a live GameUIService slot;
+o extra content-scale policy was kept. Current-frame layout token is required before rendering/capture, not request-time/min/max metadata.
+
+Remaining M2 work: complete static audit (assertion per-type fields/token handling, capture completion/metadata and resource retirement), add
+Test/GameUIObservationSmoke.cpp and own public/MCP capture/input driver, receive/hash/apply IR005 exact shared glue, then one related batch build and
+minimum actual regressions/captures. Native tests and public multi-resolution visual/input receipts are still NOT_RUN; no M2 PASS claimed.
+
+## 2026-12-05 用户要求安全停止 / 唯一恢复入口
+
+已停止新增实现/审批请求/编译/Editor/MCP/native test。当前无本任务进程，own session不存在，native-ui任务锁与GPU/Desktop锁空闲；
+未停止其他进程。暂存区为空；HEAD270b7c5ad4889ab08f78b4e9bcef2dc6243b1797；M1最终PASS保持，M2只有未编译源码，M3未加载。
+IR005 combined已精确校验并应用（1923e45efb00c770fa63cf2bd405fccafb4eae02，SHA94d9495c8a7001e8355ac2c5680c0203854315c3f260a006f853fef8cf5d7aad），
+19shared文件当前raw SHA都匹配最后批准字节，七份glue均不进领域commit。六个现有binary仍是M1 freeze03；M2 build/runtime/capture全NOT_RUN。
+
+完整交接与下一步见 S3-ui/HANDOFF-20261205.md。状态、源码/patch SHA与资源核对在manifest.tests/handoff-20261205-01/state.json、resources.json。
+保持所有dirty/untracked源码、fixture、文档、managed presets和proposal；未stash/reset/clean/commit/push，也未为停止凑PASS跑新检查。
+只完成交接整理；此后保持停止，直到用户明确恢复。减少中间编译/合批/最小必要正确性/仅wrapper build-debug偏好继续有效。
+
+## 2026-12-05 explicit resume / M2 gap completion
+
+User explicitly resumed native-ui at HEAD 270b7c5a. Branch/HEAD, task manifest and wrapper Check PASS; all 19 shared raw SHA match handoff.
+All seven approved patch SHA match; no glue was reapplied or edited. M1 remains PASS approved_glue; M3 remains NOT_STARTED and unloaded.
+Domain changes complete discoverable runtime/layout/interaction/preview schemas and explicit ui.inspect owner=scene(default)/persistent.
+The run Snapshot adapter remains strict: null trusted Scene returns not_ready and never falls back to persistent/global selection.
+Preview methods reject unrelated fields and malformed capture manifests without unchecked object access. Event assertions validate current owner
+and search all candidate events for requested layout/frame tokens rather than failing at the first unrelated token.
+Native fixture adds 48 resolution/scaler/DPI geometry profiles, invalid/capacity arguments, persistent isolation, actual reload and Scene switch stale selectors.
+First batch wrapper Build failed GameUIObservationSmoke: extracted helper needs qualified LayoutValue; fixture missing AutomationCommand include and
+Windows near macro collides with a lambda variable. Corrections are domain-only; no runtime result yet. Public driver is being prepared.
+These source checks do not establish M2 PASS. Previous M1 unaffected evidence is reused.
+
+M2 resume actual receipts: targeted Debug batch02 PASS; new GameUIObservationSmoke01 PASS234; GameUIRuntimeSmoke01 and
+GameUIInputScalingSmoke01 exit0 under wrapper Gpu, including scaler/DPI, Editor host mapping, keyboard/simulated gamepad and popup cleanup.
+Public01 failed fixture-only draft/canonical equality (sRGB roundtrip and Button Text defaults); corrected to direct-vs-MCP canonical comparison.
+Public02: actual MCP initialize/discovery/unique asset/layout PASS; three preview PNGs, revision/readback association and numeric control ROIs PASS;
+both B1 WidgetEditor captures completed. Runtime layout assertion exposed frame-token churn even with unchanged layout revision.
+Domain fix: Widget keeps the first completion frame of each input revision; separate HasCurrentFrameLayout proves natural current-frame preparation.
+Preview still requires current preparation and records actual capture frame separately from layout-version frame. No shared-call signature or shared bytes changed.
+Batch03 rebuilding this concrete fix; its native/layout/public checks remain pending. Failed public receipts retain natural Editor exit0 and runtime restoration.
+
+Batch03 PASS all four targets; a new native check initially incorrectly required OnDemand runtime widgets to Update every natural frame.
+Native02 FAIL173 retained; corrected only that test assumption, preserving exact unchanged version-token equality. Target-only batch04 PASS.
+Native03 PASS235; final Runtime02 and InputScaling02 exit0 under wrapper GPU lock. Public03 exact live layout assertion and deliberately incremented
+layout revision rejection PASS; three current-frame preview captures retain stable layout-version frames (25/23, 69/66, 167/164), all manifest readback checks PASS.
+Actual MCP and B1 Light/Dark paths PASS as public03 phase evidence, but overall public03 failed input_not_ready because private Main has no Camera;
+GameView correctly disables its host in that condition. Driver is preparing a reversible public Camera fixture and will reuse hash-matched passed evidence.
+Original public03 PNGs individually reviewed: expected letterbox bars, readable status/button and 62.5 percent progress, no relative overlap/clipping;
+both WidgetEditor themes keep real native palette/designer/details paths. Actual desktop/runtime association gate remains pending.
+
+## M2 final domain checkpoint · 2026-12-05
+
+All required M2 worktree gates now PASS with exact approved_glue; this is not clean-head/S4 or Integration-independent-review acceptance.
+M3 remains NOT_STARTED and unloaded while the frozen M2 checkpoint is handed to Integration. No merge/push or shared-file edit.
+
+| Check | Final evidence under manifest.tests | Result |
+| --- | --- | --- |
+| Debug related targets | m2-build-20261205-05.stdout.log / .stderr.log | PASS: GameUIObservationSmoke, GameUIInputScalingSmoke, GameUIRuntimeSmoke, Editor |
+| Native observation/data/lifetime/input | m2-observation-20261205-04/report.json | PASS235, including 48 profiles, strict invalid/capacity, persistent isolation, actual reload/switch, Lua, default opt-in, copied-dispatch stop, earliest128 |
+| Runtime / input-scaling regression | m2-regressions-20261205-02.stdout.log | PASS exit0; unchanged rendering/input implementation, final observation-only fix does not affect these test paths |
+| Public actual session / physical input / assertions / association | m2-public-20261205-05/report.json | PASS, Editor PID37072 natural exit0, real GameView SendInput click and event assertion, exact layout + stale negative, associated and legacy capture |
+| MCP / three preview PNGs / B1 themes | m2-public-20261205-03/report.json phase evidence, reused explicitly by public05 | PASS phases; original overall03 FAIL is retained, not relabeled |
+| Source/binary evidence reuse | m2-host-observation-binary-transition.json and .diff | old/new binary hashes and exact two-file host-observation-only delta; inverse reconstructed prior source SHA explicitly labeled, not a prior independent freeze |
+| Preview capacity/strict fields | public05 preview_boundaries | PASS capacity2/third rejection, release/reuse, invalid fields, stale id |
+| Pending cancel / retire / recapture / bounded read | m2-preview-lifecycle-20261205-01/report.json | PASS; observed capturing before cancel, cancelled terminal, same preview recapture4096x2048 completed, max_bytes1 rejected, close/stale id; natural exit0/restored |
+| Numeric / original image analysis | m2-visual-review-20261205.json plus public03 preview numeric ROIs | PASS scoped fixtures: 1920x1080,3440x1440,800x600, portrait CPU profile, Light/Dark WidgetEditor; associated/legacy PNG exact SHA equal and manifest clocks match |
+
+Public04 failure identified another actual domain issue: Editor game widgets intentionally have no direct InputWindow because the real GameView host routes input.
+Observation now accepts only explicit active owner/window/positive-host-rect proof to expose window geometry; preview remains unassociated. Actual input_enabled
+also respects the owner's existing keyboard route/focus guard. No routing/render algorithm or shared signatures changed. Final public05 proves mapping and physical input.
+
+Failed build01, native02 and public01..04 reports/logs remain; their causes and fixes are documented above. No unaffected M1 suite/GUI/cold reopen repeated.
+All 19 shared bytes and seven patch hashes still match handoff approval. Managed presets, proposal material and the original untracked handoff are excluded from domain staging.
+Three generated UI headers changed only through normal AHT build regeneration from modified source headers, never hand edited.
+No process/own session remains after final runs; wrapper resource ownership was released. Final freeze contains exact source/binary/glue identities.
+
+Next step: submit only explicit owned paths as an independent M2 commit and send the frozen checkpoint to Integration for review; do not advance M3 from a partial gate.

@@ -79,6 +79,11 @@ namespace Ailu
             // Soft wrapping preserves the original text; disabled by default for existing assets.
             void SetAutoWrap(bool enabled);
             bool IsAutoWrapEnabled() const { return _auto_wrap; }
+            bool InspectTextMetrics(Vector2f &size) const
+            {
+                size = _text_layout_cache._size;
+                return !_is_text_layout_dirty;
+            }
             void SetWrapWidth(f32 width); // Optional content-width cap; zero follows the supplied layout width.
             f32 WrapWidth() const { return _wrap_width; }
             f32 FontSize() const { return _font_size; }

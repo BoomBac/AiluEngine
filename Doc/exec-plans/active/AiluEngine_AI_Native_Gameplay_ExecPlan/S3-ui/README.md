@@ -22,7 +22,7 @@
 
 ## M1 implementation and current usage
 
-M1 domain acceptance at ab52b7b5 used exact approved IR001/002/003 temporary glue. Integration review has REOPENED M1 for publication callback lifetime and invalid staged parent GUID repairs. Both repairs now passed focused validation; Integration re-review remains pending and M2 implementation is held. These interfaces require Integration-owned shared registration/binding/closure; see progress.md for receipts and the distinction from clean-head/S4 acceptance.
+M1 domain acceptance at ab52b7b5 used exact approved IR001/002/003 temporary glue. Integration final review released M1 at 270b7c5a after both review repairs and focused evidence matched. M2 explicitly resumed on 2026-12-05; see progress.md for current build/runtime evidence and remaining gate. HANDOFF-20261205.md is the preserved pre-resume checkpoint. These interfaces require Integration-owned shared registration/binding/closure; see progress.md for receipts and the distinction from clean-head/S4 acceptance.
 
 - `ui.describe`: read-only native control whitelist, serialized defaults, editable field types/enums/ranges, parent-created child slot schema, depth/count/byte/operation limits. Panel is an unreflected runtime type; use the actual one-child Border. HorizontalBox/VerticalBox preserve the existing LinearBox orientation.
 - Existing `asset.create` remains the creation path: `{kind:"widget", asset_path:"project://HUD.alasset", widget:{_design_size:[1280,720],_root:...}}`. Use the actual defaults and slot representation rather than an invented layout schema. Strict create validation is approved temporary IR001 glue; legacy load and register_existing stay on the pre-existing path.
@@ -55,3 +55,23 @@ Shared approval and provenance are tracked in integration-request.md and progres
 ## Resume Protocol
 
 读根契约/协议、本 README、progress、当前 milestone，核对 S0 与 worktree/manifest。发现公共缺口按 integration-request 提交，禁止操作其它领域 worktree。
+
+## M2 observation usage
+
+`ui.inspect` reads runtime instances with owner=scene (default active Scene) or explicit owner=persistent outside a run. Full Widget handles include index
+and generation; choose one handle/handle whitelist/asset GUID/unambiguous template name, optionally one authored element GUID/index path. Bounds are
+max_items 1..128 and max_elements 1..1024 with a total element budget of 1024. Snapshot(null) is not_ready; gameplay.snapshot never broadens ownership.
+Geometry is null until real owner-thread layout completes. A layout revision and its first completed frame form a stable token while inputs are unchanged;
+current-frame preparation/render/readback are separate evidence. Real Editor window coordinates come from the actual active GameView host, whose game
+widgets intentionally have no direct InputWindow. Unknown full occlusion is not reported as proven accessibility.
+
+`ui.validate_layout` runs up to 16 isolated native clone profiles (width/height, native scaler/reference/match, host dpi metadata, optional GUID mock values).
+`ui.preview` owns at most two separate render previews. Use ui.preview_inspect after natural layout, ui.preview_capture with expected asset/layout revisions,
+then ui.preview_capture_status/read and explicit close/cancel. Output capture frame and layout-version frame can differ; real readback manifest is checked.
+`ui.interact` takes a full handle, exact expected_layout_revision, action and optional element/direction; an active run also requires its run_id.
+It returns synchronous native routed input, never a queued/physical mouse claim. Start with observe_domains:[ui] to assert actual Button events;
+normal runs do not subscribe or backfill. Assertions require run/Scene/revision/step and typed fields; layout_valid requires exact layout/frame tokens.
+
+Native GameUIObservationSmoke and Test/NativeUIObservationAcceptance.py cover these interfaces. All native runs require the task wrapper resources and
+fresh manifest.tests output paths. The public driver restores Camera/HUD through actual Undo and validates its own project/session/PID identity.
+MCP, numerical ROI, raw image review and physical SendInput evidence are tracked separately in progress.md, including explicit evidence reuse provenance.

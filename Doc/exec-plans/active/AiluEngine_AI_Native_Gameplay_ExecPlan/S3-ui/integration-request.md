@@ -158,3 +158,110 @@ Four shared files had empty prior diff; git apply --check and exact apply PASS. 
 Actual target builds and default Debug exit0. Corrected CPU validation -02 PASS120; actual NativeUI owner -01 PASS42;
 real WidgetEditor lifecycle -02 PASS69, natural exit0, own session removed/runtime restored. First fixture-only failures retained in progress.md.
 No shared hunks staged; M1 re-review pending.
+
+## S3-IR-005 · M2 runtime observation, real event lifetime and capture correlation
+
+Status: APPROVED-for-local-validation and APPLIED exact combined IR005 (1923e45e); NOT_BUILT / NOT_RUN, not M2 PASS. User-requested STOPPED.
+Baseline: domain 270b7c5a + exact six M1 patches. Native M2 headers/source are uncompiled checkpoint, no runtime success claimed.
+
+### Exact domain interfaces (prepared on disk)
+
+```cpp
+// Editor/Inc/Automation/AutomationUIService.h
+static void Register(EditorAutomationRegistry &registry, GameplayRunSession *session = nullptr);
+static AutomationResult Snapshot(EditorAutomationContext &context, const AutomationObject &arguments,
+                                 const SceneManagement::Scene *trusted_runtime_scene);
+static AutomationResult AssertOne(EditorAutomationContext &context, const AutomationObject &assertion,
+                                  const GameplayRunSession &session);
+// Engine/Inc/UI/GameUI.h, native value definition in UI/WidgetObservation.h
+Delegate<const GameUIObservationEvent &>::EventView GetObservationEventView();
+// Editor/Inc/Automation/AutomationUIPreviewService.h
+explicit AutomationUIPreviewService(EditorApp &app);
+void Register(EditorAutomationRegistry &registry);
+void Tick();
+void Shutdown();
+```
+
+Snapshot has NO default/null-scene fallback. Null/stale trusted scene returns not_ready; public outside-run ui.inspect resolves its actual owner explicitly.
+Args: max_items default64/range1..128; widget_handles optional array max128 of exact u32 index/generation; max_elements default128/range1..1024,
+1024 total element budget. Empty whitelist selects none; malformed/duplicate/stale/wrong-scene handles are errors, never a wider query.
+Returned domain: available/reason/diagnostics/truncated/widgets. Each widget carries handle, origin asset GUID/edit+published revisions, ownership/layer,
+blocking/visibility, actual viewport/scaler and bounded elements. Each widget owns its completed layout_revision/frame_index/layout_ready.
+There is NO min/max/synthetic domain stamp. Semantic fields remain readable while geometry is not_ready; stale rects are omitted/null.
+Layout-dependent assertions/captures must match explicit widget tokens, not an aggregate clock.
+
+Native GameUIObservationEvent is a value: source GameUIElementHandle; scene GUID plus internal scene_instance_id for owner validation (not a public selector);
+receipt_id, layout_revision, frame_index, type, route, layout_ready. Actual Button click bridge emits only with subscribers; no permanent JSON/event queue.
+It captures weak channel/widget plus value identities, never raw Scene/service this. route differentiates native pointer/submit; semantic Interact returns
+its actual synchronous receipt (not a queued/next-step claim). Render/Scene/UI advancement is never called from an RPC to manufacture readiness.
+
+### Requested shared hunks / owner
+
+1. Editor/Src/Launcher/EditorAppProjectHandoff.cpp: pass _gameplay_session.get() to the existing UI Register call. Own preview service is created only
+   after Application/UI readiness, registered in existing registry, Tick from existing owner update hook and Shutdown before UI/graphics teardown.
+   Editor/Inc/EditorApp.h adds only Scope<AutomationUIPreviewService> plus forward declaration; no new global registry/singleton.
+2. Engine/Inc/Gameplay/GameplayRunSession.h + Engine/Src/Gameplay/GameplayRunSession.cpp : expose a narrow trusted RuntimeScene
+   accessor with existing weak lifetime/instance checks; own the native UI event view/token for a successful run and invalidate per-run weak token BEFORE
+   unsubscribe on stop/cancel/fail/scene loss/failed start/destruction. Filter both actual Scene instance identity and GUID, retain bounded earliest128
+   events with visible truncation. Record true current run step. Keep legacy 2D normal/payload unchanged; add domain/sequence/data only compatibly.
+   Minimal typed UI data may be an optional copied GameUIObservationEvent on GameplayEvent, or the existing owner-approved typed extension; no second queue.
+3. Editor/Src/Automation/AutomationGameplayService.cpp (+header only if necessary): domains.ui opt-in Snapshot call with this run's actual Scene;
+   old response unchanged when domains omitted. Strict domains/max_items/handles. UI assertions in existing assertions array call AssertOne;
+   return its passed/message/code within normal failure aggregation. Types: ui_widget_visible, ui_text_equals, ui_value_near, ui_focus,
+   ui_layout_valid, ui_event_occurred. UI assertions require run/scene/step identity; value comparator finite+tolerance+normalized units;
+   layout_valid requires exact widget layout/frame, no truncation. Event assertion reads the same bounded native event queue and sequence, never visual inference.
+4. Editor/Inc/Automation/ViewCaptureService.h + Editor/Src/Automation/ViewCaptureService.cpp and existing gameplay.capture glue: associate selected full widget
+   handles with source asset and REAL completed layout/frame metadata sampled at the captured rendering boundary. Do not copy request-time stamps onto
+   a later PNG. Capture frame and last layout frame are distinct for cached unchanged widgets. If correlation cannot be verified, report not_ready/stale
+   or fail the association, do not claim layout-matched capture. No renderer/RHI mutation is requested. Domain preview service separately owns its cloned
+   Widget/output and uses existing UIManager normal offscreen widget submission + ImageCaptureService after the joined natural boundary, with strong RT retention to completion.
+5. Test/CMakeLists.txt: new EXCLUDE_FROM_ALL GameUIObservationSmoke with own Test/GameUIObservationSmoke.cpp; reuse NativeUIAuthoringSmoke support source
+   list minus its main, existing configure/dependency staging helper. No automatic test without fresh artifact path, default target or SDK changes.
+
+The list above specifies the minimal requested owner edits; Integration supplies the exact applicable patch/hash. No proposal alone authorizes applying it.
+Verified runtime implementation path is Engine/Src/Gameplay/GameplayRunSession.cpp; no other domain implementation bundle is required.
+
+### Lifetime / thread / serialization / validation / rollback
+
+All collection/interaction on UI owner main thread; copied values only, no borrowed UI pointers in async consumers. Origin asset Ref, source asset,
+working copy, preview clone and live instance remain independent. Preview sessions bounded and unregister/cancel before UI shutdown; capture retains
+its own RT until readback completion. No persisted schema, Widget generation, authored GUID or asset format change.
+
+Batch remaining M2 domain implementation/tests before compilation. Minimum new fixture covers layout-not-ready and invalidation, bounded/stale generation,
+actual scaled geometry/clip/text/focus, two instances/preview isolation, native routed click/disabled/occlusion/blocking, real event attach/detach;
+mandatory changed-UI GameUIInputScalingSmoke/GameUIRuntimeSmoke regressions. Public own Editor/MCP verifies snapshot/assert and three required real preview
+PNGs plus one desktop input path, with actual capture-frame identity. No repeat of unaffected M1 GUI suite. Compile only build-debug via wrapper; native
+resource locks mandatory. Rollback exactly approved IR005 shared hunks and domain feature checkpoint; no glue in domain feature commit. Approval, hash,
+provenance and actual M2 receipts pending.
+
+IR005 interface clarification from Integration: GameplayRunSession RuntimeScene() const returns const Scene* only for current actual active identity;
+EventsTruncated() const and IsUIObservationEnabled() const are booleans. GameplayEvent extends with _domain, _sequence and
+optional<UI::GameUIObservationEvent> _ui_event, retaining the one earliest128 queue. UI observer is explicitly opt-in through
+new gameplay.start observe_domains:["ui"]; old runs do not subscribe or incur new queue occupancy. Snapshot domains.ui never enables observation.
+AssertOne normal results are Ok({passed,message,code}); malformed/stale/not_ready/truncated data returns Fail. step_index matches status (zero valid).
+UI assertion identity also checks the supplied scene_revision against status. Shared capture may need a narrow Application after-render owner hook
+(header/source Integration-exclusive); this is a proposed extension to the listed files, only exact approved shared patch may be applied.
+
+Preview hook correction from source audit: normal UI Record does not apply viewport projection, whereas existing RecordWidgets does.
+Preview uses an isolated registered Widget with existing game-output render role (not a GameUIService live instance), avoiding new content-scale policy.
+Tick must be invoked at the natural after-render owner hook for the current prepared frame, joins pending submission, then uses RecordWidgets +
+ImageCaptureService in order on its private RT. It rejects/waits if the widget completed frame differs from current frame; never calls Prepare/Tick/
+RenderFrame to manufacture that state. No Renderer/RHI edit. Offscreen probes are labeled surface coordinates; no fake OS window mapping.
+
+## 停止时真实状态 · 2026-12-05
+
+S3-IR-005已按唯一combined committed bytes精确应用，审批1923e45efb00c770fa63cf2bd405fccafb4eae02，
+SHA25694d9495c8a7001e8355ac2c5680c0203854315c3f260a006f853fef8cf5d7aad；provenance在manifest.tests/approved-glue/S3-IR-005-provenance.json。
+无中间patch应用，未编译/运行。原10+新增9=19shared hunks均保留未暂存。用户要求安全停止，后续以HANDOFF-20261205.md为准，
+不得把APPROVED-for-local-validation当M2 PASS，不因Integration后续消息自动恢复。
+
+### IR005 domain refinement during explicit 2026-12-05 resume
+
+No shared patch change requested or applied. All 19 shared file raw hashes still match the approved handoff bytes.
+Public exact layout assertions exposed a domain clock defect: unchanged Widget Update replaced frame_index even while layout_revision stayed fixed.
+Widget now retains first completion frame for that input revision and separately proves current-frame completed preparation via HasCurrentFrameLayout.
+Preview requires that current-frame proof before RecordWidgets/readback, records capture frame separately, and retains the exact layout-version token.
+Shared ViewCapture already distinguishes application/render frame from layout_frame_index and accepts completed layout frame <= application frame.
+No shared-call signatures, serialization fields or Renderer/RHI were changed. Integration owns the eventual long-term architecture documentation:
+record stable layout-version tokens, independently current prepared/render/readback frames, and explicit persistent ui.inspect owner outside-run.
+Run Snapshot(null) remains not_ready; it does not broaden into persistent/global selection.

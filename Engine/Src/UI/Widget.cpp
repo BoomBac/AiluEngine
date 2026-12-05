@@ -142,7 +142,31 @@ namespace Ailu
             {
                 //_root->Arrange(p.x + _position.x, p.y + _position.y,s.x,s.y);
                 _root->Update(dt);
+                if (!_root->IsLayoutDirty() && !_root->IsTransformDirty())
+                {
+                    if (_completed_layout._revision == 0u || _completed_layout_input_revision != _layout_input_revision)
+                    {
+                        ++_completed_layout._revision;
+                        _completed_layout._has_frame_index = Application::Instance() != nullptr;
+                        _completed_layout._frame_index = Application::Instance() != nullptr ? Application::Get().GetFrameCount() : 0u;
+                    }
+                    _has_layout_update_frame = Application::Instance() != nullptr;
+                    _last_layout_update_frame = Application::Instance() != nullptr ? Application::Get().GetFrameCount() : 0u;
+                    _completed_layout_input_revision = _layout_input_revision;
+                }
             }
+        }
+        WidgetLayoutStamp Widget::CompletedLayout() const
+        {
+            WidgetLayoutStamp stamp = _completed_layout;
+            stamp._ready = _root != nullptr && stamp._revision != 0u && _completed_layout_input_revision == _layout_input_revision &&
+                !_root->IsLayoutDirty() && !_root->IsTransformDirty();
+            return stamp;
+        }
+        bool Widget::HasCurrentFrameLayout() const
+        {
+            return _has_layout_update_frame && Application::Instance() != nullptr &&
+                _last_layout_update_frame == Application::Get().GetFrameCount() && CompletedLayout()._ready;
         }
         void Widget::PostUpdate(f32 dt)
         {
@@ -204,8 +228,11 @@ namespace Ailu
             if (HasInvalidation(reason, EUIInvalidationReason::kLayout) ||
                 HasInvalidation(reason, EUIInvalidationReason::kTransform) ||
                 HasInvalidation(reason, EUIInvalidationReason::kHierarchy) ||
-                HasInvalidation(reason, EUIInvalidationReason::kVisibility))
+                HasInvalidation(reason, EUIInvalidationReason::kVisibility) || HasInvalidation(reason, EUIInvalidationReason::kClip))
+            {
+                ++_layout_input_revision;
                 RequestUpdate();
+            }
             _texture_cache_dirty = true;
             _paint_cache_dirty_reasons |= reason;
             _last_invalidation_source = source;
@@ -279,7 +306,7 @@ namespace Ailu
             _viewport_scale = scale;
             _viewport_offset = offset;
             EnsureContentScale();
-            InvalidatePaint(EUIInvalidationReason::kPaint, _root.get());
+            InvalidatePaint(EUIInvalidationReason::kTransform | EUIInvalidationReason::kPaint, _root.get());
         }
         bool Widget::HasViewportTransform() const
         {
@@ -287,8 +314,13 @@ namespace Ailu
         }
         void Widget::SetInputViewport(Vector4f rect, Vector2f output_size)
         {
+            if (_input_viewport_rect == rect && _input_output_size == output_size)
+            {
+                return;
+            }
             _input_viewport_rect = rect;
             _input_output_size = output_size;
+            InvalidatePaint(EUIInvalidationReason::kTransform | EUIInvalidationReason::kPaint, _root.get());
         }
         Vector2f Widget::WindowToLocalPosition(Vector2f window_pos) const
         {

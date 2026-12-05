@@ -42,6 +42,12 @@ namespace Ailu
         class UITheme;
         struct UIEvent;
         enum class EUINavigation : u8;
+        struct GameUIObservationEvent;
+        struct GameUIObservationRequest;
+        struct GameUIObservation;
+        struct GameUIPointerProbe;
+        struct GameUIInteractionRequest;
+        struct GameUIInteractionReceipt;
 
         enum class EGameUIOwnership : u8
         {
@@ -256,11 +262,18 @@ namespace Ailu
             [[nodiscard]] GameUIDiagnostics GetDiagnostics() const;
             [[nodiscard]] const GameUIViewContext &ViewContext() const { return _view; }
 
+            [[nodiscard]] GameUIObservation Inspect(const GameUIObservationRequest &request) const;
+            [[nodiscard]] GameUIPointerProbe ProbePointer(Vector2f window_point) const;
+            GameUIInteractionReceipt Interact(const GameUIInteractionRequest &request);
+            Delegate<const GameUIObservationEvent &>::EventView GetObservationEventView();
+
             // Submits the instances in layer order into their bound game output target.
             // UIRenderer::Prepare() must have run for the current frame.
             void RecordGameUI(Render::CommandBuffer *cmd);
 
         private:
+            struct ObservationChannel;
+            std::shared_ptr<ObservationChannel> _observation_channel;
             struct ClickBinding
             {
                 Button *_button = nullptr;
@@ -273,7 +286,10 @@ namespace Ailu
                 Ref<Widget> _widget;
                 Ref<WidgetAsset> _asset;
                 Guid _asset_guid = Guid::EmptyGuid();
+                u64 _origin_asset_revision = 0u, _origin_snapshot_revision = 0u;
+                bool _has_origin_revision = false;
                 SceneManagement::Scene *_scene = nullptr;
+                u64 _scene_instance_id = 0u;
                 EGameUIOwnership _ownership = EGameUIOwnership::kScene;
                 EGameUILayer _layer = EGameUILayer::kHud;
                 EGameUIInputMode _input_mode = EGameUIInputMode::kNonBlocking;

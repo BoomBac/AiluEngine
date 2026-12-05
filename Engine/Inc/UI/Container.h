@@ -104,6 +104,7 @@ namespace Ailu
             void ResetScrollOffset();
             /// 内容真正可用的视口尺寸（扣掉滚动条占位）。外部做内容布局时用它，而不是 GetContentRect().zw。
             Vector2f GetViewportSize() const { return GetScrollViewportSize(); }
+            [[nodiscard]] Vector4f InspectScrollClipRect() const { return GetScrollViewportRect(); }
             Vector2f MeasureDesiredSize() override;
             UIElement *HitTest(Vector2f pos) override;
 

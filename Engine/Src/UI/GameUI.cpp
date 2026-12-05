@@ -1,4 +1,6 @@
 #include "UI/GameUI.h"
+#include "UI/WidgetObservation.h"
+#include "Assets/WidgetAssetValidation.h"
 
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Allocator.hpp"
@@ -31,6 +33,7 @@
 #include <format>
 #include <functional>
 #include <limits>
+#include <set>
 
 namespace Ailu::UI
 {
@@ -242,8 +245,21 @@ namespace Ailu::UI
         return s_game_ui_service;
     }
 
+    struct GameUIService::ObservationChannel
+    {
+        Delegate<const GameUIObservationEvent &> _events;
+        u64 _next_receipt_id = 1u;
+        u64 _active_receipt_id = 0u;
+    };
+
+    Delegate<const GameUIObservationEvent &>::EventView GameUIService::GetObservationEventView()
+    {
+        return _observation_channel->_events.GetEventView();
+    }
+
     GameUIService::GameUIService()
     {
+        _observation_channel = MakeRef<ObservationChannel>();
         _instances.reserve(8u);
         _draw_order.reserve(8u);
     }
@@ -1328,10 +1344,27 @@ namespace Ailu::UI
                 continue;
             auto delegate = std::make_shared<Delegate<>>();
             std::weak_ptr<Delegate<>> weak_delegate = delegate;
-            const Delegate<>::Handle handle = button->OnMouseClick().Subscribe([weak_delegate](UIEvent &)
+            const Weak<ObservationChannel> weak_observation = _observation_channel;
+            const Weak<Widget> weak_widget = instance._widget;
+            const GameUIElementHandle source{MakeHandle(static_cast<u32>(&instance - _instances.data())), element_guid};
+            const Guid scene_guid = instance._scene != nullptr ? instance._scene->AssetGuid() : Guid::EmptyGuid();
+            const u64 scene_instance_id = instance._scene != nullptr ? instance._scene_instance_id : 0u;
+            const Delegate<>::Handle handle = button->OnMouseClick().Subscribe(
+                [weak_delegate, weak_observation, weak_widget, source, scene_guid, scene_instance_id](UIEvent &event)
             {
+                const auto observation = weak_observation.lock();
+                const auto widget = weak_widget.lock();
+                if (observation != nullptr && widget != nullptr && observation->_events.HasSubscribers())
+                {
+                    const auto stamp = widget->CompletedLayout();
+                    const GameUIObservationEvent value{source, scene_guid, scene_instance_id, observation->_active_receipt_id,
+                        stamp._revision, stamp._frame_index, "click", event._key_code == EKey::kRETURN ? "submit" : "pointer", stamp._ready};
+                    observation->_events.Invoke(value);
+                }
                 if (const auto click_delegate = weak_delegate.lock(); click_delegate != nullptr)
+                {
                     click_delegate->Invoke();
+                }
             });
             instance._click_bindings.push_back(ClickBinding{button, element_guid, std::move(delegate), handle});
         }
@@ -1705,7 +1738,20 @@ namespace Ailu::UI
         instance._widget = std::move(widget);
         instance._asset = std::move(asset);
         instance._asset_guid = asset_guid;
+        instance._origin_asset_revision = 0u;
+        instance._origin_snapshot_revision = 0u;
+        instance._has_origin_revision = false;
+        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr && asset_guid.IsValid())
+        {
+            if (Asset *source = resources->GetAsset(asset_guid); source != nullptr && source->_p_obj.get() == instance._asset.get())
+            {
+                instance._origin_asset_revision = source->GetRevision();
+                instance._origin_snapshot_revision = resources->GetOrCreateAssetHandle<Object>(asset_guid).GetRevision();
+                instance._has_origin_revision = true;
+            }
+        }
         instance._scene = scene;
+        instance._scene_instance_id = scene != nullptr ? scene->ID() : 0u;
         instance._ownership = ownership;
         instance._layer = layer;
         instance._input_mode = DefaultInputModeForLayer(layer);
@@ -1868,3 +1914,704 @@ namespace Ailu::UI
         }
     }
 }// namespace Ailu::UI
+
+namespace Ailu::UI
+{
+    namespace
+    {
+        bool ObservationFinite(Vector4f rect)
+        {
+            return std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.z) && std::isfinite(rect.w);
+        }
+
+        Vector4f ObservationIntersection(Vector4f first, Vector4f second)
+        {
+            const f32 left = std::max(first.x, second.x), top = std::max(first.y, second.y);
+            return {left, top, std::max(0.0f, std::min(first.x + first.z, second.x + second.z) - left),
+                    std::max(0.0f, std::min(first.y + first.w, second.y + second.w) - top)};
+        }
+
+        Vector4f ObservationBounds(const Array<Vector2f, 4u> &corners)
+        {
+            f32 left = corners[0].x, top = corners[0].y, right = left, bottom = top;
+            for (const Vector2f point : corners)
+            {
+                left = std::min(left, point.x);
+                top = std::min(top, point.y);
+                right = std::max(right, point.x);
+                bottom = std::max(bottom, point.y);
+            }
+            return {left, top, right - left, bottom - top};
+        }
+
+        bool ObservationInside(Vector2f point, Vector4f rect)
+        {
+            return rect.z > 0.0f && rect.w > 0.0f && point.x >= rect.x && point.x < rect.x + rect.z &&
+                point.y >= rect.y && point.y < rect.y + rect.w;
+        }
+
+        bool ObservationDescendant(const UIElement *hit, const UIElement *target)
+        {
+            for (const UIElement *node = hit; node != nullptr; node = node->GetParent())
+            {
+                if (node == target)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool ObservationEnabled(const UIElement *element)
+        {
+            for (const UIElement *node = element; node != nullptr; node = node->GetParent())
+            {
+                if (!node->IsVisible() || node->_visibility != EVisibility::kVisible || !node->IsStateVisible() || !node->IsInteractiveEnabled())
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void ObservationDiagnostic(WidgetLayoutObservation &result, const UIElementObservation &element, const String &code,
+                                   const String &severity, const String &message, Vector4f expected = Vector4f::kZero)
+        {
+            result._diagnostics.push_back({code, severity, message, element._path, {}, element._guid, element._pixel_rect, expected, true});
+        }
+    }
+
+    WidgetLayoutObservation InspectWidgetLayout(Widget &widget, Vector2f pixel_size, u32 max_elements, bool has_owner_window_mapping)
+    {
+        WidgetLayoutObservation result;
+        result._layout = widget.CompletedLayout();
+        result._layout_size = widget.GetSize();
+        result._pixel_size = pixel_size;
+        result._scale = widget.GetViewportScale();
+        result._offset = widget.GetViewportOffset();
+        result._host_rect = widget.GetInputViewportRect();
+        result._has_window_mapping = widget.InputWindow() != nullptr || has_owner_window_mapping;
+        result._content_scale = widget.ContentScale();
+        result._input_enabled = widget._is_receive_event;
+        if (max_elements == 0u || max_elements > 1024u || !std::isfinite(pixel_size.x) || !std::isfinite(pixel_size.y) ||
+            pixel_size.x <= 0.0f || pixel_size.y <= 0.0f)
+        {
+            result._reason = "invalid_argument";
+            return result;
+        }
+        if (widget.Root() == nullptr)
+        {
+            result._reason = "not_ready";
+            return result;
+        }
+        if (!result._layout._ready)
+        {
+            result._reason = "not_ready";
+        }
+        const Vector4f viewport{0.0f, 0.0f, pixel_size.x, pixel_size.y};
+        const Vector4f widget_clip = widget.HasViewportTransform() ? ObservationIntersection(viewport,
+            {result._offset.x, result._offset.y, result._layout_size.x * result._scale.x, result._layout_size.y * result._scale.y}) : viewport;
+        std::set<const UIElement *> visited;
+        std::map<Guid, String> identities;
+        std::map<String, u32> names;
+        struct Pending
+        {
+            UIElement *_element;
+            String _path;
+            Guid _parent;
+            u32 _index;
+            Vector4f _clip;
+            bool _visible, _enabled, _intentional_clip;
+        };
+        Vector<Pending> pending{{widget.Root(), "0", Guid::EmptyGuid(), 0u, widget_clip,
+                                 widget._visibility == EVisibility::kVisible, true, false}};
+        while (!pending.empty())
+        {
+            if (result._elements.size() >= max_elements)
+            {
+                result._truncated = true;
+                break;
+            }
+            Pending current = std::move(pending.back());
+            pending.pop_back();
+            UIElement *element = current._element;
+            if (element == nullptr || !visited.insert(element).second)
+            {
+                result._reason = "invalid_hierarchy";
+                return result;
+            }
+            UIElementObservation row;
+            row._guid = element->GuidValue();
+            row._parent = current._parent;
+            row._child_index = current._index;
+            row._name = element->Name();
+            row._type = element->GetType()->FullName();
+            row._path = current._path;
+            row._visible = current._visible && element->IsVisible() && element->IsStateVisible() && element->_visibility == EVisibility::kVisible;
+            row._enabled = current._enabled && element->IsInteractiveEnabled();
+            row._hit_test_visible = element->IsHitTestVisible();
+            row._focusable = row._visible && row._enabled && element->CanReceiveFocus();
+            row._focused = UIManager::Get() != nullptr && UIManager::Get()->GetFocusedElement() == element;
+            row._role = "group";
+            if (auto *text = dynamic_cast<Text *>(element); text != nullptr)
+            {
+                row._role = "text";
+                row._has_text = true;
+                row._text = text->GetText();
+                row._has_text_metrics = result._layout._ready && text->InspectTextMetrics(row._text_size);
+            }
+            else if (auto *button = dynamic_cast<Button *>(element); button != nullptr)
+            {
+                row._role = "button";
+                row._has_text = true;
+                row._text = button->GetText();
+            }
+            else if (auto *progress = dynamic_cast<ProgressBar *>(element); progress != nullptr)
+            {
+                row._role = "progressbar";
+                row._has_value = true;
+                row._value = progress->GetValue();
+            }
+            else if (dynamic_cast<Image *>(element) != nullptr)
+            {
+                row._role = "image";
+            }
+            else if (dynamic_cast<ScrollView *>(element) != nullptr)
+            {
+                row._role = "scroll";
+            }
+            if (row._text.size() > 4096u)
+            {
+                size_t length = 4096u;
+                while (length > 0u && (static_cast<unsigned char>(row._text[length]) & 0xC0u) == 0x80u)
+                {
+                    --length;
+                }
+                row._text.resize(length);
+                row._text_truncated = true;
+                result._truncated = true;
+            }
+            if (row._name.size() > 512u)
+            {
+                row._name.clear();
+                result._truncated = true;
+            }
+            const auto identity = identities.emplace(row._guid, row._path);
+            if (!row._guid.IsValid() || !identity.second)
+            {
+                ObservationDiagnostic(result, row, "UI_ELEMENT_GUID_INVALID", "error", "Element GUID is empty or duplicated");
+            }
+            if (!row._name.empty() && ++names[row._name] > 1u)
+            {
+                ObservationDiagnostic(result, row, "UI_AMBIGUOUS_NAME", "warning", "Resolve this element by GUID or index path");
+            }
+            row._geometry_available = result._layout._ready && row._visible && !element->IsLayoutDirty() && !element->IsTransformDirty();
+            row._clip_known = true;
+            row._pixel_clip = current._clip;
+            row._intentional_clip = current._intentional_clip;
+            if (row._geometry_available)
+            {
+                row._local_rect = element->GetLocalLayoutRect();
+                row._world_transform = element->GetLayoutWorldMatrix();
+                const Vector4f rect = row._local_rect;
+                row._logical_quad = {{{rect.x, rect.y}, {rect.x + rect.z, rect.y},
+                                      {rect.x + rect.z, rect.y + rect.w}, {rect.x, rect.y + rect.w}}};
+                Array<Vector2f, 4u> pixel_quad, window_quad;
+                for (u32 index = 0u; index < 4u; ++index)
+                {
+                    row._logical_quad[index] = Math::TransformCoord(row._world_transform, Vector3f(row._logical_quad[index], 1.0f)).xy;
+                    const Vector2f local = row._logical_quad[index];
+                    pixel_quad[index] = {local.x * result._scale.x + result._offset.x, local.y * result._scale.y + result._offset.y};
+                    window_quad[index] = widget.LocalToWindowPosition(local);
+                }
+                row._logical_bounds = ObservationBounds(row._logical_quad);
+                row._pixel_rect = ObservationBounds(pixel_quad);
+                row._window_rect = ObservationBounds(window_quad);
+                if (!ObservationFinite(row._pixel_rect) || row._pixel_rect.z < 0.0f || row._pixel_rect.w < 0.0f)
+                {
+                    ObservationDiagnostic(result, row, "UI_LAYOUT_NONFINITE", "error", "Actual transformed geometry is invalid");
+                    row._geometry_available = false;
+                }
+                else
+                {
+                    const auto clipped = ObservationIntersection(row._pixel_rect, row._pixel_clip);
+                    if (clipped.z + 0.5f < row._pixel_rect.z || clipped.w + 0.5f < row._pixel_rect.w)
+                    {
+                        ObservationDiagnostic(result, row, row._intentional_clip ? "UI_CONTENT_CLIPPED" : "UI_VIEWPORT_OVERFLOW",
+                            row._intentional_clip ? "info" : "error", "Actual geometry extends beyond its native viewport/scissor", row._pixel_clip);
+                    }
+                    for (u32 sample = 0u; sample < 9u; ++sample)
+                    {
+                        const f32 u = sample == 0u ? 0.5f : ((sample - 1u) % 3u + 1u) * 0.25f;
+                        const f32 v = sample == 0u ? 0.5f : ((sample - 1u) / 3u + 1u) * 0.25f;
+                        const Vector2f point = row._logical_quad[0] + (row._logical_quad[1] - row._logical_quad[0]) * u +
+                            (row._logical_quad[3] - row._logical_quad[0]) * v;
+                        const Vector2f pixel{point.x * result._scale.x + result._offset.x, point.y * result._scale.y + result._offset.y};
+                        if (!ObservationInside(pixel, row._pixel_clip))
+                        {
+                            continue;
+                        }
+                        const Vector2f window_point = widget.LocalToWindowPosition(point);
+                        UIElement *hit = widget.HitTestWindow(window_point);
+                        row._probe_known = true;
+                        row._probe_window_point = window_point;
+                        row._probe_hit = hit != nullptr ? hit->GuidValue() : Guid::EmptyGuid();
+                        if (row._enabled && ObservationDescendant(hit, element))
+                        {
+                            row._probe_reachable = true;
+                            break;
+                        }
+                    }
+                    if (row._has_text_metrics)
+                    {
+                        const auto &padding = element->SlotPadding();
+                        const Vector2f available{std::max(0.0f, rect.z - padding._l - padding._r),
+                                                 std::max(0.0f, rect.w - padding._t - padding._b)};
+                        if (row._text_size.x > available.x + 0.5f || row._text_size.y > available.y + 0.5f)
+                        {
+                            ObservationDiagnostic(result, row, "UI_TEXT_OVERFLOW", row._intentional_clip ? "info" : "warning",
+                                "Native cached glyph layout exceeds available content; check wrapping or intentional clipping");
+                        }
+                    }
+                }
+            }
+            if (row._role == "button" && row._visible && row._enabled && row._geometry_available)
+            {
+                if (!row._probe_reachable)
+                {
+                    ObservationDiagnostic(result, row, "UI_HIT_POINT_NOT_FOUND", "warning",
+                        "No sampled native hit-test point reached this Button; full occlusion remains unknown");
+                }
+                if (!row._focusable)
+                {
+                    ObservationDiagnostic(result, row, "UI_FOCUS_UNREACHABLE", "warning", "This visible enabled Button cannot receive native focus");
+                }
+            }
+            if (row._has_value && !std::isfinite(row._value))
+            {
+                row._has_value = false;
+                ObservationDiagnostic(result, row, "UI_VALUE_NONFINITE", "error", "Native value is not finite");
+            }
+            Vector4f child_clip = current._clip;
+            bool intentional_clip = current._intentional_clip;
+            if (auto *scroll = dynamic_cast<ScrollView *>(element); scroll != nullptr && row._geometry_available)
+            {
+                Vector4f clip = scroll->InspectScrollClipRect();
+                clip = {clip.x * result._scale.x + result._offset.x, clip.y * result._scale.y + result._offset.y,
+                        clip.z * result._scale.x, clip.w * result._scale.y};
+                child_clip = ObservationIntersection(child_clip, clip);
+                intentional_clip = true;
+            }
+            const auto &children = element->GetChildren();
+            for (size_t index = children.size(); index > 0u; --index)
+            {
+                if (pending.size() >= 16384u)
+                {
+                    result._truncated = true;
+                    break;
+                }
+                pending.push_back({children[index - 1u].get(), current._path + "/" + std::to_string(index - 1u), row._guid,
+                    static_cast<u32>(index - 1u), child_clip, row._visible, row._enabled, intentional_clip});
+            }
+            result._elements.push_back(std::move(row));
+        }
+        result._available = true;
+        return result;
+    }
+}
+
+namespace Ailu::UI
+{
+    Vector<UIObservationDiagnostic> InspectWidgetAssetDiagnostics(const WidgetAsset &asset)
+    {
+        Vector<UIObservationDiagnostic> result;
+        Vector<WidgetValidationDiagnostic> structural;
+        ValidateWidgetAsset(asset, {}, structural);
+        for (const auto &diagnostic : structural)
+        {
+            result.push_back({diagnostic._code, "error", diagnostic._message, diagnostic._element_path});
+        }
+        std::set<const UIElement *> visited;
+        std::map<String, u32> names;
+        Vector<std::pair<const UIElement *, String>> pending{{asset.Root(), "0"}};
+        auto texture = [&](const UIElement &element, const String &path, const String &guid_text)
+        {
+            if (guid_text.empty() || guid_text == Guid::EmptyGuid().ToString())
+            {
+                return;
+            }
+            const Guid guid(guid_text);
+            const Asset *reference = ResourceMgr::TryGet() != nullptr && guid.IsValid() ? ResourceMgr::Get().GetAsset(guid) : nullptr;
+            if (reference == nullptr || reference->_asset_type != Render::Texture2D::StaticType())
+            {
+                result.push_back({"UI_TEXTURE_MISSING", "error", "Expected an existing Texture2D asset", path,
+                                  "Resolve the texture through the asset database", element.GuidValue()});
+            }
+        };
+        auto brush = [&](const UIElement &element, const String &path, const UIBrush &value)
+        {
+            if (value._type == EUIBrushType::kTexture || value._type == EUIBrushType::kNineSlice)
+            {
+                texture(element, path, value._texture_guid);
+            }
+        };
+        while (!pending.empty() && visited.size() < 16384u)
+        {
+            auto [element, path] = std::move(pending.back());
+            pending.pop_back();
+            if (element == nullptr || !visited.insert(element).second)
+            {
+                continue;
+            }
+            if (!element->Name().empty() && ++names[element->Name()] > 1u)
+            {
+                result.push_back({"UI_AMBIGUOUS_NAME", "warning", "Repeated element name; use GUID or index path", path, {}, element->GuidValue()});
+            }
+            if (auto *image = dynamic_cast<const Image *>(element); image != nullptr)
+            {
+                texture(*element, path + "._texture_guid", image->_texture_guid);
+            }
+            if (auto *progress = dynamic_cast<const ProgressBar *>(element); progress != nullptr)
+            {
+                brush(*element, path + ".background", progress->BackgroundBrush());
+                brush(*element, path + ".fill", progress->FillBrush());
+            }
+            const auto &children = element->GetChildren();
+            for (size_t index = 0u; index < children.size() && pending.size() < 16384u; ++index)
+            {
+                pending.emplace_back(children[index].get(), path + "/" + std::to_string(index));
+            }
+        }
+        if (!pending.empty())
+        {
+            result.push_back({"UI_INSPECTION_TRUNCATED", "warning", "Tree exceeds bounded asset diagnostic traversal", "0"});
+        }
+        return result;
+    }
+
+    GameUIPointerProbe GameUIService::ProbePointer(Vector2f window_point) const
+    {
+        GameUIPointerProbe result;
+        result._window_point = window_point;
+        if (!std::isfinite(window_point.x) || !std::isfinite(window_point.y) || !AcceptsWindowInput(_view._window))
+        {
+            return result;
+        }
+        result._known = true;
+        Vector<u32> order;
+        for (u32 index = 0u; index < _instances.size(); ++index)
+        {
+            if (_instances[index]._alive && _instances[index]._widget != nullptr)
+            {
+                order.push_back(index);
+            }
+        }
+        std::sort(order.begin(), order.end(), [&](u32 first, u32 second) { return _instances[first]._sort_key < _instances[second]._sort_key; });
+        for (auto iterator = order.rbegin(); iterator != order.rend(); ++iterator)
+        {
+            const Instance &instance = _instances[*iterator];
+            Widget &widget = *instance._widget;
+            if (widget._visibility != EVisibility::kVisible || !widget._is_receive_event || !widget.IsHover(window_point))
+            {
+                continue;
+            }
+            if (!widget.CompletedLayout()._ready)
+            {
+                result._known = false;
+                return result;
+            }
+            UIElement *hit = widget.HitTestWindow(window_point);
+            const bool interactive = IsElementInteractiveForGameUI(hit);
+            const bool blocking = instance._input_mode == EGameUIInputMode::kBlocking;
+            if (!interactive && !blocking)
+            {
+                continue;
+            }
+            result._hit = {MakeHandle(*iterator), hit != nullptr ? hit->GuidValue() : Guid::EmptyGuid()};
+            result._interactive = interactive;
+            result._blocked = blocking;
+            return result;
+        }
+        return result;
+    }
+
+    GameUIObservation GameUIService::Inspect(const GameUIObservationRequest &request) const
+    {
+        GameUIObservation result;
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            result._reason = "wrong_thread";
+            return result;
+        }
+        if (request._max_widgets == 0u || request._max_widgets > 128u || request._max_elements == 0u || request._max_elements > 1024u ||
+            request._widget_handles.size() > 128u)
+        {
+            result._reason = "invalid_argument";
+            return result;
+        }
+        Vector<GameUIHandle> handles;
+        if (request._has_widget_whitelist)
+        {
+            std::set<std::pair<u32, u32>> unique;
+            for (GameUIHandle handle : request._widget_handles)
+            {
+                const Instance *instance = Find(handle);
+                if (instance == nullptr || !unique.emplace(handle._index, handle._generation).second)
+                {
+                    result._reason = "invalid_handle";
+                    return result;
+                }
+                if ((request._persistent_only && instance->_ownership != EGameUIOwnership::kPersistent) ||
+                    (request._scene != nullptr && (instance->_scene != request._scene || instance->_scene_instance_id != request._scene->ID())))
+                {
+                    result._reason = "wrong_scene";
+                    return result;
+                }
+                handles.push_back(handle);
+            }
+        }
+        else
+        {
+            for (u32 index = 0u; index < _instances.size(); ++index)
+            {
+                const Instance &instance = _instances[index];
+                if (instance._alive && (!request._persistent_only || instance._ownership == EGameUIOwnership::kPersistent) && (request._scene == nullptr ||
+                    (instance._scene == request._scene && instance._scene_instance_id == request._scene->ID())))
+                {
+                    handles.push_back(MakeHandle(index));
+                }
+            }
+        }
+        result._available = true;
+        u32 element_budget = 1024u;
+        for (GameUIHandle handle : handles)
+        {
+            if (result._widgets.size() >= request._max_widgets || element_budget == 0u)
+            {
+                result._truncated = true;
+                break;
+            }
+            const Instance &instance = *Find(handle);
+            GameUIWidgetObservation widget;
+            widget._handle = handle;
+            widget._asset_guid = instance._asset_guid;
+            widget._name = instance._asset != nullptr ? instance._asset->Name() : String{};
+            widget._origin_asset_revision = instance._origin_asset_revision;
+            widget._origin_snapshot_revision = instance._origin_snapshot_revision;
+            widget._has_origin_revision = instance._has_origin_revision;
+            widget._visible = instance._widget->_visibility == EVisibility::kVisible;
+            widget._ownership = instance._ownership;
+            widget._layer = instance._layer;
+            widget._blocking = instance._input_mode == EGameUIInputMode::kBlocking;
+            widget._design_size = instance._design_size;
+            widget._scaler = instance._has_custom_scaler ? instance._custom_scaler : _view._scaler;
+            // Editor game widgets deliberately have no InputWindow: UILayer routes through the actual GameView host.
+            const bool owner_window_mapping = _view._window != nullptr && _view._is_viewport_active &&
+                _view._editor_host_widget != nullptr && _view._editor_host_rect.z > 0.0f && _view._editor_host_rect.w > 0.0f;
+            widget._tree = InspectWidgetLayout(*instance._widget, _view._size, std::min(element_budget, request._max_elements), owner_window_mapping);
+            widget._tree._input_enabled = widget._tree._input_enabled && AcceptsKeyboardInput(_view._window);
+            element_budget -= static_cast<u32>(widget._tree._elements.size());
+            if (!widget._tree._available)
+            {
+                result._available = false;
+                result._reason = widget._tree._reason;
+            }
+            else
+            {
+                for (UIElementObservation &element : widget._tree._elements)
+                {
+                    if (!element._probe_known)
+                    {
+                        continue;
+                    }
+                    const auto probe = ProbePointer(element._probe_window_point);
+                    UIElement *hit = probe._hit._widget.IsValid() ? FindElement(probe._hit._widget, probe._hit._element) : nullptr;
+                    UIElement *target = FindElement(handle, element._guid);
+                    element._probe_known = probe._known;
+                    element._probe_hit = probe._hit._element;
+                    element._probe_reachable = probe._known && element._enabled && probe._hit._widget == handle &&
+                        ObservationDescendant(hit, target);
+                }
+            }
+            result._truncated = result._truncated || widget._tree._truncated;
+            result._widgets.push_back(std::move(widget));
+        }
+        return result;
+    }
+
+    GameUIInteractionReceipt GameUIService::Interact(const GameUIInteractionRequest &request)
+    {
+        GameUIInteractionReceipt result;
+        result._target = request._target;
+        const auto observation = _observation_channel;
+        result._receipt_id = observation->_next_receipt_id++;
+        struct ReceiptScope
+        {
+            Ref<ObservationChannel> _channel;
+            u64 _previous;
+            ~ReceiptScope() { _channel->_active_receipt_id = _previous; }
+        } receipt_scope{observation, observation->_active_receipt_id};
+        observation->_active_receipt_id = result._receipt_id;
+        const auto clicked = MakeRef<bool>(false);
+        auto event_view = GetObservationEventView();
+        const auto event_token = event_view.Subscribe([clicked, receipt = result._receipt_id](const GameUIObservationEvent &event)
+        {
+            if (event._receipt_id == receipt && event._type == "click")
+            {
+                *clicked = true;
+            }
+        });
+        struct EventScope
+        {
+            Delegate<const GameUIObservationEvent &>::EventView _view;
+            Delegate<const GameUIObservationEvent &>::Handle _token;
+            ~EventScope() { _view.Unsubscribe(_token); }
+        } event_scope{event_view, event_token};
+        result._route = "semantic_game_ui_input_route";
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            result._reason = "wrong_thread";
+            return result;
+        }
+        const Instance *instance = Find(request._target._widget);
+        if (instance == nullptr || instance->_widget == nullptr)
+        {
+            result._reason = "invalid_handle";
+            return result;
+        }
+        const Ref<Widget> guard = instance->_widget;
+        const auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        if (instance->_ownership == EGameUIOwnership::kScene && (active_scene == nullptr || instance->_scene != active_scene ||
+            instance->_scene_instance_id != active_scene->ID()))
+        {
+            result._reason = "wrong_scene";
+            return result;
+        }
+        const auto stamp = guard->CompletedLayout();
+        result._layout_revision = stamp._revision;
+        result._frame_index = stamp._frame_index;
+        if (!stamp._ready || request._expected_layout_revision == 0u || request._expected_layout_revision != stamp._revision)
+        {
+            result._reason = stamp._ready ? "layout_revision_conflict" : "not_ready";
+            return result;
+        }
+        if (guard->_visibility != EVisibility::kVisible || !guard->_is_receive_event || !AcceptsKeyboardInput(_view._window))
+        {
+            result._reason = "input_not_ready";
+            return result;
+        }
+        UIElement *target = FindElement(request._target._widget, request._target._element);
+        if ((request._action == "pointer_click" || request._action == "focus") && (target == nullptr || !ObservationEnabled(target)))
+        {
+            result._reason = target == nullptr ? "element_not_found" : "disabled_or_hidden";
+            return result;
+        }
+        WidgetLayoutObservation layout;
+        if (request._action == "pointer_click" || request._action == "focus")
+        {
+            layout = InspectWidgetLayout(*guard, _view._size, 1024u);
+            if (layout._truncated || std::count_if(layout._elements.begin(), layout._elements.end(), [&](const UIElementObservation &row)
+                { return row._guid == request._target._element; }) != 1)
+            {
+                result._reason = layout._truncated ? "truncated" : "ambiguous_element";
+                return result;
+            }
+        }
+        if (request._action == "pointer_click")
+        {
+            const auto element = std::find_if(layout._elements.begin(), layout._elements.end(), [&](const UIElementObservation &row)
+                { return row._guid == request._target._element; });
+            if (element == layout._elements.end() || !element->_geometry_available)
+            {
+                result._reason = layout._truncated ? "truncated" : "not_ready";
+                return result;
+            }
+            bool found = false, probe_unknown = false;
+            for (u32 sample = 0u; sample < 9u; ++sample)
+            {
+                const f32 u = (sample % 3u + 1u) * 0.25f, v = (sample / 3u + 1u) * 0.25f;
+                const auto &quad = element->_logical_quad;
+                const Vector2f point = quad[0] + (quad[1] - quad[0]) * u + (quad[3] - quad[0]) * v;
+                const Vector2f pixel{point.x * layout._scale.x + layout._offset.x, point.y * layout._scale.y + layout._offset.y};
+                if (!ObservationInside(pixel, element->_pixel_clip))
+                {
+                    continue;
+                }
+                const auto probe = ProbePointer(guard->LocalToWindowPosition(point));
+                probe_unknown = probe_unknown || !probe._known;
+                result._hit = probe._hit;
+                result._window_point = probe._window_point;
+                UIElement *hit = probe._hit._widget.IsValid() ? FindElement(probe._hit._widget, probe._hit._element) : nullptr;
+                if (probe._known && probe._interactive && probe._hit._widget == request._target._widget && ObservationDescendant(hit, target))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                result._reason = probe_unknown ? "not_ready" : "hit_test_unreachable";
+                return result;
+            }
+            UIEvent down{};
+            down._type = UIEvent::EType::kMouseDown;
+            down._mouse_position = result._window_point;
+            down._key_code = EKey::kLBUTTON;
+            result._consumed = HandleMouseEvent(down, _view._window, _view._editor_host_widget != nullptr, nullptr);
+            // User handlers may destroy/reload the widget or switch scenes during down. Never redirect up to a reused slot.
+            if (Find(request._target._widget) != nullptr && FindElement(request._target._widget, request._target._element) != nullptr)
+            {
+                UIEvent up{};
+                up._type = UIEvent::EType::kMouseUp;
+                up._mouse_position = result._window_point;
+                up._key_code = EKey::kLBUTTON;
+                UIElement *capture = UIManager::Get() != nullptr ? UIManager::Get()->_capture_target : nullptr;
+                result._consumed = HandleMouseEvent(up, _view._window, _view._editor_host_widget != nullptr, capture) || result._consumed;
+            }
+            result._applied = result._consumed;
+        }
+        else if (request._action == "focus")
+        {
+            result._route = "semantic_focus_api";
+            result._applied = FocusElement(request._target._widget, request._target._element);
+        }
+        else if (FindActiveNavigationInstanceIndex() != request._target._widget._index)
+        {
+            result._reason = "inactive_focus_scope";
+            return result;
+        }
+        else if (request._action == "navigate")
+        {
+            result._route = "semantic_navigation_api";
+            result._applied = Navigate(request._direction);
+        }
+        else if (request._action == "submit")
+        {
+            result._route = "semantic_submit_route";
+            result._applied = SubmitFocused();
+        }
+        else if (request._action == "cancel")
+        {
+            result._route = "semantic_cancel_route";
+            result._applied = CancelActive();
+        }
+        else
+        {
+            result._reason = "unsupported";
+        }
+        result._clicked = *clicked;
+        result._blocking = IsGameplayInputBlocked();
+        if (UIElement *focus = GetFocusedGameElement(); focus != nullptr)
+        {
+            for (u32 index = 0u; index < _instances.size(); ++index)
+            {
+                if (_instances[index]._alive && IsElementInWidgetTree(focus, _instances[index]._widget.get()))
+                {
+                    result._focus = {MakeHandle(index), focus->GuidValue()};
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+}
