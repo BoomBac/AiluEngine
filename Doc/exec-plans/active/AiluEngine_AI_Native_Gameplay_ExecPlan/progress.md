@@ -3,7 +3,7 @@
 ## Current Milestone
 
 **COORDINATOR STOPPED ONLY, 2026-12-05 HKT.** 用户明确：只停止本协调会话，三个领域会话可以继续；此前全员停止通知已撤销。
-当前交接入口：[HANDOFF-20261205-COORDINATOR-STOP.md](HANDOFF-20261205-COORDINATOR-STOP.md)。旧HANDOFF-20261205.md仅历史，不能暂停仍获授权领域。
+当前交接入口：[HANDOFF-20261205-COORDINATOR-STOP.md](HANDOFF-20261205-COORDINATOR-STOP.md)，可复制提示词：[COORDINATOR-RESUME-PROMPT.md](COORDINATOR-RESUME-PROMPT.md)。旧HANDOFF-20261205.md仅历史，不能暂停仍获授权领域。
 Integration无正在运行的build/native；private源码dfbd395c，首次Debug整体FAIL（Engine已链接、Editor四处S2显式Value包装失败），0c9修复待导入。
 保留root所有共享候选dirty、新fixture，private原glue与presets。共享实现仍只能由接任Integration完成/发布，不因停止转交领域自行修改。
 
@@ -17,8 +17,8 @@ Integration无正在运行的build/native；private源码dfbd395c，首次Debug�
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
 | Animation M2/M3 | M2 IMPLEMENTING / M3 HELD | 用户明确授权M2；domain/IR010 source-only准备，shared-commit路线，尚未编译 |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
-| UI M2 | **PASS approved_glue，identity addendum CLOSED** | 0db781a三修复+29044653同OS pipe补证；22owned/19shared/8patch/7binary核对，32专项+public回归/自然exit0，旧通过phase按范围复用 |
-| UI M3 | AUTHORIZED / NOT_PASS | 用户明确授权；domain source/IR007准备，新的shared仍需exact hashed temporary glue |
+| UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
+| UI M3 | IMPLEMENTING / NOT_PASS | 已获用户授权；build05必要targets aggregate PASS，实际运行验证推进中；后续shared仍需exact hash批准 |
 | S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
 
 ## Current coordination / Next Step
@@ -30,7 +30,7 @@ Integration无正在运行的build/native；private源码dfbd395c，首次Debug�
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
-三个领域正在准备下一阶段源码；目前没有本计划构建/native占用报告。新的CPU/GPU/Desktop使用仍须协调并以wrapper实际锁检查为准。
+只读刷新：S1 HEADb6f34113、S2 HEAD0c9faa0f，均待自洽shared交付；UI HEAD14eecf43，已完成必要target构建并推进M3运行。它们可继续，资源占用动态变化；实际wrapper锁检查为准。
 原UI M2三finding与补证已闭合；新重复run_id/step中重入共同finding要求最小M2修正，IR008/009身份增量14eecf43已完成native17/public与独立freeze核对并最终PASS；M3可继续。Physics/Animation仍在M2，UI M3按用户授权继续；本协调会话停止，不占资源。
 
 ## Shared delivery / Validation
@@ -65,7 +65,7 @@ UI三项finding与同OS pipe补证已闭合，M2 PASS；不重复未影响的PNG
 
 ## Resume Protocol
 
-读AGENTS、本页、必要当前review，再核实际HEAD/dirty/manifests/最新owner进度。恢复指南和旧批准context在HANDOFF-20261205；下方所有S0和早期协调条目只保留历史。
+读AGENTS、本页、必要当前review，再核实际HEAD/dirty/manifests/最新owner进度。当前恢复指南在HANDOFF-20261205-COORDINATOR-STOP及COORDINATOR-RESUME-PROMPT；旧批准context保留在旧HANDOFF；下方所有S0和早期协调条目只保留历史。
 不依据聊天记忆跳过门禁，不全量预加载各domain/milestone。实际工具/receipt优先，source/build/automation/capture/image/visual分别记录。
 
 ## Historical S0 and coordination snapshots

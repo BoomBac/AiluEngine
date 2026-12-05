@@ -1,4 +1,10 @@
-# Integration 协调者停止交接 · 2026-12-05 HKT
+# Integration 协调者交接 · 2026-12-05 HKT
+
+
+> 最新只读刷新：2026-12-05 HKT。只停止旧Integration会话；三个领域继续获授权。
+> 正式UI M2身份局部PASS在commit12e4f006，不要被领域旧progress中的pending/held历史句误导。
+> 当前接任提示词：[COORDINATOR-RESUME-PROMPT.md](COORDINATOR-RESUME-PROMPT.md)。
+> 新鲜状态快照：`R/handoff-20261205-03/state.json`；旧02快照与源补丁保留。
 
 ## Purpose / Scope / Non-goals
 
@@ -19,9 +25,9 @@
 
 | 树 | 快照HEAD | 必须保留 |
 | --- | --- | --- |
-| I | 文档交接前7e302a753c2bb5b241649f9c70ca28ecfb6476e7；本交接随后另有docs commit | 7个共享生产/构建文件dirty、Test/GameplayPhysicsObservationSmoke.cpp新文件；不代表已发布源码 |
+| I | 本次刷新前12e4f00656663b7ec501e614768bc45dd57e5d52；随后仅有docs刷新 | 7个共享生产/构建文件dirty、Test/GameplayPhysicsObservationSmoke.cpp新文件；不代表已发布源码 |
 | W/integration-shared | dfbd395c25353c415a873bb39da454cdf851f10f | 仅managed CMakePresets/UserPresets及旧BuildAssetGraph.cpp/BuildAssetGraphSmoke.cpp批准UI hunks dirty |
-| W/native-physics | adcc4203ed544c4af1a4b50cf18b43fc1ddfdf10 | owner文档/可能后续源码与managed presets；仍可继续 |
+| W/native-physics | b6f341139e7a5b5865c89ebedddbfd0431c8fc97 | owner文档/可能后续源码与managed presets；仍可继续 |
 | W/native-animation | 0c9faa0f82c20deeddca8dac8aa1570d0e46c629 | 最新4处编译修复已提交但private未取；owner文档/presets；仍可继续 |
 | W/native-ui | 14eecf43a50efa972b826edfb49bac033942e4aa | M3 dirty源码/测试/正常generated、21shared glue、presets/proposals全部保留；仍可继续 |
 
@@ -114,7 +120,9 @@ S2 source review：`R/s2-m2-source-review-20261205-01/{review,followup-33a63313}
 此前自动审批拒绝了最终PASS前催UI编M3的消息；未绕过。现在只落已完成的M2复审结论，M3后续依用户原授权继续。
 
 UI构建历史：01自有UISlot API用法失败→修；02Engine/Editor成功但Lua test符号未链接→IR009；03Observation已链接但Reuse fixture误用private override→owner改用IAssetHandler。
-领域继续后的04只Reuse fixture已链接，List漏直接GameUI.h产生级联错误；owner补头后正在05必要增量。此为后续owner报告，Integration未运行/复核。
+领域继续后的04只Reuse fixture已链接，List漏直接GameUI.h产生级联错误；补头后的05必要targets已编译/链接通过。
+只读已核`T/native-ui/m3-build-receipt-20261205-01/receipt.json`：required target aggregate PASS，NoLua仅实际3个TU宏0/PCH关闭，不是whole Engine认证。
+最新UI会话已确认收到12e4f006正式M2 PASS，并开始M3运行验证；运行结果会继续变化，接任必须读取最新receipt，不据构建推断M3 PASS。
 剩余M3目标/NoLua、真实Lua list/tween/epoch、publicworkflow、域Cook/Player仍未全部通过；无需重复旧235/32/分辨率/B1矩阵。
 
 ## Ownership / Active chats / Resource coordination
@@ -140,4 +148,4 @@ UI构建历史：01自有UISlot API用法失败→修；02Engine/Editor成功但
 只build-debug；复用PeripheralWorkspace私有环境；SDK只读；测试产物F盘任务路径；无computer-use（Physics）、无默认生图。
 不push/stash/reset/clean/删worktree，不触主树或领域owner目录，不把编译/自动化/capture/图像/视觉混称PASS。
 
-可复制恢复提示词：`R/handoff-20261205-02/RESUME-PROMPT.txt`。本次完成的是可恢复交接，计划目标仍未完成。
+可复制恢复提示词：[COORDINATOR-RESUME-PROMPT.md](COORDINATOR-RESUME-PROMPT.md)，纯文本副本`R/handoff-20261205-03/RESUME-PROMPT.txt`。本次完成的是可恢复交接，计划目标仍未完成。
