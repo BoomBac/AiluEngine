@@ -107,15 +107,22 @@ return fixture
         }
         Require(Physics3D::ReadCharacterSnapshot(*scene, actor, snapshot), "Released Lua state");
         Check(std::abs(snapshot._description._pose._position.x - stopped) < 0.01f, "Lua release is not sticky");
+        const auto creates_before_reload = scripts.GetGlobalInt("create_count");
+        const auto destroys_before_reload = scripts.GetGlobalInt("destroy_count");
         std::ofstream(path) << Source(2);
         scripts.OnScriptFileChanged(path);
         scripts.Tick(0);
         scripts.FixedUpdateComponent(scene.get(), actor, *scene->GetRegister().GetComponent<ECS::ScriptComponent>(actor), kStep);
         scene->FixedUpdate(kStep);
-        Check(scripts.GetGlobalInt("reload_version") == 2 && scripts.GetGlobalInt("create_count") >= 2 && scripts.GetGlobalInt("destroy_count") >= 1,
-              "Real script file reload drains and recreates instance without creating a second character");
+        std::cout << "RELOAD_COUNTERS create_before=" << creates_before_reload << " create_after=" << scripts.GetGlobalInt("create_count")
+                  << " destroy_before=" << destroys_before_reload << " destroy_after=" << scripts.GetGlobalInt("destroy_count") << '\n';
+        Check(scripts.GetGlobalInt("reload_version") == 2 && scripts.GetGlobalInt("create_count") >= 2 &&
+                      scripts.GetGlobalInt("create_count") == creates_before_reload + 1 && scripts.GetGlobalInt("destroy_count") == destroys_before_reload,
+              "Reload drains once and uses fallback on_create without explicit-destruction callback");
         Check(physics->GetCharacterCount() == 1, "Reload retains the same Scene-owned character capacity");
         scripts.DestroyComponent(scene.get(), actor, component);
+        std::cout << "UNLOAD_COUNTERS destroy_before=" << destroys_before_reload << " destroy_after=" << scripts.GetGlobalInt("destroy_count") << '\n';
+        Check(scripts.GetGlobalInt("destroy_count") == destroys_before_reload + 1, "Explicit component destruction invokes on_destroy exactly once");
         scene->GetRegister().RemoveComponent<ECS::ScriptComponent>(actor);
         const auto before_unload_steps = scripts.GetGlobalInt("fixed_calls");
         for (u32 step = 0; step < 10; ++step)
