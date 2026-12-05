@@ -182,14 +182,13 @@ namespace Ailu
         EditorCommandResult CreateEntityCommand::Undo(EditorCommandContext &context)
         {
             Scene *scene = ResolveScene(context);
-            if (scene == nullptr)
-                return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
-            if (_created_entity_guid.IsValid())
+            const auto lifetime = _scene_lifetime.lock();
+            if (scene == nullptr || lifetime == nullptr || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid ||
+                scene->FindEntity(_created_entity_guid) != _created_entity)
             {
-                const ECS::Entity entity = scene->FindEntity(_created_entity_guid);
-                if (entity != ECS::kInvalidEntity)
-                    scene->RemoveObject(entity);
+                return {false, AutomationErrors::kSceneRevisionConflict, "the created entity no longer belongs to the original Scene instance"};
             }
+            scene->RemoveObject(_created_entity);
             return {true, "", ""};
         }
 

@@ -1530,7 +1530,7 @@ return script
                     }
                 }
                 rollback_token._updated_scripts.clear();
-                if (had_created_assets && !ResourceMgr::Get().SaveAllUnsavedAssets())
+                if (had_created_assets && !ResourceMgr::Get().SaveAssetDB(EAssetDomain::kProject))
                     rollback_failures.emplace_back(MakeConflict("rollback_failed", "project://", "failed to persist the rolled-back asset index"));
             }
 
