@@ -16,6 +16,10 @@ namespace Ailu::Editor
     {
     public:
         static void Register(EditorAutomationRegistry &registry);
+        // Trusted active-run Scene supplied by the shared session owner; null never falls back to the authored Scene.
+        static AutomationResult Snapshot(SceneManagement::Scene *runtime_scene, const AutomationObject &arguments);
+        static AutomationResult Query(SceneManagement::Scene *runtime_scene, const AutomationObject &arguments);
+        static AutomationResult Assert(SceneManagement::Scene *runtime_scene, const AutomationObject &arguments);
         static bool AffectsPhysics(StringView component_type);
         // Shared command/transaction integration hooks. Value validation only; never mutate/synchronize the Scene.
         static AutomationResult ValidateEntity(SceneManagement::Scene &scene, u64 entity);

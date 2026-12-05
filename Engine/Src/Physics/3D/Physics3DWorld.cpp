@@ -835,4 +835,5 @@ namespace Ailu
         return _impl->_body_count;
     }
     bool Physics3DWorld::IsInitialized() const { return _impl != nullptr; }
+    uint64_t Physics3DWorld::GetEpoch() const { return _impl ? _impl->_token : 0; }
 }

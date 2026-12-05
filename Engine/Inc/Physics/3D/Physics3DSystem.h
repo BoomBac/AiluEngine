@@ -8,7 +8,7 @@
 namespace Ailu
 {
     namespace SceneManagement { class Scene; }
-    // A directed event. Normal points from self to other; teardown cancels events without invoking handlers.
+    // Normal points from self to other. Per-entity subscriptions are directed; ObserveContacts uses a canonical full-Entity pair.
     struct Physics3DEntityContact
     {
         uint64_t _world_epoch = 0;
@@ -50,6 +50,9 @@ namespace Ailu::ECS
         Physics3DResult SetKinematicTarget(Register &r, Entity entity, const Physics3DPose &pose);
         Physics3DResult Wake(Register &r, Entity entity);
         Physics3DResult Subscribe(Register &r, Entity entity, Physics3DContactHandler handler, uint64_t &token);
+        // Opt-in whole-world observation, once per native event in canonical Entity order, including newly synchronized bodies.
+        // End may retain a dead full Entity identity. Owner-thread only; Stop/Clear invalidate these observer tokens.
+        Physics3DResult ObserveContacts(Physics3DContactHandler handler, uint64_t &token);
         void Unsubscribe(uint64_t token);
         Physics3DResult Raycast(Register &r, const Math::Vector3f &origin, const Math::Vector3f &direction, float max_distance,
                                 const Physics3DQueryFilter &filter, Physics3DQueryHit &hit);
@@ -69,6 +72,15 @@ namespace Ailu::ECS
         bool ReadCreationFailure(Register &r, Entity entity, Physics3DResult &failure) const;
         // Read-only applied configuration and current collision pose; never synchronizes or rebuilds on the render thread.
         Physics3DResult ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const;
+        // Runtime observation only: no World creation, configuration consumption or command draining.
+        Physics3DResult ReadBodySnapshot(Register &r, Entity entity, Physics3DBodySnapshot &snapshot) const;
+        uint64_t GetWorldEpoch() const;
+        Physics3DResult ReadRaycast(const Math::Vector3f &origin, const Math::Vector3f &direction, float max_distance, const Physics3DQueryFilter &filter,
+                                    Physics3DQueryHit &hit) const;
+        Physics3DResult ReadOverlapBox(const Physics3DPose &pose, const Math::Vector3f &half_extents, const Physics3DQueryFilter &filter,
+                                       std::vector<uint64_t> &entities) const;
+        Physics3DResult ReadSphereCast(const Math::Vector3f &center, float radius, const Math::Vector3f &direction, float max_distance,
+                                       const Physics3DQueryFilter &filter, Physics3DQueryHit &hit) const;
         ESystemPhase GetPhase() const override { return ESystemPhase::kPhysics; }
         Ref<System> Clone() override;
     private:

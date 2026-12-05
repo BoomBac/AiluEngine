@@ -2,6 +2,7 @@
 #include "Assets/AssetDocument.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationTransaction.h"
+#include "Physics/2D/Physics2DSystem.h"
 #include "Physics/3D/Physics3DAuthoring.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/Mesh.h"
@@ -646,5 +647,552 @@ namespace Ailu::Editor
                                                                      {"proposals", AutomationValue(std::move(proposals))},
                                                                      {"diagnostics", AutomationValue(std::move(diagnostics))},
                                                                      {"transaction", AutomationValue(std::move(transaction))}}));
+    }
+
+    namespace
+    {
+        bool ObservationLimit(const AutomationObject &arguments, u32 &limit)
+        {
+            limit = 64;
+            const auto found = arguments.find("max_items");
+            if (found == arguments.end())
+            {
+                return true;
+            }
+            if (!found->second.IsInt() || found->second.AsFloat() < 1 || found->second.AsFloat() > 128)
+            {
+                return false;
+            }
+            limit = static_cast<u32>(found->second.AsInt());
+            return true;
+        }
+        bool Coordinates(const AutomationValue &value, u32 dimension, Vector3f &out)
+        {
+            if (!value.IsArray() || value.AsArray().size() != dimension)
+            {
+                return false;
+            }
+            out = Vector3f(0);
+            for (u32 index = 0; index < dimension; ++index)
+            {
+                if (!Number(value.AsArray()[index], -1e6, 1e6, out[index]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        AutomationValue CoordinatesValue(const Vector3f &value, u32 dimension)
+        {
+            return dimension == 2 ? ToAutomationValue(Vector2f(value.x, value.y)) : ToAutomationValue(value);
+        }
+        AutomationValue Applied3D(const Physics3DBodySnapshot &value, u64 step)
+        {
+            const auto &body = value._description;
+            const char *shape = body._shape == EPhysics3DShape::kBox ? "box" : body._shape == EPhysics3DShape::kSphere ? "sphere" : "capsule";
+            return AutomationValue(AutomationObject{{"motion", AutomationValue(MotionName(body._motion))},
+                                                    {"shape", AutomationValue(shape)},
+                                                    {"position", ToAutomationValue(body._pose._position)},
+                                                    {"rotation", ToAutomationValue(body._pose._rotation)},
+                                                    {"linear_velocity", ToAutomationValue(value._linear_velocity)},
+                                                    {"angular_velocity", ToAutomationValue(value._angular_velocity)},
+                                                    {"sleeping", AutomationValue(value._sleeping)},
+                                                    {"center", ToAutomationValue(body._center)},
+                                                    {"half_extents", ToAutomationValue(body._half_extents)},
+                                                    {"radius", AutomationValue(body._radius)},
+                                                    {"cylinder_half_height", AutomationValue(body._cylinder_half_height)},
+                                                    {"capsule_axis", AutomationValue(u32(body._capsule_axis))},
+                                                    {"layer", AutomationValue(body._layer)},
+                                                    {"mask", AutomationValue(body._mask)},
+                                                    {"is_trigger", AutomationValue(body._is_trigger)},
+                                                    {"world_epoch", AutomationValue(std::to_string(value._world_epoch))},
+                                                    {"physics_step", AutomationValue(std::to_string(step))},
+                                                    {"linear_damping", AutomationValue(body._linear_damping)},
+                                                    {"angular_damping", AutomationValue(body._angular_damping)}});
+        }
+        AutomationValue Applied2D(const Physics2DBodySnapshot &value)
+        {
+            AutomationArray shapes;
+            for (const auto &shape: value._shapes)
+            {
+                AutomationArray points;
+                for (const auto &point: shape._points)
+                {
+                    points.emplace_back(ToAutomationValue(point));
+                }
+                shapes.emplace_back(AutomationObject{{"shape", AutomationValue(shape._shape)},
+                                                     {"center", ToAutomationValue(shape._center)},
+                                                     {"points", AutomationValue(std::move(points))},
+                                                     {"radius", AutomationValue(shape._radius)},
+                                                     {"layer", AutomationValue(shape._layer)},
+                                                     {"mask", AutomationValue(shape._mask)},
+                                                     {"is_trigger", AutomationValue(shape._is_trigger)}});
+            }
+            const char *motion = value._motion == EBody2DType::kDynamic ? "kDynamic" : value._motion == EBody2DType::kKinematic ? "kKinematic" : "kStatic";
+            return AutomationValue(AutomationObject{{"motion", AutomationValue(motion)},
+                                                    {"position", ToAutomationValue(value._position)},
+                                                    {"rotation", AutomationValue(value._rotation)},
+                                                    {"linear_velocity", ToAutomationValue(value._linear_velocity)},
+                                                    {"angular_velocity", AutomationValue(value._angular_velocity)},
+                                                    {"sleeping", AutomationValue(value._sleeping)},
+                                                    {"shapes", AutomationValue(std::move(shapes))},
+                                                    {"shapes_truncated", AutomationValue(value._shapes_truncated)},
+                                                    {"world_epoch", AutomationValue(std::to_string(value._world_epoch))}});
+        }
+    }// namespace
+
+    AutomationResult AutomationPhysicsService::Snapshot(Scene *runtime_scene, const AutomationObject &arguments)
+    {
+        u32 limit;
+        if (!Fields(arguments, {"max_items", "entity_guids"}) || !ObservationLimit(arguments, limit))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Expected max_items1..128 and optional unique entity_guids0..128");
+        }
+        Vector<Guid> selected;
+        const auto selectors = arguments.find("entity_guids");
+        const bool explicit_selection = selectors != arguments.end();
+        if (explicit_selection)
+        {
+            if (!selectors->second.IsArray() || (!selectors->second.AsArray().empty() && !EntityGuids(arguments, selected)))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guids must contain unique valid GUIDs");
+            }
+        }
+        if (runtime_scene == nullptr)
+        {
+            return AutomationResult::Ok(AutomationValue(AutomationObject{{"available", AutomationValue(false)},
+                                                                         {"reason", AutomationValue("not_ready")},
+                                                                         {"bodies", AutomationValue(AutomationArray{})},
+                                                                         {"diagnostics", AutomationValue(AutomationArray{})},
+                                                                         {"truncated", AutomationValue(false)}}));
+        }
+        auto &registry = runtime_scene->GetRegister();
+        if (!explicit_selection)
+        {
+            for (const Entity entity: runtime_scene->EntityView())
+            {
+                if (registry.HasComponent<CCollider>(entity) || registry.HasComponent<CRigidBody>(entity) ||
+                    registry.HasComponent<Collider2DComponent>(entity) || registry.HasComponent<RigidBody2DComponent>(entity))
+                {
+                    selected.emplace_back(runtime_scene->GetEntityGuid(entity));
+                    if (selected.size() > limit)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        AutomationArray bodies;
+        bool truncated = false;
+        for (const Guid &guid: selected)
+        {
+            const Entity entity = runtime_scene->FindEntity(guid);
+            const bool live = registry.IsAlive(entity) && !runtime_scene->IsEntityPendingDelete(entity);
+            const bool is_3d = live && (registry.HasComponent<CCollider>(entity) || registry.HasComponent<CRigidBody>(entity));
+            const bool is_2d = live && (registry.HasComponent<Collider2DComponent>(entity) || registry.HasComponent<RigidBody2DComponent>(entity));
+            for (u32 dimension: {3u, 2u})
+            {
+                if ((dimension == 3 && !is_3d && is_2d) || (dimension == 2 && !is_2d))
+                {
+                    continue;
+                }
+                if (bodies.size() == limit)
+                {
+                    truncated = true;
+                    break;
+                }
+                AutomationValue applied;
+                AutomationObject authored;
+                AutomationArray diagnostics;
+                bool configured = false, created = false;
+                String availability = live ? "not_ready" : "not_found";
+                if (dimension == 3)
+                {
+                    auto *physics = registry.GetSystem<Physics3DSystem>();
+                    Physics3DBodyDesc description;
+                    Physics3DConfigurationDiagnostic diagnostic;
+                    const auto validation = Physics3DAuthoring::Describe(registry, entity, runtime_scene->SceneRoot(), description, diagnostic);
+                    configured = bool(validation);
+                    created = live && physics != nullptr && physics->HasBody(entity);
+                    if (const auto *collider = registry.GetComponent<CCollider>(entity))
+                    {
+                        authored.emplace("collider", ColliderValue(*collider));
+                    }
+                    if (const auto *rigid = registry.GetComponent<CRigidBody>(entity))
+                    {
+                        authored.emplace("rigidbody", AutomationValue(AutomationObject{{"motion", AutomationValue(MotionName(rigid->_motion))},
+                                                                                       {"mass", AutomationValue(rigid->_mass)},
+                                                                                       {"gravity_scale", AutomationValue(rigid->_gravity_scale)}}));
+                    }
+                    if (!validation)
+                    {
+                        availability = diagnostic._code;
+                        diagnostics.emplace_back(Diagnostic(guid, diagnostic._code, diagnostic._property_path, validation._message, diagnostic._suggestion));
+                    }
+                    Physics3DBodySnapshot state;
+                    if (live && physics != nullptr && physics->ReadBodySnapshot(registry, entity, state))
+                    {
+                        applied = Applied3D(state, physics->GetStepCount());
+                        availability = "available";
+                    }
+                    else if (configured && physics != nullptr)
+                    {
+                        Physics3DResult failure;
+                        if (physics->ReadCreationFailure(registry, entity, failure))
+                        {
+                            availability = "creation_failed";
+                            diagnostics.emplace_back(Diagnostic(guid, "body_creation_failed", "applied", failure._message, "Repair native creation failure."));
+                        }
+                    }
+                }
+                else
+                {
+                    const bool enabled = registry.IsEntityEnabled(entity) && registry.IsComponentEnabled<TransformComponent>(entity) &&
+                                         registry.IsComponentEnabled<Collider2DComponent>(entity) &&
+                                         (!registry.HasComponent<RigidBody2DComponent>(entity) || registry.IsComponentEnabled<RigidBody2DComponent>(entity));
+                    configured = registry.HasComponent<Collider2DComponent>(entity) && enabled && !is_3d;
+                    auto *physics = registry.GetSystem<Physics2DSystem>();
+                    created = physics != nullptr && physics->World().IsValidBody(entity);
+                    if (const auto *rigid = registry.GetComponent<RigidBody2DComponent>(entity))
+                    {
+                        authored.emplace("motion", AutomationValue(u32(rigid->_type)));
+                    }
+                    if (const auto *collider = registry.GetComponent<Collider2DComponent>(entity))
+                    {
+                        authored.emplace("shape_count", AutomationValue(u64(collider->_shapes.size())));
+                    }
+                    Physics2DBodySnapshot state;
+                    if (configured && physics != nullptr && physics->World().ReadBodySnapshot(entity, state))
+                    {
+                        truncated = truncated || state._shapes_truncated;
+                        applied = Applied2D(state);
+                        availability = "available";
+                    }
+                    else if (!configured)
+                    {
+                        availability = !enabled ? "disabled" : is_3d ? "dimension_conflict" : "missing_collider";
+                        diagnostics.emplace_back(Diagnostic(guid, availability, "components", "2D body unavailable", "Enable one valid physics dimension."));
+                    }
+                }
+                bodies.emplace_back(AutomationObject{{"entity_guid", AutomationValue(guid.ToString())},
+                                                     {"dimension", AutomationValue(dimension)},
+                                                     {"configured", AutomationValue(configured)},
+                                                     {"body_created", AutomationValue(created)},
+                                                     {"availability", AutomationValue(availability)},
+                                                     {"authored", AutomationValue(std::move(authored))},
+                                                     {"applied", std::move(applied)},
+                                                     {"diagnostics", AutomationValue(std::move(diagnostics))}});
+            }
+        }
+        return AutomationResult::Ok(AutomationValue(AutomationObject{{"available", AutomationValue(true)},
+                                                                     {"source", AutomationValue("runtime")},
+                                                                     {"bodies", AutomationValue(std::move(bodies))},
+                                                                     {"diagnostics", AutomationValue(AutomationArray{})},
+                                                                     {"truncated", AutomationValue(truncated)}}));
+    }
+
+    AutomationResult AutomationPhysicsService::Query(Scene *runtime_scene, const AutomationObject &arguments)
+    {
+        u32 limit;
+        if (!Fields(arguments, {"dimension", "kind", "world_epoch", "origin", "direction", "max_distance", "radius", "half_extents", "rotation", "layer_mask",
+                                "include_triggers", "exclude_entity_guid", "max_items"}) ||
+            !ObservationLimit(arguments, limit))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unknown query field or invalid max_items");
+        }
+        const auto dim = arguments.find("dimension"), kind_it = arguments.find("kind"), epoch_it = arguments.find("world_epoch");
+        if (dim == arguments.end() || !dim->second.IsInt() || (dim->second.AsInt() != 2 && dim->second.AsInt() != 3) || kind_it == arguments.end() ||
+            !kind_it->second.IsString() || epoch_it == arguments.end() || !epoch_it->second.IsString())
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Query requires dimension2/3, kind and exact world_epoch string");
+        }
+        const u32 dimension = static_cast<u32>(dim->second.AsInt());
+        const String kind = kind_it->second.AsString();
+        const bool overlap = kind == "overlap_box";
+        const bool cast = kind == (dimension == 3 ? "spherecast" : "circlecast");
+        if (kind != "raycast" && !overlap && !cast)
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unsupported dimension/query kind");
+        }
+        Vector3f origin, direction, half_extents;
+        float distance = 0, radius = 0;
+        if (!arguments.contains("origin") || !Coordinates(arguments.at("origin"), dimension, origin))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Query origin must be a finite dimension-matched vector");
+        }
+        if (!overlap &&
+            (!arguments.contains("direction") || !Coordinates(arguments.at("direction"), dimension, direction) || SqrMagnitude(direction) <= 1e-12f ||
+             !arguments.contains("max_distance") || !Number(arguments.at("max_distance"), 1e-6, 1e6, distance)))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Ray/cast requires nonzero finite direction and positive max_distance<=1e6");
+        }
+        if (cast && (!arguments.contains("radius") || !Number(arguments.at("radius"), 0.0001, 10000, radius)))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Cast requires a finite positive radius");
+        }
+        if (overlap && (!arguments.contains("half_extents") || !Coordinates(arguments.at("half_extents"), dimension, half_extents) || half_extents.x <= 0 ||
+                        half_extents.y <= 0 || (dimension == 3 && half_extents.z <= 0)))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Overlap requires finite positive half_extents");
+        }
+        u32 layer_mask = ~0u;
+        if (arguments.contains("layer_mask"))
+        {
+            const auto &mask = arguments.at("layer_mask");
+            if (!mask.IsInt() || mask.AsFloat() < 0 || mask.AsFloat() > double(UINT32_MAX))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "layer_mask requires exact u32");
+            }
+            layer_mask = static_cast<u32>(mask.AsInt());
+        }
+        bool triggers = false;
+        if (arguments.contains("include_triggers"))
+        {
+            if (!arguments.at("include_triggers").IsBool())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "include_triggers requires bool");
+            }
+            triggers = arguments.at("include_triggers").AsBool();
+        }
+        if (runtime_scene == nullptr)
+        {
+            return AutomationResult::Fail(AutomationErrors::kGameplayNotRunning, "No trusted runtime Scene");
+        }
+        auto &registry = runtime_scene->GetRegister();
+        auto *physics3d = registry.GetSystem<Physics3DSystem>();
+        auto *physics2d = registry.GetSystem<Physics2DSystem>();
+        const u64 epoch = dimension == 3 ? (physics3d != nullptr ? physics3d->GetWorldEpoch() : 0) : (physics2d != nullptr ? physics2d->World().GetEpoch() : 0);
+        if (epoch == 0 || epoch_it->second.AsString() != std::to_string(epoch))
+        {
+            return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "Physics world is unavailable or world_epoch is stale");
+        }
+        AutomationArray hits;
+        bool truncated = false;
+        bool invalid_hit_identity = false;
+        const auto append = [&](Entity entity, const AutomationObject &fields)
+        {
+            if (!registry.IsAlive(entity) || runtime_scene->IsEntityPendingDelete(entity))
+            {
+                invalid_hit_identity = true;
+                return;
+            }
+            if (hits.size() == limit)
+            {
+                truncated = true;
+                return;
+            }
+            AutomationObject value = fields;
+            value.emplace("entity_guid", AutomationValue(runtime_scene->GetEntityGuid(entity).ToString()));
+            hits.emplace_back(std::move(value));
+        };
+        if (dimension == 3)
+        {
+            Physics3DQueryFilter filter;
+            filter._layer_mask = layer_mask;
+            filter._include_triggers = triggers;
+            if (arguments.contains("exclude_entity_guid"))
+            {
+                AutomationObject selectors{{"entity_guids", AutomationValue(AutomationArray{arguments.at("exclude_entity_guid")})}};
+                Vector<Guid> ids;
+                if (!EntityGuids(selectors, ids) || (filter._exclude_entity = runtime_scene->FindEntity(ids.front())) == kInvalidEntity)
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "exclude_entity_guid must resolve in the runtime Scene");
+                }
+            }
+            Physics3DResult result;
+            if (overlap)
+            {
+                Physics3DPose pose;
+                pose._position = origin;
+                if (arguments.contains("rotation"))
+                {
+                    const auto &rotation = arguments.at("rotation");
+                    if (!rotation.IsArray() || rotation.AsArray().size() != 4)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "3D rotation requires unit xyzw quaternion");
+                    }
+                    Vector3f xyz;
+                    float quat_w;
+                    const auto &array = rotation.AsArray();
+                    if (!Number(array[0], -1, 1, xyz.x) || !Number(array[1], -1, 1, xyz.y) || !Number(array[2], -1, 1, xyz.z) ||
+                        !Number(array[3], -1, 1, quat_w) || std::abs(SqrMagnitude(xyz) + quat_w * quat_w - 1) > 1e-5f)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "3D rotation requires finite unit xyzw quaternion");
+                    }
+                    pose._rotation = Quaternion(xyz.x, xyz.y, xyz.z, quat_w);
+                }
+                std::vector<uint64_t> entities;
+                result = physics3d->ReadOverlapBox(pose, half_extents, filter, entities);
+                for (const auto entity: entities)
+                {
+                    append(entity, {});
+                }
+            }
+            else
+            {
+                Physics3DQueryHit hit;
+                result = cast ? physics3d->ReadSphereCast(origin, radius, direction, distance, filter, hit)
+                              : physics3d->ReadRaycast(origin, direction, distance, filter, hit);
+                if (result && hit._hit)
+                {
+                    append(hit._entity, {{"distance", AutomationValue(hit._distance)},
+                                         {"point", ToAutomationValue(hit._point)},
+                                         {"normal", ToAutomationValue(hit._normal)},
+                                         {"initial_overlap", AutomationValue(hit._initial_overlap)}});
+                }
+            }
+            if (!result)
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, result._message);
+            }
+        }
+        else
+        {
+            if (arguments.contains("exclude_entity_guid"))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "2D exclusion is unsupported");
+            }
+            PhysicsQueryFilter filter{layer_mask, triggers};
+            auto &world = physics2d->World();
+            if (overlap)
+            {
+                float rotation = 0;
+                if (arguments.contains("rotation") && !Number(arguments.at("rotation"), -1e6, 1e6, rotation))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "2D rotation requires finite radians");
+                }
+                Vector<OverlapHit2D> values;
+                world.OverlapBox({Vector2f(origin.x, origin.y), Vector2f(half_extents.x * 2, half_extents.y * 2), rotation, filter}, values);
+                for (const auto &hit: values)
+                {
+                    append(hit._entity, {});
+                }
+            }
+            else
+            {
+                RaycastHit2D hit;
+                const bool found = cast ? world.CircleCast({Vector2f(origin.x, origin.y), radius, Vector2f(direction.x, direction.y), distance, filter}, hit)
+                                        : world.Raycast({Vector2f(origin.x, origin.y), Vector2f(direction.x, direction.y), distance, filter}, hit);
+                if (found)
+                {
+                    append(hit._entity, {{"distance", AutomationValue(hit._distance)},
+                                         {"point", ToAutomationValue(hit._point)},
+                                         {"normal", ToAutomationValue(hit._normal)},
+                                         {"initial_overlap", AutomationValue()}});
+                }
+            }
+        }
+        if (invalid_hit_identity)
+        {
+            return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict,
+                                          "Query hit identity is pending deletion or stale; retry after the owner step");
+        }
+        return AutomationResult::Ok(AutomationValue(AutomationObject{
+                {"available", AutomationValue(true)},
+                {"world_epoch", AutomationValue(std::to_string(epoch))},
+                {"hits", AutomationValue(std::move(hits))},
+                {"truncated", AutomationValue(truncated)},
+                {"initial_overlap_semantics", AutomationValue(dimension == 3 ? "distance_zero_with_zero_normal" : "2d_cast_ignores_initial_overlap")}}));
+    }
+
+    AutomationResult AutomationPhysicsService::Assert(Scene *runtime_scene, const AutomationObject &arguments)
+    {
+        if (!Fields(arguments, {"kind", "dimension", "entity_guid", "expected", "tolerance", "query"}) || !arguments.contains("kind") ||
+            !arguments.at("kind").IsString() || !arguments.contains("expected"))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Invalid Physics assertion fields");
+        }
+        const String kind = arguments.at("kind").AsString();
+        if ((kind == "query_hit" && !Fields(arguments, {"kind", "expected", "query"})) ||
+            (kind == "body_created" && !Fields(arguments, {"kind", "dimension", "entity_guid", "expected"})) ||
+            ((kind == "velocity_near" || kind == "pose_near") && !Fields(arguments, {"kind", "dimension", "entity_guid", "expected", "tolerance"})))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Assertion fields do not match its kind");
+        }
+        const auto &expected = arguments.at("expected");
+        AutomationValue actual;
+        bool passed = false;
+        if (kind == "query_hit")
+        {
+            if (!expected.IsBool() || !arguments.contains("query") || !arguments.at("query").IsObject())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "query_hit requires bool expected and query object");
+            }
+            const auto query = Query(runtime_scene, arguments.at("query").AsObject());
+            if (!query._success)
+            {
+                return query;
+            }
+            const auto &value = query._data.AsObject();
+            actual = AutomationValue(!value.at("hits").AsArray().empty());
+            passed = !value.at("truncated").AsBool() && actual.AsBool() == expected.AsBool();
+        }
+        else
+        {
+            if (!arguments.contains("entity_guid") || !arguments.contains("dimension") || !arguments.at("dimension").IsInt() ||
+                (arguments.at("dimension").AsInt() != 2 && arguments.at("dimension").AsInt() != 3))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Body assertion requires entity_guid and dimension2/3");
+            }
+            const u32 dimension = static_cast<u32>(arguments.at("dimension").AsInt());
+            const auto snapshot = Snapshot(runtime_scene, {{"entity_guids", AutomationValue(AutomationArray{arguments.at("entity_guid")})}});
+            if (!snapshot._success)
+            {
+                return snapshot;
+            }
+            const auto &domain = snapshot._data.AsObject();
+            const AutomationObject *body = nullptr;
+            for (const auto &value: domain.at("bodies").AsArray())
+            {
+                if (value.AsObject().at("dimension").AsInt() == dimension)
+                {
+                    body = &value.AsObject();
+                    break;
+                }
+            }
+            if (kind != "body_created" && kind != "velocity_near" && kind != "pose_near")
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unknown Physics assertion kind");
+            }
+            if (kind == "body_created")
+            {
+                if (!expected.IsBool())
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "body_created expects bool");
+                }
+                actual = body == nullptr ? AutomationValue() : body->at("body_created");
+                passed = !domain.at("truncated").AsBool() && body != nullptr && body->at("availability").AsString() == "available" &&
+                         actual.AsBool() == expected.AsBool();
+            }
+            else
+            {
+                Vector3f wanted;
+                float tolerance;
+                if (!Coordinates(expected, dimension, wanted) || !arguments.contains("tolerance") || !Number(arguments.at("tolerance"), 1e-7, 1, tolerance))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "Near assertion requires finite dimension vector and positive tolerance<=1");
+                }
+                if (body != nullptr && body->at("applied").IsObject())
+                {
+                    const auto &applied = body->at("applied").AsObject();
+                    actual = applied.at(kind == "pose_near" ? "position" : "linear_velocity");
+                    Vector3f observed;
+                    passed = !domain.at("truncated").AsBool() && Coordinates(actual, dimension, observed) && Magnitude(observed - wanted) <= tolerance;
+                }
+            }
+        }
+        AutomationArray diagnostics;
+        if (!passed)
+        {
+            diagnostics.emplace_back(AutomationObject{
+                    {"code", AutomationValue("physics_assertion_failed")},
+                    {"message", AutomationValue("Physics state unavailable, truncated or differs from expected")},
+                    {"suggestion", AutomationValue("Inspect runtime body configuration, world epoch and collision filters; repair and replay.")}});
+        }
+        return AutomationResult::Ok(AutomationValue(AutomationObject{{"passed", AutomationValue(passed)},
+                                                                     {"expected", expected},
+                                                                     {"actual", std::move(actual)},
+                                                                     {"diagnostics", AutomationValue(std::move(diagnostics))}}));
     }
 }// namespace Ailu::Editor

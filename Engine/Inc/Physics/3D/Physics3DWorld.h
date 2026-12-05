@@ -51,6 +51,7 @@ namespace Ailu
         void CancelEvents(); // Teardown cancellation, never calls user code.
         uint32_t GetBodyCount() const;
         bool IsInitialized() const;
+        uint64_t GetEpoch() const;// Owner-thread identity; zero before initialization/after shutdown.
 
     private:
         struct Impl;

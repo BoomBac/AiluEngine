@@ -55,6 +55,9 @@ namespace Ailu
         void OverlapCircle(const OverlapCircle2DDesc &desc, Vector<OverlapHit2D> &hits) const;
         void OverlapBox(const OverlapBox2DDesc &desc, Vector<OverlapHit2D> &hits) const;
 
+        // Owner-thread read; false leaves output unchanged. No Sync or body creation.
+        bool ReadBodySnapshot(ECS::Entity entity, Physics2DBodySnapshot &snapshot, u32 max_shapes = 128) const;
+        u64 GetEpoch() const;
         bool IsInitialized() const;
         bool IsValidBody(ECS::Entity entity) const;
         void SetDebugDrawEnabled(bool enabled) { _debug_draw_enabled = enabled; }
