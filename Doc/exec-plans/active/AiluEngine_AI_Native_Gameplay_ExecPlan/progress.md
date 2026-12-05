@@ -263,3 +263,8 @@ S1 f3e0a0d0 accepted PASS(approved_shared_commit), runtime592d57af + shared62feb
 
 S2 085b08a2 accepted PASS(approved_shared_commit), compiled2ec26656/shared07155439. Debug/84native/55adapter/16animation/13Script and actualMCP365checks/135calls PASS. Scopedreload closure/NOT_RUNliteralcall and exacthash audit in S2-M2.md and R/s2-m2-final-review-20261205-01/receipt.json. S1 M2 alreadyPASS; original overall user scope permits next plannedmilestone, and S1 confirmed its earlier “need another human phase instruction” was owner interpretation, not a humanM3stop rule; continuation assigned.
 UI06/07 preflight did not start Editor because external StreamingRender M3 Editor47320 then48420 occupied native resources; no runtimeFAIL/kill/other-session connection. UI waits for externalbatch naturalcompletion,12patch/21shared intact. UI M3 NOT_PASS; S4 NOT_STARTED. Automaticapproval firsttimedout before execution; split audit retry succeeded without changing scope.
+
+
+### M3 shared contract preparation
+
+S1/S2 M2 both formallyPASS and actualM3 source audits underway. S1 IR009 approved ownership/schema in S1-M3.md: flatCCharacter config, Scene-authored32layer value, existingSystem safe-point application, normaldoc/Prefab/Undo wiring and strongidentity assertion. No executable/sharedSHA yet. S1 domain ScenePhysics3D.cpp stays owner-exclusive. Domain native APIs/ranges/fixtures checkpoint comes before exactshared source release. UI IR010 partialhotreload04/05 retained; externalStreamingEditor still occupies native windows, UI08 notstarted.
