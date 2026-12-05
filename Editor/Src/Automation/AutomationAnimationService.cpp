@@ -514,6 +514,59 @@ namespace Ailu::Editor
                 throw InvalidInput("thread", "Animation authoring requires Editor main thread.");
         }
 
+        void RegisterSkeletonMesh()
+        {
+            auto &registry = ComponentDescriptorRegistry::Get();
+            const String stable_type(ECS::CSkeletonMesh::StaticTypeName());
+            if (registry.Find(stable_type) != nullptr)
+                return;
+            ComponentDescriptor descriptor;
+            descriptor._stable_type = stable_type;
+            descriptor._display_name = "Skeleton Mesh";
+            ComponentFieldDesc field;
+            field._path = "_mesh_guid";
+            field._display_name = "Mesh";
+            field._value_type = EAutomationValueType::kGuid;
+            field._category = "Animation";
+            descriptor._fields.push_back(std::move(field));
+            descriptor._readers.emplace("_mesh_guid", [](const void *instance)
+            {
+                if (instance == nullptr)
+                    return Value{};
+                return Value(static_cast<const ECS::CSkeletonMesh *>(instance)->_mesh_guid.ToString());
+            });
+            descriptor._writers.emplace("_mesh_guid", [](void *instance, const Value &value)
+            {
+                if (instance == nullptr || !value.IsString())
+                    return false;
+                Guid guid = Guid::EmptyGuid();
+                Ref<Render::SkeletonMesh> candidate;
+                if (!value.AsString().empty())
+                {
+                    try
+                    {
+                        guid = Identity(value);
+                    }
+                    catch (const InvalidInput &)
+                    {
+                        return false;
+                    }
+                    auto &resources = ResourceMgr::Get();
+                    const Asset *asset = resources.GetAsset(guid);
+                    if (asset == nullptr || asset->_asset_type != Render::SkeletonMesh::StaticType())
+                        return false;
+                    candidate = resources.Load<Render::SkeletonMesh>(guid);
+                    if (candidate == nullptr)
+                        return false;
+                }
+                auto &component = *static_cast<ECS::CSkeletonMesh *>(instance);
+                component._mesh_guid = std::move(guid);
+                component._p_mesh = std::move(candidate);
+                return true;
+            });
+            registry.Register(std::move(descriptor));
+        }
+
         void RegisterAnimator()
         {
             auto &registry = ComponentDescriptorRegistry::Get();
@@ -594,6 +647,7 @@ namespace Ailu::Editor
     void AutomationAnimationService::Register(EditorAutomationRegistry &registry)
     {
         RegisterAnimator();
+        RegisterSkeletonMesh();
         const auto add = [&](const char *name, EAutomationPermission permission, AutomationHandler handler, bool patch)
         {
             AutomationMethodDesc method;

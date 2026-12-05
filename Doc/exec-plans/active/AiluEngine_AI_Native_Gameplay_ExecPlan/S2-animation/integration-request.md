@@ -717,3 +717,22 @@ CookPipeline uses that same full graph, fresh external cache/library outputs and
 Actual source/trimmed Clips, SkeletonMesh and Skeleton must be in closure. No Player/CMake build or package-delivery claim is made by this validation mode.
 This closes the planned real project Graph/Cook test without adding a third target or calling the broad old Cook smoke. NOT_RUN.
 New m3/local-20261205-01 runner/project preparation/value-oracle/contact-sheet scripts are AST-only; the actual MCP workflow driver is still being prepared.
+
+
+### IR011 strict public SkeletonMesh binding / Integration typed command extension
+
+Public workflow audit found no current CSkeletonMesh descriptor in AutomationReadModel, although native Component/Inspector/serializer already support it.
+Integration approved S2 domain registration of stable Ailu.ECS.CSkeletonMesh with only _mesh_guid. Reader returns the actual persistent GUID;
+writer rejects wrong-type/unknown/malformed/null/nonstring, uses normal ResourceMgr::Load<SkeletonMesh> and changes Ref+GUID only after a valid candidate.
+Explicit empty GUID string clears both fields. Material/bounds/motion state is untouched. No new material authoring or shared ReadModel/renderer/Scene edit.
+Existing ComponentEditorRegistration.cpp already registers CSkeletonMesh with ordinary Add/Remove; the CPU fixture uses that same generic registry capability.
+Audit then confirmed generic SetProperty only saves AutomationValue and reloads GUID on Undo, while Remove only snapshots Physics values.
+This cannot preserve a retained old Ref or full removed CSkeletonMesh. No test will claim pair rollback through that old path.
+Integration owns the4 Command/SceneCommands h/cpp repair: typed owning Ref+GUID for SetProperty, exact pair restore without reloading, full component+enabled for Remove,
+weak actual Scene lifetime + full Entity generation/pending-delete checks. No generic descriptor callbacks or new global registry/framework.
+Domain adds AnimationMeshBindingFixture.h to the same AnimationPreviewAutomationSmoke target, no new cpp/target/link dependency.
+Strong unrun cases: public typed adapter rejects without state changes; empty GUID+nonnull oldRef Undo; real same-GUID new-object publication with retained oldRef Undo;
+actual failed transaction restores full component and edit/asset/saved revisions/dirty; Remove full mats/bounds/motion/enabled; ordinary Add/Undo;
+pending delete, entity GUID reuse/new full generation and Scene GUID reuse/new actual Scene reject stale Undo without changing the replacement.
+CPU mesh fixtures are explicitly metadata-only and do not claim renderability/capture. Actual public Recipe/MCP and cold binding still required.
+Shared patch has not been copied/applied here. All new cases NOT_RUN until exact approved shared delivery/provenance and first necessary wrapper/build-debug batch.

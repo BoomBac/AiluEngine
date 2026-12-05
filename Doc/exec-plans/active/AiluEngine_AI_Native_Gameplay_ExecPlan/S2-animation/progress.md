@@ -348,3 +348,8 @@ No new shared path/target and no intermediate compile. Actual preflight and all 
 Final pre-build validation source delta adds actual public-project Graph/Cook mode to the same adapter target (no third target/Player build).
 Fresh M3 wrapper CPU runner, empty project staging, independent numerical oracle and real PNG-only contact-sheet CLI are AST-only under task m3/local-20261205-01.
 M3 build/native/Editor/MCP/capture/visual/Cook all remain NOT_RUN; source-ready is not a gate PASS.
+
+Public 3D binding audit exposed missing CSkeletonMesh descriptor and GUID-only SetProperty/partial Remove Undo. Integration approved domain-only typed descriptor
+and took ownership of4shared Command/SceneCommands snapshot+identity repairs. Strong new source fixture checks exact owning Ref/component/revisions/dirty and
+pending/new-entity/new-Scene rejection; no assertion weakened, no shared source edited. Existing public Add/Remove registration confirmed.
+This is required first-batch correctness preparation, not a new milestone or a passed rollback. Actual public Recipe/Editor/cold path remains NOT_RUN.
