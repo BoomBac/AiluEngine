@@ -252,3 +252,8 @@ S1 shared62feb0900a714aef52eeaf92b8d830dc088ce906(parentb6f34113), S2 shared0715
 ### Owner application / UI preliminary review
 
 S1 origin62feb090 applied-x as592d57af7dc1a6141e81f0b7b5a0ad29d32fde54, S2 origin07155439 applied-x as2ec266560bb29ce227c44862aa3949c8959d588c. Owners independently verified exact tree/blobs, preserved dirty/index/presets. S1 has current CPU build window; S2 waits for that batch to finish. UI own IR010 Editor+package_player increment07 PASS; public04 hotreload crossed, later distinct-click timing failed under existing400ms doubleclick policy, original FAIL/naturalexit0/restoration retained. Independent S3 source/native/glue-hash preliminary review recorded in S3-M3.md; M3 NOT_PASS pending fresh public/Cook/actualPlayer. No S4 or formal integration.
+
+
+### S1 M2 final gate PASS
+
+S1 f3e0a0d0 accepted PASS(approved_shared_commit), runtime592d57af + shared62feb090, independently reverified final source/binary/receipt/lifecycle blobs and actual savedScene/session/index/managedstate. Fourtarget Debug/379CPU+Lua/88Session/primary+focusedactualMCP PASS, oldsamecallerinstance and truncatedcount0 correctly refuse. Exact limits and retainedFAIL in S1-M2.md and R/s1-m2-final-review-20261205-01/receipt.json. S1 may enter its ownM3 after notification. S2 realMCP now363mainchecks/134calls PASS exit0 and restoration, finalownerfreeze pending; UI receives Desktop next for public06→Cook/actualPlayer. S4 NOT_STARTED.
