@@ -1,4 +1,5 @@
 #include "AnimationPreviewSampleFixture.h"
+#include "AnimationMeshBindingFixture.h"
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "BuildPipeline/BuildAssetGraph.h"
@@ -194,6 +195,7 @@ int main(int argc, char **argv)
             assets.Create();
             Ailu::Tests::AnimationPreviewFixture::PreviewChecks(assets);
             AdapterChecks(assets);
+            Ailu::Tests::AnimationMeshBindingFixture::RunBindingChecks(assets);
             Ailu::Tests::AnimationPreviewFixture::ImportedMeshPreflight();
         }
         std::ofstream("report.json") << "{\"checks\":" << s_checks << ",\"failures\":0}";
