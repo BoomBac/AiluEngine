@@ -19,6 +19,8 @@ parser.add_argument("--run", required=True)
 parser.add_argument("--placement-checks", action="store_true")
 parser.add_argument("--observation-checks", action="store_true")
 parser.add_argument("--identity-checks", action="store_true")
+parser.add_argument("--character-checks", action="store_true")
+parser.add_argument("--character-cold-checks", action="store_true")
 parser.add_argument("--baseline-oracle")
 args = parser.parse_args()
 manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
@@ -103,6 +105,18 @@ try:
     if args.identity_checks:
         from PhysicsObservationIdentityChecks import RunIdentityChecks
         RunIdentityChecks(Request, run, manifest)
+    if args.character_checks or args.character_cold_checks:
+        from PhysicsCharacterMcpChecks import RunCharacterChecks
+        if args.character_checks and args.character_cold_checks:
+            raise RuntimeError("Use separate real Editor processes for authoring and cold checks")
+        baseline = None
+        if args.character_cold_checks:
+            if not args.baseline_oracle:
+                raise RuntimeError("Cold character checks require the primary character oracle")
+            baseline = Path(args.baseline_oracle).resolve()
+            if not baseline.is_relative_to(Path(manifest["tests"]).resolve()):
+                raise RuntimeError("Character oracle must belong to this task")
+        RunCharacterChecks(Request, run, manifest, baseline)
     print("READY private MCP; send standard {method,params} JSON, or __STOP_MCP__ for this client's normal teardown", flush=True)
     for line in sys.stdin:
         if line.strip() == "__STOP_MCP__":

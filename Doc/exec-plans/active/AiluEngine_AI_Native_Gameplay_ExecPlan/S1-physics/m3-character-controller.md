@@ -40,3 +40,7 @@
 ## Outcomes / Resume Protocol
 
 交付最小 Character Controller 的使用指南（API/Owner/Lifecycle/Threading/Data Flow/失败模式/测试），碰撞层配置指南、三个 milestone commits、测试证据和共享 glue 请求。记录移动平台/高级形状等未支持项，不宣称成熟商用角色系统。M3 PASS 后停止扩展，通知集成者，不自行合并。
+
+## Source checkpoint — 2026-12-05 HKT
+
+IR009 contract approved60c7a525; owned native/System/Doc/adapter/Lua/Inspector and three new CPU fixtures implemented through1195172, test-only Script type qualificatione6a118e4. Owner M3 build/runtime NOT_RUN; shared-only SHA NOT_RELEASED. See [M3-RESUME.md](M3-RESUME.md) and [m3-usage.md](m3-usage.md) for exact interfaces, limits, current private evidence and minimal remaining validation. Public/cold driver prepared, NOT_RUN. Acceptance boxes above remain pending owner evidence/final Integration gate.

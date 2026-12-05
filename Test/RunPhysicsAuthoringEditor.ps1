@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string] $manifest_path,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string] $approved_shared_sha,
-    [ValidateSet('m1', 'm2')][string] $milestone = 'm1'
+    [ValidateSet('m1', 'm2', 'm3')][string] $milestone = 'm1'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\Scripts\Parallel\Peripheral.Common.ps1')
