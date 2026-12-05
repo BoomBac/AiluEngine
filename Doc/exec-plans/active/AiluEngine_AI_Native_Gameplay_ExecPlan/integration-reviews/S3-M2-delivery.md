@@ -37,3 +37,12 @@ Native point probes prove GameUI-layer reachability, not arbitrary Editor-window
 independent old-binary freeze. Three generatedheaders contain only corresponding line-macro changes; Widget has actual build03 AHT logging, Basic/Container lack
 independent complete generation logs (first build01log empty). These are recorded provenance limits, not proof of hand editing or cause for blind full rebuild.
 Owner's original PNG/visual observations stay separate from this review's hash/dimension/manifest checks. No new independent visual inspection claimed.
+
+
+### Oversized-response fixture boundary
+
+Approved only for a fresh private run: preserve the original completed native PNG bytes/hash and manifest, losslessly reencode to a large valid PNG for the read-boundary
+case, prove identical decodedRGBA, record the variant hash/size, and restore the original path/hash afterward. Existing03/05 artifacts remain untouched.
+This tests serialized-response limits and connection survival; it does not prove native PNG compression, new rendering quality or additional visual acceptance.
+Native Down Scene-switch fix must also avoid Widget::OnEvent overwriting a capture deliberately changed by the Down callback; owner may fix that narrow owned path
+and test both oldcapture cleanup and preservation of a new callback-owned capture, without new global capture machinery.

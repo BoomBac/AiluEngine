@@ -1,52 +1,63 @@
 # Integration Progress · AI Native Gameplay
 
-
-## Integration coordination resumed · 2026-12-05 HKT
-
-用户要求继续担任协调工作，Integration 已恢复；三个领域仍保持 STOPPED，未发送唤醒消息。五树 Git/manifest/session 核对及 integration-shared wrapper Check 已完成。Recipe 错误详情丢失已确认，延迟删除与 edit/asset revision 恢复边界已定位；Physics metadata 重链证据已独立核对。各 gate 不变。详见 [恢复审查](integration-reviews/resume-audit-20261205.md)。以下 STOPPED_BY_USER 的全局表述作为历史保留，本段仅恢复协调者。
-
-## Original Integration chat resumed ownership · 2026-12-05 HKT
-
-用户明确要求原协调会话继续，并授权向四个新会话发送本计划消息，选择“由本会话接管全部协调”。
-当前协调：`01a24117-c99d-7863-9dda-89df4b0fa64b`；上一协调会话 `01a24437-33c7-71d3-becc-87f6f1b76d2a` 已安全交回写入权、停止执行。
-其共享候选 `609e07175d5b27b217e5948bf5b740a85c61ddc1` 已提交；70事务/463Physics/defaultDebug已有receipt，当前独立复审，尚未对领域发布应用批准。
-实际领域新会话已由用户恢复：Physics `01a24436-1f16-7370-a5ca-43d3ad07c00d`（最终review），Animation `01a24436-5e67-7f83-bd76-e66847172f8d`（IR009等待shared），UI `01a24436-9960-73a1-8b80-22141b52dae1`（M2验证）。
-旧 STOPPED 和上一恢复段的“全部领域停止”仅为历史。禁止唤醒旧领域会话造成重复owner。
-当前：S1 M1 **BLOCKED_ON_SHARED_CORRECTNESS / NOT_PASS**（具体调用链见S1 review）；S2 M1仍未PASS，IR009需共享批准及真实Recipe闭环；S3 M1 PASS、M2 VALIDATING/NOT_PASS，M3/S4未启动。
-本会话独占共享源码/审批写入，三个领域仍独占其目录；合批/最小验证策略不变。
-
-## Current delivery and review queue · 2026-12-05
-
-Shared reviewed recovery release approved: S1 `89d24c21cda27b7d9a3905993b7656b276b614b9` (10 shared files), S2 `f55190cff8cfc8463915c589ba1bb5964f6364a0` (8 production files only).
-Final private83/exit0 and affected Debug linked; prior463/defaultDebug retained. Owners apply themselves; S1 minimum related target/CPU first, S2 Editor/public Recipe next.
-S1 M1 **BLOCKED_ON_SHARED_UPDATE_VALIDATION**, S2 M1 **WAITING_OWNER_RECIPE_VALIDATION**; neither PASS/M2. Exact approval: S1-M1 and S2-IR-009 reviews.
-S3 domain checkpoint `f296738c384e2ef9ff689dfd69db0f495c7a2ab5` frozen; owner M2 checks report passed, Integration source/evidence review underway, M3 remains held.
-
-## Latest explicit gates · 2026-12-05
-
-S1 M1 **PASS** at89d24c21, approved_shared_commit: exact owner application/10source+7binary-fixture hashes/83checks and affectedDebug verified. Owner stops at finalgate per user scope; M2 notstarted.
-S2 f55190cf applied as03f6c2d6; own Editor increment/publicRecipe closure in progress, M1 notPASS.
-S3 f296738c M2 **NEEDS_CHANGE** for actualScene revision, encodedresponse budget, and synchronousDown Scene switch. IR006 exact eighthglue approved; own fixes batched pending S2CPUrelease, M3held.
-Details: integration-reviews/S1-M1.md, S2-IR-009.md, S3-M2-delivery.md. Older pending/STOPPED summaries below are historical.
-
 ## Current Milestone
 
-最新协调者交接：[HANDOFF-20261205.md](HANDOFF-20261205.md)。本次仅文档/只读元数据整理；详细实际树/manifest/index/session快照在 `F:\AiluEngine\TestArtifacts\AI-Native-Gameplay\integration\handoff-20261205-01\state.json`。
+**ACTIVE coordination, 2026-12-05 HKT.** 用户明确恢复原协调会话，并授权它接管全部协调及向四个新会话发送本计划消息。
+协调者 `01a24117-c99d-7863-9dda-89df4b0fa64b`；上一协调会话 `01a24437-33c7-71d3-becc-87f6f1b76d2a` 已交回写入权并停止。
+共享源码只由本会话编辑；领域目录由各owner独占。原停止交接 [HANDOFF-20261205.md](HANDOFF-20261205.md) 保留历史/证据索引，不覆盖本页当前状态。
+合批修改、减少中间编译、最小必要正确性验证；仅wrapper/build-debug，SDK/项目/runtime/MCP全隔离；无push/reset/stash/clean/删树。
 
-**Execution STOPPED_BY_USER / handoff-only (2026-12-05):** 用户要求三个领域在最近安全检查点停止、整理交接与恢复提示词。三者已确认停止新增工作。此前继续推进/构建窗口通知不再生效；恢复须用户明确指示。三个owner交接已落盘并核对实际HEAD；不新增实现、编译、测试或Editor启动。Gate历史成绩保持原状，不因停止而补记PASS。
+## Progress / Gates
 
-S0-M0 **PASS**。当前：S1/S2 的 M1 交付验证与领域修复；S3 M1 **PASS (approved_glue)**，已允许其独立 M2。S4 未启动。已发布共享 SHA、当前 blocker 和证据见 [shared-m1-repair.md](shared-m1-repair.md) 及 integration-reviews。用户最新要求：合批修改、减少中间编译、只做必要正确性测试。
-
-## Progress
-
-| Gate | State | Commit / Evidence |
+| Gate | Current state | Actual checkpoint / evidence |
 | --- | --- | --- |
-| S0-M0 | PASS | 固定环境基线 ef805796；共享测试修复 005b8850；契约/工具交付 afb443e2；最终 HEAD 见 suite 的 s0-release.json |
-| S1-M1/M2/M3 | M1 REVIEW_PENDING / STOPPED / M2-M3 NOT_STARTED | HEAD 0f120297；463/84/13与公开放置、fit、冷加载、原生控件证据已记录；最终review/freeze未放行 |
-| S2-M1/M2/M3 | M1 VALIDATING / FAILED_RECIPE_ORACLE / STOPPED / M2-M3 NOT_STARTED | HEAD b84cd7cf；元数据/优先级/event/Script/Blend专项已通过；最终Recipe负例edit revision4→5、asset8→18，完整后状态比较NOT_RUN |
-| S3-M1/M2/M3 | M1 PASS approved_glue / M2 SOURCE_ONLY STOPPED / M3 NOT_STARTED | HEAD 270b7c5a；M2未提交且未编译/运行；7份approved glue已应用，19个shared文件必须保留且排除领域提交 |
-| S4-M1 | NOT_STARTED | 待逐分支审查和集成 |
-| S4-M2 | NOT_STARTED | 待联合 E2E / Cook / Player |
+| S0 | PASS | 固定suite/S0 release；不重新setup |
+| Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
+| Physics M2/M3 | NOT_STARTED / owner holds at finalgate | 遵守该会话用户“完成最终审查后停gate”的范围 |
+| Animation M1 | FINAL_REVIEW_PENDING | approvedf55190cf applied-x03f6c2d6；必要Editorbuild0，新真实Recipe97/exit0，完整双snapshot/revision/bytes恢复；最终独立核对进行中 |
+| Animation M2/M3 | NOT_STARTED | M1明确PASS前不加载 |
+| UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
+| UI M2 | **NEEDS_CHANGE** after frozen review | f296738c的22owned/19shared/7patch/7binary/receipts匹配；actualScene revision、encodedresponse上限、Down后Scene切换三个finding，owner合批修复中 |
+| UI M3 | HELD | M2修复证据复审PASS前不启动 |
+| S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
+
+## Current coordination / Next Step
+
+| Task | Active chat | Worktree |
+| --- | --- | --- |
+| Physics | 01a24436-1f16-7370-a5ca-43d3ad07c00d | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-physics |
+| Animation | 01a24436-5e67-7f83-bd76-e66847172f8d | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-animation |
+| UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
+
+不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
+Physics已结束指定窗口；Animation必要build/publicRecipe已完成并释放资源；UI可在三修复/static准备后进行一次相关batch与必要native验证，仍以wrapper锁实际检查为准。
+Integration当前只读审查Animation closure、审查UI修复及精确shared审批，无占用native资源。
+
+## Shared delivery / Validation
+
+- Initial bundles/provenance：S1事务574d29e1、placement/MCP704075d6、GUIDbc07fff0、docs2cb96e0b；S2基础4ac5f634、Blend527c81a0。
+- Reviewed recovery source609e0717+37e813cc；S1正式89d24c21(parent0f120297,10shared)；S2正式f55190cf(parentb84cd7cf,8production only)。
+  Approval4514480e，见 [S1-M1](integration-reviews/S1-M1.md) 和 [S2-IR009](integration-reviews/S2-IR-009.md)。不能应用中间candidate链。
+- Shared83/exit0与相关Debug、14stageblob匹配：`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/transaction-recovery-20261205-02`。
+  前一轮70/463/defaultDebug保留，不重复。初次新增fixture const AsObject编译错误保留；fixtureScriptSystem生命周期补齐后实际83通过。
+- Physics最终独立receipt：`F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s1-m1-final-review-20261205-01/receipt.json`，审批3dc98918。
+- UI IR006精确第8份glue批准3dc98918：patch SHA d6e473a1efe5b837c225acae064e205039cda955a0888ebc36156306ea66376d，只改现有AutomationGameplayService.cpp。
+  保持19shared路径排除领域commit；基于f296+7glue，SourceOnly/NOT_RUN由owner同批验证。详见 [S3-M2 delivery review](integration-reviews/S3-M2-delivery.md)。
+- private integration-shared HEAD仍ea56c386，保留最新共享/Physics组合dirty、原两UIgraph hunks及managedpresets；不要reset或整体替换/当S4merge。
+
+## Blockers / Decision Log
+
+S1原failed-create/Physics最终校验回滚缺口已经正式共享应用+owner83闭合，M1 PASS。
+历史0f Engine metadata重链SOURCE_EQUIVALENT_NOT_BINARY_IDENTICAL继续保留；89d有真实生产改动，只主张新scopedDebug/CPU和未影响原生路径的证据复用。
+S2原01/02 FAIL保留；新97证明实际writer拒绝且执行5op后的回滚；公开API没返回saved_revision/dirty，精确状态由共享native83提供，不冒称public字段。
+UI冻结/已过phase未作废，但源码finding未闭合前M2不PASS；不重复未影响的PNG/主题/原生输入。新大响应夹具允许仅新run原PNG无损重编码，保留原字节备份和RGBA一致证明，结束恢复；只证明read预算/连接，不计native编码或视觉。
+
+## Resume Protocol
+
+读AGENTS、本页、必要当前review，再核实际HEAD/dirty/manifests/最新owner进度。恢复指南和旧批准context在HANDOFF-20261205；下方所有S0和早期协调条目只保留历史。
+不依据聊天记忆跳过门禁，不全量预加载各domain/milestone。实际工具/receipt优先，source/build/automation/capture/image/visual分别记录。
+
+## Historical S0 and coordination snapshots
 
 以下为 **S0 历史基线记录**，不代表当前工作树或当前二进制。不得回退到这些SHA。
 
