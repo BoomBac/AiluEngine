@@ -7,7 +7,7 @@
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
 当前状态：**M4 独立验收 PASS，停在 M4**；实现/证据/限制见 [M4 报告](m4-validation.md)、m4-residency-eviction.md 和 progress.md。
-M2 代码 checkpoint b57273c2、M3 代码31b5ffaa 保留；M3 交接和 resume-prompts.md 是历史恢复入口，不代表当前能力或新的阶段授权。
+M2 代码 checkpoint b57273c2、M3 代码31b5ffaa 保留；M3 交接仅为历史；当前交接入口为 [M4 已验收交接](handoff-m4-accepted-2026-12-05.md)，可复制提示词见 [resume-prompts.md](resume-prompts.md)。生成提示词不授权后续阶段。
 M4 本地代码 checkpoint：`7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`；身份与证据见 progress.md / M4 报告。未推送；M5+ 未读取/实施，需新的明确授权。
 
 ## Purpose

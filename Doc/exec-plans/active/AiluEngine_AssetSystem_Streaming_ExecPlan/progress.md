@@ -315,3 +315,10 @@ Default to context restoration and STOP. Only new explicit authorization permits
 - Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`. Identity-record changes afterward are documentation only.
 - Independent finalizer checks all source/binary/input/driver hashes and checkpoint identity; final-native-acceptance.json is the machine-readable receipt.
 - STOPPED AT M4. No push; M5+ remains held/unread. Only the original two local isolation presets remain dirty/untracked.
+
+### M4 accepted handoff / future-chat prompts — 2026-12-05
+
+- Added handoff-m4-accepted-2026-12-05.md and updated resume-prompts.md with context-only and user-send-only M5 authorization templates.
+- Code checkpoint7d07a01c and identity-record commitb4e0351d remain unchanged; current final aggregate/report hashes were verified before writing docs.
+- This is documentation only: no production/test source changes, no build/native rerun, no M5 stage-file reading/implementation and no push.
+- Actual future M5 scope/AC must be read only after new explicit authorization. STOP AT M4 remains in force.
