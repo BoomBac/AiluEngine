@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M5 — VALIDATED, LOCAL CHECKPOINT PENDING (2026-12-05); STOP AFTER M5.** M0–M4 remain accepted.
+**M5 — PASS (2026-12-05); STOPPED AT M5, NO PUSH / NO M6.** M0–M4 remain accepted.
 Resumed HEAD `4f91456a`; M4 code `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017` is an ancestor; only Markdown committed afterward.
 Expanded-permission git status confirms only initial local CMakePresets.json dirty and CMakeUserPresets.json untracked; no source drift.
 Those environment files and existing junctions remain preserved/excluded. No reset/checkout/push.
@@ -33,7 +33,7 @@ Actual M4 binaries/configuration/suite were frozen/hash verified there before wo
 | M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
 | M3 | PASS | m3-validation.md; M3 final-native-acceptance.json; local code31b5ffaa |
 | M4 | PASS | m4-validation.md; Debug06, sealed25/25, GPU20cycles, Editor cold/hot, strict package + actual Player; STOP |
-| M5 | VALIDATED / CHECKPOINT PENDING | m5-validation.md; final Debug08 + sealed29/29/Scene156 + native08/09 + strict/Player08 |
+| M5 | PASS | code1b8c3c80; m5-validation.md; Debug08/sealed29/29/Scene156/native08/09/strict+actualPlayer08 |
 | M6 | USER HOLD | Current stop boundary is M5 |
 | M7 | USER HOLD | Future work only; current stop boundary is M5 |
 | M8 | USER HOLD | — |
@@ -127,12 +127,12 @@ Historical failures and rejected preflight evidence were preserved:
 
 ## Blockers
 
-No remaining implementation/native gate blocker. Source/diff/architecture review passed; independent aggregate/hash verification and local checkpoint sealing are in closeout.
+No remaining M5 acceptance blocker. Source/diff/architecture review and independent3332-check source/binary/input/checkpoint verification PASS.
 Editor07 startup RPC timeout recurred; root cause remains unconfirmed. Successful Editor08 retry is not a fix. GBV warnings and scoped coverage remain in m5-validation.md.
 
 ## Next Step
 
-Finish independent finalizer and local M5 checkpoint identity, then STOP AT M5. No push, M6 reading/implementation, new build or extra unaffected regression.
+STOP AT M5. Local code checkpoint1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8 is saved; no push, M6 reading/implementation, new build or extra unaffected regression.
 Preserve both original local isolation presets/junctions and all evidence.
 
 ## Known Follow-ups
@@ -143,7 +143,7 @@ No performance/process-memory/physical-residency/global leak-free claim.
 
 ## Outcomes
 
-M0–M4 acceptance remains unchanged. All five M5 criteria and matching necessary gates complete; aggregate/checkpoint sealing in progress.
+M0–M4 acceptance remains unchanged. All five M5 criteria, matching necessary gates, final review and independent checkpoint verification PASS.
 Catalog authority, Registry sole current, existing pipeline/demand/fence contracts retained; registered document and runtime instances now have independent ownership.
 M5 report: m5-validation.md; current machine evidence: new M5 F-root final-native-acceptance.json (written by independent closeout verifier).
 
@@ -378,7 +378,7 @@ mutation and narrows to effective closure on success; partial failure retains a 
 Add repeated-refresh/source-switch/actual-delete pin regression plus explicit nondefault Animator capture/save/load equality; then repeat matching necessary gates.
 No further intermediate compile; all prior07 and failed evidence stays untouched.
 
-### Final M5 matching acceptance — checkpoint pending
+### Historical final M5 matching gates — before checkpoint
 
 - Batched full Debug08 PASS, Engine cd85dea6a2610cdd927c02f01dd29f2d9af6940352c6c438550f5f2c2b268c75;
   official suite0ec9a4f83b49867ced4648899b4f922b215ff93a27963c1e559c5135df5a9905. No source edit/rebuild after this freeze.
@@ -395,3 +395,12 @@ No further intermediate compile; all prior07 and failed evidence stays untouched
 - Remaining closeout: independent finalizer08 over exact reviewed source/docs and evidence; save local code checkpoint, identity-only docs and final recheck. STOP AT M5/no push.
 
 - Closeout verifier parameter calibration preserved in final-verification-failure.json:8 exact desktop DLL pins permitted, but final Player actually observed3 MacType modules (Sogou5 unused). Source/native guards/results unchanged. Actual3 identities plus observation/config sealed by driver-inputs-09.json; original26 driver08 inputs unchanged. No new build/native rerun.
+
+### M5 accepted local checkpoint — STOP
+
+- Code checkpoint1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8 saved locally; exact final08 source/generator output committed, M4 accepted code remains ancestor.
+- Independent FinalizeM5Evidence08.py/config09 PASS3332 including checkpoint ancestry, exact current source bytes, Engine/suite/CPU/native/image/strict/Player identities,
+  reviewed diff, original/final driver inputs and exact observed3 desktop modules (8 were explicitly permitted; no blanket module allowance).
+- All five M5 criteria checked in m5-scene-asset.md; consolidated report m5-validation.md and new M5 F-root final-native-acceptance.json/code-checkpoint.json.
+- Only original CMakePresets.json/CMakeUserPresets.json isolation changes remain dirty/untracked and preserved. All failures/GBV warnings/timeout/coverage limits retained.
+- Later identity-record commit is Markdown only. No additional compilation/native run needed. STOPPED AT M5; no push or M6 reading/implementation.

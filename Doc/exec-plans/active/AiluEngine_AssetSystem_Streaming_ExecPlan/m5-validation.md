@@ -21,7 +21,7 @@ M6 implementation/acceptance, push, performance target or process-memory claim i
 
 ## Target Outcome / Milestones / Current Milestone
 
-All five M5 criteria pass on final batched build08, sealed29/29/Scene156 and matching native08/09 gates. Source/diff/architecture review passed; independent aggregate/hash verification and local checkpoint sealing are in closeout.
+All five M5 criteria pass on final batched build08, sealed29/29/Scene156 and matching native08/09 gates. Source/diff/architecture review passed; independent aggregate/hash/checkpoint verification3332 checks PASS. STOP AT M5, no push.
 M0–M4 remain accepted; M6+ remains USER HOLD. This split ExecPlan stays active because future milestones are held, not completed.
 
 ## Progress / Decision Log
@@ -106,7 +106,7 @@ The exact3 observed identities are sealed separately in desktop-modules-observed
 | retirement03 | Competing D3D debug captures and missing project DB startup errors; use read-only InfoQueue1 observer under existing NativeValidation and valid isolated project fixture; original GBV/error/lifetime assertions retained |
 | retirement04 / diagnostic04,04b | Held callback was drained by initial Shader update before retirement assertion. Flush pending startup Shader work before enqueue and assert callback still held at retire; no change to40ms/order/timeouts/features. Debugger found slow DXC startup, no retirement stack conclusion |
 | targeted retirement build05 | Accidental double-CRLF/C4335 retained; normalized only touched test CRLF; build06 passed. Final full07 includes exact test prerequisite; no final overlay needed |
-| HUD04 | Wrong supplemental fixture replaced all SampleHUD controls, causing23 normal enabled Controller errors. M5 label script alone passed but overall run FAIL. Additive fixture02 restores all original controls/Controller unchanged; final HUD08 passes |
+| HUD04 | Wrong supplemental fixture replaced all SampleHUD controls, causing23 normal enabled Controller errors. M5 label script alone passed but overall run FAIL. Additive fixture02 restores all original controls/Controller unchanged; preliminary HUD08 and current HUD09 pass |
 | Final review after07 | Temporary Refresh probes accumulated Scene-lifetime demand; fixed with actual-entity shared ownership/replacement and18-call demand/deletion regression in build08. No07 PASS inferred for the fix |
 | Aggregate finalizer first attempt | Assumed all8 permitted desktop DLL pins were observed; final Player loaded only3 MacType modules. Failure receipt preserved; exact actual subset/config supplement sealed, native guard/results and all26 original driver inputs unchanged |
 | Editor07 | Startup memory.stats RPC timeout recurred, owned forced exit1; manifest restored. Same07 binary/normal features then passed independent Editor08 cold/hot; these are preliminary identities, separate from final08 build/Editor09. Root cause remains unestablished; successful retry is not a fix |
@@ -127,6 +127,15 @@ process-memory savings. CPU join, upload submission and GPU completion are not i
 
 ## Outcomes / Resume Protocol
 
-All five M5 criteria pass with final08 source/build/CPU and native08/09 identities; final source/diff/architecture review passed. Independent aggregate/hash verification and local checkpoint sealing follow. Existing07 evidence remains preliminary matching old identity.
+All five M5 criteria pass with final08 source/build/CPU and native08/09 identities; final source/diff/architecture review passed. Independent aggregate/hash/checkpoint verification3332 checks PASS. Existing07 evidence remains preliminary matching old identity.
 Read AGENTS, README/progress, m5-scene-asset.md and this report; recheck final-native-acceptance.json/code-checkpoint.json and current status/source.
 Preserve both original isolation presets and all evidence. Stop at M5, no push, no M6 reading/implementation without new explicit authorization.
+
+## Accepted local checkpoint / stop boundary
+
+- M5 code checkpoint: `1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8` (M4 accepted checkpoint is an ancestor).
+- Engine/suite above are unchanged after full Debug08; every exact validated authored/generated source is committed. Only the original two local presets remain dirty.
+- Independent verifier: `python F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/FinalizeM5Evidence08.py F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/final-config-09.json`.
+  Final-native-acceptance.json and final-verification-checks.json PASS3332, including exact reviewed diff, source/binary/input/driver identity and checkpoint/source equality.
+  driver-inputs-09.json preserves all26 original08 inputs and adds3 observed-module/config identities. First aggregate calibration failure remains unchanged.
+- Code identity: code-checkpoint.json; only Markdown identity records may follow. No push, no M6 file read/implementation/acceptance. STOP AT M5.

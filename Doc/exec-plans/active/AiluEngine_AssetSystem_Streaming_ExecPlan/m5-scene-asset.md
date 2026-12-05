@@ -101,11 +101,11 @@ M4 documents correctly describe residency only; Scene document/instance separati
 ## Validation
 
 Final build08 PASS; sealed validation08 29/29 (Scene156); retirement08 4 runtime+4 temporary; Editor09 cold/hot and HUD09; strict133/513 and real Player08 normal exit0.
-See m5-validation.md for exact source/binary/input identities, independent layers, actual visual observations, failed attempts and limitations. Final checkpoint sealing follows source review.
+See m5-validation.md for exact source/binary/input identities, independent layers, actual visual observations, failed attempts and limitations. All five criteria and source review passed; independent finalizer3332 checks PASS with local code checkpoint1b8c3c80.
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
-M5 implementation and necessary matching gates complete; final aggregate/checkpoint closeout in progress. Read README/progress/this file, current source/diff and M5 evidence on resume. Preserve all prior M4 failures/limits.
+M5 PASS; local code checkpoint1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8. STOP AT M5, no push. Read README/progress/this file, current source/diff and M5 evidence on resume. Preserve all prior M4 failures/limits.
 M6+ stays unread/unimplemented. Complete only M5, save local checkpoint and stop; never push.
 
 ### Final review correction — prepared Prefab lifetime
@@ -115,3 +115,5 @@ sharing group Ref/bindings rather than duplicating pin controls. Initial restore
 borrows it for probes, and narrows actual surviving consumers on success. Actual destruction releases demand; detached/Unpack consumers remain alive.
 Partial Refresh failure keeps a bounded latest conservative union, not accumulated history. Narrow refresh/deletion/detach and Animator roundtrip checks are
 batched with the fix in successful final Debug08 and matching native08/09 identity. Earlier07 passes are preserved preliminary evidence only.
+
+Final aggregate: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/final-native-acceptance.json; identity: code-checkpoint.json. Later identity records are Markdown only.
