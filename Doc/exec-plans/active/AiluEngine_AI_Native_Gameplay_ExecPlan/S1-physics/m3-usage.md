@@ -2,7 +2,7 @@
 
 ## Purpose / Scope / Non-goals
 
-Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes native/System APIs through domainfix3a7d9b86, compiledfca855c7 with approved shared332177d7. Owner Debug/CPU passed; repaired public/cold validation and final M3 gate remain pending. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
+Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes native/System APIs through domainfix2eb10285, compiled0d8d0010 with approved shared332177d7. Owner Debug/CPU/public/cold passed; final Integration M3 gate remains pending. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
 
 Static platforms only. Moving platforms, character-pair collision, complex dynamic pushing, advanced shapes and networking remain follow-ups. No proxy rigidbody, new global service, second fixed-step loop or historical character contact queue. Existing World ray/sweep/overlap queries enumerate SDK bodies; this virtual character has no inner/proxy body and is not a query hit target. Read/control it through the typed character API. Queryable character proxies require a separately designed pose/lifetime contract and remain a follow-up.
 
@@ -80,3 +80,7 @@ The Engine-only character Script fixture creates ScriptSystem/Physics3DRuntime a
 ### Approved shared source
 
 Integration approval34795cd4 publishes shared-only332177d7, applied-x79d25195. Exact26paths/normal AHT provenance verified in own m3-validation-20261205-01/provenance.json; no opposite-domain M3 dependency. Final private Script23 PASS remains private context, owner build/newCPU/public/cold and finalM3gate still pending.
+
+### Final owner validation
+
+Current2eb support-refresh integration preserves full actual sensor contacts, including stationary gravity0/zeroXZ initial overlap. Native3049 and Adapter134/CharacterScript25 with current DLL passed; fresh public fault/repaired240 plus newprocess cold240/normal cleanup passed. Exact source/exe/DLL/receipt and historical FAIL distinctions are in m3-review-freeze.md. M3 remains REVIEW_PENDING until Integration approval.
