@@ -47,7 +47,8 @@ Subsequent shared approval/compilation/real Scene material visibility verificati
 
 ## Current Milestone
 
-SOURCE_ONLY / NOT_COMPILED / NOT_RUN. Exact fields/64-slot/null semantics confirmed by Integration before implementation.
+DOMAIN_SOURCE_AND_APPROVED_SHARED_APPLIED / OWNER_NOT_COMPILED / OWNER_NOT_RUN. Exact fields/64-slot/null semantics confirmed before implementation.
+Shared7c6681eb is formally approved by25900199 and applied-x as00b64d62; static exacttree/twoblob/currentfile verification PASS.
 
 ## Progress
 
@@ -70,23 +71,26 @@ Keep all prior Mesh/transaction assertions intact. No generic schema/callback fr
 
 Public mesh assignment alone legally leaves Material vectors empty; Inspector's Add Material action is distinct. This is an exposed authoring capability gap.
 The generic pre-fix GUID-array Undo cannot restore an old Material object after same-GUID publication or recover a Ref whose stored GUID was empty.
-New source assertions require the Integration shared change and are not claimed to pass on the unchanged owner command implementation.
+At the initial source-only checkpoint these assertions required Integration owning Undo. The approved two-file change is now applied; no owner execution is claimed.
 
 ## Validation
 
-Source inspection, touched-line160-column scan and git diff --check only. No compilation/native/test execution at this checkpoint.
+Owner: source inspection, touched-line160-column scan, git diff --check and exact shared application provenance only. No owner compilation/native/test execution.
+Formal Integration compiled2041abbe: Debug Editor/PreviewAdapter/package_player PASS63.002s; affectedCPU187/0 PASS (149prior+38new).
+Formal results are separately hashed in the approval receipt; regular Scene material visibility and M5 remain pending root background validation.
 The first fixture write preparation found three overlong lines before writing; final source is reformatted within the limit. No assertion was removed.
 M3 Trim86/Adapter149/public/Cook passes remain exact older contexts; no new material-slot result is inferred from them.
 
 ## Known Follow-ups
 
-Integration must deliver the narrow command snapshot provenance and validate the combined source, then real ordinary Scene Material visibility in its background E2E.
+Integration delivered the approved narrow command snapshot provenance and passed formal Debug/CPU. Real ordinary Scene material visibility and M5 remain root background E2E work.
 Any actual failure keeps its own label and strong component/source-revision assertions. No wider rendering, shader, FBX material import or asset API work is implied.
 
 ## Outcomes
 
 Source-only implementation and static checks are complete; exact SHA/parent/file hashes are delivered in the task s4 material-slots source receipt.
-New descriptor/fixture correctness and formal S4-M2 acceptance are not yet established by execution. Shared Undo delta is not applied here.
+Formal combined descriptor/fixture checks passed at2041abbe; owner independent execution remains NOT_RUN. Formal S4-M2 game/visual acceptance is not claimed.
+Static mapping/provenance are in task s4/material-slots-shared-20261206-01. Hold domain expansion; no more owner build/native is requested.
 
 ## Resume Protocol
 

@@ -2,9 +2,10 @@
 
 ## Current Work / Integration S4-M2 material-slot follow-up
 
-Integration explicitly resumed only the public CSkeletonMesh Material slot gap after its S4-M1 gate6f0c3ecc. Current work is SOURCE_ONLY / NOT_COMPILED / NOT_RUN.
+Integration explicitly resumed only the public CSkeletonMesh Material slot gap after its S4-M1 gate6f0c3ecc. Current work is approved-shared application complete / OWNER_NOT_COMPILED / OWNER_NOT_RUN.
 See [s4-material-slots-followup.md](s4-material-slots-followup.md): _material_guids0..64 staged typed Material slots, empty/null contract and strong owning Undo fixture.
-Owner changes only domain descriptor/fixture/docs; Integration owns shared command-vector Undo and formal-root validation. No local build/native is started.
+Domain source3c3aa5f9 is complete. Integration25900199 approved shared7c6681eb, applied-x00b64d62; exacttree/twoblobs/currentfile hashes PASS.
+Formal2041abbe Debug63.002s and affectedCPU187/0 PASS are separate combined context, not owner execution. No owner build/native is started.
 The M3 entry below is an accepted frozen baseline: its old stop/no-source-diff statements apply to that checkpoint. They do not claim this new follow-up was compiled.
 
 ## Accepted M3 Milestone (frozen baseline)
@@ -568,3 +569,14 @@ Domain candidate validation/commit follows existing typedMesh route, preserving 
 New existingfixture cases are metadata-only and NOT_RUN, including exactoldRef/mismatchedlength/sameGUIDpublication/transaction/sourceRevision/fullidentity.
 Shared command snapshot is still Integration-owned and unmodified here. OriginalM3 source/bin/evidence/gate remain accepted in their own context.
 Only static160/diff checks before source-only commit; no build/native/resource ownership or S4-M2PASS claim.
+
+
+## S4-M2 approved material Undo shared application / hold
+
+2026-12-06: origin7c6681eb3ba88d4040130e3b455614bcc1a1f53e parent3c3aa5f9, onlyAutomationCommand h/cpp, approved259001990bedead02b960948b6eeacc43f92d39c.
+Owner-x00b64d62; task s4/material-slots-shared-20261206-01/provenance-before/after.json verifies exacttree/twoblobs/normSHA and formal2041postimages.
+All listed approval-evidence hashes match. Formal Debug Editor+Adapter+package_player PASS63.002s; CPU187/0 PASS, 149prior+38new.
+These are formalcombined evidence only. Owner independentnewbuild/native NOT_RUN, ordinaryScene materialvisibility/M5/S4-M2 gate stillpending root.
+OldM3freeze retains its original10shared/7binary context; two currentcommandpostimages advanced for S4, other8unchanged, all7oldbinary hashes unchanged.
+Managedpresets unchanged/unstaged, indexempty afterapplication. No combinedRoot/S1/UI import, no manualsharededit/build/native/oldM3suite repeat.
+Holddomainexpansion after recording docs/mapping; backgroundacceptance remains required if Integration later requests execution.

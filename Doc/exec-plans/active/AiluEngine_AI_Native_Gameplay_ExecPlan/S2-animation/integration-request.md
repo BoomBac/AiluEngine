@@ -781,3 +781,9 @@ restoreoriginalvectorlengths/emptyGUID+nonnulloldRefs withoutreload. ExistingRem
 Existingadapterfixture source tests metadata-only readyMaterial binding/CPUgraphicsLoadrejection, invalidlater-slotatomicity/64vs65/read/null/clear,
 retainedoldRef aftersameGUIDnewobject, exactfailedtransaction component+Scene/material revisions/saved/dirty, Remove andidentityreplacementnegatives.
 All newcompile/runtime/visibility outcomes NOT_RUN. Source-only owner checkpoint requested; shared paths/CMake/presets/otherowners untouched.
+
+
+S4 material Undo delivery approved25900199: independent7c6681eb(parent3c3aa5f9), onlyAutomationCommand.h/.cpp, applied-x00b64d62.
+Static exacttree/twopostimages/normSHA/formal2041equality PASS; receipts in task s4/material-slots-shared-20261206-01.
+Formal combined Debug63.002s/CPU187PASS is not owner runtime. Owner doesnotbuild/native; regularScene materialvisual/M5 remains Integrationpending.
+OldM3freeze/context/evidence kept; currenttwo commandpostimages explicitly advance for S4 rather than retroactively altering the oldM3claim.
