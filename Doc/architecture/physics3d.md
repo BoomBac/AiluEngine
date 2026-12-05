@@ -381,3 +381,7 @@ remain readable; grounded/blocked/support/trigger absence require complete curre
 truncation. Lua omits unavailable proof fields rather than returning false. Read paths do not synchronize or advance simulation.
 physics3d.character/move_character/teleport_character/character_state use the existing Script binding owner; AHT's normal workspace
 index emits these manual binding declarations even when reflected Script headers are cached.
+
+Character support preparation refreshes only solid contacts before initial/each movement update. Jolt ExtendedUpdate then uses the
+full filter and retains actual end sensor contacts, including stationary zero-gravity overlap. Sensor sides must not seed its steep
+slope cancellation. Empty support uses engine Entity0; query/hit exclusion sentinels retain their own existing conventions.

@@ -3,7 +3,7 @@
 ## Current Milestone
 
 **Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; Physics/Animation owners continue M3. UI M3 now PASS(approved_glue); no repeated feature expansion.
-S0/all M1/all M2 PASS. Physics M3 IMPLEMENTING / NOT_PASS; Animation M3 IMPLEMENTING / NOT_PASS; UI M3 PASS at2dfd41a3.
+S0/all M1/all M2 PASS. Physics M3 PASS at eb21824d; Animation M3 VALIDATING / NOT_PASS; UI M3 PASS at2dfd41a3.
 Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. Owner M3 gate is still NOT_PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
 Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4 formal integration/Cook/Player/E2E NOT_STARTED.
 
@@ -13,7 +13,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | --- | --- | --- |
 | S0 | PASS | 固定suite/S0 release；不重新setup |
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
-| Physics M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 finalb291e269; M3 shared332177d7/owner7c600fcc, own6targets+2668/129/23/oldLua PASS; public/cold active |
+| Physics M2/M3 | M2 **PASS** / M3 **PASS approved_shared_commit** | deliveryeb21824d/compiled0d8; shared332177d7; Native3049/134/25 and actualnewpublic/cold240 PASS; S1-M3 final audit |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
 | Animation M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 final5a3285a1; M3 shared d81412ed application approved on4ec785d0; private Trim86/Adapter140 scopedPASS; owner validation pending |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
@@ -352,3 +352,14 @@ S2 own16948878 exact d814 application: own119.07s Debug/Trim86/Adapter140 PASS; 
 onefile shared-only d9edc70f0035d9759694f31761ccfc1e2ba69001 parent 16948878948ef5cb9af4cdfdd6e007b910a3fa0d to clear owning Automation history at the existing safe shutdown
 boundary. Original baseline evidence frozen; only affected Editor increment needed before actual GPU/public/close/cold. No CPU fixture
 repeat. S1 resources released; next GPU/Desktop goes S2 after this addendum validation. UI frozenPASS; no official integration/S4 yet.
+
+
+## Current final S1 M3 PASS / remaining work
+
+S1 finalgate PASS_APPROVED_SHARED_COMMIT at eb21824de89aadc9bc21a7a1b293db73a8fcc828 (compiled0d8,production3a+2eb,shared332).
+Independent R/s1-m3-final-review-20261205-01/receipt.json verifies47source/26shared/7binary/171evidence and newraw80+66MCP,18+16
+identity-unit assertions, native3049/134/25, normalcleanup and onlyapprovedM2schema delta. No known in-scope S1 finding remains.
+Physics freezes production/tests/resources for formalintegration. S2 own16986/140PASS and historyaddendum3706 EditorincrementPASS;
+actualFBXimport trial02 failed at266-characterpending-save path (normal preflight2mesh/1Skeleton/2takes,5outputs, no rollback claim).
+Owner prepares equallyisolatedshortpath trial03; source/binaryunchanged, originalFAIL preserved. S2actualpreview/cold/GraphCook still
+pending and M3NOTPASS. UI frozenM3PASS. Do not start formal branchintegration/S4 until S2gate closes.
