@@ -95,3 +95,20 @@ Required focused regressions: same caller run_id Stop/Start with equal old four 
 actual PrePhysics/input callback sees new domain reads not_ready, and ordinary completed-step reads remain available.
 Original UI M2 PASS evidence is retained, but this new shared correctness addendum is NEEDS_SHARED_IDENTITY_FIX until its focused closure.
 Existing M3 source is preserved; one combined build is allowed, but M3 runtime/Cook/Player acceptance waits for this M2 correction.
+
+## Final identity addendum gate · 2026-12-05 · PASS (approved_glue)
+
+Accept domain checkpoint14eecf43a50efa972b826edfb49bac033942e4aa with exact IR008/IR009 and the frozen11patch/21shared context.
+Independent review verified all30owned/21shared/11patch/5binary/3receipt hashes; the later progress-only update is separately documented, not product drift.
+Native17 actual on_fixed_update checks prove the step guard and completed-step restoration; the legacy native Snapshot success is explicitly not a safe UI projection.
+Real MCP repeats the same caller ID/Scene/revision5/step0: new instance succeeds, old instance rejects assertion/interaction without click. Two completed capture jobs
+retain different run_instance values; the old completed metadata and PNG bytes remain unchanged after restart. Public Editor naturalexit0, Scene Undo/save bytes and runtime restore passed.
+The native report is emitted after Application finalization; owner wrapper/native exit0 is recorded. No unchanged235/32/visual matrix was replayed.
+
+Pending capture across restart is still NOT_VERIFIED dynamically for this increment. The existing weak_run invalidation path is unchanged and the new instance/step
+checks only add conjunctions; source review plus completed capture identity checks are the minimum sufficient closure here, not a claim of new pending-job runtime PASS.
+Engine/Editor include frozen M3 dirty production source: this is exact tested context, not clean-HEAD or M3 acceptance. Original M2 passes retain their original context.
+
+Current M2 identity addendum is CLOSED/PASS; the user already authorized M3 after M2 PASS, so that domain may continue M3 under its existing ownership/resource rules.
+Integration itself is stopping at the user's request; this gate records review already completed before handoff, with no additional build/test.
+Independent receipt: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s3-m2-identity-final-review-20261205-01/receipt.json`.

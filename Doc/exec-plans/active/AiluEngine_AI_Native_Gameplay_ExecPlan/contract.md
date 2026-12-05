@@ -48,7 +48,7 @@ Default host policy is read-only. Existing stable errors include `invalid_argume
 `content_write_failed`, `internal_error`. Domain availability is not automatically a new global error constant.
 
 Baseline `gameplay.snapshot` arguments: `max_entities`, `entity_guids`, `max_events`; existing response fields `status`, `state_hash`,
-`events_truncated`, `entities`, `events` are unchanged. `status` owns `run_id`, `scene_guid`, `scene_revision`, `step_index`.
+`events_truncated`, `entities`, `events` are unchanged. `status` owns `run_id`, `run_instance`, `scene_guid`, `scene_revision`, `step_index`. `run_instance` is a fresh opaque GUID string per Start; caller run_id remains unchanged.
 
 Integration will add optional `domains: ["physics", "animation", "ui"]` and `max_items` (default 64, range 1..128 per requested domain).
 Omitting `domains` preserves the old response. With domains, add only `schema_version: 1` and `domains`:
@@ -64,12 +64,15 @@ Payload collection names are `physics.bodies`, `animation.animators`, `ui.widget
 an empty whitelist selects none. Reject duplicate/unknown domains and malformed handles rather than broadening the selection. UI widget entries each include authoritative `layout_revision` and
 `frame_index` from that Widget's last completed layout; do not synthesize a domain-wide revision/frame by taking minima or maxima across instances.
 Layout assertions/capture receipts identify the selected Widget handle/generation and its exact tokens. Returned widget/element identities include generation and authored element GUID.
-The authoritative run/scene/step identity stays in `status`; do not invent duplicate top-level clocks. Assertions must reject mismatched/stale identities,
+The authoritative run/scene/step identity stays in `status`; do not invent duplicate top-level clocks. New domain assertions and physics.query must require run_instance in addition to their run/scene/step/revision fields.
+Assertions must reject mismatched/stale identities,
 missing or truncated data, and require finite numeric comparators/tolerances with units. Extend existing typed assertions; no expression interpreter.
 
 - Owner: Editor main thread. Snapshots are bounded value copies; no borrowed ECS/SDK/UI pointers escape to asynchronous consumers.
 - GameplayRunSession Tick: increment step -> ApplyInputs -> Input.Update -> Scene.FixedUpdate -> Scene.Update -> Scene.LateUpdate, at most 16 steps per Tick.
   Seed is recorded metadata/hash input, not a proven global PRNG/determinism control.
+- New domain snapshot/query/assert and UI interactions reject IsStepInProgress as not_ready. Tick/Start reject recursive/manual-step restart;
+  RuntimeScene remains usable by internal recording callbacks. Legacy no-domains behavior remains unchanged.
 - Physics3D Step joins its work; contact DispatchEvents runs at the end of the physics phase on its owner thread. Snapshot after synchronization.
 - Animation Update clears its frame event queue, consumes parameters and evaluates; Scene.Update then dispatches animation events.
   LateUpdate/EndUpdate joins required jobs through WaitForSystems. Copy events before the next Animation Update; never return the borrowed queue.

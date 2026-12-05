@@ -2,10 +2,10 @@
 
 ## Current Milestone
 
-**ACTIVE coordination, 2026-12-05 HKT.** 用户明确恢复原协调会话，并授权它接管全部协调及向四个新会话发送本计划消息。
-协调者 `01a24117-c99d-7863-9dda-89df4b0fa64b`；上一协调会话 `01a24437-33c7-71d3-becc-87f6f1b76d2a` 已交回写入权并停止。
-共享源码只由本会话编辑；领域目录由各owner独占。原停止交接 [HANDOFF-20261205.md](HANDOFF-20261205.md) 保留历史/证据索引，不覆盖本页当前状态。
-合批修改、减少中间编译、最小必要正确性验证；仅wrapper/build-debug，SDK/项目/runtime/MCP全隔离；无push/reset/stash/clean/删树。
+**COORDINATOR STOPPED ONLY, 2026-12-05 HKT.** 用户明确：只停止本协调会话，三个领域会话可以继续；此前全员停止通知已撤销。
+当前交接入口：[HANDOFF-20261205-COORDINATOR-STOP.md](HANDOFF-20261205-COORDINATOR-STOP.md)。旧HANDOFF-20261205.md仅历史，不能暂停仍获授权领域。
+Integration无正在运行的build/native；private源码dfbd395c，首次Debug整体FAIL（Engine已链接、Editor四处S2显式Value包装失败），0c9修复待导入。
+保留root所有共享候选dirty、新fixture，private原glue与presets。共享实现仍只能由接任Integration完成/发布，不因停止转交领域自行修改。
 
 ## Progress / Gates
 
@@ -17,8 +17,8 @@
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
 | Animation M2/M3 | M2 IMPLEMENTING / M3 HELD | 用户明确授权M2；domain/IR010 source-only准备，shared-commit路线，尚未编译 |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
-| UI M2 | **NEEDS_SHARED_IDENTITY_FIX** (original PASS retained) | 0db781a三修复+29044653同OS pipe补证；22owned/19shared/8patch/7binary核对，32专项+public回归/自然exit0，旧通过phase按范围复用 |
-| UI M3 | SOURCE PRESERVED / runtime HELD | 用户明确授权；domain source/IR007准备，新的shared仍需exact hashed temporary glue |
+| UI M2 | **PASS approved_glue，identity addendum CLOSED** | 0db781a三修复+29044653同OS pipe补证；22owned/19shared/8patch/7binary核对，32专项+public回归/自然exit0，旧通过phase按范围复用 |
+| UI M3 | AUTHORIZED / NOT_PASS | 用户明确授权；domain source/IR007准备，新的shared仍需exact hashed temporary glue |
 | S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
 
 ## Current coordination / Next Step
@@ -31,7 +31,7 @@
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
 三个领域正在准备下一阶段源码；目前没有本计划构建/native占用报告。新的CPU/GPU/Desktop使用仍须协调并以wrapper实际锁检查为准。
-原UI M2三finding与补证已闭合；新重复run_id/step中重入共同finding要求最小M2修正，IR008 exact patch b347dee4已批准本地验证，待identity-only closure。Physics/Animation继续共享M2，UI M3源码保留、运行验收暂缓；无占用native资源。
+原UI M2三finding与补证已闭合；新重复run_id/step中重入共同finding要求最小M2修正，IR008/009身份增量14eecf43已完成native17/public与独立freeze核对并最终PASS；M3可继续。Physics/Animation仍在M2，UI M3按用户授权继续；本协调会话停止，不占资源。
 
 ## Shared delivery / Validation
 
@@ -43,13 +43,13 @@
 - Physics最终独立receipt：`F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s1-m1-final-review-20261205-01/receipt.json`，审批3dc98918。
 - UI IR006精确第8份glue批准3dc98918：patch SHA d6e473a1efe5b837c225acae064e205039cda955a0888ebc36156306ea66376d，只改现有AutomationGameplayService.cpp。
   保持19shared路径排除领域commit；基于f296+7glue，SourceOnly/NOT_RUN由owner同批验证。详见 [S3-M2 delivery review](integration-reviews/S3-M2-delivery.md)。
-- private integration-shared HEAD987b02f6，已提交此前验证过的M1/recovery组合与S1 source-only checkpoint89b72+a994/8caba的六个编译相关文件；owner Python driver未搬入。当前Session/GameplayService/CMake共享候选dirty且NOT_COMPILED；原两UIgraph hunks及managedpresets保留，不称S4merge。
+- private integration-shared HEADdfbd395c，已提交此前验证过的M1/recovery组合与S1 source-only checkpoint89b72+a994/8caba的六个编译相关文件；owner Python driver未搬入。M2共享组合已提交为验证检查点；Check/Configure PASS、Engine链接PASS、Editor四处C2664导致整体build FAIL，未运行新fixture；原两UIgraph hunks及managedpresets保留，不称S4merge。
 
-## M2/M3 source composition · 2026-12-05
+## M2/M3 source composition · preparation history / current build see handoff
 
 - Physics owner HEADc935d579da411c95567572415af1bdf306619c1b；领域API/fixture尚未编译。private六文件与8caba匹配后再合c935两个编译文件；S2的4个已接受M1域修复、approved527c81a0 loader及13个M2文件逐blob组合。
 - UI-free common Session core patch a5781747fb9cf720ca95348ae5d237f2c9f8c5e197e973c2a3306099bbc3b900，
-  Physics extension patch6d7fcd6db9bd2316feb043eac90f07d13b103042df50eeb5704fe8347bf5e3df，已核base/postSHA并应用root/private，NOT_COMPILED/NOT_RUN。
+  Physics extension patch6d7fcd6db9bd2316feb043eac90f07d13b103042df50eeb5704fe8347bf5e3df，最初已核base/postSHA并以NOT_COMPILED/NOT_RUN应用；随后dfbd首次Debug只有Engine链接通过、EditorFAIL，native仍NOT_RUN。
   产物 `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/m2-physics-session-20261205-01`。
   它们仍是内部候选，不是给领域owner的批准shared交付；服务层/CMake/native Session fixture正在同批准备。
 - Animation IR010限定真实run Scene、completed CPU event batch、单队列与现有Lua/input；新域checkpoint6f6d8b21已组合，fixture符号412963d1和API兼容1bfd0bc6已逐blob组合。
