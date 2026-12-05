@@ -419,3 +419,93 @@ IR008 owner validation (2026-12-05): source b3403c5a, wrapper Debug Engine/Anima
 focused public parent55 / independent child28 and raw exit0 PASS. Normal/legacy equal-X source order and actual four-nearest evaluation stayed identical.
 Source/Editor/Test DLL SHA256 all match; exact receipts are native-animation/m1/local-20261204-04/build-blend-priority-retry-01 and blend-priority-focused.
 Earlier near macro compile failure is retained. No unrelated native170/Script/Editor183/default Debug/Graph/security replay was performed.
+
+
+### S2-IR-009 — failed Recipe transaction revision and recovery semantics
+
+Status: CLOSED / PASS (approved_shared_commit), final Integration review451f71ca (2026-12-05).
+User explicitly resumed S2; initial read-only diagnosis was sent to Integration chat `01a24117-c99d-7863-9dda-89df4b0fa64b`.
+Integration owns all shared implementation; no unapproved patch or shared source edit is applied.
+
+Baseline: own HEAD `b84cd7cf52dfc13611c93e2eeada0bc7321e6f8d`; compiled source `b3403c5ab8a3f936765962197e0ce91485737ae4`.
+Evidence: `m1/local-20261204-04/recipe-own-02/{receipt,calls,checks}.json` under manifest.tests.
+Wrong Clip GUID as Animator Controller is correctly rejected (call15), but edit revision4->5 and Scene Asset revision8->18 fail preservation.
+Post-negative entity/property/file comparison was short-circuited and remains NOT_RUN. Entity count2 alone proves no rollback/content guarantee.
+
+Owning source / diagnosis:
+- AutomationSceneCommands.cpp CreateEntityCommand::Undo calls Scene::RemoveObject and immediately returns success.
+- Scene.cpp RemoveObject only queues deletion. TransactionCommand::Execute restores edit revision after UndoPending reports success;
+  later EndUpdate/DeletePendingEntities actually destroys the entity and TouchStructure increments edit/structure and marks the linked Asset dirty.
+  This source path explains the observed edit drift; no new dynamic tracing was run during initial diagnosis.
+- Scene::MarkDirty -> ResourceMgr::MarkAssetDirty -> Asset::MarkModified advances Asset revision. Transaction restores only edit revision,
+  not linked Asset revision/saved dirty state. Successful execute/undo operations account for the observed revision changes.
+- AutomationContentService.cpp failure exit rebuilds AutomationResult and discards command_result details; its rollback_failures array covers
+  Recipe-created assets only. Missing state_restored/scene failures must not be interpreted as restoration success.
+- Recipe typed reference preflight lists Script/Sprite only. Animator writer rejects the wrong type before assignment. Do not weaken that writer.
+
+Owner repair requirements: make failed-Execute rollback completion truthful at a safe owner boundary; preserve original Scene lifetime/identity and
+partial-recovery behavior; restore edit/linked Asset revision and previous dirty state only on complete restoration; keep structure epoch monotonic.
+Forward Transaction details and distinguish/merge Recipe asset failures without masking scene failures. Preflight alone cannot accept general rollback.
+No new manager, persistent format, global revision rewind or draining unrelated queued deletion to hide the failure.
+
+Validation: retain old failures and unaffected passes. New owned runner/run label must fully collect all entity identity/component lists, all existing
+Animator values, edit/Asset revisions and saved Scene bytes before independently recording assertions, then repeat after later Editor processing.
+Owner focused tests must cover exact deferred-delete boundary, partial rollback/error detail propagation and Scene-instance/lifetime conflicts;
+reuse unaffected existing evidence. Public dirty/saved revision is not currently exposed by asset.inspect, so exact state restoration requires owner native tests.
+Only wrapper/build-debug affected targets in one coordinated batch; Editor uses own project/session and Desktop/task locks.
+
+Prepared artifact runner: `m1/local-20261204-04/run_recipe_ir009.py`; original run_recipe_owned.py is preserved with SHA256
+`5CACE76DA3863B1D90A084D9FAF13A14EDF558614F8C0955D20B7161239DBAC2`.
+New runner is AST-checked only, NOT_RUN until explicit approved shared delivery/provenance and resource coordination.
+Approval / approved SHA / local application / validation receipts: pending. M1 is not PASS; M2/M3 remain NOT_STARTED.
+
+
+IR009 approved application (2026-12-05): formal approval `4514480e69c678d909e709c6bd961988ccc09555:integration-reviews/S2-IR-009.md`.
+Exact shared origin `f55190cff8cfc8463915c589ba1bb5964f6364a0`, parent own b84cd7cf; applied via cherry-pick -x as
+`03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`. Eight production files only; all added/removed lines match reviewed source
+fddad881..37e813cc and local tree equals approved tree. No Physics fixture/service/CMake or parent-branch content imported.
+Provenance receipt: `m1/local-20261204-04/ir009-provenance-01.json`.
+Integration shared83 checks/exit0 and affected Debug evidence are preserved in integration-shared/transaction-recovery-20261205-02;
+owner-delivery-candidates.json, post-review-freeze.json, native-exit.json and recovery-run/report.json were inspected.
+Native83 covers saved/dirty state and real deletion boundary; public asset.inspect does not expose those fields.
+S2 local build/Recipe remain NOT_RUN pending coordinated CPU release. No unaffected passes replayed.
+Final prepared Recipe runner SHA256 `e07e6efb9278284ed85bc79c1f9205b2294ad5341f8543ff7f39b75f4ebf2cc4`;
+wrapper runner run_ir009_owned.py SHA256 `b7a9533777c105c7305494af94167c6fa24759a72a6ba5d716633a48b8944856`.
+Old runner/01/02 preserved; new runner requires matching build/actual binary hashes and five actual executed rollback indices.
+
+
+## IR009 owner validation · 2026-12-05 · PASS97 / M1 final review pending
+
+Source/compiled freeze `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`; shared origin f55190cf approved by4514480e.
+- One necessary wrapper/build-debug Engine+Editor increment PASS/exit0: `build-ir009-01-receipt.json`.
+- Own real native public-pipe `recipe-ir009-01/receipt.json`: PASS97 checks,30 calls, natural Editor exit0;
+  runtime_restored=true, session_file_remaining=false. PID30380 is absent. CPU/Desktop/task locks are released.
+- Wrong Clip GUID as Animator Controller still reaches the actual writer: command_failed; state_restored=true;
+  rollback_failures=[] and asset_rollback_failures=[]; undone_operation_indices=[4,3,2,1,0]. No typed-preflight shortcut.
+- `negative-snapshots.json` collects the complete before/after state before independent assertions. Two full post-failure samples0.25s apart:
+  edit6->6->6; Asset8->8->8; structure7->11->11. TLAS skipped16->36 confirms continued Editor processing between samples;
+  Integration83 native checks independently exercise the exact real deletion boundary and clean/dirty/saved revision semantics.
+- All3 persistent entity identities/names/component lists and all3 Animator field sets remain identical, including old01/02 actors.
+  Actual saved Scene bytes remain identical, SHA25646e6b2e350ee246521b3046c9d26637af927afcd6a056a21fe821659d1d0f1f3.
+- Editor.exe SHA256bf13bca91d81b08367256d28998179313ae34620e9561fc42978884c46e7cccd;
+  own Editor Engine_d.dll SHA256524fb5240ecfb31cb22e5f0ccf16c622545836c07e197b6b717ade1237c2ff65.
+  Build receipt hashes were verified against actual files before launch; binary_source_head equals source freeze.
+- Original runner SHA2565CACE76DA3863B1D90A084D9FAF13A14EDF558614F8C0955D20B7161239DBAC2 remains unchanged.
+  recipe-own-01/02 receipts/calls/checks and original failure status remain untouched. Their unexecuted historical checks are not retroactively promoted.
+- Unaffected native170/Automation315+54/Blend55+28/Script/Editor183/defaultDebug/Graph/security evidence is reused, not rerun or recounted.
+  Public API does not expose saved/dirty fields; their precise evidence remains Integration native83, not invented public fields.
+- Actual transport is own native public pipe, hidden-compat with temporary serial render/jobs, not a new C# MCP, visual/native-input/Cook/Player acceptance.
+
+Integration final M1 review requested with these exact receipts and existing evidence. M1 not promoted pending review; M2/M3 remain NOT_STARTED/unloaded.
+
+
+## Final M1 gate / documentation freeze · 2026-12-05
+
+M1 PASS (approved_shared_commit) at compiled source03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a.
+Formal gate: `451f71cac70dc333fea37680b7b681042bc71ed1:integration-reviews/S2-M1.md`, final section.
+Independent receipt: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s2-m1-final-review-20261205-01/receipt.json`.
+Integration checked exact-tree provenance, actual Engine/Editor binary hashes, full97/30calls/exit0/runtime/session and two complete snapshots;
+prior passing domain/runtime/Script/lifecycle/closure evidence is retained at its original source context. No additional product run is needed for documentation freeze.
+Current source is clean; managed presets and own documentation are the only dirty files before the exact documentation-only commit.
+HANDOFF.md remains the original historical stop checkpoint. Old FAIL/NOT_RUN evidence is preserved verbatim, never retroactively promoted.
+This follow-up closes IR009 and M1. M2/M3 files have not been loaded and no implementation started in this turn; no merge/push or shared-independent edit.

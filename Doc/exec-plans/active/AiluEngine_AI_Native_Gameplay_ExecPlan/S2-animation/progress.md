@@ -2,21 +2,29 @@
 
 ## Current Milestone
 
-**M1 · VALIDATING, not PASS** — 2026-12-05. Only the final public Recipe asset_refs / real add-component positive/negative check remains.
-**WAITING_FOR_RESOURCE:** Integration assigned the current Desktop window to S1; S2 has no running Editor/build/test process.
+Current resume status supersedes the historical safe-stop instructions below: user explicitly resumed diagnosis and follow-up of S2-IR-009.
+Recovery checks PASS: branch/HEAD b84cd7cf, expected dirty only and empty index; manifests/preset hashes and baseline/S0 ancestry match;
+wrapper Check PASS; both shared -x origins also match stable patch-id. HANDOFF and old failures remain unchanged.
+S2-IR-009 APPROVED by Integration4514480e; shared f55190cf applied -x as local03f6c2d6 after provenance verification. Local wrapper Debug and public Recipe PASS97; M1 PASS by Integration451f71ca.
+New artifact runner collected full post-failure state before independent assertions: recipe-ir009-01 PASS97/exit0; original failures preserved.
+M1 is PASS (approved_shared_commit); no M2/M3 file was loaded. Prior passing evidence remains reusable for unaffected paths.
+
+
+**M1 · PASS (approved_shared_commit), 2026-12-05.** Integration final approval451f71ca accepts source03f6c2d6 and public Recipe PASS97; historical failures remain preserved.
+User resume is explicit. See [HANDOFF.md](HANDOFF.md) for the preserved stop checkpoint; IR009 approved delivery has now been applied and minimally validated. S2 holds no running Editor/build/test/MCP process.
 M2/M3 are NOT_STARTED; their milestone files have not been loaded.
 
 ## Progress
 
 | Gate | Scope | State |
 | --- | --- | --- |
-| M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | Final public Recipe evidence pending |
+| M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
 | M2 | Runtime observation, events and assertions | NOT_STARTED |
 | M3 | Preview/domain loop | NOT_STARTED |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
 S0 release `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; suite baseline ef805796 and required fix005b8850 are ancestors, never reset targets.
-Latest compiled domain/test freeze: `b3403c5ab8a3f936765962197e0ce91485737ae4`; later commits change S2 documents only.
+Latest compiled Engine/Editor freeze: `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`. Prior Test/domain preservation evidence remains at b3403c5a or its listed source; Test was not rebuilt/replayed for IR009.
 
 Implemented:
 
@@ -84,9 +92,10 @@ Receipts record exact HEAD/command/executable and relevant Engine DLL hashes. Fa
 | Focused45-sample normal/legacy Blend priority and real evaluation | b3403c5a | parent55 / independent child28, exit0, blend-priority-focused.log |
 | Actual native editor lifecycle | a7e8da68, unchanged lifecycle paths | PASS183 and natural exit0, editor-own-01/receipt.json |
 | Graph closure/preview classification + security | a7e8da68, unchanged paths | PASS /31 of31, graph.log + security-baseline.log |
-| Public Recipe asset_refs / native add-component / wrong-type rollback / Scene file | Final linked binary | NOT_RUN, waiting Desktop |
+| Public Recipe asset_refs / native add-component / Scene file | b3403c5a binary, docs HEAD b84cd7cf | Positive PASS in recipe-own-01/02; both natural exit0/runtime restored/no session |
+| Public Recipe wrong-type rollback | Same final binary | FAIL recipe-own-02: edit revision4->5, asset revision8->18; structure epoch5->9, entity count remains2 |
 
-Latest Engine/Test/Editor DLLs all hash `132D8466B65807C386D3AF5554A1908BAAD9304070276B83ED40464A4716DDC9` (final-runtime-dll-hashes.json).
+Prior Engine/Test/Editor DLLs shared hash `132D8466B65807C386D3AF5554A1908BAAD9304070276B83ED40464A4716DDC9` (historical final-runtime-dll-hashes.json). New IR009 Engine/Editor hashes are recorded below; the prior Test binary remains unchanged.
 The Editor183 run used own hidden-compat project/runtime with temporarily serial render/jobs, restored runtime files and no session residue.
 It is semantic/lifecycle evidence, not visual, native-input, parallel-render, Cook or Player acceptance. Unaffected old passes were not replayed for new counts.
 Normal generated EventKind outputs came from own prebuilt AHT SHA256 `6BB963C73B967175EA9AEAE25EFD168CAC19FCA040B71DEDCD8A401D0AFBC882`;
@@ -94,28 +103,30 @@ wrapper Configure + ailu_reflection_codegen PASS; logs in m1/event-kind-repair. 
 
 ## Blockers
 
-Only coordinated Desktop availability and the still-unrun targeted public Recipe check. No pending shared source approval.
-CPU is released. Never end another task's process or borrow its runtime/project/session.
+User explicitly resumed on 2026-12-05. Integration approved f55190cf, applied -x as03f6c2d6; local Debug and Recipe97 PASS. Final M1 review PASS by Integration451f71ca.
+Historical recipe-own-02 failed edit/asset revision preservation. New recipe-ir009-01 preserves both revisions and all collected content; M1 final review PASS by Integration451f71ca.
+Historical recipe-own-01 expected state_restored, which its pre-IR009 Recipe binary did not forward. IR009 now forwards it; both old failure records remain unchanged.
+S2-IR-009 records the subsequent read-only diagnosis and required owner repair/validation. No shared source was independently edited.
 
 ## Next Step
 
-1. After S1 releases Desktop, run the prepared artifact-only run_recipe_owned.py via own wrapper Invoke -resource Desktop using the final binary.
-   It checks public readonly preview, path/GUID $asset_refs, true add-component/property transaction, Scene disk save and wrong-type rollback.
-   Close only the session-verified owned root window through normal WM_CLOSE; record natural exit0/runtime restoration/session cleanup.
-2. Review M1 criteria, source/index/untracked and receipts. Commit only own S2 documents/tests/source; keep presets local. M1 remains not PASS until this succeeds.
-3. Only after actual M1 PASS load m2-runtime-observation.md and begin M2. Do not preload M3 or other-domain plans.
+1. M1 final review is PASS; preserve [HANDOFF.md](HANDOFF.md), old failures and fresh PASS97 evidence. This IR009 follow-up is complete.
+2. IR009 provenance/application/local validation are complete; provide frozen source/binary receipts to Integration without repeating unaffected tests.
+   Historical recipe-own-02 compound state check short-circuited; its missing comparisons stay NOT_RUN. New IR009 comparisons all executed and passed.
+3. Any required shared change belongs to Integration via exact IR/approved commit. Preserve prior passes and failed evidence; no retry merely to obtain PASS.
+4. Only after the true M1 gate passes may m2-runtime-observation.md be read and M2 begin. M3 stays unloaded.
 
 ## Known Follow-ups
 
 No live same-GUID Controller hot reload, root-motion descriptor completeness, per-field Prefab revert, visual preview, Cook/Player or S4 claim.
 Repeated Sprite GUIDs can duplicate existing Clip header dependencies; separate from IR003 preview classification.
 ClipLibrary retains the first snapshot per name until cleanup; replacement semantics are unchanged.
-Recipe preview resolves declared Animator refs, while actual writer/apply enforces their asset type; the pending negative case must prove rejection/rollback.
+Recipe preview resolves declared Animator refs; actual writer/apply enforces their type. Old recipe-own-02 revision failure is preserved; IR009 now verifies rejection and complete public-state preservation.
 Legacy empty event kinds cannot recover a prior Gameplay identity. 3D setup reuses the parser on a private input copy; it does not add M3 import/trim operations.
 
 ## Outcomes
 
-M1 source is reviewable and almost fully validated, but final public Recipe evidence is still pending. M2/M3 untouched.
+Historical stop/failures remain in HANDOFF.md and old receipts. IR009 source/provenance/Debug/public Recipe PASS97 are complete. M1 final Integration review is PASS by451f71ca; M2/M3 untouched in this follow-up.
 No merge/push, main/other-worktree edits, other task process termination, SDK update or online setup.
 Only own source/tests/documents plus approved shared commits are in history; CMakePresets.json/CMakeUserPresets.json remain expected local environment changes.
 
@@ -124,3 +135,40 @@ Only own source/tests/documents plus approved shared commits are in history; CMa
 Read actual AGENTS and root README/PARALLEL_PROTOCOL/contract/root progress/agent-start, manifests, then S2 README/this file/current M1 only.
 Check actual branch/HEAD/ancestry/status and exact shared approval/source context. Read history only for a relevant failure; current evidence is summarized above.
 Do not reset to S0, read another agent worktree, apply superseded glue, add -A, commit presets/logs/caches or enter M2 before M1 PASS.
+
+
+## IR009 owner validation · 2026-12-05 · PASS97 / M1 PASS
+
+Source/compiled freeze `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`; shared origin f55190cf approved by4514480e.
+- One necessary wrapper/build-debug Engine+Editor increment PASS/exit0: `build-ir009-01-receipt.json`.
+- Own real native public-pipe `recipe-ir009-01/receipt.json`: PASS97 checks,30 calls, natural Editor exit0;
+  runtime_restored=true, session_file_remaining=false. PID30380 is absent. CPU/Desktop/task locks are released.
+- Wrong Clip GUID as Animator Controller still reaches the actual writer: command_failed; state_restored=true;
+  rollback_failures=[] and asset_rollback_failures=[]; undone_operation_indices=[4,3,2,1,0]. No typed-preflight shortcut.
+- `negative-snapshots.json` collects the complete before/after state before independent assertions. Two full post-failure samples0.25s apart:
+  edit6->6->6; Asset8->8->8; structure7->11->11. TLAS skipped16->36 confirms continued Editor processing between samples;
+  Integration83 native checks independently exercise the exact real deletion boundary and clean/dirty/saved revision semantics.
+- All3 persistent entity identities/names/component lists and all3 Animator field sets remain identical, including old01/02 actors.
+  Actual saved Scene bytes remain identical, SHA25646e6b2e350ee246521b3046c9d26637af927afcd6a056a21fe821659d1d0f1f3.
+- Editor.exe SHA256bf13bca91d81b08367256d28998179313ae34620e9561fc42978884c46e7cccd;
+  own Editor Engine_d.dll SHA256524fb5240ecfb31cb22e5f0ccf16c622545836c07e197b6b717ade1237c2ff65.
+  Build receipt hashes were verified against actual files before launch; binary_source_head equals source freeze.
+- Original runner SHA2565CACE76DA3863B1D90A084D9FAF13A14EDF558614F8C0955D20B7161239DBAC2 remains unchanged.
+  recipe-own-01/02 receipts/calls/checks and original failure status remain untouched. Their unexecuted historical checks are not retroactively promoted.
+- Unaffected native170/Automation315+54/Blend55+28/Script/Editor183/defaultDebug/Graph/security evidence is reused, not rerun or recounted.
+  Public API does not expose saved/dirty fields; their precise evidence remains Integration native83, not invented public fields.
+- Actual transport is own native public pipe, hidden-compat with temporary serial render/jobs, not a new C# MCP, visual/native-input/Cook/Player acceptance.
+
+Integration final M1 review451f71ca accepts these exact receipts and prior evidence: M1 PASS. M2/M3 remain NOT_STARTED/unloaded in this follow-up.
+
+
+## Final M1 gate / documentation freeze · 2026-12-05
+
+M1 PASS (approved_shared_commit) at compiled source03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a.
+Formal gate: `451f71cac70dc333fea37680b7b681042bc71ed1:integration-reviews/S2-M1.md`, final section.
+Independent receipt: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s2-m1-final-review-20261205-01/receipt.json`.
+Integration checked exact-tree provenance, actual Engine/Editor binary hashes, full97/30calls/exit0/runtime/session and two complete snapshots;
+prior passing domain/runtime/Script/lifecycle/closure evidence is retained at its original source context. No additional product run is needed for documentation freeze.
+Current source is clean; managed presets and own documentation are the only dirty files before the exact documentation-only commit.
+HANDOFF.md remains the original historical stop checkpoint. Old FAIL/NOT_RUN evidence is preserved verbatim, never retroactively promoted.
+This follow-up closes IR009 and M1. M2/M3 files have not been loaded and no implementation started in this turn; no merge/push or shared-independent edit.
