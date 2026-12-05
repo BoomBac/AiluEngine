@@ -180,7 +180,8 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
             assert prior["result"] == "PASS" and prior["scene_guid"] == scene_guid, prior
             primary_ready = json.loads((Path(baseline_oracle).parent / "ready.json").read_text(encoding="utf-8-sig"))
             this_ready = json.loads((run / "ready.json").read_text(encoding="utf-8-sig"))
-            assert primary_ready["session_id"] != this_ready["session_id"] and primary_ready["editor_pid"] != this_ready["editor_pid"], "requires fresh Editor process"
+            assert (primary_ready["session_id"] != this_ready["session_id"] and
+                primary_ready["editor_pid"] != this_ready["editor_pid"]), "requires fresh Editor process"
             assert hashlib.sha256(scene_file.read_bytes()).hexdigest() == prior["saved_scene_sha256"], "saved Scene changed before cold validation"
             assert before["physics3d_steps"] == 0 and before["physics3d_bodies"] == 0, before
             fixture_ids = prior["fixture_ids"]

@@ -4,7 +4,7 @@
 
 Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes source at native1195172 and fixture-onlye6a118e4; owner M3 build/runtime are still NOT_RUN. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
 
-Static platforms only. Moving platforms, character-pair collision, complex dynamic pushing, advanced shapes and networking remain follow-ups. No proxy rigidbody, new global service, second fixed-step loop or historical character contact queue.
+Static platforms only. Moving platforms, character-pair collision, complex dynamic pushing, advanced shapes and networking remain follow-ups. No proxy rigidbody, new global service, second fixed-step loop or historical character contact queue. Existing World ray/sweep/overlap queries enumerate SDK bodies; this virtual character has no inner/proxy body and is not a query hit target. Read/control it through the typed character API. Queryable character proxies require a separately designed pose/lifetime contract and remain a follow-up.
 
 ## Owner / Lifecycle / Threading / Data flow
 
@@ -72,3 +72,11 @@ New native/adapter/script fixtures and public/cold driver are source-only in thi
 Only necessary planned batch: Editor, Physics3DCharacterSmoke, PhysicsCharacterAutomationSmoke, Physics3DCharacterScriptSmoke, Physics3DNoLuaCompile and the directly affected old Physics3DScriptSmoke. Use own wrapper/build-debug and assigned resources; no blanket M1/M2 replay.
 
 Public driver uses actual asset/component/layer transactions, InputAction and typed gameplay assertions, with a genuine matrix fault and unchanged oracle rejection before repair. Save own Main, exit normally, start a new own Editor and replay the saved character/floor/wall/sensor. Then delete only recorded fixture GUIDs, restore original layers and save normally. Preserve original bytes and five-actor semantics; the new writer may add the approved optional default collision field, so do not assert old binary/file identity. No new Scene/SaveAs RPC, raw asset restoration or manual GUID rewriting.
+
+### Lua fixture bootstrap clarification
+
+The Engine-only character Script fixture creates ScriptSystem/Physics3DRuntime and a CPU Scene, without Application/GPU. It explicitly invokes FixedUpdateComponent before each Scene fixed step while its component exists, matching the existing small Script smoke. Production Scene scheduling is unchanged. Hot reload uses on_reload or fallback on_create, without on_destroy; the latter is checked only at explicit component destruction. Initial setup/lifecycle assertion FAILs remain historical evidence, with test-only fixescce07b99/6d560377. Source changes do not themselves establish runtime PASS.
+
+### Approved shared source
+
+Integration approval34795cd4 publishes shared-only332177d7, applied-x79d25195. Exact26paths/normal AHT provenance verified in own m3-validation-20261205-01/provenance.json; no opposite-domain M3 dependency. Final private Script23 PASS remains private context, owner build/newCPU/public/cold and finalM3gate still pending.
