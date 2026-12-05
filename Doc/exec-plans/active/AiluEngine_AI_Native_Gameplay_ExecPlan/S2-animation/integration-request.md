@@ -743,3 +743,29 @@ Writer now first consumes the existing ready AssetHandle<SkeletonMesh> snapshot,
 Both paths require final exact type, Asset object and ready registry snapshot identity before assigning Ref+GUID. No CPU special case/global Load change.
 Earlier phrase "uses normal Load" remains the fallback contract; published ready assets need no reload. CPU metadata fixture makes this distinction explicit.
 Retained-old-Ref Undo and complete transaction/Remove assertions remain unchanged; actual Editor import/Recipe/cold Load is still required, NOT_RUN.
+
+
+### IR011 actual04 rendering findings / necessary native output contract
+
+Actual C# MCP own04 produced source/trimmed3D native5pose/capturemanifest/hash/read receipts and Sprite5color-frame receipts.
+Sprite pixel-area oracle FAIL: actualcolored720/65536=1.0986%, required>=2% unchanged. Camera LookTo builds Size10/aspect1.777 defaults;
+subsequent Size1.2/OutputSize256+MarkDirty does not recalculate. RenderSnapshot preserves matrices. Domain fix explicitly RecalculateMatrix after final settings.
+3D visual review FAIL independently: all5PNG SHA10f4e327 identical despite sampledpose max changes0/.434/.888/1.317/1.770.
+Current native CPU SkinningSystem::Submit stores separate output VB; Clear does not advance_frame_index, so Submit487 skips later same-frame valid entries.
+Existing preview DrawMesh(matrix) binds Mesh bind-pose VB; neither existing call consumes the native CPU output. Pose receipt PASS cannot establish image PASS.
+Proposed native API, pending Integration decision: BeginCpuFrame (wait/clear tasks, advance local CPU frame without setting global active or enabling compute),
+instance GetVertexBuffer(const SkeletonMesh*,u32 entity) returning only current completed cache output. No extra sampler, global switch, queue or recorder.
+Owned ClipPreview begins its local CPU frame and passes completed borrowed VB to owned Viewport. Viewport uses existing DrawIndexed/global per-object buffer,
+original mesh indices/material and explicit native VB; no CommandBuffer/Renderer/shared render mutation. Caller-owned skin cache outlives viewport submission.
+Will preserve source/Scene/runtime isolation and add actual animated-PNG diversity assertion alongside existing independentpose oracles before rerun.
+Actual imported Alpha_Surface is the body mesh, Alpha_Joints is decorative joint geometry; caller can explicitly select the real named body with same strictSkeleton.
+No shared/native engine edit applied yet. Batch final source before necessary Editor/adapter increment; no intermediate compile.
+
+
+Integration subsequently source-approved the2nativeAnimation files as S2-owned domain (not new shared glue): BeginCpuFrame() and constmesh/entity getter.
+Implemented Clear/wait then advance private cache generation and disableGPUmode, no s_active_system write. Getter validates exactmesh key/pointer,
+currentgeneration/outputvalid/notpending before returning borrowedVB. ClipPreview clears override before cache/mesh/destructor changes,
+BeginCpuFrame/Submit/Wait/getter, checks sourceVB identity preserved, and assigns only an independent nativeoutput. Missingoutput remains unavailable.
+Service refuses sampledcapture without actualskinoutput, so no silentbindpose fallback. Viewport explicitDrawIndexed uses nativeoutputVB + originalindices/material
+and the same existingglobalper-object CB contract; ordinarynonanimated previews retaindefaultDrawMesh. No CommandBuffer/Renderer/Mesh mutation.
+Camera RecalculateMatrix is after finalType/Size/Outputsettings. Newanimated3D diversity and unchangedSprite>=2% will validate actualGPUafter onebatch.

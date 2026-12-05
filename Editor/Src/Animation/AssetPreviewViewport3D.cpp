@@ -148,9 +148,16 @@ namespace Ailu::Editor
             return;
         }
         _mesh = mesh;
+        _vertex_buffer_override = nullptr;
         if (_mesh == nullptr)
             _has_preview_bounds = false;
         _camera_initialized = false;
+        RequestRender();
+    }
+
+    void AssetPreviewViewport3D::SetVertexBufferOverride(Render::VertexBuffer *vertex_buffer)
+    {
+        _vertex_buffer_override = vertex_buffer;
         RequestRender();
     }
 
@@ -410,8 +417,25 @@ namespace Ailu::Editor
         const Matrix4x4f world_matrix = MatrixTranslation(Vector3f(-center.x, -center.y, -center.z));
         if (has_mesh)
         {
-            for (u16 submesh_index = 0u; submesh_index < _mesh->SubmeshCount(); ++submesh_index)
-                cmd->DrawMesh(_mesh, material, world_matrix, submesh_index, preview_pass, 1u);
+            if (_vertex_buffer_override != nullptr)
+            {
+                Render::CBufferPerObjectData object_data{};
+                object_data._MatrixWorld = world_matrix;
+                object_data._MatrixInvWorld = MatrixInverse(world_matrix);
+                object_data._MatrixWorld_Pre = world_matrix;
+                cmd->SetGlobalBuffer(Render::RenderConstants::kCBufNamePerObject, &object_data, sizeof(object_data));
+                for (u16 submesh_index = 0u; submesh_index < _mesh->SubmeshCount(); ++submesh_index)
+                {
+                    cmd->DrawIndexed(_vertex_buffer_override, _mesh->GetIndexBuffer(submesh_index).get(), nullptr, material, preview_pass);
+                }
+            }
+            else
+            {
+                for (u16 submesh_index = 0u; submesh_index < _mesh->SubmeshCount(); ++submesh_index)
+                {
+                    cmd->DrawMesh(_mesh, material, world_matrix, submesh_index, preview_pass, 1u);
+                }
+            }
         }
         if (_overlay_callback)
             _overlay_callback(cmd.get(), world_matrix, center, extents);

@@ -388,3 +388,72 @@ with final type/current Asset/ready published identity validation before changin
 Fixture explicitly checks published identity and unchanged ordinary CPU Load rejection, then retains all exact Ref/full-component/rollback/identity assertions.
 CPU metadata-only binding is not actual handler/GPU loading evidence; real public Editor import/Recipe/cold-load must still cover normal native loading and binding.
 Original direct02 failure and all earlier logs remain. New source NOT_BUILT/NOT_RUN; owner no native/resources. Trim86 is unaffected and will be reused.
+
+
+## M3 independent shared application / current owner checkpoint
+
+Integration18b33ea0 explicitly approves application/validation of shared-only d81412ed05b454eab2d93e13b2be595862c20d61, parent4ec785d0,9paths.
+Owner -x applied as16948878948ef5cb9af4cdfdd6e007b910a3fa0d; exact tree c62caf683c1745e3b4ff14ac731f7ded1fc6800c and every Gitblob/LF-content SHA match.
+Approval/release receipt and before/after provenance are frozen under task m3/local-20261205-01/ir011-provenance-{before,after}-01.json.
+Managed preset hashes unchanged, index empty; only own maintenance guide and progress documentation accompany the managed dirty files.
+No opposite-domain M3 dependency, private combined code or shared-source owner edit. Application approval is not M3 acceptance.
+
+Private d8adcbb6 incremental05 onlyEditor+Adapter PASS32.02s, fresh direct-20261205-03 adapter140PASS/exit0, including exactRef Undo/full-component
+rollback/lifetime guards and actual parser geometry/empty-texture preflight. Independently read its receipt/stdout; metadata-only CPU scope remains explicit.
+Private Trim86PASS/Cook remains the original75a/Engine1ac278f9 context; no binary-identical claim across private runs.
+New7runner/helpers have AST-only hash freeze public-runner-static-02; native ImageCapture manifest/session/file/engine-frame provenance is independent from
+preview render-frame metadata. Pillow is already available. Owner build/native/Editor/MCP/capture/visual/cold/public-projectCook remain NOT_RUN.
+S1 has the unique necessary CPU window; owner waits for Integration release, then one wrapper/build-debug affected batch and fresh2CPU.
+M1/M2 remain PASS with their original limitations/failures. M3 NOT_PASS; no S4 progression.
+
+
+M3 own16948878 CPU checkpoint: wrapper Configure PASS for new2targets; one build-debug affected batch PASS119.07s/exit0 (Engine/Editor/Trim/PreviewAdapter).
+Fresh own Trim86/PreviewAdapter140 PASS/exit0, no M1/M2 suites repeated. Exact5binary/4receipt/2CPUlog hashes and managed/index checks are frozen in
+m3/local-20261205-01/cpu-validation-freeze-01.json; Engine94866e7b, Editor dd468848. Exact9shared origin/tree/blobs remain frozen in IR011 provenance.
+CPU released to Integration; owner has no native/Editor/GPU/Desktop process. Await assigned Desktop window before actual C# MCP fresh/cold workflow.
+Actual public loader/cache/GPU/captures/numerical-PNG/visual/cancel-stale/repair/cold/public-projectCook remain NOT_RUN; native trim fixture Cook PASS is distinct.
+Runner static03 corrects an unrun single-take assumption: actual parser reports2takes and original FBX names Layer0/Layer0.001;
+caller explicitly selects the exact Layer0 name with source prefix and preserves all takes in the receipt, never silently selecting the first.
+M3 remains NOT_PASS. All private/owner contexts and original failures are preserved without assertion/tolerance weakening.
+
+
+## M3 shared history addendum / first real public failure
+
+Formal5eb4a656 approval d9edc70f0035d9759694f31761ccfc1e2ba69001, parent16948878, one existing shared Handoff path; exactpre/post/tree/blob verified.
+Owner-x3706d4b3475a54b433872cceafafd98508645630, same9unique sharedpaths with onlyHandoff advanced. history-provenance-before/after-01 retained.
+Wrapper onlyEditor increment actuallyexit0/PASS; newBuildIdentity metadata rebuilt/copied Engine0e3c822d toEditor/Test and Editor d5dceb67.
+Postcheck incorrectly required unchangedDLL, and a diagnostic also assumed TestDLL unchanged; both audit errors plus locale-log-read failure are preserved in
+build-history-own-01-postcheck-failure.json. Corrected receipt records distinct DLL context, unchanged2fixtureEXE and empty Engine/Test functional source diff.
+Original169/Engine94866e7b CPU86/140 contexts remain exact; newDLL not claimed CPU-tested. No repeatedbuild/CPU or source repair to hide those audit failures.
+
+mcp-ir011-own-01 wrapper command_args binding failed before Editor; own02 corrected array invocation and ran actual C# MCP toownEditor5676/MCP56108.
+Own02 actual animation.import FAIL animation_import_incomplete. Loader parsed2Meshes/1Skeleton/2stacks and real GPU preflight accepted emptytexturemetadata;
+normal importer registered5outputs, then Clip pending-file open failed. Exact failed pending path266characters, likely traditional Windows MAX_PATH boundary.
+Strong success assertion and allrawcalls/logs/project remain; no import/rollback PASS or laterpreview/repair claim. Editor/MCP naturalexit0, runtime restored,
+base runtime unchanged, session absent. Desktop released. M3 NOTPASS.
+Runner-only short freshproject under sameownT/m3/p<8hex>/p yields analogouspending235chars; source/realnames/assertions unchanged, no production edit/rebuild.
+public-runner-static-04 freezes7AST/helperhashes. Actualshortpath retry stillNOT_RUN, await IntegrationDesktopwindow; no live ownerprocess/resources.
+
+
+Actual own03 shortpath retry validates complete normalGPU FBX import5outputs/2namedtakes/strictSkeleton pairing/publicquery+inspect/trim3D PASS;
+then FAIL because staged BMP is not supported by existing importer3025. Same predeclared RGB pixels encodedPNG in runner-only static05, noC++/threshold change.
+Actual own04 withPNG gets source3D/trim3D five-time nativepose independentoracle PASS, completed nativeImageCapture manifests and C#imagecontent/hash PASS.
+Overall own04 FAIL at unchangedSprite pixelarea requirement>=2%: everyframe720coloredpixels/65536=1.0986%, correctRGB/frame indices.
+RealPNG visual inspection also establishes3DFAIL: all5sameSHA10f4e327 despite posemaxchange .434/.888/1.317/1.770. No visualPASS from numerical/transport.
+Own03 Editor46952/MCP19340 and04 Editor36744/MCP58744 normalexit0/runtime restored/base unchanged/sessionabsent; no liveownerGPU/Desktopprocess.
+
+Actual-source root causes: Sprite LookTo rebuilds projection before finalSize/OutputSize, and MarkDirty alone is not consumed by render snapshot;
+domain adds explicitRecalculateMatrix after finalsettings. 3D CPU skin writes separatecacheVB and Submit487skips completed same_frameindex entries,
+while preview Clear neveradvancesframe and viewport DrawMesh(matrix) uses originalMeshVB. Existingnativeoutput must be consumed withoutglobalactive changes.
+IR011 exactproposedBeginCpuFrame + instanceGetVertexBuffer(mesh,entity) pendingIntegration boundarydecision; nativeEngine files notmodified.
+Domain optionalborrowedVB viewport/DrawIndexed preparation isdirty; no newbuild. static06 strengthensanimated3D PNGdiversity and selects actualAlpha_Surface body,
+retainingstrictmatchingSkeleton and allindependentpose/Spritepixelthresholds. OldAlpha_Joints captures remain failedvisualevidence, not rewritten.
+No cancellation/repair/cold/publicGraphCook results yet. M3NOTPASS. Batchbothrenderfixes before necessaryincrement; no intermediatecompile.
+
+
+Integration approved2nativeAnimation files as domain-owned, retainingonlyexisting9shared paths. Batchedsource implementsBeginCpuFrame/cachegetter,
+ClipPreview's borrowedoutput ownership/reset/missing-output guard, Viewport DrawIndexed consumption, Sprite finalmatrixrecalculation.
+Getter validatesexactmesh/currentcachegeneration/completednotpending; BeginCpuFrame neverwritesglobalactiveowner. SourceMeshVBidentitycheckedunchanged.
+Actualcapture refusesmissingoutput instead ofreturningbindposeasPASS. Newrunner3Ddiversityandunchanged2%Spriteoraclepreparedbefore rerun.
+All7source files <=160columns anddiffcheckPASS. Thischeckpoint isNOT_BUILT/NOT_RUN; nonewnativeprocess. NextonlyEngine/Editor/PreviewAdapterincrement,
+thenactualnewlabelpublic3D/Sprite/cancel/stale/repair/cold and savedprojectCook; originalTrim86/Adapter140contextsandall01..04failureskept.

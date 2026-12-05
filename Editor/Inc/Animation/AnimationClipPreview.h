@@ -57,6 +57,7 @@ namespace Ailu::Editor
         Render::SkeletonMesh *GetPreviewMesh() const { return _preview_mesh.get(); }
         f32 CurrentTime() const { return _current_time; }
         bool IsRenderPending() const { return _viewport.IsRenderPending(); }
+        bool HasSkinningOutput() const { return _has_skinning_output; }
         void RenderIfPending() { if (_viewport.IsRenderPending()) RenderPreview(); }
 
     private:
@@ -73,6 +74,7 @@ namespace Ailu::Editor
         void DrawSkeletonOverlay(Render::CommandBuffer *command_buffer, const Matrix4x4f &world_matrix,
                                  const Vector3f &center, const Vector3f &extents);
 
+        bool _has_skinning_output = false;
         bool _has_external_evaluation = false;
         AnimationEvaluation _external_evaluation;
         Vector<AnimationPreviewClip> _external_clips;

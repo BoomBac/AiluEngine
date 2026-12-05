@@ -67,6 +67,10 @@ namespace Ailu::ECS
         static Render::VertexBuffer *ResolveVertexBuffer(Render::Mesh *mesh, u32 entity);
         static u64 ResolveSkinVersion(Render::Mesh *mesh, u32 entity);
 
+        // Private preview cache generation; does not replace the active runtime skinning owner.
+        void BeginCpuFrame();
+        [[nodiscard]] Render::VertexBuffer *GetVertexBuffer(const Render::SkeletonMesh *mesh, u32 entity) const;
+
         // CPU fallback and animation preview path.
         void Submit(Render::SkeletonMesh *mesh, const Vector<Matrix4x4f> &pose_palette,
                     u32 vertices_per_task = kDefaultVerticesPerTask, u32 entity = 0u);

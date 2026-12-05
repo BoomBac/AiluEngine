@@ -521,6 +521,7 @@ namespace Ailu::Editor
                 job._camera->_is_render_sky_box = false;
                 job._camera->ExposureMode(Render::EExposureMode::kLegacyManual);
                 job._camera->MarkDirty();
+                job._camera->RecalculateMatrix();
             }
             Require(job.Current(), "preview_stale", "Preview dependencies changed during preparation.");
         }
@@ -551,6 +552,7 @@ namespace Ailu::Editor
             AssetPreviewCameraSnapshot camera;
             if (job._preview != nullptr)
             {
+                Require(job._preview->HasSkinningOutput(), "not_ready", "Native preview skin output unavailable; bind-pose capture is not a sampled result.");
                 job._preview->RenderIfPending();
                 if (!job._preview->ReadCamera(camera))
                     return;
