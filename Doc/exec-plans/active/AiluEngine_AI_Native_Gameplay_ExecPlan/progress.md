@@ -1,5 +1,27 @@
 # Integration Progress · AI Native Gameplay
 
+
+## Integration coordination resumed · 2026-12-05 HKT
+
+用户要求继续担任协调工作，Integration 已恢复；三个领域仍保持 STOPPED，未发送唤醒消息。五树 Git/manifest/session 核对及 integration-shared wrapper Check 已完成。Recipe 错误详情丢失已确认，延迟删除与 edit/asset revision 恢复边界已定位；Physics metadata 重链证据已独立核对。各 gate 不变。详见 [恢复审查](integration-reviews/resume-audit-20261205.md)。以下 STOPPED_BY_USER 的全局表述作为历史保留，本段仅恢复协调者。
+
+## Original Integration chat resumed ownership · 2026-12-05 HKT
+
+用户明确要求原协调会话继续，并授权向四个新会话发送本计划消息，选择“由本会话接管全部协调”。
+当前协调：`01a24117-c99d-7863-9dda-89df4b0fa64b`；上一协调会话 `01a24437-33c7-71d3-becc-87f6f1b76d2a` 已安全交回写入权、停止执行。
+其共享候选 `609e07175d5b27b217e5948bf5b740a85c61ddc1` 已提交；70事务/463Physics/defaultDebug已有receipt，当前独立复审，尚未对领域发布应用批准。
+实际领域新会话已由用户恢复：Physics `01a24436-1f16-7370-a5ca-43d3ad07c00d`（最终review），Animation `01a24436-5e67-7f83-bd76-e66847172f8d`（IR009等待shared），UI `01a24436-9960-73a1-8b80-22141b52dae1`（M2验证）。
+旧 STOPPED 和上一恢复段的“全部领域停止”仅为历史。禁止唤醒旧领域会话造成重复owner。
+当前：S1 M1 **BLOCKED_ON_SHARED_CORRECTNESS / NOT_PASS**（具体调用链见S1 review）；S2 M1仍未PASS，IR009需共享批准及真实Recipe闭环；S3 M1 PASS、M2 VALIDATING/NOT_PASS，M3/S4未启动。
+本会话独占共享源码/审批写入，三个领域仍独占其目录；合批/最小验证策略不变。
+
+## Current delivery and review queue · 2026-12-05
+
+Shared reviewed recovery release approved: S1 `89d24c21cda27b7d9a3905993b7656b276b614b9` (10 shared files), S2 `f55190cff8cfc8463915c589ba1bb5964f6364a0` (8 production files only).
+Final private83/exit0 and affected Debug linked; prior463/defaultDebug retained. Owners apply themselves; S1 minimum related target/CPU first, S2 Editor/public Recipe next.
+S1 M1 **BLOCKED_ON_SHARED_UPDATE_VALIDATION**, S2 M1 **WAITING_OWNER_RECIPE_VALIDATION**; neither PASS/M2. Exact approval: S1-M1 and S2-IR-009 reviews.
+S3 domain checkpoint `f296738c384e2ef9ff689dfd69db0f495c7a2ab5` frozen; owner M2 checks report passed, Integration source/evidence review underway, M3 remains held.
+
 ## Current Milestone
 
 最新协调者交接：[HANDOFF-20261205.md](HANDOFF-20261205.md)。本次仅文档/只读元数据整理；详细实际树/manifest/index/session快照在 `F:\AiluEngine\TestArtifacts\AI-Native-Gameplay\integration\handoff-20261205-01\state.json`。
