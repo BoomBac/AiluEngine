@@ -79,6 +79,7 @@ return fixture
         Check(scripts.RunString("char_move_x=2; char_jump=false"), "Set fixture movement intent");
         for (u32 step = 0; step < 60; ++step)
         {
+            scripts.FixedUpdateComponent(scene.get(), actor, *scene->GetRegister().GetComponent<ECS::ScriptComponent>(actor), kStep);
             scene->FixedUpdate(kStep);
         }
         Physics3DCharacterSnapshot snapshot;
@@ -101,6 +102,7 @@ return fixture
         const auto stopped = snapshot._description._pose._position.x;
         for (u32 step = 0; step < 30; ++step)
         {
+            scripts.FixedUpdateComponent(scene.get(), actor, *scene->GetRegister().GetComponent<ECS::ScriptComponent>(actor), kStep);
             scene->FixedUpdate(kStep);
         }
         Require(Physics3D::ReadCharacterSnapshot(*scene, actor, snapshot), "Released Lua state");
@@ -108,6 +110,7 @@ return fixture
         std::ofstream(path) << Source(2);
         scripts.OnScriptFileChanged(path);
         scripts.Tick(0);
+        scripts.FixedUpdateComponent(scene.get(), actor, *scene->GetRegister().GetComponent<ECS::ScriptComponent>(actor), kStep);
         scene->FixedUpdate(kStep);
         Check(scripts.GetGlobalInt("reload_version") == 2 && scripts.GetGlobalInt("create_count") >= 2 && scripts.GetGlobalInt("destroy_count") >= 1,
               "Real script file reload drains and recreates instance without creating a second character");
