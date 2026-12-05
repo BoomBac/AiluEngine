@@ -219,6 +219,26 @@ namespace Ailu
             if (resolved._scene != nullptr && !_target._scene_guid.IsValid())
                 _target._scene_guid = resolved._scene->AssetGuid();
 
+            if (_target._kind == EAutomationTargetKind::kComponent && resolved._stable_type == ECS::CSkeletonMesh::StaticTypeName() &&
+                _property_path == "_mesh_guid")
+            {
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if (_mesh_before && (!lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity))
+                {
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh target was replaced"};
+                }
+                if (!resolved._scene || resolved._scene->IsEntityPendingDelete(resolved._entity))
+                {
+                    return {false, AutomationErrors::kTargetNotFound, "skeletal Mesh target is unavailable"};
+                }
+                if (!_mesh_before)
+                {
+                    const auto &mesh = *static_cast<const ECS::CSkeletonMesh *>(resolved._instance);
+                    _mesh_before.emplace(mesh._p_mesh, mesh._mesh_guid);
+                    _mesh_scene_lifetime = resolved._scene->LifetimeReference();
+                    _mesh_entity = resolved._entity;
+                }
+            }
             if (!_has_old_value)
             {
                 if (const IAutomationTypeAdapter *adapter = AutomationAdapterRegistry::Get().Resolve(resolved._stable_type))
@@ -239,6 +259,23 @@ namespace Ailu
         {
             if (!_has_old_value)
                 return {false, AutomationErrors::kCommandFailed, "no old value recorded for undo"};
+            if (_mesh_before)
+            {
+                const auto resolved = ResolveTarget(context, _target);
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if (!resolved._scene || !lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity ||
+                    !resolved._instance || resolved._stable_type != ECS::CSkeletonMesh::StaticTypeName() ||
+                    resolved._scene->IsEntityPendingDelete(resolved._entity))
+                {
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh target no longer exists"};
+                }
+                auto &mesh = *static_cast<ECS::CSkeletonMesh *>(resolved._instance);
+                mesh._p_mesh = _mesh_before->first;
+                mesh._mesh_guid = _mesh_before->second;
+                resolved._scene->MarkEdited();
+                _last_was_undo = true;
+                return {true, "", ""};
+            }
             _last_was_undo = true;
             return Apply(context, _old_value);
         }
