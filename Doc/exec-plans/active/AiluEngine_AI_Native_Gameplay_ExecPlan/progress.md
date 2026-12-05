@@ -2,10 +2,10 @@
 
 ## Current Milestone
 
-**COORDINATOR STOPPED ONLY, 2026-12-05 HKT.** 用户明确：只停止本协调会话，三个领域会话可以继续；此前全员停止通知已撤销。
-当前交接入口：[HANDOFF-20261205-COORDINATOR-STOP.md](HANDOFF-20261205-COORDINATOR-STOP.md)，可复制提示词：[COORDINATOR-RESUME-PROMPT.md](COORDINATOR-RESUME-PROMPT.md)。旧HANDOFF-20261205.md仅历史，不能暂停仍获授权领域。
-Integration无正在运行的build/native；private源码dfbd395c，首次Debug整体FAIL（Engine已链接、Editor四处S2显式Value包装失败），0c9修复待导入。
-保留root所有共享候选dirty、新fixture，private原glue与presets。共享实现仍只能由接任Integration完成/发布，不因停止转交领域自行修改。
+**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; Physics/Animation owners continue M3. UI M3 now PASS(approved_glue); no repeated feature expansion.
+S0/all M1/all M2 PASS. Physics M3 IMPLEMENTING / NOT_PASS; Animation M3 IMPLEMENTING / NOT_PASS; UI M3 PASS at2dfd41a3.
+Current shared character/Scene candidates are unbuilt/unreleased dirty source, separate from validated M2. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
+Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4 formal integration/Cook/Player/E2E NOT_STARTED.
 
 ## Progress / Gates
 
@@ -13,12 +13,12 @@ Integration无正在运行的build/native；private源码dfbd395c，首次Debug�
 | --- | --- | --- |
 | S0 | PASS | 固定suite/S0 release；不重新setup |
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
-| Physics M2/M3 | M2 IMPLEMENTING / M3 HELD | 用户后续明确授权S1继续M2；已核对实际user消息，准备IR008/domain源码，未编译 |
+| Physics M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 finalb291e269; M3 IR009 contract60c7a525, native/shared candidates unbuilt |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 IMPLEMENTING / M3 HELD | 用户明确授权M2；domain/IR010 source-only准备，shared-commit路线，尚未编译 |
+| Animation M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 final5a3285a1; M3 trim/preview current source work, IR011 pending |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
-| UI M3 | IMPLEMENTING / NOT_PASS | 已获用户授权；build05必要targets aggregate PASS，实际运行验证推进中；后续shared仍需exact hash批准 |
+| UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
 | S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
 
 ## Current coordination / Next Step
@@ -268,3 +268,9 @@ UI06/07 preflight did not start Editor because external StreamingRender M3 Edito
 ### M3 shared contract preparation
 
 S1/S2 M2 both formallyPASS and actualM3 source audits underway. S1 IR009 approved ownership/schema in S1-M3.md: flatCCharacter config, Scene-authored32layer value, existingSystem safe-point application, normaldoc/Prefab/Undo wiring and strongidentity assertion. No executable/sharedSHA yet. S1 domain ScenePhysics3D.cpp stays owner-exclusive. Domain native APIs/ranges/fixtures checkpoint comes before exactshared source release. UI IR010 partialhotreload04/05 retained; externalStreamingEditor still occupies native windows, UI08 notstarted.
+
+
+### UI M3 final PASS / current shared M3 work
+
+UI final2dfd41a3 accepted PASS(approved_glue12patch/21shared), all29 committed paths domain-only. Independent31source/21shared/12patch/16binary/23receipt hash audit plus actual public08/Player03/Cook inventory293/three Assets restore passed; native PNGs independently viewed and ROI recomputed. Detailed limits and retainedFAIL in S3-M3.md / R/s3-m3-final-review-20261205-01/receipt.json. UI feature work stops at this milestone; formal integration waits for remaining domains.
+Physics M3 nativea97bb097 source-only reviewed. Matrix/geometry stale-character proof finding sent and owner reports source fix; not yet independently rerun. Shared flat component/document/EntitySerializer/Prefab/load wiring and Scene-authored layer config now partial dirty source (R/m3-character-shared-20261205-01); NOT_BUILT/NOT_RELEASED, no owner application. Remaining parent/final-candidate/command/dispatcher/CMake closure will be batched with owner source. Animation trim/preview source and exact IR011 request pending. Current native resources reported released; wrapper remains authoritative for next use. S4 NOT_STARTED.

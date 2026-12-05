@@ -202,3 +202,13 @@ its own normal, hover, pressed and keyboard-focus visuals. Unspecified states co
   shielding, mouse capture cancellation, keyboard navigation, UIManager popup focus restoration, and simulated
   `GamepadDevice` action navigation.
 - Editor Play Mode and isolated Player acceptance runs verify scaled HUD layout and Dock/SceneView isolation.
+
+## Reusable game UI composition and script ownership
+
+WidgetAsset template/subtree copies are baked independent trees with fresh element GUIDs and recorded provenance. Control presets copy persistent fields; local override flags win. No separate StyleAsset, linked template graph or game-theme resolver is introduced. Runtime instance edits do not mutate source assets.
+GameUIService owns bounded keyed lists in ordinary empty VerticalBox/HorizontalBox containers: at most128 keys, template128 nodes/depth128, whole Widget16384 nodes/depth128. Stable keys preserve row objects/GUIDs/focus/click channels; removed/re-added keys get new identity. Invalid keys/templates/capacity reject before mutation. Source-template revision changes require explicit list recreation.
+Lua typed Slider/CheckBox data setters use native value semantics and do not synthesize input. List/item references validate full Widget/list generation and row identity. During mutation, owner destruction immediately retires old identity/channels and completes exact cleanup at the mutation boundary.
+ScriptInstance tracks owned lists/tweens even on a borrowed Scene HUD. Reload/destroy invalidates callback epoch before unsubscribe, list/tween cleanup and owned-widget destruction; borrowed HUD and unrelated tweens survive. Copied callbacks validate source lifetime and exact instance epoch before delivery. All operations remain on the owner main thread.
+Presentation fade/translate/scale uses existing UIAnimationSystem real-time clock and actual handles, cancel/restart, with no separate clock/group-opacity promise. Presentation transforms update geometry observation tokens; a stale ui.interact layout_revision rejects without applying input. Gameplay pause does not pause the UI clock.
+Manual GameplayRunSession advances drain the existing ScriptSystem queue at the guarded step safe point, then recheck active run_instance and actual Scene. Domain assertions/captures associate completed-step/run_instance with actual readback frame; layout readiness frame is a separate clock.
+Focused native/Lua/scoped NoLua and public MCP repair workflows cover these contracts. Domain Cook/official Player evidence is separate from static Verify and from joint gameplay integration; generated ScriptUI output comes from normal AHT.
