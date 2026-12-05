@@ -107,6 +107,14 @@ return fixture
         }
         Require(Physics3D::ReadCharacterSnapshot(*scene, actor, snapshot), "Released Lua state");
         Check(std::abs(snapshot._description._pose._position.x - stopped) < 0.01f, "Lua release is not sticky");
+        scene->GetRegister().GetComponent<TransformComponent>(actor)->SetLocalPosition({2, 5, 0});
+        physics->Synchronize(scene->GetRegister());
+        scripts.FixedUpdateComponent(scene.get(), actor, *scene->GetRegister().GetComponent<ECS::ScriptComponent>(actor), kStep);
+        scene->FixedUpdate(kStep);
+        Check(scripts.RunString("local s=physics3d.character_state(saved_character); airborne_proven=s.contacts_available and not s.contacts_truncated and "
+                                "s.grounded==false and s.support==nil and s.position.y>4"),
+              "Read actual Lua airborne state after explicit teleport and one real update");
+        Check(scripts.GetGlobalBool("airborne_proven"), "Lua proves airborne false-grounded with complete evidence and absent support");
         const auto creates_before_reload = scripts.GetGlobalInt("create_count");
         const auto destroys_before_reload = scripts.GetGlobalInt("destroy_count");
         std::ofstream(path) << Source(2);

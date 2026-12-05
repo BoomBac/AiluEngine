@@ -50,7 +50,7 @@ namespace Ailu
         Math::Vector3f _velocity = Math::Vector3f(0);
         Math::Vector3f _ground_normal = Math::Vector3f(0);
         EPhysics3DGroundState _ground_state = EPhysics3DGroundState::kInAir;
-        uint64_t _support_entity = UINT64_MAX;// Full native user identity; no stale body ID escapes.
+        uint64_t _support_entity = 0;// Full Entity identity; zero is the engine empty-Entity sentinel, not a missing native hit ID.
         uint64_t _world_epoch = 0;
         uint64_t _updates = 0;           // Native update count, not a second Scene/gameplay clock.
         bool _contacts_available = false;// False after teleport, partial native failure or lost support; never prove absence from it.

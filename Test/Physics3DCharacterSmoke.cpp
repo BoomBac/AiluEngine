@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -104,6 +105,9 @@ namespace
         fixture.Tick(character, Vector3f(0), 20, true);
         snapshot = fixture.Read(character);
         Check(!snapshot.IsGrounded() && snapshot._description._pose._position.y > 0.7f, "Grounded jump rises under single gravity integration");
+        Check(snapshot._contacts_available && !snapshot._contacts_truncated && snapshot._ground_state == EPhysics3DGroundState::kInAir &&
+                      snapshot._support_entity == 0,
+              "Actual airborne World snapshot has complete proof and engine-empty support identity");
         fixture.Tick(character, Vector3f(0), 100);
         Check(fixture.Read(character).IsGrounded(), "Jump lands");
         fixture.Box(2, {2, 2.3f, 0}, {2, 0.15f, 2});
@@ -171,6 +175,96 @@ namespace
             }
         }
         std::cout << "PASS wall_slide_steps_and_slope\n";
+    }
+    void AirFilterMovement(Physics3DRuntime &runtime, const fs::path &output)
+    {
+        // Same geometry/filter/start/intent as the public fault replay, without Scene, Lua or renderer.
+        std::ofstream summary(output / "air-filter-summary.json");
+        summary << std::setprecision(9) << "{\"expected_x\":302,\"tolerance_m\":0.06,\"cases\":[";
+        bool all_passed = true;
+        bool first_case = true;
+        for (const bool sensor: {false, true})
+        {
+            Fixture fixture(runtime);
+            Require(fixture._world.SetLayerCollision(0, 1, false), "Actual fault matrix excludes floor and wall from layer1 character");
+            fixture.Box(1, {300, -0.5f, 0}, {10, 0.5f, 5}, false, 0);
+            fixture.Box(4, {304, 1.5f, 0}, {0.25f, 1.5f, 3}, false, 0);
+            if (sensor)
+            {
+                fixture.Box(3, {301, 1, 0}, {0.3f, 1, 1}, true, 2);
+            }
+            const auto character = fixture.Character({300, 0.2f, 0}, 1);
+            std::ofstream rows(output / (sensor ? "air-filter-with-sensor.csv" : "air-filter-without-sensor.csv"));
+            rows << "step,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,support_entity,blocked,contacts_available,contacts_truncated,trigger_count,sensor3,updates\n";
+            rows << std::setprecision(9);
+            auto previous = fixture.Read(character);
+            bool complete = true;
+            bool no_solid_contact = true;
+            bool sensor_entered = false;
+            bool sensor_exited = false;
+            for (uint32_t step = 1; step <= 60; ++step)
+            {
+                fixture.Tick(character, {2, 0, 0});
+                auto current = fixture.Read(character);
+                const auto &position = current._description._pose._position;
+                const auto delta = position - previous._description._pose._position;
+                const auto &velocity = current._velocity;
+                const bool overlaps = std::find(current._trigger_entities.begin(), current._trigger_entities.end(), 3) != current._trigger_entities.end();
+                rows << step << ',' << position.x << ',' << position.y << ',' << position.z << ',' << delta.x << ',' << delta.y << ',' << delta.z << ','
+                     << velocity.x << ',' << velocity.y << ',' << velocity.z << ',' << static_cast<uint32_t>(current._ground_state) << ','
+                     << current._support_entity << ',' << current._blocked << ',' << current._contacts_available << ',' << current._contacts_truncated << ','
+                     << current._trigger_entities.size() << ',' << overlaps << ',' << current._updates << '\n';
+                sensor_entered |= overlaps;
+                sensor_exited |= sensor_entered && !overlaps;
+                complete &= current._contacts_available && !current._contacts_truncated;
+                no_solid_contact &= !current._blocked && current._support_entity == 0 && current._ground_state == EPhysics3DGroundState::kInAir;
+                previous = std::move(current);
+            }
+            rows.close();
+            const auto &position = previous._description._pose._position;
+            const bool passed = complete && no_solid_contact && previous._updates == 60 && std::abs(position.x - 302) < 0.06f && std::abs(position.z) < 0.01f &&
+                                position.y < -3 && (sensor ? sensor_entered && sensor_exited : !sensor_entered);
+            if (!first_case)
+            {
+                summary << ',';
+            }
+            summary << "{\"with_sensor\":" << (sensor ? "true" : "false") << ",\"x\":" << position.x << ",\"y\":" << position.y << ",\"z\":" << position.z
+                    << ",\"complete\":" << (complete ? "true" : "false") << ",\"no_solid_contact\":" << (no_solid_contact ? "true" : "false")
+                    << ",\"sensor_entered\":" << (sensor_entered ? "true" : "false") << ",\"sensor_exited\":" << (sensor_exited ? "true" : "false")
+                    << ",\"passed\":" << (passed ? "true" : "false") << '}';
+            first_case = false;
+            all_passed &= passed;
+            std::cout << "AIR_FILTER sensor=" << sensor << " x=" << position.x << " y=" << position.y << " complete=" << complete
+                      << " no_solid_contact=" << no_solid_contact << " passed=" << passed << '\n';
+        }
+        {
+            Fixture fixture(runtime);
+            fixture.Box(3, {301, 1, 0}, {0.3f, 1, 1}, true, 2);
+            Physics3DCharacterDesc description;
+            description._pose._position = {301, 0.2f, 0};
+            description._gravity = 0;
+            description._layer = 1;
+            description._user_data = 100;
+            Physics3DCharacterHandle character;
+            Require(fixture._world.CreateCharacter(description, character), "Stationary zero-gravity character starts inside native sensor");
+            fixture.Tick(character, Vector3f(0));
+            const auto current = fixture.Read(character);
+            const bool overlaps = std::find(current._trigger_entities.begin(), current._trigger_entities.end(), 3) != current._trigger_entities.end();
+            const bool passed = SqrMagnitude(current._description._pose._position - description._pose._position) < 1e-12f &&
+                                SqrMagnitude(current._velocity) < 1e-12f && current._updates == 1 && current._contacts_available &&
+                                !current._contacts_truncated && overlaps && current._ground_state == EPhysics3DGroundState::kInAir &&
+                                current._support_entity == 0 && !current.IsGrounded();
+            summary << ",{\"kind\":\"stationary_zero_gravity_sensor\",\"x\":" << current._description._pose._position.x
+                    << ",\"y\":" << current._description._pose._position.y << ",\"trigger3\":" << (overlaps ? "true" : "false")
+                    << ",\"complete\":" << (current._contacts_available ? "true" : "false")
+                    << ",\"truncated\":" << (current._contacts_truncated ? "true" : "false") << ",\"support\":" << current._support_entity
+                    << ",\"grounded\":" << (current.IsGrounded() ? "true" : "false") << ",\"passed\":" << (passed ? "true" : "false") << '}';
+            std::cout << "AIR_FILTER stationary_sensor trigger=" << overlaps << " complete=" << current._contacts_available << " passed=" << passed << '\n';
+            all_passed &= passed;
+        }
+        summary << "]}\n";
+        summary.close();
+        Check(all_passed, "Sensor movement and stationary membership preserve actual nonblocking native contact semantics");
     }
     void SensorsLayersAndLifetime(Physics3DRuntime &runtime)
     {
@@ -242,9 +336,10 @@ namespace
 }// namespace
 int main(int argc, char **argv)
 {
-    if (argc != 2 || !fs::path(argv[1]).is_absolute() || fs::exists(argv[1]))
+    const bool focused = argc == 3 && std::string(argv[2]) == "air-filter";
+    if ((argc != 2 && !focused) || !fs::path(argv[1]).is_absolute() || fs::exists(argv[1]))
     {
-        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output>\n";
+        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output> [air-filter]\n";
         return 2;
     }
     fs::create_directories(argv[1]);
@@ -255,9 +350,13 @@ int main(int argc, char **argv)
     {
         Physics3DRuntime runtime;
         Require(runtime.Initialize(), "Runtime initialize");
-        FlatJumpAndCeiling(runtime);
-        WallsStepsAndSlope(runtime);
-        SensorsLayersAndLifetime(runtime);
+        if (!focused)
+        {
+            FlatJumpAndCeiling(runtime);
+            WallsStepsAndSlope(runtime);
+            SensorsLayersAndLifetime(runtime);
+        }
+        AirFilterMovement(runtime, fs::path(argv[1]));
         Check(runtime.GetWorldCount() == 0, "All character Worlds released before runtime shutdown");
         Require(runtime.Shutdown(), "Runtime shutdown");
         Check(Physics3DRuntime::GetLiveSdkAllocationCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "SDK cleanup and no native assertion");

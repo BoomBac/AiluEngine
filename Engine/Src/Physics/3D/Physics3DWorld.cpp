@@ -294,14 +294,18 @@ namespace Ailu
         {
             const Impl &_owner;
             const Physics3DCharacterDesc &_config;
-            CharacterFilter(const Impl &owner, const Physics3DCharacterDesc &config) : _owner(owner), _config(config) {}
+            bool _include_sensors;
+            CharacterFilter(const Impl &owner, const Physics3DCharacterDesc &config, bool include_sensors = true)
+                : _owner(owner), _config(config), _include_sensors(include_sensors)
+            {
+            }
             bool ShouldCollideLocked(const JPH::Body &body) const override
             {
                 for (const auto &slot: _owner._slots)
                 {
                     if (slot._id == body.GetID())
                     {
-                        return (_config._mask & (1u << slot._layer)) && (slot._mask & (1u << _config._layer)) &&
+                        return (_include_sensors || !body.IsSensor()) && (_config._mask & (1u << slot._layer)) && (slot._mask & (1u << _config._layer)) &&
                                (_owner._pairs._matrix[_config._layer] & (1u << slot._layer));
                     }
                 }
@@ -786,11 +790,11 @@ namespace Ailu
                 ToSdk(description._pose, rotation);
                 auto candidate = std::make_unique<JPH::CharacterVirtual>(&settings, ToSdk(description._pose._position), rotation, description._user_data,
                                                                          _impl->_world.get());
-                const Impl::CharacterFilter filter(*_impl, description);
+                const Impl::CharacterFilter support_filter(*_impl, description, false);
                 auto &scratch = *_impl->_runtime->_scratch;
                 scratch._fallback_count = 0;
                 const auto errors_before = Physics3DRuntime::GetSdkErrorCount();
-                candidate->RefreshContacts({}, {}, filter, {}, scratch);
+                candidate->RefreshContacts({}, {}, support_filter, {}, scratch);
                 if (candidate->GetMaxHitsExceeded() || scratch._fallback_count != 0)
                 {
                     return Error(EPhysics3DError::kCapacity, "Character initial contacts exceeded bounded capacity");
@@ -873,10 +877,13 @@ namespace Ailu
             slot->_contacts_current = false;
             auto &character = *slot->_character;
             const Impl::CharacterFilter filter(*_impl, slot->_config);
+            const Impl::CharacterFilter support_filter(*_impl, slot->_config, false);
             auto &scratch = *_impl->_runtime->_scratch;
             scratch._fallback_count = 0;
             const auto errors_before = Physics3DRuntime::GetSdkErrorCount();
-            character.RefreshContacts({}, {}, filter, {}, scratch);
+            // Jolt RefreshContacts reconstructs support even for sensor sides; ExtendedUpdate then treats them as steep slopes.
+            // Only solids seed jump/slope decisions. The real update below still uses the full filter and records native sensor contacts.
+            character.RefreshContacts({}, {}, support_filter, {}, scratch);
             if (character.GetMaxHitsExceeded() || scratch._fallback_count != 0)
             {
                 slot->_failed = true;

@@ -31,12 +31,28 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] CPU/真实运行 fixture：静止地面、平地移动、松开输入、墙角/斜向滑动、允许与拒绝的坡度、可跨/不可跨台阶、跳跃与落地、天花板、trigger/filter；真实位置/grounded/velocity 断言采用事先固定的容差与步数。
-- [ ] 配置不合法、禁用/删除/reload、Scene clone/Stop、重复 create/destroy、2D/3D 或普通 Dynamic 所有权冲突有诊断和生命周期证据；既有物理行为回归通过。
-- [ ] Layer 配置读写、冲突拒绝、保存与 reload、错误过滤原因验证；故障注入后原 oracle 失败、修复后通过。
-- [ ] 角色通过 Lua/InputAction 与公开 Automation 配置；Agent 可以读取 grounded/blocked 等真实状态，而不是解析日志或像素猜测。
-- [ ] build-debug、对应 CPU smoke、Script regression、真实 Editor/MCP 领域样例 PASS；GPU/桌面资源按锁分时使用。
+- [x] CPU/真实运行 fixture：静止地面、平地移动、松开输入、墙角/斜向滑动、允许与拒绝的坡度、可跨/不可跨台阶、跳跃与落地、天花板、trigger/filter；真实位置/grounded/velocity 断言采用事先固定的容差与步数。
+- [x] 配置不合法、禁用/删除/reload、Scene clone/Stop、重复 create/destroy、2D/3D 或普通 Dynamic 所有权冲突有诊断和生命周期证据；既有物理行为回归通过。
+- [x] Layer 配置读写、冲突拒绝、保存与 reload、错误过滤原因验证；故障注入后原 oracle 失败、修复后通过。
+- [x] 角色通过 Lua/InputAction 与公开 Automation 配置；Agent 可以读取 grounded/blocked 等真实状态，而不是解析日志或像素猜测。
+- [x] build-debug、对应 CPU smoke、Script regression、真实 Editor/MCP 领域样例 PASS；GPU/桌面资源按锁分时使用。
 
 ## Outcomes / Resume Protocol
 
 交付最小 Character Controller 的使用指南（API/Owner/Lifecycle/Threading/Data Flow/失败模式/测试），碰撞层配置指南、三个 milestone commits、测试证据和共享 glue 请求。记录移动平台/高级形状等未支持项，不宣称成熟商用角色系统。M3 PASS 后停止扩展，通知集成者，不自行合并。
+
+## Source checkpoint — 2026-12-05 HKT
+
+IR009 contract approved60c7a525; owned native/System/Doc/adapter/Lua/Inspector and three new CPU fixtures implemented through1195172, test-only Script type qualificatione6a118e4. Owner M3 build/runtime NOT_RUN; shared-only SHA NOT_RELEASED. See [M3-RESUME.md](M3-RESUME.md) and [m3-usage.md](m3-usage.md) for exact interfaces, limits, current private evidence and minimal remaining validation. Public/cold driver prepared, NOT_RUN. Acceptance boxes above remain pending owner evidence/final Integration gate.
+
+## Owner Debug / CPU evidence — current
+
+Compiledfca855c7/domainfix3a7d9b86/shared332177d7: four affectedDebugtargets PASS162.693s, Native2669/Adapter134/CharacterScript25 PASSexit0, actualcompleteInAir/emptyEntity0 positive/negative assertions included. Previous7c600fcc six-target Debug/NoLua/oldbodyLua evidence reused only in that precise context. First two CPU criteria above passed; publicInputAction/filterrepair/save/cold and finalM3gate remain pending. Original publicFAIL and normalcleanup preserved, no visual/Cook/Player/S4claim. See M3-RESUME.md and m3-air-proof-20261205-01/post-cpu-freeze.json.
+
+## Owner final review submission
+
+All implementation/required owner checks complete at compiled0d8d0010/production2eb10285/shared332177d7: Native3049, reusedexe Adapter134/CharacterScript25 with newDLL, realpublic fault/repaired240 and newprocess cold240/normalcleanup PASS. M3 remains REVIEW_PENDING until explicit Integration gate. See m3-review-freeze.md and M3-RESUME.md; no furtherbuild/test/Editor required absent newfinding.
+
+## Final gate / Outcomes
+
+**M3 PASS (approved_shared_commit)** — Integration approval08300d55741c6faaedaec964099030e39aceb0a0, independent s1-m3-final-review-20261205-01/receipt.json. Acceptedeb21824d/compiled0d8/production2eb/shared332. All stated scope and historical binary/FAIL limitations remain. S1 M1/M2/M3 complete; stop feature/build/native expansion and wait unified formal integration. NoS4/merge/push.

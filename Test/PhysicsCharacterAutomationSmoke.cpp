@@ -175,6 +175,17 @@ namespace
               "Numeric actual native pose remains provable after explicit teleport sync");
         Check(!Predicate(*scene, actor, "grounded", AutomationValue(false)), "Contact loss after teleport cannot prove grounded absence");
         scene->FixedUpdate(kStep);
+        r.GetComponent<TransformComponent>(actor)->SetLocalPosition({10, 5, 0});
+        physics->Synchronize(r);
+        Check(!Predicate(*scene, actor, "grounded", AutomationValue(false)), "Teleport still invalidates support proof before a real update");
+        scene->FixedUpdate(kStep);
+        Require(physics->ReadCharacterSnapshot(r, actor, state), "Read actual unsupported airborne character after real update");
+        Check(state._contacts_available && !state._contacts_truncated && state._ground_state == EPhysics3DGroundState::kInAir &&
+                      state._support_entity == kInvalidEntity,
+              "World-to-System retains complete airborne proof with no support identity");
+        Check(Predicate(*scene, actor, "grounded", AutomationValue(false)) && Predicate(*scene, actor, "support_entity_guid", AutomationValue(String{})),
+              "Automation proves actual airborne and empty support only with complete native evidence");
+        Check(!Predicate(*scene, actor, "grounded", AutomationValue(true)), "Complete airborne evidence still rejects false grounded expectation");
         r.SetComponentEnabled<CCharacterController3D>(actor, false);
         physics->Synchronize(r);
         Check(!physics->HasCharacter(actor) && physics->GetCharacterCount() == 0, "Disabled character releases native state");
