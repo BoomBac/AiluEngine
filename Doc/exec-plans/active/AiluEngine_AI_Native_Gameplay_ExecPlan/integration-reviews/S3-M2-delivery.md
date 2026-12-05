@@ -1,0 +1,39 @@
+# S3 M2 frozen delivery review · 2026-12-05
+
+## Decision · NEEDS_CHANGE
+
+Reviewed domain f296738c384e2ef9ff689dfd69db0f495c7a2ab5, parent270b7c5a, approved_glue. M3 remains held.
+Independent evidence review matched22 owned sources,19 shared,7 binaries,10 frozen receipts; commit paths exactly22. Seven approved patches/93hunks reconstruct19
+shared files with no extra edits. public03 remains overallFAIL; only declared passed phases are reused in05 with source/host-only transition qualifications.
+Current observation235, public05 naturalexit0/runtime/session restoration, actual input and associated/legacy capture, preview lifecycle cancel/recapture limits are
+valid evidence. Build05 is four related build-debug targets, not a new default full build. Current status stays NEEDS_CHANGE for the actual source findings below.
+
+## Required repairs, one batched validation
+
+1. AutomationUIService.cpp around1181 compares only cached GameplayRunStatus.scene_revision. Real UI/Lua Scene mutation without a fixed step can leave this stale.
+   Assert against actual validated RuntimeScene EditRevision. Integration IR006 corrects public status/snapshot and generic value_within(scene_revision) projection.
+   Real click callback changes Scene while step stays fixed: old revision rejected; refreshed public status/snapshot token accepted. Do not advance a step to hide it.
+2. AutomationUIPreviewService.cpp around358 accepts rawPNG up to16MiB then Base64+metadata exceeds native pipe16MiB. Bound the fully serialized response including
+   envelope/metadata, return artifact_too_large while preserving connection, and cover encoded-size boundary. Existing small image receipts remain reusable.
+3. GameUI.cpp around2562 rechecks handle/element after Down but not active Scene instance. Synchronous Down callback can OpenScene/ExitPlay before nextTick destroys
+   oldHUD; Up/click can reach oldWidget. Revalidate original Widget/fullhandle/ownerScene/capture, cancel only the old target capture and never redirect.
+   Native Down callback switches actualScene without interveningTick: no old/newClick, capture clean and receipt notclicked. Ordinary deferred ownership stays intact.
+
+## IR006 · APPROVED exact temporary glue for local validation
+
+File approved-glue/S3-IR-006.patch, SHA256 d6e473a1efe5b837c225acae064e205039cda955a0888ebc36156306ea66376d.
+One shared file AutomationGameplayService.cpp, base f296738c plus existing seven patches; rawbase a42fd6d549886558fc29a29532f48da4ff01379d496f8c04e75c25170cc5c73b.
+BuildStatus uses actual validated RuntimeScene revision if active/current; historical cached revision remains for inactive/ended/no-currentScene.
+The same source is used for generic value_within(scene_revision). No step/frame/UI mutation or new registry/state is introduced.
+Artifact-only index apply-check and added160-column checks PASS; owner source unchanged. No build/runtime by Integration yet.
+Receipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s3-ir006-20261205-01/receipt.json.
+Owner applies exact committed blob/hash, recordsprovenance, excludes shared hunk. This is an eighth patch on the existing19 sharedpaths, not a domain commit.
+Finish all three related domain fixes/fixtures/static review, then one necessary affected target batch after S2 CPU release and only new correctness checks.
+Reuse unaffected PNG/theme/MCP phases with exact scope; do not repeat fullM1/defaultDebug/multi-resolutioncapture merely for the review.
+
+## Evidence qualifications
+
+Native point probes prove GameUI-layer reachability, not arbitrary Editor-window occlusion. Before-host source hashes are reverse-patch reconstruction, not an
+independent old-binary freeze. Three generatedheaders contain only corresponding line-macro changes; Widget has actual build03 AHT logging, Basic/Container lack
+independent complete generation logs (first build01log empty). These are recorded provenance limits, not proof of hand editing or cause for blind full rebuild.
+Owner's original PNG/visual observations stay separate from this review's hash/dimension/manifest checks. No new independent visual inspection claimed.

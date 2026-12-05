@@ -1,0 +1,32 @@
+--- a/Editor/Src/Automation/AutomationGameplayService.cpp
++++ b/Editor/Src/Automation/AutomationGameplayService.cpp
+@@ -479,6 +479,7 @@
+         AutomationValue AutomationGameplayService::BuildStatus() const
+         {
+             const GameplayRunStatus &status = _session.Status();
++            const auto *runtime_scene = _session.RuntimeScene();
+             AutomationObject result;
+             result.emplace("run_id", AutomationValue(status._run_id));
+             result.emplace("state", AutomationValue(StateText(status._state)));
+@@ -487,7 +488,7 @@
+             result.emplace("steps_completed", AutomationValue(status._step_index));
+             result.emplace("target_steps", AutomationValue(status._target_steps));
+             result.emplace("scene_guid", AutomationValue(status._scene_guid));
+-            result.emplace("scene_revision", AutomationValue(status._scene_revision));
++            result.emplace("scene_revision", AutomationValue(runtime_scene != nullptr ? runtime_scene->EditRevision() : status._scene_revision));
+             result.emplace("fixed_delta_time", AutomationValue(static_cast<f64>(status._fixed_delta_time)));
+             result.emplace("seed", AutomationValue(status._seed));
+             result.emplace("play_mode", AutomationValue(Application::Get()._is_playing_mode));
+@@ -947,7 +948,11 @@
+                     bool known = true;
+                     if (field == "steps_completed") actual = static_cast<f64>(_session.Status()._step_index);
+                     else if (field == "target_steps") actual = static_cast<f64>(_session.Status()._target_steps);
+-                    else if (field == "scene_revision") actual = static_cast<f64>(_session.Status()._scene_revision);
++                    else if (field == "scene_revision")
++                    {
++                        const auto *runtime_scene = _session.RuntimeScene();
++                        actual = static_cast<f64>(runtime_scene != nullptr ? runtime_scene->EditRevision() : _session.Status()._scene_revision);
++                    }
+                     else if (field == "seed") actual = static_cast<f64>(_session.Status()._seed);
+                     else if (field == "event_count") actual = static_cast<f64>(_session.Events().size());
+                     else if (field == "state_hash")

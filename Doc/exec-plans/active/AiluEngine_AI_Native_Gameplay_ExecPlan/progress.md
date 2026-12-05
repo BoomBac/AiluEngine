@@ -22,6 +22,13 @@ Final private83/exit0 and affected Debug linked; prior463/defaultDebug retained.
 S1 M1 **BLOCKED_ON_SHARED_UPDATE_VALIDATION**, S2 M1 **WAITING_OWNER_RECIPE_VALIDATION**; neither PASS/M2. Exact approval: S1-M1 and S2-IR-009 reviews.
 S3 domain checkpoint `f296738c384e2ef9ff689dfd69db0f495c7a2ab5` frozen; owner M2 checks report passed, Integration source/evidence review underway, M3 remains held.
 
+## Latest explicit gates · 2026-12-05
+
+S1 M1 **PASS** at89d24c21, approved_shared_commit: exact owner application/10source+7binary-fixture hashes/83checks and affectedDebug verified. Owner stops at finalgate per user scope; M2 notstarted.
+S2 f55190cf applied as03f6c2d6; own Editor increment/publicRecipe closure in progress, M1 notPASS.
+S3 f296738c M2 **NEEDS_CHANGE** for actualScene revision, encodedresponse budget, and synchronousDown Scene switch. IR006 exact eighthglue approved; own fixes batched pending S2CPUrelease, M3held.
+Details: integration-reviews/S1-M1.md, S2-IR-009.md, S3-M2-delivery.md. Older pending/STOPPED summaries below are historical.
+
 ## Current Milestone
 
 最新协调者交接：[HANDOFF-20261205.md](HANDOFF-20261205.md)。本次仅文档/只读元数据整理；详细实际树/manifest/index/session快照在 `F:\AiluEngine\TestArtifacts\AI-Native-Gameplay\integration\handoff-20261205-01\state.json`。
