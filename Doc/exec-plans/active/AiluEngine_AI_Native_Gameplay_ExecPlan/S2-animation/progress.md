@@ -373,3 +373,8 @@ and uses the same key for non-Cook Deserialize, matching existing accepted nativ
 Actual Cook still decodes using returned record->_artifact_key, never the fixture key. Old direct-20261205-01 FAIL logs and new-binary context retained.
 No production source change, no owner native/build. Integration will compile only the2changed fixture targets and rerun their failed fresh CPU cases after S1 releases CPU.
 M3 numerical/preview/typed Undo/public MCP/Cook outcomes remain unproved; build PASS is not CPU PASS, M3 remains NOT_PASS.
+
+Pre-rerun static oracle review found the still-unreached Trim root-motion expectation0.7 incorrectly used world-space distance with fixture root scale2.
+Integration approved test-only correction to the actual local-delta contract: expected distance(.85-.15)/2=.35, plus independent x/z from inverse-start NLerp yaw and y0.
+Quaternion vector rotation convention was checked in Quaternion.h76 (cross-product sign); existing source-range delta/rotation equality and every5time pose/scale2/guard
+and tolerance assertion are retained. No sampler/RootMotion production change; no claim that original0.7 passed. Merge this into the same2fixture incremental batch.

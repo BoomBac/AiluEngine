@@ -96,8 +96,20 @@ namespace
         auto root = source->GetRootMotionSettings();
         root._root_bone_index = 0;
         const auto delta = clipped->ExtractRootMotion(0.0f, clipped->Duration(), root, false);
-        Check(Near(std::sqrt(delta._translation.x * delta._translation.x + delta._translation.z * delta._translation.z), 0.7f),
-            "trimmed actual root-motion translation magnitude follows the independent range length oracle");
+        // RootMotion is expressed relative to the first root transform, including its inverse scale and inverse yaw.
+        // The fixture root scale is2: the old0.7 world-space expectation was incorrect and was never reached/passed.
+        constexpr f32 kSin45 = 0.7071067811865475f;
+        const f32 raw_y = 0.15f * kSin45;
+        const f32 raw_w = 1.0f - 0.15f + 0.15f * kSin45;
+        const f32 length = std::sqrt(raw_y * raw_y + raw_w * raw_w);
+        const f32 qy = raw_y / length;
+        const f32 qw = raw_w / length;
+        const f32 expected_distance = (0.85f - 0.15f) / 2.0f;
+        const f32 expected_x = expected_distance * (1.0f - 2.0f * qy * qy);
+        const f32 expected_z = expected_distance * 2.0f * qy * qw;
+        Check(Near(std::sqrt(delta._translation.x * delta._translation.x + delta._translation.z * delta._translation.z), expected_distance) &&
+            Near(delta._translation.x, expected_x) && Near(delta._translation.y, 0.0f) && Near(delta._translation.z, expected_z),
+            "trimmed local RootMotion matches independent inverse-scale/inverse-start-yaw x/z/y0 and0.35 magnitude oracles");
         const auto original_delta = source->ExtractRootMotion(0.15f, 0.85f, root, false);
         Check(Near(delta._translation.x, original_delta._translation.x) && Near(delta._translation.z, original_delta._translation.z) &&
             Near(std::abs(Quaternion::Dot(delta._rotation, original_delta._rotation)), 1.0f),
