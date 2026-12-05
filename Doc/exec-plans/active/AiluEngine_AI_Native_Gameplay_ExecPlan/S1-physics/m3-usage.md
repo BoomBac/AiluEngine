@@ -2,7 +2,7 @@
 
 ## Purpose / Scope / Non-goals
 
-Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes source at native1195172 and fixture-onlye6a118e4; owner M3 build/runtime are still NOT_RUN. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
+Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes native/System APIs through domainfix3a7d9b86, compiledfca855c7 with approved shared332177d7. Owner Debug/CPU passed; repaired public/cold validation and final M3 gate remain pending. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
 
 Static platforms only. Moving platforms, character-pair collision, complex dynamic pushing, advanced shapes and networking remain follow-ups. No proxy rigidbody, new global service, second fixed-step loop or historical character contact queue. Existing World ray/sweep/overlap queries enumerate SDK bodies; this virtual character has no inner/proxy body and is not a query hit target. Read/control it through the typed character API. Queryable character proxies require a separately designed pose/lifetime contract and remain a follow-up.
 
@@ -67,7 +67,7 @@ Each `physics_character_state` assertion carries run_id, run_instance, scene_gui
 
 ## Validation / Outcomes / Resume Protocol
 
-New native/adapter/script fixtures and public/cold driver are source-only in this owner tree. Integration reports private-composition Native2668 and Adapter129 PASS; that is neither approved shared delivery nor owner M3 gate. Initial private build failed only at ambiguous ScriptComponent in the new fixture; e6a118e4 qualifies ECS type. Exact owner receipts and binaries must be frozen after the approved shared-only commit arrives.
+Owner compiledfca855c7: four affected Debug targets PASS162.693s, fresh Native2669/Adapter134/CharacterScript25 PASSexit0, including actual complete airborne proof and empty-support identity0. Exact source/shared/7binary receipts are in m3-air-proof-20261205-01. Earlier six-target build/NoLua/old-body Lua passed at7c600fcc. First public matrix-fault trial failed because the old support defaultMAX disagreed with engine emptyEntity0; original FAIL/normal cleanup are retained in m3-live-20261205T1016315897. Domainfix3a7d9b86 changes only that support default and adds World/System/Automation/Lua regressions; it does not relax evidence guards. Public movement difference35/60 remains unresolved until actual Lua callback/axis event evidence. No final M3 PASS yet.
 
 Only necessary planned batch: Editor, Physics3DCharacterSmoke, PhysicsCharacterAutomationSmoke, Physics3DCharacterScriptSmoke, Physics3DNoLuaCompile and the directly affected old Physics3DScriptSmoke. Use own wrapper/build-debug and assigned resources; no blanket M1/M2 replay.
 

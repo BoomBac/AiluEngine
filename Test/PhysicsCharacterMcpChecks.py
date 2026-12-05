@@ -92,7 +92,9 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
         started = Call("gameplay.start", {"scene_guid": scene_guid, "run_id": "s1m3_" + run.name + "_" + str(len(report["runs"])),
             "fixed_delta_time": 1 / 60, "max_steps": 360, "steps_per_tick": 16})
         active = True
-        report["runs"].append(started)
+        actual_source_hash = hashlib.sha256(script_source_file.read_bytes()).hexdigest()
+        assert actual_source_hash == script_record["file_sha256"], "run source changed after its freeze"
+        report["runs"].append(started | {"script_source_sha256": actual_source_hash})
         Call("gameplay.input", {"action": "HarnessMove", "value": {"type": "axis1d", "value": 1}, "step": 1, "hold_steps": 60})
 
     def Stop():
@@ -104,8 +106,10 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
     def CheckCallbacks(snapshot, count):
         created = [event for event in snapshot["events"] if event["type"] == "s1_m3_created"]
         calls = [event for event in snapshot["events"] if event["type"] == "s1_m3_fixed"]
+        event_bytes = json.dumps(snapshot["events"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         details = {"status": snapshot["status"], "created": created, "fixed_calls": calls,
-            "events_truncated": snapshot["events_truncated"]}
+            "events_truncated": snapshot["events_truncated"], "events_sha256": hashlib.sha256(event_bytes).hexdigest(),
+            "script_source_sha256": report["runs"][-1]["script_source_sha256"]}
         report["checks"].append({"lua_input_diagnostics": details})
         assert not snapshot["events_truncated"] and len(created) == 1 and created[0]["step"] <= 1, details
         assert len(calls) == count, details
@@ -208,6 +212,7 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
             original_layers = prior["original_layers"]
             original_count = prior["original_count"]
             repaired = prior["repaired_layers"]
+            script_record = prior["script"]
             report["primary_oracle"] = str(Path(baseline_oracle))
         else:
             raw = scene_file.read_bytes()
@@ -244,6 +249,13 @@ return fixture
             script = Call("asset.create", {"kind": "script", "asset_path": "project://Scripts/S1M3Character_" + run.name + ".alasset", "source": script_source})
             script_state = Call("asset.inspect", {"asset_guid": script["asset_guid"]})
             Call("asset.save", {"asset_guid": script["asset_guid"], "expected_revision": script_state["revision"]})
+            assert script["source_path"].startswith("project://"), script
+            relative_source = script["source_path"][len("project://"):]
+            source_file = (Path(manifest["project"]) / relative_source).resolve()
+            assert source_file.is_relative_to(Path(manifest["project"]).resolve()), source_file
+            script_record = {"asset_guid": script["asset_guid"], "source_relative": relative_source,
+                "file_sha256": hashlib.sha256(source_file.read_bytes()).hexdigest(),
+                "submitted_source_sha256": hashlib.sha256(script_source.encode("utf-8")).hexdigest()}
             operations = []
             for key, position, size, layer in [("floor", [300, -.5, 0], [10, .5, 5], 0),
                     ("character", [300, .2, 0], None, 1), ("pickup", [301, 1, 0], [.3, 1, 1], 2), ("wall", [304, 1.5, 0], [.25, 1.5, 3], 0)]:
@@ -265,6 +277,10 @@ return fixture
             by_name = {item["name"]: item["entity_guid"] for item in items}
             assert len(by_name) == 4, by_name
             fixture_ids = {key: by_name[prefix + key] for key in ["floor", "character", "pickup", "wall"]}
+        script_source_file = (Path(manifest["project"]) / script_record["source_relative"]).resolve()
+        assert script_source_file.is_relative_to(Path(manifest["project"]).resolve()), script_source_file
+        assert hashlib.sha256(script_source_file.read_bytes()).hexdigest() == script_record["file_sha256"], "saved script source drifted"
+        report["script"] = script_record
         original_guids = {item["_entity_guid"] for item in original_document["_entities"]}
         assert len(set(fixture_ids.values())) == 4 and not original_guids.intersection(fixture_ids.values()), fixture_ids
         report.update({"scene_guid": scene_guid, "fixture_ids": fixture_ids, "prefix": prefix, "original_document": original_document,

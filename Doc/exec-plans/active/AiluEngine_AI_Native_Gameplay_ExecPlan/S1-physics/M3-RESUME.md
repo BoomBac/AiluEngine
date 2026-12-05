@@ -1,3 +1,7 @@
+> Current: compiledfca855c7 (domainfix3a7d9b86), four-target Debug PASS162.693s; freshNative2669/Adapter134/CharacterScript25 PASSexit0, allownresourcesreleased. Exact new7binary/26shared freeze in m3-air-proof-20261205-01. FirstpublicFAIL remains archived; fix-era public/cold still NOT_RUN and x35/60 unresolved. No GPU/Desktop until Integration assigns after externalEditor normalrelease. Older source-only/NOT_COMPILED chronology below is preserved.
+
+> Latest: sourcefca855c7 (production sentinel fix3a7d9b86) awaits incremental compile; currentbinaries7c600fcc alreadypassed Debug/CPU but firstpublicFAIL. All ownnativeprocesses exited normally and resourcesreleased. Read the final two sections below; nextpreparedroot m3-air-proof-20261205-01, do not overwrite prior evidence. M3NOTPASS.
+
 > Current shared state: origin332177d77ef36a285bbb004f2fe1446dfd0a78f3 applied with -x as79d25195411abc8bc02b17a66febe005fd474b65 (parent6d560377), approval34795cd4. All26blobs/normalizedhashes, exact patch/AHT receipts, dirty preservation, emptyindex and M1/M2 ancestors verified. Own build/runtime still NOT_RUN; M3 NOT_PASS. Fresh evidence root `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m3-validation-20261205-01`, provenance.json. Earlier NOT_RELEASED/source-only chronology below is retained.
 
 # S1 M3 resume checkpoint — source/static, NOT PASS
