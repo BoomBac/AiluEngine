@@ -90,7 +90,7 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
     def Start():
         nonlocal active
         started = Call("gameplay.start", {"scene_guid": scene_guid, "run_id": "s1m3_" + run.name + "_" + str(len(report["runs"])),
-            "fixed_delta_time": 1 / 60, "max_steps": 360, "steps_per_tick": 16, "observe_domains": ["physics"]})
+            "fixed_delta_time": 1 / 60, "max_steps": 360, "steps_per_tick": 16})
         active = True
         report["runs"].append(started)
         Call("gameplay.input", {"action": "HarnessMove", "value": {"type": "axis1d", "value": 1}, "step": 1, "hold_steps": 60})
@@ -101,15 +101,29 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
             Call("gameplay.stop")
             active = False
 
+    def CheckCallbacks(snapshot, count):
+        created = [event for event in snapshot["events"] if event["type"] == "s1_m3_created"]
+        calls = [event for event in snapshot["events"] if event["type"] == "s1_m3_fixed"]
+        details = {"status": snapshot["status"], "created": created, "fixed_calls": calls,
+            "events_truncated": snapshot["events_truncated"]}
+        report["checks"].append({"lua_input_diagnostics": details})
+        assert not snapshot["events_truncated"] and len(created) == 1 and created[0]["step"] <= 1, details
+        assert len(calls) == count, details
+        for index, event in enumerate(calls, 1):
+            call, axis = event["payload"].split(":")
+            assert event["step"] == index and int(call) == index and math.isclose(float(axis), 1, abs_tol=1e-6), event
+
     def Replay():
         Start()
         halfway = Step(30)
+        CheckCallbacks(halfway, 30)
         actual = Character(halfway)
         Assert(halfway, "position", [301, 0, 0], tolerance=.08, units="m")
         Assert(halfway, "grounded", True)
         Assert(halfway, "support_entity_guid", fixture_ids["floor"])
         Assert(halfway, "trigger_overlap", True, other_entity_guid=fixture_ids["pickup"])
         arrived = Step(30)
+        CheckCallbacks(arrived, 60)
         actual = Character(arrived)
         Assert(arrived, "position", [302, 0, 0], tolerance=.08, units="m")
         Assert(arrived, "grounded", True)
@@ -129,6 +143,8 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
         actual = Character(airborne)
         assert actual["position"][1] > .7, actual
         Assert(airborne, "grounded", False)
+        # Jump is 5m/s at step91, then exactly21 gravity integrations through step111.
+        Assert(airborne, "velocity", [0, 5 - 9.81 * 21 / 60, 0], tolerance=.02, units="m/s")
         landed = Step(69)
         Assert(landed, "grounded", True)
         Assert(landed, "position", [302, 0, 0], tolerance=.08, units="m")
@@ -183,7 +199,8 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
             assert (primary_ready["session_id"] != this_ready["session_id"] and
                 primary_ready["editor_pid"] != this_ready["editor_pid"]), "requires fresh Editor process"
             assert hashlib.sha256(scene_file.read_bytes()).hexdigest() == prior["saved_scene_sha256"], "saved Scene changed before cold validation"
-            assert before["physics3d_steps"] == 0 and before["physics3d_bodies"] == 0, before
+            # Edit previews legitimately synchronize configured bodies; neither preview nor cold inspection may advance time.
+            assert before["physics3d_steps"] == 0, before
             fixture_ids = prior["fixture_ids"]
             prefix = prior["prefix"]
             original_document = prior["original_document"]
@@ -211,9 +228,15 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
             script_source = """local fixture = {}
 function fixture:on_create()
     self.character = physics3d.character(self.entity)
+    self.fixed_calls = 0
+    gameplay.emit_event("s1_m3_created", "created")
 end
 function fixture:on_fixed_update(dt)
     local axis = input:axis("HarnessMove")
+    self.fixed_calls = self.fixed_calls + 1
+    if self.fixed_calls <= 60 then
+        gameplay.emit_event("s1_m3_fixed", tostring(self.fixed_calls) .. ":" .. tostring(axis))
+    end
     physics3d.move_character(self.character, Vec3(axis > 0.5 and 2 or 0,0,0), axis < -0.5)
 end
 return fixture
@@ -255,6 +278,7 @@ return fixture
             Layers(faulty)
             Start()
             faulty_snapshot = Step(60)
+            CheckCallbacks(faulty_snapshot, 60)
             actual = Character(faulty_snapshot)
             assert actual["position"][1] < -3 and not actual["grounded"], actual
             failed_oracle = Assert(faulty_snapshot, "grounded", True, should_pass=False)

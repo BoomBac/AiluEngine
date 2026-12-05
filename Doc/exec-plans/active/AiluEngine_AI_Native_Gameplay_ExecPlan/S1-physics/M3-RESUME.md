@@ -41,3 +41,13 @@ Next private single-target build PASS22.07s; runtime advanced through movement/r
 ## Private source review closed / owner validation begins
 
 Integration reported final CharacterScript23 PASS/exit0 after17.66s focused build. Its Native2668/Adapter129/oldScript/NoLua results remain their separate exact private contexts, with initial build and both runtime FAILs retained. The independently released S1 variant was not itself compiled there; own necessary batch is required. CPU window explicitly assigned to S1; no GPU/Desktop process launched yet. Source changes are frozen, only current driver formatting/docs follow-ups included before owner compilation.
+
+## Owner build/CPU and first public FAIL
+
+Compiledhead7c600fcc, exactshared332177d7→79d25195: one6targetDebug PASS255.885s, freshNative2668/Adapter129/CharacterScript23/oldLuaPASS, all exit0. Exact8binary/26shared/no drift, own Engine/editor/test DLL copies identical. R=m3-validation-20261205-01 has provenance/build/post-build-freeze/post-cpu-freeze.
+
+First public Editor54592/MCP55712 stopped at faultstep60: actualy-4.78675/vy-9.81 but contactproof unavailable; x301.16638 ratherthan302 is a separate unresolved finding. OriginalFAIL remains m3-live-20261205T1016315897/m3-public-character-oracle.json. Production root cause for unavailable air proof: nativeSnapshot support defaultMAX vsenginekInvalidEntity0. Ownedfix3a7d9b86 changes only that empty fullEntity default and adds World/System/Automation/Lua airborneproof regression; NOT_COMPILED/NOT_RUN, currentbinaries remain7c600fcc. No readerguard relaxed.
+
+StandardUndo layers+creation restoredfiveactors; original32layers readback verified, normalsave added only approveddefault optionalcollisionDoc, originalfiveactorJSONsemantics unchanged. failed-trial-cleanup.json preserves oldbytes/hash/exactdelta. CleanupMCP26036 and Editor54592 naturalexit0/sessionarchived/absent; wrapper lifecyclePASS is not publicoraclePASS. All own resources released; externalStreamingEditor39160 mustnotbe touched, S2 currently ownsCPU. No newnative/build untilassignedwindow.
+
+Next publicdriver includes compact actualLuaon_create+first60fixedcallback/axis events via existingSessionqueue (no unrelated3Dtraceoptin), so 35/60 input hypothesis can be proved/refuted. No warmup/fake step reset, original60steps/pose/ground/trigger oracles unchanged. Coldzero-body assumption corrected: Editmode intentionally syncs previewbodies, only zero native steps is required. Driver follows actualSceneLateUpdate contract. Source/staticprep only until nextwindow.
