@@ -682,10 +682,6 @@ namespace Ailu::Editor
             }
             return true;
         }
-        AutomationValue CoordinatesValue(const Vector3f &value, u32 dimension)
-        {
-            return dimension == 2 ? ToAutomationValue(Vector2f(value.x, value.y)) : ToAutomationValue(value);
-        }
         AutomationValue Applied3D(const Physics3DBodySnapshot &value, u64 step)
         {
             const auto &body = value._description;
@@ -942,6 +938,11 @@ namespace Ailu::Editor
         if (kind != "raycast" && !overlap && !cast)
         {
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unsupported dimension/query kind");
+        }
+        if ((overlap && (arguments.contains("direction") || arguments.contains("max_distance") || arguments.contains("radius"))) ||
+            (!overlap && (arguments.contains("half_extents") || arguments.contains("rotation"))) || (!cast && arguments.contains("radius")))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Query fields do not match the selected kind");
         }
         Vector3f origin, direction, half_extents;
         float distance = 0, radius = 0;

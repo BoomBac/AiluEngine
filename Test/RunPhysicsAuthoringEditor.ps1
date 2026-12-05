@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $manifest_path,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string] $approved_shared_sha
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string] $approved_shared_sha,
+    [ValidateSet('m1', 'm2')][string] $milestone = 'm1'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\Scripts\Parallel\Peripheral.Common.ps1')
@@ -18,7 +19,7 @@ $session_path = Join-Path $manifest.project '.ailu\editor_session.json'
 if (Test-Path -LiteralPath $session_path) {
     throw 'Existing session must be audited; this launcher never overwrites an unknown session'
 }
-$run = Join-Path $manifest.tests ('m1-live-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssffff'))
+$run = Join-Path $manifest.tests ($milestone + '-live-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssffff'))
 NewDirectory $run
 $editor_path = Join-Path $manifest.binaries 'out\editor\bin\x64\debug\Editor.exe'
 $receipt = @{ result = 'RUNNING'; run = $run; project = $manifest.project; runtime = $manifest.runtime;

@@ -145,6 +145,9 @@ namespace
         Check(hit._success && hit._data.AsObject().at("hits").AsArray().size() == 1, "overlap must return entity identity");
         Check(scene.EditRevision() == revision && physics->GetStepCount() == step, "runtime queries must not advance or dirty Scene");
         query = Ray(3, epoch);
+        query["radius"] = AutomationValue("invalid cross-kind field");
+        Check(!AutomationPhysicsService::Query(&scene, query)._success, "ray cannot silently ignore cast-only fields");
+        query.erase("radius");
         query["direction"] = ToAutomationValue(Vector3f(0));
         Check(!AutomationPhysicsService::Query(&scene, query)._success, "zero direction rejected");
         query["direction"] = ToAutomationValue(Vector3f(std::numeric_limits<float>::infinity(), 0, 0));

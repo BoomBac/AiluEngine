@@ -83,9 +83,10 @@ def RunObservationChecks(request, run, manifest):
         completed = [event for event in snapshot["events"] if event["type"] == "s1_m2_force_calls"]
         assert len(completed) == 1 and completed[0]["step"] == 60 and completed[0]["payload"] == "60", completed
         assertions = [{"type": "physics_body_created", "dimension": 3, "entity_guid": force_guid, "expected": True},
-            {"type": "physics_velocity_near", "dimension": 3, "entity_guid": force_guid, "expected": [velocity, 0, 0], "tolerance": .0002},
+            {"type": "physics_velocity_near", "dimension": 3, "entity_guid": force_guid,
+                "expected": [velocity, 0, 0], "tolerance": .0002, "units": "m/s"},
             {"type": "physics_pose_near", "dimension": 3, "entity_guid": force_guid,
-                "expected": [100 + position, 100, 100], "tolerance": .0005}]
+                "expected": [100 + position, 100, 100], "tolerance": .0005, "units": "m"}]
         checked = Call("gameplay.assert", {"assertions": [Assertion(snapshot, item) for item in assertions]})
         assert checked["passed"], checked
         duplicate = Snapshot([force_guid, fixed_guid, moving_guid])
@@ -187,9 +188,10 @@ return fixture
                 while State()["entity_count"] != before["entity_count"]:
                     assert time.monotonic() < deadline, "normal transaction Undo cleanup timed out"
                     time.sleep(.05)
+                Call("scene.save")
             assert hashlib.sha256(scene_file.read_bytes()).hexdigest() == saved_hash, "existing saved Scene bytes changed"
             report["original_scene_sha256"] = saved_hash
-            report["cleanup"] = "standard Undo; saved Scene bytes unchanged"
+            report["cleanup"] = "standard Undo/save; saved Scene bytes unchanged"
         except Exception as error:
             report.update({"result": "FAIL", "cleanup_error": str(error)})
             raise
