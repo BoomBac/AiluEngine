@@ -2,13 +2,13 @@
 
 ## Current Milestone
 
-**M4 — PASS (2026-12-05); STOPPED AT M4.** All six residency/eviction criteria passed; M0–M3 remain accepted.
-Current implementation/evidence: m4-residency-eviction.md and m4-validation.md. Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`.
-Resumed HEAD424471d0; accepted M3 code31b5ffaa and identity e67b4185 were verified ancestors with only subsequent docs commits at resume.
-Initial local CMakePresets.json/untracked CMakeUserPresets.json and junctions are preserved/excluded from production. No reset/checkout or push.
-M5+ remains unread/unimplemented and USER HOLD. Current source, not old M2/M3 pause text below, is authoritative.
-New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M4_20261205_01/.
-Before replacing working output,538 reusable M3 inputs/binaries/configuration/suite files were frozen and hash-verified in baseline/freeze-receipt.json.
+**M5 — VALIDATED, LOCAL CHECKPOINT PENDING (2026-12-05); STOP AFTER M5.** M0–M4 remain accepted.
+Resumed HEAD `4f91456a`; M4 code `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017` is an ancestor; only Markdown committed afterward.
+Expanded-permission git status confirms only initial local CMakePresets.json dirty and CMakeUserPresets.json untracked; no source drift.
+Those environment files and existing junctions remain preserved/excluded. No reset/checkout/push.
+M5 scope/order/independent AC: m5-scene-asset.md. M6+ remains USER HOLD/unread/unimplemented.
+New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/.
+Actual M4 binaries/configuration/suite were frozen/hash verified there before working output replacement; M4 baseline/ contains M3 and was not reused as M4 identity.
 
 ## Baseline
 
@@ -33,16 +33,16 @@ Before replacing working output,538 reusable M3 inputs/binaries/configuration/su
 | M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
 | M3 | PASS | m3-validation.md; M3 final-native-acceptance.json; local code31b5ffaa |
 | M4 | PASS | m4-validation.md; Debug06, sealed25/25, GPU20cycles, Editor cold/hot, strict package + actual Player; STOP |
-| M5 | USER HOLD | Stop after M4; no authorization |
-| M6 | USER HOLD | Current stop boundary is M4 |
-| M7 | USER HOLD | Future work only; current stop boundary is M4 |
+| M5 | VALIDATED / CHECKPOINT PENDING | m5-validation.md; final Debug08 + sealed29/29/Scene156 + native08/09 + strict/Player08 |
+| M6 | USER HOLD | Current stop boundary is M5 |
+| M7 | USER HOLD | Future work only; current stop boundary is M5 |
 | M8 | USER HOLD | — |
 
 ## Decision Log
 
 | ID | Status | Decision |
 |---|---|---|
-| D01 | USER CONFIRMED | Sequential milestones; deliver and stop at M6. |
+| D01 | HISTORICAL | Sequential milestones; original A-stage stop at M6 is superseded by explicit per-milestone user holds/releases. |
 | D02 | PLAN | Database authoritative metadata; Registry sole current-version strong cache. |
 | D03 | PLAN | AssetRef pin / Handle identity / Ref exact snapshot / SoftAssetRef GUID. |
 | D04 | PLAN | Worker prepare, owner commit, unlocked callbacks, existing GPU protocol. |
@@ -54,6 +54,7 @@ Before replacing working output,538 reusable M3 inputs/binaries/configuration/su
 | D10 | USER APPROVED | M0 test prerequisite: add DerivedDataCache definition include to AssetMigrationSmoke; same header-hygiene adaptation for Shader in EngineRuntimeBaseSmoke. |
 | D11 | LOCAL ENVIRONMENT | AHT derives source root from executable ancestry; use a junction preserving that path while storing binary/cache data in F. No generator behavior changes. |
 | D12 | USER APPROVED 2026-12-04 | B01: clear legacy AnimationClipLibrary at existing drained runtime release boundary, before allocator destruction. M2 still removes/migrates this cache. |
+| D14 | USER CONFIRMED 2026-12-05 | Resume M5 only; independent acceptance then local checkpoint and STOP AT M5, no push/M6. |
 | D13 | USER APPROVED 2026-12-04 | B02: preserve valid engine/project shader source URI semantics in cook and strict delivery. Includes recipe/manifest checks so accepted packages match runtime source identity. |
 
 D12/D13 are the only M0 production-behavior exceptions, approved after concrete failures/source evidence and proposed minimum repairs were recorded in m0-baseline-audit.md.
@@ -126,32 +127,31 @@ Historical failures and rejected preflight evidence were preserved:
 
 ## Blockers
 
-No remaining M4 acceptance blocker. Failed Editor startup timeout remains unexplained/not reproduced by diagnostic retry; final normal cold/hot passed.
-Warnings and scope limitations are retained in m4-validation.md. This is not a universal no-hang, no-warning or leak-free result.
+No remaining implementation/native gate blocker. Source/diff/architecture review passed; independent aggregate/hash verification and local checkpoint sealing are in closeout.
+Editor07 startup RPC timeout recurred; root cause remains unconfirmed. Successful Editor08 retry is not a fix. GBV warnings and scoped coverage remain in m5-validation.md.
 
 ## Next Step
 
-STOP AT M4 after the local checkpoint and final sealed evidence recheck. Do not read/start M5+, push, or rebuild without a new reason/authorization.
-Preserve local isolation presets/junctions and all evidence. No M4 implementation WIP remains.
+Finish independent finalizer and local M5 checkpoint identity, then STOP AT M5. No push, M6 reading/implementation, new build or extra unaffected regression.
+Preserve both original local isolation presets/junctions and all evidence.
 
 ## Known Follow-ups
 
-README non-goals and future milestones remain out of scope. M4 implements residency, eviction and scoped version/fence safety, not Scene asset separation.
-Owner-side nonpreemptible handlers,22 reflection Type allocations, M2 OOM exclusions, GBV warnings, original Editor timeout, source/module isolation and
-scoped visual/concurrency coverage limits remain explicit in m4-validation.md. No performance/process-memory/physical-residency/global leak-free claim.
+M5 separates documents/instances and reuses restoration; it does not implement entity streaming/scheduling. Existing owner-side handler budget limits,
+22 reflection allocations, M2 OOM limits, GBV warnings, unresolved RPC timeout, module/source isolation and visual/concurrency limits remain in m5-validation.md.
+No performance/process-memory/physical-residency/global leak-free claim.
 
 ## Outcomes
 
-M0–M3 accepted outcomes remain recorded below and in their milestone validation reports. M4 all six acceptance criteria now PASS.
-Catalog metadata authority, Registry sole current cache, unified M3 pipeline and persisted identity remain; real demand and concrete snapshots now have separate ownership.
-M4 source/binary/evidence identities, failure history and independent review are consolidated in m4-validation.md and the new F-root final-native-acceptance.json.
+M0–M4 acceptance remains unchanged. All five M5 criteria and matching necessary gates complete; aggregate/checkpoint sealing in progress.
+Catalog authority, Registry sole current, existing pipeline/demand/fence contracts retained; registered document and runtime instances now have independent ownership.
+M5 report: m5-validation.md; current machine evidence: new M5 F-root final-native-acceptance.json (written by independent closeout verifier).
 
 ## Resume Protocol
 
-Read worktree AGENTS.md, README.md, this file, m4-residency-eviction.md and m4-validation.md; inspect git status/checkpoint/current owning source as needed.
-Recheck final-native-acceptance.json/checkpoint identity before making consequential current-state claims. Do not load all historical milestone details by default.
-Historical sections below preserve chronology and superseded statuses; they do not change the current M4 PASS/STOP boundary.
-Default to context restoration and STOP. Only new explicit authorization permits a future milestone; M5+ was not read/implemented in this execution.
+Read worktree AGENTS.md, README.md, this file, m5-scene-asset.md and m5-validation.md; inspect status/checkpoint/actual owning source as needed.
+Recheck final-native-acceptance.json and code-checkpoint.json identities before consequential claims. Do not load all historical milestones by default.
+Historical sections preserve chronology/superseded states; current execution is M5 only. Stop after M5 local checkpoint; new explicit authorization is required beyond M5.
 
 ## M1 decisions and outcome
 
@@ -322,3 +322,76 @@ Default to context restoration and STOP. Only new explicit authorization permits
 - Code checkpoint7d07a01c and identity-record commitb4e0351d remain unchanged; current final aggregate/report hashes were verified before writing docs.
 - This is documentation only: no production/test source changes, no build/native rerun, no M5 stage-file reading/implementation and no push.
 - Actual future M5 scope/AC must be read only after new explicit authorization. STOP AT M4 remains in force.
+
+### M5 authorized restoration — 2026-12-05
+
+- Read handoff first, worktree AGENTS, README/progress, M4 implementation/report and current M5; no M6+ files read.
+- Verified branch codex/asset-system-streaming, checkpoint ancestry, docs-only post-M4 history and no new source dirty changes.
+- Actual baseline: Scene handler currently builds ECS and Registry publishes Scene; SceneMgr cached LoadSnapshot<Scene>; Prefab Instantiate has separate restore code.
+- M5 order: pure Scene document mapping/IO → prepared instance dependencies and common serializer → explicit SceneMgr open/save/Play and consumer migration → focused regressions/Debug/native business/image/package gates → diff/architecture/evidence/checkpoint → STOP.
+- File ownership: entity_restore owns EntitySerializer.h/.cpp and PrefabSystem.cpp; scene_asset_core owns Scene AssetHandler/AssetLoader/AssetEditor/type resolver/ResourceMgr; m5_validation owns Test/CMake and new F-root baseline/runners; root owns Scene.h/.cpp, runtime/Editor consumers, plan/architecture and all build/deploy/native orchestration.
+- Interfaces agreed before edits. No dependent milestone parallelism, no concurrent build/deploy/native, no changes to M2/M3/M4 contracts.
+- Independent AC remain unchecked until matching M5 evidence. Historical M4 PASS is baseline only; every failure/limit will be preserved.
+
+### M5 first implementation and review — not accepted
+
+- Batch build01 failed only at VfxSceneSmoke duplicate local scene_manager declaration after Engine and focused Scene/Physics/GameUI binaries compiled; test migration fix pending build02. Original log/receipt retained.
+- First-binary focused SceneAssetSeparationSmoke PASS63 (quick-01), not final-source/native acceptance.
+- First-binary Physics3DSerialization passed document/scene/legacy groups then failed persisted Prefab Scene eager preparation: direct-handler fixture lacked registered Prefab dependency and Enum initialization; fixture is being migrated without removing identity/override assertions. Failure retained under physics-quick-01 and quick-01 documents.
+- Integration review repairs batched before next build: dirty-only MarkDirty editing state, legacy Save-All upgrade marker, every-occurrence type validation before dependency dedup, final whole-batch identity/revision consistency and document recheck before activation.
+- Play retains existing exact/procedural ECS clone semantics, reuses common runtime reset, independently rebuilds GPU caches and clears borrowed editor command queue; Ref ownership retires scenes through original render join. No per-resource GPU idle added.
+- Existing owning-source defects found by M5 rollback/clone review: ComponentManager partial allocation rows, Register disabled-state copy/move omission and Animator empty command sidecar insertion. Minimal repairs in those owners; focused allocation/disabled tests added; no claim of exhaustive engine OOM/UAF coverage.
+
+### M5 sealed build03 collection — not accepted
+
+- Full Debug02 and incremental Debug03 passed; current03 Engine af2e92418c6d7e7c59c6eb38cc01ffc13c553038243a4257d508b20abb6be218 / suite cbbc7e82b9192c00a425d173ef26ec5f38e2c30012d5c241ad405d773f7e6169.
+- Sealed03 completed29 checks with no source/binary drift:26 pass,3 fail. M5 CPU83 (including save listener dirty preservation and component fault3/postconstruction1/no size exclusions), Physics serialization7 groups, Residency183/Registry259/Registration52/Persistence111/Pipeline1224 and migration record/replay passed.
+- Failed Physics3DScene: first3 groups passed then CPU ModeRestore AV. Owning source traced new Play TLAS allocation to global uninitialized ResourceMgr cpu flag; repair uses actual source Scene render capability (no disabling native rendering).
+- Failed VfxScene: ordinary Unregister correctly refused Scene prepared demand, so metadata-only fixture reused still-resident row; adapt explicit intentional invalidation while asserting ordinary protection and retaining original payload/old-version checks.
+- Failed ScriptResourceDelivery: fixture edits runtime Scene then generic Save of registered document; adapt explicit capture SaveSceneDocument and retain closure assertions.
+- Retirement03 failed before cycles: test custom D3DDebugMessageCapture competed with RHI native-validation capture. Preserve failure, use a read-only InfoQueue1 observer when existing capture active; retain whole-run native report/GBV/error assertions. Missing fixture project database startup errors are also retained and fixture prereq repaired.
+- Normal actual Editor03 cold/hot PASS, normal exits0, no native ERROR/FATAL, Main180/Streaming2008, Play/Stop/Physics/scripts and3-frame FinalBlit/run. This is preliminary matching03 evidence; after source changes final acceptance requires current matching binaries.
+- User explicitly requested fewer intermediate builds: collect all remaining failures, batch source/test repairs, compile only after task native processes exit, then run final necessary checks.
+
+### M5 final matching gates — 2026-12-05
+
+- Final full Debug07 PASS; Engine1b45bc48b2bef976fd442a23f586587885a6469648b6495c3854b7259e50cf1c,
+  suite683946c3d45d67c2a4b2467db43b03de14156a9a68044387a5e26a782efb54ef; source/binary seal07 no drift.
+- Sealed29/29, Scene92, Physics serialization7/Scene8 groups, Registry259/Residency183/Registration52/Persistence111/Pipeline1224.
+- Actual retirement07 four runtime+four temporary scenes/16 GBVframes/errors0/warnings240; CPU lifecycle07 PASS.
+- Actual Editor08 cold/hot normal exits0, Main180/Streaming2008/Play/Physics/scripts1/1,599 GBVframes each/errors0/warnings270/271.
+  Two3-frame FinalBlit sequences and representatives actually viewed. HUD08 real composited GameView/800x450 image and label actually viewed,
+  original SampleHUD controls and enabled Controller preserved; scripts1/1/errors0/warnings270. Manifest precisely restored, no unrelated process touched.
+- Strict133assets/513files/6children/81shader closure static PASS (runtime=not_run). Separate actual current Player07 Play/first-frame/scripts1/1/normal exit0 PASS.
+- Full failures and limited claims are preserved in m5-validation.md, including final-binary Editor07 RPC timeout recurrence, HUD04 fixture failure,
+  retirement03/04 failures/test prerequisites, double-CRLF targeted build05 warning and all early build/CPU migration failures. No retry is called a root-cause fix.
+- User requested fewer intermediate builds; final native/package/review reuse final full07. No additional build unless a concrete source blocker appears.
+- Remaining: final diff/architecture review, independent aggregate/hash check, local checkpoint and identity-only docs; STOP AT M5/no push/no M6.
+
+### M5 closeout review blocker — not accepted
+
+Final entity/Prefab review found Refresh temporary probes retained prepared demand in a Scene-lifetime append-only vector. Final07 gates remain valid
+for their exact old identity but do not establish this missing lifetime property. No M5 PASS/checkpoint was claimed.
+Fix is batched before one necessary new full build: existing Scene bundle vector tags actual Prefab root consumers, replaces their ownership on Refresh,
+and releases after actual entity destruction; probes borrow one prepared union rather than append owners. Refresh preinstalls actual+incoming closure before
+mutation and narrows to effective closure on success; partial failure retains a bounded conservative latest union. No cache/count/global service is introduced.
+Add repeated-refresh/source-switch/actual-delete pin regression plus explicit nondefault Animator capture/save/load equality; then repeat matching necessary gates.
+No further intermediate compile; all prior07 and failed evidence stays untouched.
+
+### Final M5 matching acceptance — checkpoint pending
+
+- Batched full Debug08 PASS, Engine cd85dea6a2610cdd927c02f01dd29f2d9af6940352c6c438550f5f2c2b268c75;
+  official suite0ec9a4f83b49867ced4648899b4f922b215ff93a27963c1e559c5135df5a9905. No source edit/rebuild after this freeze.
+- Final validation08 29/29, Scene156, fault3/postconstruction1/no allocation-size exclusions; new actual Animator save/reload field equality and18 Refresh calls
+  pass real Registry demand baselines, source-switch/override/delete and Unpack+detached surviving consumer ownership. No public counter/use_count inference.
+- Retirement08 PASS4runtime+4temporary/16GBVframes/errors0/warnings240; CPU lifecycle08 PASS. Existing CPU join vs GPU fence boundaries retained.
+- Editor09 cold/hot each normal exit0/Main180/Streaming2008/Physics/scripts1/1/599GBVframes/errors0/warnings270/271; HUD09 normal exit0/239GBVframes/errors0/warnings270,
+  enabled original Controller/controls preserved and actual M5 Text lifecycle1/1. Precise plugin manifest restore and process-local free port9249 isolation.
+- Actual cold77/78/79 and hot70/71/72 FinalBlit transport/nonuniform pixels pass; representative originals actually viewed. HUD800x450 original viewed;
+  actual Player1600x900 original first-frame viewed. Frame differences are not a cold/hot pixel-equivalence or exhaustive animation conclusion.
+- Strict08 CPU cook/static verification133assets/513files/6children/81shader closure PASS; separate actual current Player08 Play/first-frame/scripts1/1/normal exit0 PASS.
+  Eight exact desktop pins reverified, author-source isolation remains unconfirmed; module guard/native features/assertions retained.
+- Root/core/entity/test source and architecture review passed; git diff checks clean; no third-party/M6+ edits. Original two local preset dirty changes excluded.
+- Remaining closeout: independent finalizer08 over exact reviewed source/docs and evidence; save local code checkpoint, identity-only docs and final recheck. STOP AT M5/no push.
+
+- Closeout verifier parameter calibration preserved in final-verification-failure.json:8 exact desktop DLL pins permitted, but final Player actually observed3 MacType modules (Sogou5 unused). Source/native guards/results unchanged. Actual3 identities plus observation/config sealed by driver-inputs-09.json; original26 driver08 inputs unchanged. No new build/native rerun.

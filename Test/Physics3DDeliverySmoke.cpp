@@ -214,13 +214,15 @@ int main(int argc, char **argv)
                 AssetLoadContext context;
                 context._resource_mgr = &resources;
                 const auto record = Test::ReadFixtureRecord(project_root / "Assets/Scenes/JoltDelivery.almap",
-                                                            "project://Scenes/JoltDelivery.almap", SceneManagement::Scene::StaticType());
+                                                            "project://Scenes/JoltDelivery.almap", SceneAssetDocument::StaticType());
                 context._record = &record;
                 context._storage = &resources.Storage();
                 context._system_path = (project_root / "Assets/Scenes/JoltDelivery.almap").wstring();
                 auto asset = Test::LoadFixtureCandidate(static_cast<IAssetHandler &>(handler), context);
                 Check(static_cast<bool>(asset), "Load shared scene asset through production SceneAssetHandler");
-                auto *scene = std::dynamic_pointer_cast<SceneManagement::Scene>(asset._object).get();
+                const auto document = std::dynamic_pointer_cast<SceneAssetDocument>(asset._object);
+                const auto instance = document ? SceneManagement::SceneMgr::InstantiateDocument(*document, false) : nullptr;
+                auto *scene = instance.get();
                 Check(scene != nullptr, "Scene asset type");
                 scene->EnablePhysics3D(runtime);
                 scene->SetPhysics3DSimulating(true);

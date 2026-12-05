@@ -2038,3 +2038,13 @@ add_custom_command(TARGET AssetResidencySmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets AssetResidencySmoke)
 add_custom_target(asset_system_m4_acceptance_targets DEPENDS asset_system_m3_acceptance_targets AssetResidencySmoke)
+
+# M5 document/instance separation and the shared entity restore boundary, with explicit F-drive fixtures.
+add_executable(SceneAssetSeparationSmoke EXCLUDE_FROM_ALL SceneAssetSeparationSmoke.cpp)
+ailu_configure_test_target(SceneAssetSeparationSmoke)
+add_custom_command(TARGET SceneAssetSeparationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SceneAssetSeparationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets SceneAssetSeparationSmoke)
+add_custom_target(asset_system_m5_acceptance_targets DEPENDS asset_system_m4_acceptance_targets SceneAssetSeparationSmoke
+    Physics3DSerializationSmoke Physics3DSceneSmoke Physics3DRetirementSmoke VfxSceneSmoke GameUIRuntimeSmoke)

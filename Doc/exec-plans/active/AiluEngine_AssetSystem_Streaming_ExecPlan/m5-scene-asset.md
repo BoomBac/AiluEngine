@@ -60,12 +60,58 @@ SceneMgr 能创建空 Scene + scene-level metadata，调用 `InstantiateEntities
 
 ## Validation / Acceptance Criteria
 
-- [ ] CPU-only Load<SceneAssetDocument> 不创建 GraphicsContext resource/ECS/script/physics，也不加载实体 Mesh/Material；旧 `.almap` header 可读且 GUID 不变。
-- [ ] 同一 document 创建两个 Scene，修改/销毁一个不影响另一实例，GUID 各自在本 Scene 解析；render retirement 正确。
-- [ ] 原场景、Prefab（包含 local identity/override、嵌套层级、disabled components）、Script/Animation/Physics/HUD/Environment/2D round-trip 基线通过；场景保存再加载一致，dirty/save 与 Play/Simulate/temporary scene 工作流保持。
-- [ ] subset 实例化只创建指定组及必需父，失败不污染其他实体或 GUID index；serializer 不发同步 Load；没有复制第二套 component restore switch。
-- [ ] Editor 打开/Play enter-exit/Player strict boot、frame capture/visual smoke 和 BuildGraph CPU-only closure 通过；无 `Load<Scene>` 的旧缓存路径；build-debug PASS。
+- [x] CPU-only Load<SceneAssetDocument> 不创建 GraphicsContext resource/ECS/script/physics，也不加载实体 Mesh/Material；旧 `.almap` header 可读且 GUID 不变。
+- [x] 同一 document 创建两个 Scene，修改/销毁一个不影响另一实例，GUID 各自在本 Scene 解析；render retirement 正确。
+- [x] 原场景、Prefab（包含 local identity/override、嵌套层级、disabled components）、Script/Animation/Physics/HUD/Environment/2D round-trip 基线通过；场景保存再加载一致，dirty/save 与 Play/Simulate/temporary scene 工作流保持。
+- [x] subset 实例化只创建指定组及必需父，失败不污染其他实体或 GUID index；serializer 不发同步 Load；没有复制第二套 component restore switch。
+- [x] Editor 打开/Play enter-exit/Player strict boot、frame capture/visual smoke 和 BuildGraph CPU-only closure 通过；无 `Load<Scene>` 的旧缓存路径；build-debug PASS。
 
 ## Outcomes / Next
 
-Scene description 与 instance 分离，普通场景行为不变。M6 验收资产重构，M7 才在此基础上实现 runtime streaming。
+Scene description 与 instance 分离，普通场景行为不变。当前只验收 M5；完成本地 checkpoint 后停止。后续阶段保持 USER HOLD。
+
+## Architecture Constraints / Target Outcome / Current Milestone
+
+M5 only is authorized. Preserve Catalog owner-only metadata, Registry sole current, M3 single-flight and M4 residency/retirement.
+No entity streaming strategy/scheduler, M6 cleanup/diagnostics or unrelated redesign. Preserve GUID/URI/type string Scene and format 4.
+Historical restoration baseline: handler published Scene ECS. M5 now publishes pure documents and uses shared instance restoration; current evidence is in m5-validation.md.
+Target outcome is all five independent AC above passing on matching new M5 binaries/evidence.
+
+## Milestones / Progress / Implementation Order
+
+Single independent milestone M5 (not split into acceptance stages):
+1. Pure document runtime type mapping and Scene handler IO; separate load-time demand from retained Build closure metadata.
+2. Prepared transaction-owned asset set; common entity preflight/shell/restore/hierarchy/rollback and symmetric explicit instance capture; Prefab reuse.
+3. SceneMgr owns independent instances/document pin+snapshot; eager open prepares closure once, explicit editing-instance save, Play/temporary/retirement migration.
+4. Preserve original assertions in migrated tests; add CPU document/no-dependency and two-instance/subset/failure tests; batch Debug then matching native Editor/Player/captures/BuildGraph.
+5. Review source/diff/architecture, seal identities/failures/limits, save local checkpoint; stop at M5 without push.
+
+## Decision Log
+
+- EntitySerializer borrows a ResolvedAssetSet prepared at explicit owner scene/Prefab boundary; it never performs IO/Catalog queries/new pin acquisition.
+- Prepared asset demand belongs to concrete runtime instance/transaction, not registered document or a second system current cache.
+- Pure document keeps full persisted dependencies for Build closure, while document loading does not eagerly load or pin ECS resource closure.
+- Scene mutation batches collapse structural/edit revision changes; rollback removes only newly created entities and restores revision/dirty state.
+
+## Surprises & Discoveries
+
+Ordinary sandbox Git worktree inspection cannot enter this external worktree; expanded-permission access confirms status.
+M4 documents correctly describe residency only; Scene document/instance separation is genuinely new M5 work.
+
+## Validation
+
+Final build08 PASS; sealed validation08 29/29 (Scene156); retirement08 4 runtime+4 temporary; Editor09 cold/hot and HUD09; strict133/513 and real Player08 normal exit0.
+See m5-validation.md for exact source/binary/input identities, independent layers, actual visual observations, failed attempts and limitations. Final checkpoint sealing follows source review.
+
+## Known Follow-ups / Outcomes / Resume Protocol
+
+M5 implementation and necessary matching gates complete; final aggregate/checkpoint closeout in progress. Read README/progress/this file, current source/diff and M5 evidence on resume. Preserve all prior M4 failures/limits.
+M6+ stays unread/unimplemented. Complete only M5, save local checkpoint and stop; never push.
+
+### Final review correction — prepared Prefab lifetime
+
+Before acceptance, review found temporary Refresh probes accumulated Scene-lifetime prepared bundles. Existing bundle ownership now tags actual entities,
+sharing group Ref/bindings rather than duplicating pin controls. Initial restore installs under its rollback guard; Refresh preinstalls actual+incoming closure,
+borrows it for probes, and narrows actual surviving consumers on success. Actual destruction releases demand; detached/Unpack consumers remain alive.
+Partial Refresh failure keeps a bounded latest conservative union, not accumulated history. Narrow refresh/deletion/detach and Animator roundtrip checks are
+batched with the fix in successful final Debug08 and matching native08/09 identity. Earlier07 passes are preserved preliminary evidence only.

@@ -126,22 +126,35 @@ namespace
         IAssetHandler &handler = implementation;
         AssetLoadContext context;
         context._resource_mgr = &resources;
-        const auto record = Test::ReadFixtureRecord(path, "project://physics.almap", Scene::StaticType());
+        const auto record = Test::ReadFixtureRecord(path, "project://physics.almap", SceneAssetDocument::StaticType());
         context._record = &record;
         context._storage = &resources.Storage();
         context._system_path = path;
-        return Test::LoadFixtureCandidate(handler, context);
+        auto result = Test::LoadFixtureCandidate(handler, context);
+        if (result)
+        {
+            const auto document = std::dynamic_pointer_cast<SceneAssetDocument>(result._object);
+            result._object = document ? SceneMgr::InstantiateDocument(*document, false, &result._error) : nullptr;
+        }
+        if (!result)
+        {
+            std::cerr << "Scene fixture load failed path=" << PathUtils::ToUtf8(path) << " error=" << result._error << '\n';
+        }
+        return result;
     }
     void SaveScene(ResourceMgr &resources, const AssetLoadResult &asset, const Path &path)
     {
         AssetRecord record;
         record._guid = asset._document_guid;
         record._uri = "project://physics.almap";
-        record._type = Scene::StaticType();
+        record._type = SceneAssetDocument::StaticType();
         record._name = asset._name;
         AssetSaveContext context;
         context._record = &record;
-        context._snapshot = asset._object;
+        const auto scene = std::dynamic_pointer_cast<Scene>(asset._object);
+        auto document = MakeRef<SceneAssetDocument>();
+        Check(scene && EntitySerializer::BuildSceneDocument(*scene, *document), "capture explicit physics Scene instance");
+        context._snapshot = document;
         context._storage = &resources.Storage();
         context._database = &resources.Database();
         context._registry = &resources.GetAssetRegistry();
@@ -457,8 +470,13 @@ namespace
         save._storage = &resources.Storage();
         save._database = &resources.Database();
         save._registry = &resources.GetAssetRegistry();
-        save._system_path = root / "prefab.alasset";
+        save._system_path = ResourceMgr::GetResSysPath(prefab_record._uri);
         Check(Test::WriteFixtureDocument(save._system_path, handler.Save(save)), "production Prefab Save");
+        const auto registered_prefab = resources.Authoring().RegisterDocument(prefab_record._uri, PrefabAssetDocument::StaticType());
+        Check(registered_prefab._success && registered_prefab._guid == prefab_record._guid,
+              "register mounted persistent Prefab identity before Scene eager dependency preparation");
+        const auto published_prefab = resources.Load<PrefabAssetDocument>(prefab_record._guid);
+        Check(published_prefab.IsResolved(), "persistent Scene Prefab dependency loads through the unified pipeline");
         AssetLoadContext load;
         load._resource_mgr = &resources;
         load._record = &prefab_record;
@@ -753,6 +771,7 @@ int main(int argc, char **argv)
     ProjectManager::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Enum::InitTypeInfo();
     Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     const String selected = argc > 1 ? argv[1] : "all";

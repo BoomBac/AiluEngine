@@ -1,3 +1,4 @@
+#include "Scene/EntitySerializer.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetDocument.h"
@@ -48,7 +49,10 @@ namespace
         auto part = relative.begin();
         if (part == relative.end() || *part == "..") return false;
         const String milestone = part->string();
-        if (!milestone.starts_with("M2-") && milestone != "M3-20261204") return false;
+        if (!milestone.starts_with("M2-") && milestone != "M3-20261204" && milestone != "AssetSystemStreaming_M5_20261205_01")
+        {
+            return false;
+        }
         ++part;
         return part != relative.end() && *part != "..";
     }
@@ -215,9 +219,10 @@ int main(int argc, char **argv)
     {
         if (argc != 2) throw std::runtime_error("usage: VfxSceneSmoke <fresh-isolated-project-root>");
         const fs::path root = fs::absolute(argv[1]).lexically_normal();
-        const fs::path artifact_root = L"F:\\AiluEngine\\TestArtifacts\\VFX";
+        const fs::path artifact_root = root.generic_string().find("AssetSystemStreaming_M5_20261205_01") != String::npos
+            ? fs::path(L"F:/AiluEngine/TestArtifacts") : fs::path(L"F:/AiluEngine/TestArtifacts/VFX");
         Require(IsUnderArtifactRoot(root, artifact_root),
-                "fixture root must stay under a dedicated M2 or M3-20261204 artifact path");
+                "fixture root must stay under the dedicated VFX milestone or AssetSystemStreaming M5 artifact path");
         Require(!fs::exists(root), "each VfxSceneSmoke run requires a fresh fixture root");
         fs::create_directories(root / "Engine");
         fs::create_directories(root / "project" / "Assets");
@@ -320,12 +325,15 @@ int main(int argc, char **argv)
         disabled_emitter_component._play_on_awake = true;
         disabled_emitter_component._auto_destroy = true;
 
-        const AssetOperationResult scene_created = resources.Authoring().CreateAndSave(scene_uri, authored_scene);
+        auto authored_document = MakeRef<SceneAssetDocument>();
+        Require(SceneManagement::EntitySerializer::BuildSceneDocument(*authored_scene, *authored_document), "capture explicit VFX Scene instance");
+        const AssetOperationResult scene_created = resources.Authoring().CreateAndSave(scene_uri, authored_document);
         Require(scene_created._success && !scene_created._guid.IsEmpty(), "SceneAssetHandler saves persistent VFX components");
         const Guid scene_asset = scene_created._guid;
         const Guid scene_guid = scene_asset;
         Require(resources.ReloadAsset(scene_asset), "CPU-only SceneAssetHandler reloads the saved scene from disk");
-        scene = resources.GetRef<SceneManagement::Scene>(scene_asset);
+        SceneManagement::SceneMgr &scene_manager = SceneManagement::SceneMgr::Get();
+        scene = scene_manager.OpenScene(scene_uri);
         bool has_transform_system = false;
         bool has_render_data_system = false;
         u32 cpu_scene_system_count = 0u;
@@ -362,7 +370,7 @@ int main(int argc, char **argv)
         Require(loaded_auto_component != nullptr && loaded_auto_component->_asset_guid == auto_vfx_guid && loaded_auto_component->_auto_destroy,
                 "Scene save/reload retains one-shot asset identity and explicit auto-destroy policy");
 
-        const AssetHandle<SceneManagement::Scene> scene_handle = resources.GetAssetHandle<SceneManagement::Scene>(scene_guid);
+        const AssetHandle<SceneAssetDocument> scene_handle = resources.GetAssetHandle<SceneAssetDocument>(scene_guid);
         const auto header_dependencies = resources.GetAssetRegistry().GetDependencies(scene_handle);
         Require(HasDependency(header_dependencies, main_vfx_guid) && HasDependency(header_dependencies, auto_vfx_guid) &&
                     HasDependency(header_dependencies, disabled_emitter_guid),
@@ -400,9 +408,8 @@ int main(int argc, char **argv)
                     if (disabled_type.IsString() && StringView(disabled_type.GetString()) == "VfxComponent") persisted_disabled_state = true;
         }
         Require(persisted_main_vfx && persisted_disabled_state, "scene document explicitly persists component presence and disabled state");
-        Require(resources.Authoring().Save(scene_asset), "loaded Scene saves again without adding runtime-only values");
+        Require(scene_manager.SaveScene(*scene), "loaded Scene saves again without adding runtime-only values");
 
-        SceneManagement::SceneMgr &scene_manager = SceneManagement::SceneMgr::Get();
         scene_manager.OpenTemporaryScene(scene);
         ECS::VfxSystem *vfx_system = scene->GetRegister().GetSystem<ECS::VfxSystem>();
         Require(vfx_system != nullptr && ResourceMgr::Get().IsCpuOnly(), "active CPU scene owns one VfxSystem independent of rendering");
@@ -636,6 +643,12 @@ int main(int argc, char **argv)
         const u64 scene_revision_before_metadata_resolution = scene->EditRevision();
         const u64 scene_asset_revision_before_metadata_resolution = resources.Authoring().EditState(scene_asset)._revision;
         resources.Unregister(main_vfx_guid);
+        Require(resources.Database().Find(main_vfx_guid) && resources.GetRef<VfxAsset>(main_vfx_guid).get() == retired_asset_snapshot.get(),
+                "ordinary Unregister preserves a VFX asset still required by the prepared Scene dependency owner");
+        // This fixture deliberately invalidates the identity to exercise metadata-only reloading; it is not eviction.
+        resources.Unregister(main_vfx_guid, true);
+        Require(!resources.Database().Find(main_vfx_guid) && !resources.GetRef<VfxAsset>(main_vfx_guid),
+                "explicit fixture invalidation removes identity/current while its retired exact snapshot remains owned");
         const auto metadata_asset = resources.Authoring().RegisterDocument(main_vfx_uri, VfxAsset::StaticType());
         Require(metadata_asset._success && !resources.GetRef<VfxAsset>(main_vfx_guid) && resources.Database().Find(main_vfx_guid)->_type == VfxAsset::StaticType(),
                 "the owning ResourceMgr can register a CPU VFX metadata row without an instantiated object");
@@ -836,7 +849,7 @@ int main(int argc, char **argv)
                 "runtime controls leave component values untouched while explicit VFX reload advances asset tokens");
         require_scene_revisions("StopDrain, Restart, StopClear, and Restart controls", scene_revision_after_budget_authoring,
                                 scene_asset_revision_after_budget_authoring);
-        Require(resources.Authoring().Save(scene_asset), "saving a Scene during playback persists component settings, not runtime particles");
+        Require(scene_manager.SaveScene(*scene), "saving a Scene during playback persists component settings, not runtime particles");
 
         const ECS::Entity component_only_entity = scene->AddObject("ComponentRemoval");
         scene->GetRegister().AddComponent<ECS::VfxComponent>(component_only_entity)._asset_guid = main_vfx_guid;

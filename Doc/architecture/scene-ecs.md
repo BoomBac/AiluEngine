@@ -283,9 +283,8 @@ The component identity strings remain `Ailu.ECS.CRigidBody` and `Ailu.ECS.CColli
 
 ## Retired Play scene ownership
 
-SceneMgr owns its raw retired runtime Scene until ReleaseRetiredRuntimeScene deletes it. RenderPipeline invokes this boundary
-after joining any previous render recording and clearing the temporary scene reference. Clearing the pointer alone would leak
-the runtime Scene and its component/material owners. CPU scene deletion does not imply GPU completion: existing RHI packets
+SceneMgr owns runtime and retired Scenes with Ref. RenderPipeline invokes ReleaseRetiredRuntimeScene after joining any previous
+render recording and clearing the temporary scene reference; clearing the owning retirement containers then releases Scene and component/material owners. CPU scene deletion does not imply GPU completion: existing RHI packets
 and resource retirement retain native allocations until their submission fences complete.
 
 ## Independent Scene render preparation
@@ -294,3 +293,24 @@ Scene::PrepareForRender is an owner-thread boundary for an independently owned S
 render-data phases, refreshes render transforms/bounds/acceleration data, and flushes completed entity work. It does not run scripts, advance
 the application/game clock, update Scene cameras or change Camera statics. VFX preview uses this boundary after bounded fixed-step simulation;
 ordinary SceneMgr gameplay scheduling retains its existing LateUpdate order. The owner keeps completed Scene state stable through capture recording.
+
+
+## Scene asset and independent instances
+
+SceneAssetDocument is the registered persistent asset; Scene is an independent ECS instance with its own GUID index, revisions, systems/worlds and GPU caches.
+SceneMgr owns opened editing instances plus their document identity pins/exact immutable document snapshots. InstantiateDocument can create multiple independent
+instances from one document. Hot reload publishes document data only; it cannot silently overwrite running or dirty editing state.
+EntitySerializer::BuildSceneDocument captures a specified instance; InstantiateEntities preflights and restores full or subset documents from a borrowed
+ResolvedAssetSet. Required parents must be in the subset or already valid in the target Scene; incomplete strict subsets fail before mutation. Eager legacy
+loads retain GUID/hierarchy repair rules in memory, and legacy format normalization remains dirty for the next explicit Save All upgrade.
+
+MarkDirty on an owned editing instance records document edits even when no edit-revision increment accompanies a property edit. Only an explicit successful
+SceneMgr save acknowledges the captured instance; Play cannot save over the source document. Editing instances and Registry documents have separate lifetimes.
+Play still clones the current editing snapshot, including unsaved values, exact retired asset versions and procedural resources. It reuses the common component
+runtime reset, retains disabled component states, creates independent GPU scene buffers/caches, and does not copy borrowed editor command pointers.
+Simulate and temporary Prefab workflows keep their original owners and explicit mutation/save boundaries. Eager Scene loading and subset test APIs do not
+constitute a product entity-streaming scheduler.
+
+Prefab restoration bundles are associated with actual live entity handles in the existing Scene ownership collection. Refresh replaces these consumer entries;
+shared group ownership survives Unpack or reparenting until every relevant actual consumer is destroyed. Temporary restore probes borrow the prepared union
+without becoming Scene-lifetime demand. Failed partial Refresh may conservatively retain its latest current+incoming union until another refresh/deletion.

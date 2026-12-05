@@ -1612,7 +1612,7 @@ return script
                         {
                             break;
                         }
-                        if (record._sub_asset || record._type != SceneManagement::Scene::StaticType())
+                        if (record._sub_asset || record._type != SceneAssetDocument::StaticType())
                         {
                             continue;
                         }

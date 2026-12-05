@@ -147,6 +147,7 @@ namespace Ailu
                                       EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
         AssetLoadStatus QueryLoad(AssetLoadTicket ticket) const;
         void CancelLoad(AssetLoadTicket ticket);
+        AssetLoadStatus WaitLoad(AssetLoadTicket ticket);
         void ReleaseLoad(AssetLoadTicket ticket);
         void SetLoadBudget(AssetLoadBudget budget);
         AssetLoadDiagnostics LoadDiagnostics() const;

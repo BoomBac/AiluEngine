@@ -1044,3 +1044,12 @@ authoring view. Defaults preserve the current scene/environment/shading policy. 
 lighting, so actual meshes still provide occlusion and soft-particle depth. The exposure override supplies `exp2(exposure_ev)` to the existing
 ToneMapping stage; it does not multiply VFX color in a separate preview shader. VFX preview uses an owned-Scene capture request through the
 same Renderer/RenderFeature/RenderGraph path, with camera, seed, exposure, AA and resolution fixed in the capture metadata.
+
+
+## Independent Scene asset instances
+
+Registered Scene assets are pure SceneAssetDocument data. SceneMgr creates each eager instance independently after preparing its resource closure; Renderer
+continues consuming normal ScenePrimitive/ViewRenderData and does not load Scene documents or inspect streaming state. Play retains the current editing
+snapshot's exact/procedural bindings but rebuilds its own Mesh/BLAS/TLAS caches rather than sharing mutable Scene GPU buffers. Clearing caches sets the new
+instance dirty so normal owner update rebuilds them. SceneMgr's Ref-owned retirement queues stay alive through RenderPipeline's previous-recording join;
+clearing CPU owners never substitutes for the existing native-resource fence retirement.

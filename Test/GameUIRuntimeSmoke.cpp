@@ -1,3 +1,4 @@
+#include "Scene/EntitySerializer.h"
 #include "AssetHandlerFixture.h"
 // M1 acceptance smoke: WidgetAsset instances owned by GameUIService render into the dedicated
 // game output surface, are isolated from each other, and are released with their scene.
@@ -1204,11 +1205,13 @@ return HUDController
         AssetRecord record;
         record._guid = Guid(kSceneAssetGuidText);
         record._uri = scene_path;
-        record._type = SceneManagement::Scene::StaticType();
+        record._type = SceneAssetDocument::StaticType();
         record._name = scene->Name();
         AssetSaveContext save_context;
         save_context._record = &record;
-        save_context._snapshot = scene;
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        Require(SceneManagement::EntitySerializer::BuildSceneDocument(*scene, *scene_document), "capture explicit HUD fixture Scene");
+        save_context._snapshot = scene_document;
         save_context._system_path = scene_system_path;
         save_context._storage = &ResourceMgr::Get().Storage();
         save_context._database = &ResourceMgr::Get().Database();

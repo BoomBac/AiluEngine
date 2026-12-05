@@ -4,6 +4,8 @@
 
 #include "Entity.h"
 #include <unordered_map>
+#include <algorithm>
+#include <stdexcept>
 
 namespace Ailu
 {
@@ -55,9 +57,27 @@ namespace Ailu
                 AL_ASSERT(entity != kInvalidEntity);
                 AL_ASSERT(!_lut.contains(entity));
                 AL_ASSERT(_comps.size() == _entities.size());
+                // Reserve the parallel identity array before constructing a component or installing its lookup row.
+                if (_entities.size() == _entities.capacity())
+                {
+                    const size_t max_capacity = _entities.max_size();
+                    if (_entities.size() == max_capacity)
+                        throw std::length_error("Component entity capacity exhausted");
+                    const size_t growth = _entities.capacity() <= max_capacity / 2u ? _entities.capacity() * 2u : max_capacity;
+                    _entities.reserve(std::max(_entities.size() + 1u, growth));
+                }
                 _comps.emplace_back(std::forward<Args>(args)...);
-                u64 index = _comps.size() - 1;
-                _lut[entity] = index;
+                const u64 index = _comps.size() - 1u;
+                try
+                {
+                    _lut.emplace(entity, index);
+                }
+                catch (...)
+                {
+                    _comps.pop_back();
+                    throw;
+                }
+                // Entity is an integer and capacity was reserved; this cannot allocate or throw after lookup publication.
                 _entities.emplace_back(entity);
                 return _comps.back();
             }

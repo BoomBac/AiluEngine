@@ -6,12 +6,14 @@
 #include "RHI/DX12/D3DContext.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
+#include "Render/GraphicsPipelineStateObject.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <d3d12sdklayers.h>
 #include <filesystem>
 #include <fstream>
@@ -105,6 +107,9 @@ namespace
         auto state = std::make_shared<BorrowState>();
         ReleaseGate release_gate{state};
         const auto main_thread = std::this_thread::get_id();
+        // EndFrame normally drains initial shader notifications. Settle them before inserting an intentionally blocked callback.
+        GraphicsContext::Get().ProcessPendingShaderUpdates();
+        Require(!GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles(), "Initial shader notifications must settle before the retirement gate");
         auto command = CommandBufferPool::Get("Physics3D retired Scene borrow");
         command->RecordNativeCallback([state, borrowed_scene, entity, &runtime, main_thread](RHICommandBuffer *)
         {
@@ -139,8 +144,8 @@ namespace
         application.NotifyRender();
         const auto enter_deadline = Clock::now() + std::chrono::seconds(5);
         while (!state->_entered.load() && Clock::now() < enter_deadline) std::this_thread::yield();
-        Require(state->_entered.load() && state->_worker_thread.load() && state->_valid_before.load(),
-                "Native callback did not enter on the real render worker with a live Scene/body");
+        Require(state->_entered.load() && state->_worker_thread.load() && state->_valid_before.load() && !state->_finished.load(),
+                "Native callback must be live and held on the real render worker before retirement begins");
 
         retire();
         state->_retire_sequence.store(state->_sequence.fetch_add(1u) + 1u);
@@ -183,6 +188,9 @@ int wmain(int argc, wchar_t **argv)
     bool initialized = false, log_initialized = false;
     std::atomic<u32> d3d_errors{0u};
     Microsoft::WRL::ComPtr<ID3D12InfoQueue> debug_queue;
+    Microsoft::WRL::ComPtr<ID3D12InfoQueue1> debug_observer;
+    DWORD debug_callback_cookie = 0u;
+    bool debug_callback_registered = false;
     std::unique_ptr<RHI::DX12::D3DDebugMessageCapture> debug_capture;
     std::filesystem::path directory;
     std::ofstream summary;
@@ -199,14 +207,21 @@ int wmain(int argc, wchar_t **argv)
         Require(!std::filesystem::exists(directory / L"retirement.csv") && !std::filesystem::exists(directory / L"summary.txt") &&
                 !std::filesystem::exists(directory / L"Smoke.ailuproject") && !std::filesystem::exists(directory / L"EngineConfig.json"),
                 "Refusing to overwrite retirement evidence");
-        std::filesystem::create_directories(directory);
+        std::filesystem::create_directories(directory / L"Assets");
+        std::filesystem::create_directories(directory / L"Library");
+        Require(!std::filesystem::exists(directory / L"Library/AssetDatabase.json"), "Refusing to overwrite the fixture asset database");
+        {
+            std::ofstream database(directory / L"Library/AssetDatabase.json");
+            database << R"({"assets":[]})";
+            Require(database.good(), "Write valid empty project Catalog fixture before normal Application startup");
+        }
         std::filesystem::current_path(directory);
         Application::SetAppCachePath((directory / L"Cache").wstring());
         const auto project = directory / L"Smoke.ailuproject", config = directory / L"EngineConfig.json";
         std::ofstream(project) << R"({"_file_version":1,"_project_name":"Physics3D Retirement Smoke",
             "_project_guid":"e95e3ca7-1551-4c0d-b03e-b060f83c828c"})";
         std::ofstream(config) << R"({"None":0,"Default":1,"ShadowCaster":2,"All":4294967295,
-            "MaxRenderObjectPerTask":512,"isMultiThreadRender":false,"enable_graphics_job":false,
+            "MaxRenderObjectPerTask":512,"isMultiThreadRender":true,"enable_graphics_job":true,"_enable_async_pso_compilation":true,
             "_enable_d3d12_debug_layer":true,"_enable_rdc":false,"_enable_pix":false})";
         summary.open(directory / L"summary.txt");
         LogMgr::Init();
@@ -232,12 +247,29 @@ int wmain(int argc, wchar_t **argv)
         Require(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&debug_queue))), "D3D12 debug-message queue is unavailable");
         debug_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, false);
         debug_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, false);
-        debug_capture = std::make_unique<RHI::DX12::D3DDebugMessageCapture>(device,
-            static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).DebugMessagePreservation(),
-            [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *context)
+        const auto observe_errors = [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *context)
+        {
+            if (severity <= D3D12_MESSAGE_SEVERITY_ERROR)
             {
-                if (severity <= D3D12_MESSAGE_SEVERITY_ERROR) static_cast<std::atomic<u32> *>(context)->fetch_add(1u);
-            }, &d3d_errors);
+                static_cast<std::atomic<u32> *>(context)->fetch_add(1u);
+            }
+        };
+        const char *validation_report = std::getenv("AILU_D3D12_VALIDATION_REPORT");
+        if (validation_report != nullptr && *validation_report != '\0')
+        {
+            // NativeValidation owns the preservation lease and full lifecycle report. Observe without changing its queue/filter state.
+            Require(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&debug_observer))),
+                    "NativeValidation retirement acceptance requires the read-only InfoQueue1 callback observer");
+            Require(SUCCEEDED(debug_observer->RegisterMessageCallback(observe_errors, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS,
+                                                                      &d3d_errors, &debug_callback_cookie)),
+                    "Register independent retirement error observer while preserving NativeValidation capture");
+            debug_callback_registered = true;
+        }
+        else
+        {
+            debug_capture = std::make_unique<RHI::DX12::D3DDebugMessageCapture>(device,
+                static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).DebugMessagePreservation(), observe_errors, &d3d_errors);
+        }
         std::ofstream report(directory / L"retirement.csv");
         report << "kind,iteration,worlds_before_retire,worlds_retained,worlds_after_join,bodies_before,bodies_in_retired_callback,"
                   "steps_before,steps_in_retired_callback,retire_sequence,callback_read_sequence,render_return_sequence,render_wait_ms,worker_thread\n";
@@ -293,17 +325,29 @@ int wmain(int argc, wchar_t **argv)
                 }, "temporary", iteration, report);
             }
             GraphicsContext::Get().WaitForGpu();
-            debug_capture->Poll();
+            if (debug_capture)
+            {
+                debug_capture->Poll();
+            }
             Require(d3d_errors.load() == 0u, "D3D12 ERROR/CORRUPTION observed during retirement");
             summary << "runtime_retirements=" << iterations << "\ntemporary_retirements=" << iterations
                     << "\nremaining_active_worlds=" << runtime->GetWorldCount() << "\nD3D12_ERROR_CORRUPTION=" << d3d_errors.load()
                     << "\nJolt_sdk_errors=" << Physics3DRuntime::GetSdkErrorCount()
-                    << "\ndebug_transport=" << debug_capture->Transport()
+                    << "\ndebug_transport=" << (debug_capture ? debug_capture->Transport() : "info_queue_callback_observer_with_native_validation")
                     << "\nproduction_render_wait_release=1\nimage_validation=not_performed\n";
         }
         GraphicsContext::Get().WaitForGpu();
-        debug_capture->Finish();
+        if (debug_capture)
+        {
+            debug_capture->Finish();
+        }
         Require(d3d_errors.load() == 0u, "D3D12 ERROR/CORRUPTION observed at capture finish");
+        if (debug_callback_registered)
+        {
+            Require(SUCCEEDED(debug_observer->UnregisterMessageCallback(debug_callback_cookie)), "Unregister retirement observer before Application shutdown");
+            debug_callback_registered = false;
+        }
+        debug_observer.Reset();
         debug_capture.reset();
         debug_queue.Reset();
         application.Finalize();
@@ -319,6 +363,12 @@ int wmain(int argc, wchar_t **argv)
     }
     catch (const std::exception &error)
     {
+        if (debug_callback_registered)
+        {
+            debug_observer->UnregisterMessageCallback(debug_callback_cookie);
+            debug_callback_registered = false;
+        }
+        debug_observer.Reset();
         debug_capture.reset();
         debug_queue.Reset();
         std::cerr << "FAIL: " << error.what() << '\n';

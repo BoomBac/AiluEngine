@@ -390,8 +390,8 @@ namespace Ailu
             _editor_config._far = Camera::sCurrent->Far();
             _editor_config._move_speed = _camera_controller->_base_camera_move_speed;
             _editor_config._controller_rot = _camera_controller->_rotation;
-            _editor_config._scene_path =
-                ResourceMgr::Get().GetAssetPath(SceneManagement::SceneMgr::Get().ActiveScene());
+            const auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            _editor_config._scene_path = scene != nullptr ? ResourceMgr::Get().GuidToAssetPath(scene->AssetGuid()) : String{};
 
             JsonArchive ar;
             const Type *type = EditorConfig::StaticType();

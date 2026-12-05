@@ -1007,7 +1007,7 @@ namespace Ailu::Build
         for (const AssetRecord &record : assets.Query())
         {
             const Guid &owner_guid = record._guid;
-            const String &type = record._type->FullName();
+            const String type = AssetTypeName(record._type);
             const WString system_path = storage.ResolvePath(record._uri).wstring();
             SubAssetExtraction extracted;
             if (HasSuffix(type, "::Mesh") || HasSuffix(type, "::SkeletonMesh"))
@@ -1151,7 +1151,7 @@ namespace Ailu::Build
             BuildAssetNode node;
             node._guid = owner_guid;
             node._domain = record._domain;
-            node._type = record._type->FullName();
+            node._type = AssetTypeName(record._type);
             node._logical_path = ToWChar(record._uri);
             node._package_required = pending._package_required;
             active.emplace(owner_guid);
@@ -1190,7 +1190,7 @@ namespace Ailu::Build
                 }
                 const auto target_owner = target->_sub_asset ? assets.Find(target->_sub_asset->_owner_guid) : target;
                 chain.emplace_back(target_owner->_uri + " (" + target_guid.ToString() + ")");
-                const String actual_type = target->_type->FullName();
+                const String actual_type = AssetTypeName(target->_type);
                 if (!ResourceTypeMatches(actual_type, resource._asset_type))
                 {
                     AddDiagnostic(result, "SCRIPT_RESOURCE_TYPE_MISMATCH", EBuildDiagnosticSeverity::kError, owner_guid, system_path, chain,

@@ -280,7 +280,7 @@ int wmain(int argc, wchar_t **argv)
         SaveDocument(fixture.TexturePath(), texture);
         Write(fixture._project / "Assets/Textures/Hud.png", "source-sidecar fixture; graph collection does not decode textures");
         RegisterMetadata(kTexture, Render::Texture2D::StaticType(), "project://Textures/Hud.alasset");
-        RegisterMetadata(kScene, SceneManagement::Scene::StaticType(), "project://Scenes/Main.almap");
+        RegisterMetadata(kScene, SceneAssetDocument::StaticType(), "project://Scenes/Main.almap");
         RegisterMetadata(kScript, ScriptAsset::StaticType(), "project://Scripts/Controller.alasset");
         Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "project index persisted only by the resource API");
         WriteProfiles(fixture._project, "strict");

@@ -10,6 +10,7 @@
 namespace Ailu
 {
     class ResourceMgr;
+    class SceneAssetDocument;
 
     struct AILU_API AssetOperationResult
     {
@@ -51,6 +52,8 @@ namespace Ailu
         AssetOperationResult RegisterDocument(const String &uri, const Type *expected_type = nullptr);
         bool Save(const Guid &guid);
         bool Save(AssetEditSession &session);
+        bool SaveSceneDocument(const Guid &guid, Ref<SceneAssetDocument> document, u64 expected_edit_revision,
+                               u64 expected_snapshot_revision, AssetEditPublication *publication = nullptr);
         bool SaveDatabase(EAssetDomain domain, const AssetRecord *pending = nullptr, std::span<const Guid> excluded = {});
         bool Delete(const Guid &guid);
         bool DeleteDirectory(StringView uri);

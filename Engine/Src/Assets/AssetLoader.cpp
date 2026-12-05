@@ -15,7 +15,6 @@
 #include "Render/Material.h"
 #include "Render/RayTracing/RayTracingShader.h"
 #include "Render/Shader.h"
-#include "Scene/Scene.h"
 #include <Ext/rapidjson/inc/document.h>
 #include <algorithm>
 #include <condition_variable>
@@ -120,7 +119,7 @@ namespace Ailu
         {
             return ResourceMgr::IsTypeCompatible(Render::Texture::StaticType(), type) || ResourceMgr::IsTypeCompatible(Render::Mesh::StaticType(), type) ||
                    type == Render::Shader::StaticType() || type == Render::ComputeShader::StaticType() || type == Render::RayTracingShader::StaticType() ||
-                   type == Render::Material::StaticType() || type == SceneManagement::Scene::StaticType();
+                   type == Render::Material::StaticType();
         }
         void DropDependencies(const Ref<Flight> &flight)
         {
@@ -208,6 +207,17 @@ namespace Ailu
         }
         void ResolveReferences(const Ref<Flight> &flight, Vector<AssetReference> references)
         {
+            // A Scene document describes assets; only an explicit instance preparation requests their payloads.
+            if (flight->_record._type == SceneAssetDocument::StaticType())
+            {
+                for (auto &reference : references)
+                {
+                    if (reference._kind == EAssetReferenceKind::kRuntimeRequired)
+                    {
+                        reference._kind = EAssetReferenceKind::kOptionalRuntime;
+                    }
+                }
+            }
             if (flight->_record._type == Render::Mesh::StaticType() || flight->_record._type == Render::SkeletonMesh::StaticType())
             {
                 rapidjson::Document document;
@@ -543,7 +553,7 @@ namespace Ailu
                 const auto generation = flight->_generation;
                 const auto epoch = flight->_epoch;
                 const auto record = flight->_record;
-                const auto type_name = record._type->FullName();
+                const auto type_name = AssetTypeName(record._type);
                 const bool payload_phase = flight->_prepared != nullptr && NeedsPayload(*flight);
                 const auto submitted = _tasks.Dispatch(
                         [this, record, context, handler, generation, epoch, type_name, payload_phase]() mutable

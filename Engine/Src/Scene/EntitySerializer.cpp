@@ -1,6 +1,9 @@
 #include "Scene/EntitySerializer.h"
 
 #include "Assets/PrefabAsset.h"
+#include "Assets/AssetReferences.h"
+#include "Assets/AssetDatabase.h"
+#include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
@@ -10,9 +13,690 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <cmath>
+#include <limits>
+#include <unordered_set>
 
 namespace Ailu::SceneManagement
 {
+    using namespace Render;
+    namespace
+    {
+        bool SetEntityLoadError(String *error, String message)
+        {
+            if (error != nullptr)
+                *error = std::move(message);
+            return false;
+        }
+
+        Ref<Material> EmbeddedMaterial(const ResolvedAssetSet &assets, const Guid &mesh_guid, size_t slot)
+        {
+            const auto found = assets._embedded_materials.find(mesh_guid);
+            return found != assets._embedded_materials.end() && slot < found->second.size() ? found->second[slot] : nullptr;
+        }
+
+        bool RestoreMaterials(const ResolvedAssetSet &assets, const Guid &mesh_guid, const Vector<String> &guids,
+                              Vector<Ref<Material>> &materials)
+        {
+            materials.clear();
+            materials.reserve(guids.size());
+            for (size_t slot = 0u; slot < guids.size(); ++slot)
+            {
+                const Guid guid(guids[slot]);
+                auto material = assets.Resolve<Material>(guid);
+                if (!material)
+                    material = EmbeddedMaterial(assets, mesh_guid, slot);
+                if (!material && !guid.IsEmpty() && !assets.AllowsUnresolved(guid))
+                    return false;
+                // Preserve slot order, including unresolved optional slots.
+                materials.emplace_back(std::move(material));
+            }
+            return true;
+        }
+
+        bool RestoreEntityComponents(Scene &scene, ECS::Entity entity, const SceneEntityDocument &entity_doc,
+                                     const ResolvedAssetSet &assets, u32 doc_index, String *out_error)
+        {
+            auto &reg = scene.GetRegister();
+            auto is_component_disabled = [](const SceneEntityDocument &document, StringView name)
+            {
+                return std::find(document._disabled_components.begin(), document._disabled_components.end(), name) !=
+                       document._disabled_components.end();
+            };
+            if (entity_doc._has_transform_component)
+            {
+                // CreateEntityInternal 已预置默认 TransformComponent，这里只覆盖文件中的本地变换。
+                auto *component = reg.GetComponent<ECS::TransformComponent>(entity);
+                if (component == nullptr)
+                    component = &reg.AddComponent<ECS::TransformComponent>(entity);
+                component->_local_transform._position = entity_doc._transform_component._position;
+                component->_local_transform._rotation = entity_doc._transform_component._rotation;
+                component->_local_transform._scale = entity_doc._transform_component._scale;
+            }
+            if (entity_doc._has_script_component)
+            {
+                auto &component = reg.AddComponent<ECS::ScriptComponent>(entity);
+                reg.SetComponentEnabled<ECS::ScriptComponent>(entity, !is_component_disabled(entity_doc, "ScriptComponent"));
+                component._script_asset = entity_doc._script_component._script_asset;
+                component._properties = entity_doc._script_component._properties;
+            }
+            if (entity_doc._has_static_mesh_component)
+            {
+                auto &component = reg.AddComponent<ECS::StaticMeshComponent>(entity);
+                component._mesh_guid = entity_doc._static_mesh_component._mesh_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(entity_doc._static_mesh_component._mesh_guid);
+                component._material_guids.clear();
+                for (const String &guid : entity_doc._static_mesh_component._material_guids)
+                    component._material_guids.emplace_back(guid.empty() ? Guid::EmptyGuid() : Guid(guid));
+                reg.SetComponentEnabled<ECS::StaticMeshComponent>(entity, !is_component_disabled(entity_doc, "StaticMeshComponent"));
+                if (!entity_doc._static_mesh_component._mesh_guid.empty())
+                {
+                    const Guid mesh_guid(entity_doc._static_mesh_component._mesh_guid);
+                    component._p_mesh = assets.Resolve<Mesh>(mesh_guid);
+                    if (component._p_mesh != nullptr)
+                    {
+                        component._transformed_aabbs.resize(component._p_mesh->SubmeshCount() + 1u);
+                    }
+                }
+                if (!RestoreMaterials(assets, component._mesh_guid, entity_doc._static_mesh_component._material_guids, component._p_mats))
+                    return SetEntityLoadError(out_error, std::format("Required material unavailable at Entities[{}].StaticMesh", doc_index));
+            }
+            if (entity_doc._has_light_component)
+            {
+                auto &component = reg.AddComponent<ECS::LightComponent>(entity);
+                reg.SetComponentEnabled<ECS::LightComponent>(entity, !is_component_disabled(entity_doc, "LightComponent"));
+                entity_doc._light_component.ApplyTo(component);
+            }
+            if (entity_doc._has_camera_component)
+            {
+                auto &component = reg.AddComponent<ECS::CCamera>(entity);
+                reg.SetComponentEnabled<ECS::CCamera>(entity, !is_component_disabled(entity_doc, "CCamera"));
+                entity_doc._camera_component.ApplyTo(component);
+            }
+            if (entity_doc._has_local_fog_volume_component)
+            {
+                reg.AddComponent<ECS::LocalFogVolumeComponent>(entity) = entity_doc._local_fog_volume_component;
+                reg.SetComponentEnabled<ECS::LocalFogVolumeComponent>(
+                    entity, !is_component_disabled(entity_doc, "LocalFogVolumeComponent"));
+            }
+            if (entity_doc._has_postprocess_volume_component)
+            {
+                auto &component = reg.AddComponent<ECS::PostprocessVolumeComponent>(entity);
+                reg.SetComponentEnabled<ECS::PostprocessVolumeComponent>(
+                    entity, !is_component_disabled(entity_doc, "PostprocessVolumeComponent"));
+                entity_doc._postprocess_volume_component.ApplyTo(component);
+            }
+            if (entity_doc._has_lightprobe_component)
+            {
+                auto &component = reg.AddComponent<ECS::CLightProbe>(entity);
+                reg.SetComponentEnabled<ECS::CLightProbe>(entity, !is_component_disabled(entity_doc, "CLightProbe"));
+                component._size = entity_doc._lightprobe_component._size;
+                component._is_update_every_tick = entity_doc._lightprobe_component._is_update_every_tick;
+                component._is_dirty = true;
+            }
+            if (entity_doc._has_light_probe_group_component)
+            {
+                auto &component = reg.AddComponent<ECS::CLightProbeGroup>(entity);
+                reg.SetComponentEnabled<ECS::CLightProbeGroup>(
+                    entity, !is_component_disabled(entity_doc, "CLightProbeGroup"));
+                const auto &document = entity_doc._light_probe_group_component;
+                component._probe_count = document._probe_count;
+                component._size = document._size;
+                component._baked_data = document._baked_data_guid.empty() ? Guid::EmptyGuid() : Guid(document._baked_data_guid);
+                component._draw_probes = document._draw_probes;
+            }
+            if (entity_doc._has_ddgi_volume_component)
+            {
+                auto &component = reg.AddComponent<ECS::DDGIVolumeComponent>(entity);
+                reg.SetComponentEnabled<ECS::DDGIVolumeComponent>(
+                    entity, !is_component_disabled(entity_doc, "DDGIVolumeComponent"));
+                const auto &document = entity_doc._ddgi_volume_component;
+                component._probe_count = document._probe_count;
+                component._probe_spacing = document._probe_spacing;
+                component._draw_probes = document._draw_probes;
+                component._max_ray_distance = document._max_ray_distance;
+                component._draw_probe_rays = document._draw_probe_rays;
+                component._use_probe_relocation = document._use_probe_relocation;
+                component._relocation_backface_threshold = document._relocation_backface_threshold;
+                component._random_ray_backface_threshold = document._random_ray_backface_threshold;
+                component._relocation_min_frontface_distance_ratio = document._relocation_min_frontface_distance_ratio;
+                component._draw_relocation_debug = document._draw_relocation_debug;
+                component._freeze_ray_rotation = document._freeze_ray_rotation;
+                component._debug_probe_radius = document._debug_probe_radius;
+                component._debug_ray_length = document._debug_ray_length;
+                component._debug_mode = document._debug_mode;
+            }
+            if (entity_doc._has_surfel_gi_component)
+            {
+                auto &component = reg.AddComponent<ECS::SurfelGIComponent>(entity);
+                reg.SetComponentEnabled<ECS::SurfelGIComponent>(
+                    entity, !is_component_disabled(entity_doc, "SurfelGIComponent"));
+                const auto &document = entity_doc._surfel_gi_component;
+                component._enabled = document._enabled;
+                component._debug_draw_surfels = document._debug_draw_surfels;
+                component._debug_show_irradiance = document._debug_show_irradiance;
+                component._debug_opaque_disks = document._debug_opaque_disks;
+                component._debug_irradiance_exposure = document._debug_irradiance_exposure;
+                component._lighting_enabled = document._lighting_enabled;
+                component._two_bounce = document._two_bounce;
+                component._rays_per_surfel = document._rays_per_surfel;
+                component._max_lighting_updates_per_frame = document._max_lighting_updates_per_frame;
+                component._lighting_hysteresis = document._lighting_hysteresis;
+                component._lighting_max_ray_distance = document._lighting_max_ray_distance;
+                component._debug_coverage = document._debug_coverage;
+                component._base_cell_size = document._base_cell_size;
+                component._cascade_count = document._cascade_count;
+                component._grid_resolution = document._grid_resolution;
+                component._target_pixel_radius = document._target_pixel_radius;
+                component._spawn_coverage_threshold = document._spawn_coverage_threshold;
+                component._spawn_spacing_scale = document._spawn_spacing_scale;
+                component._max_spawn_per_frame = document._max_spawn_per_frame;
+                component._spawn_normal_threshold = document._spawn_normal_threshold;
+                component._blue_noise_strength = document._blue_noise_strength;
+                component._max_surfel_count = document._max_surfel_count;
+                component._debug_cascade = document._debug_cascade;
+            }
+            if (entity_doc._has_environment_component)
+            {
+                auto &component = reg.AddComponent<ECS::EnvironmentComponent>(entity);
+                reg.SetComponentEnabled<ECS::EnvironmentComponent>(entity,
+                                                                    !is_component_disabled(entity_doc, "EnvironmentComponent"));
+                const auto &document = entity_doc._environment_component;
+                component._source = document._source;
+                component._texture = document._texture_guid.empty() ? Guid::EmptyGuid() : Guid(document._texture_guid);
+                component._background_texture = document._background_texture_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._background_texture_guid);
+                component._procedural_sky._sky_color = document._sky_color;
+                component._procedural_sky._ground_color = document._ground_color;
+                component._intensity = document._intensity;
+                component._rotation = document._rotation;
+                component._render_sky = document._render_sky;
+                component._enable_ibl = document._enable_ibl;
+            }
+            if (entity_doc._has_rigidbody_component)
+            {
+                auto &component = reg.AddComponent<ECS::CRigidBody>(entity);
+                reg.SetComponentEnabled<ECS::CRigidBody>(entity, !is_component_disabled(entity_doc, "CRigidBody"));
+                entity_doc._rigidbody_component.ApplyTo(component);
+            }
+            if (entity_doc._has_collider_component)
+            {
+                auto &component = reg.AddComponent<ECS::CCollider>(entity);
+                reg.SetComponentEnabled<ECS::CCollider>(entity, !is_component_disabled(entity_doc, "CCollider"));
+                entity_doc._collider_component.ApplyTo(component);
+            }
+            if (entity_doc._has_rigidbody_2d_component)
+            {
+                auto &component = reg.AddComponent<ECS::RigidBody2DComponent>(entity);
+                reg.SetComponentEnabled<ECS::RigidBody2DComponent>(entity,
+                                                                    !is_component_disabled(entity_doc, "RigidBody2DComponent"));
+                component._type = entity_doc._rigidbody_2d_component._type;
+                component._gravity_scale = entity_doc._rigidbody_2d_component._gravity_scale;
+                component._linear_damping = entity_doc._rigidbody_2d_component._linear_damping;
+                component._angular_damping = entity_doc._rigidbody_2d_component._angular_damping;
+                component._fixed_rotation = entity_doc._rigidbody_2d_component._fixed_rotation;
+                component._continuous = entity_doc._rigidbody_2d_component._continuous;
+                component._allow_sleep = entity_doc._rigidbody_2d_component._allow_sleep;
+            }
+            if (entity_doc._has_collider_2d_component)
+            {
+                auto &component = reg.AddComponent<ECS::Collider2DComponent>(entity);
+                reg.SetComponentEnabled<ECS::Collider2DComponent>(entity,
+                                                                   !is_component_disabled(entity_doc, "Collider2DComponent"));
+                component._preset = entity_doc._collider_2d_component._preset;
+                component._collision_profile = entity_doc._collider_2d_component._collision_profile;
+                component._shapes = entity_doc._collider_2d_component._shapes;
+            }
+            if (entity_doc._has_skeleton_mesh_component)
+            {
+                auto &component = reg.AddComponent<ECS::CSkeletonMesh>(entity);
+                const auto &mesh_document = entity_doc._skeleton_mesh_component;
+                mesh_document.ApplyTo(component, nullptr);
+                component._p_mesh = assets.Resolve<SkeletonMesh>(component._mesh_guid);
+                component._transformed_aabbs.resize(component._p_mesh ? component._p_mesh->SubmeshCount() + 1u : 0u);
+                for (size_t slot = 0u; slot < component._material_guids.size(); ++slot)
+                {
+                    auto material = assets.Resolve<Material>(component._material_guids[slot]);
+                    if (!material)
+                        material = EmbeddedMaterial(assets, component._mesh_guid, slot);
+                    if (!material && !component._material_guids[slot].IsEmpty() && !assets.AllowsUnresolved(component._material_guids[slot]))
+                        return SetEntityLoadError(out_error, std::format(
+                            "Required material and embedded fallback unavailable at Entities[{}].SkeletonMesh.Materials[{}]: {}",
+                            doc_index, slot, component._material_guids[slot].ToString()));
+                    if (!material)
+                        LOG_WARNING("Load material slot {} failed for mesh {}", slot, component._p_mesh ? component._p_mesh->Name() : String("null"));
+                    component._p_mats[slot] = std::move(material);
+                }
+                reg.SetComponentEnabled<ECS::CSkeletonMesh>(entity, !is_component_disabled(entity_doc, "CSkeletonMesh"));
+            }
+            if (entity_doc._has_animator_component)
+            {
+                auto &component = reg.AddComponent<ECS::AnimatorComponent>(entity);
+                reg.SetComponentEnabled<ECS::AnimatorComponent>(entity, !is_component_disabled(entity_doc, "AnimatorComponent"));
+                if (!entity_doc._animator_component._controller_guid.empty())
+                    component._controller = Guid(entity_doc._animator_component._controller_guid);
+                if (!entity_doc._animator_component._clip_guid.empty())
+                    component._clip = Guid(entity_doc._animator_component._clip_guid);
+                component._speed = entity_doc._animator_component._speed;
+                component._play_on_awake = entity_doc._animator_component._play_on_awake;
+                component._root_motion_mode = DeserializeRootMotionMode(entity_doc._animator_component._root_motion_mode);
+            }
+            if (entity_doc._has_vxgi_component)
+            {
+                auto &component = reg.AddComponent<ECS::CVXGI>(entity);
+                reg.SetComponentEnabled<ECS::CVXGI>(entity, !is_component_disabled(entity_doc, "CVXGI"));
+                component._grid_num = entity_doc._vxgi_component._grid_num;
+                component._distance = entity_doc._vxgi_component._distance;
+            }
+            if (entity_doc._has_vfx_component)
+            {
+                auto &component = reg.AddComponent<ECS::VfxComponent>(entity);
+                const SceneVfxComponentDocument &document = entity_doc._vfx_component;
+                component._asset_guid = document._asset_guid.empty() ? Guid::EmptyGuid() : Guid(document._asset_guid);
+                component._seed_override = document._seed_override;
+                component._has_seed_override = document._has_seed_override;
+                component._play_on_awake = document._play_on_awake;
+                component._playback_speed = document._playback_speed;
+                component._auto_destroy = document._auto_destroy;
+                component._visible = document._visible;
+                reg.SetComponentEnabled<ECS::VfxComponent>(entity, !is_component_disabled(entity_doc, "VfxComponent"));
+            }
+            if (entity_doc._has_sprite_renderer_component)
+            {
+                auto &component = reg.AddComponent<ECS::SpriteRendererComponent>(entity);
+                component._sprite_guid = entity_doc._sprite_renderer_component._sprite_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(entity_doc._sprite_renderer_component._sprite_guid);
+                component._material_guid = entity_doc._sprite_renderer_component._material_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(entity_doc._sprite_renderer_component._material_guid);
+                reg.SetComponentEnabled<ECS::SpriteRendererComponent>(entity,
+                                                                      !is_component_disabled(entity_doc, "SpriteRendererComponent"));
+                if (!entity_doc._sprite_renderer_component._sprite_guid.empty())
+                {
+                    const Guid sprite_guid(entity_doc._sprite_renderer_component._sprite_guid);
+                    component._sprite_asset = assets.Reference<Render::Sprite>(sprite_guid);
+                }
+                if (!entity_doc._sprite_renderer_component._material_guid.empty())
+                {
+                    const Guid mat_guid(entity_doc._sprite_renderer_component._material_guid);
+                    component._material_asset = assets.Reference<Material>(mat_guid);
+                }
+                const auto &c = entity_doc._sprite_renderer_component._color;
+                component._color = Color(c.x, c.y, c.z, c.w);
+                component._sorting_layer = static_cast<i16>(entity_doc._sprite_renderer_component._sorting_layer);
+                component._order_in_layer = entity_doc._sprite_renderer_component._order_in_layer;
+                component._blend_mode = static_cast<ESpriteBlendMode>(entity_doc._sprite_renderer_component._blend_mode);
+                component._flip_x = entity_doc._sprite_renderer_component._flip_x;
+                component._flip_y = entity_doc._sprite_renderer_component._flip_y;
+                component._visible = entity_doc._sprite_renderer_component._visible;
+            }
+            reg.SetComponentEnabled<ECS::TagComponent>(entity, !is_component_disabled(entity_doc, "TagComponent"));
+            reg.SetComponentEnabled<ECS::TransformComponent>(entity, !is_component_disabled(entity_doc, "TransformComponent"));
+            reg.SetComponentEnabled<ECS::CHierarchy>(entity, !is_component_disabled(entity_doc, "CHierarchy"));
+            reg.SetComponentEnabled<ECS::PersistentIdComponent>(entity, !is_component_disabled(entity_doc, "PersistentIdComponent"));
+            return true;
+        }
+    }
+
+
+    bool EntitySerializer::ValidateDocuments(std::span<const SceneEntityDocument> documents, u32 scene_format_version,
+                                             bool allow_legacy_repair, String *error)
+    {
+        if (error != nullptr)
+            error->clear();
+        if (scene_format_version == 0u || scene_format_version > SceneAssetDocument::kCurrentSceneFormatVersion)
+            return SetEntityLoadError(error, "Unsupported scene document format");
+        std::unordered_set<Guid, GuidHasher> guids;
+        guids.reserve(documents.size());
+        for (const auto &document : documents)
+        {
+            if (!ValidateScenePhysics3DDocument(document))
+                return SetEntityLoadError(error, "Invalid physics component document");
+            if (!allow_legacy_repair && (document._entity_guid.IsEmpty() || !guids.emplace(document._entity_guid).second))
+                return SetEntityLoadError(error, "Empty or duplicate entity GUID");
+            if (document._has_transform_component)
+            {
+                const auto &transform = document._transform_component;
+                const auto finite3 = [](const auto &value)
+                {
+                    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+                };
+                if (!finite3(transform._position) || !finite3(transform._scale) || !finite3(transform._rotation) || !std::isfinite(transform._rotation.w))
+                    return SetEntityLoadError(error, "Nonfinite entity transform");
+            }
+            if (document._has_sprite_renderer_component)
+            {
+                const auto &sprite = document._sprite_renderer_component;
+                if (sprite._sorting_layer < std::numeric_limits<i16>::min() || sprite._sorting_layer > std::numeric_limits<i16>::max() ||
+                    sprite._blend_mode < static_cast<i32>(ESpriteBlendMode::kAlpha) || sprite._blend_mode > static_cast<i32>(ESpriteBlendMode::kOpaque))
+                    return SetEntityLoadError(error, "Invalid sprite component enum or sorting layer");
+            }
+            if (document._has_script_component)
+            {
+                for (const auto &property : document._script_component._properties)
+                {
+                    if (property._type < ECS::EScriptPropertyType::kBool || property._type > ECS::EScriptPropertyType::kAsset)
+                        return SetEntityLoadError(error, "Invalid script property type");
+                }
+            }
+        }
+        HashMap<Guid, size_t, GuidHasher> rows;
+        HashMap<u64, size_t> legacy_rows;
+        for (size_t index = 0u; index < documents.size(); ++index)
+        {
+            if (!documents[index]._entity_guid.IsEmpty())
+                rows.emplace(documents[index]._entity_guid, index);
+            if (scene_format_version < SceneAssetDocument::kEntityGuidSceneFormatVersion &&
+                !legacy_rows.emplace(documents[index]._entity_id, index).second)
+                return SetEntityLoadError(error, "Duplicate legacy entity ID");
+        }
+        Vector<u8> visited(documents.size(), 0u);
+        for (size_t start = 0u; start < documents.size(); ++start)
+        {
+            size_t index = start;
+            while (visited[index] == 0u)
+            {
+                visited[index] = 1u;
+                const auto &document = documents[index];
+                if (!document._has_hierarchy_component)
+                    break;
+                size_t parent = documents.size();
+                if (scene_format_version >= SceneAssetDocument::kEntityGuidSceneFormatVersion)
+                {
+                    if (const auto found = rows.find(document._hierarchy_component._parent_guid); found != rows.end())
+                        parent = found->second;
+                }
+                else if (const auto found = legacy_rows.find(document._hierarchy_component._parent); found != legacy_rows.end())
+                    parent = found->second;
+                if (parent == documents.size())
+                    break;
+                index = parent;
+                if (visited[index] == 1u)
+                    return SetEntityLoadError(error, "Entity hierarchy contains a cycle");
+            }
+            // The graph has one outgoing parent edge per row; finalize this walk before starting another.
+            index = start;
+            while (visited[index] == 1u)
+            {
+                visited[index] = 2u;
+                const auto &document = documents[index];
+                if (!document._has_hierarchy_component)
+                    break;
+                size_t parent = documents.size();
+                if (scene_format_version >= SceneAssetDocument::kEntityGuidSceneFormatVersion)
+                {
+                    if (const auto found = rows.find(document._hierarchy_component._parent_guid); found != rows.end())
+                        parent = found->second;
+                }
+                else if (const auto found = legacy_rows.find(document._hierarchy_component._parent); found != legacy_rows.end())
+                    parent = found->second;
+                if (parent == documents.size())
+                    break;
+                index = parent;
+            }
+        }
+        return true;
+    }
+
+    bool EntitySerializer::InstantiateEntities(Scene &scene, std::span<const SceneEntityDocument> documents, const EntityLoadContext &context,
+                                               Vector<ECS::Entity> &out_entities, String *error)
+    {
+        if (!ValidateDocuments(documents, context._scene_format_version, context._allow_legacy_repair, error))
+            return false;
+        const ResolvedAssetSet empty_assets;
+        const ResolvedAssetSet &assets = context._assets != nullptr ? *context._assets : empty_assets;
+        for (const auto &binding : assets._bindings)
+        {
+            if (!binding._pin.IsActive() || !binding._handle.IsValid())
+                return SetEntityLoadError(error, "Prepared asset identity was invalidated before entity creation");
+        }
+        Vector<SceneEntityDocument> normalized(documents.begin(), documents.end());
+        HashMap<Guid, Guid, GuidHasher> guid_remap;
+        HashMap<Guid, size_t, GuidHasher> rows;
+        HashMap<u64, size_t> legacy_rows;
+        rows.reserve(normalized.size());
+        guid_remap.reserve(normalized.size());
+        legacy_rows.reserve(normalized.size());
+        for (size_t index = 0u; index < normalized.size(); ++index)
+        {
+            auto &document = normalized[index];
+            const Guid authored_guid = document._entity_guid;
+            const bool duplicate = rows.contains(authored_guid);
+            if (context._preserve_guid && !authored_guid.IsEmpty() && scene.HasEntityGuid(authored_guid))
+                return SetEntityLoadError(error, "Entity GUID already exists in the destination scene");
+            if (!context._preserve_guid || authored_guid.IsEmpty() || duplicate)
+            {
+                if (context._preserve_guid && !context._allow_legacy_repair)
+                    return SetEntityLoadError(error, "Empty or duplicate entity GUID");
+                do
+                {
+                    document._entity_guid = Guid::Generate();
+                } while (rows.contains(document._entity_guid) || scene.HasEntityGuid(document._entity_guid));
+            }
+            if (!authored_guid.IsEmpty())
+                guid_remap.emplace(authored_guid, document._entity_guid);
+            rows.emplace(document._entity_guid, index);
+            if (context._scene_format_version < SceneAssetDocument::kEntityGuidSceneFormatVersion &&
+                !legacy_rows.emplace(document._entity_id, index).second)
+                return SetEntityLoadError(error, "Duplicate legacy entity ID");
+        }
+        // Normalize legacy IDs and Prefab-local references before mutating ECS.
+        u32 legacy_root_index = 0u;
+        for (auto &document : normalized)
+        {
+            if (!document._has_hierarchy_component)
+                continue;
+            auto &hierarchy = document._hierarchy_component;
+            if (context._scene_format_version < SceneAssetDocument::kEntityGuidSceneFormatVersion)
+            {
+                const auto parent = legacy_rows.find(hierarchy._parent);
+                hierarchy._parent_guid = parent != legacy_rows.end() ? normalized[parent->second]._entity_guid : Guid::EmptyGuid();
+            }
+            else if (const auto parent = guid_remap.find(hierarchy._parent_guid); parent != guid_remap.end())
+                hierarchy._parent_guid = parent->second;
+            if (context._scene_format_version < SceneAssetDocument::kSceneRootFormatVersion && hierarchy._parent_guid.IsEmpty())
+                hierarchy._sibling_index = legacy_root_index++;
+        }
+        if (context._scene_format_version < SceneAssetDocument::kEntityGuidSceneFormatVersion)
+        {
+            for (const auto &parent : normalized)
+            {
+                if (!parent._has_hierarchy_component)
+                    continue;
+                u64 cursor = parent._hierarchy_component._first_child;
+                for (u32 sibling = 0u; sibling < normalized.size() && cursor != ECS::kInvalidEntity; ++sibling)
+                {
+                    const auto child = legacy_rows.find(cursor);
+                    if (child == legacy_rows.end())
+                        break;
+                    auto &child_document = normalized[child->second];
+                    child_document._hierarchy_component._sibling_index = sibling;
+                    cursor = child_document._hierarchy_component._next_sibling;
+                }
+            }
+        }
+        for (auto &document : normalized)
+        {
+            auto &parent = document._hierarchy_component._parent_guid;
+            if (document._has_hierarchy_component && !parent.IsEmpty() && !rows.contains(parent) && !scene.HasEntityGuid(parent))
+            {
+                if (!context._allow_legacy_repair)
+                    return SetEntityLoadError(error, "Entity subset is missing a required parent");
+                LOG_WARNING("Scene load: parent guid {} not found; keeping entity at root", parent.ToString());
+                parent = Guid::EmptyGuid();
+            }
+            if (!context._preserve_guid && document._has_script_component)
+            {
+                for (auto &property : document._script_component._properties)
+                {
+                    if (property._type == ECS::EScriptPropertyType::kEntity)
+                    {
+                        if (const auto found = guid_remap.find(property._guid_value); found != guid_remap.end())
+                            property._guid_value = found->second;
+                    }
+                }
+            }
+        }
+        // Iterative parent walk avoids consuming the native call stack on a deeply nested authored hierarchy.
+        Vector<u8> visit(normalized.size(), 0u);
+        Vector<size_t> depths(normalized.size(), 0u);
+        Vector<size_t> order;
+        Vector<size_t> chain;
+        order.reserve(normalized.size());
+        chain.reserve(normalized.size());
+        for (size_t start = 0u; start < normalized.size(); ++start)
+        {
+            if (visit[start] == 2u)
+                continue;
+            chain.clear();
+            size_t index = start;
+            while (visit[index] != 2u)
+            {
+                if (visit[index] == 1u)
+                    return SetEntityLoadError(error, "Entity hierarchy contains a cycle");
+                visit[index] = 1u;
+                chain.emplace_back(index);
+                const auto &document = normalized[index];
+                const auto parent = rows.find(document._hierarchy_component._parent_guid);
+                if (!document._has_hierarchy_component || parent == rows.end())
+                    break;
+                index = parent->second;
+            }
+            while (!chain.empty())
+            {
+                const size_t row = chain.back();
+                chain.pop_back();
+                const auto &document = normalized[row];
+                const auto parent = rows.find(document._hierarchy_component._parent_guid);
+                if (document._has_hierarchy_component && parent != rows.end())
+                    depths[row] = depths[parent->second] + 1u;
+                visit[row] = 2u;
+                order.emplace_back(row);
+            }
+        }
+        const auto correct_type = [&]<typename T>(const Guid &guid)
+        {
+            const auto object = assets.Resolve<Object>(guid);
+            return !object || std::dynamic_pointer_cast<T>(object) != nullptr;
+        };
+        std::unordered_set<Guid, GuidHasher> material_fallbacks;
+        for (const auto &document : normalized)
+        {
+            const auto mesh_slots_valid = [&](const auto &mesh_document)
+            {
+                for (size_t slot = 0u; slot < mesh_document._material_guids.size(); ++slot)
+                {
+                    const Guid guid(mesh_document._material_guids[slot]);
+                    if (!correct_type.template operator()<Material>(guid))
+                        return false;
+                    const auto embedded = EmbeddedMaterial(assets, Guid(mesh_document._mesh_guid), slot);
+                    if (!guid.IsEmpty() && !assets.Resolve<Material>(guid) && !embedded && !assets.AllowsUnresolved(guid))
+                        return false;
+                    if (embedded)
+                        material_fallbacks.emplace(guid);
+                }
+                return true;
+            };
+            if ((document._has_static_mesh_component &&
+                 (!correct_type.template operator()<Mesh>(Guid(document._static_mesh_component._mesh_guid)) ||
+                  !mesh_slots_valid(document._static_mesh_component))) ||
+                (document._has_skeleton_mesh_component &&
+                 (!correct_type.template operator()<SkeletonMesh>(Guid(document._skeleton_mesh_component._mesh_guid)) ||
+                  !mesh_slots_valid(document._skeleton_mesh_component))) ||
+                (document._has_sprite_renderer_component &&
+                 (!correct_type.template operator()<Render::Sprite>(Guid(document._sprite_renderer_component._sprite_guid)) ||
+                  !correct_type.template operator()<Material>(Guid(document._sprite_renderer_component._material_guid)))))
+                return SetEntityLoadError(error, "Prepared entity asset has the wrong runtime type or an unavailable material slot");
+            if (document._has_sprite_renderer_component)
+            {
+                const Guid sprite(document._sprite_renderer_component._sprite_guid);
+                const Guid material(document._sprite_renderer_component._material_guid);
+                if ((!sprite.IsEmpty() && assets.Resolve<Render::Sprite>(sprite) && !assets.Reference<Render::Sprite>(sprite).IsAssigned()) ||
+                    (!material.IsEmpty() && assets.Resolve<Material>(material) && !assets.Reference<Material>(material).IsAssigned()))
+                    return SetEntityLoadError(error, "Sprite component requires a prepared registered asset binding");
+            }
+        }
+        SceneAssetDocument dependency_document;
+        dependency_document._entities = normalized;
+        for (const auto &reference : ExtractSceneAssetReferences(dependency_document))
+        {
+            if (reference._guid.IsEmpty() || reference._kind != EAssetReferenceKind::kRuntimeRequired || assets.AllowsUnresolved(reference._guid))
+                continue;
+            if (assets.Resolve<Object>(reference._guid))
+                continue;
+            if (!material_fallbacks.contains(reference._guid))
+                return SetEntityLoadError(error, "Required prepared resource unavailable at " + reference._origin_field);
+        }
+        Vector<ECS::Entity> created;
+        created.reserve(normalized.size());
+        if (!scene.BeginEntityMutation())
+            return SetEntityLoadError(error, "Scene entity mutation is already active");
+        struct MutationGuard
+        {
+            Scene &_scene;
+            Vector<ECS::Entity> &_created;
+            bool _committed = false;
+            ~MutationGuard()
+            {
+                if (!_committed)
+                    _scene.RollbackCreatedEntities(_created);
+                _scene.EndEntityMutation(_committed);
+            }
+        } guard{scene, created};
+        try
+        {
+            auto &registry = scene.GetRegister();
+            for (const auto &document : normalized)
+            {
+                const auto entity = scene.AddObject(document._tag_component._name, document._entity_guid, false);
+                created.emplace_back(entity);
+                auto *tag = registry.GetComponent<ECS::TagComponent>(entity);
+                tag->_tag = document._tag_component._tag;
+                tag->_source_scene_guid = document._tag_component._source_scene_guid;
+                tag->_source_object_guid = document._tag_component._source_object_guid;
+                tag->_prefab_entity = document._tag_component._prefab_entity;
+                tag->_layer_mask = document._tag_component._layer_mask;
+            }
+            for (size_t index = 0u; index < normalized.size(); ++index)
+            {
+                if (!RestoreEntityComponents(scene, created[index], normalized[index], assets, static_cast<u32>(index), error))
+                    return false;
+            }
+            // Parents precede children; stable sibling sorting preserves document ordering for equal indices.
+            std::stable_sort(order.begin(), order.end(), [&](size_t left, size_t right)
+            {
+                const auto &a = normalized[left]._hierarchy_component;
+                const auto &b = normalized[right]._hierarchy_component;
+                if (depths[left] != depths[right])
+                    return depths[left] < depths[right];
+                if (a._parent_guid != b._parent_guid)
+                    return a._parent_guid < b._parent_guid;
+                return a._sibling_index < b._sibling_index;
+            });
+            for (const size_t index : order)
+            {
+                const auto &document = normalized[index];
+                const auto &hierarchy = document._hierarchy_component;
+                const auto parent = document._has_hierarchy_component && !hierarchy._parent_guid.IsEmpty()
+                    ? scene.FindEntity(hierarchy._parent_guid) : scene.SceneRoot();
+                if (!scene.Reparent(created[index], parent, false))
+                    return SetEntityLoadError(error, "Failed to attach prepared entity hierarchy");
+                if (document._has_hierarchy_component && !hierarchy._inv_matrix_attach.empty())
+                    registry.GetComponent<ECS::CHierarchy>(created[index])->_inv_matrix_attach.FromString(hierarchy._inv_matrix_attach);
+                if (document._has_hierarchy_component && !hierarchy._enabled)
+                    scene.SetEntityEnabled(created[index], false);
+            }
+            if (context._asset_owner && !created.empty())
+                scene.RetainAssets(context._asset_owner, created);
+            out_entities = std::move(created);
+            guard._committed = true;
+            return true;
+        }
+        catch (const std::exception &exception)
+        {
+            return SetEntityLoadError(error, "Entity instantiation failed: " + String(exception.what()));
+        }
+    }
+
     ECS::Entity EntitySerializer::CloneEntity(Scene &scene, ECS::Entity source)
     {
         if (!scene.IsValidEntity(source) || scene.IsSceneRoot(source))
@@ -115,7 +799,8 @@ namespace Ailu::SceneManagement
         {
             if (object == nullptr)
                 return String{};
-            const Guid &guid = ResourceMgr::Get().GetAssetGuid(object);
+            const auto *resources = ResourceMgr::TryGet();
+            const Guid guid = resources != nullptr ? resources->GetAssetGuid(object) : Guid::EmptyGuid();
             return guid.IsEmpty() ? String{} : guid.ToString();
         };
         auto fill_material_guids = [&asset_guid_string](const Vector<Ref<Material>> &materials,
@@ -137,12 +822,15 @@ namespace Ailu::SceneManagement
                 entity_doc._disabled_components.emplace_back(component_name);
         };
 
+        mark_disabled.template operator()<ECS::TagComponent>("TagComponent");
+        mark_disabled.template operator()<ECS::PersistentIdComponent>("PersistentIdComponent");
         if (const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity); transform != nullptr)
         {
             entity_doc._has_transform_component = true;
             entity_doc._transform_component._position = transform->_local_transform._position;
             entity_doc._transform_component._rotation = transform->_local_transform._rotation;
             entity_doc._transform_component._scale = transform->_local_transform._scale;
+            mark_disabled.template operator()<ECS::TransformComponent>("TransformComponent");
         }
         if (const auto *script = registry.GetComponent<ECS::ScriptComponent>(entity); script != nullptr)
         {
@@ -174,6 +862,7 @@ namespace Ailu::SceneManagement
                 ? Guid::EmptyGuid() : scene.GetEntityGuid(hierarchy->_parent);
             entity_doc._hierarchy_component._sibling_index = sibling_index;
             entity_doc._hierarchy_component._inv_matrix_attach = hierarchy->_inv_matrix_attach.ToString();
+            mark_disabled.template operator()<ECS::CHierarchy>("CHierarchy");
         }
         if (const auto *camera = registry.GetComponent<ECS::CCamera>(entity); camera != nullptr)
         {
@@ -428,6 +1117,126 @@ namespace Ailu::SceneManagement
         return entity_doc;
     }
 
+    bool EntitySerializer::BuildSceneDocument(const Scene &scene, SceneAssetDocument &document, String *error)
+    {
+        if (error != nullptr)
+            error->clear();
+        try
+        {
+            SceneAssetDocument doc;
+            doc._header = document._header;
+            if (!scene.AssetGuid().IsEmpty())
+                doc._header._guid = scene.AssetGuid().ToString();
+            doc._header._asset_name = scene.Name();
+            if (doc._header._asset_type.empty() || FindAssetType(doc._header._asset_type) != SceneAssetDocument::StaticType())
+                doc._header._asset_type = AssetTypeName(SceneAssetDocument::StaticType());
+            doc._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
+            doc._prefab_instances = scene.PrefabInstances();
+            doc._game_ui_asset_guid = scene.GameUIAssetGuid().ToString();
+
+            if (!scene.ValidateEntityGuidIndex())
+            {
+                return SetEntityLoadError(error, "Scene identity must be normalized at the authoring owner boundary before serialization");
+            }
+
+            const ECS::Register &reg = scene.GetRegister();
+            const auto &tag_view = reg.View<ECS::TagComponent>();
+            doc._entities.reserve(tag_view.size() > 0u ? tag_view.size() - 1u : 0u);
+
+            // 预先按当前兄弟链顺序计算每个实体的 sibling index。
+            HashMap<ECS::Entity, u32> entity_sibling_index;
+            for (u64 index = 0u; index < tag_view.size(); ++index)
+            {
+                const ECS::Entity parent = reg.GetEntity<ECS::TagComponent>(index);
+                const auto *parent_hier = reg.GetComponent<ECS::CHierarchy>(parent);
+                if (parent_hier == nullptr || parent_hier->_first_child == ECS::kInvalidEntity)
+                    continue;
+                ECS::Entity cursor = parent_hier->_first_child;
+                u32 sibling_idx = 0u;
+                u32 guard = 0u;
+                while (cursor != ECS::kInvalidEntity && guard <= tag_view.size())
+                {
+                    entity_sibling_index[cursor] = sibling_idx++;
+                    const auto *cursor_hier = reg.GetComponent<ECS::CHierarchy>(cursor);
+                    if (cursor_hier == nullptr)
+                        break;
+                    cursor = cursor_hier->_next_sibling;
+                    ++guard;
+                }
+            }
+
+            for (u64 index = 0u; index < tag_view.size(); ++index)
+            {
+                ECS::Entity entity = reg.GetEntity<ECS::TagComponent>(index);
+                if (scene.IsSceneRoot(entity))
+                    continue;
+                const auto *tag = reg.GetComponent<ECS::TagComponent>(entity);
+                if (tag != nullptr && tag->_is_transient)
+                    continue;
+
+                const auto sibling_it = entity_sibling_index.find(entity);
+                const u32 sibling_index = sibling_it != entity_sibling_index.end() ? sibling_it->second : 0u;
+                SceneEntityDocument entity_doc = EntitySerializer::BuildEntityDocument(scene, entity, sibling_index);
+                if (!ValidateScenePhysics3DDocument(entity_doc))
+                {
+                    return SetEntityLoadError(error, "Scene document capture contains invalid physics data");
+                }
+                doc._entities.emplace_back(std::move(entity_doc));
+            }
+
+            for (const auto &entity_doc : doc._entities)
+            {
+                if (!entity_doc._has_environment_component)
+                    continue;
+                for (const auto &guid_text : {entity_doc._environment_component._texture_guid,
+                                              entity_doc._environment_component._background_texture_guid})
+                {
+                    if (guid_text.empty())
+                        continue;
+                    const Guid texture_guid(guid_text);
+                    if (texture_guid.IsEmpty() || std::any_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                        [&texture_guid](const AssetDependency &dependency) { return dependency._guid == texture_guid; }))
+                        continue;
+                    doc._header._dependencies.emplace_back(texture_guid, EAssetDependencyType::kRuntime);
+                }
+            }
+            for (const auto &entity : doc._entities)
+            {
+                if (!entity._has_vfx_component || entity._vfx_component._asset_guid.empty())
+                {
+                    continue;
+                }
+                const Guid vfx_guid(entity._vfx_component._asset_guid);
+                if (vfx_guid.IsEmpty() || std::any_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                                                      [&vfx_guid](const AssetDependency &dependency) { return dependency._guid == vfx_guid; }))
+                    continue;
+                doc._header._dependencies.emplace_back(vfx_guid, EAssetDependencyType::kRuntime);
+            }
+
+            if (!scene.GameUIAssetGuid().IsEmpty() &&
+                std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                             [&scene](const AssetDependency &dependency)
+                             { return dependency._guid == scene.GameUIAssetGuid(); }))
+                doc._header._dependencies.emplace_back(scene.GameUIAssetGuid(), EAssetDependencyType::kRuntime);
+
+            std::sort(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                      [](const AssetDependency &left, const AssetDependency &right) { return left._guid.ToString() < right._guid.ToString(); });
+
+
+            // 按 GUID 字符串排序，减少 ECS dense storage 调整导致的无意义文件 diff。
+            std::sort(doc._entities.begin(), doc._entities.end(),
+                      [](const SceneEntityDocument &a, const SceneEntityDocument &b)
+                      { return a._entity_guid.ToString() < b._entity_guid.ToString(); });
+
+            document = std::move(doc);
+            return true;
+        }
+        catch (const std::exception &exception)
+        {
+            return SetEntityLoadError(error, "Scene document capture failed: " + String(exception.what()));
+        }
+    }
+
     bool EntitySerializer::SerializeSubtree(const Scene &scene, ECS::Entity source_root, PrefabAssetDocument &prefab)
     {
         if (!scene.IsValidEntity(source_root) || scene.IsSceneRoot(source_root))
@@ -526,6 +1335,12 @@ namespace Ailu::SceneManagement
                 }
             }
         }
+    }
+
+    void EntitySerializer::ResetRuntimeState(Scene &scene)
+    {
+        for (const auto entity : scene.EntityView())
+            ResetRuntimeComponentState(scene, entity);
     }
 
     void EntitySerializer::ResetRuntimeComponentState(Scene &scene, ECS::Entity target)

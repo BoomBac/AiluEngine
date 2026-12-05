@@ -9,8 +9,9 @@
 
 namespace Ailu
 {
-    // Persistent type names retain the existing serialized StandardMaterial spelling on read.
+    // Persistent type names retain legacy spellings independently of their runtime payload type.
     AILU_API const Type *FindAssetType(StringView type_name);
+    AILU_API String AssetTypeName(const Type *type);
 
     struct SubAssetLocation
     {

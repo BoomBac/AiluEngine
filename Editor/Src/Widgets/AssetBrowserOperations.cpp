@@ -23,6 +23,7 @@
 #include "Render/Shader.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
+#include "Assets/AssetDocument.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 
@@ -331,7 +332,9 @@ namespace Ailu
             if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
-            auto scene = SceneManagement::SceneMgr::Get().Create(trimmed_name);
+            auto scene = MakeRef<SceneAssetDocument>();
+            scene->Name(trimmed_name);
+            scene->_scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
             if (!scene)
                 return false;
 

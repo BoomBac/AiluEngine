@@ -1,5 +1,6 @@
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetStorage.h"
+#include "Assets/AssetDocument.h"
 
 #include "Framework/Common/Path.h"
 #include "Framework/Core/StringEncoding.h"
@@ -52,7 +53,16 @@ namespace Ailu
         {
             return Render::Material::StaticType();
         }
+        if (type_name == "Scene" || type_name == "Ailu::SceneManagement::Scene" || type_name == "Ailu::SceneAssetDocument")
+        {
+            return SceneAssetDocument::StaticType();
+        }
         return Type::Find(String(type_name));
+    }
+
+    String AssetTypeName(const Type *type)
+    {
+        return type == SceneAssetDocument::StaticType() ? String("Ailu::SceneManagement::Scene") : type ? type->FullName() : String{};
     }
 
     u64 AssetEditState::MarkModified()

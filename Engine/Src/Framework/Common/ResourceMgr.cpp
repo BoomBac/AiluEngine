@@ -473,7 +473,7 @@ namespace Ailu
             {
                 const auto record = _database.Find(entry._guid);
                 if (record && record->_domain == EAssetDomain::kProject && !record->_sub_asset &&
-                    (record->_type == Scene::StaticType() || record->_type == Material::StaticType()))
+                    record->_type == Material::StaticType())
                     _editor.Save(record->_guid);
             }
             _editor.SaveDatabase(EAssetDomain::kProject);
@@ -659,7 +659,7 @@ namespace Ailu
         const Path path = GetResSysPath(record->_uri);
         std::ifstream input(path, std::ios::binary);
         String text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        auto extracted = ExtractAssetDocumentReferences(record->_type->FullName(), text);
+        auto extracted = ExtractAssetDocumentReferences(AssetTypeName(record->_type), text);
         if (!input.good() && !input.eof())
             extracted._errors.emplace_back("Typed document could not be read: " + record->_uri);
         if (!extracted._errors.empty())
@@ -1019,6 +1019,11 @@ namespace Ailu
     }
     AssetLoadStatus ResourceMgr::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _loader->Query(ticket); }
     void ResourceMgr::CancelLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Cancel(ticket); }
+    AssetLoadStatus ResourceMgr::WaitLoad(AssetLoadTicket ticket)
+    {
+        RequireOwner();
+        return _loader->Wait(ticket);
+    }
     void ResourceMgr::ReleaseLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Release(ticket); }
     void ResourceMgr::SetLoadBudget(AssetLoadBudget budget) { RequireOwner(); _loader->SetBudget(budget); }
     AssetLoadDiagnostics ResourceMgr::LoadDiagnostics() const { RequireOwner(); return _loader->Diagnostics(); }
@@ -2416,6 +2421,10 @@ namespace Ailu
             return {};
         }
         auto residency = std::make_shared<AssetVersionResidency>();
+        if (FindAssetType(type_name) == SceneAssetDocument::StaticType())
+        {
+            return residency; // Scene documents do not pin the assets of every possible instance.
+        }
         std::set<Guid> seen, targets;
         for (const auto &reference : extracted._references)
         {
