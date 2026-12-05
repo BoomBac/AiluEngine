@@ -1599,6 +1599,13 @@ static void GenerateLuaWorkspaceConfig(const Path &output_path)
     file << "}\n";
 }
 
+void AiluHeadTool::GenerateLuaWorkspaceDeclarations(const Path &project_dir)
+{
+    fs::create_directories(project_dir / ".ailu" / "lua");
+    GenerateLuaDeclarationIndex(project_dir / ".ailu" / "lua" / "ailu_engine.lua");
+    GenerateLuaWorkspaceConfig(project_dir / ".luarc.json");
+}
+
 void AiluHeadTool::CollectScriptApiTypes(const std::set<fs::path> &inc_files)
 {
     _script_api_types.clear();
