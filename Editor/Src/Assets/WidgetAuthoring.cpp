@@ -1,6 +1,7 @@
 #include "Assets/WidgetAuthoring.h"
 
 #include "Assets/WidgetAsset.h"
+#include "UI/WidgetEditing.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Objects/JsonArchive.h"
 
@@ -65,7 +66,7 @@ namespace Ailu::Editor::WidgetAuthoring
             body.Parse(widget_json.data(), widget_json.size());
             if (body.HasParseError() || !body.IsObject() || body.HasMember("_header"))
                 return Failure("widget_body_invalid", "Widget body must be an object without _header: " + uri);
-            if (!ValidateWidgetDocumentJson(widget_json, path.wstring(), validation._diagnostics))
+            if (!ValidateWidgetAuthoringJson(widget_json, path.wstring(), validation._diagnostics))
             {
                 validation._code = "widget_validation_failed";
                 validation._message = "Widget control tree is invalid: " + uri;

@@ -1931,6 +1931,63 @@ foreach(source IN ITEMS
     target_sources(VfxAuthoringSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
 endforeach()
 ailu_configure_test_target(VfxAuthoringSmoke)
+# S3 M1 owner/lifetime fixture reuses the existing production Automation support sources, never the VFX smoke main.
+get_target_property(native_ui_editor_sources VfxAuthoringSmoke SOURCES)
+list(REMOVE_ITEM native_ui_editor_sources VfxAuthoringSmoke.cpp)
+add_executable(NativeUIAuthoringSmoke EXCLUDE_FROM_ALL NativeUIAuthoringSmoke.cpp ${native_ui_editor_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationUIService.cpp")
+ailu_configure_test_target(NativeUIAuthoringSmoke)
+add_custom_command(TARGET NativeUIAuthoringSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:NativeUIAuthoringSmoke>"
+    VERBATIM)
+# S3 M2 uses the same production Automation support, without the M1 fixture main or an implicit test invocation.
+get_target_property(game_ui_observation_editor_sources NativeUIAuthoringSmoke SOURCES)
+list(FILTER game_ui_observation_editor_sources EXCLUDE REGEX "(^|/)NativeUIAuthoringSmoke[.]cpp$")
+add_executable(GameUIObservationSmoke EXCLUDE_FROM_ALL GameUIObservationSmoke.cpp ${game_ui_observation_editor_sources})
+ailu_configure_test_target(GameUIObservationSmoke)
+add_custom_command(TARGET GameUIObservationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIObservationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:GameUIObservationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+# GameUIObservationSmoke requires its explicit fresh task-artifact directory and the appropriate wrapper resource lock.
+# S3 M3 focused fixtures use Engine APIs; no Automation support sources or automatic test invocation are needed.
+foreach(game_ui_m3_target IN ITEMS GameUIReuseSmoke GameUIListSmoke GameUIPresentationSmoke)
+    add_executable(${game_ui_m3_target} EXCLUDE_FROM_ALL ${game_ui_m3_target}.cpp)
+    ailu_configure_test_target(${game_ui_m3_target})
+    set_target_properties(${game_ui_m3_target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+    add_custom_command(TARGET ${game_ui_m3_target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${game_ui_m3_target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${game_ui_m3_target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+endforeach()
+# Compile the actual disabled facade and generated TU without Engine's PUBLIC Lua=1 definition, Lua includes or PCH.
+add_library(GameUINoLuaCompile OBJECT EXCLUDE_FROM_ALL GameUINoLuaCompile.cpp
+    "${ENGINE_ROOT_PATH}/Src/Framework/Script/ScriptUI.cpp"
+    "${ENGINE_ROOT_PATH}/Inc/Framework/Script/generated/ScriptUI.gen.cpp")
+get_target_property(game_ui_no_lua_includes Engine INCLUDE_DIRECTORIES)
+list(FILTER game_ui_no_lua_includes EXCLUDE REGEX "([Ss][Oo][Ll]2|[Ll][Uu][Aa])")
+target_include_directories(GameUINoLuaCompile PRIVATE ${game_ui_no_lua_includes})
+target_compile_features(GameUINoLuaCompile PRIVATE cxx_std_20)
+target_link_libraries(GameUINoLuaCompile PRIVATE Ailu::Math)
+target_compile_definitions(GameUINoLuaCompile PRIVATE AILU_ENABLE_LUA_SCRIPTING=0 AILU_BUILD_DLL FBXSDK_SHARED UNICODE _UNICODE
+    AILU_ENABLE_ENGINE_PROFILER=$<BOOL:${AILU_ENABLE_ENGINE_PROFILER}>)
+set_target_properties(GameUINoLuaCompile PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+add_dependencies(GameUINoLuaCompile ailu_reflection_codegen)
+if(MSVC)
+    target_compile_options(GameUINoLuaCompile PRIVATE /utf-8 /W3 /bigobj)
+endif()
+# Requires an explicit fresh directory under manifest.tests; invoke through the task CPU wrapper.
 foreach(target IN ITEMS VfxSimulationSmoke VfxAuthoringSmoke)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
@@ -2135,3 +2192,13 @@ foreach(target IN ITEMS AnimationClipTrimSmoke AnimationPreviewAutomationSmoke)
         VERBATIM)
     add_dependencies(ailu_test_targets ${target})
 endforeach()
+
+# These two fixtures bind actual native callbacks into the Engine-owned Lua state.
+# The source-provider configuration keeps Lua C symbols private inside Engine, so tests link the same SDK sources locally.
+if(AILU_ENABLE_LUA_SCRIPTING AND NOT AILU_LUA_LIBRARY AND EXISTS "${AILU_LUA_SOURCE_DIR}/onelua.c")
+    add_library(GameUILuaFixtureSupport STATIC EXCLUDE_FROM_ALL "${AILU_LUA_SOURCE_DIR}/onelua.c")
+    target_compile_definitions(GameUILuaFixtureSupport PRIVATE MAKE_LIB)
+    set_target_properties(GameUILuaFixtureSupport PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+    target_link_libraries(GameUIObservationSmoke PRIVATE GameUILuaFixtureSupport)
+    target_link_libraries(GameUIRuntimeSmoke PRIVATE GameUILuaFixtureSupport)
+endif()

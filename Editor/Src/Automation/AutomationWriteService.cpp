@@ -11,6 +11,7 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
+#include "Assets/WidgetAsset.h"
 
 #include <algorithm>
 #include <cmath>
@@ -214,10 +215,178 @@ namespace Ailu
                 bool _executed = false;
                 bool _undone = false;
             };
+
+            bool IsCanonicalHudGuid(const AutomationValue &value)
+            {
+                if (!value.IsString())
+                {
+                    return false;
+                }
+                const String text = value.AsString();
+                const Guid guid(text);
+                return text.size() == 36u && guid.IsValid() && guid.ToString() == text;
+            }
+
+            EditorCommandResult CheckAuthoredHudScene(Scene *scene)
+            {
+                auto &scenes = SceneMgr::Get();
+                if (Application::Instance() != nullptr && !Application::IsMainThread())
+                {
+                    return {false, AutomationErrors::kInvalidArgument, "Scene HUD editing requires the main thread"};
+                }
+                if (scene == nullptr || scenes.ActiveScene() != scene || scenes.IsTemporaryScene() || scenes.IsPlaying() || scenes.IsSimulating())
+                {
+                    return {false, AutomationErrors::kEditorInPlayMode, "Scene HUD editing requires the active authored Edit Scene"};
+                }
+                const Asset *asset = ResourceMgr::Get().GetAsset(scene->AssetGuid());
+                if (asset == nullptr || asset->_domain != EAssetDomain::kProject || asset->_asset_type != Scene::StaticType() || asset->As<Scene>() != scene)
+                {
+                    return {false, AutomationErrors::kSceneNotFound, "Active Scene is not its registered project asset instance"};
+                }
+                return {true, {}, {}};
+            }
+
+            class SetSceneHudCommand final : public IEditorCommand
+            {
+            public:
+                SetSceneHudCommand(Scene &scene, Guid after, u64 revision)
+                    : _lifetime(scene.LifetimeReference()), _scene(&scene), _scene_guid(scene.AssetGuid()), _before(scene.GameUIAssetGuid()),
+                      _after(std::move(after)), _expected_revision(revision)
+                {
+                }
+
+                EditorCommandResult Validate(EditorCommandContext &) override
+                {
+                    const auto lifetime = _lifetime.lock();
+                    if (lifetime == nullptr || lifetime->_scene != _scene)
+                    {
+                        return {false, AutomationErrors::kSceneRevisionConflict, "The original Scene instance no longer exists"};
+                    }
+                    const auto checked = CheckAuthoredHudScene(_scene);
+                    if (!checked._success)
+                    {
+                        return checked;
+                    }
+                    if (_scene->AssetGuid() != _scene_guid || (!_executed && _scene->EditRevision() != _expected_revision) ||
+                        (_executed && _scene->GameUIAssetGuid() != (_undone ? _before : _after)))
+                    {
+                        return {false, AutomationErrors::kSceneRevisionConflict, "Scene identity, revision or HUD changed outside this command"};
+                    }
+                    return {true, {}, {}};
+                }
+
+                EditorCommandResult Execute(EditorCommandContext &context) override { return Apply(context, _after, false); }
+                EditorCommandResult Undo(EditorCommandContext &context) override { return Apply(context, _before, true); }
+                StringView Name() const override { return "SetSceneHud"; }
+
+            private:
+                EditorCommandResult Apply(EditorCommandContext &context, const Guid &guid, bool undone)
+                {
+                    const auto checked = Validate(context);
+                    if (!checked._success)
+                    {
+                        return checked;
+                    }
+                    if (guid.IsValid())
+                    {
+                        const Asset *asset = ResourceMgr::Get().GetAsset(guid);
+                        if (asset == nullptr || asset->_asset_type != WidgetAsset::StaticType())
+                        {
+                            return {false, AutomationErrors::kAssetNotFound, "HUD must reference an existing WidgetAsset"};
+                        }
+                    }
+                    _scene->SetGameUIAssetGuid(guid);
+                    _scene->MarkEdited();
+                    _executed = true;
+                    _undone = undone;
+                    return {true, {}, {}};
+                }
+
+                std::weak_ptr<SceneLifetimeReference> _lifetime;
+                Scene *_scene = nullptr;
+                Guid _scene_guid;
+                Guid _before;
+                Guid _after;
+                u64 _expected_revision = 0u;
+                bool _executed = false;
+                bool _undone = false;
+            };
+
+            AutomationResult SetSceneHud(EditorAutomationContext &, const AutomationObject &arguments)
+            {
+                for (const auto &[key, value] : arguments)
+                {
+                    (void)value;
+                    if (key != "scene_guid" && key != "expected_scene_revision" && key != "widget_asset_guid" && key != "clear")
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unknown scene.set_hud field: " + key);
+                    }
+                }
+                const auto scene_it = arguments.find("scene_guid");
+                const auto revision_it = arguments.find("expected_scene_revision");
+                const auto widget_it = arguments.find("widget_asset_guid");
+                const auto clear_it = arguments.find("clear");
+                if (scene_it == arguments.end() || !IsCanonicalHudGuid(scene_it->second) || revision_it == arguments.end() ||
+                    !revision_it->second.IsInt() || revision_it->second.AsInt(-1) < 0 ||
+                    (clear_it != arguments.end() && !clear_it->second.IsBool()))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "Expected canonical scene_guid, nonnegative scene revision and boolean clear");
+                }
+                const bool clear = clear_it != arguments.end() && clear_it->second.AsBool();
+                if ((clear && widget_it != arguments.end()) || (!clear && (widget_it == arguments.end() || !IsCanonicalHudGuid(widget_it->second))))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Supply exactly one canonical widget_asset_guid or clear:true");
+                }
+                Scene *scene = SceneMgr::Get().ActiveScene();
+                const auto checked = CheckAuthoredHudScene(scene);
+                if (!checked._success)
+                {
+                    return CommandResultToAutomation(checked);
+                }
+                if (scene->AssetGuid() != Guid(scene_it->second.AsString()) || scene->EditRevision() != revision_it->second.AsUInt())
+                {
+                    return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "Scene identity or revision changed");
+                }
+                const Guid after = clear ? Guid::EmptyGuid() : Guid(widget_it->second.AsString());
+                if (after.IsValid())
+                {
+                    const Asset *asset = ResourceMgr::Get().GetAsset(after);
+                    if (asset == nullptr || asset->_asset_type != WidgetAsset::StaticType())
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "HUD must reference an existing WidgetAsset");
+                    }
+                }
+                const Guid before = scene->GameUIAssetGuid();
+                const bool changed = before != after;
+                if (changed)
+                {
+                    const auto applied = EditorCommandManager::Get().ExecuteCommand(MakeScope<SetSceneHudCommand>(*scene, after, scene->EditRevision()));
+                    if (!applied._success)
+                    {
+                        return CommandResultToAutomation(applied);
+                    }
+                }
+                return AutomationResult::Ok(AutomationValue(AutomationObject{{"scene_guid", AutomationValue(scene->AssetGuid().ToString())},
+                    {"before_widget_asset_guid", AutomationValue(before.ToString())}, {"widget_asset_guid", AutomationValue(after.ToString())},
+                    {"scene_revision", AutomationValue(scene->EditRevision())}, {"changed", AutomationValue(changed)}}));
+            }
         }// namespace
 
         void AutomationWriteService::Register(EditorAutomationRegistry &registry)
         {
+            {
+                AutomationMethodDesc desc;
+                desc._name = "scene.set_hud";
+                desc._description = "Bind or clear the authored Scene HUD through a revision-checked undoable command; saving is separate.";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._run_mode = EAutomationRunMode::kEdit;
+                desc._input_schema.AddParam("scene_guid", "Exact active authored Scene GUID.", EAutomationValueType::kGuid, true);
+                desc._input_schema.AddParam("expected_scene_revision", "Required current Scene edit revision.", EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("widget_asset_guid", "Existing WidgetAsset GUID, exclusive with clear:true.", EAutomationValueType::kGuid);
+                desc._input_schema.AddParam("clear", "Explicitly clear the Scene HUD.", EAutomationValueType::kBool);
+                registry.Register("scene.set_hud", std::move(desc), SetSceneHud);
+            }
             {
                 AutomationMethodDesc desc;
                 desc._name = "scene.set_property";

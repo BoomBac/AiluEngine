@@ -475,6 +475,8 @@ int WINAPI WinMain(
     std::optional<std::filesystem::path> vfx_preview_lifecycle;
     std::optional<std::filesystem::path> animation_editor_lifecycle;
     std::optional<std::filesystem::path> animation_editor_project;
+    std::optional<std::filesystem::path> widget_editor_lifecycle;
+    std::optional<std::filesystem::path> widget_editor_project;
     std::optional<std::filesystem::path> startup_dock_layout;
     Editor::AutomationPermissionSet automation_grant;
     bool automation_grant_specified = false;
@@ -680,6 +682,23 @@ int WINAPI WinMain(
                 startup_dock_layout = path;
                 continue;
             }
+            if (argument == L"--widget-editor-project")
+            {
+                if (widget_editor_project || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("Expected one widget editor project directory");
+                widget_editor_project = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
+                continue;
+            }
+            if (argument == L"--widget-editor-lifecycle")
+            {
+                if (widget_editor_lifecycle || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("Expected one widget editor lifecycle output directory");
+                widget_editor_lifecycle = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
+                if (std::filesystem::exists(*widget_editor_lifecycle))
+                    throw std::invalid_argument("Widget lifecycle output must be a fresh directory");
+                Application::SetAppCachePath((widget_editor_lifecycle->parent_path() / "widget-lifecycle-cache").wstring());
+                continue;
+            }
             if (argument == L"--animation-editor-project")
             {
                 if (++argument_index == context._arguments.size())
@@ -780,7 +799,8 @@ int WINAPI WinMain(
             throw std::invalid_argument("Unknown Editor option");
         }
 #if !AILU_ENABLE_EDITOR_TEST_HARNESSES
-        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle || animation_editor_lifecycle)
+        if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
+            animation_editor_lifecycle || widget_editor_lifecycle)
             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
 #endif
         if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() || submission_profile_capture.has_value() ||
@@ -811,6 +831,16 @@ int WINAPI WinMain(
         if (vfx_preview_lifecycle && (is_batch || e2e_capture || physics_validation || benchmark_capture || profile_capture ||
                                       exit_after_frames || !smoke_plugin_path.empty() || launcher_shell))
             throw std::invalid_argument("vfx-preview-lifecycle cannot be combined with other lifecycle modes");
+        if (widget_editor_lifecycle.has_value() != widget_editor_project.has_value())
+            throw std::invalid_argument("widget-editor-lifecycle and widget-editor-project must be supplied together");
+        if (widget_editor_lifecycle && (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
+                                            benchmark_capture || profile_capture || submission_profile_capture || exit_after_frames ||
+                                            !smoke_plugin_path.empty() || launcher_shell || rhi_baseline))
+            throw std::invalid_argument("widget-editor-lifecycle cannot be combined with other lifecycle modes");
+        if (widget_editor_lifecycle && graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kHiddenCompat)
+            throw std::invalid_argument("widget-editor-lifecycle requires hidden-compat graphics");
+        if (animation_editor_lifecycle && widget_editor_lifecycle)
+            throw std::invalid_argument("Choose one native editor lifecycle mode");
         if (animation_editor_lifecycle.has_value() != animation_editor_project.has_value())
             throw std::invalid_argument("animation-editor-lifecycle and animation-editor-project must be supplied together");
         if (animation_editor_lifecycle && (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
@@ -876,6 +906,11 @@ int WINAPI WinMain(
             report_path = startup_batch._report_path;
     }
     if (animation_editor_lifecycle)
+    {
+        context._batch = true;
+        context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+    }
+    if (widget_editor_lifecycle)
     {
         context._batch = true;
         context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
@@ -980,6 +1015,8 @@ int WINAPI WinMain(
     test_options._vfx_preview_lifecycle_output = vfx_preview_lifecycle;
     test_options._animation_editor_lifecycle_output = animation_editor_lifecycle;
     test_options._animation_editor_project = animation_editor_project;
+    test_options._widget_editor_lifecycle_output = widget_editor_lifecycle;
+    test_options._widget_editor_project = widget_editor_project;
     test_options._dynamic = e2e_dynamic;
     test_options._background = e2e_background;
     Editor::EditorTestHarness test_harness(app, std::move(test_options));

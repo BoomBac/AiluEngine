@@ -12,6 +12,7 @@
 #include "Framework/Math/Vector.hpp"
 #include "Input/InputValue.h"
 #include "Physics/2D/Physics2DTypes.h"
+#include "UI/WidgetObservation.h"
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -49,6 +50,7 @@ namespace Ailu
         String _artifact_policy = "none";
         bool _observe_physics_events = false;
         bool _observe_animation_events = false;
+        bool _observe_ui_events = false;
     };
 
     struct GameplayRunStatus
@@ -131,6 +133,7 @@ namespace Ailu
         u64 _sequence = 0u;
         std::optional<GameplayPhysicsEventData> _physics_event;
         std::optional<GameplayAnimationEventData> _animation_event;
+        std::optional<UI::GameUIObservationEvent> _ui_event;
     };
 
     struct GameplayRunSnapshot
@@ -180,6 +183,7 @@ namespace Ailu
         [[nodiscard]] const GameplayRunConfig &Config() const { return _config; }
         [[nodiscard]] const Vector<GameplayEvent> &Events() const { return _events; }
         [[nodiscard]] bool EventsTruncated() const { return _events_truncated; }
+        [[nodiscard]] bool IsUIObservationEnabled() const { return HasActiveRun() && _config._observe_ui_events; }
         [[nodiscard]] bool IsPhysicsObservationEnabled() const { return HasActiveRun() && _config._observe_physics_events; }
         [[nodiscard]] GameplayPhysicsTraceStatus ReadPhysicsTraceStatus(u32 dimension) const;
         [[nodiscard]] bool IsAnimationObservationEnabled() const { return HasActiveRun() && _config._observe_animation_events; }
@@ -217,6 +221,8 @@ namespace Ailu
         u64 _runtime_scene_id = 0u;
         std::shared_ptr<u8> _callback_lifetime;
         Delegate<const PhysicsContact2D &>::EventView _contact_events;
+        Delegate<const UI::GameUIObservationEvent &>::EventView _ui_events;
+        Delegate<const UI::GameUIObservationEvent &>::Handle _ui_event_handle = Delegate<const UI::GameUIObservationEvent &>::kInvalidHandle;
         std::weak_ptr<ECS::System> _physics_2d_owner;
         std::weak_ptr<ECS::System> _physics_3d_owner;
         u64 _physics_2d_epoch = 0u;

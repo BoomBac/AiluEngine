@@ -7,14 +7,19 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/String.h"
 #include "Render/ImageCapture/ImageCaptureTypes.h"
+#include "Scene/SceneLifetimeReference.h"
+#include "UI/GameUI.h"
 
 #include <filesystem>
+#include <functional>
+#include <memory>
 
 namespace Ailu
 {
     namespace Render
     {
         class Camera;
+        class RenderTexture;
     }
     namespace Editor
     {
@@ -42,6 +47,10 @@ namespace Ailu
                 String _run_id;
                 String _run_instance;
                 u64 _gameplay_step = 0u;
+                bool _include_ui_metadata = false;
+                Vector<UI::GameUIHandle> _widget_handles;
+                // Trusted weak-run/step/Scene validator. Called on Main only before readback is queued.
+                std::function<bool()> _ui_source_valid;
             };
 
             AutomationResult Request(const RequestOptions &options);
@@ -49,6 +58,7 @@ namespace Ailu
             AutomationResult Read(u64 capture_id, u64 max_bytes) const;
             AutomationResult Cancel(u64 capture_id);
             void BeforeRender();
+            void AfterRender();
             void Tick();
             void Shutdown();
 
@@ -100,6 +110,16 @@ namespace Ailu
                 u32 _previous_width = 0u;
                 u32 _previous_height = 0u;
                 bool _camera_applied = false;
+                bool _include_ui_metadata = false;
+                Vector<UI::GameUIHandle> _widget_handles;
+                std::function<bool()> _ui_source_valid;
+                std::weak_ptr<SceneManagement::SceneLifetimeReference> _ui_scene_lifetime;
+                ObjectId _ui_scene_id = kInvalidObjectId;
+                ObjectId _ui_previous_camera_id = kInvalidObjectId;
+                ObjectId _ui_selected_camera_id = kInvalidObjectId;
+                u64 _ui_source_graphics_frame = 0u;
+                AutomationObject _ui_metadata;
+                Ref<Render::RenderTexture> _ui_capture_target;
             };
 
             static const char *StateToString(EState state);
@@ -108,6 +128,8 @@ namespace Ailu
             bool ResolveCamera(const Job &job, Render::Camera *&camera, AutomationError &error) const;
             void RestoreCamera(Job &job);
             void BeginCapture(Job &job);
+            bool IsUISourceCurrent(const Job &job) const;
+            bool TryCompleteUICapture(Job &job);
             void FailJob(Job &job, String code, String message);
             void CompleteJob(Job &job, String code, String message);
             void PruneCompletedJobs();

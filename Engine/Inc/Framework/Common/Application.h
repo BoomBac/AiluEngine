@@ -169,6 +169,8 @@ namespace Ailu
         DECLARE_DELEGATE(before_update);
         DECLARE_DELEGATE(after_update);
         DECLARE_DELEGATE(before_render);
+        // Main-thread boundary after frame commands are recorded, before Present/end-frame submission.
+        DECLARE_DELEGATE(after_render);
         DECLARE_DELEGATE(on_window_resize,Window*,Vector2f);
     public:
         Application();

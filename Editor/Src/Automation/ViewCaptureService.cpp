@@ -1,4 +1,5 @@
 #include "Automation/ViewCaptureService.h"
+#include "Automation/AutomationJson.h"
 
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
@@ -12,11 +13,14 @@
 #include "Render/RenderPipeline.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "UI/WidgetObservation.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
-#include <fstream>
 #include <format>
+#include <fstream>
+#include <set>
 
 namespace Ailu
 {
@@ -200,6 +204,23 @@ namespace Ailu
                 _active_id = 0u;
             }
 
+            if (options._include_ui_metadata)
+            {
+                if (options._view_kind != EViewKind::kGame || options._widget_handles.empty() || options._widget_handles.size() > 128u ||
+                    !options._ui_source_valid)
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "UI capture requires game view, 1..128 explicit full widget handles and a trusted run validator");
+                }
+                std::set<std::pair<u32, u32>> handles;
+                for (const auto &handle: options._widget_handles)
+                {
+                    if (!handle.IsValid() || handle._generation == 0u || !handles.emplace(handle._index, handle._generation).second)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "UI capture widget handles must be valid and unique");
+                    }
+                }
+            }
             Job job;
             job._id = _next_id++;
             job._view_kind = options._view_kind;
@@ -216,6 +237,19 @@ namespace Ailu
                 return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
             job._scene_guid = scene->AssetGuid().ToString();
             job._scene_revision = scene->EditRevision();
+            job._include_ui_metadata = options._include_ui_metadata;
+            if (job._include_ui_metadata)
+            {
+                job._widget_handles = options._widget_handles;
+                job._ui_source_valid = options._ui_source_valid;
+                job._ui_scene_lifetime = scene->LifetimeReference();
+                job._ui_scene_id = scene->ID();
+                job._ui_metadata = {{"available", AutomationValue(false)}, {"reason", AutomationValue("waiting_render")}};
+                if (!IsUISourceCurrent(job))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
+                }
+            }
 
             Render::Camera *camera = nullptr;
             AutomationError resolve_error;
@@ -253,6 +287,11 @@ namespace Ailu
             if (found == _jobs.end() || found->second._state != EState::kWaitingForRender)
                 return;
             Job &job = found->second;
+            if (job._include_ui_metadata && !IsUISourceCurrent(job))
+            {
+                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
+                return;
+            }
             Render::Camera *camera = nullptr;
             AutomationError error;
             if (!ResolveCamera(job, camera, error))
@@ -263,6 +302,11 @@ namespace Ailu
 
             job._previous_camera = Render::Camera::sCurrent;
             job._selected_camera = camera;
+            if (job._include_ui_metadata)
+            {
+                job._ui_previous_camera_id = job._previous_camera != nullptr ? job._previous_camera->ID() : kInvalidObjectId;
+                job._ui_selected_camera_id = camera->ID();
+            }
             const auto previous_size = camera->OutputSize();
             job._previous_width = previous_size.x;
             job._previous_height = previous_size.y;
@@ -271,6 +315,114 @@ namespace Ailu
             job._camera_applied = true;
             job._render_frame = Application::Get().GetFrameCount();
             job._state = EState::kWaitingCapture;
+        }
+
+        bool ViewCaptureService::IsUISourceCurrent(const Job &job) const
+        {
+            const auto lifetime = job._ui_scene_lifetime.lock();
+            const auto *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
+            return Application::Instance() != nullptr && Application::IsMainThread() && scene != nullptr &&
+                   SceneManagement::SceneMgr::Get().ActiveScene() == scene && scene->ID() == job._ui_scene_id &&
+                   scene->AssetGuid().ToString() == job._scene_guid && job._ui_source_valid && job._ui_source_valid();
+        }
+
+        void ViewCaptureService::AfterRender()
+        {
+            const auto found = _jobs.find(_active_id);
+            if (found == _jobs.end() || !found->second._include_ui_metadata || found->second._state != EState::kWaitingCapture)
+            {
+                return;
+            }
+            Job &job = found->second;
+            if (!IsUISourceCurrent(job))
+            {
+                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
+                return;
+            }
+            auto *ui = UI::GameUIService::Get();
+            auto *pipeline = Render::RenderPipeline::Instance();
+            auto *scene_target = pipeline != nullptr ? pipeline->GetTarget(0) : nullptr;
+            auto *target = pipeline != nullptr ? pipeline->GetGameViewOutput() : nullptr;
+            auto *camera = dynamic_cast<Render::Camera *>(ObjectRegister::Get().Find(job._ui_selected_camera_id));
+            // These are the actual just-returned RenderPipeline::Render GameUIComposite predicates, not cached-target presence alone.
+            if (Application::Get().IsOffscreen() || ui == nullptr || !ui->HasWidgets() || scene_target == nullptr || target == nullptr || camera == nullptr ||
+                Render::Camera::sCurrent != camera || ui->ViewContext()._output != target || target->Width() != scene_target->Width() ||
+                target->Height() != scene_target->Height() || target->Width() != job._width || target->Height() != job._height)
+            {
+                FailJob(job, AutomationErrors::kCaptureNotReady, "Current frame has no verified GameView UI composite");
+                return;
+            }
+            UI::GameUIObservationRequest request;
+            request._scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            request._widget_handles = job._widget_handles;
+            request._has_widget_whitelist = true;
+            request._max_widgets = static_cast<u32>(job._widget_handles.size());
+            request._max_elements = 1024u;
+            const auto observation = ui->Inspect(request);
+            if (!observation._available)
+            {
+                if (observation._reason == "not_ready")
+                {
+                    job._ui_metadata["reason"] = AutomationValue("layout_not_ready");
+                    return;// The normal next frame may complete layout; never advance UI or Scene here.
+                }
+                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture observation is stale: " + observation._reason);
+                return;
+            }
+            if (observation._truncated || observation._widgets.size() != job._widget_handles.size())
+            {
+                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture requires complete selected widget observations");
+                return;
+            }
+            const u64 application_frame = Application::Get().GetFrameCount();
+            AutomationArray widgets;
+            for (const auto &widget: observation._widgets)
+            {
+                const auto &layout = widget._tree._layout;
+                if (!layout._ready || !layout._has_frame_index)
+                {
+                    job._ui_metadata["reason"] = AutomationValue("layout_not_ready");
+                    return;
+                }
+                if (!widget._has_origin_revision || widget._asset_guid.IsEmpty() || layout._frame_index > application_frame || widget._tree._truncated)
+                {
+                    FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture lacks an exact source asset or completed layout identity");
+                    return;
+                }
+                widgets.emplace_back(
+                        AutomationObject{{"widget_handle", AutomationValue(AutomationObject{{"index", AutomationValue(widget._handle._index)},
+                                                                                            {"generation", AutomationValue(widget._handle._generation)}})},
+                                         {"asset_guid", AutomationValue(widget._asset_guid.ToString())},
+                                         {"origin_asset_revision", AutomationValue(widget._origin_asset_revision)},
+                                         {"origin_snapshot_revision", AutomationValue(widget._origin_snapshot_revision)},
+                                         {"layout_revision", AutomationValue(layout._revision)},
+                                         {"layout_frame_index", AutomationValue(layout._frame_index)},
+                                         {"layout_ready", AutomationValue(true)},
+                                         {"visible", AutomationValue(widget._visible)}});
+            }
+            job._ui_capture_target = std::dynamic_pointer_cast<Render::RenderTexture>(target->SharedFromThis());
+            if (job._ui_capture_target == nullptr || Render::g_pGfxContext == nullptr)
+            {
+                FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture target ownership or graphics context is unavailable");
+                return;
+            }
+            job._render_frame = application_frame;
+            job._scene_revision = request._scene->EditRevision();
+            job._camera_name = camera->Name();
+            job._camera_position = camera->Position();
+            job._camera_forward = camera->Forward();
+            job._camera_orthographic = camera->Type() == Render::ECameraType::kOrthographic;
+            job._camera_size = camera->Size();
+            job._camera_near = camera->Near();
+            job._camera_far = camera->Far();
+            job._ui_source_graphics_frame = Render::GraphicsContext::Get().GetFrameCount();
+            job._ui_metadata = {{"available", AutomationValue(false)},
+                                {"reason", AutomationValue("waiting_readback")},
+                                {"source_application_frame", AutomationValue(application_frame)},
+                                {"source_graphics_frame", AutomationValue(job._ui_source_graphics_frame)},
+                                {"widgets", AutomationValue(std::move(widgets))}};
+            // No callbacks, UI mutation or Present occurs between this value sample and the ordered readback command.
+            BeginCapture(job);
         }
 
         void ViewCaptureService::BeginCapture(Job &job)
@@ -282,9 +434,10 @@ namespace Ailu
             }
             Render::RenderPipeline *pipeline = Render::RenderPipeline::Instance();
             // The game view must capture the HUD-composited surface that GameView actually displays.
-            Render::RenderTexture *target = pipeline != nullptr
-                ? (job._view_kind == EViewKind::kGame ? pipeline->GetGameViewTarget() : pipeline->GetTarget(0))
-                : nullptr;
+            Render::RenderTexture *target =
+                    job._include_ui_metadata
+                            ? job._ui_capture_target.get()
+                            : (pipeline != nullptr ? (job._view_kind == EViewKind::kGame ? pipeline->GetGameViewTarget() : pipeline->GetTarget(0)) : nullptr);
             if (target == nullptr || target->Width() == 0u || target->Height() == 0u)
             {
                 FailJob(job, AutomationErrors::kEditorNotReady, "view render target is unavailable");
@@ -315,7 +468,7 @@ namespace Ailu
             desc._output_format = Render::EImageCaptureOutputFormat::kPng;
             desc._output_directory = root.wstring();
             desc._file_prefix = std::format("view_{}", job._id);
-            desc._write_manifest = false;
+            desc._write_manifest = job._include_ui_metadata;
             // Capture the displayed camera output. Renderer presentation is display-linear; HUD output is already sRGB encoded.
             desc._tone_map_hdr = false;
 
@@ -342,6 +495,94 @@ namespace Ailu
             job._state = EState::kCapturing;
         }
 
+        bool ViewCaptureService::TryCompleteUICapture(Job &job)
+        {
+            // ImageCapture commits its completed state before writing the final manifest. Missing/partial files are pending, not proof of completion.
+            const auto manifest_path = job._output_directory / "capture.json";
+            std::error_code error;
+            const auto manifest_size = std::filesystem::file_size(manifest_path, error);
+            if (error || manifest_size == 0u || manifest_size > 64u * 1024u)
+            {
+                return false;
+            }
+            Vector<u8> bytes;
+            String read_error;
+            if (!ReadFileBytes(manifest_path, bytes, read_error))
+            {
+                return false;
+            }
+            AutomationValue parsed;
+            if (!AutomationJson::Read(StringView(reinterpret_cast<const char *>(bytes.data()), bytes.size()), parsed) || !parsed.IsObject())
+            {
+                return false;
+            }
+            const auto &manifest = parsed.AsObject();
+            const auto state = manifest.find("state");
+            const auto format = manifest.find("output_format");
+            const auto count = manifest.find("frame_count");
+            const auto width = manifest.find("width");
+            const auto height = manifest.find("height");
+            const auto frames = manifest.find("frames");
+            if (state == manifest.end() || !state->second.IsString() || state->second.AsString() != "completed" || format == manifest.end() ||
+                !format->second.IsString() || format->second.AsString() != "png" || count == manifest.end() || !count->second.IsInt() ||
+                count->second.AsUInt() != 1u || width == manifest.end() || !width->second.IsInt() || height == manifest.end() || !height->second.IsInt() ||
+                frames == manifest.end() || !frames->second.IsArray() || frames->second.AsArray().size() != 1u || !frames->second.AsArray().front().IsObject())
+            {
+                return false;
+            }
+            const auto &frame = frames->second.AsArray().front().AsObject();
+            const auto index = frame.find("capture_index");
+            const auto engine_frame = frame.find("engine_frame");
+            const auto file = frame.find("file");
+            const String expected_file = std::format("view_{}_{:04}.png", job._id, 0u);
+            if (index == frame.end() || !index->second.IsInt() || index->second.AsUInt() != 0u || engine_frame == frame.end() ||
+                !engine_frame->second.IsInt() || file == frame.end() || !file->second.IsString() || file->second.AsString() != expected_file)
+            {
+                return false;
+            }
+            if (engine_frame->second.AsUInt() != job._ui_source_graphics_frame || width->second.AsUInt() != job._width ||
+                height->second.AsUInt() != job._height)
+            {
+                job._ui_metadata["readback_engine_frame"] = engine_frame->second;
+                FailJob(job, AutomationErrors::kCaptureNotReady, "ImageCapture receipt does not match the sampled GameView render frame or source extent");
+                return true;
+            }
+            const auto image_path = job._output_directory / expected_file;
+            std::ifstream image_file(image_path, std::ios::binary);
+            std::array<u8, 24u> header{};
+            if (!image_file.read(reinterpret_cast<char *>(header.data()), static_cast<std::streamsize>(header.size())))
+            {
+                return false;
+            }
+            constexpr std::array<u8, 8u> kPngSignature{137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u};
+            const auto png_uint = [&header](size_t offset)
+            { return (u32(header[offset]) << 24u) | (u32(header[offset + 1u]) << 16u) | (u32(header[offset + 2u]) << 8u) | u32(header[offset + 3u]); };
+            if (!std::equal(kPngSignature.begin(), kPngSignature.end(), header.begin()) || header[12] != 'I' || header[13] != 'H' || header[14] != 'D' ||
+                header[15] != 'R' || png_uint(16u) != job._width || png_uint(20u) != job._height)
+            {
+                FailJob(job, AutomationErrors::kCaptureNotReady, "Completed UI capture PNG does not match its recorded source extent");
+                return true;
+            }
+            job._files = {ToChar(image_path.wstring())};
+            job._ui_metadata["available"] = AutomationValue(true);
+            job._ui_metadata["reason"] = AutomationValue("");
+            job._ui_metadata["readback_engine_frame"] = engine_frame->second;
+            job._ui_metadata["capture_index"] = AutomationValue(0u);
+            job._ui_metadata["width"] = width->second;
+            job._ui_metadata["height"] = height->second;
+            job._ui_metadata["file"] = AutomationValue(job._files.front());
+            job._ui_metadata["manifest"] = AutomationValue(ToChar(manifest_path.wstring()));
+            job._state = EState::kCompleted;
+            RestoreCamera(job);
+            job._ui_capture_target.reset();
+            job._ui_source_valid = {};
+            if (_active_id == job._id)
+            {
+                _active_id = 0u;
+            }
+            return true;
+        }
+
         void ViewCaptureService::Tick()
         {
             if (_active_id != 0u)
@@ -355,7 +596,7 @@ namespace Ailu
                 {
                     Job &job = found->second;
                     const u64 frame = Application::Get().GetFrameCount();
-                    if (job._state == EState::kWaitingCapture && frame > job._render_frame)
+                    if (job._state == EState::kWaitingCapture && !job._include_ui_metadata && frame > job._render_frame)
                         BeginCapture(job);
                     else if (job._state == EState::kCapturing)
                     {
@@ -364,7 +605,14 @@ namespace Ailu
                         switch (status._state)
                         {
                             case Render::EImageCaptureState::kCompleted:
-                                CompleteJob(job, "", "");
+                                if (job._include_ui_metadata)
+                                {
+                                    TryCompleteUICapture(job);// Completion can precede the final manifest write; keep waiting within the original timeout.
+                                }
+                                else
+                                {
+                                    CompleteJob(job, "", "");
+                                }
                                 break;
                             case Render::EImageCaptureState::kFailed:
                                 FailJob(job, AutomationErrors::kCommandFailed,
@@ -373,6 +621,13 @@ namespace Ailu
                             case Render::EImageCaptureState::kCancelled:
                                 job._state = EState::kCancelled;
                                 RestoreCamera(job);
+                                job._ui_capture_target.reset();
+                                job._ui_source_valid = {};
+                                if (job._include_ui_metadata)
+                                {
+                                    job._ui_metadata["available"] = AutomationValue(false);
+                                    job._ui_metadata["reason"] = AutomationValue("cancelled");
+                                }
                                 _active_id = 0u;
                                 break;
                             default:
@@ -395,6 +650,22 @@ namespace Ailu
         {
             if (!job._camera_applied || job._selected_camera == nullptr)
                 return;
+            if (job._include_ui_metadata)
+            {
+                // ECS cameras are values, not shared owners. Resolve their native ObjectId before touching a possibly replaced camera.
+                auto *selected = dynamic_cast<Render::Camera *>(ObjectRegister::Get().Find(job._ui_selected_camera_id));
+                auto *previous = dynamic_cast<Render::Camera *>(ObjectRegister::Get().Find(job._ui_previous_camera_id));
+                if (Render::Camera::sCurrent == job._selected_camera)
+                {
+                    Render::Camera::sCurrent = previous;
+                }
+                if (selected != nullptr)
+                {
+                    selected->OutputSize(static_cast<u16>(job._previous_width), static_cast<u16>(job._previous_height));
+                }
+                job._camera_applied = false;
+                return;
+            }
             if (Render::Camera::sCurrent == job._selected_camera)
                 Render::Camera::sCurrent = job._previous_camera;
             job._selected_camera->OutputSize(static_cast<u16>(job._previous_width),
@@ -407,6 +678,13 @@ namespace Ailu
             job._state = EState::kFailed;
             job._error_code = std::move(code);
             job._error_message = std::move(message);
+            job._ui_capture_target.reset();
+            job._ui_source_valid = {};
+            if (job._include_ui_metadata)
+            {
+                job._ui_metadata["available"] = AutomationValue(false);
+                job._ui_metadata["reason"] = AutomationValue(job._error_code);
+            }
             if (job._session_id != 0u)
                 Render::ImageCaptureService::Cancel(job._session_id);
             RestoreCamera(job);
@@ -542,6 +820,13 @@ namespace Ailu
                 Render::ImageCaptureService::Cancel(job._session_id);
             job._state = EState::kCancelled;
             RestoreCamera(job);
+            job._ui_capture_target.reset();
+            job._ui_source_valid = {};
+            if (job._include_ui_metadata)
+            {
+                job._ui_metadata["available"] = AutomationValue(false);
+                job._ui_metadata["reason"] = AutomationValue("cancelled");
+            }
             if (_active_id == job._id)
                 _active_id = 0u;
             return AutomationResult::Ok(BuildStatus(job));
@@ -615,6 +900,10 @@ namespace Ailu
             for (const String &file : job._files)
                 files.emplace_back(AutomationValue(file));
             result.emplace("files", AutomationValue(std::move(files)));
+            if (job._include_ui_metadata)
+            {
+                result.emplace("ui_metadata", AutomationValue(job._ui_metadata));
+            }
             return AutomationValue(std::move(result));
         }
     }// namespace Editor

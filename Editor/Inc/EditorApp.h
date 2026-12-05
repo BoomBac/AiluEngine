@@ -112,6 +112,7 @@ namespace Ailu
         class ViewCaptureService;
         class AutomationVfxPreviewService;
         class AutomationAnimationPreviewService;
+        class AutomationUIPreviewService;
         class AutomationGameplayService;
         class AgentDockService;
 
@@ -281,6 +282,7 @@ namespace Ailu
             Scope<ViewCaptureService> _view_capture_service;
             Scope<AutomationVfxPreviewService> _vfx_preview_service;
             Scope<AutomationAnimationPreviewService> _animation_preview_service;
+            Scope<AutomationUIPreviewService> _ui_preview_service;
             Scope<GameplayRunSession> _gameplay_session;
             Scope<AutomationGameplayService> _gameplay_service;
             Scope<AgentDockService> _agent_dock_service;
@@ -294,6 +296,7 @@ namespace Ailu
             Delegate<>::Handle _automation_tick_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _view_capture_tick_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _view_capture_render_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _automation_after_render_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _gameplay_tick_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
             bool _is_resource_reload_configured = false;

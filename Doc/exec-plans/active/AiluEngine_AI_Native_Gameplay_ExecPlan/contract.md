@@ -86,7 +86,9 @@ missing or truncated data, and require finite numeric comparators/tolerances wit
 Existing event fields: `type`, `step`, `entity_guid`, `other_entity_guid`, `position` (vec3), `normal` (vec2), `payload` (string).
 New events may add `domain`, `sequence`, `dimension` and `normal3`; never change the old normal or payload type.
 `step` is the recording step (`run_start` = 0); Tick increments before inputs. `sequence` is monotonic within the run and identifies the emission order,
-including dropped events. New domain payloads use explicitly versioned typed fields, without reinterpreting the legacy string payload.
+including dropped events. Its public wire representation is a canonical decimal string, matching the Physics/Animation contract and
+keeping lossless order across all three domains; native counters and UI after_sequence inputs remain unsigned integers. New domain
+payloads use explicitly versioned typed fields, without reinterpreting the legacy string payload.
 Use additive `data` (object) and `schema_version:1` for new typed domain event data; old `payload` remains a string.
 
 Existing queue retains the earliest 128 events and drops new entries when full; `events_truncated` exposes loss. Snapshot reads do not consume events.

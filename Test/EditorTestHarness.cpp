@@ -6,6 +6,7 @@
 #include "Physics3DDeliveryRun.h"
 #include "VfxPreviewLifecycleSmoke.h"
 #include "AnimationEditorLifecycleSmoke.h"
+#include "WidgetEditorLifecycleSmoke.h"
 #include "Framework/Common/Log.h"
 
 #include <exception>
@@ -26,6 +27,9 @@ namespace Ailu::Editor
         Delegate<>::Handle _animation_editor_handle = Delegate<>::kInvalidHandle;
         bool _animation_editor_finished = false;
         bool _animation_editor_passed = false;
+        Delegate<>::Handle _widget_editor_handle = Delegate<>::kInvalidHandle;
+        bool _widget_editor_finished = false;
+        bool _widget_editor_passed = false;
     };
 
     EditorTestHarness::EditorTestHarness(EditorApp &app, Options options) : _impl(std::make_unique<Impl>())
@@ -36,6 +40,29 @@ namespace Ailu::Editor
         if (config._vfx_preview_lifecycle_output)
             _impl->_vfx_preview_lifecycle =
                 std::make_unique<Tests::VfxPreviewLifecycleSmoke::ApplicationRun>(app, *config._vfx_preview_lifecycle_output);
+        if (config._widget_editor_lifecycle_output)
+        {
+            _impl->_app = &app;
+            _impl->_widget_editor_handle = app._after_update.Subscribe([this, &app]
+            {
+                if (_impl->_widget_editor_finished)
+                    return;
+                _impl->_widget_editor_finished = true;
+                // The fixture changes editor-owned snapshots, never advances Scene/render itself.
+                app.WaitForPendingRenderFrame();
+                try
+                {
+                    _impl->_widget_editor_passed =
+                        Tests::WidgetEditorLifecycleSmoke::Run(app, *_impl->_options._widget_editor_lifecycle_output,
+                                                              *_impl->_options._widget_editor_project);
+                }
+                catch (const std::exception &error)
+                {
+                    LOG_ERROR("Widget editor lifecycle fixture failed: {}", error.what());
+                }
+                app.RequestExit();
+            });
+        }
         if (config._animation_editor_lifecycle_output)
         {
             _impl->_app = &app;
@@ -86,10 +113,17 @@ namespace Ailu::Editor
     {
         if (_impl->_app != nullptr && _impl->_animation_editor_handle != Delegate<>::kInvalidHandle)
             _impl->_app->_after_update.Unsubscribe(_impl->_animation_editor_handle);
+        if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)
+            _impl->_app->_after_update.Unsubscribe(_impl->_widget_editor_handle);
     }
 
     void EditorTestHarness::FinishCapture()
     {
+        if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)
+        {
+            _impl->_app->_after_update.Unsubscribe(_impl->_widget_editor_handle);
+            _impl->_widget_editor_handle = Delegate<>::kInvalidHandle;
+        }
         const auto &config = _impl->_options;
         if (_impl->_app != nullptr && _impl->_animation_editor_handle != Delegate<>::kInvalidHandle)
         {
@@ -131,6 +165,8 @@ namespace Ailu::Editor
         }
         const bool animation_passed = !_impl->_options._animation_editor_lifecycle_output ||
             (_impl->_animation_editor_finished && _impl->_animation_editor_passed);
-        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed && animation_passed;
+        const bool widget_passed = !_impl->_options._widget_editor_lifecycle_output ||
+            (_impl->_widget_editor_finished && _impl->_widget_editor_passed);
+        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed && animation_passed && widget_passed;
     }
 }

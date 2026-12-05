@@ -12,6 +12,8 @@
 #include "Automation/AutomationVfxService.h"
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationPhysicsService.h"
+#include "Automation/AutomationUIService.h"
+#include "Automation/AutomationUIPreviewService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "Automation/AutomationCommand.h"
@@ -763,6 +765,10 @@ namespace Ailu
             _vfx_preview_service = MakeScope<AutomationVfxPreviewService>();
             _animation_preview_service = MakeScope<AutomationAnimationPreviewService>();
             _view_capture_service = MakeScope<ViewCaptureService>();
+            if (!is_cpu_only && UI::UIManager::Get() != nullptr)
+            {
+                _ui_preview_service = MakeScope<AutomationUIPreviewService>(*this);
+            }
             _view_capture_tick_handle = _before_update.Subscribe([this]
             {
                 if (_view_capture_service)
@@ -783,6 +789,18 @@ namespace Ailu
                 if (_animation_preview_service)
                 {
                     _animation_preview_service->BeforeRender();
+                }
+            });
+
+            _automation_after_render_handle = _after_render.Subscribe([this]
+            {
+                if (_view_capture_service)
+                {
+                    _view_capture_service->AfterRender();
+                }
+                if (_ui_preview_service)
+                {
+                    _ui_preview_service->Tick();
                 }
             });
 
@@ -815,6 +833,11 @@ namespace Ailu
                 AutomationAssetService::Register(_automation_service->Registry());
                 AutomationContentService::Register(_automation_service->Registry());
                 AutomationAnimationService::Register(_automation_service->Registry());
+                AutomationUIService::Register(_automation_service->Registry(), _gameplay_session.get());
+                if (_ui_preview_service)
+                {
+                    _ui_preview_service->Register(_automation_service->Registry());
+                }
                 AutomationVfxService::Register(_automation_service->Registry(),
                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
                                                {
@@ -932,6 +955,8 @@ namespace Ailu
             _view_capture_tick_handle = Delegate<>::kInvalidHandle;
             _before_render.Unsubscribe(_view_capture_render_handle);
             _view_capture_render_handle = Delegate<>::kInvalidHandle;
+            _after_render.Unsubscribe(_automation_after_render_handle);
+            _automation_after_render_handle = Delegate<>::kInvalidHandle;
             _before_update.Unsubscribe(_gameplay_tick_handle);
             _gameplay_tick_handle = Delegate<>::kInvalidHandle;
             _before_update.Unsubscribe(_agent_dock_tick_handle);
@@ -979,6 +1004,11 @@ namespace Ailu
             }
             if (_gameplay_session)
                 _gameplay_session.reset();
+            if (_ui_preview_service)
+            {
+                _ui_preview_service->Shutdown();
+                _ui_preview_service.reset();
+            }
             if (_animation_preview_service)
             {
                 _animation_preview_service->Shutdown();

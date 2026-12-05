@@ -4,6 +4,7 @@
 #include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/GameplayProbeSystem.h"
+#include "Automation/AutomationUIService.h"
 #include "Automation/ViewCaptureService.h"
 #include "Common/EditorLogService.h"
 #include "EditorApp.h"
@@ -123,6 +124,12 @@ namespace Ailu
                 return true;
             }
 
+            bool IsUIAssertion(StringView type)
+            {
+                return type == "ui_widget_visible" || type == "ui_text_equals" || type == "ui_value_near" ||
+                       type == "ui_focus" || type == "ui_layout_valid" || type == "ui_event_occurred";
+            }
+
             bool GameplayFields(const AutomationObject &arguments, std::initializer_list<StringView> allowed)
             {
                 for (const auto &[key, value]: arguments)
@@ -176,10 +183,11 @@ namespace Ailu
                 return nonzero && guid.IsValid() && guid.ToString() == text;
             }
 
-            AutomationResult ReadDomains(const AutomationObject &arguments, const char *key, bool &physics, bool &animation)
+            AutomationResult ReadDomains(const AutomationObject &arguments, const char *key, bool &physics, bool &animation, bool &ui)
             {
                 physics = false;
                 animation = false;
+                ui = false;
                 const auto it = arguments.find(key);
                 if (it == arguments.end())
                 {
@@ -196,11 +204,11 @@ namespace Ailu
                         return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String(key) + " must contain strings");
                     }
                     const String name = domain.AsString();
-                    if (name != "physics" && name != "animation")
+                    if (name != "physics" && name != "animation" && name != "ui")
                     {
                         return AutomationResult::Fail("unsupported_domain", "unsupported domain: " + name);
                     }
-                    bool &selected = name == "physics" ? physics : animation;
+                    bool &selected = name == "physics" ? physics : name == "animation" ? animation : ui;
                     if (selected)
                     {
                         return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "duplicate domain: " + name);
@@ -429,7 +437,7 @@ namespace Ailu
                 actions._fields.back()._enum_values = {"button", "axis1d", "axis2d", "axis3d"};
                 desc._input_schema.AddParam("render_policy", "Metadata only: normal.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("artifact_policy", "Metadata only: none.", EAutomationValueType::kString);
-                desc._input_schema.AddParam("observe_domains", "Explicit event observation domains: physics and animation.", EAutomationValueType::kString,
+                desc._input_schema.AddParam("observe_domains", "Explicit event observation domains: physics, animation and ui.", EAutomationValueType::kString,
                                             false, true);
                 registry.Register("gameplay.start", std::move(desc), [this](EditorAutomationContext &context, const AutomationObject &arguments)
                 {
@@ -508,8 +516,14 @@ namespace Ailu
                                             EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("entity_guids", "Optional entity GUID whitelist.", EAutomationValueType::kGuid, false, true);
                 desc._input_schema.AddParam("max_events", "Maximum events (default 64, max 128).", EAutomationValueType::kInteger);
-                desc._input_schema.AddParam("domains", "Optional domain payloads: physics and animation.", EAutomationValueType::kString, false, true);
+                desc._input_schema.AddParam("domains", "Optional domain payloads: physics, animation and ui.", EAutomationValueType::kString, false, true);
                 desc._input_schema.AddParam("max_items", "Per-domain items (default 64, range 1 to 128).", EAutomationValueType::kInteger);
+                AutomationParamDesc &widgets = desc._input_schema.AddParam("widget_handles", "Optional full live UI handle whitelist; max 128.",
+                                                                           EAutomationValueType::kObject, false, true);
+                widgets.AddField("index", "Widget slot index (u32).", EAutomationValueType::kInteger, true);
+                widgets.AddField("generation", "Widget generation (u32).", EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("max_elements", "Total UI element budget (default 128, range 1 to 1024).",
+                                            EAutomationValueType::kInteger);
                 registry.Register("gameplay.snapshot", std::move(desc), [this](EditorAutomationContext &context,
                                                                                 const AutomationObject &arguments)
                 {
@@ -548,7 +562,7 @@ namespace Ailu
             {
                 AutomationMethodDesc desc;
                 desc._name = "gameplay.assert";
-                desc._description = "Evaluate legacy assertions and independent physics_* / animation_* predicates. "
+                desc._description = "Evaluate legacy assertions and independent physics_* / animation_* / ui_* predicates. "
                                     "Typed predicates require run_id, run_instance, scene_guid, step_index and actual scene_revision; "
                                     "numeric Physics near predicates and animation_time require explicit units.";
                 desc._permission = EAutomationPermission::kReadOnly;
@@ -799,7 +813,8 @@ namespace Ailu
             if (_session.HasActiveRun())
                 return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "a gameplay run is already active");
             GameplayRunConfig config;
-            const auto observation = ReadDomains(arguments, "observe_domains", config._observe_physics_events, config._observe_animation_events);
+            const auto observation =
+                ReadDomains(arguments, "observe_domains", config._observe_physics_events, config._observe_animation_events, config._observe_ui_events);
             if (!observation._success)
             {
                 return observation;
@@ -905,15 +920,40 @@ namespace Ailu
             return AutomationResult::Ok(BuildStatus());
         }
 
-        AutomationResult AutomationGameplayService::HandleSnapshot(EditorAutomationContext &, const AutomationObject &arguments)
+        AutomationResult AutomationGameplayService::HandleSnapshot(EditorAutomationContext &context, const AutomationObject &arguments)
         {
             bool include_physics = false;
             bool include_animation = false;
+            bool include_ui = false;
             const bool include_domains = arguments.find("domains") != arguments.end();
-            const auto selection = ReadDomains(arguments, "domains", include_physics, include_animation);
+            const auto selection = ReadDomains(arguments, "domains", include_physics, include_animation, include_ui);
             if (!selection._success)
             {
                 return selection;
+            }
+            AutomationObject ui_arguments;
+            if (!include_ui && (arguments.contains("max_elements") || arguments.contains("widget_handles")))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "UI selectors require domains containing ui");
+            }
+            if (include_ui)
+            {
+                if (const auto value = arguments.find("max_items"); value != arguments.end())
+                {
+                    ui_arguments.emplace("max_items", value->second);
+                }
+                if (const auto value = arguments.find("max_elements"); value != arguments.end())
+                {
+                    if (!GameplayUnsigned(value->second, 1u, 1024u))
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "max_elements must be integer 1 to 1024");
+                    }
+                    ui_arguments.emplace("max_elements", value->second);
+                }
+                if (const auto value = arguments.find("widget_handles"); value != arguments.end())
+                {
+                    ui_arguments.emplace("widget_handles", value->second);
+                }
             }
             AutomationObject domain_arguments;
             if (const auto it = arguments.find("max_items"); it != arguments.end() && !GameplayUnsigned(it->second, 1u, 128u))
@@ -926,7 +966,7 @@ namespace Ailu
                 {
                     return AutomationResult::Fail("not_ready", "domain snapshots require the completed gameplay step");
                 }
-                if (!GameplayFields(arguments, {"domains", "max_items", "max_entities", "max_events", "entity_guids"}))
+                if (!GameplayFields(arguments, {"domains", "max_items", "max_entities", "max_events", "entity_guids", "max_elements", "widget_handles"}))
                 {
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unknown domain snapshot argument");
                 }
@@ -979,7 +1019,6 @@ namespace Ailu
             AutomationObject result;
             result.emplace("status", BuildStatus());
             result.emplace("state_hash", AutomationValue(snapshot._state_hash));
-            result.emplace("events_truncated", AutomationValue(snapshot._events_truncated));
             if (include_domains)
             {
                 AutomationObject domains;
@@ -1011,6 +1050,15 @@ namespace Ailu
                     }
                     domains.emplace("animation", std::move(animation._data));
                 }
+                if (include_ui)
+                {
+                    auto ui_result = AutomationUIService::Snapshot(context, ui_arguments, _session.RuntimeScene());
+                    if (!ui_result._success)
+                    {
+                        return ui_result;
+                    }
+                    domains.emplace("ui", std::move(ui_result._data));
+                }
                 result.emplace("schema_version", AutomationValue(1u));
                 result.emplace("domains", AutomationValue(std::move(domains)));
             }
@@ -1040,8 +1088,18 @@ namespace Ailu
             }
             result.emplace("entities", AutomationValue(std::move(entities)));
             AutomationArray events;
-            for (const GameplayEvent &event : snapshot._events)
+            bool events_truncated = _session.EventsTruncated();
+            for (const GameplayEvent &event : _session.Events())
             {
+                if (event._domain == "ui" && !include_ui)
+                {
+                    continue;
+                }
+                if (events.size() >= max_events)
+                {
+                    events_truncated = true;
+                    break;
+                }
                 AutomationObject entry;
                 entry.emplace("type", AutomationValue(event._type));
                 entry.emplace("step", AutomationValue(event._step));
@@ -1086,9 +1144,33 @@ namespace Ailu
                     entry.emplace("schema_version", AutomationValue(1u));
                     entry.emplace("data", AutomationValue(std::move(data)));
                 }
+                if (include_domains && include_ui)
+                {
+                    entry.emplace("domain", AutomationValue(event._domain));
+                    entry.emplace("sequence", AutomationValue(std::to_string(event._sequence)));
+                    if (event._ui_event.has_value())
+                    {
+                        const UI::GameUIObservationEvent &ui_event = *event._ui_event;
+                        AutomationObject data;
+                        AutomationObject handle;
+                        handle.emplace("index", AutomationValue(ui_event._source._widget._index));
+                        handle.emplace("generation", AutomationValue(ui_event._source._widget._generation));
+                        data.emplace("widget_handle", AutomationValue(std::move(handle)));
+                        data.emplace("element_guid", AutomationValue(ui_event._source._element.ToString()));
+                        data.emplace("receipt_id", AutomationValue(ui_event._receipt_id));
+                        data.emplace("layout_revision", AutomationValue(ui_event._layout_revision));
+                        data.emplace("frame_index", AutomationValue(ui_event._frame_index));
+                        data.emplace("type", AutomationValue(ui_event._type));
+                        data.emplace("route", AutomationValue(ui_event._route));
+                        data.emplace("layout_ready", AutomationValue(ui_event._layout_ready));
+                        entry.emplace("schema_version", AutomationValue(1u));
+                        entry.emplace("data", AutomationValue(std::move(data)));
+                    }
+                }
                 events.emplace_back(AutomationValue(std::move(entry)));
             }
             result.emplace("events", AutomationValue(std::move(events)));
+            result.emplace("events_truncated", AutomationValue(events_truncated));
             return AutomationResult::Ok(AutomationValue(std::move(result)));
         }
 
@@ -1433,7 +1515,7 @@ namespace Ailu
                     {"message", AutomationValue(passed ? "" : "Animation event count did not match the complete trace.")}}));
         }
 
-        AutomationResult AutomationGameplayService::HandleAssert(EditorAutomationContext &, const AutomationObject &arguments)
+        AutomationResult AutomationGameplayService::HandleAssert(EditorAutomationContext &context, const AutomationObject &arguments)
         {
             const auto assertions_it = arguments.find("assertions");
             if (assertions_it == arguments.end() || !assertions_it->second.IsArray() || assertions_it->second.AsArray().empty())
@@ -1445,7 +1527,8 @@ namespace Ailu
                                     const auto &object = value.AsObject();
                                     const auto type = object.find("type");
                                     return type != object.end() && type->second.IsString() &&
-                                           (type->second.AsString().starts_with("physics_") || type->second.AsString().starts_with("animation_"));
+                                           (type->second.AsString().starts_with("physics_") || type->second.AsString().starts_with("animation_") ||
+                                            IsUIAssertion(type->second.AsString()));
                                 });
             if (has_domains && (assertions_it->second.AsArray().size() > 128u || !GameplayFields(arguments, {"assertions"})))
             {
@@ -1464,6 +1547,7 @@ namespace Ailu
                 failures.emplace_back(AutomationValue(std::move(failure)));
             };
 
+            const auto add_ui_failure = [&](u32 index, const String &type, String code, String message, AutomationObject details = {}
             GameplayRunSnapshot snapshot;
             bool has_snapshot = false;
             const auto ensure_snapshot = [&]() -> bool
@@ -1487,6 +1571,68 @@ namespace Ailu
                 const AutomationObject &assertion = assertion_value.AsObject();
                 const auto type_it = assertion.find("type");
                 const String type = type_it != assertion.end() ? type_it->second.AsString() : String{};
+                if (IsUIAssertion(type))
+                {
+                    if (_session.IsStepInProgress())
+                    {
+                        add_ui_failure(index, type, "not_ready", "UI assertion is unavailable while a gameplay step is in progress");
+                        continue;
+                    }
+                    const SceneManagement::Scene *runtime_scene = _session.RuntimeScene();
+                    if (runtime_scene == nullptr)
+                    {
+                        add_ui_failure(index, type, "not_ready", "an active run with its original runtime scene is required");
+                        continue;
+                    }
+                    const auto run_id = assertion.find("run_id");
+                    const auto run_instance = assertion.find("run_instance");
+                    const auto scene_guid = assertion.find("scene_guid");
+                    const auto step = assertion.find("step_index");
+                    if (run_id == assertion.end() || !run_id->second.IsString() || run_instance == assertion.end() || !run_instance->second.IsString() ||
+                        run_instance->second.AsString().empty() || scene_guid == assertion.end() || !scene_guid->second.IsString() ||
+                        step == assertion.end() || !step->second.IsInt() || step->second.AsInt() < 0 || !Guid(scene_guid->second.AsString()).IsValid())
+                    {
+                        add_ui_failure(index, type, "invalid_argument", "UI assertions require run_instance, run_id, scene_guid and integer step_index");
+                        continue;
+                    }
+                    if (run_instance->second.AsString() != _session.Status()._run_instance || run_id->second.AsString() != _session.Status()._run_id ||
+                        Guid(scene_guid->second.AsString()) != runtime_scene->AssetGuid() || step->second.AsUInt() != _session.CurrentStep())
+                    {
+                        add_ui_failure(index, type, "stale_state", "assertion identity does not match the active run instance, scene and step");
+                        continue;
+                    }
+                    if (type == "ui_event_occurred" && !_session.IsUIObservationEnabled())
+                    {
+                        add_ui_failure(index, type, "not_ready", "UI event assertions require gameplay.start observe_domains containing ui");
+                        continue;
+                    }
+                    if (type == "ui_event_occurred" && _session.EventsTruncated())
+                    {
+                        add_ui_failure(index, type, "truncated", "the run event queue lost observations");
+                        continue;
+                    }
+                    AutomationResult ui_result = AutomationUIService::AssertOne(context, assertion, _session);
+                    if (!ui_result._success)
+                    {
+                        add_ui_failure(index, type, ui_result._error._code, ui_result._error._message, std::move(ui_result._error._details));
+                        continue;
+                    }
+                    const auto &data = ui_result._data.AsObject();
+                    const auto passed = data.find("passed");
+                    const auto code = data.find("code");
+                    const auto message = data.find("message");
+                    if (!ui_result._data.IsObject() || passed == data.end() || !passed->second.IsBool() || code == data.end() || !code->second.IsString() ||
+                        message == data.end() || !message->second.IsString())
+                    {
+                        add_ui_failure(index, type, "internal_error", "UI assertion adapter returned an invalid result");
+                    }
+                    else if (!passed->second.AsBool())
+                    {
+                        const String failure_code = code->second.AsString();
+                        add_ui_failure(index, type, failure_code.empty() ? "assertion_failed" : failure_code, message->second.AsString());
+                    }
+                    continue;
+                }
                 if (type.starts_with("physics_"))
                 {
                     const auto assertion_result = AssertPhysics(assertion);

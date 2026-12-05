@@ -20,6 +20,8 @@
 #include "Input/InputActionAsset.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "UI/Animation/UIAnimationSystem.h"
+#include "UI/UIFramework.h"
 #include "pch.h"
 #include <cerrno>
 #include <cmath>
@@ -390,17 +392,74 @@ namespace Ailu
             _currently_invoking_instance->_owned_widgets.push_back(widget);
     }
 
+    void ScriptSystem::OwnUIList(UI::GameUIListHandle list)
+    {
+        const auto owner = FindInstanceKey(_currently_invoking_instance);
+        if (!owner.has_value())
+            return;
+        auto &instance = _instances.at(*owner);
+        if (instance._callback_epoch == nullptr)
+            return;
+        auto *service = UI::GameUIService::Get();
+        std::erase_if(instance._owned_ui_lists, [service](const auto &owned) { return service == nullptr || !service->IsListValid(owned); });
+        if (service != nullptr && service->IsListValid(list) &&
+            std::find(instance._owned_ui_lists.begin(), instance._owned_ui_lists.end(), list) == instance._owned_ui_lists.end())
+        {
+            instance._owned_ui_lists.push_back(list);
+        }
+    }
+
+    void ScriptSystem::OwnUIAnimation(UI::GameUIElementHandle target, UI::UIAnimationHandle animation)
+    {
+        const auto owner = FindInstanceKey(_currently_invoking_instance);
+        if (!owner.has_value())
+            return;
+        auto &instance = _instances.at(*owner);
+        if (instance._callback_epoch == nullptr)
+            return;
+        auto *manager = UI::UIManager::Get();
+        auto *service = UI::GameUIService::Get();
+        std::erase_if(instance._owned_ui_animations, [manager](const auto &owned)
+        {
+            return manager == nullptr || !manager->Animations().IsPlaying(owned._animation);
+        });
+        if (manager == nullptr || service == nullptr || service->FindElement(target._widget, target._element) == nullptr ||
+            !manager->Animations().IsPlaying(animation))
+            return;
+        const bool already_owned = std::any_of(instance._owned_ui_animations.begin(), instance._owned_ui_animations.end(), [&](const auto &owned)
+        {
+            return owned._animation._slot == animation._slot && owned._animation._generation == animation._generation;
+        });
+        if (!already_owned)
+            instance._owned_ui_animations.push_back({target, animation});
+    }
+
     void ScriptSystem::ClearSubscriptions(ScriptInstance &instance)
     {
-        const Vector<ScriptSubscriptionHandle> subscriptions = std::move(instance._subscriptions);
+        // Copied delegate callbacks must fail before any cleanup can re-enter the same Scene/entity key.
+        instance._callback_epoch.reset();
+        const auto subscriptions = std::move(instance._subscriptions);
+        const auto animations = std::move(instance._owned_ui_animations);
+        const auto lists = std::move(instance._owned_ui_lists);
+        const auto widgets = std::move(instance._owned_widgets);
         instance._subscriptions.clear();
+        instance._owned_ui_animations.clear();
+        instance._owned_ui_lists.clear();
+        instance._owned_widgets.clear();
         for (const ScriptSubscriptionHandle subscription_id : subscriptions)
             Unsubscribe(subscription_id);
-        const auto widgets = std::move(instance._owned_widgets);
-        instance._owned_widgets.clear();
-        if (auto *service = UI::GameUIService::Get())
+        if (auto *manager = UI::UIManager::Get(); manager != nullptr)
+        {
+            for (const auto &owned : animations)
+                manager->Animations().Cancel(owned._animation);
+        }
+        if (auto *service = UI::GameUIService::Get(); service != nullptr)
+        {
+            for (const auto list : lists)
+                service->DestroyList(list);
             for (const auto widget : widgets)
                 service->DestroyWidget(widget);
+        }
     }
 
     void ScriptSystem::DispatchInputEvent(const InputActionEvent &event)

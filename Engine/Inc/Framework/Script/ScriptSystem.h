@@ -17,6 +17,7 @@
 #include "Input/InputSystem.h"
 #include "Scene/Component.h"
 #include "UI/GameUI.h"
+#include "UI/Animation/UIAnimation.h"
 
 #include <filesystem>
 #include <optional>
@@ -43,6 +44,7 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
         struct ScriptInstanceKey;
         struct ScriptInstance;
+        struct ScriptCallbackEpoch;
 #endif
     public:
         // Gameplay telemetry emitted by Lua through the global gameplay.emit_event.
@@ -97,10 +99,17 @@ namespace Ailu
             const auto owner = FindInstanceKey(_currently_invoking_instance);
             if (!owner.has_value())
                 return 0u;
-            const auto delegate_handle = event_view.Subscribe([this, owner = *owner, callback = std::move(callback)](auto &&...args) mutable
+            const Weak<ScriptCallbackEpoch> epoch = _currently_invoking_instance->_callback_epoch;
+            if (epoch.expired())
+                return 0u;
+            const auto delegate_handle = event_view.Subscribe([this, owner = *owner, epoch, callback = std::move(callback)](auto &&...args) mutable
             {
+                const auto active_epoch = epoch.lock();
+                if (active_epoch == nullptr)
+                    return;
                 auto instance_iter = _instances.find(owner);
-                if (instance_iter == _instances.end() || instance_iter->second._faulted || !instance_iter->second._is_enabled)
+                if (instance_iter == _instances.end() || instance_iter->second._callback_epoch != active_epoch ||
+                    instance_iter->second._faulted || !instance_iter->second._is_enabled)
                     return;
                 InvokeLuaCallback(instance_iter->second, callback, std::forward<decltype(args)>(args)...);
             });
@@ -116,10 +125,17 @@ namespace Ailu
             const auto owner = FindInstanceKey(_currently_invoking_instance);
             if (!owner.has_value())
                 return 0u;
-            const auto event_handle = event_view.Subscribe(key, [this, owner = *owner, callback = std::move(callback)](auto &&...args) mutable
+            const Weak<ScriptCallbackEpoch> epoch = _currently_invoking_instance->_callback_epoch;
+            if (epoch.expired())
+                return 0u;
+            const auto event_handle = event_view.Subscribe(key, [this, owner = *owner, epoch, callback = std::move(callback)](auto &&...args) mutable
             {
+                const auto active_epoch = epoch.lock();
+                if (active_epoch == nullptr)
+                    return;
                 auto instance_iter = _instances.find(owner);
-                if (instance_iter == _instances.end() || instance_iter->second._faulted || !instance_iter->second._is_enabled)
+                if (instance_iter == _instances.end() || instance_iter->second._callback_epoch != active_epoch ||
+                    instance_iter->second._faulted || !instance_iter->second._is_enabled)
                     return;
                 InvokeLuaCallback(instance_iter->second, callback, std::forward<decltype(args)>(args)...);
             });
@@ -132,6 +148,9 @@ namespace Ailu
         [[nodiscard]] size_t ActiveSubscriptionCount() const { return _subscriptions.size(); }
         // Widgets created during a component callback are released with that script instance, including hot reload.
         void OwnWidget(UI::GameUIHandle widget);
+        // Borrowed HUD content is tracked by exact typed handles, separately from whole owned widgets.
+        void OwnUIList(UI::GameUIListHandle list);
+        void OwnUIAnimation(UI::GameUIElementHandle target, UI::UIAnimationHandle animation);
         ScriptSubscriptionHandle BindPhysics3DContact(SceneManagement::Scene &scene, ECS::Entity entity, sol::protected_function callback);
         ScriptCollider2D::EventViews GetColliderEventViews(SceneManagement::Scene *scene, ECS::Entity entity);
         ScriptAnimator::AnimationEventRouter::EventView GetAnimatorEventView(SceneManagement::Scene *scene,
@@ -153,6 +172,12 @@ namespace Ailu
                 return std::hash<SceneManagement::Scene *>{}(key._scene) ^ (std::hash<ECS::Entity>{}(key._entity) << 1u);
             }
         };
+        struct ScriptCallbackEpoch {};
+        struct OwnedUIAnimation
+        {
+            UI::GameUIElementHandle _target;
+            UI::UIAnimationHandle _animation;
+        };
         struct ScriptInstance
         {
             Guid _script_asset = Guid::EmptyGuid();
@@ -164,8 +189,11 @@ namespace Ailu
             sol::table _instance;
             sol::protected_function _on_create, _on_enable, _on_disable, _on_fixed_update, _on_update, _on_late_update, _on_destroy,
                                     _on_reload;
+            Ref<ScriptCallbackEpoch> _callback_epoch = MakeRef<ScriptCallbackEpoch>();
             Vector<ScriptSubscriptionHandle> _subscriptions;
             Vector<UI::GameUIHandle> _owned_widgets;
+            Vector<UI::GameUIListHandle> _owned_ui_lists;
+            Vector<OwnedUIAnimation> _owned_ui_animations;
         };
         struct ScriptColliderEventSource
         {

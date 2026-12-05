@@ -210,6 +210,11 @@ namespace Ailu
             error = "application input system or active scene is unavailable";
             return false;
         }
+        if (config._observe_ui_events && UI::GameUIService::Get() == nullptr)
+        {
+            error = "UI observation requires an initialized GameUIService";
+            return false;
+        }
         if (SceneManagement::SceneMgr::Get().IsPlaying() || SceneManagement::SceneMgr::Get().IsSimulating())
         {
             error = "editor play/simulate mode is already active";
@@ -320,6 +325,38 @@ namespace Ailu
         }
         AttachPhysicsObservation();
         AttachAnimationEvents();
+        if (_config._observe_ui_events)
+        {
+            UI::GameUIService *game_ui = UI::GameUIService::Get();
+            if (game_ui == nullptr)
+            {
+                error = "GameUIService became unavailable while starting the run";
+                return Fail("not_ready", error);
+            }
+            _ui_events = game_ui->GetObservationEventView();
+            _ui_event_handle = _ui_events.Subscribe([this, weak_run](const UI::GameUIObservationEvent &value)
+            {
+                if (weak_run.expired())
+                {
+                    return;
+                }
+                const SceneManagement::Scene *scene = RuntimeScene();
+                if (scene == nullptr || value._scene_guid != scene->AssetGuid() || value._scene_instance_id != _runtime_scene_id)
+                {
+                    return;
+                }
+                GameplayEvent event;
+                event._type = value._type;
+                event._domain = "ui";
+                event._ui_event = value;
+                AppendEvent(std::move(event));
+            });
+            if (_ui_event_handle == Delegate<const UI::GameUIObservationEvent &>::kInvalidHandle)
+            {
+                error = "UI observation channel is unavailable";
+                return Fail("not_ready", error);
+            }
+        }
         RecordEvent("run_start", {}, {}, Vector3f::kZero);
         LOG_INFO("[Gameplay] run started: id={} scene={} fixed_dt={} max_steps={}", _status._run_id,
                  _status._scene_guid, _status._fixed_delta_time, _config._max_steps);
@@ -1141,6 +1178,9 @@ namespace Ailu
     {
         const bool had_callbacks = _callback_lifetime != nullptr;
         _callback_lifetime.reset();
+        _ui_events.Unsubscribe(_ui_event_handle);
+        _ui_event_handle = Delegate<const UI::GameUIObservationEvent &>::kInvalidHandle;
+        _ui_events = {};
         _animation_events.Unsubscribe(_animation_handle);
         _animation_handle = Delegate<std::span<const AnimationEventMessage>>::kInvalidHandle;
         _animation_events = {};

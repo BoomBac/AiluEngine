@@ -938,6 +938,7 @@ namespace Ailu
             UpdateScenes(delta_time);
             PrepareRender();
             RenderFrame();
+            _after_render_delegate.Invoke();
         }
         RenderEditor();
         PresentFrame();
