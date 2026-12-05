@@ -419,6 +419,20 @@ namespace Ailu
                 }
                 return Fail("scene_identity_mismatch", "the runtime scene changed during the gameplay step");
             };
+            // Match automatic scene scheduling: drain script reloads before advancing this manual batch.
+            const String run_instance = _status._run_instance;
+            if (!application.IsCpuOnly())
+            {
+                ScriptSystem::Get().Tick(_config._fixed_delta_time);
+            }
+            if (!HasActiveRun() || _status._run_instance != run_instance)
+            {
+                return;
+            }
+            if (!scene_is_current())
+            {
+                return;
+            }
             while (_status._state == EGameplayRunState::kRunning && _status._step_index < _status._target_steps &&
                    steps_this_tick < _config._steps_per_tick)
             {
