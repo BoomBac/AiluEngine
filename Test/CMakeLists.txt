@@ -1972,6 +1972,14 @@ foreach(target IN ITEMS AnimationAuthoringSmoke AnimationAutomationSmoke)
     add_dependencies(ailu_test_targets ${target})
 endforeach()
 
+# Shared transaction recovery acceptance; uses the existing real authoring/registry source closure.
+add_executable(TransactionRecoverySmoke EXCLUDE_FROM_ALL TransactionRecoverySmoke.cpp ${vfx_authoring_sources})
+ailu_configure_test_target(TransactionRecoverySmoke)
+add_custom_command(TARGET TransactionRecoverySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TransactionRecoverySmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets TransactionRecoverySmoke)
+
 # Shared authored placement acceptance. Launch separately through the task Gpu wrapper with a fresh artifact directory.
 add_executable(MeshPlacementAutomationSmoke EXCLUDE_FROM_ALL MeshPlacementAutomationSmoke.cpp ${vfx_authoring_sources})
 ailu_configure_test_target(MeshPlacementAutomationSmoke)

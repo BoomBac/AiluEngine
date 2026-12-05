@@ -46,6 +46,13 @@ namespace Ailu::ECS
                    a._gravity_scale == b._gravity_scale && a._allow_sleeping == b._allow_sleeping && a._is_trigger == b._is_trigger &&
                    a._layer == b._layer && a._mask == b._mask && a._continuous == b._continuous;
         }
+        bool SameCreationDescription(const Physics3DBodyDesc &a, const Physics3DBodyDesc &b)
+        {
+            return SameConfig(a, b) && a._user_data == b._user_data && a._linear_damping == b._linear_damping && a._angular_damping == b._angular_damping &&
+                   a._pose._position.x == b._pose._position.x && a._pose._position.y == b._pose._position.y && a._pose._position.z == b._pose._position.z &&
+                   a._pose._rotation.x == b._pose._rotation.x && a._pose._rotation.y == b._pose._rotation.y &&
+                   a._pose._rotation.z == b._pose._rotation.z && a._pose._rotation.w == b._pose._rotation.w;
+        }
         Physics3DResult Invalid(const char *message) { return {EPhysics3DError::kInvalidArgument, message}; }
         Physics3DResult DescribeCandidate(Register &r, Entity entity, Entity root, Physics3DBodyDesc &desc,
                                           Physics3DConfigurationDiagnostic &diagnostic, const Physics3DAuthoringConfiguration *candidate)
@@ -193,6 +200,15 @@ namespace Ailu::ECS
         std::unordered_map<Entity, BodyState> _bodies;
         std::unordered_map<Entity, Vector<ForceCommand>> _commands;
         std::unordered_map<Entity, String> _diagnostics;
+        struct CreationFailure
+        {
+            const Register *_registry = nullptr; // Identity comparison only; never dereferenced.
+            Physics3DBodyDesc _description;
+            Physics3DResult _result;
+            Vector3f _linear_velocity = Vector3f(0);
+            Vector3f _angular_velocity = Vector3f(0);
+        };
+        std::unordered_map<Entity, CreationFailure> _creation_failures;
         struct Subscription { Entity _entity; Physics3DContactHandler _handler; };
         std::map<uint64_t, Subscription> _subscriptions;
         uint64_t _next_subscription = 1;
@@ -209,6 +225,19 @@ namespace Ailu::ECS
             catch (const std::bad_alloc &) { return {EPhysics3DError::kCapacity, "Physics3D command queue allocation failed"}; }
             return {};
         }
+        void RecordCreationFailure(Register &r, Entity entity, const Physics3DBodyDesc &description, const Physics3DResult &result)
+        {
+            CreationFailure failure{&r, description, result};
+            if (description._motion == EPhysics3DMotion::kDynamic)
+            {
+                if (const auto *rigid = r.GetComponent<CRigidBody>(entity))
+                {
+                    failure._linear_velocity = rigid->_velocity;
+                    failure._angular_velocity = rigid->_angular_velocity;
+                }
+            }
+            _creation_failures[entity] = std::move(failure);
+        }
         void Report(Entity entity, const Physics3DResult &result, uint64_t &count)
         {
             if (result || result._error == EPhysics3DError::kInvalidState) return;
@@ -224,6 +253,10 @@ namespace Ailu::ECS
     Physics3DSystem::~Physics3DSystem() = default;
     void Physics3DSystem::Initialize(Physics3DRuntime &runtime, Entity scene_root, SceneManagement::Scene *scene)
     {
+        if (_runtime != &runtime || _scene_root != scene_root || _scene != scene)
+        {
+            _impl->_creation_failures.clear();
+        }
         _runtime = &runtime;
         _scene_root = scene_root;
         _scene = scene;
@@ -286,10 +319,30 @@ namespace Ailu::ECS
             if (!desired.contains(it->first)) it = _impl->_commands.erase(it); else ++it;
         for (auto it = _impl->_diagnostics.begin(); it != _impl->_diagnostics.end();)
             if (it->first != kInvalidEntity && !r.IsAlive(it->first)) it = _impl->_diagnostics.erase(it); else ++it;
+        for (auto it = _impl->_creation_failures.begin(); it != _impl->_creation_failures.end();)
+        {
+            const auto current = desired.find(it->first);
+            if (current == desired.end() || !SameCreationDescription(it->second._description, current->second))
+            {
+                it = _impl->_creation_failures.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
         if (!_impl->_world.IsInitialized() && !desired.empty())
         {
             const auto result = _impl->_world.Initialize(*_runtime);
-            if (!result) { _impl->Report(kInvalidEntity, result, _diagnostic_count); return; }
+            if (!result)
+            {
+                _impl->Report(kInvalidEntity, result, _diagnostic_count);
+                for (const auto &[entity, desc]: desired)
+                {
+                    _impl->RecordCreationFailure(r, entity, desc, result);
+                }
+                return;
+            }
         }
         for (const auto &[entity, desc] : desired)
         {
@@ -303,6 +356,7 @@ namespace Ailu::ECS
                 if (!result)
                 {
                     _impl->Report(entity, result, _diagnostic_count);
+                    _impl->RecordCreationFailure(r, entity, desc, result);
                     _impl->_commands.erase(entity);
                     if (rigid) rigid->_force = rigid->_torque = Vector3f(0);
                     continue;
@@ -315,6 +369,7 @@ namespace Ailu::ECS
                     if (!velocity_result)
                     {
                         _impl->Report(entity, velocity_result, _diagnostic_count);
+                        _impl->RecordCreationFailure(r, entity, desc, velocity_result);
                         _impl->_world.DestroyBody(state._handle);
                         _impl->_commands.erase(entity);
                         continue;
@@ -323,6 +378,7 @@ namespace Ailu::ECS
                     state._last_angular = rigid->_angular_velocity;
                 }
                 _impl->_bodies.emplace(entity, state);
+                _impl->_creation_failures.erase(entity);
                 _impl->_diagnostics.erase(entity);
                 transform->ResetRenderInterpolation();
                 continue;
@@ -535,6 +591,7 @@ namespace Ailu::ECS
     }
     void Physics3DSystem::Stop(Register &r)
     {
+        _impl->_creation_failures.clear();
         _impl->_commands.clear();
         ++_impl->_dispatch_generation;
         _impl->_world.CancelEvents();
@@ -730,6 +787,30 @@ namespace Ailu::ECS
     {
         const auto it = _impl->_diagnostics.find(entity);
         return it == _impl->_diagnostics.end() ? String() : it->second;
+    }
+    bool Physics3DSystem::ReadCreationFailure(Register &r, Entity entity, Physics3DResult &failure) const
+    {
+        const auto found = _impl->_creation_failures.find(entity);
+        if (found == _impl->_creation_failures.end() || found->second._registry != &r || !r.IsAlive(entity) || HasBody(entity) ||
+            (_scene != nullptr && _scene->IsEntityPendingDelete(entity)))
+        {
+            return false;
+        }
+        Physics3DBodyDesc current;
+        if (!Describe(r, entity, _scene_root, current) || !SameCreationDescription(found->second._description, current))
+        {
+            return false;
+        }
+        if (current._motion == EPhysics3DMotion::kDynamic)
+        {
+            const auto *rigid = r.GetComponent<CRigidBody>(entity);
+            if (rigid == nullptr || rigid->_velocity != found->second._linear_velocity || rigid->_angular_velocity != found->second._angular_velocity)
+            {
+                return false;
+            }
+        }
+        failure = found->second._result;
+        return true;
     }
     Physics3DResult Physics3DSystem::ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const
     {

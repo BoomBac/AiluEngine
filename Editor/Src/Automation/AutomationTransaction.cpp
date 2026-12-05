@@ -1,5 +1,7 @@
 #include "Automation/AutomationTransaction.h"
 
+#include "Assets/Asset.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "Automation/AutomationSceneCommands.h"
 #include "Automation/AutomationPhysicsService.h"
 #include "Scene/Scene.h"
@@ -225,7 +227,7 @@ namespace Ailu
             return {true, "", ""};
         }
 
-        EditorCommandResult TransactionCommand::UndoPending(EditorCommandContext &context, EditorCommandResult result)
+        EditorCommandResult TransactionCommand::UndoPending(EditorCommandContext &context, EditorCommandResult result, bool rollback)
         {
             AutomationArray failures;
             AutomationArray completed;
@@ -234,7 +236,10 @@ namespace Ailu
                 const size_t operation_index = index - 1;
                 if (!_pending_undo[operation_index])
                     continue;
-                const auto undone = _executed[operation_index]->Undo(context);
+                // A failed later child still needs its target for recovery. Do not discard that newly created target.
+                const auto undone = !failures.empty() && _transaction._operations[operation_index]._operation == "scene.create_entity"
+                    ? EditorCommandResult{false, AutomationErrors::kCommandFailed, "creation rollback waits for later child recovery"}
+                    : (rollback ? _executed[operation_index]->Rollback(context) : _executed[operation_index]->Undo(context));
                 if (undone._success)
                 {
                     _pending_undo[operation_index] = false;
@@ -278,13 +283,34 @@ namespace Ailu
             _scene_lifetime = scene->LifetimeReference();
             _scene_guid = scene->AssetGuid();
             const u64 start_edit = scene->EditRevision();
+            Asset *const start_asset = ResourceMgr::TryGet() != nullptr ? ResourceMgr::Get().GetLinkedAsset(scene) : nullptr;
+            const auto start_asset_id = start_asset != nullptr ? start_asset->ID() : ObjectId{};
+            const auto start_asset_revision = start_asset != nullptr ? start_asset->GetRevision() : 0u;
+            const auto start_saved_revision = start_asset != nullptr ? start_asset->GetSavedRevision() : 0u;
             const auto rollback = [&](EditorCommandResult cause)
             {
-                auto result = UndoPending(context, std::move(cause));
+                auto result = UndoPending(context, std::move(cause), true);
                 if (result._details.at("state_restored").AsBool())
-                    scene->SetEditRevision(start_edit);
+                {
+                    Asset *const asset = ResourceMgr::TryGet() != nullptr ? ResourceMgr::Get().GetLinkedAsset(scene) : nullptr;
+                    if (asset != start_asset || (asset != nullptr && (asset->ID() != start_asset_id || asset->GetSavedRevision() != start_saved_revision)))
+                    {
+                        result._details["state_restored"] = AutomationValue(false);
+                        result._details["revision_restore_failed"] = AutomationValue("Scene asset identity or saved revision changed during rollback");
+                    }
+                    else
+                    {
+                        scene->SetEditRevision(start_edit);
+                        if (asset != nullptr)
+                        {
+                            asset->RestoreRevision(start_asset_revision);
+                        }
+                    }
+                }
                 else if (scene->EditRevision() == start_edit)
+                {
                     scene->MarkEdited();
+                }
                 return result;
             };
 
@@ -328,6 +354,16 @@ namespace Ailu
             const auto identity = CheckScene(context);
             if (!identity._success)
                 return identity;
+            bool has_pending = false;
+            for (bool pending : _pending_undo)
+            {
+                has_pending = has_pending || pending;
+            }
+            if (!_execution_succeeded && !has_pending)
+            {
+                return {false, AutomationErrors::kCommandFailed, "failed transaction has no recoverable operations",
+                        {{"state_restored", AutomationValue(false)}}};
+            }
             const u64 start_edit = _scene->EditRevision();
             auto result = UndoPending(context, {true, "", ""});
             if (result._success)

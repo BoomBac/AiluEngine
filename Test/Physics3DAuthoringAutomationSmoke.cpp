@@ -1,5 +1,6 @@
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationCommand.h"
+#include "Automation/AutomationJson.h"
 #include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationTransaction.h"
 #include "Automation/AutomationWriteService.h"
@@ -11,6 +12,7 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Physics/3D/Physics3DAuthoring.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
 #include <array>
@@ -717,6 +719,243 @@ namespace
         std::cout << "PASS group=property_events_and_2d_compatibility\n";
     }
 
+    void RunStaticBatch()
+    {
+        ResourceMgr resources;
+        SceneMgr scenes;
+        Physics3DRuntime runtime;
+        Check(bool(runtime.Initialize()), "Static batch runtime initialization failed");
+        auto scene = MakeRef<Scene>("StaticBatchAuthoring", false);
+        scene->SetAssetGuid(Guid::Generate());
+        scenes.OpenTemporaryScene(scene);
+        auto &r = scene->GetRegister();
+        auto *physics = scene->EnablePhysics3D(runtime);
+        RegisterDefaultComponentDescriptors();
+        AutomationAdapterRegistry::Get().Initialize();
+        ComponentEditorRegistry::Get().Register<CCollider>("Collider 3D");
+        EditorAutomationRegistry registry;
+        AutomationWriteService::Register(registry);
+        AutomationPhysicsService::Register(registry);
+        const auto all = AutomationPermissionSet::All();
+        EditorAutomationContext context;
+        context._registry = &registry;
+        context._policy = &all;
+        auto mesh = MakeRef<Mesh>("StaticBatchCpuBounds");
+        const std::array<AABB, 1> bounds{AABB(Vector3f(-3, -1, 2), Vector3f(1, 5, 4))};
+        mesh->SetBounds(bounds);
+        std::array<Entity, 2> entities;
+        AutomationArray guids;
+        for (u32 index = 0; index < entities.size(); ++index)
+        {
+            entities[index] = scene->AddObject("StaticFitTarget", Guid::Generate(), false);
+            r.AddComponent<StaticMeshComponent>(entities[index])._p_mesh = mesh;
+            r.GetComponent<TransformComponent>(entities[index])->SetLocalScale(Vector3f(static_cast<float>(index + 1u), 1, 2));
+            guids.emplace_back(AutomationValue(scene->GetEntityGuid(entities[index]).ToString()));
+        }
+        auto &manager = EditorCommandManager::Get();
+        manager.Clear();
+        const auto revision = scene->EditRevision();
+        AutomationObject arguments{{"entity_guids", AutomationValue(guids)}, {"shape", AutomationValue("box")}, {"motion", AutomationValue("static")}};
+        const auto preview = registry.Invoke("physics.fit_collider", context, arguments);
+        Check(preview._success && preview._data.AsObject().at("valid").AsBool() &&
+              preview._data.AsObject().at("proposals").AsArray().size() == entities.size(), "Positive static batch preview failed");
+        Check(scene->EditRevision() == revision && manager.UndoCount() == 0 && runtime.GetWorldCount() == 0, "Static batch preview mutated state");
+        arguments["scene_guid"] = AutomationValue(scene->AssetGuid().ToString());
+        arguments["expected_scene_revision"] = AutomationValue(revision);
+        Check(registry.Invoke("physics.apply_collider_fit", context, arguments)._success && manager.UndoCount() == 1,
+              "Static batch apply was not one real transaction");
+        for (Entity entity: entities)
+        {
+            const auto *collider = r.GetComponent<CCollider>(entity);
+            Check(collider && collider->_center == Vector3f(-1, 2, 3) && collider->_param == Vector3f(2, 3, 1) &&
+                  !r.HasComponent<CRigidBody>(entity), "Static batch scaled authored values or invented Rigidbody");
+        }
+        Check(manager.Undo()._success, "Static batch Undo failed");
+        for (Entity entity: entities)
+        {
+            Check(!r.HasComponent<CCollider>(entity), "Static batch Undo left a partial collider");
+        }
+        Check(manager.Redo()._success, "Static batch Redo failed");
+        for (Entity entity: entities)
+        {
+            Check(r.HasComponent<CCollider>(entity) && !r.HasComponent<CRigidBody>(entity), "Static batch Redo left a partial result");
+        }
+        Check(runtime.GetWorldCount() == 0 && physics->GetBodyCount() == 0, "Static authoring batch implicitly synchronized or allocated a World");
+        manager.Clear();
+        scenes.CloseTemporaryScene();
+        std::cout << "PASS group=two_entity_static_box_batch_preview_apply_single_history_undo_redo\n";
+    }
+
+    void RunReviewFixes()
+    {
+        ResourceMgr resources;
+        SceneMgr scenes;
+        Physics3DRuntime runtime;
+        Check(bool(runtime.Initialize()), "Review physics runtime initialization failed");
+        auto scene = MakeRef<Scene>("PhysicsAuthoringReviewFixes", false);
+        scene->SetAssetGuid(Guid::Generate());
+        scenes.OpenTemporaryScene(scene);
+        auto &r = scene->GetRegister();
+        const auto capacity = Physics3DWorldDesc{}._max_bodies;
+        Vector<Entity> entities;
+        const auto add = [&]()
+        {
+            const auto entity = scene->AddObject("CapacityBody", Guid::Generate(), false);
+            r.AddComponent<CCollider>(entity);
+            r.GetComponent<TransformComponent>(entity)->SetLocalPosition(Vector3f(static_cast<float>(entities.size()) * 2.0f, 0, 0));
+            entities.push_back(entity);
+            return entity;
+        };
+        for (u32 index = 0; index <= capacity; ++index)
+        {
+            add();
+        }
+        EditorAutomationRegistry registry;
+        AutomationPhysicsService::Register(registry);
+        const auto all = AutomationPermissionSet::All();
+        EditorAutomationContext context;
+        context._registry = &registry;
+        context._policy = &all;
+        const auto inspect = [&](Entity entity)
+        {
+            const auto result = registry.Invoke("physics.inspect", context,
+                {{"entity_guids", AutomationValue(AutomationArray{AutomationValue(scene->GetEntityGuid(entity).ToString())})}});
+            Check(result._success, "Review inspect invocation failed");
+            return result._data.AsObject().at("bodies").AsArray().front().AsObject();
+        };
+        const auto unready = [&](Entity entity)
+        {
+            const auto body = inspect(entity);
+            Check(body.at("configured").AsBool() && !body.at("body_created").AsBool() &&
+                  body.at("availability").AsString() == "not_ready" && body.at("diagnostics").AsArray().empty(),
+                  "Unattempted/currently changed valid configuration was mislabeled as creation failure");
+        };
+        unready(entities.front());
+        Check(runtime.GetWorldCount() == 0, "Read-only pre-sync inspect created a World");
+        auto *physics = scene->EnablePhysics3D(runtime);
+        physics->Synchronize(r);
+        Check(physics->GetBodyCount() == capacity, "Real default native body capacity was not reached");
+        const auto missing = std::find_if(entities.begin(), entities.end(), [&](Entity entity) { return !physics->HasBody(entity); });
+        Check(missing != entities.end(), "Native capacity case did not leave a failed creation");
+        Entity failed = *missing;
+        const auto check_failure = [&](Entity entity)
+        {
+            Physics3DResult native;
+            Check(physics->ReadCreationFailure(r, entity, native) && native._error == EPhysics3DError::kCapacity && !native._message.empty(),
+                  "Native typed capacity observation missing");
+            const auto count = physics->GetBodyCount();
+            const auto body = inspect(entity);
+            Check(body.at("configured").AsBool() && !body.at("body_created").AsBool() && body.at("applied").IsNull() &&
+                  body.at("availability").AsString() == "creation_failed", "Actual creation failure reported as unsynchronized");
+            const auto &diagnostic = body.at("diagnostics").AsArray().front().AsObject();
+            Check(diagnostic.at("code").AsString() == "body_creation_failed" && diagnostic.at("physics_error").AsString() == "capacity" &&
+                  diagnostic.at("target").AsString() == scene->GetEntityGuid(entity).ToString() &&
+                  !diagnostic.at("property_path").AsString().empty() && !diagnostic.at("suggestion").AsString().empty(),
+                  "Creation failure lost typed native class/identity/field/suggestion");
+            Check(physics->GetBodyCount() == count && physics->GetStepCount() == 0, "Failure inspection implicitly synchronized or stepped");
+        };
+        check_failure(failed);
+        Physics3DResult untouched{EPhysics3DError::kBusy, "unchanged"};
+        Register unrelated;
+        Check(!physics->ReadCreationFailure(unrelated, failed, untouched) && untouched._message == "unchanged",
+              "Creation observation accepted another Register or changed miss output");
+        auto clone = physics->Clone();
+        Check(!static_cast<Physics3DSystem *>(clone.get())->ReadCreationFailure(r, failed, untouched), "Clone retained a creation failure");
+        r.GetComponent<CCollider>(failed)->_center.x = .25f;
+        Check(!physics->ReadCreationFailure(r, failed, untouched), "Changed authored configuration exposed stale capacity error");
+        unready(failed);
+        physics->Synchronize(r);
+        check_failure(failed);
+        auto &moving = r.AddComponent<CRigidBody>(failed);
+        moving._motion = EPhysics3DMotion::kDynamic;
+        moving._velocity = Vector3f(1, 0, 0);
+        unready(failed);
+        physics->Synchronize(r);
+        check_failure(failed);
+        moving._velocity = Vector3f(2, 0, 0);
+        Check(!physics->ReadCreationFailure(r, failed, untouched), "Changed initial velocity exposed an old pipeline failure");
+        unready(failed);
+        physics->Synchronize(r);
+        check_failure(failed);
+        r.SetComponentEnabled<CCollider>(failed, false);
+        Check(!physics->ReadCreationFailure(r, failed, untouched), "Disabled component exposed a stale creation failure");
+        physics->Synchronize(r);
+        r.SetComponentEnabled<CCollider>(failed, true);
+        unready(failed);
+        physics->Synchronize(r);
+        check_failure(failed);
+        r.GetComponent<TransformComponent>(failed)->SetLocalScale(Vector3f(0));
+        Check(!physics->ReadCreationFailure(r, failed, untouched), "Invalid current transform exposed stale creation failure");
+        physics->Synchronize(r);
+        r.GetComponent<TransformComponent>(failed)->SetLocalScale(Vector3f(1));
+        unready(failed);
+        physics->Synchronize(r);
+        check_failure(failed);
+        scene->RemoveObject(failed);
+        Check(!physics->ReadCreationFailure(r, failed, untouched), "Pending deletion exposed a stale creation failure");
+        scene->FixedUpdate(1.0f / 60.0f);
+        Check(!r.IsAlive(failed) && !physics->ReadCreationFailure(r, failed, untouched), "Destroyed entity retained its creation failure");
+        Entity replacement = kInvalidEntity;
+        for (u32 attempt = 0; attempt < capacity * 2u; ++attempt)
+        {
+            const Entity candidate = scene->AddObject("ReuseCandidate", Guid::Generate(), false);
+            if (EntityIndex(candidate) == EntityIndex(failed))
+            {
+                replacement = candidate;
+                break;
+            }
+        }
+        Check(replacement != kInvalidEntity, "Review fixture could not reach the recycled Entity slot");
+        r.AddComponent<CCollider>(replacement);
+        r.GetComponent<TransformComponent>(replacement)->SetLocalPosition(Vector3f(static_cast<float>(capacity) * 4.0f, 0, 0));
+        entities.push_back(replacement);
+        Check(EntityIndex(replacement) == EntityIndex(failed) && EntityGeneration(replacement) != EntityGeneration(failed),
+              "Review fixture did not exercise actual generation reuse");
+        Check(!physics->ReadCreationFailure(r, replacement, untouched), "Reused Entity index inherited another generation's failure");
+        unready(replacement);
+        physics->Synchronize(r);
+        check_failure(replacement);
+        physics->Stop(r);
+        Check(!physics->ReadCreationFailure(r, replacement, untouched), "Stop retained a failed creation observation");
+        unready(replacement);
+        physics->Synchronize(r);
+        check_failure(replacement);
+        const auto released = std::find_if(entities.begin(), entities.end(), [&](Entity entity) { return r.IsAlive(entity) && physics->HasBody(entity); });
+        Check(released != entities.end(), "No real capacity slot to release");
+        r.SetComponentEnabled<CCollider>(*released, false);
+        physics->Synchronize(r);
+        Check(physics->HasBody(replacement) && !physics->ReadCreationFailure(r, replacement, untouched),
+              "Successful repair retained old creation failure");
+        const auto repaired = inspect(replacement);
+        Check(repaired.at("availability").AsString() == "available" && repaired.at("diagnostics").AsArray().empty(),
+              "Public success still reports old native failure");
+        physics->Clear(r);
+        Check(!physics->ReadCreationFailure(r, replacement, untouched) && runtime.GetWorldCount() == 0,
+              "Clear retained creation observation or native World");
+        unready(replacement);
+        std::cout << "PASS group=typed_creation_capacity_current_configuration_identity_and_repair\n";
+
+        const Entity mesh_entity = scene->AddObject("AxisBounds", Guid::Generate(), false);
+        auto mesh = MakeRef<Mesh>("AxisCpuBounds");
+        const std::array<AABB, 1> bounds{AABB(Vector3f(-1), Vector3f(1))};
+        mesh->SetBounds(bounds);
+        r.AddComponent<StaticMeshComponent>(mesh_entity)._p_mesh = mesh;
+        const String prefix = "{\"entity_guids\":[\"" + scene->GetEntityGuid(mesh_entity).ToString() +
+                              "\"],\"shape\":\"capsule\",\"motion\":\"static\",\"axis\":";
+        AutomationValue maximum, longest;
+        Check(AutomationJson::Read(prefix + "18446744073709551615}", maximum) &&
+              maximum.AsObject().at("axis").AsUInt() == std::numeric_limits<u64>::max(), "Raw JSON u64-max axis was not preserved");
+        Check(AutomationJson::Read(prefix + "-1}", longest), "Raw JSON signed longest axis did not parse");
+        const auto revision = scene->EditRevision();
+        Check(!registry.Invoke("physics.fit_collider", context, maximum.AsObject())._success, "u64-max axis wrapped into longest-axis intent");
+        const auto valid = registry.Invoke("physics.fit_collider", context, longest.AsObject());
+        Check(valid._success && valid._data.AsObject().at("valid").AsBool(), "Legitimate signed -1 axis was rejected");
+        Check(scene->EditRevision() == revision && !r.HasComponent<CCollider>(mesh_entity) && runtime.GetWorldCount() == 0,
+              "Axis rejection/preview mutated Scene or allocated native World");
+        std::cout << "PASS group=axis_raw_json_u64_max_rejected_signed_longest_accepted\n";
+        scenes.CloseTemporaryScene();
+    }
+
     void Run()
     {
         ResourceMgr resources;
@@ -847,8 +1086,15 @@ namespace
     }
 }// namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    const bool review_only = argc == 2 && String(argv[1]) == "review-fixes";
+    const bool static_batch = argc == 2 && String(argv[1]) == "static-batch";
+    if (argc > 1 && !review_only && !static_batch)
+    {
+        std::cerr << "Usage: Physics3DAuthoringAutomationSmoke [review-fixes|static-batch]\n";
+        return 2;
+    }
     Allocator::Init();
     LogMgr::Init();
     TimeMgr::Init();
@@ -856,7 +1102,18 @@ int main()
     int exit_code = 0;
     try
     {
-        Run();
+        if (static_batch)
+        {
+            RunStaticBatch();
+        }
+        else if (review_only)
+        {
+            RunReviewFixes();
+        }
+        else
+        {
+            Run();
+        }
         std::cout << "PASS Physics3DAuthoringAutomationSmoke checks=" << s_checks << '\n';
     }
     catch (const std::exception &error)
