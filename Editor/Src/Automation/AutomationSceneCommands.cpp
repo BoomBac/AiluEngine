@@ -226,7 +226,7 @@ namespace Ailu
                 {
                     return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh entity was replaced"};
                 }
-                if (scene->IsEntityPendingDelete(entity))
+                if (scene->AssetGuid() != _scene_guid || scene->IsEntityPendingDelete(entity))
                 {
                     return {false, AutomationErrors::kTargetNotFound, "skeletal Mesh target is pending deletion"};
                 }

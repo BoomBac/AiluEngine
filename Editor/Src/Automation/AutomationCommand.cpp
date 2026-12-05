@@ -227,7 +227,8 @@ namespace Ailu
                 {
                     return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh target was replaced"};
                 }
-                if (!resolved._scene || resolved._scene->IsEntityPendingDelete(resolved._entity))
+                if (!resolved._scene || resolved._scene->AssetGuid() != _target._scene_guid ||
+                    resolved._scene->IsEntityPendingDelete(resolved._entity))
                 {
                     return {false, AutomationErrors::kTargetNotFound, "skeletal Mesh target is unavailable"};
                 }
