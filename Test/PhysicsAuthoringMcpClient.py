@@ -17,6 +17,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--manifest", required=True)
 parser.add_argument("--run", required=True)
 parser.add_argument("--placement-checks", action="store_true")
+parser.add_argument("--observation-checks", action="store_true")
 parser.add_argument("--baseline-oracle")
 args = parser.parse_args()
 manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
@@ -95,6 +96,9 @@ try:
         if not baseline_oracle.is_relative_to(Path(manifest["tests"]).resolve()):
             raise RuntimeError("Baseline oracle must belong to this task")
         RunPlacementChecks(Request, run, baseline_oracle)
+    if args.observation_checks:
+        from PhysicsObservationMcpChecks import RunObservationChecks
+        RunObservationChecks(Request, run, manifest)
     print("READY private MCP; send standard {method,params} JSON, or __STOP_MCP__ for this client's normal teardown", flush=True)
     for line in sys.stdin:
         if line.strip() == "__STOP_MCP__":

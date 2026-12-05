@@ -333,6 +333,14 @@ namespace
         const auto hit = AutomationPhysicsService::Query(&scene, Ray(2, physics->World().GetEpoch()));
         Check(hit._success && hit._data.AsObject().at("hits").AsArray().size() == 1, "2D runtime ray still works");
         Check(scene.EditRevision() == before, "2D observation cannot dirty Scene");
+        ColliderShape2D unsupported;
+        unsupported._type = ECollider2DShape::kPolygon;
+        registry.GetComponent<Collider2DComponent>(entity)->_shapes.push_back(unsupported);
+        const auto unsupported_body = Read(scene, entity);
+        Check(!unsupported_body.at("configured").AsBool() && unsupported_body.at("availability").AsString() == "unsupported",
+              "unsupported authored2D geometry cannot masquerade as supported applied body");
+        Check(unsupported_body.at("applied").AsObject().at("shapes").AsArray().size() == 1,
+              "actual prior SDK geometry remains separate from new unsupported authored shape");
         const auto epoch = physics->World().GetEpoch();
         physics->World().Shutdown();
         physics->World().Initialize();

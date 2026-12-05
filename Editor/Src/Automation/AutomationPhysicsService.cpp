@@ -857,9 +857,30 @@ namespace Ailu::Editor
                     {
                         authored.emplace("motion", AutomationValue(u32(rigid->_type)));
                     }
+                    bool unsupported_shape = false;
                     if (const auto *collider = registry.GetComponent<Collider2DComponent>(entity))
                     {
                         authored.emplace("shape_count", AutomationValue(u64(collider->_shapes.size())));
+                        AutomationArray shapes;
+                        for (const auto &shape: collider->_shapes)
+                        {
+                            if (shapes.size() == 128)
+                            {
+                                truncated = true;
+                                break;
+                            }
+                            unsupported_shape = unsupported_shape || (shape._type != ECollider2DShape::kBox && shape._type != ECollider2DShape::kCircle &&
+                                                                      shape._type != ECollider2DShape::kCapsule);
+                            shapes.emplace_back(AutomationObject{{"shape", AutomationValue(u32(shape._type))},
+                                                                 {"center", ToAutomationValue(shape._center)},
+                                                                 {"size", ToAutomationValue(shape._size)},
+                                                                 {"radius", AutomationValue(shape._radius)},
+                                                                 {"height", AutomationValue(shape._height)},
+                                                                 {"rotation", AutomationValue(shape._rotation)},
+                                                                 {"layer", AutomationValue(shape._layer)},
+                                                                 {"is_trigger", AutomationValue(shape._is_trigger)}});
+                        }
+                        authored.emplace("shapes", AutomationValue(std::move(shapes)));
                     }
                     Physics2DBodySnapshot state;
                     if (configured && physics != nullptr && physics->World().ReadBodySnapshot(entity, state))
@@ -872,6 +893,14 @@ namespace Ailu::Editor
                     {
                         availability = !enabled ? "disabled" : is_3d ? "dimension_conflict" : "missing_collider";
                         diagnostics.emplace_back(Diagnostic(guid, availability, "components", "2D body unavailable", "Enable one valid physics dimension."));
+                    }
+                    if (unsupported_shape)
+                    {
+                        configured = false;
+                        availability = "unsupported";
+                        diagnostics.emplace_back(Diagnostic(guid, "unsupported_shape", "Collider2D._shapes",
+                                                            "Authored polygon/chain is not created by this backend",
+                                                            "Choose the supported Box, Circle or Capsule; inspect applied geometry separately."));
                     }
                 }
                 bodies.emplace_back(AutomationObject{{"entity_guid", AutomationValue(guid.ToString())},
