@@ -8,6 +8,21 @@ namespace Ailu
         ECS::Physics3DSystem *SystemOf(SceneManagement::Scene &scene) { return scene.GetRegister().GetSystem<ECS::Physics3DSystem>(); }
         Physics3DResult Missing() { return {EPhysics3DError::kInvalidState, "Scene has no Physics3D system"}; }
     }
+    Physics3DResult Physics3D::SetCharacterIntent(SceneManagement::Scene &scene, ECS::Entity entity, const Physics3DCharacterIntent &intent)
+    {
+        auto *system = SystemOf(scene);
+        return system ? system->SetCharacterIntent(scene.GetRegister(), entity, intent) : Missing();
+    }
+    Physics3DResult Physics3D::TeleportCharacter(SceneManagement::Scene &scene, ECS::Entity entity, const Physics3DPose &pose, bool clear_velocity)
+    {
+        auto *system = SystemOf(scene);
+        return system ? system->TeleportCharacter(scene.GetRegister(), entity, pose, clear_velocity) : Missing();
+    }
+    Physics3DResult Physics3D::ReadCharacterSnapshot(SceneManagement::Scene &scene, ECS::Entity entity, Physics3DCharacterSnapshot &snapshot)
+    {
+        auto *system = SystemOf(scene);
+        return system ? system->ReadCharacterSnapshot(scene.GetRegister(), entity, snapshot) : Missing();
+    }
     Physics3DResult Physics3D::AddForce(SceneManagement::Scene &scene, ECS::Entity entity, const Math::Vector3f &force)
     {
         auto *system = SystemOf(scene);

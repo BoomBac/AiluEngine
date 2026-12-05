@@ -77,8 +77,8 @@ namespace
         {
             for (uint32_t index = 0; index < count; ++index)
             {
-                Require(_world.UpdateCharacter(handle, {velocity, jump && index == 0}, kDt), "Character native fixed step");
                 Require(_world.Step(kDt), "Ordinary World fixed step");
+                Require(_world.UpdateCharacter(handle, {velocity, jump && index == 0}, kDt), "Character native fixed step");
             }
         }
         void Ground() { Box(1, {0, -0.5f, 0}, {100, 0.5f, 100}); }
@@ -197,12 +197,17 @@ namespace
         std::array<uint32_t, 32> unchanged;
         Require(fixture._world.ReadLayerCollisionMasks(unchanged), "Matrix read after invalid edit");
         Check(unchanged == masks, "Invalid matrix leaves old state unchanged");
+        Check(fixture.Read(character)._contacts_available, "Completed native update supplies contact proof");
+        Require(fixture._world.SetLayerCollisionMasks(masks), "Identical matrix no-op");
+        Check(fixture.Read(character)._contacts_available, "Identical matrix retains existing contact proof");
         Require(fixture._world.SetLayerCollision(0, 1, false), "Injected actual layer fault");
+        Check(!fixture.Read(character)._contacts_available, "Changed pair filter invalidates proof before any new step");
         Require(fixture._world.TeleportCharacter(character, {{0, 0.2f, 0}, {}}), "Teleport for filter test");
         Check(!fixture.Read(character)._contacts_available, "Teleport cannot report old grounded/support/contact evidence");
         fixture.Tick(character, Vector3f(0), 60);
         Check(fixture.Read(character)._description._pose._position.y < -1 && !fixture.Read(character).IsGrounded(), "Faulted matrix fails ground oracle");
         Require(fixture._world.SetLayerCollisionMasks(masks), "Repair original matrix");
+        Check(!fixture.Read(character)._contacts_available, "Changed complete matrix invalidates proof without implicit synchronization");
         Require(fixture._world.TeleportCharacter(character, {{0, 0.2f, 0}, {}}), "Teleport for repaired replay");
         fixture.Tick(character, Vector3f(0), 60);
         Check(fixture.Read(character).IsGrounded(), "Same fixed replay ground oracle passes after real repair");

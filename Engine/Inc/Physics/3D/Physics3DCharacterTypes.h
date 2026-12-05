@@ -13,7 +13,7 @@ namespace Ailu
         bool IsValid() const { return _world != 0 && _generation != 0; }
     };
 
-    // Y-up, world-space feet/origin pose; yaw only. Capsule total height = 2 * (radius + cylinder_half_height).
+    // Y-up entity/public origin (default capsule puts feet at origin), yaw only. Total height = 2 * (radius + cylinder_half_height).
     struct Physics3DCharacterDesc
     {
         Physics3DPose _pose;

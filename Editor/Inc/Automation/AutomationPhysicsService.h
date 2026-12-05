@@ -28,6 +28,7 @@ namespace Ailu::Editor
 
     private:
         static AutomationResult Inspect(EditorAutomationContext &context, const AutomationObject &arguments);
+        static AutomationResult Layers(EditorAutomationContext &context, const AutomationObject &arguments, StringView action);
         static AutomationResult Fit(EditorAutomationContext &context, const AutomationObject &arguments, bool apply);
     };
 }// namespace Ailu::Editor

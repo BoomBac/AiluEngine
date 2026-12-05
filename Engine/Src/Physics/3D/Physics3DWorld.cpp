@@ -274,6 +274,13 @@ namespace Ailu
         };
         uint32_t _character_capacity = 64;
         std::vector<CharacterSlot> _characters;// Lazily allocated on first character; bounded slots, no SDK handles in ECS.
+        void InvalidateCharacterContacts()
+        {
+            for (auto &slot: _characters)
+            {
+                slot._contacts_current = false;
+            }
+        }
         CharacterSlot *FindCharacter(Physics3DCharacterHandle handle)
         {
             if (handle._world != _token || handle._slot >= _characters.size())
@@ -498,6 +505,7 @@ namespace Ailu
             slot._mask = desc._mask;
             slot._is_trigger = desc._is_trigger;
             ++_impl->_body_count;
+            _impl->InvalidateCharacterContacts();
             handle = {_impl->_token, slot._generation, slot_index};
             return {};
         }
@@ -525,6 +533,7 @@ namespace Ailu
         slot->_id = JPH::BodyID();
         ++slot->_generation; // Wrapped slots retire instead of aliasing an old handle.
         --_impl->_body_count;
+        _impl->InvalidateCharacterContacts();
         if (was_static) _impl->ActivateAffectedBodies(old_bounds);
         return {};
     }
@@ -543,6 +552,7 @@ namespace Ailu
         Physics3DTestCheckpoint(4);
 #endif
         const auto errors = _impl->_world->Update(fixed_delta_time, 1, state._scratch.get(), state._jobs.get());
+        _impl->InvalidateCharacterContacts();
         result = _impl->FinishContacts();
         if (!result) return result;
         if (errors != JPH::EPhysicsUpdateError::None || state._scratch->_fallback_count != 0)
@@ -585,7 +595,8 @@ namespace Ailu
         }
         _impl->_world->GetBodyInterface().SetPositionAndRotation(slot->_id, ToSdk(pose._position), rotation,
                                                                 activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-        ++slot->_pose_revision; // A non-waking teleport must not retain a sleeping contact at the old pose.
+        ++slot->_pose_revision;
+        _impl->InvalidateCharacterContacts();// A non-waking teleport must not retain a sleeping contact at the old pose.
         if (wake_neighbors)
         {
             JPH::AABox new_bounds;
@@ -1097,6 +1108,7 @@ namespace Ailu
             return result;
         }
         _impl->_pairs._matrix = masks;
+        _impl->InvalidateCharacterContacts();
         auto &bodies = _impl->_world->GetBodyInterface();
         for (const auto &slot: _impl->_slots)
         {
@@ -1123,6 +1135,7 @@ namespace Ailu
         else { _impl->_pairs._matrix[first] &= ~(1u << second); _impl->_pairs._matrix[second] &= ~(1u << first); }
         if (old != _impl->_pairs._matrix[first])
         {
+            _impl->InvalidateCharacterContacts();
             auto &bodies = _impl->_world->GetBodyInterface();
             for (const auto &slot : _impl->_slots)
             {

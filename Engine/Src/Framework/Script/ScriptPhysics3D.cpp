@@ -24,6 +24,24 @@ namespace Ailu
         return body;
     }
 
+    bool ScriptPhysics3DCharacter::IsValid() const
+    {
+        const auto reference = _scene.lock();
+        const auto *scene = reference ? reference->_scene : nullptr;
+        return scene && scene->IsValidEntity(_entity) && !scene->IsEntityPendingDelete(_entity) &&
+               scene->GetRegister().HasComponent<ECS::CCharacterController3D>(_entity);
+    }
+    ScriptPhysics3DCharacter ScriptPhysics3DCharacter::FromEntity(const ScriptEntity &entity)
+    {
+        ScriptPhysics3DCharacter character;
+        if (entity._scene && entity._scene->IsValidEntity(entity._entity))
+        {
+            character._scene = entity._scene->LifetimeReference();
+            character._entity = entity._entity;
+        }
+        return character;
+    }
+
 #if AILU_ENABLE_LUA_SCRIPTING
     namespace
     {
@@ -32,6 +50,15 @@ namespace Ailu
             const auto reference = body._scene.lock();
             if (!reference || !reference->_scene || !body.IsValid()) throw std::invalid_argument("Physics3D reference has expired or has no Collider");
             return reference->_scene; // Owner-thread call; Scene changes requested by callbacks are deferred beyond dispatch.
+        }
+        SceneManagement::Scene *Resolve(const ScriptPhysics3DCharacter &character)
+        {
+            const auto reference = character._scene.lock();
+            if (!reference || !reference->_scene || !character.IsValid())
+            {
+                throw std::invalid_argument("Physics3D character reference expired or has no CharacterController3D");
+            }
+            return reference->_scene;
         }
         void Require(const Physics3DResult &result)
         {
@@ -49,7 +76,52 @@ namespace Ailu
                 "body", sol::readonly(&ScriptPhysics3DHit::_body), "hit", sol::readonly(&ScriptPhysics3DHit::_hit),
                 "distance", sol::readonly(&ScriptPhysics3DHit::_distance), "point", sol::readonly(&ScriptPhysics3DHit::_point),
                 "normal", sol::readonly(&ScriptPhysics3DHit::_normal), "initial_overlap", sol::readonly(&ScriptPhysics3DHit::_initial_overlap));
+            lua.new_usertype<ScriptPhysics3DCharacter>("Physics3DCharacter", sol::no_constructor, "is_valid", &ScriptPhysics3DCharacter::IsValid);
             auto api = lua.create_named_table("physics3d");
+            api.set_function("character", &ScriptPhysics3DCharacter::FromEntity);
+            api.set_function("move_character",
+                             [](const ScriptPhysics3DCharacter &character, const Vector3f &horizontal_velocity, bool jump)
+                             {
+                                 auto *scene = Resolve(character);
+                                 Require(Physics3D::SetCharacterIntent(*scene, character._entity, {horizontal_velocity, jump}));
+                             });
+            api.set_function("teleport_character",
+                             [](const ScriptPhysics3DCharacter &character, const Vector3f &position, const Quaternion &rotation, bool clear_velocity)
+                             { Require(Physics3D::TeleportCharacter(*Resolve(character), character._entity, {position, rotation}, clear_velocity)); });
+            api.set_function("character_state",
+                             [](const ScriptPhysics3DCharacter &character, sol::this_state state)
+                             {
+                                 auto *scene = Resolve(character);
+                                 Physics3DCharacterSnapshot snapshot;
+                                 Require(Physics3D::ReadCharacterSnapshot(*scene, character._entity, snapshot));
+                                 sol::state_view view(state);
+                                 auto value = view.create_table();
+                                 value["position"] = snapshot._description._pose._position;
+                                 value["rotation"] = snapshot._description._pose._rotation;
+                                 value["velocity"] = snapshot._velocity;
+                                 value["contacts_available"] = snapshot._contacts_available;
+                                 value["contacts_truncated"] = snapshot._contacts_truncated;
+                                 if (snapshot._contacts_available && !snapshot._contacts_truncated)
+                                 {
+                                     value["grounded"] = snapshot.IsGrounded();
+                                     value["blocked"] = snapshot._blocked;
+                                     if (snapshot._ground_state != EPhysics3DGroundState::kInAir)
+                                     {
+                                         value["ground_normal"] = snapshot._ground_normal;
+                                     }
+                                     if (snapshot._support_entity != ECS::kInvalidEntity)
+                                     {
+                                         value["support"] = ScriptPhysics3DBody{scene->LifetimeReference(), snapshot._support_entity};
+                                     }
+                                     auto triggers = view.create_table();
+                                     for (const auto entity: snapshot._trigger_entities)
+                                     {
+                                         triggers.add(ScriptPhysics3DBody{scene->LifetimeReference(), entity});
+                                     }
+                                     value["triggers"] = triggers;
+                                 }
+                                 return value;
+                             });
             api.set_function("body", &ScriptPhysics3DBody::FromEntity);
             api.set_function("add_force", [](const ScriptPhysics3DBody &body, const Vector3f &force)
             { Require(Physics3D::AddForce(*Resolve(body), body._entity, force)); });
