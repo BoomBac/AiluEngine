@@ -314,6 +314,77 @@ namespace
         physics->Unsubscribe(resumed_observer);
         std::cout << "PASS contacts_dynamic_prephysics_canonical_end_stop_epoch\n";
     }
+    void MotionAndSensors(Physics3DRuntime &runtime)
+    {
+        {
+            Scene scene("ObservedGroundAndKinematic", false);
+            auto &registry = scene.GetRegister();
+            auto *physics = scene.EnablePhysics3D(runtime);
+            physics->SetSimulating(true);
+            const auto ground = Box(scene, Vector3f(0, -0.5f, 0), false);
+            registry.GetComponent<CCollider>(ground)->_param = Vector3f(5, 0.5f, 5);
+            const auto falling = Box(scene, Vector3f(0, 2, 0), true);
+            registry.GetComponent<CRigidBody>(falling)->_gravity_scale = 1;
+            for (u32 index = 0; index < 180; ++index)
+            {
+                physics->Update(registry, kStep);
+            }
+            Physics3DBodySnapshot resting;
+            Require(physics->ReadBodySnapshot(registry, falling, resting), "falling body applied readback");
+            Check(std::abs(resting._description._pose._position.y - 0.5f) < 0.03f && Magnitude(resting._linear_velocity) < 0.02f,
+                  "actual Dynamic box rests on supported Static ground");
+            Check(resting._sleeping, "settled Dynamic reports real SDK sleeping state");
+            Require(physics->Wake(registry, falling), "queued wake at rest");
+            physics->Update(registry, kStep);
+            Physics3DBodySnapshot awake;
+            Require(physics->ReadBodySnapshot(registry, falling, awake), "awake applied readback");
+            Check(!awake._sleeping && Magnitude(awake._linear_velocity) < 0.02f, "awake-at-rest proves sleeping is not inferred from zero velocity");
+            const auto kinematic = Box(scene, Vector3f(20, 0, 0), true);
+            registry.GetComponent<CRigidBody>(kinematic)->_motion = EPhysics3DMotion::kKinematic;
+            physics->Synchronize(registry);
+            Require(physics->SetKinematicTarget(registry, kinematic, {Vector3f(20, 0, 0.1f), Quaternion()}), "queued Kinematic target");
+            physics->Update(registry, kStep);
+            Physics3DBodySnapshot moved;
+            Require(physics->ReadBodySnapshot(registry, kinematic, moved), "kinematic actual pose readback");
+            Check(moved._description._motion == EPhysics3DMotion::kKinematic && std::abs(moved._description._pose._position.z - 0.1f) < 1e-4f,
+                  "Kinematic target reaches real SDK origin pose");
+        }
+        {
+            Scene scene("ObservedTriggerTraversal", false);
+            auto &registry = scene.GetRegister();
+            auto *physics = scene.EnablePhysics3D(runtime);
+            physics->SetSimulating(true);
+            const auto sensor = Box(scene, Vector3f(0), false);
+            registry.GetComponent<CCollider>(sensor)->_is_trigger = true;
+            const auto moving = Box(scene, Vector3f(0, 0, -2), true);
+            physics->Synchronize(registry);
+            u32 begins = 0, ends = 0;
+            u64 token = 0;
+            Require(physics->ObserveContacts(
+                            [&](const Physics3DEntityContact &contact)
+                            {
+                                Check(contact._is_trigger, "native sensor observation preserves trigger flag");
+                                if (contact._type == EPhysics3DContactType::kBegin)
+                                {
+                                    ++begins;
+                                }
+                                if (contact._type == EPhysics3DContactType::kEnd)
+                                {
+                                    ++ends;
+                                }
+                            },
+                            token),
+                    "trigger observer");
+            for (u32 index = 0; index < 60; ++index)
+            {
+                Require(physics->SetVelocity(registry, moving, Vector3f(0, 0, 4), Vector3f(0)), "queued sensor traversal velocity");
+                physics->Update(registry, kStep);
+            }
+            Check(begins == 1 && ends == 1, "actual3D trigger traversal emits one canonical Begin and End");
+            physics->Unsubscribe(token);
+        }
+        std::cout << "PASS actual_ground_sleep_wake_kinematic_trigger_traversal\n";
+    }
     void EventLoss2D()
     {
         Scene scene("Actual2DEventLoss", false);
@@ -415,6 +486,7 @@ int main(int argc, char **argv)
         NumericWorld(runtime);
         Observe3D(runtime);
         ObserveContacts(runtime);
+        MotionAndSensors(runtime);
         Observe2D();
         EventLoss2D();
         Check(runtime.GetWorldCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "World cleanup and SDK errors");
