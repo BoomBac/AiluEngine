@@ -575,7 +575,7 @@ Only static160/diff checks before source-only commit; no build/native/resource o
 
 2026-12-06: origin7c6681eb3ba88d4040130e3b455614bcc1a1f53e parent3c3aa5f9, onlyAutomationCommand h/cpp, approved259001990bedead02b960948b6eeacc43f92d39c.
 Owner-x00b64d62; task s4/material-slots-shared-20261206-01/provenance-before/after.json verifies exacttree/twoblobs/normSHA and formal2041postimages.
-All7approval-evidence hashes match. Formal Debug Editor+Adapter+package_player PASS63.002s; CPU187/0 PASS, 149prior+38new.
+All listed approval-evidence hashes match. Formal Debug Editor+Adapter+package_player PASS63.002s; CPU187/0 PASS, 149prior+38new.
 These are formalcombined evidence only. Owner independentnewbuild/native NOT_RUN, ordinaryScene materialvisibility/M5/S4-M2 gate stillpending root.
 OldM3freeze retains its original10shared/7binary context; two currentcommandpostimages advanced for S4, other8unchanged, all7oldbinary hashes unchanged.
 Managedpresets unchanged/unstaged, indexempty afterapplication. No combinedRoot/S1/UI import, no manualsharededit/build/native/oldM3suite repeat.
