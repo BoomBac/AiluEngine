@@ -1,4 +1,5 @@
 #include "Animation/AnimationAuthoring.h"
+#include "AnimationEventOrderingSmoke.h"
 #include "Animation/AnimationController.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/AssetDocument.h"
@@ -324,6 +325,10 @@ namespace
         corrupt->EntryState(original->EntryState());
         corrupt->States()[0]._transitions[0] = kInvalidAnimationState;
         Require(HasCode(Validate(*corrupt, fixture._resolve), "bad_index"), "validator rejects malformed persisted transition link");
+        ControllerDescription unchanged;
+        unchanged._entry = "unchanged";
+        Require(HasCode(ReadController(*corrupt, unchanged), "bad_index") && unchanged._entry == "unchanged",
+                "Controller read rejects malformed ordered links without changing its output");
     }
 
     void TestPatch(Fixture &fixture)
@@ -442,6 +447,87 @@ namespace
         JsonArchive load;
         Require(load.LoadFromString(json), "existing JsonArchive parses its real generated asset document");
         load >> destination;
+    }
+
+    void TestTransitionPriority(Fixture &fixture)
+    {
+        auto description = fixture.MakeController();
+        description._transitions = {
+            {"Idle", "Run", {{"Speed", EAnimationConditionOp::kGreater, 0.1f}}, 0.0f},
+            {"", "Attack", {{"Attack", EAnimationConditionOp::kTriggered}}, 0.0f},
+            {"Idle", "Attack", {{"Speed", EAnimationConditionOp::kGreater, 0.1f}}, 0.0f},
+            {"", "Run", {{"Attack", EAnimationConditionOp::kTriggered}}, 0.0f},
+            {"Run", "Idle", {{"Speed", EAnimationConditionOp::kLessEqual, 0.1f}}, 0.0f}};
+        Ref<AnimationControllerAsset> original;
+        Require(BuildController(description, fixture._resolve, original).Succeeded(), "build interleaved Controller transition priority fixture");
+        original->States()[0]._transitions = {2u, 0u};
+        original->AnyStateTransitions() = {3u, 1u};
+        Require(Validate(*original, fixture._resolve).Succeeded(), "reverse per-state and Any State links are a valid persisted Controller");
+        const auto check_winners = [&](const AnimationControllerAsset &asset, const String &phase)
+        {
+            for (const bool any_state : {false, true})
+            {
+                AnimationInstance instance;
+                instance.Initialize(asset);
+                instance.SetFloat(asset.GetParameterId("Speed"), 1.0f);
+                if (any_state)
+                    instance.SetTrigger(asset.GetParameterId("Attack"));
+                AnimationController runtime(&asset);
+                runtime.Update(instance, 0.01f);
+                const u16 expected_state = any_state ? 1u : 2u;
+                const String path = phase + (any_state ? " Any State" : " source-state");
+                Require(instance._current_state == expected_state && !instance._in_transition,
+                        path + " retains the first eligible linked transition, not global-array order");
+                const auto evaluation = runtime.Evaluate(instance);
+                Require(evaluation._sample_count == 1u && evaluation._samples[0]._clip == fixture._clips[expected_state] &&
+                            Near(evaluation._samples[0]._weight, 1.0f), path + " evaluates the expected winning Clip");
+                if (any_state)
+                    Require(instance._triggers[asset.GetParameterId("Attack")] == 0u, path + " consumes the winning trigger");
+            }
+        };
+        check_winners(*original, "original reversed links");
+
+        AnimationControllerAssetDocument source;
+        source._header._guid = "00000000-0000-0000-0000-000000000311";
+        source._parameters = original->Parameters();
+        source._states = original->States();
+        source._transitions = original->Transitions();
+        source._any_state_transitions = original->AnyStateTransitions();
+        source._entry_state = original->EntryState();
+        AnimationControllerAssetDocument loaded;
+        Roundtrip(source, loaded);
+        Require(loaded._states[0]._transitions == source._states[0]._transitions &&
+                    loaded._any_state_transitions == source._any_state_transitions,
+                "existing Controller document roundtrip preserves arbitrary valid source and Any State link priority");
+        auto persisted = MakeRef<AnimationControllerAsset>();
+        persisted->Parameters() = loaded._parameters;
+        persisted->States() = loaded._states;
+        persisted->Transitions() = loaded._transitions;
+        persisted->AnyStateTransitions() = loaded._any_state_transitions;
+        persisted->EntryState(loaded._entry_state);
+        check_winners(*persisted, "document restored links");
+
+        ControllerDescription edited;
+        Require(ReadController(*persisted, edited).Succeeded() && edited._transitions.size() == 5u &&
+                    edited._transitions[0]._from == "Idle" && edited._transitions[0]._to == "Attack" &&
+                    edited._transitions[1]._from.empty() && edited._transitions[1]._to == "Run" &&
+                    edited._transitions[2]._from == "Idle" && edited._transitions[2]._to == "Run" &&
+                    edited._transitions[3]._from.empty() && edited._transitions[3]._to == "Attack" &&
+                    edited._transitions[4]._from == "Run" && edited._transitions[4]._to == "Idle",
+                "Controller read keeps cross-source slots while expressing actual ordered priorities with names");
+        Require(RenameState(edited, "Idle", "Stand").Succeeded(), "rename priority fixture source and entry without changing transitions");
+        edited._states[0]._speed = 1.25f;
+        Ref<AnimationControllerAsset> rebuilt;
+        Require(BuildController(edited, fixture._resolve, rebuilt).Succeeded() && rebuilt->States()[0]._name == "Stand" &&
+                    Near(rebuilt->States()[0]._speed, 1.25f) && rebuilt->Transitions()[4]._from_state == 1u &&
+                    rebuilt->Transitions()[4]._to_state == 0u,
+                "named rebuild applies rename/state-speed changes while preserving the unrelated source transition slot");
+        check_winners(*rebuilt, "read rename/state-edit rebuild");
+        ControllerDescription repeated;
+        Ref<AnimationControllerAsset> repeated_asset;
+        Require(ReadController(*rebuilt, repeated).Succeeded() && BuildController(repeated, fixture._resolve, repeated_asset).Succeeded(),
+                "ordered Controller read/build is repeatable");
+        check_winners(*repeated_asset, "repeated named rebuild");
     }
 
     void TestSerialization(Fixture &fixture, const AnimationControllerAsset &controller)
@@ -603,11 +689,13 @@ int main(int argc, char **argv)
                 "diagnostic truncation cannot hide an error after 128 warnings");
         TestClipLibraryRelease();
         Fixture fixture;
+        Ailu::Tests::CheckAnimationEventOrdering(*std::static_pointer_cast<AnimationClip>(fixture._assets.at(fixture._clips[0])), Require);
         const auto controller = TestController(fixture);
         TestEventsAndFrames(fixture);
         TestBlend(fixture);
         TestInvalid(fixture, controller);
         TestPatch(fixture);
+        TestTransitionPriority(fixture);
         TestSerialization(fixture, *controller);
     }
     catch (const std::exception &error)

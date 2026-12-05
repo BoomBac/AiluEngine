@@ -174,6 +174,7 @@ namespace Ailu
         {
             return _status._state == EGameplayRunState::kRunning || _status._state == EGameplayRunState::kPaused;
         }
+        [[nodiscard]] bool IsStepInProgress() const { return _step_in_progress; }
         [[nodiscard]] u64 CurrentStep() const { return _status._step_index; }
         [[nodiscard]] bool IsStepInProgress() const { return _step_in_progress; }
         [[nodiscard]] const GameplayRunConfig &Config() const { return _config; }
@@ -239,6 +240,7 @@ namespace Ailu
         bool _automatic_scene_was_enabled = true;
         bool _device_polling_was_enabled = true;
         bool _events_truncated = false;
+        bool _step_in_progress = false;
         u64 _next_run_serial = 1u;
         u64 _next_event_sequence = 1u;
     };

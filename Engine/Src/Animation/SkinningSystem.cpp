@@ -470,6 +470,24 @@ namespace Ailu::ECS
         return entry != nullptr && entry->_mesh == mesh && entry->_output_valid ? entry->_skin_version : 0u;
     }
 
+    void SkinningSystem::BeginCpuFrame()
+    {
+        Clear();
+        ++_frame_index;
+        _gpu_enabled = false;
+    }
+
+    Render::VertexBuffer *SkinningSystem::GetVertexBuffer(const Render::SkeletonMesh *mesh, u32 entity) const
+    {
+        if (mesh == nullptr)
+            return nullptr;
+        const auto entry = _cache.find(SkinCacheKey{mesh->ID(), entity});
+        if (entry == _cache.end() || entry->second._mesh != mesh || entry->second._last_used_frame != _frame_index ||
+            !entry->second._output_valid || entry->second._cpu_upload_pending)
+            return nullptr;
+        return entry->second._vertex_buffer.get();
+    }
+
     void SkinningSystem::Submit(Render::SkeletonMesh *mesh, const Vector<Matrix4x4f> &pose_palette,
                                 u32 vertices_per_task, u32 entity)
     {

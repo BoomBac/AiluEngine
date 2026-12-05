@@ -32,11 +32,13 @@ Contact Sheet 可由测试/CLI 在已捕获 PNG 上拼接并添加时间标签�
 
 ## Validation / Acceptance Criteria
 
-- [ ] 已有动画素材查询/导入和裁剪成功，正确保留时长、边界 pose、事件、skeleton/root motion；无效范围/不支持输入不会改源资产或留下半产物。
-- [ ] 2D/3D 多时间采样真实 capture，PNG 与实际 sample time/asset revision/request id 对应，预览关闭释放资源；CPU pose/frame oracle PASS，截图独立视觉核对 PASS。
-- [ ] 预览不修改源资产、dirty editor 工作副本、运行角色状态；失败/取消/重复预览无 stale handle 或资源泄漏。
-- [ ] 从公开 Automation/MCP 创建真实资产、使用 Lua 驱动，受控缺陷修复前失败/后 PASS，保存后新进程重载。关联资产能进入 BuildAssetGraph/Cook 依赖闭包。
-- [ ] 相关 Animation/Asset/Script smoke、实际 capture/visual 证据、build-debug PASS；不把 capture transport 当视觉验收。
+Owner evidence complete; formal Integration M3 PASS approved_shared_commit by04e80bc3/e293588f. See m3-acceptance.md for exact receipts, contexts and limitations.
+
+- [x] 已有动画素材查询/导入和裁剪成功，正确保留时长、边界 pose、事件、skeleton/root motion；无效范围/不支持输入不会改源资产或留下半产物。
+- [x] 2D/3D 多时间采样真实 capture，PNG 与实际 sample time/asset revision/request id 对应，预览关闭释放资源；CPU pose/frame oracle PASS，截图独立视觉核对 PASS。
+- [x] 预览不修改源资产、dirty editor 工作副本、运行角色状态；失败/取消/重复预览无 stale handle 或资源泄漏。
+- [x] 从公开 Automation/MCP 创建真实资产、使用 Lua 驱动，受控缺陷修复前失败/后 PASS，保存后新进程重载。关联资产能进入 BuildAssetGraph/Cook 依赖闭包。
+- [x] 相关 Animation/Asset/Script smoke、实际 capture/visual 证据、build-debug PASS；不把 capture transport 当视觉验收。
 
 ## Outcomes / Resume Protocol
 

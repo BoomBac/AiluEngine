@@ -13,6 +13,7 @@ namespace Ailu::Render
     class Material;
     class Mesh;
     class RenderTexture;
+    class VertexBuffer;
 }
 
 namespace Ailu::UI { class Image; }
@@ -40,6 +41,8 @@ namespace Ailu::Editor
 
         bool SetViewportSize(Vector2f size);
         void SetMesh(Render::Mesh *mesh);
+        // Borrowed completed skin output; its owner must outlive rendering and clear it before releasing the cache.
+        void SetVertexBufferOverride(Render::VertexBuffer *vertex_buffer);
         void SetPreviewBounds(const AABB &bounds);
         // Optional conservative bounds for a fixed sample set; ordinary Editor previews retain their existing default framing.
         void SetFramingBounds(const AABB &bounds);
@@ -75,6 +78,7 @@ namespace Ailu::Editor
         void RequestRender();
 
         Render::Mesh *_mesh = nullptr;
+        Render::VertexBuffer *_vertex_buffer_override = nullptr;
         Render::Material *_material = nullptr;
         Ref<Render::Material> _preview_material;
         Ref<Render::Material> _default_preview_material;

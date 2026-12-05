@@ -105,6 +105,7 @@ namespace Ailu::Editor
 
     AnimationClipPreview::~AnimationClipPreview()
     {
+        _viewport.SetVertexBufferOverride(nullptr);
         if (_skinning_system != nullptr)
             _skinning_system->Clear();
     }
@@ -393,6 +394,8 @@ namespace Ailu::Editor
 
     void AnimationClipPreview::RebuildPreviewMesh()
     {
+        _viewport.SetVertexBufferOverride(nullptr);
+        _has_skinning_output = false;
         if (_skinning_system != nullptr)
             _skinning_system->Clear();
         _preview_mesh.reset();
@@ -652,11 +655,20 @@ namespace Ailu::Editor
 
     void AnimationClipPreview::UpdateSkinning()
     {
+        _viewport.SetVertexBufferOverride(nullptr);
+        _has_skinning_output = false;
         if (_preview_mesh == nullptr || _palette.empty() || _skinning_system == nullptr)
             return;
-        _skinning_system->Clear();
+        const auto source_buffer = _source_mesh != nullptr ? _source_mesh->GetVertexBuffer() : nullptr;
+        _skinning_system->BeginCpuFrame();
         _skinning_system->Submit(_preview_mesh.get(), _palette);
         _skinning_system->WaitFor();
+        auto *output = _skinning_system->GetVertexBuffer(_preview_mesh.get(), 0u);
+        if (output == nullptr || output == _preview_mesh->GetVertexBuffer().get() ||
+            (_source_mesh != nullptr && _source_mesh->GetVertexBuffer() != source_buffer))
+            return;
+        _viewport.SetVertexBufferOverride(output);
+        _has_skinning_output = true;
     }
 
     void AnimationClipPreview::RenderPreview()

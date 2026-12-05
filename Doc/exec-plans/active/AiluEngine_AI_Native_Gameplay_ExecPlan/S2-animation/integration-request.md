@@ -373,3 +373,399 @@ Validation: minimal native oracle, real cold parent/child normal process exit, r
 No new compilation was started in S2 during Integration/S1's build window. Rollback: revert the shared call and domain API/test together, retain failing exit evidence.
 No temporary glue was applied. Shared provenance/validation_context will be recorded when Integration releases its source commit.
 Known follow-up: AddClip still keeps the first snapshot for a name; same-name live reload/cache replacement semantics are unchanged and not claimed here.
+
+
+## Approved shared bundle provenance · 2026-12-04
+
+Integration coordinator `01a24117-c99d-7863-9dda-89df4b0fa64b` explicitly released
+`4ac5f63428100cb84f9fb38b353768b4f25aba76` (parent `2955a86a`, shared-only 28 files).
+S2 reviewed the scope and used `git cherry-pick -x` on `650fa7c4`, producing local `84ee2686613c3156558ab2578cae0f0babedc76d` without conflicts.
+This replaces the pending-delivery state of IR001/002/003/004/006/007; IR005 domain reflection/codegen is already in the domain history.
+No temporary glue or draft patch was applied. Common Scene/transaction safety hunks and generated AssetDocument output are Integration-owned approved bundle content.
+
+Integration validation context: own integration-shared project/runtime/binaries, third-round native127, Automation parent146/child29 with natural exit0,
+real hidden Editor183/natural exit0 and default full build-debug PASS. Evidence root `integration-shared/m1-shared-20261204-03`.
+S2 must still validate its own current source (including the later binding fixture) using its manifest/tests/runtime and wrapper; integration PASS is not M1 acceptance.
+
+
+### S2-IR-008 — preserve equal-X BlendSpace sample priority on handler load
+
+Status: APPROVED-FOR-OWNER-VALIDATION. Integration supplied `527c81a0aeb8bdd0711c508f941eed827e61951f` (one file, one insertion/deletion),
+source/diff review PASS; not separately built/run. S2 verified the exact single keyword hunk and applied `git cherry-pick -x` onto c4bbb384,
+producing local `c2e9ba9f5d09ce518535aab01df689d7c8105f66` without conflict. No independent shared edit or draft glue was applied.
+
+Confirmed source chain: BlendSpaceAsset::AddSample uses lower_bound(x), so rebuilding an already sorted valid 2D description reverses equal-X entries.
+2D AddSamples stable-sorts by distance then consumes at most four candidates. Five points (-13,0), (-12,-5), (-12,5), (-5,-12), (-5,12)
+all have squared distance169 from origin; reversing the last equal-X group changes which Clip receives the fourth weight.
+The existing handler additionally std::sort's loaded samples by X alone, which does not guarantee persistent equal-X priority for valid unsorted legacy documents.
+
+Domain minimum fix: `Engine/Src/Animation/BlendSpace.cpp`, AddSample uses upper_bound with (x,sample) comparator, preserving equal-X input order.
+No interpolation/evaluation rewrite, format or public schema change. 1D unique-X behavior is unchanged; new 2D creation and read/build preserve caller priority.
+
+Integration-owned real path/minimum diff: `Engine/Src/Assets/AssetHandlers.cpp`, BlendSpaceAssetHandler::Load, replace only std::sort with std::stable_sort;
+retain the current X comparator and ascending normalization. No other handler/source hunk, serialization migration or source rewrite.
+
+Ownership/lifetime/threading: sorting acts on a newly loaded local candidate before publication, with the same existing load owner/thread/lifetime.
+No new global state, locks, worker scheduling or callbacks. Save still persists the native ordered samples; load now preserves equal-key document order.
+
+Tests: public 2D creation / far-sample replacement / real 4-nearest evaluation must retain non-target sample order and weights;
+normal save/reload, a normal-serializer legacy interleaved-X document, and independent child loading must retain complete ordered bodies and evaluations.
+Use >32 entries to exercise meaningful equal-X order, with the five exact integer-distance points defining the winner boundary.
+The requested regression is source-prepared, NOT_RUN until a coordinated affected-target Debug batch. Existing unrelated checks will not be repeated.
+Rollback: revert handler keyword and domain insertion policy together, retaining the failing order oracle/evidence; no temporary glue is planned.
+
+
+IR008 owner validation (2026-12-05): source b3403c5a, wrapper Debug Engine/AnimationAutomationSmoke/Editor increment PASS;
+focused public parent55 / independent child28 and raw exit0 PASS. Normal/legacy equal-X source order and actual four-nearest evaluation stayed identical.
+Source/Editor/Test DLL SHA256 all match; exact receipts are native-animation/m1/local-20261204-04/build-blend-priority-retry-01 and blend-priority-focused.
+Earlier near macro compile failure is retained. No unrelated native170/Script/Editor183/default Debug/Graph/security replay was performed.
+
+
+### S2-IR-009 — failed Recipe transaction revision and recovery semantics
+
+Status: CLOSED / PASS (approved_shared_commit), final Integration review451f71ca (2026-12-05).
+User explicitly resumed S2; initial read-only diagnosis was sent to Integration chat `01a24117-c99d-7863-9dda-89df4b0fa64b`.
+Integration owns all shared implementation; no unapproved patch or shared source edit is applied.
+
+Baseline: own HEAD `b84cd7cf52dfc13611c93e2eeada0bc7321e6f8d`; compiled source `b3403c5ab8a3f936765962197e0ce91485737ae4`.
+Evidence: `m1/local-20261204-04/recipe-own-02/{receipt,calls,checks}.json` under manifest.tests.
+Wrong Clip GUID as Animator Controller is correctly rejected (call15), but edit revision4->5 and Scene Asset revision8->18 fail preservation.
+Post-negative entity/property/file comparison was short-circuited and remains NOT_RUN. Entity count2 alone proves no rollback/content guarantee.
+
+Owning source / diagnosis:
+- AutomationSceneCommands.cpp CreateEntityCommand::Undo calls Scene::RemoveObject and immediately returns success.
+- Scene.cpp RemoveObject only queues deletion. TransactionCommand::Execute restores edit revision after UndoPending reports success;
+  later EndUpdate/DeletePendingEntities actually destroys the entity and TouchStructure increments edit/structure and marks the linked Asset dirty.
+  This source path explains the observed edit drift; no new dynamic tracing was run during initial diagnosis.
+- Scene::MarkDirty -> ResourceMgr::MarkAssetDirty -> Asset::MarkModified advances Asset revision. Transaction restores only edit revision,
+  not linked Asset revision/saved dirty state. Successful execute/undo operations account for the observed revision changes.
+- AutomationContentService.cpp failure exit rebuilds AutomationResult and discards command_result details; its rollback_failures array covers
+  Recipe-created assets only. Missing state_restored/scene failures must not be interpreted as restoration success.
+- Recipe typed reference preflight lists Script/Sprite only. Animator writer rejects the wrong type before assignment. Do not weaken that writer.
+
+Owner repair requirements: make failed-Execute rollback completion truthful at a safe owner boundary; preserve original Scene lifetime/identity and
+partial-recovery behavior; restore edit/linked Asset revision and previous dirty state only on complete restoration; keep structure epoch monotonic.
+Forward Transaction details and distinguish/merge Recipe asset failures without masking scene failures. Preflight alone cannot accept general rollback.
+No new manager, persistent format, global revision rewind or draining unrelated queued deletion to hide the failure.
+
+Validation: retain old failures and unaffected passes. New owned runner/run label must fully collect all entity identity/component lists, all existing
+Animator values, edit/Asset revisions and saved Scene bytes before independently recording assertions, then repeat after later Editor processing.
+Owner focused tests must cover exact deferred-delete boundary, partial rollback/error detail propagation and Scene-instance/lifetime conflicts;
+reuse unaffected existing evidence. Public dirty/saved revision is not currently exposed by asset.inspect, so exact state restoration requires owner native tests.
+Only wrapper/build-debug affected targets in one coordinated batch; Editor uses own project/session and Desktop/task locks.
+
+Prepared artifact runner: `m1/local-20261204-04/run_recipe_ir009.py`; original run_recipe_owned.py is preserved with SHA256
+`5CACE76DA3863B1D90A084D9FAF13A14EDF558614F8C0955D20B7161239DBAC2`.
+New runner is AST-checked only, NOT_RUN until explicit approved shared delivery/provenance and resource coordination.
+Approval / approved SHA / local application / validation receipts: pending. M1 is not PASS; M2/M3 remain NOT_STARTED.
+
+
+IR009 approved application (2026-12-05): formal approval `4514480e69c678d909e709c6bd961988ccc09555:integration-reviews/S2-IR-009.md`.
+Exact shared origin `f55190cff8cfc8463915c589ba1bb5964f6364a0`, parent own b84cd7cf; applied via cherry-pick -x as
+`03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`. Eight production files only; all added/removed lines match reviewed source
+fddad881..37e813cc and local tree equals approved tree. No Physics fixture/service/CMake or parent-branch content imported.
+Provenance receipt: `m1/local-20261204-04/ir009-provenance-01.json`.
+Integration shared83 checks/exit0 and affected Debug evidence are preserved in integration-shared/transaction-recovery-20261205-02;
+owner-delivery-candidates.json, post-review-freeze.json, native-exit.json and recovery-run/report.json were inspected.
+Native83 covers saved/dirty state and real deletion boundary; public asset.inspect does not expose those fields.
+S2 local build/Recipe remain NOT_RUN pending coordinated CPU release. No unaffected passes replayed.
+Final prepared Recipe runner SHA256 `e07e6efb9278284ed85bc79c1f9205b2294ad5341f8543ff7f39b75f4ebf2cc4`;
+wrapper runner run_ir009_owned.py SHA256 `b7a9533777c105c7305494af94167c6fa24759a72a6ba5d716633a48b8944856`.
+Old runner/01/02 preserved; new runner requires matching build/actual binary hashes and five actual executed rollback indices.
+
+
+## IR009 owner validation · 2026-12-05 · PASS97 / M1 final review pending
+
+Source/compiled freeze `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`; shared origin f55190cf approved by4514480e.
+- One necessary wrapper/build-debug Engine+Editor increment PASS/exit0: `build-ir009-01-receipt.json`.
+- Own real native public-pipe `recipe-ir009-01/receipt.json`: PASS97 checks,30 calls, natural Editor exit0;
+  runtime_restored=true, session_file_remaining=false. PID30380 is absent. CPU/Desktop/task locks are released.
+- Wrong Clip GUID as Animator Controller still reaches the actual writer: command_failed; state_restored=true;
+  rollback_failures=[] and asset_rollback_failures=[]; undone_operation_indices=[4,3,2,1,0]. No typed-preflight shortcut.
+- `negative-snapshots.json` collects the complete before/after state before independent assertions. Two full post-failure samples0.25s apart:
+  edit6->6->6; Asset8->8->8; structure7->11->11. TLAS skipped16->36 confirms continued Editor processing between samples;
+  Integration83 native checks independently exercise the exact real deletion boundary and clean/dirty/saved revision semantics.
+- All3 persistent entity identities/names/component lists and all3 Animator field sets remain identical, including old01/02 actors.
+  Actual saved Scene bytes remain identical, SHA25646e6b2e350ee246521b3046c9d26637af927afcd6a056a21fe821659d1d0f1f3.
+- Editor.exe SHA256bf13bca91d81b08367256d28998179313ae34620e9561fc42978884c46e7cccd;
+  own Editor Engine_d.dll SHA256524fb5240ecfb31cb22e5f0ccf16c622545836c07e197b6b717ade1237c2ff65.
+  Build receipt hashes were verified against actual files before launch; binary_source_head equals source freeze.
+- Original runner SHA2565CACE76DA3863B1D90A084D9FAF13A14EDF558614F8C0955D20B7161239DBAC2 remains unchanged.
+  recipe-own-01/02 receipts/calls/checks and original failure status remain untouched. Their unexecuted historical checks are not retroactively promoted.
+- Unaffected native170/Automation315+54/Blend55+28/Script/Editor183/defaultDebug/Graph/security evidence is reused, not rerun or recounted.
+  Public API does not expose saved/dirty fields; their precise evidence remains Integration native83, not invented public fields.
+- Actual transport is own native public pipe, hidden-compat with temporary serial render/jobs, not a new C# MCP, visual/native-input/Cook/Player acceptance.
+
+Integration final M1 review requested with these exact receipts and existing evidence. M1 not promoted pending review; M2/M3 remain NOT_STARTED/unloaded.
+
+
+## Final M1 gate / documentation freeze · 2026-12-05
+
+M1 PASS (approved_shared_commit) at compiled source03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a.
+Formal gate: `451f71cac70dc333fea37680b7b681042bc71ed1:integration-reviews/S2-M1.md`, final section.
+Independent receipt: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s2-m1-final-review-20261205-01/receipt.json`.
+Integration checked exact-tree provenance, actual Engine/Editor binary hashes, full97/30calls/exit0/runtime/session and two complete snapshots;
+prior passing domain/runtime/Script/lifecycle/closure evidence is retained at its original source context. No additional product run is needed for documentation freeze.
+Current source is clean; managed presets and own documentation are the only dirty files before the exact documentation-only commit.
+HANDOFF.md remains the original historical stop checkpoint. Old FAIL/NOT_RUN evidence is preserved verbatim, never retroactively promoted.
+This follow-up closes IR009 and M1. M2/M3 files have not been loaded and no implementation started in this turn; no merge/push or shared-independent edit.
+
+
+### S2-IR-010 — M2 runtime Snapshot/Assert and run-owned animation events
+
+Status: PROPOSED (2026-12-05), baseline79a7774b; M1 PASS by451f71ca. Shared implementation is Integration-owned; no shared edits or temporary glue.
+
+Domain declarations under preparation (native APIs contain no Automation/Gameplay dependency):
+- AnimationSystem::ReadSnapshot(const ECS::Register &, ECS::Entity) const -> AnimationRuntimeSnapshot, owning bounded value copy.
+  No asset load, Scene advancement, skinning wait or matrix output. Full Entity identity, current evaluation stamp, missing/disabled/not-started/stale reasons;
+  real AnimationInstance times/parameters and AnimationEvaluation sample weights; Sprite/Skeleton binding facts and RootMotion evaluated/consumed/applied flags.
+- AnimationSystem::ObserveEvents() -> Delegate<std::span<const AnimationEventMessage>>::EventView. Subscribe/unsubscribe by token on owner thread.
+  A completed CPU evaluation batch is invoked at the end of AnimationSystem::Update, before Scene's existing ScriptAnimator dispatch and next queue clear.
+  Observer callback copies values only, never mutates Scene/re-enters animation; only subscribed runs construct provenance strings and controller-condition traces.
+  Existing Lua event queue/router and emission/filter rules remain unchanged; no second persistent event queue or global recorder.
+- Additive AnimationEventMessage values: existing entity/event_id/kind plus clip Guid, state name (empty in direct mode), key_seconds, sample_seconds,
+  provenance_available. Existing Clip format stores only event hash ID, not names. Expose event_name_available=false; caller name selector hashes through
+  existing AnimationEventNameHash. Do not invent reverse mapping or new persistent format. CollectAnimationEvents retains current loop rules:
+  forward range(previous,current], wrap tail then head; delta>=duration emits each authored key once, not once per crossed loop.
+- AnimationController::Update optional observation pointer collects results from the actual CheckTransition/CheckCondition calls, bounded128;
+  no duplicate state machine. Later candidates after the winning transition explicitly remain not evaluated. No subscriber means no trace collection.
+- AutomationAnimationService::Snapshot(const SceneManagement::Scene *, const AutomationObject &) -> AutomationResult.
+  Exact explicit Scene borrow, null returns unavailable with reason; no active/authored fallback. Arguments entity_guids, max_items(default64,1..128),
+  omitted selectors=bounded enumeration, present empty=[] selects none, duplicate/malformed selectors reject. Returns available/reason/source=runtime,
+  animators/diagnostics/truncated; no duplicate run/step clock. Per-entity source/asset revision, direct/controller mode, current/next names,
+  state/next raw seconds, playback normalized_unwrapped and phase, exit_normalized(raw state_seconds/duration), transition seconds/progress,
+  typed parameters, actual evaluated motions/weights, binding and root-motion facts; no pointers/instance handles.
+- AutomationAnimationService::Assert(const SceneManagement::Scene *, const AutomationObject &) -> AutomationResult.
+  Per-assertion result passed/type/actual/expected/message; invalid payload fails invalid_argument. Unknown, unavailable, stale or truncated cannot PASS.
+  animation_state(entity_guid,state,slot=current|next); animation_parameter(entity_guid,name,value,tolerance[finite>=0;float only]);
+  animation_transition(entity_guid,min,max in normalized0..1); animation_motion_weight(entity_guid,clip_guid,value,tolerance;sum actual matching samples);
+  animation_time(entity_guid,field,min,max;state_seconds/motion_duration_seconds are seconds, normalized_unwrapped/phase/exit_normalized unitless);
+  animation_binding_valid(entity_guid,value bool, defaulttrue). No writable private state or new runtime-control RPC: real Lua ScriptAnimator/input drives fixture.
+- animation.inspect adds entity_guid+scene_guid alternative to authored asset identity, with explicit source=runtime and Scene revision; validate stays authored-only.
+
+Shared paths / minimum requested changes:
+1. Engine/{Inc,Src}/Gameplay/GameplayRunSession.*: reuse approved RuntimeScene/RunLifetime/CurrentStep/EventsTruncated contract and active original weak Scene/full instance checks.
+   Explicit observe_domains:[animation] before run Start; subscribe only to that runtime Scene's AnimationSystem. Capture weak run token and weak Scene lifetime;
+   expire token before unsubscribe/Stop/Fail/scene retirement. At native callback, recheck actual run Scene/full identity, copy full entity GUID and native message values
+   into existing single earliest128 GameplayEvent queue. Sequence increments for every attempted emission, including dropped; no separate history/replay queue.
+   Existing 2D/Lua event fields remain intact. Add typed animation value payload (native event value, domain=animation,sequence,schema_version1) as necessary.
+2. Editor/{Inc,Src}/Automation/AutomationGameplayService.*: parse domains:[animation] in snapshot and max_items/selectors; explicitly pass session.RuntimeScene() to domain Snapshot.
+   Forward animation_* predicates to domain Assert. Shared wrapper must validate required run_id/scene_guid/step and actual RuntimeScene edit revision, not cached revision.
+   animation_event is handled against the run-owned unified event queue: name XOR event_id, entity_guid, optional clip_guid/state, min_count(default1), max_count,
+   first_step/last_step inclusive; require animation observer enabled and reject lost/truncated/unknown/stale history even for absence. Preserve existing legacy assertions.
+   Serialize additive typed event data with event_id/kind/clip/state/key_seconds/sample_seconds; names marked unavailable, legacy payload remains string.
+3. Test/CMakeLists.txt: register new S2 native AnimationRuntimeSmoke (Engine-link standard test helper) and if needed affected gameplay/MCP fixture source closure.
+   No S1/S3 service dependency or cross-domain blanket source import. Domain runtime source stays in existing AnimationSystem/Controller/AnimationService TUs.
+4. Doc/architecture/threading.md / e2e-game-acceptance.md or relevant animation section: Integration owns permanent shared contract documentation after validation.
+
+Validation / acceptance: native 60Hz replay twice, known Idle/Run/Attack/exit/loop/nonloop/blend weights and pending command consumption; Sprite and actual Skeleton CPU fixtures
+without visibility-dependent snapshot data; wrong/missing parameter/motion/event negatives and repaired replay; Scene/Stop/disable/reload/entity-generation reuse and overflow.
+Actual C# MCP gameplay.step/snapshot/assert replay on own project/runtime/session through task/Desktop lock, not only native public pipe.
+Batch source/fixtures/static checks first, then one coordinated necessary wrapper/build-debug affected-target batch. Preserve M1 original-source passes/failures without rerun.
+Rollback is an owner-approved revert of the eventual shared bundle plus corresponding domain API/test delta, never reset/stash/clean or manual generated edits.
+Exact shared commit/parent/provenance, approved predicate schemas and native event payload fields: pending Integration review before application.
+
+IR010 fixture/source clarification: two new domain targets are prepared: AnimationRuntimeSmoke (Engine only) and AnimationRuntimeAutomationSmoke using existing vfx_authoring_sources closure. Test/AnimationRuntimeFixture.h is shared only between these S2 fixtures. Schema/limits are documented in m2-runtime-api.md. Both are NOT_RUN; no CMake hunk applied locally.
+
+IR010 Integration coordination (2026-12-05): architecture/signatures acknowledged; no shared SHA yet. Per-assert identity keys are run_id/scene_guid/step_index/scene_revision. Shared wrapper requires units for animation_time (s for *_seconds, unitless for normalized/phase), validates then strips them before domain Assert. No new control RPC; use real ScriptAnimator/input. No build before exact source-only checkpoint/shared delivery.
+
+
+## M2 IR010 review follow-up / source-only
+
+Three confirmed pre-build findings are repaired together in domain source: current Sprite/Skeleton consumer validation,
+explicit invalid-command diagnostic loss, and evaluated BlendSpace identity/revision staleness after same-GUID publication.
+New native/adapter negatives preserve actual control behavior and require real rebind/complete evaluation to repair assertions.
+Common run_instance and canonical string event_id contract are recorded in m2-runtime-api.md; MCP runner prepares repeated caller-ID rejection.
+No shared source changed, no M2 build/test/Editor launched locally, and M3 remains unloaded. Approved shared SHA and coordinated CPU window remain pending.
+
+
+## S2-IR-011 · M3 preview owner hooks / native targets · PROPOSED, no shared edit
+
+M2 prerequisite PASS5a3285a1; current final M2 docsa76eeeb3, compiled2ec/shared071 frozen and reused.
+Domain first source-prepared: Engine AnimationClipTrim.h/.cpp and Test/AnimationClipTrimSmoke.cpp. No M3 build/runtime yet.
+
+### Exact proposed shared lifecycle (Editor-owned, main owner thread)
+
+New domain type `Ailu::Editor::AutomationAnimationPreviewService` in Editor/{Inc,Src}/Automation/AutomationAnimationPreviewService.*:
+`AutomationAnimationPreviewService(); ~AutomationAnimationPreviewService(); void Register(EditorAutomationRegistry&); void Tick(); void BeforeRender(); void Shutdown();`.
+Existing equivalent VFX owner is in EditorApp.h + Launcher/EditorAppProjectHandoff.cpp:761-773/805-815/968-982.
+Request Integration-only changes:
+- forward declaration + Scope<AutomationAnimationPreviewService> _animation_preview_service in EditorApp.h;
+- include/create beside existing VFX/ViewCapture services; call Tick and BeforeRender in the existing two subscribed delegates, no second clock;
+- Register on the already initialized registry alongside AutomationAnimationService; Shutdown/reset before registry/graphics/runtime teardown.
+All request/generation tokens expire before cancellation/owned-resource release. No global PreviewManager, active Scene swap or gameplay Lua execution.
+Domain implementation and registration bodies remain S2-owned; no direct shared edit will be made here.
+
+### Proposed domain public contract (for review before final source freeze)
+
+`animation.trim` (Edit/write): source_guid,expected_revision,expected_snapshot_revision,start_seconds,end_seconds,target_uri,loop,event_rule=keep_window|drop.
+Pure native `AnimationAuthoring::TrimClip(const AnimationClip&,const ClipTrimOptions&,const AssetResolver&,Ref<AnimationClip>&,ClipTrimReport&)`;
+only candidate creation, then existing CreateAndSaveAsset to a fresh writable project://*.alasset. Invalid input leaves source/outputs unchanged.
+Retain metadata SkeletonGuid/PreviewMeshGuid/RootMotion; times are playback seconds. [start,end) events and Sprite terminal hold inside window.
+Linear channels only because current artifact drops interpolation/tangents. Minimal bracketing native keys can fall outside the playable duration;
+these preserve original NLerp without new evaluator/resampling/format. Source/output boundary actual sampler must match within float tolerance.
+Please review this explicit guard-key policy, including existing handler/artifact/Cook roundtrip, rather than assuming normalized boundary re-keying is exact.
+
+`animation.preview` (temporary Editor resource): asset_guid, optional state for Controller, typed parameters, optional mesh_guid,
+times[1..8], time_units=s|normalized, loop(defaultfalse), width/height32..1024, camera=fit (only supported preset initially).
+Return fresh opaque request_id/project identity/source edit+published revision, status and per-sample actual state/motion/pose-or-Sprite summary.
+Controller state selection uses a private native AnimationInstance/AnimationController::Evaluate, existing BlendSpace samples/weights and bindings;
+no transitions/gameplay or source/runtime entity changes. Missing/ambiguous state/parameter/mesh/skeleton/unsupported tracks fail explicitly.
+`animation.preview_status(request_id)`, `animation.preview_read(request_id,sample_index,max_bytes<=8MiB)`, `animation.preview_cancel(request_id)`.
+Each actual PNG sample includes requested/actual seconds, source identity/revisions, real image-session/engine-frame, resolution/camera/path/hash algorithm+value.
+Native direct ImageCaptureService session for the existing preview RT, async status/read polling; no GPU-fence wait on RPC thread, no ViewCapture camera mutation.
+One active sample job, max8 retained completed requests and total8Mi pixels; partial failures/cancel retain their evidence but release owned runtime/GPU resources.
+Fresh request Guid and exact project token prevent reused-index/cross-project aliases. Assets pinned by owning refs; publication/revision drift cancels, not silent refresh.
+Output generated only under current task project/Saved/Automation/AnimationPreview (the project itself is under F:/AiluEngine/TestArtifacts).
+No output directory/path accepted from untrusted RPC. File/hash/PNG limits and path containment checked; original source PNG/metadata retained.
+
+### Native/test/CMake closure request
+
+Add Engine-only `AnimationClipTrimSmoke` with the same ailu_configure_test_target/runtime-copy contract as M2 native target.
+Source includes existing AnimationRuntimeFixture.h, calls existing sampler/artifact/RootMotion and independent5-time oracles; usage fresh-output --expected-tests manifest.tests.
+A new preview-service fixture target/closure will be specified with the final domain checkpoint; do not link S1/S3 new sources or alter old M1/M2 targets speculatively.
+Source-only checkpoint will be sent after native fixture/static check and preview interface agreement; no intermediate build requested.
+
+### Other M3 boundary audit / pending concrete implementation
+
+No asset.import public registration found; ResourceMgr::ImportResource is the existing importer. Domain import adapter will accept only authorized project URI
+and return all discovered take/mesh/skeleton identities, requiring later explicit Clip GUID selection (never choose first take).
+Do not change importer/AssetDocument/BuildAssetGraph shared code speculatively. Existing handler deps should cover new real Clip; any actual missing closure gets a precise followup.
+Contact Sheet is external CLI composition from real captured PNGs; no engine texture-pack module, no generated placeholder/AI image.
+M3 all compile/native/capture/visual/public-Cook workflow remain NOT_RUN. Only source/static preparation currently authorized resource-wise.
+
+
+### IR011 final domain interface / source-only checkpoint (2026-12-05)
+
+The earlier proposed preview schema above is superseded by these actual registered fields:
+`animation.preview`: required project_guid,asset_guid,expected_revision,expected_snapshot_revision,times,units=s|normalized;
+optional state (required for Controller),parameters[{name,type=float|int|bool|trigger,value}],blend_position[x,y] (direct BlendSpace),
+loop=false,skeleton_guid,mesh_guid,resolution[width,height]. No arbitrary output path or caller-generated request ID.
+`animation.preview_status/preview_cancel`: required project_guid,request_id.
+`animation.preview_read`: required project_guid,request_id,sample_index; optional max_bytes1..8MiB.
+One active/retiring job,8retained receipts,8samples,8Mi total pixels,32..1024 dimensions,60s owner timeout,128 dependencies,256 receipt joints.
+Controller time is the actual private state clock; its native state speed is preserved. Motion values include normalized_time so phase is not called seconds.
+Preview never updates a Scene clock/Controller transition/Lua or live Animator. Default loop=false explicitly retains the terminal pose/frame.
+3D uses existing AnimationClipPreview native binding/skinning/RT, with a fixed conservative union of requested sampled skin bounds.
+2D uses existing RenderPipeline::SubmitCapture owning a dedicated Scene/orthographic camera, native SpriteRenderPass and ImageCaptureService.
+Sprite forces the existing deferred Camera route because SpriteRenderFeature excludes forward views; no new renderer/Shader/global recorder.
+Each used source/Clip/Controller/Blend/Skeleton/Mesh/Sprite/Texture pins object+edit+published+dirty and rechecks before rendering/completion/read.
+Dirty working copies are observed without saving or mutation. Completed receipts release owning refs but retain identities for stale-read rejection.
+Token expires before cancel/resource release. Queued Sprite callbacks capture only owning render values and a weak token, never service/job references.
+A cancelled in-flight capture retires without waiting on the RPC thread. Source PNG/metadata evidence is never recursively deleted.
+Capture completion is transport evidence only; numerical and visual acceptance remain independent NOT_RUN until actual verification.
+Integration owns EditorApp.h, Launcher/EditorAppProjectHandoff.cpp and the additional EditorApp.cpp complete-type include-only requirement.
+
+Exact new targets requested (2 total, no third sample-only target):
+- AnimationClipTrimSmoke: Test/AnimationClipTrimSmoke.cpp, existing Engine link/configuration/runtime-copy contract, no Editor source dependency.
+- AnimationPreviewAutomationSmoke: Test/AnimationPreviewAutomationSmoke.cpp + existing vfx_authoring_sources + these6 domain source files:
+  Editor/Src/Animation/AnimationPreviewSample.cpp; Editor/Src/Automation/AutomationAnimationPreviewService.cpp;
+  Editor/Src/Animation/AnimationClipPreview.cpp; Editor/Src/Animation/AssetPreviewViewport3D.cpp;
+  Editor/Src/Render/AssetPreviewMaterial.cpp; Editor/Src/Common/CameraControllers.cpp.
+  Test/AnimationPreviewSampleFixture.h includes the existing AnimationRuntimeFixture.h and supplies CPU value/oracle cases.
+  Fixture defines Ailu::Editor::g_pCommandMgr=nullptr with Common/Undo.h, matching the existing VFX/Animation adapter closure.
+  Do not add Physics/UI M3 sources or modify old M1/M2 targets. Use existing ailu_configure_test_target + Engine copy/runtime dependencies.
+Both targets require fresh manifest.tests descendants and --expected-tests. Source-ready does not mean built or tested.
+The adapter covers public trim/revision/fresh-target/permission/BuildAssetGraph references and preview public capability/parser/shutdown;
+no Application is created by the CPU fixture, so actual GPU/project/dirty/cancel/read assertions remain the real public MCP workflow.
+INT32 input finding: IsInt plus AsFloat range check before cast (signed32 integers are exact in f64); UINT64_MAX/max-1 reject, valid -1 parses.
+
+`animation.import` domain capability is intentionally scoped: project_guid + source_uri(project://*.fbx), dedicated otherwise empty project asset directory,
+source1..128MiB, all existing assets clean, no existing registered output in the directory. It calls the existing ImportResource with
+animation|skeleton, import_all_animation_stacks=true and is_copy=false; returns every take/Skeleton identity and requires later explicit Clip GUID.
+No mesh/material import: existing no-material mesh flow still loads external textures through embedded-material construction.
+This source boundary finding is sent to Integration; shared importer expansion is not self-authorized.
+No implicit first take, no arbitrary external path, no forced save of dirty working copies, and no atomic rollback claim for the existing multi-output importer.
+Incomplete import returns exact discovered outputs/source hash and rollback_claimed=false, retaining all diagnostic evidence.
+Actual fresh project import/preview/controlled repair/save/cold reload/Cook/contact-sheet acceptance remains NOT_RUN.
+
+
+IR011 native fixture completeness followup: AnimationClipTrimSmoke now also saves the real guarded-key candidate with the normal handler,
+extracts Clip/Skeleton persisted references with BuildAssetGraphCollector, executes actual CookPipeline, requires typed AnimationPayload (no compatibility fallback),
+decodes using the returned artifact key and repeats the independent5-time oracle. Same Engine-only target, no new closure/dependency.
+This preparation is NOT_RUN; the earlier artifact-only checkpoint is not retroactively called Cook PASS.
+Integration explicitly approved constrained animation-only import; guides/receipts must not describe it as public mesh import.
+Own Engine/Res persisted-header scan found no SkeletonAsset or skeletal Clip document, and only WaterTest/Alpha_Joints.alasset SkeletonMesh
+(GUID61719aa4-e2e6-4ba7-bab7-5d6e6b78935f, _skeleton empty, source WaterTest/YBot_Walking_M.fbx).
+No legitimate persisted matching Mesh/Skeleton/Clip pair has yet been established; public runtime query/inspect is NOT_RUN.
+This exact gap has been reported to Integration for the narrow importer decision; no GUID patch/guard weakening is allowed.
+
+
+### IR011 scoped mesh import approval supersedes the animation-only limitation above
+
+Integration explicitly approved optional `animation.import.include_mesh=true`, defaultfalse. No shared source extension.
+Exact flags mesh|animation|skeleton, all stacks, materialoff, is_copy=false; FbxParser::ConfigureIOSettings sets IMP_FBX_MATERIAL/TEXTURE=false.
+Before normal ImportResource, call existing LoadExternalMesh with the same source/settings and keep returned Mesh/Clip/Skeleton refs through import
+so its ordinary FBX source cache remains available. Every imported material slot's complete _textures array must be empty; any nonempty path rejects
+with animation_import_external_texture before the embedded-material loader can read it. Do not clear paths/rewrite source or relax Skeleton identity.
+Source SHA is checked before/preflight/after import; receipt freezes settings hash/flags/materialoff/allstacks, preflight counts and all real output GUIDs/types.
+The ordinary importer creates and binds Mesh/Skeleton/Clip identities. Caller explicitly selects Clip and mesh_guid by public query/inspect.
+The earlier animation-only scope remains the default; it is not a claim that all no-material FBX imports read textures.
+Metadata call paths can read textures if present, so actual cache material values are checked rather than inferred from flag names.
+The native adapter fixture uses the same FbxParser on a byte-identical private existing YBot_Walking_M.fbx copy, verifies actual geometry/Skeleton/takes,
+all texture slots empty and both source hashes, writing mesh-preflight.json. Actual result NOT_RUN.
+ResourceMgr::LoadExternalMesh ends in Mesh::Apply (GPU upload), so the CPU-only fixture does not call it without a graphics context;
+the real public Editor MCP workflow must additionally exercise the exact product loader/cache/preflight path. No fake CPU graphics backend.
+Target count/closure unchanged (existing adapter already has native SDK include/runtime configuration). No intermediate compile or native launch.
+
+
+IR011 final validation entrypoint (same target, source-only): AnimationPreviewAutomationSmoke additionally accepts
+`--cook-project <actual-MCP-project.ailuproject> <fresh-run> --expected-tests <manifest.tests>`.
+The supplied project must be under this task's m3 tree; its assets are read/hashed independently before/after. A separate fresh native environment owns all outputs.
+Production BuildAssetGraphCollector::Collect uses the actual saved project and its windows_development profile; no reconstructed fixture graph replaces this workflow.
+CookPipeline uses that same full graph, fresh external cache/library outputs and requires every package-required node to appear in results and every Clip to use typed payload.
+Actual source/trimmed Clips, SkeletonMesh and Skeleton must be in closure. No Player/CMake build or package-delivery claim is made by this validation mode.
+This closes the planned real project Graph/Cook test without adding a third target or calling the broad old Cook smoke. NOT_RUN.
+New m3/local-20261205-01 runner/project preparation/value-oracle/contact-sheet scripts are AST-only; the actual MCP workflow driver is still being prepared.
+
+
+### IR011 strict public SkeletonMesh binding / Integration typed command extension
+
+Public workflow audit found no current CSkeletonMesh descriptor in AutomationReadModel, although native Component/Inspector/serializer already support it.
+Integration approved S2 domain registration of stable Ailu.ECS.CSkeletonMesh with only _mesh_guid. Reader returns the actual persistent GUID;
+writer rejects wrong-type/unknown/malformed/null/nonstring, uses normal ResourceMgr::Load<SkeletonMesh> and changes Ref+GUID only after a valid candidate.
+Explicit empty GUID string clears both fields. Material/bounds/motion state is untouched. No new material authoring or shared ReadModel/renderer/Scene edit.
+Existing ComponentEditorRegistration.cpp already registers CSkeletonMesh with ordinary Add/Remove; the CPU fixture uses that same generic registry capability.
+Audit then confirmed generic SetProperty only saves AutomationValue and reloads GUID on Undo, while Remove only snapshots Physics values.
+This cannot preserve a retained old Ref or full removed CSkeletonMesh. No test will claim pair rollback through that old path.
+Integration owns the4 Command/SceneCommands h/cpp repair: typed owning Ref+GUID for SetProperty, exact pair restore without reloading, full component+enabled for Remove,
+weak actual Scene lifetime + full Entity generation/pending-delete checks. No generic descriptor callbacks or new global registry/framework.
+Domain adds AnimationMeshBindingFixture.h to the same AnimationPreviewAutomationSmoke target, no new cpp/target/link dependency.
+Strong unrun cases: public typed adapter rejects without state changes; empty GUID+nonnull oldRef Undo; real same-GUID new-object publication with retained oldRef Undo;
+actual failed transaction restores full component and edit/asset/saved revisions/dirty; Remove full mats/bounds/motion/enabled; ordinary Add/Undo;
+pending delete, entity GUID reuse/new full generation and Scene GUID reuse/new actual Scene reject stale Undo without changing the replacement.
+CPU mesh fixtures are explicitly metadata-only and do not claim renderability/capture. Actual public Recipe/MCP and cold binding still required.
+Shared patch has not been copied/applied here. All new cases NOT_RUN until exact approved shared delivery/provenance and first necessary wrapper/build-debug batch.
+
+
+IR011 binding candidate refinement after private CPU02: normal CPU-only ResourceMgr::Load rejects all Mesh types before the existing loaded cache.
+Writer now first consumes the existing ready AssetHandle<SkeletonMesh> snapshot, requiring exact current Asset._p_obj identity; if not ready, ordinary typed Load.
+Both paths require final exact type, Asset object and ready registry snapshot identity before assigning Ref+GUID. No CPU special case/global Load change.
+Earlier phrase "uses normal Load" remains the fallback contract; published ready assets need no reload. CPU metadata fixture makes this distinction explicit.
+Retained-old-Ref Undo and complete transaction/Remove assertions remain unchanged; actual Editor import/Recipe/cold Load is still required, NOT_RUN.
+
+
+### IR011 actual04 rendering findings / necessary native output contract
+
+Actual C# MCP own04 produced source/trimmed3D native5pose/capturemanifest/hash/read receipts and Sprite5color-frame receipts.
+Sprite pixel-area oracle FAIL: actualcolored720/65536=1.0986%, required>=2% unchanged. Camera LookTo builds Size10/aspect1.777 defaults;
+subsequent Size1.2/OutputSize256+MarkDirty does not recalculate. RenderSnapshot preserves matrices. Domain fix explicitly RecalculateMatrix after final settings.
+3D visual review FAIL independently: all5PNG SHA10f4e327 identical despite sampledpose max changes0/.434/.888/1.317/1.770.
+Current native CPU SkinningSystem::Submit stores separate output VB; Clear does not advance_frame_index, so Submit487 skips later same-frame valid entries.
+Existing preview DrawMesh(matrix) binds Mesh bind-pose VB; neither existing call consumes the native CPU output. Pose receipt PASS cannot establish image PASS.
+Proposed native API, pending Integration decision: BeginCpuFrame (wait/clear tasks, advance local CPU frame without setting global active or enabling compute),
+instance GetVertexBuffer(const SkeletonMesh*,u32 entity) returning only current completed cache output. No extra sampler, global switch, queue or recorder.
+Owned ClipPreview begins its local CPU frame and passes completed borrowed VB to owned Viewport. Viewport uses existing DrawIndexed/global per-object buffer,
+original mesh indices/material and explicit native VB; no CommandBuffer/Renderer/shared render mutation. Caller-owned skin cache outlives viewport submission.
+Will preserve source/Scene/runtime isolation and add actual animated-PNG diversity assertion alongside existing independentpose oracles before rerun.
+Actual imported Alpha_Surface is the body mesh, Alpha_Joints is decorative joint geometry; caller can explicitly select the real named body with same strictSkeleton.
+No shared/native engine edit applied yet. Batch final source before necessary Editor/adapter increment; no intermediate compile.
+
+
+Integration subsequently source-approved the2nativeAnimation files as S2-owned domain (not new shared glue): BeginCpuFrame() and constmesh/entity getter.
+Implemented Clear/wait then advance private cache generation and disableGPUmode, no s_active_system write. Getter validates exactmesh key/pointer,
+currentgeneration/outputvalid/notpending before returning borrowedVB. ClipPreview clears override before cache/mesh/destructor changes,
+BeginCpuFrame/Submit/Wait/getter, checks sourceVB identity preserved, and assigns only an independent nativeoutput. Missingoutput remains unavailable.
+Service refuses sampledcapture without actualskinoutput, so no silentbindpose fallback. Viewport explicitDrawIndexed uses nativeoutputVB + originalindices/material
+and the same existingglobalper-object CB contract; ordinarynonanimated previews retaindefaultDrawMesh. No CommandBuffer/Renderer/Mesh mutation.
+Camera RecalculateMatrix is after finalType/Size/Outputsettings. Newanimated3D diversity and unchangedSprite>=2% will validate actualGPUafter onebatch.

@@ -53,12 +53,26 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] 通过公开 Automation 创建 3 帧 Sprite Clip、Idle/Run/Attack Controller、至少一份实际支持维度 BlendSpace；绑定真实 Animator，资产可在现有 editor 中打开和保存；保存后新进程加载得到一致结构/引用。
-- [ ] 真实 controller 求值/序列化测试验证入口、转换条件、exit time、Any State 优先级、事件边界、sample refs；BlendSpace 样本合法/退化 case 按现有规则处理。
-- [ ] 无效引用/名称/类型/非法浮点/索引上限/循环或错误事件时间被拒绝；创建失败无资产残留；patch 只改变目标内容，删除/重命名正确重映射索引；dirty/revision conflict 与回滚验证。
-- [ ] 依赖闭包包含 Clip→Sprite/Texture、Controller→Clip/BlendSpace、Skeleton 相关真实依赖；未把 editor preview mesh 错当 runtime required。现有资产兼容，保留 GUID。
-- [ ] 运行实际动画、asset、serialization、Script regression 相关目标与 Automation smoke，build-debug PASS；记录胶水接入和实际 Editor 证据，视觉预览深度验收到 M3。
+- [x] 通过公开 Automation 创建 3 帧 Sprite Clip、Idle/Run/Attack Controller、至少一份实际支持维度 BlendSpace；绑定真实 Animator，资产可在现有 editor 中打开和保存；保存后新进程加载得到一致结构/引用。
+- [x] 真实 controller 求值/序列化测试验证入口、转换条件、exit time、Any State 优先级、事件边界、sample refs；BlendSpace 样本合法/退化 case 按现有规则处理。
+- [x] 无效引用/名称/类型/非法浮点/索引上限/循环或错误事件时间被拒绝；创建失败无资产残留；patch 只改变目标内容，删除/重命名正确重映射索引；dirty/revision conflict 与回滚验证。
+- [x] 依赖闭包包含 Clip→Sprite/Texture、Controller→Clip/BlendSpace、Skeleton 相关真实依赖；未把 editor preview mesh 错当 runtime required。现有资产兼容，保留 GUID。
+- [x] 运行实际动画、asset、serialization、Script regression 相关目标与 Automation smoke，build-debug PASS；记录胶水接入和实际 Editor 证据，视觉预览深度验收到 M3。
 
 ## Outcomes / Resume Protocol
 
 交付真实资产 handler/adapter、校验/Patch、Animator descriptors 与 fixtures；更新 S2 progress，独立 commit，M1 PASS 后进入 M2。
+
+
+## M1 acceptance evidence / final gate
+
+M1 PASS (approved_shared_commit), Integration final approval451f71cac70dc333fea37680b7b681042bc71ed1; accepted compiled source03f6c2d6.
+Acceptance rows above are supported by the source-context evidence in progress.md:
+1. Public authoring315/cold54 plus actual three-editor183/exit0 and real Scene/Clone/Prefab binding.
+2. Native170, actual ordered Controller/event preservation, focused Blend55/cold28 and animation baseline16.
+3. Domain invalid/dirty/revision cases plus IR009 shared native83 and own public Recipe97 with complete failure state comparisons.
+4. Actual Graph/asset closure, preview classification and real FBX-derived Skeleton preservation cases.
+5. Recorded defaultDebug, affected target batches, ScriptSmoke/ScriptRegression13 and final IR009 wrapper Engine/Editor Debug increment.
+These suites were not all rerun on the final DLL. Preserve their recorded source hashes and limits; see progress.md and original receipts.
+Historical Recipe01/02 FAIL and their unexecuted comparisons remain historical. New Recipe IR009 is a fresh run, not a reclassification.
+No visual/native-input/parallel-render/Cook/Player/S4 acceptance; M2/M3 remain NOT_STARTED in this follow-up.

@@ -70,6 +70,51 @@ namespace Ailu
             return {};
         }
 
+        bool AnimationGuidAvailable(const Guid &guid)
+        {
+            const auto &text = guid.ToString();
+            if (!guid.IsValid() || text.size() != 36u)
+            {
+                return false;
+            }
+            bool nonzero = false;
+            for (size_t index = 0u; index < text.size(); ++index)
+            {
+                const char ch = text[index];
+                if (index == 8u || index == 13u || index == 18u || index == 23u)
+                {
+                    if (ch != '-')
+                    {
+                        return false;
+                    }
+                }
+                else if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))
+                {
+                    nonzero = nonzero || ch != '0';
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return nonzero;
+        }
+
+        Ref<ECS::AnimationSystem> AnimationOwner(const SceneManagement::Scene *scene)
+        {
+            if (scene != nullptr)
+            {
+                for (const auto &system: scene->GetRegister().SystemView())
+                {
+                    if (system != nullptr && system->GetSystemTypeId() == ECS::AnimationSystem::StaticSystemTypeId())
+                    {
+                        return std::static_pointer_cast<ECS::AnimationSystem>(system);
+                    }
+                }
+            }
+            return {};
+        }
+
         const char *ContactTypeToString(EPhysicsContact2DType type)
         {
             switch (type)
