@@ -74,7 +74,7 @@ return fixture
         asset->_domain = EAssetDomain::kRuntime;
         asset->_p_obj = MakeRef<ScriptAsset>(path.string());
         resources.RegisterAsset(std::move(asset));
-        auto &component = scene->GetRegister().AddComponent<ScriptComponent>(actor, guid);
+        auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(actor, guid);
         scripts.UpdateComponent(scene.get(), actor, component, 0);
         Check(scripts.RunString("char_move_x=2; char_jump=false"), "Set fixture movement intent");
         for (u32 step = 0; step < 60; ++step)
@@ -113,7 +113,7 @@ return fixture
               "Real script file reload drains and recreates instance without creating a second character");
         Check(physics->GetCharacterCount() == 1, "Reload retains the same Scene-owned character capacity");
         scripts.DestroyComponent(scene.get(), actor, component);
-        scene->GetRegister().RemoveComponent<ScriptComponent>(actor);
+        scene->GetRegister().RemoveComponent<ECS::ScriptComponent>(actor);
         const auto before_unload_steps = scripts.GetGlobalInt("fixed_calls");
         for (u32 step = 0; step < 10; ++step)
         {
