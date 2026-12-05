@@ -15,7 +15,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
 | Physics M2/M3 | M2 **PASS** / M3 **PASS approved_shared_commit** | deliveryeb21824d/compiled0d8; shared332177d7; Native3049/134/25 and actualnewpublic/cold240 PASS; S1-M3 final audit |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 **PASS** / M3 VALIDATING / NOT_PASS | shared d81412ed + d9edc70f applied; own Trim86/Adapter140 PASS in original context; actual05 native preview partialPASS; real Scene bounds crash; one-file shared430d9c86 approved, affected validation pending |
+| Animation M2/M3 | M2 **PASS** / M3 VALIDATING / NOT_PASS | shared d81412ed + d9edc70f applied; own Trim86/Adapter140 PASS in original context; own bounds build/Adapter149 PASS; actual06 fresh695 + cold321 mainchecks PASS; actual Cook output-root setup pending |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
@@ -385,3 +385,16 @@ Actual Animation05 at1c9ab51c: native render fixes cross the original Sprite2% a
 Recipe is followed by actual Scene::UpdateBounds bounds-vector crash. Overall FAIL retained; cleanup belongs to owner exact PID/session.
 Independent one-file shared430d9c86(parent1c9) approved to resize derived bounds at existing frame boundary. Owner adds metadata-only
 PrepareForRender bounds regression and runs necessary affected build/adapter then fresh public/cold/Cook. No M3 or S4 advance.
+
+
+Animation current validation: tested source3b6d832e = native render fix1c9 + shared430d9c86 local-xa988ca01 + metadata bounds fixture.
+Necessary Engine/Editor/Adapter build42.22s PASS, fresh Adapter149 PASS. Actual06 fresh main695checks/195calls, complete raw697/196;
+new-process cold01 main321/79, complete raw323/80, all PASS with normal Editor/MCP exits0/runtime restored/session absent. Independent
+R/s2-m3-public-review-20261205-01 checks every runtime assertion's run_instance/run_id/Scene/step/revision, bad transition FAIL then
+repaired Run/Footstep and real3D binding PASS; full raw checks PASS. Original05 crash and late abnormal cleanup remain FAIL.
+
+Cook01 production Collect succeeds14nodes but only3Clips: unused trims/Blend have no declared Scene/profile root. Preserve FAIL and
+original>=4Clip predicate. Existing public build.profile_roots.get/set is the required completion route for supplemental output roots;
+offline Config fixture setup is separately labeled and cannot substitute for public authoring. Owner will prove actual public removal/
+addition/readback of only those roots, preserve all source Assets/Scene bytes, then exact configured-project Cook (no unrelated rebuild
+or repeat of fresh/cold/preview). Animation M3 remains NOT_PASS until actual Cook and final freeze review; S4 NOT_STARTED.
