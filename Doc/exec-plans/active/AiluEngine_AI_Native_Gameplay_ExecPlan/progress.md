@@ -2,10 +2,13 @@
 
 ## Current Milestone
 
-**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; all three domains M3 PASS and frozen. S4-M1 formal source merges are underway; no repeated domain feature expansion.
-S0/all M1/all M2 PASS. Physics M3 PASS at eb21824d; Animation M3 PASS at7ada9483 / compiled3b6d832e; UI M3 PASS at2dfd41a3.
-Root shared candidates are preserved in source-only checkpoint28cb4a10 and remain unbuilt in combined form. All independent owner M3 gates now PASS. Original seven shared dirty paths/newSession fixture are preserved byte-for-byte in artifacts and source checkpoint; all owner managed/dirty state remains preserved.
-Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4-M1 INTEGRATING / NOT_PASS; S4-M2 joint Cook/Player/E2E NOT_STARTED.
+**Integration ACTIVE, 2026-12-05 HKT. S4-M1 PASS_FORMAL_INTEGRATION; S4-M2 NOT_STARTED.**
+S0/all M1/all M2/all M3 PASS; three accepted owner branches and approved shared union are formally merged. Source/BuildIdentity2cde8e3a,
+fullDebug+necessary incremental PASS,18CPU groups, background Session/UI groups, real combined C#MCP/newprocess and lockedM6 all3 PASS.
+Evidence: R/s4-m1-final-review-20261205-01/receipt.json and T/integration-shared/s4-m1-combined-20261205-01. Original dirty/shared bytes,
+managed presets, independent owner contexts and all historical FAIL remain preserved. No domain feature expansion or old private binary
+is treated as formal evidence. Three owners hold their deliveries; Integration now proceeds to the joint Cook/actualPlayer/game E2E.
+Historical STOP and earlier gate snapshots below are superseded by this section. User requires background native acceptance.
 
 ## Progress / Gates
 
@@ -19,7 +22,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
-| S4 integration/Cook/Player/E2E | S4-M1 **INTEGRATING / NOT_PASS**; S4-M2 NOT_STARTED | formal shared source checkpoint28cb4a10; preserved private source baseline9bb2281b; accepted owner branches reviewed next, combined build/runtime pending |
+| S4 integration/Cook/Player/E2E | S4-M1 **PASS_FORMAL_INTEGRATION**; S4-M2 NOT_STARTED | actual formal2cde8e3a; fullDebug/directCPU/GPU/combinedMCP/newprocess/lockedM6 PASS; final independent receipt |
 
 ## Current coordination / Next Step
 
@@ -30,6 +33,9 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
+Current: all three owner deliveries frozen; UI supplied only2Integration-requested test-only path/background followups. No owner build/native
+requested. Next: read m5-game-e2e.md only after this formal S4-M1 PASS; complete real joint Cook/Player/E2E with wrapper locks.
+
 ### Historical initial-resume snapshot (superseded)
 
 只读刷新：S1 HEADb6f34113、S2 HEAD0c9faa0f，均待自洽shared交付；UI HEAD14eecf43，已完成必要target构建并推进M3运行。它们可继续，资源占用动态变化；实际wrapper锁检查为准。

@@ -37,12 +37,16 @@
 
 ### Validation / Acceptance Criteria (S4-M1)
 
-- [ ] 三个领域功能及批准 glue 均已合入；共享修改审查通过，无临时 patch/preset/缓存/旧环境文件入 Git。
-- [ ] 每次合入有完整 build-debug、对应 smoke 和相邻回归真实证据；最终全量构建与三领域集成测试通过，实际二进制与 commit 对应。
-- [ ] Automation schema/旧 2D 客户端/原有 asset kinds/Undo/权限与错误兼容；新类型真实可创建、保存、reload、绑定；no unexpected compile/link/runtime errors。
-- [ ] 真实 Editor/MCP 连接正确项目，三领域 API 同时可 discovery/call；事件、step、frame/revision 契约正确；无旧 run 事件与 stale handle。
-- [ ] 根 progress 记录 S4-M1 PASS、每分支合入 SHA、shared request 处置、证据与剩余非阻塞事项。然后才进入 S4-M2。
+- [x] 三个领域功能及批准 glue 均已合入；共享修改审查通过，无临时 patch/preset/缓存/旧环境文件入 Git。
+- [x] 每分支合入有独立源码审查和明确 merge SHA；依用户合批授权执行最终全量 build-debug、领域/相邻回归及三领域集成测试，实际二进制与编译 commit 对应。
+- [x] Automation schema/旧 2D 客户端/原有 asset kinds/Undo/权限与错误兼容；新类型真实可创建、保存、reload、绑定；no unexpected compile/link/runtime errors。
+- [x] 真实 Editor/MCP 连接正确项目，三领域 API 同时可 discovery/call；事件、step、frame/revision 契约正确；无旧 run 事件与 stale handle。
+- [x] 根 progress 记录 S4-M1 PASS、每分支合入 SHA、shared request 处置、证据与剩余非阻塞事项。然后才进入 S4-M2。
 
 ## Outcomes / Resume Protocol
 
 记录三个领域的合入 commit、共享 glue、实际 schema、构建/回归证据与未决事项。S4-M1 PASS 后读取 [m5-game-e2e.md](m5-game-e2e.md)，未通过不进入 E2E。恢复时读取根 progress 和本文件，核对集成分支实际 HEAD、当前领域及已完成证据。
+
+
+Final gate: PASS_FORMAL_INTEGRATION at compiled2cde8e3a. See integration-reviews/S4-M1.md and R/s4-m1-final-review-20261205-01/receipt.json.
+User batching adjustment avoids intermediate per-branch full builds; no such unexecuted builds claimed. S4-M2 follows only this completed gate.
