@@ -726,6 +726,10 @@ namespace Ailu::ECS
             Stop(r);
             return;
         }
+        if (!result && !_impl->_characters.empty())
+        {
+            return; // A busy/unadvanced World cannot be followed by a character advance under the same fixed-step label.
+        }
         for (auto &[entity, state]: _impl->_characters)
         {
             Physics3DCharacterIntent intent;
