@@ -45,6 +45,8 @@
 #include "Objects/JsonArchive.h"
 #include "Objects/Type.h"
 #include "Physics/2D/Physics2DComponents.h"
+#include "Physics/3D/Physics3DWorld.h"
+#include "Physics/3D/Physics3DAuthoring.h"
 #include "Render/2D/Sprite.h"
 #include "Render/2D/SpriteAtlas.h"
 #include "Render/Camera.h"
@@ -1814,8 +1816,10 @@ Scope<Asset> PrefabAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(context._system_path, *prefab))
         return nullptr;
 
-    for (const auto &entity : prefab->_entities)
-        if (!ValidateScenePhysics3DDocument(entity._entity)) return nullptr;
+    if (!ValidatePrefabPhysics3DHierarchy(*prefab))
+    {
+        return nullptr;
+    }
 
     // Object initializes _name to object_xxx. Restore the persisted asset name after loading;
     // otherwise the Asset Browser changes the displayed name as soon as the prefab is loaded.
@@ -1837,6 +1841,10 @@ bool PrefabAssetHandler::Save(const AssetSaveContext &context)
     if (prefab == nullptr)
         return false;
 
+    if (!ValidatePrefabPhysics3DHierarchy(*prefab))
+    {
+        return false;
+    }
     prefab->_header = MakeAssetDocumentHeader(context._asset);
     auto add_dependency = [&header = prefab->_header](const Guid &guid)
     {
@@ -1853,7 +1861,12 @@ bool PrefabAssetHandler::Save(const AssetSaveContext &context)
     for (PrefabEntityDocument &entity : prefab->_entities)
     {
         SceneEntityDocument &document = entity._entity;
-        if (!ValidateScenePhysics3DDocument(document)) return false;
+        if (document._has_character_controller_3d_component)
+        {
+            ECS::CCharacterController3D component;
+            document._character_controller_3d_component.ApplyTo(component);
+            document._character_controller_3d_component.CaptureFrom(component);
+        }
         if (document._has_rigidbody_component)
         {
             ECS::CRigidBody component;
@@ -1894,6 +1907,151 @@ bool PrefabAssetHandler::Save(const AssetSaveContext &context)
     return SaveAssetDocument(context._system_path, *prefab);
 }
 
+bool Ailu::ValidateScenePhysics3DHierarchy(const SceneAssetDocument &document)
+{
+    if (std::none_of(document._entities.begin(), document._entities.end(),
+                     [](const SceneEntityDocument &entity) { return entity._has_character_controller_3d_component; }))
+    {
+        for (const auto &entity : document._entities)
+        {
+            if (!ValidateScenePhysics3DDocument(entity))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    HashMap<Guid, const SceneEntityDocument *, GuidHasher> by_guid;
+    HashMap<u64, const SceneEntityDocument *> by_id;
+    for (const auto &entity : document._entities)
+    {
+        by_guid.emplace(entity._entity_guid, &entity);
+        by_id.emplace(entity._entity_id, &entity);
+    }
+    const bool guid_hierarchy = document._scene_format_version >= SceneAssetDocument::kEntityGuidSceneFormatVersion;
+    for (const auto &entity : document._entities)
+    {
+        if (!entity._has_character_controller_3d_component)
+        {
+            if (!ValidateScenePhysics3DDocument(entity))
+            {
+                return false;
+            }
+            continue;
+        }
+        const SceneEntityDocument *cursor = &entity;
+        bool enabled = true;
+        for (size_t guard = 0u; cursor && guard <= document._entities.size(); ++guard)
+        {
+            if (!cursor->_has_hierarchy_component)
+            {
+                break;
+            }
+            const auto &hierarchy = cursor->_hierarchy_component;
+            if (!hierarchy._enabled)
+            {
+                enabled = false;
+                break;
+            }
+            if (guid_hierarchy)
+            {
+                const auto found = by_guid.find(hierarchy._parent_guid);
+                cursor = !hierarchy._parent_guid.IsEmpty() && found != by_guid.end() ? found->second : nullptr;
+            }
+            else
+            {
+                const auto found = by_id.find(hierarchy._parent);
+                cursor = hierarchy._parent != ECS::kInvalidEntity && found != by_id.end() ? found->second : nullptr;
+            }
+        }
+        const auto &hierarchy = entity._hierarchy_component;
+        const bool supported_parent = !entity._has_hierarchy_component ||
+            (guid_hierarchy ? hierarchy._parent_guid.IsEmpty() : hierarchy._parent == ECS::kInvalidEntity);
+        if (!ValidateScenePhysics3DDocument(entity, supported_parent, enabled))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Ailu::ValidatePrefabPhysics3DHierarchy(const PrefabAssetDocument &document, bool supported_root, bool root_enabled)
+{
+    if (std::none_of(document._entities.begin(), document._entities.end(),
+                     [](const PrefabEntityDocument &entity) { return entity._entity._has_character_controller_3d_component; }))
+    {
+        for (const auto &entity : document._entities)
+        {
+            if (!ValidateScenePhysics3DDocument(entity._entity))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    HashMap<Guid, const PrefabEntityDocument *, GuidHasher> by_guid;
+    for (const auto &entity : document._entities)
+    {
+        by_guid.emplace(entity._guid, &entity);
+    }
+    for (const auto &entity : document._entities)
+    {
+        if (!entity._entity._has_character_controller_3d_component)
+        {
+            if (!ValidateScenePhysics3DDocument(entity._entity))
+            {
+                return false;
+            }
+            continue;
+        }
+        if (entity._entity._has_hierarchy_component &&
+            entity._enabled != entity._entity._hierarchy_component._enabled)
+        {
+            LOG_ERROR("Character Prefab row and hierarchy enabled flags disagree");
+            return false;
+        }
+        bool enabled = root_enabled;
+        const PrefabEntityDocument *cursor = &entity;
+        for (size_t guard = 0u; enabled && cursor && guard <= document._entities.size(); ++guard)
+        {
+            enabled = cursor->_enabled;
+            const auto found = by_guid.find(cursor->_parent);
+            cursor = !cursor->_parent.IsEmpty() && found != by_guid.end() ? found->second : nullptr;
+        }
+        if (!ValidateScenePhysics3DDocument(entity._entity, entity._parent.IsEmpty() && supported_root, enabled))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void ScenePhysics3DCollisionDocument::CaptureFrom(const Physics3DCollisionConfig &configuration)
+{
+    _schema_version = 1u;
+    _names.assign(configuration._names.begin(), configuration._names.end());
+    _masks.assign(configuration._masks.begin(), configuration._masks.end());
+}
+
+Physics3DResult ScenePhysics3DCollisionDocument::ApplyTo(Physics3DCollisionConfig &configuration) const
+{
+    if (_schema_version != 1u || _names.size() != 32u || _masks.size() != 32u)
+    {
+        return {EPhysics3DError::kInvalidArgument, "Scene collision configuration requires schema1 and exactly 32 names/masks"};
+    }
+    Physics3DCollisionConfig candidate;
+    std::copy(_names.begin(), _names.end(), candidate._names.begin());
+    std::copy(_masks.begin(), _masks.end(), candidate._masks.begin());
+    const auto validation = Physics3DWorld::ValidateCollisionConfig(candidate);
+    if (!validation)
+    {
+        return validation;
+    }
+    using std::swap;
+    swap(configuration, candidate);
+    return {};
+}
+
 Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
 {
     Path sys_path = context._system_path;
@@ -1905,9 +2063,24 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         ? doc._header._asset_name
         : PathUtils::GetFileName(context._asset_path);
 
-    for (const auto &entity_doc : doc._entities)
-        if (!ValidateScenePhysics3DDocument(entity_doc)) return nullptr;
+    if (!ValidateScenePhysics3DHierarchy(doc))
+    {
+        return nullptr;
+    }
+    Physics3DCollisionConfig collision_configuration;
+    const auto collision_result = doc._physics3d_collision.ApplyTo(collision_configuration);
+    if (!collision_result)
+    {
+        LOG_ERROR("Scene Physics3D collision configuration: {}", collision_result._message);
+        return nullptr;
+    }
     Ref<Scene> loaded_scene = MakeRef<Scene>(scene_name, !context._resource_mgr->IsCpuOnly());
+    String collision_error;
+    if (!loaded_scene->SetPhysics3DCollisionConfig(collision_configuration, collision_error))
+    {
+        LOG_ERROR("Scene Physics3D collision configuration: {}", collision_error);
+        return nullptr;
+    }
     loaded_scene->SetAssetGuid(Guid(doc._header._guid));
     auto &reg = loaded_scene->GetRegister();
 
@@ -2156,6 +2329,12 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
             component._rotation = document._rotation;
             component._render_sky = document._render_sky;
             component._enable_ibl = document._enable_ibl;
+        }
+        if (entity_doc._has_character_controller_3d_component)
+        {
+            auto &component = reg.AddComponent<ECS::CCharacterController3D>(entity);
+            reg.SetComponentEnabled<ECS::CCharacterController3D>(entity, !is_component_disabled(entity_doc, "CCharacterController3D"));
+            entity_doc._character_controller_3d_component.ApplyTo(component);
         }
         if (entity_doc._has_rigidbody_component)
         {
@@ -2422,6 +2601,7 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
     doc._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
     doc._prefab_instances = scene->PrefabInstances();
     doc._game_ui_asset_guid = scene->GameUIAssetGuid().ToString();
+    doc._physics3d_collision.CaptureFrom(scene->GetPhysics3DCollisionConfig());
 
     // 保存前校验身份索引；Release 发现缺失时修复，Debug 额外触发断言。
     const bool index_valid = scene->ValidateEntityGuidIndex();
@@ -2469,8 +2649,23 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
 
         const auto sibling_it = entity_sibling_index.find(entity);
         const u32 sibling_index = sibling_it != entity_sibling_index.end() ? sibling_it->second : 0u;
+        if (reg.HasComponent<ECS::CCharacterController3D>(entity))
+        {
+            Physics3DCharacterDesc description;
+            Physics3DConfigurationDiagnostic diagnostic;
+            const auto result = Physics3DAuthoring::DescribeCharacter(scene->GetRegister(), entity, scene->SceneRoot(), description, diagnostic);
+            if (!result && diagnostic._code != "disabled")
+            {
+                LOG_ERROR("Scene Character save validation: {}", result._message);
+                return false;
+            }
+        }
         SceneEntityDocument entity_doc = EntitySerializer::BuildEntityDocument(*scene, entity, sibling_index);
-        if (!ValidateScenePhysics3DDocument(entity_doc)) return false;
+        if (!ValidateScenePhysics3DDocument(entity_doc, !entity_doc._has_hierarchy_component ||
+                                          entity_doc._hierarchy_component._parent_guid.IsEmpty(), scene->IsEntityEnabled(entity)))
+        {
+            return false;
+        }
         doc._entities.emplace_back(std::move(entity_doc));
     }
 

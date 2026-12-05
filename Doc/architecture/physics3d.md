@@ -363,3 +363,31 @@ never contain pre-applied Transform scale. Physics3DSceneSmoke's authoring group
 The existing System owner retains native World-initialization/CreateBody/initial-velocity failure results. Synchronization prunes changed/removed configurations; success clears the failure. Changed owner/runtime/root binding, Stop and Clear discard it; Clone starts without failures. Repeated unchanged Initialize calls do not erase the last valid observation. This is runtime observation, not serialized component state or a second physics validation implementation.
 
 `physics.inspect` preserves configured/body_created/authored/applied distinctions. A valid configuration not yet synchronized remains `not_ready` without a creation-failure claim. A matching failed native attempt reports `availability:creation_failed` with diagnostic `body_creation_failed` and stable `physics_error` category (for example capacity or sdk). Once configuration changes, the old failure is unavailable until a new attempt; a successful normal synchronization restores available Body state. Public reads never trigger that attempt themselves.
+
+
+## Character controller and Scene-authored collision configuration
+
+Physics3DWorld owns bounded Jolt CharacterVirtual instances (64 default, at most128), with no inner proxy body. Physics3DSystem consumes
+one world-XZ velocity/jump intent per existing fixed step after the body World advances, then writes back the actual character origin.
+Missing intent means zero horizontal movement/no jump. Gravity and grounded jump are applied once; a failed/busy body step does not
+advance characters. Full Entity, owner/world epoch, slot and generation protect lifetime; characters retire before the native World.
+Static platforms are supported here; moving-platform transport, character-pair collision and dynamic pushing remain follow-ups.
+
+CCharacterController3D stores configuration only: capsule radius/cylinder half height, local center, step height, maximum slope, gravity,
+maximum speed/jump speed and layer/mask. Transform is the public feet/origin; total capsule height is2*(radius+half height). Active
+characters require unit scale/yaw-only rotation and no parent or an identity Scene root, and exclude enabled ordinary3D/2D pose owners.
+Disabled metadata may coexist. Numeric validation always applies, including on disabled entities; hierarchy enable gates active ownership.
+Scene/Prefab documents carry optional local schema1 configuration/enabled state, never native handles, velocities or contact caches.
+Scene/Prefab load, clone, override Refresh/Revert and final transactions validate the actual merged candidate before entity mutation.
+
+Scene owns Physics3DCollisionConfig as exactly32 unique names and32 symmetric u32 masks. Old missing document fields use Layer0..31/all
+bits; malformed count/type/name/matrix/version fails before Scene mutation. A changed-only owner-thread setter stages allocation before
+swap, queues the existing safe synchronization boundary, and marks edited once; no-op changes nothing. Runtime Lua overrides persist
+until a real authored change or new World. A failed A-to-B-to-A transaction before synchronization cancels pending work and retains the
+previous runtime override; undo after B was actually applied queues the normal authored restoration.
+
+Changed filters, geometry, teleport and body stepping invalidate contact proof until an actual character update. Numeric pose/velocity
+remain readable; grounded/blocked/support/trigger absence require complete current contacts, valid full Entity identities and no
+truncation. Lua omits unavailable proof fields rather than returning false. Read paths do not synchronize or advance simulation.
+physics3d.character/move_character/teleport_character/character_state use the existing Script binding owner; AHT's normal workspace
+index emits these manual binding declarations even when reflected Script headers are cached.

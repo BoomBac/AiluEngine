@@ -13,6 +13,7 @@
 #include "Objects/Serialize.h"
 #include "Scene/PrefabTypes.h"
 #include "Scene/SceneLifetimeReference.h"
+#include "Physics/3D/Physics3DCharacterTypes.h"
 #include "generated/Scene.gen.h"
 
 
@@ -109,6 +110,9 @@ namespace Ailu
             auto GetAllStaticRenderable() const { return _register.View<ECS::StaticMeshComponent>(); };
             const ECS::Register &GetRegister() const { return _register; }
             ECS::Register &GetRegister() { return _register; }
+            // Owner-thread authored value. Runtime Lua matrix overrides are not written back here.
+            const Physics3DCollisionConfig &GetPhysics3DCollisionConfig() const { return _physics3d_collision_config; }
+            bool SetPhysics3DCollisionConfig(const Physics3DCollisionConfig &configuration, String &error);
             ECS::Physics3DSystem *EnablePhysics3D(Physics3DRuntime &runtime);
             void SetPhysics3DSimulating(bool simulating);
             void FixedUpdate(f32 fixed_delta_time);
@@ -223,6 +227,7 @@ namespace Ailu
             HashMap<Guid, ECS::Entity, GuidHasher> _guid_to_entity;
             Guid _asset_guid;
             Guid _game_ui_asset_guid;
+            Physics3DCollisionConfig _physics3d_collision_config;
             Vector<PrefabInstance> _prefab_instances;
         };
 

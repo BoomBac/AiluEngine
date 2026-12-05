@@ -290,6 +290,8 @@ int main(int argc, char **argv)
             fs::create_directories(out_dir);
         aht.Parser(p, out_dir);
     }
+    // Workspace declarations also depend on manual binding emitters, even when no Script header hash changed.
+    aht.GenerateLuaWorkspaceDeclarations(proj_dir);
     aht.SaveLog(tool_dir);
     timer.stop();
     cout << "AiluHeadTool end after " << timer.ElapsedSeconds() << " sec..." << endl;

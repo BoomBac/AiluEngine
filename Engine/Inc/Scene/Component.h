@@ -717,6 +717,22 @@ public:                                                                 \
             mutable bool _spawn_once_requested = false;
         };
 
+        // Configuration only. Physics3DSystem owns virtual-character lifetime and transient motion.
+        struct CCharacterController3D
+        {
+            DECLARE_COMPONENT(CCharacterController3D, "Ailu.ECS.CCharacterController3D")
+            f32 _radius = 0.3f;
+            f32 _cylinder_half_height = 0.6f;
+            Vector3f _center = Vector3f(0.0f, 0.9f, 0.0f);
+            f32 _step_height = 0.3f;
+            f32 _max_slope_degrees = 45.0f;
+            f32 _gravity = 9.81f;
+            f32 _max_speed = 6.0f;
+            f32 _jump_speed = 5.0f;
+            u32 _layer = 0u;
+            u32 _mask = 0xffffffffu;
+        };
+
         struct CRigidBody
         {
             DECLARE_COMPONENT(CRigidBody, "Ailu.ECS.CRigidBody")

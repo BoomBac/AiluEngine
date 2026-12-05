@@ -176,3 +176,15 @@ cannot prove absence. Snapshot/query read completed applied state without implic
 new typed assertions validate the current run_instance as well as the other identity fields before domain dispatch.
 GameplayPhysicsObservationSmoke initializes a real hidden Application/InputSystem and therefore requires the Gpu wrapper
 lock and an explicit fresh output under manifest.tests; it does not render frames or provide capture/MCP evidence.
+
+
+## Character and collision-layer public operations
+
+physics_character_state uses the existing per-assert run_instance/run/actual Scene/revision/completed-step identity and rejects half-step
+reads. Each assertion selects one field: grounded, blocked, position, velocity, support_entity_guid or trigger_overlap (requires an
+other_entity_guid). Position/velocity require m/m/s respectively. Numeric state and complete contact proof are distinct; truncated or
+unavailable contacts cannot prove false/absence. Body and character snapshots share max_items, retaining legacy body ordering/hash.
+physics.inspect_layers/preview_layers/apply_layers distinguish authored names/masks and actual runtime masks. Authored edits use the
+existing editor.apply_transaction operation scene.set_physics3d_collision_config with scene_guid,names,masks and top-level expected
+Scene revision. Normal undo/redo/no-op/lifetime checks apply; reads never create or synchronize a World. Native/adapter/Script CPU
+fixtures are separate from actual public Editor replay and save/new-process reload evidence; private combination is not formal integration.

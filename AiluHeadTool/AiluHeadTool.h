@@ -17,6 +17,7 @@ public:
     void Log(const std::string &msg);
     void ColloctClassNamespace(std::set<fs::path> inc_files,Path p);
     void CollectScriptApiTypes(const std::set<fs::path> &inc_files);
+    void GenerateLuaWorkspaceDeclarations(const Path &project_dir);
     void Parser(const Path &path, const Path &out_dir, std::string work_namespace = "Ailu");
     void SetFilteredBaseClasses(std::vector<std::string> filtered_base_classes);
     bool IsFilteredBaseClass(const std::string &line) const;
