@@ -473,6 +473,28 @@ namespace
         const auto hit = AutomationPhysicsService::Query(&scene, Ray(2, physics->World().GetEpoch()));
         Check(hit._success && hit._data.AsObject().at("hits").AsArray().size() == 1, "2D runtime ray still works");
         Check(scene.EditRevision() == before, "2D observation cannot dirty Scene");
+        registry.AddComponent<CCollider>(entity);
+        registry.SetComponentEnabled<CCollider>(entity, false);
+        const auto mixed = AutomationPhysicsService::Snapshot(&scene, Selection(scene, entity));
+        Check(mixed._success, "mixed disabled3D snapshot");
+        bool available_2d = false;
+        for (const auto &entry: mixed._data.AsObject().at("bodies").AsArray())
+        {
+            const auto &value = entry.AsObject();
+            if (value.at("dimension").AsInt() == 2)
+            {
+                available_2d = value.at("configured").AsBool() && value.at("availability").AsString() == "available" && value.at("applied").IsObject();
+            }
+        }
+        Check(available_2d, "disabled3D authoring component cannot invalidate the real enabled2D body");
+        const auto mixed_assertion = AutomationPhysicsService::Assert(&scene, {{"kind", AutomationValue("velocity_near")},
+                                                                               {"dimension", AutomationValue(2u)},
+                                                                               {"entity_guid", AutomationValue(scene.GetEntityGuid(entity).ToString())},
+                                                                               {"expected", ToAutomationValue(Vector2f(2, 0))},
+                                                                               {"tolerance", AutomationValue(0.001f)}});
+        Check(mixed_assertion._success && mixed_assertion._data.AsObject().at("passed").AsBool(),
+              "valid2D velocity assertion remains usable with disabled3D metadata");
+        registry.RemoveComponent<CCollider>(entity);
         ColliderShape2D unsupported;
         unsupported._type = ECollider2DShape::kPolygon;
         registry.GetComponent<Collider2DComponent>(entity)->_shapes.push_back(unsupported);

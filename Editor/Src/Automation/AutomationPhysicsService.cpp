@@ -846,7 +846,9 @@ namespace Ailu::Editor
                     const bool enabled = registry.IsEntityEnabled(entity) && registry.IsComponentEnabled<TransformComponent>(entity) &&
                                          registry.IsComponentEnabled<Collider2DComponent>(entity) &&
                                          (!registry.HasComponent<RigidBody2DComponent>(entity) || registry.IsComponentEnabled<RigidBody2DComponent>(entity));
-                    configured = registry.HasComponent<Collider2DComponent>(entity) && enabled && !is_3d;
+                    const bool active_3d = registry.IsComponentEnabled<CCollider>(entity) &&
+                                           (!registry.HasComponent<CRigidBody>(entity) || registry.IsComponentEnabled<CRigidBody>(entity));
+                    configured = registry.HasComponent<Collider2DComponent>(entity) && enabled && !active_3d;
                     auto *physics = registry.GetSystem<Physics2DSystem>();
                     created = physics != nullptr && physics->World().IsValidBody(entity);
                     if (const auto *rigid = registry.GetComponent<RigidBody2DComponent>(entity))
@@ -887,7 +889,7 @@ namespace Ailu::Editor
                     }
                     else if (!configured)
                     {
-                        availability = !enabled ? "disabled" : is_3d ? "dimension_conflict" : "missing_collider";
+                        availability = !enabled ? "disabled" : active_3d ? "dimension_conflict" : "missing_collider";
                         diagnostics.emplace_back(Diagnostic(guid, availability, "components", "2D body unavailable", "Enable one valid physics dimension."));
                     }
                     if (unsupported_shape)
