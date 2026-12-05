@@ -1281,6 +1281,22 @@ namespace Ailu
     };
 
     ASTRUCT()
+    struct AILU_API SceneTerrainComponentDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        String _asset_guid;
+        APROPERTY()
+        f32 _lod_error = 2.0f;
+        APROPERTY()
+        bool _cast_shadow = true;
+        APROPERTY()
+        bool _enable_collision = true;
+        APROPERTY()
+        bool _visible = true;
+    };
+
+    ASTRUCT()
     struct AILU_API SceneEntityDocument
     {
         GENERATED_BODY()
@@ -1326,6 +1342,8 @@ namespace Ailu
         inline static const String kSpriteRendererComponent = "_sprite_renderer_component";
         inline static const String kHasVfxComponent = "_has_vfx_component";
         inline static const String kVfxComponent = "_vfx_component";
+        inline static const String kHasTerrainComponent = "_has_terrain_component";
+        inline static const String kTerrainComponent = "_terrain_component";
         inline static const String kHasVxgiComponent = "_has_vxgi_component";
         inline static const String kVxgiComponent = "_vxgi_component";
         inline static const String kLocalFogVolumeComponent = "_local_fog_volume_component";
@@ -1391,6 +1409,8 @@ namespace Ailu
                 SerializerWrapper<SceneSpriteRendererComponentDocument>::Serialize(&_sprite_renderer_component, ar, &kSpriteRendererComponent);
             if (_has_vfx_component)
                 SerializerWrapper<SceneVfxComponentDocument>::Serialize(&_vfx_component, ar, &kVfxComponent);
+            if (_has_terrain_component)
+                SerializerWrapper<SceneTerrainComponentDocument>::Serialize(&_terrain_component, ar, &kTerrainComponent);
         }
 
         void Deserialize(FArchive &ar)
@@ -1454,6 +1474,7 @@ namespace Ailu
             deserialize_component(_has_animator_component, _animator_component, kHasAnimatorComponent, kAnimatorComponent);
             deserialize_component(_has_sprite_renderer_component, _sprite_renderer_component, kHasSpriteRendererComponent, kSpriteRendererComponent);
             deserialize_component(_has_vfx_component, _vfx_component, kHasVfxComponent, kVfxComponent);
+            deserialize_component(_has_terrain_component, _terrain_component, kHasTerrainComponent, kTerrainComponent);
             deserialize_component(_has_vxgi_component, _vxgi_component, kHasVxgiComponent, kVxgiComponent);
             deserialize_component(_has_local_fog_volume_component, _local_fog_volume_component,
                                   kHasLocalFogVolumeComponent, kLocalFogVolumeComponent);
@@ -1556,6 +1577,10 @@ namespace Ailu
         bool _has_vfx_component = false;
         APROPERTY()
         SceneVfxComponentDocument _vfx_component;
+        APROPERTY()
+        bool _has_terrain_component = false;
+        APROPERTY()
+        SceneTerrainComponentDocument _terrain_component;
     };
 
     ACLASS()

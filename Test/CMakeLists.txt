@@ -2048,3 +2048,15 @@ add_custom_command(TARGET SceneAssetSeparationSmoke POST_BUILD
 add_dependencies(ailu_test_targets SceneAssetSeparationSmoke)
 add_custom_target(asset_system_m5_acceptance_targets DEPENDS asset_system_m4_acceptance_targets SceneAssetSeparationSmoke
     Physics3DSerializationSmoke Physics3DSceneSmoke Physics3DRetirementSmoke VfxSceneSmoke GameUIRuntimeSmoke)
+
+# Terrain M1 is CPU-only. Native fixtures and the strict package use a fresh external artifact directory.
+foreach(target IN ITEMS TerrainQuerySmoke TerrainFoundationSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_custom_target(terrain_m1_acceptance_targets DEPENDS TerrainQuerySmoke TerrainFoundationSmoke AssetPersistenceSmoke
+    AssetReferencesSmoke ResourceRegistrationSmoke SceneAssetSeparationSmoke Physics3DSerializationSmoke)

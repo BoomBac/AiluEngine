@@ -1,6 +1,7 @@
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetStorage.h"
 #include "Assets/AssetDocument.h"
+#include "Terrain/TerrainAsset.h"
 
 #include "Framework/Common/Path.h"
 #include "Framework/Core/StringEncoding.h"
@@ -56,6 +57,10 @@ namespace Ailu
         if (type_name == "Scene" || type_name == "Ailu::SceneManagement::Scene" || type_name == "Ailu::SceneAssetDocument")
         {
             return SceneAssetDocument::StaticType();
+        }
+        if (type_name == "TerrainAsset" || type_name == "Ailu::TerrainAsset")
+        {
+            return TerrainAsset::StaticType();
         }
         return Type::Find(String(type_name));
     }

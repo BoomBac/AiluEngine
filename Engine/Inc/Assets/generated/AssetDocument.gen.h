@@ -229,7 +229,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::InputActionAssetD
 //Class InputActionAssetDocument end...........................
 
 //Class StaticDiffuseProbeDataAssetDocument begin...........................
-#define ASSETDOCUMENT_GEN_H_1564_GENERATED_BODY \
+#define ASSETDOCUMENT_GEN_H_1589_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_StaticDiffuseProbeDataAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -245,7 +245,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::StaticDiffuseProb
 //Class StaticDiffuseProbeDataAssetDocument end...........................
 
 //Class GraphAssetDocument begin...........................
-#define ASSETDOCUMENT_GEN_H_1581_GENERATED_BODY \
+#define ASSETDOCUMENT_GEN_H_1606_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_GraphAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -261,7 +261,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::GraphAssetDocumen
 //Class GraphAssetDocument end...........................
 
 //Class SceneAssetDocument begin...........................
-#define ASSETDOCUMENT_GEN_H_1601_GENERATED_BODY \
+#define ASSETDOCUMENT_GEN_H_1626_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_SceneAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -980,8 +980,24 @@ template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::SceneVfxComponentDocument>();
 //Struct SceneVfxComponentDocument end...........................
 
-//Struct SceneEntityDocument begin...........................
+//Struct SceneTerrainComponentDocument begin...........................
 #define ASSETDOCUMENT_GEN_H_1286_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_SceneTerrainComponentDocument_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct SceneTerrainComponentDocument ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::SceneTerrainComponentDocument>();
+//Struct SceneTerrainComponentDocument end...........................
+
+//Struct SceneEntityDocument begin...........................
+#define ASSETDOCUMENT_GEN_H_1302_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_SceneEntityDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

@@ -46,6 +46,9 @@ ImportSetting 的公开默认参数仍通过 `IParser.h` 暴露，后者依旧�
 
 ## Asset document
 
+Terrain CPU snapshots and immutable native payloads use the same Catalog/Registry/loader/authoring path; see [terrain.md](terrain.md).
+Layer textures remain typed OnDemand package dependencies so CPU-only terrain loading does not create graphics resources.
+
 Asset document 是可持久化的资产描述。
 
 典型内容包括：

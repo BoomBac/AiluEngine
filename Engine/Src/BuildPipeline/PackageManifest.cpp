@@ -1355,9 +1355,9 @@ namespace Ailu::Build
                     AddDiagnostic(result, "INVALID_BUILD_INPUT", input, "External build input must be relative to the asset root");
                     return false;
                 }
-                fs::path candidate = fs::path(source).parent_path() / input_path;
+                fs::path candidate = (fs::path(source).parent_path() / input_path).lexically_normal();
                 if (!fs::is_regular_file(candidate, error))
-                    candidate = fs::path(source_root) / input_path;
+                    candidate = (fs::path(source_root) / input_path).lexically_normal();
                 if (!fs::is_regular_file(candidate, error))
                 {
                     AddDiagnostic(result, "MISSING_PAYLOAD", input, "Asset build input is missing from the package");

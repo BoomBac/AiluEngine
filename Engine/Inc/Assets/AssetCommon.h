@@ -165,6 +165,12 @@ namespace Ailu
         Path _system_path;
     };
 
+    struct AssetSaveSidecar
+    {
+        String _uri;
+        Vector<u8> _bytes;
+    };
+
     struct AILU_API AssetSaveResult
     {
         String _document;
@@ -172,6 +178,8 @@ namespace Ailu
         Vector<AssetDependency> _dependencies;
         EAssetDependencyState _dependency_state = EAssetDependencyState::kUnknown;
         std::optional<Vector<u8>> _mesh_sidecar;
+        // Immutable content-addressed native sources are committed before the document referencing them.
+        Vector<AssetSaveSidecar> _native_sidecars;
         String _error;
         explicit operator bool() const { return !_document.empty() && _error.empty(); }
     };

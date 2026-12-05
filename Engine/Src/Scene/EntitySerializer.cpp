@@ -301,6 +301,20 @@ namespace Ailu::SceneManagement
                 component._visible = document._visible;
                 reg.SetComponentEnabled<ECS::VfxComponent>(entity, !is_component_disabled(entity_doc, "VfxComponent"));
             }
+            if (entity_doc._has_terrain_component)
+            {
+                auto &component = reg.AddComponent<ECS::TerrainComponent>(entity);
+                const auto &document = entity_doc._terrain_component;
+                const Guid guid(document._asset_guid);
+                component._terrain = assets.Reference<TerrainAsset>(guid);
+                if (!guid.IsEmpty() && !component._terrain.Resolve())
+                    return SetEntityLoadError(out_error, std::format("Terrain asset unavailable at Entities[{}].Terrain", doc_index));
+                component._lod_error = document._lod_error;
+                component._cast_shadow = document._cast_shadow;
+                component._enable_collision = document._enable_collision;
+                component._visible = document._visible;
+                reg.SetComponentEnabled<ECS::TerrainComponent>(entity, !is_component_disabled(entity_doc, "TerrainComponent"));
+            }
             if (entity_doc._has_sprite_renderer_component)
             {
                 auto &component = reg.AddComponent<ECS::SpriteRendererComponent>(entity);
@@ -369,6 +383,13 @@ namespace Ailu::SceneManagement
                 if (sprite._sorting_layer < std::numeric_limits<i16>::min() || sprite._sorting_layer > std::numeric_limits<i16>::max() ||
                     sprite._blend_mode < static_cast<i32>(ESpriteBlendMode::kAlpha) || sprite._blend_mode > static_cast<i32>(ESpriteBlendMode::kOpaque))
                     return SetEntityLoadError(error, "Invalid sprite component enum or sorting layer");
+            }
+            if (document._has_terrain_component)
+            {
+                const auto &terrain = document._terrain_component;
+                if (!std::isfinite(terrain._lod_error) || terrain._lod_error <= 0.0f ||
+                    (!terrain._asset_guid.empty() && Guid(terrain._asset_guid).IsEmpty()))
+                    return SetEntityLoadError(error, "Invalid Terrain component asset identity or LOD error");
             }
             if (document._has_script_component)
             {
@@ -613,6 +634,13 @@ namespace Ailu::SceneManagement
                 if ((!sprite.IsEmpty() && assets.Resolve<Render::Sprite>(sprite) && !assets.Reference<Render::Sprite>(sprite).IsAssigned()) ||
                     (!material.IsEmpty() && assets.Resolve<Material>(material) && !assets.Reference<Material>(material).IsAssigned()))
                     return SetEntityLoadError(error, "Sprite component requires a prepared registered asset binding");
+            }
+            if (document._has_terrain_component)
+            {
+                const Guid terrain(document._terrain_component._asset_guid);
+                if (!terrain.IsEmpty() && (!correct_type.template operator()<TerrainAsset>(terrain) ||
+                    !assets.Resolve<TerrainAsset>(terrain) || !assets.Reference<TerrainAsset>(terrain).Resolve()))
+                    return SetEntityLoadError(error, "Terrain component requires a prepared registered TerrainAsset binding");
             }
         }
         SceneAssetDocument dependency_document;
@@ -1064,6 +1092,19 @@ namespace Ailu::SceneManagement
             mark_disabled.template operator()<ECS::SpriteRendererComponent>("SpriteRendererComponent");
         }
 
+        if (const auto *terrain = registry.GetComponent<ECS::TerrainComponent>(entity); terrain != nullptr)
+        {
+            if (!std::isfinite(terrain->_lod_error) || terrain->_lod_error <= 0.0f)
+                throw std::runtime_error("Terrain component LOD error must be finite and positive");
+            entity_doc._has_terrain_component = true;
+            auto &document = entity_doc._terrain_component;
+            document._asset_guid = terrain->_terrain.GetGuid().IsEmpty() ? String{} : terrain->_terrain.GetGuid().ToString();
+            document._lod_error = terrain->_lod_error;
+            document._cast_shadow = terrain->_cast_shadow;
+            document._enable_collision = terrain->_enable_collision;
+            document._visible = terrain->_visible;
+            mark_disabled.template operator()<ECS::TerrainComponent>("TerrainComponent");
+        }
         if (const auto *vfx = registry.GetComponent<ECS::VfxComponent>(entity); vfx != nullptr)
         {
             entity_doc._has_vfx_component = true;
@@ -1101,7 +1142,8 @@ namespace Ailu::SceneManagement
             ECS::AnimatorComponent::StaticComponentTypeId(),
             ECS::CVXGI::StaticComponentTypeId(),
             ECS::SpriteRendererComponent::StaticComponentTypeId(),
-            ECS::VfxComponent::StaticComponentTypeId()};
+            ECS::VfxComponent::StaticComponentTypeId(),
+            ECS::TerrainComponent::StaticComponentTypeId()};
         for (const ECS::ComponentTypeId component_type : registry.GetEntityComponentTypes(entity))
         {
             if (std::find(handled_component_types.begin(), handled_component_types.end(), component_type) !=
@@ -1212,6 +1254,15 @@ namespace Ailu::SceneManagement
                 doc._header._dependencies.emplace_back(vfx_guid, EAssetDependencyType::kRuntime);
             }
 
+            for (const auto &entity : doc._entities)
+            {
+                if (!entity._has_terrain_component || entity._terrain_component._asset_guid.empty())
+                    continue;
+                const Guid guid(entity._terrain_component._asset_guid);
+                if (std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                                 [&guid](const AssetDependency &dependency) { return dependency._guid == guid; }))
+                    doc._header._dependencies.emplace_back(guid, EAssetDependencyType::kRuntime);
+            }
             if (!scene.GameUIAssetGuid().IsEmpty() &&
                 std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
                              [&scene](const AssetDependency &dependency)

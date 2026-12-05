@@ -15,6 +15,9 @@
 
 ## Scene ownership
 
+`ECS::TerrainComponent` persists terrain identity and instance configuration through the shared EntitySerializer/Prefab path.
+Heights belong to TerrainAsset; translation-only instance queries and the CPU foundation contract are described in [terrain.md](terrain.md).
+
 `Scene` 当前拥有一个 ECS `Register`，并承担 entity 生命周期。
 
 核心职责包括：
