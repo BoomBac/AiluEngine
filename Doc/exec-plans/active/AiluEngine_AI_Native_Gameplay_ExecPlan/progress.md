@@ -13,7 +13,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | --- | --- | --- |
 | S0 | PASS | 固定suite/S0 release；不重新setup |
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
-| Physics M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 finalb291e269; M3 IR009 contract60c7a525, native/shared candidates unbuilt |
+| Physics M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 finalb291e269; M3 shared332177d7/owner7c600fcc, own6targets+2668/129/23/oldLua PASS; public/cold active |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
 | Animation M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 final5a3285a1; M3 trim/preview current source work, IR011 pending |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
@@ -30,6 +30,8 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
+### Historical initial-resume snapshot (superseded)
+
 只读刷新：S1 HEADb6f34113、S2 HEAD0c9faa0f，均待自洽shared交付；UI HEAD14eecf43，已完成必要target构建并推进M3运行。它们可继续，资源占用动态变化；实际wrapper锁检查为准。
 原UI M2三finding与补证已闭合；新重复run_id/step中重入共同finding要求最小M2修正，IR008/009身份增量14eecf43已完成native17/public与独立freeze核对并最终PASS；M3可继续。Physics/Animation仍在M2，UI M3按用户授权继续；本协调会话停止，不占资源。
 
@@ -294,3 +296,15 @@ Integration shared typed Undo sources are privately staged through bd48799f (no 
 Ref/GUID and full component on Remove, with original weak Scene/Scene GUID/full Entity checks. No general descriptor framework added.
 R/s2-m3-mesh-command-20261205-01 preserves baseline/provenance; R/s2-m3-shared-release-20261205-01 has preliminary independent variants,
 not released. S1 owns sole CPU window for own standalone batch; Integration prepares source without compiling concurrently. UI frozen PASS.
+
+
+## Current owner CPU review / runtime window
+
+S1 own HEAD7c600fcc6c35411afe6c164530927326c80f6c25 (shared332177d7 -x local79d25195) independently verified:26source normalized
+hashes/8binary hashes/7receipts, normal AHT outputs exact, index empty and presets unchanged. R/s1-m3-owner-cpu-review-20261205-01/receipt.json
+is CPU_SCOPE_VERIFIED_NOT_M3_GATE. One6target build255.885s PASS; fresh2668/129/23/oldbodyLua PASS. S1 currently owns continuous
+wrapper GPU/Desktop for public authoring/replay/save then new-process cold reopen/normal exactGUID cleanup. Integration does not start
+S2 batch during this window. S2 c7b63446 awaits the specifically approved domain Mesh descriptor/strong Undo fixture; shared typed
+command sources and independent variants prepared, NOT_BUILT/NOT_RELEASED. UI51f03193 remains product2dfd41a3 frozen M3 PASS.
+Next: receive S1 runtime/cleanup and S2 exact source freeze, private first Animation batch, independent S2 shared-only release, then
+owner public/preview/Cook and final M3 reviews. Only after both gates pass proceed formal branch integration and joint S4.
