@@ -4,7 +4,7 @@
 
 **Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; Physics/Animation owners continue M3. UI M3 now PASS(approved_glue); no repeated feature expansion.
 S0/all M1/all M2 PASS. Physics M3 IMPLEMENTING / NOT_PASS; Animation M3 IMPLEMENTING / NOT_PASS; UI M3 PASS at2dfd41a3.
-Current shared character/Scene candidates are unbuilt/unreleased dirty source, separate from validated M2. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
+Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. Owner M3 gate is still NOT_PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
 Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4 formal integration/Cook/Player/E2E NOT_STARTED.
 
 ## Progress / Gates
@@ -280,3 +280,8 @@ Physics M3 nativea97bb097 source-only reviewed. Matrix/geometry stale-character 
 S1 common candidate now includes exact layer transaction/Undo and character assertion routing, Inspector public seams, optional bounded layer doc and Scene/Prefab parent context. S1 remains source-only at a97bb097 plus live owner WIP; final owned checkpoint/fixtures pending. S2 native trim checkpoint3b3c0eb6 reviewed and IR011 owner contract approved in S2-M3.md. Preview shared hooks use existing delegates plus include-only EditorApp constructor TU completeness; no ViewCapture rewrite.
 R/m3-private-preparation-20261205-01 retains owned patches and shared incremental apply-check. Initial check found two ancestor-context differences; adapted candidate explicitly preserves private S1 final transaction validator and S1/S2 registry includes/registrations. Final apply-check PASS; patches NOT_APPLIED, M3 NOT_BUILT/NOT_RUN. New tiny formatting/schema-description edits after that check remain to be refreshed before actual application. Private HEAD staysbdab0639; preserved managed presets/BuildAssetGraph dirty bytes are untouched. No owner shared source delivered and no temporary glue route for S1/S2.
 UI finalgate doc-only51f03193 reported, accepted runtime/product2dfd41a3 unchanged. All resource windows released at owner report; actual wrapper governs future acquisition. S4 NOT_STARTED.
+
+
+## S1 M3 independent application release
+
+Origin 332177d77ef36a285bbb004f2fe1446dfd0a78f3 parent 6d560377818441fc0f59e5a13e45fde81a367290; exact receipt R/s1-m3-shared-release-20261205-01/receipt.json. Private Native2668/Adapter129/CharacterScript23 and necessary targets passed in recorded distinct binary contexts. Two fixture runtime FAILs and initial compiler FAIL retained. Independent normal AHT output and scoped S1 build closure delivered; no opposite-domain M3 requirement. Owner standalone build/public/cold-process evidence pending; M3 NOT_PASS. S2 current source c7b63446 frozen for next private source review/build; UI stays M3 PASS/frozen; S4 NOT_STARTED.
