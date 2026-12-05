@@ -13,6 +13,7 @@
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
+#include "Automation/AutomationCommand.h"
 #include "Automation/AutomationEditorService.h"
 #include "Automation/AutomationGameplayService.h"
 #include "Automation/AutomationPipeServer.h"
@@ -994,6 +995,8 @@ namespace Ailu
             if (_automation_service)
             {
                 _automation_service->Finalize();
+                // Owning Undo snapshots must release project resources before ResourceMgr/graphics teardown.
+                EditorCommandManager::Get().Clear();
                 _automation_service.reset();
             }
             AssetPreviewGenerator::Shutdown();
