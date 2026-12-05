@@ -509,3 +509,62 @@ prior passing domain/runtime/Script/lifecycle/closure evidence is retained at it
 Current source is clean; managed presets and own documentation are the only dirty files before the exact documentation-only commit.
 HANDOFF.md remains the original historical stop checkpoint. Old FAIL/NOT_RUN evidence is preserved verbatim, never retroactively promoted.
 This follow-up closes IR009 and M1. M2/M3 files have not been loaded and no implementation started in this turn; no merge/push or shared-independent edit.
+
+
+### S2-IR-010 — M2 runtime Snapshot/Assert and run-owned animation events
+
+Status: PROPOSED (2026-12-05), baseline79a7774b; M1 PASS by451f71ca. Shared implementation is Integration-owned; no shared edits or temporary glue.
+
+Domain declarations under preparation (native APIs contain no Automation/Gameplay dependency):
+- AnimationSystem::ReadSnapshot(const ECS::Register &, ECS::Entity) const -> AnimationRuntimeSnapshot, owning bounded value copy.
+  No asset load, Scene advancement, skinning wait or matrix output. Full Entity identity, current evaluation stamp, missing/disabled/not-started/stale reasons;
+  real AnimationInstance times/parameters and AnimationEvaluation sample weights; Sprite/Skeleton binding facts and RootMotion evaluated/consumed/applied flags.
+- AnimationSystem::ObserveEvents() -> Delegate<std::span<const AnimationEventMessage>>::EventView. Subscribe/unsubscribe by token on owner thread.
+  A completed CPU evaluation batch is invoked at the end of AnimationSystem::Update, before Scene's existing ScriptAnimator dispatch and next queue clear.
+  Observer callback copies values only, never mutates Scene/re-enters animation; only subscribed runs construct provenance strings and controller-condition traces.
+  Existing Lua event queue/router and emission/filter rules remain unchanged; no second persistent event queue or global recorder.
+- Additive AnimationEventMessage values: existing entity/event_id/kind plus clip Guid, state name (empty in direct mode), key_seconds, sample_seconds,
+  provenance_available. Existing Clip format stores only event hash ID, not names. Expose event_name_available=false; caller name selector hashes through
+  existing AnimationEventNameHash. Do not invent reverse mapping or new persistent format. CollectAnimationEvents retains current loop rules:
+  forward range(previous,current], wrap tail then head; delta>=duration emits each authored key once, not once per crossed loop.
+- AnimationController::Update optional observation pointer collects results from the actual CheckTransition/CheckCondition calls, bounded128;
+  no duplicate state machine. Later candidates after the winning transition explicitly remain not evaluated. No subscriber means no trace collection.
+- AutomationAnimationService::Snapshot(const SceneManagement::Scene *, const AutomationObject &) -> AutomationResult.
+  Exact explicit Scene borrow, null returns unavailable with reason; no active/authored fallback. Arguments entity_guids, max_items(default64,1..128),
+  omitted selectors=bounded enumeration, present empty=[] selects none, duplicate/malformed selectors reject. Returns available/reason/source=runtime,
+  animators/diagnostics/truncated; no duplicate run/step clock. Per-entity source/asset revision, direct/controller mode, current/next names,
+  state/next raw seconds, playback normalized_unwrapped and phase, exit_normalized(raw state_seconds/duration), transition seconds/progress,
+  typed parameters, actual evaluated motions/weights, binding and root-motion facts; no pointers/instance handles.
+- AutomationAnimationService::Assert(const SceneManagement::Scene *, const AutomationObject &) -> AutomationResult.
+  Per-assertion result passed/type/actual/expected/message; invalid payload fails invalid_argument. Unknown, unavailable, stale or truncated cannot PASS.
+  animation_state(entity_guid,state,slot=current|next); animation_parameter(entity_guid,name,value,tolerance[finite>=0;float only]);
+  animation_transition(entity_guid,min,max in normalized0..1); animation_motion_weight(entity_guid,clip_guid,value,tolerance;sum actual matching samples);
+  animation_time(entity_guid,field,min,max;state_seconds/motion_duration_seconds are seconds, normalized_unwrapped/phase/exit_normalized unitless);
+  animation_binding_valid(entity_guid,value bool, defaulttrue). No writable private state or new runtime-control RPC: real Lua ScriptAnimator/input drives fixture.
+- animation.inspect adds entity_guid+scene_guid alternative to authored asset identity, with explicit source=runtime and Scene revision; validate stays authored-only.
+
+Shared paths / minimum requested changes:
+1. Engine/{Inc,Src}/Gameplay/GameplayRunSession.*: reuse approved RuntimeScene/RunLifetime/CurrentStep/EventsTruncated contract and active original weak Scene/full instance checks.
+   Explicit observe_domains:[animation] before run Start; subscribe only to that runtime Scene's AnimationSystem. Capture weak run token and weak Scene lifetime;
+   expire token before unsubscribe/Stop/Fail/scene retirement. At native callback, recheck actual run Scene/full identity, copy full entity GUID and native message values
+   into existing single earliest128 GameplayEvent queue. Sequence increments for every attempted emission, including dropped; no separate history/replay queue.
+   Existing 2D/Lua event fields remain intact. Add typed animation value payload (native event value, domain=animation,sequence,schema_version1) as necessary.
+2. Editor/{Inc,Src}/Automation/AutomationGameplayService.*: parse domains:[animation] in snapshot and max_items/selectors; explicitly pass session.RuntimeScene() to domain Snapshot.
+   Forward animation_* predicates to domain Assert. Shared wrapper must validate required run_id/scene_guid/step and actual RuntimeScene edit revision, not cached revision.
+   animation_event is handled against the run-owned unified event queue: name XOR event_id, entity_guid, optional clip_guid/state, min_count(default1), max_count,
+   first_step/last_step inclusive; require animation observer enabled and reject lost/truncated/unknown/stale history even for absence. Preserve existing legacy assertions.
+   Serialize additive typed event data with event_id/kind/clip/state/key_seconds/sample_seconds; names marked unavailable, legacy payload remains string.
+3. Test/CMakeLists.txt: register new S2 native AnimationRuntimeSmoke (Engine-link standard test helper) and if needed affected gameplay/MCP fixture source closure.
+   No S1/S3 service dependency or cross-domain blanket source import. Domain runtime source stays in existing AnimationSystem/Controller/AnimationService TUs.
+4. Doc/architecture/threading.md / e2e-game-acceptance.md or relevant animation section: Integration owns permanent shared contract documentation after validation.
+
+Validation / acceptance: native 60Hz replay twice, known Idle/Run/Attack/exit/loop/nonloop/blend weights and pending command consumption; Sprite and actual Skeleton CPU fixtures
+without visibility-dependent snapshot data; wrong/missing parameter/motion/event negatives and repaired replay; Scene/Stop/disable/reload/entity-generation reuse and overflow.
+Actual C# MCP gameplay.step/snapshot/assert replay on own project/runtime/session through task/Desktop lock, not only native public pipe.
+Batch source/fixtures/static checks first, then one coordinated necessary wrapper/build-debug affected-target batch. Preserve M1 original-source passes/failures without rerun.
+Rollback is an owner-approved revert of the eventual shared bundle plus corresponding domain API/test delta, never reset/stash/clean or manual generated edits.
+Exact shared commit/parent/provenance, approved predicate schemas and native event payload fields: pending Integration review before application.
+
+IR010 fixture/source clarification: two new domain targets are prepared: AnimationRuntimeSmoke (Engine only) and AnimationRuntimeAutomationSmoke using existing vfx_authoring_sources closure. Test/AnimationRuntimeFixture.h is shared only between these S2 fixtures. Schema/limits are documented in m2-runtime-api.md. Both are NOT_RUN; no CMake hunk applied locally.
+
+IR010 Integration coordination (2026-12-05): architecture/signatures acknowledged; no shared SHA yet. Per-assert identity keys are run_id/scene_guid/step_index/scene_revision. Shared wrapper requires units for animation_time (s for *_seconds, unitless for normalized/phase), validates then strips them before domain Assert. No new control RPC; use real ScriptAnimator/input. No build before exact source-only checkpoint/shared delivery.

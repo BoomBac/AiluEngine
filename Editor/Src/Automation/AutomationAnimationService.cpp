@@ -1,5 +1,8 @@
 #include "Automation/AutomationAnimationService.h"
 #include "Animation/AnimationAuthoring.h"
+#include "Animation/AnimationSystem.h"
+#include "Automation/AutomationJson.h"
+#include "Scene/Scene.h"
 #include "Assets/Asset.h"
 #include "Assets/AssetRegistry.h"
 #include "Automation/AutomationReadModel.h"
@@ -594,6 +597,11 @@ namespace Ailu::Editor
             method._run_mode = patch ? EAutomationRunMode::kEdit : EAutomationRunMode::kAny;
             method._input_schema.AddParam("asset_guid", "Stable GUID (exclusive with asset_path).", EAutomationValueType::kGuid);
             method._input_schema.AddParam("asset_path", "Registered URI (exclusive with asset_guid).", EAutomationValueType::kString);
+            if (StringView(name) == "animation.inspect")
+            {
+                method._input_schema.AddParam("entity_guid", "Runtime Animator entity (exclusive with asset identity).", EAutomationValueType::kGuid);
+                method._input_schema.AddParam("scene_guid", "Required exact Scene identity for entity inspection.", EAutomationValueType::kGuid);
+            }
             if (patch)
             {
                 method._input_schema.AddParam("expected_revision", "Inspected edit revision.", EAutomationValueType::kInteger, true);
@@ -603,7 +611,12 @@ namespace Ailu::Editor
             registry.Register(name, std::move(method), std::move(handler));
         };
         add("animation.inspect", EAutomationPermission::kReadOnly, Inspect, false);
-        add("animation.validate", EAutomationPermission::kReadOnly, Inspect, false);
+        add("animation.validate", EAutomationPermission::kReadOnly, [](EditorAutomationContext &context, const Body &arguments)
+        {
+            if (arguments.contains("entity_guid") || arguments.contains("scene_guid"))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "animation.validate accepts authored asset identity only.");
+            return Inspect(context, arguments);
+        }, false);
         add("animation.patch", EAutomationPermission::kDestructiveWrite, Patch, true);
     }
 
@@ -641,6 +654,20 @@ namespace Ailu::Editor
         try
         {
             MainThread();
+            if (arguments.contains("entity_guid"))
+            {
+                Fields(arguments, {"entity_guid", "scene_guid"});
+                const auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                if (scene == nullptr || scene->AssetGuid() != Identity(Required(arguments, "scene_guid")))
+                    return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "Runtime inspection requires the actual active Scene identity.");
+                const auto result = Snapshot(scene, {{"entity_guids", Value(Array{Required(arguments, "entity_guid")})}, {"max_items", Value(1u)}});
+                if (!result._success)
+                    return result;
+                Body data = result._data.AsObject();
+                data.emplace("scene_guid", Value(scene->AssetGuid().ToString()));
+                data.emplace("scene_revision", Value(scene->EditRevision()));
+                return AutomationResult::Ok(std::move(data));
+            }
             Fields(arguments, {"asset_guid", "asset_path"});
             return InspectAsset(*FindAsset(arguments));
         }
@@ -969,6 +996,299 @@ namespace Ailu::Editor
             if (!resources.PublishEditedAsset(asset, candidate, expected_revision, snapshot_revision, error, Dependencies(*candidate)))
                 return AutomationResult::Fail("asset_conflict", error);
             return InspectAsset(*asset);
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+}
+
+
+namespace Ailu::Editor
+{
+    namespace
+    {
+        const ECS::AnimationSystem *RuntimeSystem(const SceneManagement::Scene *scene)
+        {
+            if (scene != nullptr)
+                for (const auto &system : scene->GetRegister().SystemView())
+                    if (system != nullptr && system->GetSystemTypeId() == ECS::AnimationSystem::StaticSystemTypeId())
+                        return static_cast<const ECS::AnimationSystem *>(system.get());
+            return nullptr;
+        }
+
+        Guid RuntimeEntityGuid(const Value &value)
+        {
+            if (!value.IsString() || value.AsString().size() != 36u)
+                throw InvalidInput("entity_guid", "Expected a complete persistent entity GUID.");
+            return Identity(value);
+        }
+
+        Value RuntimeVector(const Vector3f &value)
+        {
+            return Value(Array{Value(value.x), Value(value.y), Value(value.z)});
+        }
+
+        Body RuntimeValue(const AnimationRuntimeSnapshot &snapshot, const Guid &guid)
+        {
+            Body out{{"entity_guid", Value(guid.ToString())}, {"source", Value("runtime")}, {"available", Value(snapshot._available)},
+                {"reason", Value(snapshot._reason)}, {"mode", Value(snapshot._direct_clip ? "direct_clip" : "controller")},
+                {"asset_guid", Value(snapshot._source.ToString())}, {"bound_asset_revision", Value(snapshot._bound_asset_revision)},
+                {"current_asset_revision", Value(snapshot._current_asset_revision)}, {"stale_asset", Value(snapshot._stale_asset)},
+                {"truncated", Value(snapshot._truncated)}, {"current_state", Value(snapshot._current_state)}, {"next_state", Value(snapshot._next_state)},
+                {"state_seconds", Value(snapshot._state_seconds)}, {"next_state_seconds", Value(snapshot._next_state_seconds)},
+                {"motion_duration_seconds", Value(snapshot._motion_duration_seconds)}, {"normalized_unwrapped", Value(snapshot._normalized_unwrapped)},
+                {"exit_normalized", Value(snapshot._exit_normalized)}, {"phase", Value(snapshot._phase)}, {"loop", Value(snapshot._loop)},
+                {"speed", Value(snapshot._speed)}, {"pending_commands", Value(snapshot._pending_commands)},
+                {"binding_valid", Value(snapshot._binding_valid)}, {"sprite_guid", Value(snapshot._sprite.ToString())},
+                {"sprite_bound", Value(snapshot._sprite_bound)}, {"observation_available", Value(snapshot._observation_available)}};
+            out.emplace("transition", Value(Body{{"active", Value(snapshot._in_transition)},
+                {"elapsed_seconds", Value(snapshot._transition_elapsed_seconds)}, {"duration_seconds", Value(snapshot._transition_duration_seconds)},
+                {"progress", Value(snapshot._transition_progress)}}));
+            out.emplace("root_motion", Value(Body{{"evaluated", Value(snapshot._root_motion_evaluated)},
+                {"consumed", Value(snapshot._root_motion_consumed)}, {"applied", Value(snapshot._root_motion_applied)},
+                {"mode", Value(static_cast<u32>(snapshot._root_motion_mode))}, {"translation", RuntimeVector(snapshot._root_motion._translation)},
+                {"rotation", Value(Array{Value(snapshot._root_motion._rotation.x), Value(snapshot._root_motion._rotation.y),
+                    Value(snapshot._root_motion._rotation.z), Value(snapshot._root_motion._rotation.w)})}}));
+            Array parameters, motions, bindings, diagnostics, transitions;
+            for (const auto &parameter : snapshot._parameters)
+            {
+                const char *type = parameter._type == EAnimationParameterType::kFloat ? "float" :
+                    parameter._type == EAnimationParameterType::kInt ? "int" : parameter._type == EAnimationParameterType::kBool ? "bool" : "trigger";
+                Value value = parameter._type == EAnimationParameterType::kFloat ? Value(parameter._float_value) :
+                    parameter._type == EAnimationParameterType::kInt ? Value(static_cast<i64>(parameter._int_value)) : Value(parameter._bool_value);
+                parameters.emplace_back(Body{{"name", Value(parameter._name)}, {"type", Value(type)}, {"value", std::move(value)}});
+            }
+            for (const auto &motion : snapshot._motions)
+                motions.emplace_back(Body{{"clip_guid", Value(motion._sample._clip.ToString())}, {"weight", Value(motion._sample._weight)},
+                    {"resolved", Value(motion._resolved)}, {"skeleton_guid", Value(motion._skeleton.ToString())},
+                    {"duration_seconds", Value(motion._duration_seconds)}, {"sample_seconds", Value(motion._sample_seconds)},
+                    {"evaluated_asset_revision", Value(motion._evaluated_asset_revision)}, {"current_asset_revision", Value(motion._current_asset_revision)},
+                    {"normalized_unwrapped", Value(motion._normalized_unwrapped)}, {"phase", Value(motion._phase)},
+                    {"loop", Value(motion._sample._loop)}, {"sprite_track", Value(motion._sprite_track)}});
+            for (const auto &binding : snapshot._bindings)
+                bindings.emplace_back(Body{{"skeleton_guid", Value(binding._skeleton.ToString())}, {"joint_count", Value(binding._joint_count)},
+                    {"consumer_count", Value(binding._consumer_count)}, {"unbound_tracks", Value(binding._unbound_tracks)}});
+            for (const auto &code : snapshot._diagnostics)
+                diagnostics.emplace_back(Body{{"code", Value(code)}, {"severity", Value("warning")},
+                    {"message", Value(code)}, {"target", Value(guid.ToString())}});
+            if (!snapshot._available && !snapshot._reason.empty())
+                diagnostics.emplace_back(Body{{"code", Value(snapshot._reason)}, {"severity", Value("error")},
+                    {"message", Value(snapshot._reason)}, {"target", Value(guid.ToString())}});
+            for (const auto &transition : snapshot._observation._transitions)
+            {
+                Array conditions;
+                for (const auto &condition : transition._conditions)
+                    conditions.emplace_back(Body{{"parameter", Value(condition._name)}, {"matched", Value(condition._matched)}});
+                transitions.emplace_back(Body{{"from", Value(transition._from_name)}, {"to", Value(transition._to_name)},
+                    {"any_state", Value(transition._any_state)}, {"selected", Value(transition._selected)},
+                    {"reason", Value(transition._reason)}, {"conditions", Value(std::move(conditions))}});
+            }
+            out.emplace("parameters", Value(std::move(parameters)));
+            out.emplace("motions", Value(std::move(motions)));
+            out.emplace("bindings", Value(std::move(bindings)));
+            out.emplace("diagnostics", Value(std::move(diagnostics)));
+            out.emplace("transition_observation", Value(Body{{"available", Value(snapshot._observation_available)},
+                {"reason", Value(snapshot._observation._reason)}, {"truncated", Value(snapshot._observation._truncated)},
+                {"later_candidates_not_evaluated", Value(snapshot._observation._later_candidates_not_evaluated)},
+                {"candidates", Value(std::move(transitions))}}));
+            return out;
+        }
+    }
+
+    AutomationResult AutomationAnimationService::Snapshot(const SceneManagement::Scene *scene, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"entity_guids", "max_items"});
+            const auto limit_it = arguments.find("max_items");
+            const u64 limit = limit_it == arguments.end() ? 64u : Unsigned(limit_it->second);
+            if (limit == 0u || limit > 128u)
+                throw InvalidInput("max_items", "Expected integer1..128.");
+            Vector<Guid> selectors;
+            const auto selected = arguments.find("entity_guids");
+            if (selected != arguments.end())
+            {
+                if (!selected->second.IsArray() || selected->second.AsArray().size() > 128u)
+                    throw InvalidInput("entity_guids", "Expected at most128 complete entity GUIDs.");
+                for (const auto &value : selected->second.AsArray())
+                {
+                    const auto guid = RuntimeEntityGuid(value);
+                    if (std::find(selectors.begin(), selectors.end(), guid) != selectors.end())
+                        throw InvalidInput("entity_guids", "Duplicate entity selector.");
+                    selectors.push_back(guid);
+                }
+            }
+            Body out{{"source", Value("runtime")}, {"available", Value(scene != nullptr)}, {"reason", Value(scene == nullptr ? "not_ready" : "")}};
+            Array animators, diagnostics;
+            bool truncated = false;
+            size_t response_bytes = 0u;
+            bool response_full = false;
+            const auto *system = RuntimeSystem(scene);
+            out["available"] = Value(scene != nullptr && system != nullptr);
+            out["reason"] = Value(scene == nullptr || system == nullptr ? "not_ready" : "");
+            const auto append = [&](const Guid &guid)
+            {
+                if (animators.size() >= limit || response_full)
+                {
+                    truncated = true;
+                    return;
+                }
+                AnimationRuntimeSnapshot snapshot;
+                snapshot._reason = "animation_system_not_ready";
+                const auto entity = scene->FindEntity(guid);
+                if (system != nullptr)
+                    snapshot = system->ReadSnapshot(scene->GetRegister(), entity);
+                if (entity == ECS::kInvalidEntity || scene->IsEntityPendingDelete(entity))
+                {
+                    snapshot._available = false;
+                    snapshot._reason = "entity_missing_or_pending_delete";
+                }
+                truncated = truncated || snapshot._truncated;
+                Value candidate(RuntimeValue(snapshot, guid));
+                const auto bytes = AutomationJson::Write(candidate).size();
+                if (bytes > 256u * 1024u - response_bytes)
+                {
+                    response_full = true;
+                    truncated = true;
+                    return;
+                }
+                response_bytes += bytes;
+                animators.push_back(std::move(candidate));
+            };
+            if (scene != nullptr)
+            {
+                if (selected != arguments.end())
+                    for (const auto &guid : selectors)
+                        append(guid);
+                else
+                    for (const auto entity : scene->EntityView())
+                        if (scene->GetRegister().GetComponent<ECS::AnimatorComponent>(entity) != nullptr)
+                            if (const auto *guid = scene->FindEntityGuid(entity); guid != nullptr)
+                                append(*guid);
+            }
+            out.emplace("animators", Value(std::move(animators)));
+            out.emplace("diagnostics", Value(std::move(diagnostics)));
+            out.emplace("truncated", Value(truncated));
+            return AutomationResult::Ok(std::move(out));
+        }
+        catch (const InvalidInput &input)
+        {
+            return Invalid(input);
+        }
+    }
+
+    AutomationResult AutomationAnimationService::Assert(const SceneManagement::Scene *scene, const Body &arguments)
+    {
+        try
+        {
+            MainThread();
+            Fields(arguments, {"type", "entity_guid", "state", "slot", "name", "value", "tolerance", "min", "max", "field", "clip_guid",
+                "run_id", "scene_guid", "step_index", "scene_revision"});
+            const String type = Text(Required(arguments, "type"));
+            const Guid guid = RuntimeEntityGuid(Required(arguments, "entity_guid"));
+            const auto *system = RuntimeSystem(scene);
+            AnimationRuntimeSnapshot snapshot;
+            snapshot._reason = "not_ready";
+            if (scene != nullptr && system != nullptr)
+                snapshot = system->ReadSnapshot(scene->GetRegister(), scene->FindEntity(guid));
+            Body result{{"type", Value(type)}, {"entity_guid", Value(guid.ToString())}, {"passed", Value(false)},
+                {"actual", Value(RuntimeValue(snapshot, guid))}, {"message", Value(snapshot._reason)}};
+            if (!snapshot._available || snapshot._stale_asset || snapshot._truncated || scene->IsEntityPendingDelete(snapshot._entity))
+                return AutomationResult::Ok(std::move(result));
+            bool passed = false;
+            const auto tolerance = [&]()
+            {
+                const f32 value = Number(arguments, "tolerance", 0.0f);
+                if (value < 0.0f)
+                    throw InvalidInput("tolerance", "Tolerance must be finite and nonnegative.");
+                return value;
+            };
+            const auto range = [&](f32 actual)
+            {
+                const f32 low = Number(Required(arguments, "min"));
+                const f32 high = Number(Required(arguments, "max"));
+                if (low > high)
+                    throw InvalidInput("min", "Range must be ordered.");
+                return std::isfinite(actual) && actual >= low && actual <= high;
+            };
+            if (type == "animation_state")
+            {
+                const String slot = arguments.contains("slot") ? Text(arguments.at("slot")) : "current";
+                if (slot != "current" && slot != "next")
+                    throw InvalidInput("slot", "Expected current or next.");
+                passed = !snapshot._direct_clip && Text(Required(arguments, "state")) == (slot == "current" ? snapshot._current_state : snapshot._next_state);
+            }
+            else if (type == "animation_parameter")
+            {
+                const String name = Text(Required(arguments, "name"));
+                const Value &value = Required(arguments, "value");
+                for (const auto &parameter : snapshot._parameters)
+                {
+                    if (parameter._name != name)
+                        continue;
+                    if (parameter._type == EAnimationParameterType::kFloat)
+                        passed = std::abs(parameter._float_value - Number(value)) <= tolerance();
+                    else if (parameter._type == EAnimationParameterType::kInt)
+                    {
+                        if (!value.IsInt() || arguments.contains("tolerance"))
+                            throw InvalidInput("value", "Int parameter requires exact integer and no tolerance.");
+                        passed = value.AsInt() == parameter._int_value;
+                    }
+                    else
+                    {
+                        if (!value.IsBool() || arguments.contains("tolerance"))
+                            throw InvalidInput("value", "Bool/trigger parameter requires boolean and no tolerance.");
+                        passed = value.AsBool() == parameter._bool_value;
+                    }
+                    break;
+                }
+            }
+            else if (type == "animation_transition")
+            {
+                if (Number(Required(arguments, "min")) < 0.0f || Number(Required(arguments, "max")) > 1.0f)
+                    throw InvalidInput("min", "Transition bounds must be within normalized0..1.");
+                passed = snapshot._in_transition && range(snapshot._transition_progress);
+            }
+            else if (type == "animation_motion_weight")
+            {
+                const Guid clip = Identity(Required(arguments, "clip_guid"));
+                f32 weight = 0.0f;
+                bool found = false;
+                for (const auto &motion : snapshot._motions)
+                    if (motion._sample._clip == clip)
+                    {
+                        found = true;
+                        weight += motion._sample._weight;
+                    }
+                passed = found && std::abs(weight - Number(Required(arguments, "value"))) <= tolerance();
+            }
+            else if (type == "animation_binding_valid")
+                passed = snapshot._binding_valid == Boolean(arguments, "value", true);
+            else if (type == "animation_time")
+            {
+                const String field = Text(Required(arguments, "field"));
+                if (field == "state_seconds")
+                    passed = range(snapshot._state_seconds);
+                else if (field == "motion_duration_seconds")
+                    passed = range(snapshot._motion_duration_seconds);
+                else if (field == "normalized_unwrapped")
+                    passed = range(snapshot._normalized_unwrapped);
+                else if (field == "phase")
+                    passed = range(snapshot._phase);
+                else if (field == "exit_normalized")
+                    passed = range(snapshot._exit_normalized);
+                else
+                    throw InvalidInput("field", "Unknown animation time field.");
+            }
+            else
+                throw InvalidInput("type", "Unknown animation assertion type.");
+            result["passed"] = Value(passed);
+            result["expected"] = Value(CopyValue(Value(arguments)));
+            result["message"] = Value(passed ? "" : "Animation predicate did not match the complete current runtime values.");
+            return AutomationResult::Ok(std::move(result));
         }
         catch (const InvalidInput &input)
         {

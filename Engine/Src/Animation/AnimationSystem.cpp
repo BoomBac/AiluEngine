@@ -1,6 +1,8 @@
 #include "Animation/AnimationSystem.h"
 
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/Application.h"
+#include "Assets/Asset.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Scene/Component.h"
@@ -116,18 +118,42 @@ namespace Ailu::ECS
             return {};
         RootMotionDelta result = runtime_iter->second._root_motion;
         runtime_iter->second._root_motion = {};
+        runtime_iter->second._root_motion_consumed = true;
         return result;
     }
 
     void AnimationSystem::ApplyCommands(Entity entity, AnimationInstance &instance, AnimatorComponent &animator,
-                                         const AnimationControllerAsset &controller_asset)
+                                         const AnimationControllerAsset &controller_asset, bool observe)
     {
+        auto &diagnostics = _animator_runtimes.at(entity)._command_diagnostics;
+        diagnostics.clear();
         const auto commands_iter = _pending_commands.find(entity);
         if (commands_iter == _pending_commands.end())
             return;
 
         for (const ParameterCommand &command : commands_iter->second)
         {
+            if (observe && diagnostics.size() < 128u)
+            {
+                if (command._type == EParameterCommandType::kPlayState)
+                {
+                    if (command._state >= controller_asset.States().size())
+                        diagnostics.push_back("unknown_state_command");
+                }
+                else if (command._parameter >= controller_asset.Parameters().size())
+                    diagnostics.push_back("unknown_parameter_command");
+                else
+                {
+                    const auto actual = controller_asset.Parameters()[command._parameter]._type;
+                    const auto expected = command._type == EParameterCommandType::kFloat ? EAnimationParameterType::kFloat :
+                        command._type == EParameterCommandType::kInt ? EAnimationParameterType::kInt :
+                        command._type == EParameterCommandType::kBool ? EAnimationParameterType::kBool : EAnimationParameterType::kTrigger;
+                    if (actual != expected)
+                        diagnostics.push_back("parameter_command_type_mismatch");
+                    if (command._type == EParameterCommandType::kFloat && !std::isfinite(command._float_value))
+                        diagnostics.push_back("invalid_parameter_value");
+                }
+            }
             switch (command._type)
             {
             case EParameterCommandType::kFloat:
@@ -222,6 +248,9 @@ namespace Ailu::ECS
             _skinning_system = MakeScope<SkinningSystem>();
         _skinning_system->BeginFrame();
         _event_queue.Clear();
+        ++_update_serial;
+        _updating = true;
+        const bool observe = _on_observed_events.HasSubscribers();
         const f32 dt = delta_time * TimeMgr::s_time_scale;
 
         for (const Entity entity : _entities)
@@ -262,6 +291,9 @@ namespace Ailu::ECS
                     _animation_instances.Destroy(animator->_instance);
                 animator->_instance = kInvalidAnimationInstanceHandle;
                 animator->_started = animator->_play_on_awake;
+                runtime._evaluation_serial = 0u;
+                runtime._instance = kInvalidAnimationInstanceHandle;
+                runtime._source_snapshot.reset();
                 _controller_ids[entity] = source_id;
                 _controller_assets.erase(entity);
                 _controllers.erase(entity);
@@ -321,9 +353,19 @@ namespace Ailu::ECS
             if (_controller_assets[entity] == nullptr)
                 continue;
 
+            if (runtime._source_snapshot == nullptr)
+            {
+                if (const Asset *asset = ResourceMgr::Get().GetAsset(source_id); asset != nullptr)
+                {
+                    runtime._source_snapshot = asset->_p_obj;
+                    runtime._bound_asset_revision = asset->GetRevision();
+                }
+                runtime._source = source_id;
+            }
             const AnimationControllerAsset &controller_asset = *_controller_assets[entity];
             if (animator->_instance == kInvalidAnimationInstanceHandle)
                 animator->_instance = _animation_instances.Create(controller_asset);
+            runtime._instance = animator->_instance;
             AnimationInstance *instance = _animation_instances.Get(animator->_instance);
             if (instance == nullptr)
                 continue;
@@ -332,7 +374,7 @@ namespace Ailu::ECS
             controller.SetAsset(&controller_asset);
             {
                 PROFILE_BLOCK_CPU("AnimationSystem::ApplyCommands")
-                ApplyCommands(entity, *instance, *animator, controller_asset);
+                ApplyCommands(entity, *instance, *animator, controller_asset, observe);
             }
             if (!animator->_started)
                 continue;
@@ -416,15 +458,26 @@ namespace Ailu::ECS
 
             {
                 PROFILE_BLOCK_CPU("AnimationSystem::ControllerUpdateAndEvaluate")
-                controller.Update(*instance, dt);
+                controller.Update(*instance, dt, observe ? &runtime._observation : nullptr);
                 runtime._evaluation = controller.Evaluate(*instance);
                 runtime._evaluation._root_motion_mode = animator->_root_motion_mode;
                 runtime._root_motion = {};
+                runtime._root_motion_consumed = false;
+                runtime._root_motion_evaluated = false;
+                runtime._root_motion_applied = false;
+                runtime._sprite_bound = false;
+                runtime._evaluation_serial = _update_serial;
+                runtime._observed = observe;
             }
             {
                 PROFILE_BLOCK_CPU("AnimationSystem::ResolveEvaluationClips")
                 for (u8 sample_index = 0u; sample_index < runtime._evaluation._sample_count; ++sample_index)
-                    ResolveClip(runtime._evaluation._samples[sample_index]._clip);
+                {
+                    const Guid &guid = runtime._evaluation._samples[sample_index]._clip;
+                    runtime._evaluated_clips[sample_index] = ResolveClipSnapshot(guid);
+                    const Asset *asset = ResourceMgr::Get().GetAsset(guid);
+                    runtime._clip_revisions[sample_index] = asset != nullptr ? asset->GetRevision() : 0u;
+                }
             }
 
             const auto collect_state_events = [&](u16 state_index, f32 previous_time, f32 current_time,
@@ -444,7 +497,18 @@ namespace Ailu::ECS
                                            state._loop);
                     for (const auto &event : _event_scratch)
                         if (event._kind == EAnimationEventKind::kGameplay || allow_cosmetic)
-                            _event_queue.Push(AnimationEventMessage{entity, event._event_id, event._kind});
+                        {
+                            AnimationEventMessage message{entity, event._event_id, event._kind};
+                            if (observe)
+                            {
+                                message._clip = state._motion._asset;
+                                message._state = use_direct_clip || state._name.size() > 256u ? String{} : state._name;
+                                message._key_seconds = event._time;
+                                message._sample_seconds = current_time * speed;
+                                message._provenance_available = state._name.size() <= 256u;
+                            }
+                            _event_queue.Push(message);
+                        }
                     return;
                 }
 
@@ -488,7 +552,18 @@ namespace Ailu::ECS
                     const bool dominant = current_sample._weight >= dominant_weight;
                     for (const auto &event : _event_scratch)
                         if (event._kind == EAnimationEventKind::kGameplay || (allow_cosmetic && dominant))
-                            _event_queue.Push(AnimationEventMessage{entity, event._event_id, event._kind});
+                        {
+                            AnimationEventMessage message{entity, event._event_id, event._kind};
+                            if (observe)
+                            {
+                                message._clip = current_sample._clip;
+                                message._state = use_direct_clip || state._name.size() > 256u ? String{} : state._name;
+                                message._key_seconds = event._time;
+                                message._sample_seconds = current_sample_time;
+                                message._provenance_available = state._name.size() <= 256u;
+                            }
+                            _event_queue.Push(message);
+                        }
                 }
             };
 
@@ -597,6 +672,7 @@ namespace Ailu::ECS
                         {
                             runtime._root_motion = evaluation_result._root_motion;
                             root_motion_output_set = true;
+                            runtime._root_motion_evaluated = true;
                         }
                         group._pose.GetMatrixPalette(group._global_pose_palette);
                     }
@@ -666,6 +742,7 @@ namespace Ailu::ECS
                         runtime._root_motion._rotation * current._rotation);
                     transform->SetLocalPosition(position);
                     transform->SetLocalRotation(rotation);
+                    runtime._root_motion_applied = true;
                 }
             }
 
@@ -680,7 +757,7 @@ namespace Ailu::ECS
                     if (clip != nullptr)
                         sprite_binding.Resolve(clip_id, clip);
                 }
-                sprite_binding.Evaluate(runtime._evaluation, *sprite_renderer);
+                runtime._sprite_bound = sprite_binding.Evaluate(runtime._evaluation, *sprite_renderer);
             }
         }
 
@@ -689,7 +766,17 @@ namespace Ailu::ECS
             for (auto runtime_iter = _animator_runtimes.begin(); runtime_iter != _animator_runtimes.end();)
             {
                 if (!_entities.contains(runtime_iter->first))
+                {
+                    const Entity entity = runtime_iter->first;
+                    _animation_instances.Destroy(runtime_iter->second._instance);
+                    _controllers.erase(entity);
+                    _controller_assets.erase(entity);
+                    _controller_ids.erase(entity);
+                    _blend_space_assets.erase(entity);
+                    _sprite_bindings.erase(entity);
+                    _pending_commands.erase(entity);
                     runtime_iter = _animator_runtimes.erase(runtime_iter);
+                }
                 else
                     ++runtime_iter;
             }
@@ -710,8 +797,232 @@ namespace Ailu::ECS
                     ++pose_iter;
             }
         }
+        _updating = false;
+        // Observer only copies this completed CPU value batch. It must not mutate Scene or re-enter Update.
+        if (observe)
+            _on_observed_events.Invoke(_event_queue.Events());
     }
 
+
+    AnimationRuntimeSnapshot AnimationSystem::ReadSnapshot(const Register &registry, Entity entity) const
+    {
+        AnimationRuntimeSnapshot out;
+        out._entity = entity;
+        const auto unavailable = [&](const char *reason)
+        {
+            out._reason = reason;
+            return out;
+        };
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+            return unavailable("owner_thread_required");
+        if (_updating)
+            return unavailable("evaluation_in_progress");
+        if (!registry.IsAlive(entity) || !_entities.contains(entity))
+            return unavailable("animator_not_found");
+        const auto *animator = registry.GetComponent<AnimatorComponent>(entity);
+        if (animator == nullptr)
+            return unavailable("animator_not_found");
+        out._direct_clip = animator->_controller.IsEmpty();
+        out._source = out._direct_clip ? animator->_clip : animator->_controller;
+        if (!std::isfinite(animator->_speed))
+            return unavailable("invalid_runtime_numeric");
+        out._speed = animator->_speed;
+        if (const auto commands = _pending_commands.find(entity); commands != _pending_commands.end())
+            out._pending_commands = static_cast<u32>(commands->second.size());
+        if (!registry.IsEntityEnabled(entity) || !registry.IsComponentEnabled<AnimatorComponent>(entity))
+            return unavailable("disabled");
+        if (out._source.IsEmpty())
+            return unavailable("missing_source");
+        const auto runtime_it = _animator_runtimes.find(entity);
+        const auto controller_it = _controller_assets.find(entity);
+        if (runtime_it == _animator_runtimes.end() || controller_it == _controller_assets.end() || controller_it->second == nullptr)
+            return unavailable("source_not_ready");
+        const auto &runtime = runtime_it->second;
+        const auto &controller = *controller_it->second;
+        const auto *instance = _animation_instances.Get(animator->_instance);
+        if (instance == nullptr || !instance->_initialized)
+            return unavailable("not_initialized");
+        if (!animator->_started)
+            return unavailable("not_started");
+        if (runtime._source != out._source || runtime._evaluation_serial == 0u || runtime._evaluation_serial != _update_serial)
+            return unavailable("evaluation_stale");
+        out._bound_asset_revision = runtime._bound_asset_revision;
+        if (const Asset *asset = ResourceMgr::Get().GetAsset(out._source); asset != nullptr)
+        {
+            out._current_asset_revision = asset->GetRevision();
+            out._stale_asset = asset->_p_obj.get() != runtime._source_snapshot.get() || asset->GetRevision() != runtime._bound_asset_revision;
+        }
+        else
+            out._stale_asset = true;
+        if (instance->_current_state >= controller.States().size())
+            return unavailable("invalid_state");
+        const auto &state = controller.States()[instance->_current_state];
+        if (!std::isfinite(instance->_state_time) || !std::isfinite(instance->_next_state_time) || !std::isfinite(state._speed) ||
+            !std::isfinite(instance->_speed) || !std::isfinite(instance->_current_motion_duration) ||
+            !std::isfinite(instance->_transition_time) || !std::isfinite(instance->_transition_duration))
+            return unavailable("invalid_runtime_numeric");
+        const auto bounded_name = [&](const String &name)
+        {
+            out._truncated = out._truncated || name.size() > 256u;
+            return name.size() <= 256u ? name : String{};
+        };
+        if (!out._direct_clip && std::count_if(controller.States().begin(), controller.States().end(),
+            [&](const auto &candidate) { return candidate._name == state._name; }) != 1)
+            return unavailable("ambiguous_current_state");
+        out._current_state = out._direct_clip ? String{} : bounded_name(state._name);
+        if (!out._direct_clip && instance->_next_state < controller.States().size())
+            out._next_state = bounded_name(controller.States()[instance->_next_state]._name);
+        out._state_seconds = instance->_state_time;
+        out._next_state_seconds = instance->_next_state_time;
+        out._motion_duration_seconds = instance->_current_motion_duration;
+        out._loop = state._loop;
+        const auto phase = [](f32 normalized, bool loop)
+        {
+            return loop ? normalized - std::floor(normalized) : std::clamp(normalized, 0.0f, 1.0f);
+        };
+        if (out._motion_duration_seconds > 0.0f)
+        {
+            out._exit_normalized = out._state_seconds / out._motion_duration_seconds;
+            out._normalized_unwrapped = out._state_seconds * state._speed * instance->_speed / out._motion_duration_seconds;
+            out._phase = phase(out._normalized_unwrapped, out._loop);
+        }
+        out._in_transition = instance->_in_transition;
+        out._transition_elapsed_seconds = instance->_transition_time;
+        out._transition_duration_seconds = instance->_transition_duration;
+        out._transition_progress = out._in_transition && out._transition_duration_seconds > 0.0f ?
+            std::clamp(out._transition_elapsed_seconds / out._transition_duration_seconds, 0.0f, 1.0f) : 0.0f;
+        if (!std::isfinite(out._normalized_unwrapped) || !std::isfinite(out._phase) || !std::isfinite(out._exit_normalized))
+        {
+            out._exit_normalized = 0.0f;
+            out._normalized_unwrapped = 0.0f;
+            out._phase = 0.0f;
+            return unavailable("invalid_runtime_numeric");
+        }
+        const auto &root = runtime._root_motion;
+        if (!std::isfinite(root._translation.x) || !std::isfinite(root._translation.y) || !std::isfinite(root._translation.z) ||
+            !std::isfinite(root._rotation.x) || !std::isfinite(root._rotation.y) || !std::isfinite(root._rotation.z) || !std::isfinite(root._rotation.w))
+            return unavailable("invalid_runtime_numeric");
+        out._root_motion = runtime._root_motion;
+        out._root_motion_mode = animator->_root_motion_mode;
+        out._root_motion_consumed = runtime._root_motion_consumed;
+        out._root_motion_evaluated = runtime._root_motion_evaluated;
+        out._root_motion_applied = runtime._root_motion_applied;
+        out._diagnostics = runtime._command_diagnostics;
+        out._observation_available = runtime._observed;
+        if (runtime._observed)
+        {
+            out._observation = runtime._observation;
+            out._truncated = out._truncated || out._observation._truncated;
+        }
+        out._truncated = out._truncated || controller.Parameters().size() > 128u;
+        for (size_t index = 0u; index < controller.Parameters().size() && index < 128u; ++index)
+        {
+            const auto &parameter = controller.Parameters()[index];
+            if (index >= instance->_float_parameters.size() || index >= instance->_int_parameters.size() ||
+                index >= instance->_bool_parameters.size() || index >= instance->_triggers.size())
+                return unavailable("parameter_storage_invalid");
+            if (std::any_of(out._parameters.begin(), out._parameters.end(), [&](const auto &value) { return value._name == parameter._name; }))
+                return unavailable("ambiguous_parameter");
+            AnimationParameterSnapshot value;
+            value._name = bounded_name(parameter._name);
+            value._type = parameter._type;
+            if (parameter._type == EAnimationParameterType::kFloat && !std::isfinite(instance->_float_parameters[index]))
+                return unavailable("invalid_runtime_numeric");
+            value._float_value = instance->_float_parameters[index];
+            value._int_value = instance->_int_parameters[index];
+            value._bool_value = parameter._type == EAnimationParameterType::kTrigger ?
+                instance->_triggers[index] != 0u : instance->_bool_parameters[index] != 0u;
+            out._parameters.push_back(std::move(value));
+        }
+        bool requires_sprite = false;
+        bool requires_skeleton = false;
+        bool resolved = runtime._evaluation._sample_count != 0u;
+        for (u8 index = 0u; index < runtime._evaluation._sample_count; ++index)
+        {
+            AnimationMotionSnapshot motion;
+            const auto &sample = runtime._evaluation._samples[index];
+            if (!std::isfinite(sample._time) || !std::isfinite(sample._weight))
+                return unavailable("invalid_runtime_numeric");
+            motion._sample = sample;
+            motion._evaluated_asset_revision = runtime._clip_revisions[index];
+            const auto &clip = runtime._evaluated_clips[index];
+            motion._resolved = clip != nullptr && std::isfinite(clip->Duration()) && clip->Duration() > 0.0f;
+            if (motion._resolved)
+            {
+                motion._skeleton = clip->SkeletonGuid();
+                motion._duration_seconds = clip->Duration();
+                motion._sprite_track = !clip->SpriteTrack().Empty();
+                motion._sample_seconds = motion._sample._normalized_time ? motion._sample._time * clip->Duration() : motion._sample._time;
+                motion._normalized_unwrapped = clip->Duration() > 0.0f ? motion._sample_seconds / clip->Duration() : 0.0f;
+                motion._phase = phase(motion._normalized_unwrapped, motion._sample._loop);
+                if (!std::isfinite(motion._sample_seconds) || !std::isfinite(motion._normalized_unwrapped) || !std::isfinite(motion._phase))
+                    return unavailable("invalid_runtime_numeric");
+                requires_sprite = requires_sprite || motion._sprite_track;
+                requires_skeleton = requires_skeleton || clip->Size() != 0u;
+                if (const Asset *asset = ResourceMgr::Get().GetAsset(motion._sample._clip); asset != nullptr)
+                {
+                    motion._current_asset_revision = asset->GetRevision();
+                    out._stale_asset = out._stale_asset || asset->_p_obj.get() != clip.get() || asset->GetRevision() != motion._evaluated_asset_revision;
+                }
+                else
+                    out._stale_asset = true;
+            }
+            resolved = resolved && motion._resolved;
+            out._motions.push_back(std::move(motion));
+        }
+        bool skeleton_bound = !runtime._skeleton_groups.empty();
+        for (const auto &[key, group] : runtime._skeleton_groups)
+        {
+            (void)key;
+            if (out._bindings.size() == 128u)
+            {
+                out._truncated = true;
+                break;
+            }
+            AnimationBindingSnapshot binding;
+            if (group._skeleton_asset != nullptr)
+            {
+                if (const Asset *asset = ResourceMgr::Get().GetLinkedAsset(group._skeleton_asset.get()); asset != nullptr)
+                    binding._skeleton = asset->GetGuid();
+                binding._joint_count = group._skeleton_asset->GetSkeleton().JointNum();
+            }
+            binding._consumer_count = static_cast<u32>(group._consumers.size());
+            for (u8 index = 0u; index < runtime._evaluation._sample_count; ++index)
+            {
+                const auto *clip = group._binding.FindClip(runtime._evaluation._samples[index]._clip);
+                if (clip == nullptr)
+                {
+                    ++binding._unbound_tracks;
+                    continue;
+                }
+                for (u32 track = 0u; track < clip->Size(); ++track)
+                    if (clip->GetIdAtIndex(track) >= binding._joint_count)
+                        ++binding._unbound_tracks;
+            }
+            skeleton_bound = skeleton_bound && binding._consumer_count != 0u && binding._unbound_tracks == 0u;
+            out._bindings.push_back(binding);
+        }
+        if (const auto *sprite = registry.GetComponent<SpriteRendererComponent>(entity); sprite != nullptr)
+            out._sprite = sprite->_sprite_guid;
+        out._sprite_bound = runtime._sprite_bound;
+        out._binding_valid = resolved && (!requires_sprite || out._sprite_bound) && (!requires_skeleton || skeleton_bound);
+        if (!resolved)
+            out._diagnostics.push_back("missing_motion");
+        if (out._stale_asset)
+            out._diagnostics.push_back("stale_asset_snapshot");
+        if (!out._binding_valid)
+            out._diagnostics.push_back("binding_unavailable_or_unbound_tracks");
+        if (out._speed == 0.0f)
+            out._diagnostics.push_back("speed_zero");
+        if (out._diagnostics.size() > 128u)
+        {
+            out._diagnostics.resize(128u);
+            out._truncated = true;
+        }
+        out._available = resolved && !out._stale_asset;
+        out._reason = !resolved ? "missing_motion" : out._stale_asset ? "stale_asset_snapshot" : "";
+        return out;
+    }
 
     void AnimationSystem::OnPushEntity(Entity entity)
     {

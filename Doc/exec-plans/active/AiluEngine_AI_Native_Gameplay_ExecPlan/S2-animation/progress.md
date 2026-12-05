@@ -1,25 +1,20 @@
-# Animation · Progress
+# Animation 路 Progress
 
 ## Current Milestone
 
-Current resume status supersedes the historical safe-stop instructions below: user explicitly resumed diagnosis and follow-up of S2-IR-009.
-Recovery checks PASS: branch/HEAD b84cd7cf, expected dirty only and empty index; manifests/preset hashes and baseline/S0 ancestry match;
-wrapper Check PASS; both shared -x origins also match stable patch-id. HANDOFF and old failures remain unchanged.
-S2-IR-009 APPROVED by Integration4514480e; shared f55190cf applied -x as local03f6c2d6 after provenance verification. Local wrapper Debug and public Recipe PASS97; M1 PASS by Integration451f71ca.
-New artifact runner collected full post-failure state before independent assertions: recipe-ir009-01 PASS97/exit0; original failures preserved.
-M1 is PASS (approved_shared_commit); no M2/M3 file was loaded. Prior passing evidence remains reusable for unaffected paths.
-
-
-**M1 · PASS (approved_shared_commit), 2026-12-05.** Integration final approval451f71ca accepts source03f6c2d6 and public Recipe PASS97; historical failures remain preserved.
-User resume is explicit. See [HANDOFF.md](HANDOFF.md) for the preserved stop checkpoint; IR009 approved delivery has now been applied and minimally validated. S2 holds no running Editor/build/test/MCP process.
-M2/M3 are NOT_STARTED; their milestone files have not been loaded.
+**M2 · IMPLEMENTING (2026-12-05), not PASS.** User explicitly authorized M2; M3 remains NOT_STARTED/unloaded.
+Resume checks: actual HEAD79a7774b521bc2aabc6af8e3d9f880dbec6f8f1d, only managed presets dirty, index empty;
+M1 source03f6c2d6 is ancestor, manifests/preset hashes match and wrapper Check PASS. M1 remains accepted by451f71ca.
+Native value snapshots/actual predicate observation/event provenance are being prepared in the S2 allowlist, no compile/test started.
+S2-IR-010 proposes exact shared Snapshot/Assert/run-owned event integration; shared code remains untouched pending Integration approval.
+Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2 implementation state is recorded below, not inferred from M1 receipts.
 
 ## Progress
 
 | Gate | Scope | State |
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
-| M2 | Runtime observation, events and assertions | NOT_STARTED |
+| M2 | Runtime observation, events and assertions | IMPLEMENTING; IR010 PROPOSED; validation NOT_RUN |
 | M3 | Preview/domain loop | NOT_STARTED |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
@@ -137,7 +132,7 @@ Check actual branch/HEAD/ancestry/status and exact shared approval/source contex
 Do not reset to S0, read another agent worktree, apply superseded glue, add -A, commit presets/logs/caches or enter M2 before M1 PASS.
 
 
-## IR009 owner validation · 2026-12-05 · PASS97 / M1 PASS
+## IR009 owner validation 路 2026-12-05 路 PASS97 / M1 PASS
 
 Source/compiled freeze `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`; shared origin f55190cf approved by4514480e.
 - One necessary wrapper/build-debug Engine+Editor increment PASS/exit0: `build-ir009-01-receipt.json`.
@@ -162,7 +157,7 @@ Source/compiled freeze `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`; shared origin
 Integration final M1 review451f71ca accepts these exact receipts and prior evidence: M1 PASS. M2/M3 remain NOT_STARTED/unloaded in this follow-up.
 
 
-## Final M1 gate / documentation freeze · 2026-12-05
+## Final M1 gate / documentation freeze 路 2026-12-05
 
 M1 PASS (approved_shared_commit) at compiled source03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a.
 Formal gate: `451f71cac70dc333fea37680b7b681042bc71ed1:integration-reviews/S2-M1.md`, final section.
@@ -172,3 +167,15 @@ prior passing domain/runtime/Script/lifecycle/closure evidence is retained at it
 Current source is clean; managed presets and own documentation are the only dirty files before the exact documentation-only commit.
 HANDOFF.md remains the original historical stop checkpoint. Old FAIL/NOT_RUN evidence is preserved verbatim, never retroactively promoted.
 This follow-up closes IR009 and M1. M2/M3 files have not been loaded and no implementation started in this turn; no merge/push or shared-independent edit.
+
+
+## M2 Progress / Decisions / Validation
+
+- Audit confirms AnimationSystem owns per-entity CPU evaluation and RootMotion; skinning output is separate. Snapshot reads only completed CPU values.
+- Events currently store hash IDs, not names; no reverse inference or format migration. Preserve actual loop/transition filtering and Lua dispatch.
+- Controller observations use actual predicate results; no new state machine. Sampling/trace collection is bounded and opt-in via run-owned observer.
+- Need exact shared commit for Session lifecycle/unified queue/Gameplay RPC dispatch and new native target. See S2-IR-010; no shared file changed locally.
+- All M2 static/build/native/MCP checks remain NOT_RUN except ongoing source review. Batch related implementation before necessary correctness validation.
+- Next: finish native/API/fixtures, static review; resolve Integration IR010 signatures and approved delivery; then coordinated minimum build/tests.
+
+M2 preparation checkpoint: native DTO/System/Controller observation + runtime service adapters and two real-system fixtures are source-prepared. Domain signatures acknowledged by Integration; shared bundle/CMake/Session approval pending. No M2 compiler/native/MCP result exists yet. API units/limits/provenance in m2-runtime-api.md; M3 remains unloaded. A preparation script default-codepage read failed on the API document; corrected with explicit UTF-8, without a product run.
