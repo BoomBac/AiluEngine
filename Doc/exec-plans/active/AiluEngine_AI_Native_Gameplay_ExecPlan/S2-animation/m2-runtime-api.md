@@ -91,3 +91,11 @@ and compares only evaluated current/next BlendSpace snapshot identity and origin
 Native and adapter fixtures include real129-command loss, component mutation between Update and Snapshot, and true PublishEditedAsset replacement
 with unchanged Controller/Clips, old weight refusal and a newly bound runtime using the independent revised weight oracle.
 These are prepared source/static checks only; no runtime PASS is implied. Existing control behavior, reload boundary and evaluator remain unchanged.
+
+
+## Current owner validation / source2ec26656
+
+Approved07155439 shared applied-x; independent wrapper Debug/native84/adapter55/animation16/Script13 all PASS.
+Real C# MCP main363checks/134calls, full including cleanup365/135 PASS; actual runtime inspection/step/nonadvance, two replays,
+11 expected negative assertions, samecaller exact stale token refusal, event ID strict schema and complete-history/lifecycle all recorded.
+See m2-acceptance.md and public-mcp-audit-01.json. Final Integration gate pending; original source-only NOT_RUN sections remain historical context.

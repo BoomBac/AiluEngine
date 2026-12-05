@@ -2,11 +2,16 @@
 
 ## Current Milestone
 
-**M2 · IMPLEMENTING (2026-12-05), not PASS.** User explicitly authorized M2; M3 remains NOT_STARTED/unloaded.
+**M2 · VALIDATING / WAITING_INTEGRATION_REVIEW (2026-12-05), not PASS. M3 remains NOT_STARTED/unloaded.**
+Current checkpoint: [HANDOFF-M2-20261205.md](HANDOFF-M2-20261205.md). The relayed all-owner stop was withdrawn: user meant Integration only; S2 remains authorized to continue.
 Resume checks: actual HEAD79a7774b521bc2aabc6af8e3d9f880dbec6f8f1d, only managed presets dirty, index empty;
 M1 source03f6c2d6 is ancestor, manifests/preset hashes match and wrapper Check PASS. M1 remains accepted by451f71ca.
-Native value snapshots/actual predicate observation/event provenance are being prepared in the S2 allowlist, no compile/test started.
-S2-IR-010 proposes exact shared Snapshot/Assert/run-owned event integration; shared code remains untouched pending Integration approval.
+Native snapshots/actual predicate observation/event provenance and fixtures are source-prepared.
+Historical first Integration compile failed C2664;0c9 repair and final common reload-safe correction later passed private build/native84/adapter55/Session88.
+Independent owner Debug/CPU and real C# MCP now PASS; M2 remains VALIDATING pending final review. Private receipts retain separate contexts.
+IR010 origin07155439 is approved by8e5499d5 and applied-x as2ec26656; exact-tree/source provenance PASS.
+Owner Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS at2ec26656; final Integration gate review pending.
+Do not duplicate shared application, successful build or unaffected tests without new cause.
 Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2 implementation state is recorded below, not inferred from M1 receipts.
 
 ## Progress
@@ -14,12 +19,12 @@ Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2
 | Gate | Scope | State |
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
-| M2 | Runtime observation, events and assertions | IMPLEMENTING; IR010 PROPOSED; validation NOT_RUN |
+| M2 | Runtime observation, events and assertions | VALIDATING / WAITING_INTEGRATION_REVIEW; owner Debug/84/55/16/13 and real C# MCP PASS; final M2 gate pending |
 | M3 | Preview/domain loop | NOT_STARTED |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
 S0 release `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; suite baseline ef805796 and required fix005b8850 are ancestors, never reset targets.
-Latest compiled Engine/Editor freeze: `03f6c2d6982e2c3d3b3d86bd7da7fcbe5e2f369a`. Prior Test/domain preservation evidence remains at b3403c5a or its listed source; Test was not rebuilt/replayed for IR009.
+Latest own M2 Engine/Editor/Test freeze: `2ec266560bb29ce227c44862aa3949c8959d588c`. M1 IR009 remains at03f6c2d6; historical preservation evidence keeps its listed source context.
 
 Implemented:
 
@@ -197,3 +202,91 @@ AutomationAnimationService.cpp669/1175/1200/1291 (AutomationObject cannot implic
 Minimal domain correction wraps all four map return values explicitly; public AutomationValue semantics and assertions unchanged.
 Preserved evidence: integration-shared/m2-shared-20261205-01/build.stdout.log and build.json,137s/exit1.
 Remaining targets and runtime tests were not reached. Integration owns necessary incremental build; no local duplicate compile/Editor.
+
+
+## Safe stop / 2026-12-05
+
+User stop was relayed by Integration after source-only0c9faa0f. No new implementation/build/test/approval/release after that instruction.
+Current HEAD0c9faa0f82c20deeddca8dac8aa1570d0e46c629; branch unchanged; index empty.
+Expected final dirty: managed CMakePresets.json, untracked CMakeUserPresets.json, this progress update and new HANDOFF-M2-20261205.md.
+Source/tests are committed; no unfinished shared glue was introduced in this tree. Leave all dirty files in place; no commit/stash/reset/clean/push for stop.
+Resource receipt: m2/prepare-20261205-01/safe-stop-resource-01.json under task artifact root: owned runtime processes=[], session absent,
+task and gpu-desktop lock not held at inspection. Probe handles were closed immediately; no other task was stopped.
+Original recipe runner SHA2565CACE76DA3863B1D90A084D9FAF13A14EDF558614F8C0955D20B7161239DBAC2 still matches.
+M1 PASS stays at its approved evidence; historical01/02 failures and original HANDOFF remain unchanged. M2 is NOT_PASS and M3 is not opened.
+Read HANDOFF-M2-20261205.md for exact source/provenance/receipts and smallest future resume sequence; wait for explicit user resume.
+
+
+## Stop clarification / same checkpoint, immediately superseding prior stop
+
+Integration relayed the user's correction: “我的意思是你自己停止，另外三个会话可以继续”.
+The all-domain stop notice was withdrawn. Only Integration is stopping; S2 remains authorized for its existing M2 scope.
+The resource/checkpoint evidence above is retained, but is not a continuing S2 pause instruction.
+Current source0c9 unchanged, own processes/session absent. Shared IR010 SHA is still not approved/delivered; no speculative shared application or duplicate build.
+Next: obtain Integration completed review/handoff and exact approved delivery provenance from the continuing coordinator, then minimum necessary wrapper validation.
+
+
+## Integration final coordinator handoff / verified Git object12e4f006
+
+Integration finalized docs commit `12e4f00656663b7ec501e614768bc45dd57e5d52`.
+Read-only verified object: `Doc/exec-plans/active/AiluEngine_AI_Native_Gameplay_ExecPlan/HANDOFF-20261205-COORDINATOR-STOP.md`.
+Physical coordinator tree: `F:/AiluEngine/Worktrees/ai-native-gameplay-integration` (do not independently edit/build it).
+Resume artifacts: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/handoff-20261205-02/{state.json,RESUME-PROMPT.txt}`.
+This final handoff explicitly confirms S1/S2 M2 shared SHA NOT_RELEASED, no new coordinator chat created, and no coordinator resource held.
+S2 review33a finding closure is source-only in
+`F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s2-m2-source-review-20261205-01/{review,followup-33a63313}.md`.
+Own0c9 four-map compile fix was not imported/rebuilt in private dfbd; no runtime M2 result exists.
+Next coordinator must first check actual latest owner HEAD, import/review0c9 plus needed deltas, finish only failed/unreached increments,
+then deliver a self-consistent S2-only shared commit (no S1-owned closure), including final common ViewCapture options/job/status run_instance correlation.
+R/m2-animation-shared-20261205-01 is an INTERNAL candidate, not approval. Never apply root/private composition or backup patches as owner delivery.
+S2 domain scope remains authorized, but validation is externally blocked on this exact approved shared delivery; no reason to repeat old binaries/builds.
+
+
+## Integration successor active / 2026-12-05
+
+New Integration coordinator `01a24516-f763-7c92-af0b-d8528084f452` has taken over the existing shared approval/validation scope.
+Actual S2 source rechecked at0c9faa0f; no later product delta, index empty, only managed presets and own checkpoint/progress dirty.
+Managed hashes match manifest; owned runtime processes=[], session absent. Current source/remaining gates/resource status sent to successor.
+Coordinator will import0c9 and necessary domain deltas into existing private tree, finish failed/unreached increments and direct M2 checks,
+then deliver a self-consistent S2-only shared SHA. No approved M2 shared SHA has arrived yet; do not apply private combinations.
+S2 remains authorized and M2 active/NOT_PASS; M3 held. Original failures/static-preparation/resource receipts keep their original timestamps.
+
+
+## IR010 approved and applied / current source2ec26656
+
+Formal approval `8e5499d5cb2e99186f314eef6479db750e549ae1:integration-reviews/S2-M2.md` final section:
+APPROVED_FOR_APPLICATION_AND_VALIDATION, origin07155439a872e1e42fcd7f4ed25ba46d50991a45, parent0c9faa0f.
+Applied with-x as2ec266560bb29ce227c44862aa3949c8959d588c. Exact8 paths/Git blobs/normalizedSHA and entire committed tree match origin;
+static-final fixture hashes match, managed preset hashes unchanged, index empty. No Physics/UI new domain dependencies or temporary glue route.
+Artifacts: m2/local-20261205-01/ir010-provenance-{before,applied}-01.json. No owner M2 compile/native/MCP yet; CPU window queued after S1.
+Private ba6748b0 build and native84/adapter55 PASS, final bdab0639 reload-safe Editor+Session increment and88/7case PASS remain private contexts.
+Current independent owner variant still requires the minimum exact-source build/direct/public replay before M2 gate review.
+
+Approved actual wire schema static review adjusted artifact-only MCP runner: sequence is a canonical decimal string and is checked numerically for
+strict monotonic uniqueness; malformed event_id must return passed=false with exactly one invalid_argument failure on healthy MCP transport.
+These retain strong intended oracles. approved-schema-preparation-01.json records prior/new hash and AST PASS, runtime NOT_RUN.
+Actual .ailu/editor_session.json is absent. Earlier safe-stop probe used project/editor_session.json by mistake; its historical receipt is preserved,
+and session-path-correction-01.json records the correct path. The real runner always guarded the correct .ailu path.
+
+
+## Independent owner Debug / minimum CPU PASS · source2ec26656
+
+One wrapper build-debug batch at approved07155439/applied2ec26656 passed Engine,Editor,AnimationRuntimeSmoke,
+AnimationRuntimeAutomationSmoke,Test,ScriptRegression; exit0,07:51:47Z->07:55:18Z (~211s).
+Fresh native84/0,adapter55/0,animation16/0,Script13/13 all exit0; final CPU finished07:56:20Z and window released to Integration.
+No unexpected generated/product dirty, index empty; source remains2ec26656. Actual binary hashes before/after all CPU runs match build freeze.
+Evidence under m2/local-20261205-01: {build,native,adapter,animation,script}-ir010-own-01-receipt.json and corresponding .log;
+native/adapter actual report.json in cpu/<label>/data/. Aggregate cpu-validation-freeze-01.json binds receipt/log hashes and all binary hashes.
+Editor.exe0eb1ec7b887d36fce5a9c5c84574d0e34c41b9470a58e65b9cae6f269d7c57ae;
+Editor/test Engine_d.dll bothbbf910c3e89a89c2250e0ff9e4c40e525b4ae8d5ec4ece7a884f261beadcd0b5.
+No broad M1 suite repeated. Actual C# MCP is still NOT_RUN; next is fresh Desktop-locked public run after S1/current UI window, then gate review.
+Do not rebuild/rerun successful unaffected checks unless new changes/failures require it; M2 remains NOT_PASS and M3 held.
+
+
+## Public owner validation complete / final gate requested
+
+Actual C# MCP mcp-ir010-own-01 PASS at2ec26656:363 main checks/134calls; full including cleanup365/135 all PASS,7starts/2replays.
+Editor5136 and dotnet48160 naturalexit0 at08:02:48Z, runtime bytes restored, actual .ailu/session absent/PIDs absent; Desktop released to Integration/UI.
+Same-caller legacy four fields equal with distinct run_instance, old token exact stale_gameplay_identity; malformed IDs exact invalid_argument,
+unobserved/truncated absence refused and real Scene replacement no fallback. public-mcp-audit-01.json extracts actual raw calls and file hashes.
+Current source/binary/runner/evidence/limitations in m2-acceptance.md; no product/test delta or additional run. Final Integration M2 review pending, M3 held.
