@@ -577,3 +577,59 @@ explicit invalid-command diagnostic loss, and evaluated BlendSpace identity/revi
 New native/adapter negatives preserve actual control behavior and require real rebind/complete evaluation to repair assertions.
 Common run_instance and canonical string event_id contract are recorded in m2-runtime-api.md; MCP runner prepares repeated caller-ID rejection.
 No shared source changed, no M2 build/test/Editor launched locally, and M3 remains unloaded. Approved shared SHA and coordinated CPU window remain pending.
+
+
+## S2-IR-011 · M3 preview owner hooks / native targets · PROPOSED, no shared edit
+
+M2 prerequisite PASS5a3285a1; current final M2 docsa76eeeb3, compiled2ec/shared071 frozen and reused.
+Domain first source-prepared: Engine AnimationClipTrim.h/.cpp and Test/AnimationClipTrimSmoke.cpp. No M3 build/runtime yet.
+
+### Exact proposed shared lifecycle (Editor-owned, main owner thread)
+
+New domain type `Ailu::Editor::AutomationAnimationPreviewService` in Editor/{Inc,Src}/Automation/AutomationAnimationPreviewService.*:
+`AutomationAnimationPreviewService(); ~AutomationAnimationPreviewService(); void Register(EditorAutomationRegistry&); void Tick(); void BeforeRender(); void Shutdown();`.
+Existing equivalent VFX owner is in EditorApp.h + Launcher/EditorAppProjectHandoff.cpp:761-773/805-815/968-982.
+Request Integration-only changes:
+- forward declaration + Scope<AutomationAnimationPreviewService> _animation_preview_service in EditorApp.h;
+- include/create beside existing VFX/ViewCapture services; call Tick and BeforeRender in the existing two subscribed delegates, no second clock;
+- Register on the already initialized registry alongside AutomationAnimationService; Shutdown/reset before registry/graphics/runtime teardown.
+All request/generation tokens expire before cancellation/owned-resource release. No global PreviewManager, active Scene swap or gameplay Lua execution.
+Domain implementation and registration bodies remain S2-owned; no direct shared edit will be made here.
+
+### Proposed domain public contract (for review before final source freeze)
+
+`animation.trim` (Edit/write): source_guid,expected_revision,expected_snapshot_revision,start_seconds,end_seconds,target_uri,loop,event_rule=keep_window|drop.
+Pure native `AnimationAuthoring::TrimClip(const AnimationClip&,const ClipTrimOptions&,const AssetResolver&,Ref<AnimationClip>&,ClipTrimReport&)`;
+only candidate creation, then existing CreateAndSaveAsset to a fresh writable project://*.alasset. Invalid input leaves source/outputs unchanged.
+Retain metadata SkeletonGuid/PreviewMeshGuid/RootMotion; times are playback seconds. [start,end) events and Sprite terminal hold inside window.
+Linear channels only because current artifact drops interpolation/tangents. Minimal bracketing native keys can fall outside the playable duration;
+these preserve original NLerp without new evaluator/resampling/format. Source/output boundary actual sampler must match within float tolerance.
+Please review this explicit guard-key policy, including existing handler/artifact/Cook roundtrip, rather than assuming normalized boundary re-keying is exact.
+
+`animation.preview` (temporary Editor resource): asset_guid, optional state for Controller, typed parameters, optional mesh_guid,
+times[1..8], time_units=s|normalized, loop(defaultfalse), width/height32..1024, camera=fit (only supported preset initially).
+Return fresh opaque request_id/project identity/source edit+published revision, status and per-sample actual state/motion/pose-or-Sprite summary.
+Controller state selection uses a private native AnimationInstance/AnimationController::Evaluate, existing BlendSpace samples/weights and bindings;
+no transitions/gameplay or source/runtime entity changes. Missing/ambiguous state/parameter/mesh/skeleton/unsupported tracks fail explicitly.
+`animation.preview_status(request_id)`, `animation.preview_read(request_id,sample_index,max_bytes<=8MiB)`, `animation.preview_cancel(request_id)`.
+Each actual PNG sample includes requested/actual seconds, source identity/revisions, real image-session/engine-frame, resolution/camera/path/hash algorithm+value.
+Native direct ImageCaptureService session for the existing preview RT, async status/read polling; no GPU-fence wait on RPC thread, no ViewCapture camera mutation.
+One active sample job, max8 retained completed requests and total8Mi pixels; partial failures/cancel retain their evidence but release owned runtime/GPU resources.
+Fresh request Guid and exact project token prevent reused-index/cross-project aliases. Assets pinned by owning refs; publication/revision drift cancels, not silent refresh.
+Output generated only under current task project/Saved/Automation/AnimationPreview (the project itself is under F:/AiluEngine/TestArtifacts).
+No output directory/path accepted from untrusted RPC. File/hash/PNG limits and path containment checked; original source PNG/metadata retained.
+
+### Native/test/CMake closure request
+
+Add Engine-only `AnimationClipTrimSmoke` with the same ailu_configure_test_target/runtime-copy contract as M2 native target.
+Source includes existing AnimationRuntimeFixture.h, calls existing sampler/artifact/RootMotion and independent5-time oracles; usage fresh-output --expected-tests manifest.tests.
+A new preview-service fixture target/closure will be specified with the final domain checkpoint; do not link S1/S3 new sources or alter old M1/M2 targets speculatively.
+Source-only checkpoint will be sent after native fixture/static check and preview interface agreement; no intermediate build requested.
+
+### Other M3 boundary audit / pending concrete implementation
+
+No asset.import public registration found; ResourceMgr::ImportResource is the existing importer. Domain import adapter will accept only authorized project URI
+and return all discovered take/mesh/skeleton identities, requiring later explicit Clip GUID selection (never choose first take).
+Do not change importer/AssetDocument/BuildAssetGraph shared code speculatively. Existing handler deps should cover new real Clip; any actual missing closure gets a precise followup.
+Contact Sheet is external CLI composition from real captured PNGs; no engine texture-pack module, no generated placeholder/AI image.
+M3 all compile/native/capture/visual/public-Cook workflow remain NOT_RUN. Only source/static preparation currently authorized resource-wise.

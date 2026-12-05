@@ -2,7 +2,8 @@
 
 ## Current Milestone
 
-**M2 · PASS (approved_shared_commit,2026-12-05), Integration5a3285a1. M3 precondition released; current M3 document not yet loaded.**
+**M3 · IMPLEMENTING / SOURCE_PREPARATION (2026-12-05). M1/M2 PASS; M3 NOT_PASS.**
+M3 explicitly arranged by current Integration under the overall user task after formal M2 gate5a3285a1; current milestone m3-preview.md loaded.
 Current checkpoint: [HANDOFF-M2-20261205.md](HANDOFF-M2-20261205.md). The relayed all-owner stop was withdrawn: user meant Integration only; S2 remains authorized to continue.
 Resume checks: actual HEAD79a7774b521bc2aabc6af8e3d9f880dbec6f8f1d, only managed presets dirty, index empty;
 M1 source03f6c2d6 is ancestor, manifests/preset hashes match and wrapper Check PASS. M1 remains accepted by451f71ca.
@@ -20,7 +21,7 @@ Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
 | M2 | Runtime observation, events and assertions | PASS approved_shared_commit; Integration5a3285a1 accepts085b08a2 / compiled2ec26656 / shared07155439 |
-| M3 | Preview/domain loop | NOT_STARTED |
+| M3 | Preview/domain loop | IMPLEMENTING; trim/native fixture source-prepared, preview lifecycle IR011 pending; all M3 compile/runtime/capture NOT_RUN |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
 S0 release `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; suite baseline ef805796 and required fix005b8850 are ancestors, never reset targets.
@@ -302,3 +303,20 @@ plus unchanged M1 handler evidence. Literal M2 ReloadAsset remains NOT_RUN; no n
 M2 PASS. Integration explicitly arranged continuing planned M3 under overall user task authorization; predecessor HELD condition released.
 Only read M3/current necessary architecture next; batch source/static first, shared requests remain Integration-owned, external StreamingRender holdsGPU so no native.
 Historical failures/NOT_RUN contexts remain intact. This final checkpoint is documentation only; no binary/test change or repeated validation.
+
+
+## M3 initial source audit / preparation
+
+M3/current README,editor-runtime boundary,UI design/layout/visual guidance and render-frame-validation skill/workflow read.
+No M1/M2 tests repeated. External StreamingRender currently owns GPU; no new native/Editor/build started.
+First domain sources: AnimationClipTrim.h/.cpp pure candidate and AnimationClipTrimSmoke.cpp (Engine-only, explicit task-root args).
+Actual artifact supports linear key values only, not interpolation/tangents. Trim refuses nonlinear multi-key channels rather than misserialize them.
+Minimal original bracketing keys preserve native NLerp exactly (including guard times outside the playable interval), because normalized boundary re-keying
+changes NLerp parameterization. Playback duration/start/end are cropped; boundary samples checked with actual sampler. Guards survive existing artifact.
+Sprite/event window is [start,end), terminal Sprite holds final in-range frame, metadata reports nextafter(end,start) for the source terminal reference.
+Native fixture predeclares5 sample fractions, independent linear/NLerp/scale and root-motion oracles, artifact roundtrip, source bytes unchanged,
+invalid ranges/tiny/NaN/unsupported interpolation output-preservation. NOT_BUILT/NOT_RUN; source/static only.
+Preview existingAnimationClipPreview owns cloned preview mesh/pose and AssetPreviewViewport3D; Sprite editor currently only displays source texture.
+ViewCaptureService captures current Scene/Game/camera only, so preview must submit its actual isolated RT via existing ImageCaptureService.
+Existing VFX preview owner pattern is EditorAppProjectHandoff Tick/BeforeRender/Shutdown; Registry retains handlers through Finalize and is not a safe sole GPU owner.
+IR011 proposes analogous domain-owned animation preview service plus minimal shared EditorApp/CMake lifecycle, not a global manager or renderer rewrite.
