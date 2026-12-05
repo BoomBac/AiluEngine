@@ -715,9 +715,9 @@ namespace Ailu::ECS
     }
 
 
-    void AnimationSystem::OnPushEntity(Entity entity)
+    void AnimationSystem::OnPushEntity(Entity)
     {
-        _pending_commands[entity];
+        // Explicit parameter commands create their own row; an empty row has no runtime meaning and must not survive a failed entity group.
     }
 
     void AnimationSystem::WaitFor() const

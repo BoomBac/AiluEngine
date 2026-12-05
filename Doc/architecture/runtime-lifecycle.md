@@ -475,3 +475,12 @@ The existing `--exit-after-frames` lifecycle option requests application exit wh
 ImageCaptureService::ReleaseSession requests retirement of either file or memory session metadata. Existing Tick cleanup still requires a
 terminal state, no in-flight readbacks and ready encoding futures. VFX capture owners copy final metadata before release; read APIs use only
 their bounded retained manifest and internally generated artifact paths. ReleaseMemorySession keeps its memory-sink-only compatibility behavior.
+
+
+## Scene documents and runtime owners
+
+ResourceMgr/Registry own published SceneAssetDocument versions, not active ECS Scene instances. SceneMgr owns editing, Play and temporary instances and
+retains the appropriate document identity pin/snapshot for opened assets. Open prepares and validates a complete replacement before changing mode/active Scene;
+load failure preserves the previous scene and Play/Simulate state. Play clones its editing snapshot with independent runtime systems and GPU caches, and Ref
+retirement retains the previous instance through the existing render recording join. ShutdownScenes clears worlds/scripts and owned prepared resource bundles
+before Physics3DRuntime/resource/GPU teardown, including when external Scene references survive. Document reload never automatically replaces live ECS.

@@ -94,7 +94,7 @@ completion is transferred through a mutex-protected queue. Workers do not call b
 Discovery reads exact document bytes and extracts typed references; Script additionally reads its current source for static declarations.
 Mesh/Texture payload preparation runs as a second worker phase after Required dependencies are ready, using those same discovery bytes.
 Actual source fingerprint/read, DDC/cooked hydration and native Texture/FBX/glTF decode occur there. The FBX parser shares the existing authoring parser mutex.
-Owner integration still performs runtime constructors, skeleton remap/remapped artifact serialization, material/default binding, Scene restoration and GPU Apply.
+Owner integration still performs runtime constructors, skeleton remap/remapped artifact serialization, material/default binding and GPU Apply. Scene document integration creates no ECS; instance restoration is an explicit owner boundary.
 Embedded material construction receives an explicit `dependencies_prepared=true` from the loader even when its snapshot span is empty;
 this forbids recursive blocking Load. Authoring uses the explicit false/default contract and retains its owner blocking behavior.
 Unregistered embedded source textures still use owner `LoadExternalTexture`; that native fallback is part of the nonpreemptible integration cost,
@@ -418,3 +418,14 @@ another frame or signal completion for a nonexistent frame. Registry retirement 
 Pause/restart during native Dock host changes preserves the same CPU borrow and frame-completion contract.
 Backend recording failures publish an exception through Application::NotifyRenderFailure and wake Main; WaitForRender propagates that failure.
 Starting a new worker clears the prior completion/failure state, so a previous worker's terminal notification or exception cannot satisfy the new frame.
+
+
+## Scene entity restoration stable point
+
+SceneMgr eager preparation uses ResourceMgr's existing requests/WaitLoad, not a new IO/upload path. A later dependency wait can publish an earlier group's
+reload; whole-batch revision/object checks reject that mixture before ECS mutation. The Scene document is rechecked before activation as well.
+Scene::BeginEntityMutation joins prior render recording and Scene jobs, batches Scene dirty/edit/structure updates, and allows no system update during restore.
+Failure unlinks/destroys only newly created shells, releases failed transaction ownership and restores Scene revision/dirty state; it does not flush unrelated
+pending deletions. ComponentManager creation maintains its packed arrays/lookup on allocation failure. Built-in Animator no longer allocates an empty command
+entry merely on system membership notification. No generic callback transaction framework or exhaustive allocation/scheduler guarantee is implied.
+CPU joins, owner-created resources/upload submission, GPU completion and RHI retirement retain their separate existing meanings.

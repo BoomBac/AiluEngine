@@ -2,13 +2,13 @@
 
 ## Current Milestone
 
-**M4 — PASS (2026-12-05); STOPPED AT M4.** All six residency/eviction criteria passed; M0–M3 remain accepted.
-Current implementation/evidence: m4-residency-eviction.md and m4-validation.md. Local code checkpoint: `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017`.
-Resumed HEAD424471d0; accepted M3 code31b5ffaa and identity e67b4185 were verified ancestors with only subsequent docs commits at resume.
-Initial local CMakePresets.json/untracked CMakeUserPresets.json and junctions are preserved/excluded from production. No reset/checkout or push.
-M5+ remains unread/unimplemented and USER HOLD. Current source, not old M2/M3 pause text below, is authoritative.
-New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M4_20261205_01/.
-Before replacing working output,538 reusable M3 inputs/binaries/configuration/suite files were frozen and hash-verified in baseline/freeze-receipt.json.
+**M5 — IN PROGRESS (2026-12-05); explicit user authorization; STOP AFTER M5 acceptance/checkpoint.** M0–M4 remain accepted.
+Resumed HEAD `4f91456a`; M4 code `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017` is an ancestor; only Markdown committed afterward.
+Expanded-permission git status confirms only initial local CMakePresets.json dirty and CMakeUserPresets.json untracked; no source drift.
+Those environment files and existing junctions remain preserved/excluded. No reset/checkout/push.
+M5 scope/order/independent AC: m5-scene-asset.md. M6+ remains USER HOLD/unread/unimplemented.
+New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/.
+Actual M4 binaries/configuration/suite will be frozen/hash verified there before working output replacement; M4 baseline/ contains M3 and is not reused as M4 identity.
 
 ## Baseline
 
@@ -33,16 +33,16 @@ Before replacing working output,538 reusable M3 inputs/binaries/configuration/su
 | M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
 | M3 | PASS | m3-validation.md; M3 final-native-acceptance.json; local code31b5ffaa |
 | M4 | PASS | m4-validation.md; Debug06, sealed25/25, GPU20cycles, Editor cold/hot, strict package + actual Player; STOP |
-| M5 | USER HOLD | Stop after M4; no authorization |
-| M6 | USER HOLD | Current stop boundary is M4 |
-| M7 | USER HOLD | Future work only; current stop boundary is M4 |
+| M5 | IN PROGRESS | Explicit authorization 2026-12-05; stop after M5 |
+| M6 | USER HOLD | Current stop boundary is M5 |
+| M7 | USER HOLD | Future work only; current stop boundary is M5 |
 | M8 | USER HOLD | — |
 
 ## Decision Log
 
 | ID | Status | Decision |
 |---|---|---|
-| D01 | USER CONFIRMED | Sequential milestones; deliver and stop at M6. |
+| D01 | HISTORICAL | Sequential milestones; original A-stage stop at M6 is superseded by explicit per-milestone user holds/releases. |
 | D02 | PLAN | Database authoritative metadata; Registry sole current-version strong cache. |
 | D03 | PLAN | AssetRef pin / Handle identity / Ref exact snapshot / SoftAssetRef GUID. |
 | D04 | PLAN | Worker prepare, owner commit, unlocked callbacks, existing GPU protocol. |
@@ -54,6 +54,7 @@ Before replacing working output,538 reusable M3 inputs/binaries/configuration/su
 | D10 | USER APPROVED | M0 test prerequisite: add DerivedDataCache definition include to AssetMigrationSmoke; same header-hygiene adaptation for Shader in EngineRuntimeBaseSmoke. |
 | D11 | LOCAL ENVIRONMENT | AHT derives source root from executable ancestry; use a junction preserving that path while storing binary/cache data in F. No generator behavior changes. |
 | D12 | USER APPROVED 2026-12-04 | B01: clear legacy AnimationClipLibrary at existing drained runtime release boundary, before allocator destruction. M2 still removes/migrates this cache. |
+| D14 | USER CONFIRMED 2026-12-05 | Resume M5 only; independent acceptance then local checkpoint and STOP AT M5, no push/M6. |
 | D13 | USER APPROVED 2026-12-04 | B02: preserve valid engine/project shader source URI semantics in cook and strict delivery. Includes recipe/manifest checks so accepted packages match runtime source identity. |
 
 D12/D13 are the only M0 production-behavior exceptions, approved after concrete failures/source evidence and proposed minimum repairs were recorded in m0-baseline-audit.md.
@@ -322,3 +323,33 @@ Default to context restoration and STOP. Only new explicit authorization permits
 - Code checkpoint7d07a01c and identity-record commitb4e0351d remain unchanged; current final aggregate/report hashes were verified before writing docs.
 - This is documentation only: no production/test source changes, no build/native rerun, no M5 stage-file reading/implementation and no push.
 - Actual future M5 scope/AC must be read only after new explicit authorization. STOP AT M4 remains in force.
+
+### M5 authorized restoration — 2026-12-05
+
+- Read handoff first, worktree AGENTS, README/progress, M4 implementation/report and current M5; no M6+ files read.
+- Verified branch codex/asset-system-streaming, checkpoint ancestry, docs-only post-M4 history and no new source dirty changes.
+- Actual baseline: Scene handler currently builds ECS and Registry publishes Scene; SceneMgr cached LoadSnapshot<Scene>; Prefab Instantiate has separate restore code.
+- M5 order: pure Scene document mapping/IO → prepared instance dependencies and common serializer → explicit SceneMgr open/save/Play and consumer migration → focused regressions/Debug/native business/image/package gates → diff/architecture/evidence/checkpoint → STOP.
+- File ownership: entity_restore owns EntitySerializer.h/.cpp and PrefabSystem.cpp; scene_asset_core owns Scene AssetHandler/AssetLoader/AssetEditor/type resolver/ResourceMgr; m5_validation owns Test/CMake and new F-root baseline/runners; root owns Scene.h/.cpp, runtime/Editor consumers, plan/architecture and all build/deploy/native orchestration.
+- Interfaces agreed before edits. No dependent milestone parallelism, no concurrent build/deploy/native, no changes to M2/M3/M4 contracts.
+- Independent AC remain unchecked until matching M5 evidence. Historical M4 PASS is baseline only; every failure/limit will be preserved.
+
+### M5 first implementation and review — not accepted
+
+- Batch build01 failed only at VfxSceneSmoke duplicate local scene_manager declaration after Engine and focused Scene/Physics/GameUI binaries compiled; test migration fix pending build02. Original log/receipt retained.
+- First-binary focused SceneAssetSeparationSmoke PASS63 (quick-01), not final-source/native acceptance.
+- First-binary Physics3DSerialization passed document/scene/legacy groups then failed persisted Prefab Scene eager preparation: direct-handler fixture lacked registered Prefab dependency and Enum initialization; fixture is being migrated without removing identity/override assertions. Failure retained under physics-quick-01 and quick-01 documents.
+- Integration review repairs batched before next build: dirty-only MarkDirty editing state, legacy Save-All upgrade marker, every-occurrence type validation before dependency dedup, final whole-batch identity/revision consistency and document recheck before activation.
+- Play retains existing exact/procedural ECS clone semantics, reuses common runtime reset, independently rebuilds GPU caches and clears borrowed editor command queue; Ref ownership retires scenes through original render join. No per-resource GPU idle added.
+- Existing owning-source defects found by M5 rollback/clone review: ComponentManager partial allocation rows, Register disabled-state copy/move omission and Animator empty command sidecar insertion. Minimal repairs in those owners; focused allocation/disabled tests added; no claim of exhaustive engine OOM/UAF coverage.
+
+### M5 sealed build03 collection — not accepted
+
+- Full Debug02 and incremental Debug03 passed; current03 Engine af2e92418c6d7e7c59c6eb38cc01ffc13c553038243a4257d508b20abb6be218 / suite cbbc7e82b9192c00a425d173ef26ec5f38e2c30012d5c241ad405d773f7e6169.
+- Sealed03 completed29 checks with no source/binary drift:26 pass,3 fail. M5 CPU83 (including save listener dirty preservation and component fault3/postconstruction1/no size exclusions), Physics serialization7 groups, Residency183/Registry259/Registration52/Persistence111/Pipeline1224 and migration record/replay passed.
+- Failed Physics3DScene: first3 groups passed then CPU ModeRestore AV. Owning source traced new Play TLAS allocation to global uninitialized ResourceMgr cpu flag; repair uses actual source Scene render capability (no disabling native rendering).
+- Failed VfxScene: ordinary Unregister correctly refused Scene prepared demand, so metadata-only fixture reused still-resident row; adapt explicit intentional invalidation while asserting ordinary protection and retaining original payload/old-version checks.
+- Failed ScriptResourceDelivery: fixture edits runtime Scene then generic Save of registered document; adapt explicit capture SaveSceneDocument and retain closure assertions.
+- Retirement03 failed before cycles: test custom D3DDebugMessageCapture competed with RHI native-validation capture. Preserve failure, use a read-only InfoQueue1 observer when existing capture active; retain whole-run native report/GBV/error assertions. Missing fixture project database startup errors are also retained and fixture prereq repaired.
+- Normal actual Editor03 cold/hot PASS, normal exits0, no native ERROR/FATAL, Main180/Streaming2008, Play/Stop/Physics/scripts and3-frame FinalBlit/run. This is preliminary matching03 evidence; after source changes final acceptance requires current matching binaries.
+- User explicitly requested fewer intermediate builds: collect all remaining failures, batch source/test repairs, compile only after task native processes exit, then run final necessary checks.

@@ -221,7 +221,7 @@ kTexture、kNineSlice、kBackdropBlur 都按现有绑定行为准备。其他控
 Mesh/Texture 使用第二段 worker payload prepare，复用 discovery 的相同文档字节，在 Required 叶节点就绪后执行磁盘读取、
 DDC/cooked artifact hydration 或 native decode。TextureImporter、FBX/glTF parser 在该后台阶段运行；FBX 复用现有 native parser mutex。
 Worker 输入为任务持有的 record、mount roots、artifact path 和 prepared 值；不得访问 Catalog、发布 Registry、递归阻塞 Load 或修改 Scene/Editor。
-CPU-only 门禁同时检查直接请求和依赖 flight dispatch；Texture/Mesh/Shader/Compute/RayTracingShader/Material/Scene 等 graphics 类型
+CPU-only 门禁同时检查直接请求和依赖 flight dispatch；Texture/Mesh/Shader/Compute/RayTracingShader/Material 等 graphics 类型
 在进入 worker prepare/integrate 前明确失败，不能由纯 CPU 父对象的 Required 边绕过。runtime 软边保留不表示 strict package 忽略缺失闭包诊断。
 
 Owner integrate 使用 `AssetLoadContext` 中的 exact dependency snapshots，通过 `ResolveDependency<T>` 绑定依赖。
@@ -230,7 +230,7 @@ Owner integrate 使用 `AssetLoadContext` 中的 exact dependency snapshots，�
 显式 authoring 调用默认 false，保留原 owner blocking load 与已拥有默认 Shader 路径；两者不创建新的全局缓存。
 Script 声明及已知类型别名 Prefab/Widget/InputAction/Script 使用 `ScriptAssetValue::IsTypeCompatible` 的既有映射与基类兼容规则；
 Scene PrefabInstances typed 边使用实际 payload 名 `PrefabAssetDocument`；`PrefabAsset` 不是等价的已知别名，不能凭相似类型字符串推断。
-Runtime wrapper/Shader/Material/Scene 构造、Mesh skeleton remap、remapped artifact 写入、embedded Material 准备及 GPU Apply 留在 owner。
+Runtime wrapper/Shader/Material 构造、Mesh skeleton remap、remapped artifact 写入、embedded Material 准备及 GPU Apply 留在 owner。
 Embedded 材质引用的未注册外部纹理仍由其 owner `LoadExternalTexture` 读取/解码并创建；其生成纹理由具体 Material 持有，
 不注册假资产。该 native fallback 也可能超出单件软预算，不属于 registered Texture worker 准备覆盖范围。
 其单件工作不可抢占；每次 tick 默认最多 8 个 integrate，软预算 1 ms；后台并发默认最多 8。
@@ -677,8 +677,8 @@ Scene and Prefab physics use local component schema 0/1 rather than changing the
 shared `CaptureFrom`/`ApplyTo` conversion and preflight validation. SceneAssetHandler and Prefab instantiation reject invalid physics
 before entity creation, with entity/GUID diagnostics; legacy source files are never rewritten during load. Explicit Scene captures
 and Prefab saves write schema 1. Full field/default/trigger compatibility rules are documented in [physics3d.md](physics3d.md).
-`SceneAssetHandler` respects ResourceMgr's existing CPU-only mode when constructing Scene, allowing the production loader to be used
-without renderer/GPU resources; ordinary Editor/Player construction still requests render resources.
+`SceneAssetHandler` reads/writes SceneAssetDocument only. CPU-only document loading constructs no Scene, ECS, scripts, physics world or graphics resources;
+SceneMgr explicitly prepares instance dependencies and creates an independent runtime Scene at the owner opening boundary.
 
 JsonArchive's file and string writers retain RapidJSON's default round-trip floating precision. Four-decimal truncation is not used:
 small valid collider dimensions and nondefault physical parameters must survive repeated saves. Typed scalar read failures include
@@ -715,3 +715,24 @@ This factory still returns `Texture2D`: cube, array, volume and 1D files are rej
 The retired cube overloads had no working callers (DDS/HDR returned null and PNG did not populate its faces). Adding those shapes requires
 an explicit typed texture factory/artifact-upload contract in a later stage. Artifact schema/version and asset importer version are unchanged;
 ordinary authored asset import retains its existing conversion/compression policy. Failed decode clears the output artifact.
+
+
+## Scene document and instance boundary
+
+Persistent Scene headers keep their original GUID, URI and `Scene` / `Ailu::SceneManagement::Scene` type spelling. `FindAssetType` maps those names to
+SceneAssetDocument; `AssetTypeName` writes the existing full Scene name, including database and BuildGraph metadata. No second .almap file or GUID is created.
+Registry current owns only the published SceneAssetDocument. Its loader retains dependency metadata/Build closure without scheduling or pinning entity payloads.
+Scene documents can load in CPU-only mode; resolving a document never initializes runtime Scene state. Full runtime closure remains a package requirement.
+
+SceneMgr::PrepareAssets queues unique eager entity/HUD/Prefab requests through the existing AssetLoader, then waits through that coordinator. It validates
+all expected-type occurrences and rechecks batch canonical identity, exact version and active pins before creating entities. ResolvedAssetSet owns these
+transaction snapshots/bindings and real prepared embedded-material fallbacks; it has no global lookup, cache, independent count or worker mutation authority.
+Concrete Scene instances retain their successful preparation bundles, including resources referenced only by GUID. Sprite fields copy existing prepared bindings.
+EntitySerializer borrows the set and performs preflight, shell creation, common component restore and hierarchy commit without IO or new pin acquisition.
+Prefab instance GUID remap/override workflows remain in PrefabSystem; initial component restore is shared with eager Scene and subset instantiation.
+
+SceneMgr saves only its explicit editing instance through BuildSceneDocument and AssetEditor::SaveSceneDocument, with expected Catalog edit and document
+snapshot revisions. Saving publishes a fresh document version through the existing atomic file/commit transaction. Generic Save refuses dirty Scene documents
+because Registry current may still describe the last saved file. Play/temporary instances are separate owners; document publication does not replace active ECS.
+Safe explicit reopen checks dirty instance state, fully constructs its replacement before activation, and retains old render borrows until their recording join.
+These ownership changes do not implement entity streaming or distance/budget scheduling; eager loading remains the default.

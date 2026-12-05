@@ -5,6 +5,7 @@
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include "Assets/PrefabAsset.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
 #include "Animation/Clip.h"
@@ -475,7 +476,7 @@ namespace Ailu
         if (asset_type == "Prefab" || asset_type == "PrefabAssetDocument") return PrefabAssetDocument::StaticType();
         if (asset_type == "Widget" || asset_type == "WidgetAsset") return WidgetAsset::StaticType();
         if (asset_type == "InputAction" || asset_type == "InputActionAsset") return InputActionAsset::StaticType();
-        return Type::Find(asset_type);
+        return FindAssetType(asset_type);
     }
 
     bool ScriptAssetValue::IsTypeCompatible(const String &asset_type, const Type *actual_type)

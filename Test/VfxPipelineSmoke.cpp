@@ -1,3 +1,5 @@
+#include "Scene/EntitySerializer.h"
+#include "Assets/AssetDocument.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "Ext/stb/stb_image_write.h"
 
@@ -147,7 +149,9 @@ namespace
 
     void SaveScene(SceneManagement::Scene &scene)
     {
-        const auto result = ResourceMgr::Get().Authoring().CreateAndSave("project://Scenes/VfxPipelineSmoke.almap", scene.SharedFromThis());
+        auto document = MakeRef<SceneAssetDocument>();
+        Require(SceneManagement::EntitySerializer::BuildSceneDocument(scene, *document), "capture explicit VFX pipeline Scene");
+        const auto result = ResourceMgr::Get().Authoring().CreateAndSave("project://Scenes/VfxPipelineSmoke.almap", document);
         Require(result._success && !result._guid.IsEmpty(), result._message.empty() ? "could not save VFX fixture scene" : result._message);
         Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "could not persist isolated VFX project asset index");
     }

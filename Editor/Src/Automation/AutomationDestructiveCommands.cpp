@@ -68,13 +68,10 @@ namespace Ailu
             Scene *scene = ResolveScene(context);
             if (scene == nullptr)
                 return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
-            if (const Guid guid = ResourceMgr::Get().GetAssetGuid(scene); !guid.IsEmpty())
-            {
-                if (!ResourceMgr::Get().Authoring().Save(guid))
-                    return {false, AutomationErrors::kCommandFailed, "scene save failed"};
-                return {true, "", ""};
-            }
-            return {false, AutomationErrors::kAssetNotFound, "active scene is not registered as an asset"};
+            String error;
+            if (!SceneMgr::Get().SaveScene(*scene, &error))
+                return {false, AutomationErrors::kCommandFailed, error};
+            return {true, "", ""};
         }
 
         EditorCommandResult SaveSceneCommand::Undo(EditorCommandContext &)

@@ -2,6 +2,7 @@
 
 #include "Assets/PrefabAsset.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/Log.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
 #include "Physics/2D/Physics2DComponents.h"
@@ -189,336 +190,78 @@ namespace Ailu::SceneManagement
 
     PrefabInstantiateResult PrefabSystem::Instantiate(Scene &scene, const PrefabAssetDocument &prefab)
     {
-        PrefabInstantiateResult result;
         if (prefab._root.IsEmpty() || prefab._entities.empty())
-            return result;
-
-        for (const auto &prefab_entity : prefab._entities)
-            if (!ValidateScenePhysics3DDocument(prefab_entity._entity)) return {};
-        auto &registry = scene.GetRegister();
-        HashMap<Guid, ECS::Entity, GuidHasher> entity_map;
-        entity_map.reserve(prefab._entities.size());
-        for (const PrefabEntityDocument &prefab_entity : prefab._entities)
-        {
-            if (prefab_entity._guid.IsEmpty() || entity_map.contains(prefab_entity._guid))
-                return {};
-            ECS::Entity entity = scene.AddObject(prefab_entity._name);
-            auto *tag = registry.GetComponent<ECS::TagComponent>(entity);
-            tag->_name = prefab_entity._entity._tag_component._name.empty() ? prefab_entity._name : prefab_entity._entity._tag_component._name;
-            tag->_tag = prefab_entity._entity._tag_component._tag;
-            tag->_layer_mask = prefab_entity._entity._tag_component._layer_mask;
-            tag->_prefab_entity = prefab_entity._guid;
-            entity_map.emplace(prefab_entity._guid, entity);
-        }
-
-        auto is_component_disabled = [](const SceneEntityDocument &entity_doc, StringView component_name)
-        {
-            return std::find(entity_doc._disabled_components.begin(), entity_doc._disabled_components.end(), component_name) !=
-                   entity_doc._disabled_components.end();
-        };
-        auto load_materials = [](const Vector<String> &material_guids, Mesh *mesh, Vector<Ref<Material>> &materials)
-        {
-            materials.clear();
-            materials.reserve(material_guids.size());
-            for (u32 index = 0u; index < material_guids.size(); ++index)
-            {
-                Ref<Material> material;
-                if (!material_guids[index].empty())
-                {
-                    const Guid material_guid(material_guids[index]);
-                    ResourceMgr::Get().LoadSnapshot<Material>(material_guid);
-                    material = ResourceMgr::Get().GetRef<Material>(material_guid);
-                }
-                if (material == nullptr && mesh != nullptr)
-                {
-                    const auto &imported = mesh->GetCacheMaterials();
-                    const auto source = std::find_if(imported.begin(), imported.end(), [index](const auto &entry) { return entry._slot == index; });
-                    if (source != imported.end())
-                    {
-                        const Guid owner_guid = ResourceMgr::Get().GetAssetGuid(mesh);
-                        const Guid child_guid(std::format("{}:EmbeddedMaterial:{}", owner_guid.ToString(), GetImportedMaterialLocalId(*source)));
-                        material = ResourceMgr::Get().GetRef<Material>(child_guid);
-                    }
-                }
-                if (material != nullptr)
-                    materials.emplace_back(std::move(material));
-            }
-        };
-
-        for (const PrefabEntityDocument &prefab_entity : prefab._entities)
-        {
-            const ECS::Entity entity = entity_map.at(prefab_entity._guid);
-            const SceneEntityDocument &entity_doc = prefab_entity._entity;
-            if (entity_doc._has_transform_component)
-            {
-                auto *component = registry.GetComponent<ECS::TransformComponent>(entity);
-                component->SetLocalPosition(entity_doc._transform_component._position);
-                component->SetLocalRotation(entity_doc._transform_component._rotation);
-                component->SetLocalScale(entity_doc._transform_component._scale);
-            }
-            if (entity_doc._has_script_component)
-            {
-                auto &component = registry.AddComponent<ECS::ScriptComponent>(entity);
-                component._script_asset = entity_doc._script_component._script_asset;
-                component._properties = entity_doc._script_component._properties;
-                registry.SetComponentEnabled<ECS::ScriptComponent>(entity, !IsComponentDisabled(entity_doc, "ScriptComponent"));
-            }
-            if (entity_doc._has_static_mesh_component)
-            {
-                auto &component = registry.AddComponent<ECS::StaticMeshComponent>(entity);
-                component._mesh_guid = entity_doc._static_mesh_component._mesh_guid.empty()
-                    ? Guid::EmptyGuid() : Guid(entity_doc._static_mesh_component._mesh_guid);
-                for (const String &guid : entity_doc._static_mesh_component._material_guids)
-                    component._material_guids.emplace_back(guid.empty() ? Guid::EmptyGuid() : Guid(guid));
-                if (!entity_doc._static_mesh_component._mesh_guid.empty())
-                {
-                    const Guid mesh_guid(entity_doc._static_mesh_component._mesh_guid);
-                    ResourceMgr::Get().LoadSnapshot<Mesh>(mesh_guid);
-                    component._p_mesh = ResourceMgr::Get().GetRef<Mesh>(mesh_guid);
-                    if (component._p_mesh != nullptr)
-                        component._transformed_aabbs.resize(component._p_mesh->SubmeshCount() + 1u);
-                }
-                load_materials(entity_doc._static_mesh_component._material_guids, component._p_mesh.get(), component._p_mats);
-                registry.SetComponentEnabled<ECS::StaticMeshComponent>(entity,
-                                                                        !is_component_disabled(entity_doc, "StaticMeshComponent"));
-            }
-            if (entity_doc._has_light_component)
-            {
-                auto &component = registry.AddComponent<ECS::LightComponent>(entity);
-                entity_doc._light_component.ApplyTo(component);
-                registry.SetComponentEnabled<ECS::LightComponent>(entity, !is_component_disabled(entity_doc, "LightComponent"));
-            }
-            if (entity_doc._has_camera_component)
-            {
-                auto &component = registry.AddComponent<ECS::CCamera>(entity);
-                entity_doc._camera_component.ApplyTo(component);
-                registry.SetComponentEnabled<ECS::CCamera>(entity, !is_component_disabled(entity_doc, "CCamera"));
-            }
-            if (entity_doc._has_postprocess_volume_component)
-            {
-                auto &component = registry.AddComponent<ECS::PostprocessVolumeComponent>(entity);
-                entity_doc._postprocess_volume_component.ApplyTo(component);
-                registry.SetComponentEnabled<ECS::PostprocessVolumeComponent>(entity, !IsComponentDisabled(entity_doc, "PostprocessVolumeComponent"));
-            }
-            if (entity_doc._has_skeleton_mesh_component)
-            {
-                auto &component = registry.AddComponent<ECS::CSkeletonMesh>(entity);
-                entity_doc._skeleton_mesh_component.ApplyTo(component, ResourceMgr::TryGet());
-                registry.SetComponentEnabled<ECS::CSkeletonMesh>(entity, !IsComponentDisabled(entity_doc, "CSkeletonMesh"));
-            }
-            if (entity_doc._has_lightprobe_component)
-            {
-                auto &component = registry.AddComponent<ECS::CLightProbe>(entity);
-                component._size = entity_doc._lightprobe_component._size;
-                component._is_update_every_tick = entity_doc._lightprobe_component._is_update_every_tick;
-                component._is_dirty = true;
-                registry.SetComponentEnabled<ECS::CLightProbe>(entity, !is_component_disabled(entity_doc, "CLightProbe"));
-            }
-            if (entity_doc._has_light_probe_group_component)
-            {
-                auto &component = registry.AddComponent<ECS::CLightProbeGroup>(entity);
-                const auto &document = entity_doc._light_probe_group_component;
-                component._probe_count = document._probe_count;
-                component._size = document._size;
-                component._baked_data = document._baked_data_guid.empty()
-                    ? Guid::EmptyGuid() : Guid(document._baked_data_guid);
-                component._draw_probes = document._draw_probes;
-                registry.SetComponentEnabled<ECS::CLightProbeGroup>(
-                    entity, !is_component_disabled(entity_doc, "CLightProbeGroup"));
-            }
-            if (entity_doc._has_local_fog_volume_component)
-            {
-                registry.AddComponent<ECS::LocalFogVolumeComponent>(entity) = entity_doc._local_fog_volume_component;
-                registry.SetComponentEnabled<ECS::LocalFogVolumeComponent>(
-                    entity, !is_component_disabled(entity_doc, "LocalFogVolumeComponent"));
-            }
-            if (entity_doc._has_ddgi_volume_component)
-            {
-                auto &component = registry.AddComponent<ECS::DDGIVolumeComponent>(entity);
-                const auto &document = entity_doc._ddgi_volume_component;
-                component._probe_count = document._probe_count;
-                component._probe_spacing = document._probe_spacing;
-                component._draw_probes = document._draw_probes;
-                component._max_ray_distance = document._max_ray_distance;
-                component._draw_probe_rays = document._draw_probe_rays;
-                component._use_probe_relocation = document._use_probe_relocation;
-                component._relocation_backface_threshold = document._relocation_backface_threshold;
-                component._random_ray_backface_threshold = document._random_ray_backface_threshold;
-                component._relocation_min_frontface_distance_ratio = document._relocation_min_frontface_distance_ratio;
-                component._draw_relocation_debug = document._draw_relocation_debug;
-                component._freeze_ray_rotation = document._freeze_ray_rotation;
-                component._debug_probe_radius = document._debug_probe_radius;
-                component._debug_ray_length = document._debug_ray_length;
-                component._debug_mode = document._debug_mode;
-                registry.SetComponentEnabled<ECS::DDGIVolumeComponent>(
-                    entity, !is_component_disabled(entity_doc, "DDGIVolumeComponent"));
-            }
-            if (entity_doc._has_surfel_gi_component)
-            {
-                auto &component = registry.AddComponent<ECS::SurfelGIComponent>(entity);
-                const auto &document = entity_doc._surfel_gi_component;
-                component._enabled = document._enabled;
-                component._debug_draw_surfels = document._debug_draw_surfels;
-                component._debug_show_irradiance = document._debug_show_irradiance;
-                component._debug_opaque_disks = document._debug_opaque_disks;
-                component._debug_irradiance_exposure = document._debug_irradiance_exposure;
-                component._lighting_enabled = document._lighting_enabled;
-                component._two_bounce = document._two_bounce;
-                component._rays_per_surfel = document._rays_per_surfel;
-                component._max_lighting_updates_per_frame = document._max_lighting_updates_per_frame;
-                component._lighting_hysteresis = document._lighting_hysteresis;
-                component._lighting_max_ray_distance = document._lighting_max_ray_distance;
-                component._debug_coverage = document._debug_coverage;
-                component._base_cell_size = document._base_cell_size;
-                component._cascade_count = document._cascade_count;
-                component._grid_resolution = document._grid_resolution;
-                component._target_pixel_radius = document._target_pixel_radius;
-                component._spawn_coverage_threshold = document._spawn_coverage_threshold;
-                component._spawn_spacing_scale = document._spawn_spacing_scale;
-                component._max_spawn_per_frame = document._max_spawn_per_frame;
-                component._spawn_normal_threshold = document._spawn_normal_threshold;
-                component._blue_noise_strength = document._blue_noise_strength;
-                component._max_surfel_count = document._max_surfel_count;
-                component._debug_cascade = document._debug_cascade;
-                registry.SetComponentEnabled<ECS::SurfelGIComponent>(
-                    entity, !is_component_disabled(entity_doc, "SurfelGIComponent"));
-            }
-            if (entity_doc._has_environment_component)
-            {
-                auto &component = registry.AddComponent<ECS::EnvironmentComponent>(entity);
-                const auto &document = entity_doc._environment_component;
-                component._source = document._source;
-                component._texture = document._texture_guid.empty() ? Guid::EmptyGuid() : Guid(document._texture_guid);
-                component._background_texture = document._background_texture_guid.empty()
-                    ? Guid::EmptyGuid() : Guid(document._background_texture_guid);
-                component._procedural_sky._sky_color = document._sky_color;
-                component._procedural_sky._ground_color = document._ground_color;
-                component._intensity = document._intensity;
-                component._rotation = document._rotation;
-                component._render_sky = document._render_sky;
-                component._enable_ibl = document._enable_ibl;
-                registry.SetComponentEnabled<ECS::EnvironmentComponent>(entity,
-                                                                         !is_component_disabled(entity_doc, "EnvironmentComponent"));
-            }
-            if (entity_doc._has_rigidbody_component)
-            {
-                auto &component = registry.AddComponent<ECS::CRigidBody>(entity);
-                entity_doc._rigidbody_component.ApplyTo(component);
-                registry.SetComponentEnabled<ECS::CRigidBody>(entity, !IsComponentDisabled(entity_doc, "CRigidBody"));
-            }
-            if (entity_doc._has_collider_component)
-            {
-                auto &component = registry.AddComponent<ECS::CCollider>(entity);
-                entity_doc._collider_component.ApplyTo(component);
-                registry.SetComponentEnabled<ECS::CCollider>(entity, !IsComponentDisabled(entity_doc, "CCollider"));
-            }
-            if (entity_doc._has_rigidbody_2d_component)
-            {
-                auto &component = registry.AddComponent<ECS::RigidBody2DComponent>(entity);
-                const auto &document = entity_doc._rigidbody_2d_component;
-                component._type = document._type;
-                component._gravity_scale = document._gravity_scale;
-                component._linear_damping = document._linear_damping;
-                component._angular_damping = document._angular_damping;
-                component._fixed_rotation = document._fixed_rotation;
-                component._continuous = document._continuous;
-                component._allow_sleep = document._allow_sleep;
-                registry.SetComponentEnabled<ECS::RigidBody2DComponent>(entity,
-                                                                         !IsComponentDisabled(entity_doc, "RigidBody2DComponent"));
-            }
-            if (entity_doc._has_collider_2d_component)
-            {
-                auto &component = registry.AddComponent<ECS::Collider2DComponent>(entity);
-                component._preset = entity_doc._collider_2d_component._preset;
-                component._collision_profile = entity_doc._collider_2d_component._collision_profile;
-                component._shapes = entity_doc._collider_2d_component._shapes;
-                registry.SetComponentEnabled<ECS::Collider2DComponent>(entity,
-                                                                         !IsComponentDisabled(entity_doc, "Collider2DComponent"));
-            }
-            if (entity_doc._has_animator_component)
-            {
-                auto &component = registry.AddComponent<ECS::AnimatorComponent>(entity);
-                if (!entity_doc._animator_component._controller_guid.empty())
-                    component._controller = Guid(entity_doc._animator_component._controller_guid);
-                if (!entity_doc._animator_component._clip_guid.empty())
-                    component._clip = Guid(entity_doc._animator_component._clip_guid);
-                component._speed = entity_doc._animator_component._speed;
-                component._play_on_awake = entity_doc._animator_component._play_on_awake;
-                component._root_motion_mode = DeserializeRootMotionMode(entity_doc._animator_component._root_motion_mode);
-                registry.SetComponentEnabled<ECS::AnimatorComponent>(entity,
-                                                                       !is_component_disabled(entity_doc, "AnimatorComponent"));
-            }
-            if (entity_doc._has_vxgi_component)
-            {
-                auto &component = registry.AddComponent<ECS::CVXGI>(entity);
-                component._grid_num = entity_doc._vxgi_component._grid_num;
-                component._distance = entity_doc._vxgi_component._distance;
-                registry.SetComponentEnabled<ECS::CVXGI>(entity, !is_component_disabled(entity_doc, "CVXGI"));
-            }
-            if (entity_doc._has_vfx_component)
-            {
-                auto &component = registry.AddComponent<ECS::VfxComponent>(entity);
-                const SceneVfxComponentDocument &document = entity_doc._vfx_component;
-                component._asset_guid = document._asset_guid.empty() ? Guid::EmptyGuid() : Guid(document._asset_guid);
-                component._seed_override = document._seed_override;
-                component._has_seed_override = document._has_seed_override;
-                component._play_on_awake = document._play_on_awake;
-                component._playback_speed = document._playback_speed;
-                component._auto_destroy = document._auto_destroy;
-                component._visible = document._visible;
-                registry.SetComponentEnabled<ECS::VfxComponent>(entity, !IsComponentDisabled(entity_doc, "VfxComponent"));
-            }
-            if (entity_doc._has_sprite_renderer_component)
-            {
-                auto &component = registry.AddComponent<ECS::SpriteRendererComponent>(entity);
-                component._sprite_guid = entity_doc._sprite_renderer_component._sprite_guid.empty()
-                    ? Guid::EmptyGuid() : Guid(entity_doc._sprite_renderer_component._sprite_guid);
-                component._material_guid = entity_doc._sprite_renderer_component._material_guid.empty()
-                    ? Guid::EmptyGuid() : Guid(entity_doc._sprite_renderer_component._material_guid);
-                if (!entity_doc._sprite_renderer_component._sprite_guid.empty())
-                {
-                    const Guid sprite_guid(entity_doc._sprite_renderer_component._sprite_guid);
-                    ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_guid);
-                    component.SetSprite(sprite_guid, ResourceMgr::Get().GetRef<Render::Sprite>(sprite_guid));
-                }
-                if (!entity_doc._sprite_renderer_component._material_guid.empty())
-                {
-                    const Guid material_guid(entity_doc._sprite_renderer_component._material_guid);
-                    ResourceMgr::Get().LoadSnapshot<Material>(material_guid);
-                    component.SetMaterial(material_guid, ResourceMgr::Get().GetRef<Material>(material_guid));
-                }
-                const Vector4f &color = entity_doc._sprite_renderer_component._color;
-                component._color = Color(color.x, color.y, color.z, color.w);
-                component._sorting_layer = static_cast<i16>(entity_doc._sprite_renderer_component._sorting_layer);
-                component._order_in_layer = entity_doc._sprite_renderer_component._order_in_layer;
-                component._blend_mode = static_cast<Render::ESpriteBlendMode>(entity_doc._sprite_renderer_component._blend_mode);
-                component._flip_x = entity_doc._sprite_renderer_component._flip_x;
-                component._flip_y = entity_doc._sprite_renderer_component._flip_y;
-                component._visible = entity_doc._sprite_renderer_component._visible;
-                registry.SetComponentEnabled<ECS::SpriteRendererComponent>(entity,
-                                                                           !is_component_disabled(entity_doc, "SpriteRendererComponent"));
-            }
-        }
-
-        for (const PrefabEntityDocument &prefab_entity : prefab._entities)
-        {
-            const auto parent_it = entity_map.find(prefab_entity._parent);
-            if (parent_it != entity_map.end())
-                scene.Reparent(entity_map.at(prefab_entity._guid), parent_it->second, false);
-            if (!prefab_entity._enabled)
-                scene.SetEntityEnabled(entity_map.at(prefab_entity._guid), false);
-        }
-
-        const auto root_it = entity_map.find(prefab._root);
-        if (root_it == entity_map.end())
             return {};
-        result._root = root_it->second;
-        const Guid prefab_asset_guid(prefab._header._guid);
-        PrefabInstance &instance = scene.MutablePrefabInstances().emplace_back();
-        instance._prefab_asset = prefab_asset_guid;
-        instance._root_entity = scene.GetEntityGuid(result._root);
-        scene.MarkStructureChanged();
-        return result;
+        SceneAssetDocument document;
+        document._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
+        document._header = prefab._header;
+        document._entities.reserve(prefab._entities.size());
+        HashMap<Guid, Guid, GuidHasher> guid_map;
+        guid_map.reserve(prefab._entities.size());
+        std::unordered_set<Guid, GuidHasher> generated_guids;
+        generated_guids.reserve(prefab._entities.size());
+        for (const auto &row : prefab._entities)
+        {
+            if (row._guid.IsEmpty() || guid_map.contains(row._guid))
+                return {};
+            Guid guid;
+            do
+            {
+                guid = Guid::Generate();
+            } while (scene.HasEntityGuid(guid) || !generated_guids.emplace(guid).second);
+            guid_map.emplace(row._guid, std::move(guid));
+        }
+        if (!guid_map.contains(prefab._root))
+            return {};
+        // Prefab identity remapping stays here; component restoration is shared with complete scenes and subsets.
+        HashMap<Guid, u32, GuidHasher> sibling_indices;
+        for (const auto &row : prefab._entities)
+        {
+            if (row._guid != prefab._root && (row._parent.IsEmpty() || !guid_map.contains(row._parent)))
+                return {};
+            auto fields = row._entity;
+            fields._entity_guid = guid_map.at(row._guid);
+            fields._tag_component._name = fields._tag_component._name.empty() ? row._name : fields._tag_component._name;
+            fields._tag_component._prefab_entity = row._guid;
+            fields._has_hierarchy_component = true;
+            fields._hierarchy_component._parent_guid = row._guid != prefab._root ? guid_map.at(row._parent) : Guid::EmptyGuid();
+            fields._hierarchy_component._enabled = row._enabled;
+            fields._hierarchy_component._sibling_index = sibling_indices[row._parent]++;
+            for (auto &property : fields._script_component._properties)
+            {
+                if (fields._has_script_component && property._type == ECS::EScriptPropertyType::kEntity)
+                {
+                    if (const auto found = guid_map.find(property._guid_value); found != guid_map.end())
+                        property._guid_value = found->second;
+                }
+            }
+            document._entities.emplace_back(std::move(fields));
+        }
+        PrefabInstance instance;
+        instance._prefab_asset = Guid(prefab._header._guid);
+        instance._root_entity = guid_map.at(prefab._root);
+        auto assets = MakeRef<ResolvedAssetSet>();
+        String error;
+        if (!EntitySerializer::ValidateDocuments(document._entities, document._scene_format_version, false, &error) ||
+            !SceneMgr::PrepareAssets(document, *assets, error))
+        {
+            LOG_ERROR("Prefab instantiation preflight failed: {}", error);
+            return {};
+        }
+        auto &instances = scene.MutablePrefabInstances();
+        instances.reserve(instances.size() + 1u);
+        Vector<ECS::Entity> created;
+        EntityLoadContext context;
+        context._assets = assets.get();
+        context._asset_owner = assets;
+        if (!EntitySerializer::InstantiateEntities(scene, document._entities, context, created, &error))
+        {
+            LOG_ERROR("Prefab instantiation failed: {}", error);
+            return {};
+        }
+        const ECS::Entity root = scene.FindEntity(instance._root_entity);
+        instances.emplace_back(std::move(instance));
+        return {._root = root};
     }
 
     bool PrefabSystem::RecordPropertyOverride(Scene &scene, ECS::Entity entity, StringView component, StringView property)

@@ -69,3 +69,40 @@ SceneMgr 能创建空 Scene + scene-level metadata，调用 `InstantiateEntities
 ## Outcomes / Next
 
 Scene description 与 instance 分离，普通场景行为不变。M6 验收资产重构，M7 才在此基础上实现 runtime streaming。
+
+## Architecture Constraints / Target Outcome / Current Milestone
+
+M5 only is authorized. Preserve Catalog owner-only metadata, Registry sole current, M3 single-flight and M4 residency/retirement.
+No entity streaming strategy/scheduler, M6 cleanup/diagnostics or unrelated redesign. Preserve GUID/URI/type string Scene and format 4.
+Current facts at restoration: handler publishes Scene ECS; pure document and common instantiation have not yet been implemented.
+Target outcome is all five independent AC above passing on matching new M5 binaries/evidence.
+
+## Milestones / Progress / Implementation Order
+
+Single independent milestone M5 (not split into acceptance stages):
+1. Pure document runtime type mapping and Scene handler IO; separate load-time demand from retained Build closure metadata.
+2. Prepared transaction-owned asset set; common entity preflight/shell/restore/hierarchy/rollback and symmetric explicit instance capture; Prefab reuse.
+3. SceneMgr owns independent instances/document pin+snapshot; eager open prepares closure once, explicit editing-instance save, Play/temporary/retirement migration.
+4. Preserve original assertions in migrated tests; add CPU document/no-dependency and two-instance/subset/failure tests; batch Debug then matching native Editor/Player/captures/BuildGraph.
+5. Review source/diff/architecture, seal identities/failures/limits, save local checkpoint; stop at M5 without push.
+
+## Decision Log
+
+- EntitySerializer borrows a ResolvedAssetSet prepared at explicit owner scene/Prefab boundary; it never performs IO/Catalog queries/new pin acquisition.
+- Prepared asset demand belongs to concrete runtime instance/transaction, not registered document or a second system current cache.
+- Pure document keeps full persisted dependencies for Build closure, while document loading does not eagerly load or pin ECS resource closure.
+- Scene mutation batches collapse structural/edit revision changes; rollback removes only newly created entities and restores revision/dirty state.
+
+## Surprises & Discoveries
+
+Ordinary sandbox Git worktree inspection cannot enter this external worktree; expanded-permission access confirms status.
+M4 documents correctly describe residency only; Scene document/instance separation is genuinely new M5 work.
+
+## Validation
+
+Not run for M5 yet. Baseline freeze and runner adaptation precede any overwrite. Record source/build/automation/transport/pixel/visual layers separately.
+
+## Known Follow-ups / Outcomes / Resume Protocol
+
+M5 IN PROGRESS; no acceptance claim. Read README/progress/this file, current source/diff and M5 evidence on resume. Preserve all prior M4 failures/limits.
+M6+ stays unread/unimplemented. Complete only M5, save local checkpoint and stop; never push.

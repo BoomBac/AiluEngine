@@ -300,7 +300,7 @@ namespace Ailu
             archive.WriteString(record._uri);
             archive.EndObject();
             archive.BeginObject("type");
-            archive.WriteString(record._type ? record._type->FullName() : String{});
+            archive.WriteString(AssetTypeName(record._type));
             archive.EndObject();
             archive.EndObject();
         }
@@ -819,7 +819,20 @@ namespace Ailu
             error = description._error;
             return false;
         }
-        candidate._residency = _system.PrepareVersionResidency(record._guid, record._type->FullName(), description._document, error);
+        if (const auto scene_document = std::dynamic_pointer_cast<SceneAssetDocument>(candidate._object))
+        {
+            auto published = candidate._object == _system.GetRef<Object>(record._guid)
+                ? MakeRef<SceneAssetDocument>(*scene_document) : scene_document;
+            published->_header._guid = record._guid.ToString();
+            if (FindAssetType(published->_header._asset_type) != SceneAssetDocument::StaticType())
+            {
+                published->_header._asset_type = AssetTypeName(record._type);
+            }
+            published->_header._asset_name = record._name;
+            published->_header._dependencies = description._dependencies;
+            candidate._object = std::move(published);
+        }
+        candidate._residency = _system.PrepareVersionResidency(record._guid, AssetTypeName(record._type), description._document, error);
         if (!candidate._residency)
             return false;
         candidate._dependencies = description._dependencies;
@@ -870,9 +883,10 @@ namespace Ailu
         record._name = PathUtils::GetFileName(uri);
         record._source_reference = String(source_reference);
         AssetLoadResult candidate;
-        candidate._object = std::move(object);
+        candidate._object = std::dynamic_pointer_cast<SceneAssetDocument>(object)
+            ? MakeRef<SceneAssetDocument>(*std::static_pointer_cast<SceneAssetDocument>(object)) : std::move(object);
         candidate._document_guid = record._guid;
-        candidate._document_type = record._type->FullName();
+        candidate._document_type = AssetTypeName(record._type);
         candidate._name = record._name;
         candidate._source_reference = record._source_reference;
         if (const auto *typed = dynamic_cast<const TextureImportSetting *>(setting))
@@ -961,8 +975,21 @@ namespace Ailu
         auto saved = handler->Save(context);
         if (!saved)
             return false;
+        if (const auto scene_document = std::dynamic_pointer_cast<SceneAssetDocument>(candidate._object))
+        {
+            auto published = candidate._object == _system.GetRef<Object>(record._guid)
+                ? MakeRef<SceneAssetDocument>(*scene_document) : scene_document;
+            published->_header._guid = record._guid.ToString();
+            if (FindAssetType(published->_header._asset_type) != SceneAssetDocument::StaticType())
+            {
+                published->_header._asset_type = AssetTypeName(record._type);
+            }
+            published->_header._asset_name = record._name;
+            published->_header._dependencies = saved._dependencies;
+            candidate._object = std::move(published);
+        }
         String residency_error;
-        candidate._residency = _system.PrepareVersionResidency(record._guid, record._type->FullName(), saved._document, residency_error);
+        candidate._residency = _system.PrepareVersionResidency(record._guid, AssetTypeName(record._type), saved._document, residency_error);
         if (!candidate._residency)
             return false;
         candidate._residency = _system.SpecializeVersionResidency(candidate._object, candidate._residency);
@@ -1097,17 +1124,41 @@ namespace Ailu
     {
         _system.RequireOwner();
         const auto record = _system._database.Find(guid);
-        if (!record || record->_sub_asset)
-            return false;
+        if (!record || record->_sub_asset || (record->_type == SceneAssetDocument::StaticType() && EditState(record->_guid).IsDirty()))
+            return false; // Runtime edits require an explicit capture; the published document may be the last saved version.
         AssetLoadResult candidate;
         candidate._object = _system.GetRef<Object>(guid);
         candidate._document_guid = record->_guid;
-        candidate._document_type = record->_type->FullName();
+        candidate._document_type = AssetTypeName(record->_type);
         candidate._name = record->_name;
         candidate._source_reference = record->_source_reference;
         if (!PrepareChildren(*record, candidate, false))
             return false;
         return SaveCandidate(*record, std::move(candidate), _system._asset_registry.FindHandle(record->_guid).GetRevision(), false);
+    }
+
+    bool AssetEditor::SaveSceneDocument(const Guid &guid, Ref<SceneAssetDocument> document, u64 expected_edit_revision,
+                                           u64 expected_snapshot_revision, AssetEditPublication *publication)
+    {
+        _system.RequireOwner();
+        const auto record = _system._database.Find(guid);
+        const auto handle = _system._asset_registry.FindHandle(guid);
+        if (!record || record->_sub_asset || record->_type != SceneAssetDocument::StaticType() || !document ||
+            (!document->_header._guid.empty() && Guid(document->_header._guid) != guid) ||
+            (!document->_header._asset_type.empty() && FindAssetType(document->_header._asset_type) != SceneAssetDocument::StaticType()) ||
+            _system._is_committing || _system._is_notifying || _system._is_shutting_down || _system._storage.IsReadOnly(record->_domain) ||
+            EditState(guid)._revision != expected_edit_revision || handle.GetRevision() != expected_snapshot_revision ||
+            document == handle.ResolveMutableSnapshot())
+        {
+            return false;
+        }
+        AssetLoadResult candidate;
+        candidate._object = MakeRef<SceneAssetDocument>(*document);
+        candidate._document_guid = record->_guid;
+        candidate._document_type = AssetTypeName(record->_type);
+        candidate._name = record->_name;
+        candidate._source_reference = record->_source_reference;
+        return SaveCandidate(*record, std::move(candidate), expected_snapshot_revision, true, nullptr, publication);
     }
 
     Ref<Object> AssetEditor::CloneEditable(const Ref<Object> &object) const
@@ -1165,7 +1216,9 @@ namespace Ailu
             return MakeRef<InputActionAsset>(*input);
         if (const auto probes = std::dynamic_pointer_cast<StaticDiffuseProbeData>(object))
             return MakeRef<StaticDiffuseProbeData>(*probes);
-        // GPU/import-setting editors and Runtime Scene retain their explicit domain workflow.
+        if (const auto scene = std::dynamic_pointer_cast<SceneAssetDocument>(object))
+            return MakeRef<SceneAssetDocument>(*scene);
+        // GPU/import-setting editors retain their explicit domain workflow.
         return nullptr;
     }
 
@@ -1230,7 +1283,7 @@ namespace Ailu
         AssetLoadResult candidate;
         candidate._object = std::move(object);
         candidate._document_guid = record->_guid;
-        candidate._document_type = record->_type->FullName();
+        candidate._document_type = AssetTypeName(record->_type);
         candidate._name = record->_name;
         candidate._source_reference = record->_source_reference;
         candidate._dependencies = dependencies;
@@ -1313,7 +1366,7 @@ namespace Ailu
         AssetLoadResult candidate;
         candidate._object = published;
         candidate._document_guid = record->_guid;
-        candidate._document_type = record->_type->FullName();
+        candidate._document_type = AssetTypeName(record->_type);
         candidate._name = record->_name;
         candidate._source_reference = record->_source_reference;
         candidate._sub_assets = session._sub_assets;
@@ -1367,7 +1420,7 @@ namespace Ailu
         AssetLoadResult candidate;
         candidate._object = published;
         candidate._document_guid = record->_guid;
-        candidate._document_type = record->_type->FullName();
+        candidate._document_type = AssetTypeName(record->_type);
         candidate._name = record->_name;
         candidate._source_reference = record->_source_reference;
         candidate._sub_assets = session._sub_assets;
@@ -1785,7 +1838,7 @@ namespace Ailu
             AssetLoadResult candidate;
             candidate._object = output._object;
             candidate._document_guid = output._record._guid;
-            candidate._document_type = output._record._type->FullName();
+            candidate._document_type = AssetTypeName(output._record._type);
             candidate._name = output._record._name;
             candidate._source_reference = output._record._source_reference;
             const bool prepared = PrepareChildren(output._record, candidate, true);

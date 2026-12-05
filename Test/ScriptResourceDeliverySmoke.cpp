@@ -1,3 +1,5 @@
+#include "Scene/EntitySerializer.h"
+#include "Assets/AssetDocument.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
@@ -266,8 +268,22 @@ int wmain(int argc, wchar_t **argv)
         property._type = ECS::EScriptPropertyType::kAsset;
         property._guid_value = input._guid;
         component._properties.push_back(property);
-        const auto scene_asset = resources.Authoring().CreateAndSave("project://Scenes/Delivery.almap", scene);
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        Require(SceneManagement::EntitySerializer::BuildSceneDocument(*scene, *scene_document), "capture explicit delivery Scene");
+        const auto scene_asset = resources.Authoring().CreateAndSave("project://Scenes/Delivery.almap", scene_document);
         Require(scene_asset._success, "Scene HUD and ScriptComponent asset property persisted through normal scene handler");
+        scene->SetAssetGuid(scene_asset._guid);
+        const auto save_scene = [&]
+        {
+            auto captured = MakeRef<SceneAssetDocument>();
+            if (!SceneManagement::EntitySerializer::BuildSceneDocument(*scene, *captured))
+            {
+                return false;
+            }
+            const auto edit = resources.Authoring().EditState(scene_asset._guid);
+            const auto snapshot_revision = resources.GetAssetHandle<SceneAssetDocument>(scene_asset._guid).GetRevision();
+            return resources.Authoring().SaveSceneDocument(scene_asset._guid, std::move(captured), edit._revision, snapshot_revision);
+        };
         const fs::path profiles = root / "project/Config/BuildProfiles.json";
         const String settings = R"({"platform":"windows_x64","configuration":"development","scenes":["project://Scenes/Delivery.almap"],)"
                                 R"("startupSceneOverride":"project://Scenes/Delivery.almap","additionalAssets":[],"dynamicReferencePolicy":"strict",)"
@@ -298,11 +314,11 @@ int wmain(int argc, wchar_t **argv)
         property._guid_value = pages[4];
         component._properties.push_back(property);
         resources.Authoring().MarkModified(scene_asset._guid);
-        Require(resources.Authoring().Save(scene_asset._guid) && Guids(collect("normal_a", "secondary-edge")).contains(pages[4]),
+        Require(save_scene() && Guids(collect("normal_a", "secondary-edge")).contains(pages[4]),
                 "another ScriptComponent asset property keeps the page in the closure");
         component._properties.pop_back();
         resources.Authoring().MarkModified(scene_asset._guid);
-        Require(resources.Authoring().Save(scene_asset._guid), "temporary secondary reference removed through scene save");
+        Require(save_scene(), "temporary secondary reference removed through scene save");
         declared.push_back(pages[4]);
         Require(save_source(declared), "normal source declarations saved through the common handler");
         const auto source = root / "project/Assets/Textures/Accent.tga";
