@@ -820,6 +820,11 @@ namespace Ailu::ECS
         token = next;
         return {};
     }
+    bool Physics3DSystem::IsContactObserverActive(uint64_t token) const
+    {
+        const auto found = _impl->_subscriptions.find(token);
+        return found != _impl->_subscriptions.end() && found->second._all_entities;
+    }
     void Physics3DSystem::Unsubscribe(uint64_t token) { _impl->_subscriptions.erase(token); }
     bool Physics3DSystem::IsDispatching() const { return _impl->_dispatching; }
     Physics3DResult Physics3DSystem::Raycast(Register &r, const Vector3f &origin, const Vector3f &direction, float max_distance,

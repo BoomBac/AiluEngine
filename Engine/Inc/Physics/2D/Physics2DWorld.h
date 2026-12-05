@@ -58,6 +58,7 @@ namespace Ailu
         // Owner-thread read; false leaves output unchanged. No Sync or body creation.
         bool ReadBodySnapshot(ECS::Entity entity, Physics2DBodySnapshot &snapshot, u32 max_shapes = 128) const;
         u64 GetEpoch() const;
+        u64 GetEventLossCount() const;// Owner-thread, current epoch only; resets on Initialize/Shutdown.
         bool IsInitialized() const;
         bool IsValidBody(ECS::Entity entity) const;
         void SetDebugDrawEnabled(bool enabled) { _debug_draw_enabled = enabled; }

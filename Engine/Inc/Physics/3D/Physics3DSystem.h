@@ -53,6 +53,7 @@ namespace Ailu::ECS
         // Opt-in whole-world observation, once per native event in canonical Entity order, including newly synchronized bodies.
         // End may retain a dead full Entity identity. Owner-thread only; Stop/Clear invalidate these observer tokens.
         Physics3DResult ObserveContacts(Physics3DContactHandler handler, uint64_t &token);
+        bool IsContactObserverActive(uint64_t token) const;// Read-only token proof; per-entity tokens return false.
         void Unsubscribe(uint64_t token);
         Physics3DResult Raycast(Register &r, const Math::Vector3f &origin, const Math::Vector3f &direction, float max_distance,
                                 const Physics3DQueryFilter &filter, Physics3DQueryHit &hit);
