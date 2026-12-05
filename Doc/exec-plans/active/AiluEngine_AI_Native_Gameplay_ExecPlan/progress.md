@@ -15,10 +15,10 @@
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
 | Physics M2/M3 | M2 IMPLEMENTING / M3 HELD | 用户后续明确授权S1继续M2；已核对实际user消息，准备IR008/domain源码，未编译 |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 AUTHORIZED / M3 HELD | M1已明确PASS，可按既有逐milestone协议开始M2；shared必须独立请求 |
+| Animation M2/M3 | M2 IMPLEMENTING / M3 HELD | 用户明确授权M2；domain/IR010 source-only准备，shared-commit路线，尚未编译 |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue** | 0db781a三修复+29044653同OS pipe补证；22owned/19shared/8patch/7binary核对，32专项+public回归/自然exit0，旧通过phase按范围复用 |
-| UI M3 | AUTHORIZED | M2明确PASS，用户已要求随后继续M3；新shared仍需精确批准 |
+| UI M3 | IMPLEMENTING / NOT_PASS | 用户明确授权；domain source/IR007准备，新的shared仍需exact hashed temporary glue |
 | S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
 
 ## Current coordination / Next Step
@@ -30,7 +30,7 @@
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
-Physics已结束M1窗口并获用户后续M2授权；Animation必要build/publicRecipe已完成、M1 PASS并释放资源；UI可在三修复/static准备后进行一次相关batch与必要native验证，仍以wrapper锁实际检查为准。
+三个领域正在准备下一阶段源码；目前没有本计划构建/native占用报告。新的CPU/GPU/Desktop使用仍须协调并以wrapper实际锁检查为准。
 Integration已关闭UI M2三finding与补证，继续Physics/Animation共享M2契约及UI M3接入；无占用native资源。
 
 ## Shared delivery / Validation
@@ -43,8 +43,19 @@ Integration已关闭UI M2三finding与补证，继续Physics/Animation共享M2�
 - Physics最终独立receipt：`F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s1-m1-final-review-20261205-01/receipt.json`，审批3dc98918。
 - UI IR006精确第8份glue批准3dc98918：patch SHA d6e473a1efe5b837c225acae064e205039cda955a0888ebc36156306ea66376d，只改现有AutomationGameplayService.cpp。
   保持19shared路径排除领域commit；基于f296+7glue，SourceOnly/NOT_RUN由owner同批验证。详见 [S3-M2 delivery review](integration-reviews/S3-M2-delivery.md)。
-- private integration-shared HEAD仍ea56c386，保留最新共享/Physics组合dirty、原两UIgraph hunks及managedpresets；不要reset或整体替换/当S4merge。
+- private integration-shared HEAD72756f21，已提交此前验证过的M1/recovery组合与S1 source-only checkpoint89b72+a994/8caba的六个编译相关文件；owner Python driver未搬入。当前Session/GameplayService/CMake共享候选dirty且NOT_COMPILED；原两UIgraph hunks及managedpresets保留，不称S4merge。
 
+## M2/M3 source composition · 2026-12-05
+
+- Physics owner HEADc935d579da411c95567572415af1bdf306619c1b；领域API/fixture尚未编译。private六文件与8caba匹配后再合c935两个编译文件；S2的4个已接受M1域修复、approved527c81a0 loader及13个M2文件逐blob组合。
+- UI-free common Session core patch a5781747fb9cf720ca95348ae5d237f2c9f8c5e197e973c2a3306099bbc3b900，
+  Physics extension patch6d7fcd6db9bd2316feb043eac90f07d13b103042df50eeb5704fe8347bf5e3df，已核base/postSHA并应用root/private，NOT_COMPILED/NOT_RUN。
+  产物 `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/m2-physics-session-20261205-01`。
+  它们仍是内部候选，不是给领域owner的批准shared交付；服务层/CMake/native Session fixture正在同批准备。
+- Animation IR010限定真实run Scene、completed CPU event batch、单队列与现有Lua/input；新域checkpoint6f6d8b21已组合，fixture符号followup412963d1待组合。
+  不把UI临时glue或Physics领域依赖直接带进S2；最终提供自洽shared-only commit。
+- UI IR007仅共享ScriptSystem owner cleanup/copied dispatch epoch与四target；第九份patch bf94d45c基于其19shared+8patch已批准本地应用验证；必须连同域内mutating-list可靠清理修复验收，未编译/运行。
+- 合批源码与直接回归后再一次必要build-debug；不重复旧M1/M2未受影响的检查，不提前S4。
 ## Blockers / Decision Log
 
 S1原failed-create/Physics最终校验回滚缺口已经正式共享应用+owner83闭合，M1 PASS。

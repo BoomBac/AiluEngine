@@ -1,0 +1,227 @@
+diff --git a/Engine/Inc/Framework/Script/ScriptSystem.h b/Engine/Inc/Framework/Script/ScriptSystem.h
+--- a/Engine/Inc/Framework/Script/ScriptSystem.h
++++ b/Engine/Inc/Framework/Script/ScriptSystem.h
+@@ -17,6 +17,7 @@
+ #include "Input/InputSystem.h"
+ #include "Scene/Component.h"
+ #include "UI/GameUI.h"
++#include "UI/Animation/UIAnimation.h"
+ 
+ #include <filesystem>
+ #include <optional>
+@@ -43,6 +44,7 @@
+ #if AILU_ENABLE_LUA_SCRIPTING
+         struct ScriptInstanceKey;
+         struct ScriptInstance;
++        struct ScriptCallbackEpoch;
+ #endif
+     public:
+         // Gameplay telemetry emitted by Lua through the global gameplay.emit_event.
+@@ -97,10 +99,17 @@
+             const auto owner = FindInstanceKey(_currently_invoking_instance);
+             if (!owner.has_value())
+                 return 0u;
+-            const auto delegate_handle = event_view.Subscribe([this, owner = *owner, callback = std::move(callback)](auto &&...args) mutable
++            const Weak<ScriptCallbackEpoch> epoch = _currently_invoking_instance->_callback_epoch;
++            if (epoch.expired())
++                return 0u;
++            const auto delegate_handle = event_view.Subscribe([this, owner = *owner, epoch, callback = std::move(callback)](auto &&...args) mutable
+             {
++                const auto active_epoch = epoch.lock();
++                if (active_epoch == nullptr)
++                    return;
+                 auto instance_iter = _instances.find(owner);
+-                if (instance_iter == _instances.end() || instance_iter->second._faulted || !instance_iter->second._is_enabled)
++                if (instance_iter == _instances.end() || instance_iter->second._callback_epoch != active_epoch ||
++                    instance_iter->second._faulted || !instance_iter->second._is_enabled)
+                     return;
+                 InvokeLuaCallback(instance_iter->second, callback, std::forward<decltype(args)>(args)...);
+             });
+@@ -116,10 +125,17 @@
+             const auto owner = FindInstanceKey(_currently_invoking_instance);
+             if (!owner.has_value())
+                 return 0u;
+-            const auto event_handle = event_view.Subscribe(key, [this, owner = *owner, callback = std::move(callback)](auto &&...args) mutable
++            const Weak<ScriptCallbackEpoch> epoch = _currently_invoking_instance->_callback_epoch;
++            if (epoch.expired())
++                return 0u;
++            const auto event_handle = event_view.Subscribe(key, [this, owner = *owner, epoch, callback = std::move(callback)](auto &&...args) mutable
+             {
++                const auto active_epoch = epoch.lock();
++                if (active_epoch == nullptr)
++                    return;
+                 auto instance_iter = _instances.find(owner);
+-                if (instance_iter == _instances.end() || instance_iter->second._faulted || !instance_iter->second._is_enabled)
++                if (instance_iter == _instances.end() || instance_iter->second._callback_epoch != active_epoch ||
++                    instance_iter->second._faulted || !instance_iter->second._is_enabled)
+                     return;
+                 InvokeLuaCallback(instance_iter->second, callback, std::forward<decltype(args)>(args)...);
+             });
+@@ -132,6 +148,9 @@
+         [[nodiscard]] size_t ActiveSubscriptionCount() const { return _subscriptions.size(); }
+         // Widgets created during a component callback are released with that script instance, including hot reload.
+         void OwnWidget(UI::GameUIHandle widget);
++        // Borrowed HUD content is tracked by exact typed handles, separately from whole owned widgets.
++        void OwnUIList(UI::GameUIListHandle list);
++        void OwnUIAnimation(UI::GameUIElementHandle target, UI::UIAnimationHandle animation);
+         ScriptSubscriptionHandle BindPhysics3DContact(SceneManagement::Scene &scene, ECS::Entity entity, sol::protected_function callback);
+         ScriptCollider2D::EventViews GetColliderEventViews(SceneManagement::Scene *scene, ECS::Entity entity);
+         ScriptAnimator::AnimationEventRouter::EventView GetAnimatorEventView(SceneManagement::Scene *scene,
+@@ -152,6 +171,12 @@
+             {
+                 return std::hash<SceneManagement::Scene *>{}(key._scene) ^ (std::hash<ECS::Entity>{}(key._entity) << 1u);
+             }
++        };
++        struct ScriptCallbackEpoch {};
++        struct OwnedUIAnimation
++        {
++            UI::GameUIElementHandle _target;
++            UI::UIAnimationHandle _animation;
+         };
+         struct ScriptInstance
+         {
+@@ -164,8 +189,11 @@
+             sol::table _instance;
+             sol::protected_function _on_create, _on_enable, _on_disable, _on_fixed_update, _on_update, _on_late_update, _on_destroy,
+                                     _on_reload;
++            Ref<ScriptCallbackEpoch> _callback_epoch = MakeRef<ScriptCallbackEpoch>();
+             Vector<ScriptSubscriptionHandle> _subscriptions;
+             Vector<UI::GameUIHandle> _owned_widgets;
++            Vector<UI::GameUIListHandle> _owned_ui_lists;
++            Vector<OwnedUIAnimation> _owned_ui_animations;
+         };
+         struct ScriptColliderEventSource
+         {
+diff --git a/Engine/Src/Framework/Script/ScriptSystem.cpp b/Engine/Src/Framework/Script/ScriptSystem.cpp
+--- a/Engine/Src/Framework/Script/ScriptSystem.cpp
++++ b/Engine/Src/Framework/Script/ScriptSystem.cpp
+@@ -20,6 +20,8 @@
+ #include "Input/InputActionAsset.h"
+ #include "Scene/Component.h"
+ #include "Scene/Scene.h"
++#include "UI/Animation/UIAnimationSystem.h"
++#include "UI/UIFramework.h"
+ #include "pch.h"
+ #include <cerrno>
+ #include <cmath>
+@@ -390,17 +392,74 @@
+             _currently_invoking_instance->_owned_widgets.push_back(widget);
+     }
+ 
++    void ScriptSystem::OwnUIList(UI::GameUIListHandle list)
++    {
++        const auto owner = FindInstanceKey(_currently_invoking_instance);
++        if (!owner.has_value())
++            return;
++        auto &instance = _instances.at(*owner);
++        if (instance._callback_epoch == nullptr)
++            return;
++        auto *service = UI::GameUIService::Get();
++        std::erase_if(instance._owned_ui_lists, [service](const auto &owned) { return service == nullptr || !service->IsListValid(owned); });
++        if (service != nullptr && service->IsListValid(list) &&
++            std::find(instance._owned_ui_lists.begin(), instance._owned_ui_lists.end(), list) == instance._owned_ui_lists.end())
++        {
++            instance._owned_ui_lists.push_back(list);
++        }
++    }
++
++    void ScriptSystem::OwnUIAnimation(UI::GameUIElementHandle target, UI::UIAnimationHandle animation)
++    {
++        const auto owner = FindInstanceKey(_currently_invoking_instance);
++        if (!owner.has_value())
++            return;
++        auto &instance = _instances.at(*owner);
++        if (instance._callback_epoch == nullptr)
++            return;
++        auto *manager = UI::UIManager::Get();
++        auto *service = UI::GameUIService::Get();
++        std::erase_if(instance._owned_ui_animations, [manager](const auto &owned)
++        {
++            return manager == nullptr || !manager->Animations().IsPlaying(owned._animation);
++        });
++        if (manager == nullptr || service == nullptr || service->FindElement(target._widget, target._element) == nullptr ||
++            !manager->Animations().IsPlaying(animation))
++            return;
++        const bool already_owned = std::any_of(instance._owned_ui_animations.begin(), instance._owned_ui_animations.end(), [&](const auto &owned)
++        {
++            return owned._animation._slot == animation._slot && owned._animation._generation == animation._generation;
++        });
++        if (!already_owned)
++            instance._owned_ui_animations.push_back({target, animation});
++    }
++
+     void ScriptSystem::ClearSubscriptions(ScriptInstance &instance)
+     {
+-        const Vector<ScriptSubscriptionHandle> subscriptions = std::move(instance._subscriptions);
++        // Copied delegate callbacks must fail before any cleanup can re-enter the same Scene/entity key.
++        instance._callback_epoch.reset();
++        const auto subscriptions = std::move(instance._subscriptions);
++        const auto animations = std::move(instance._owned_ui_animations);
++        const auto lists = std::move(instance._owned_ui_lists);
++        const auto widgets = std::move(instance._owned_widgets);
+         instance._subscriptions.clear();
++        instance._owned_ui_animations.clear();
++        instance._owned_ui_lists.clear();
++        instance._owned_widgets.clear();
+         for (const ScriptSubscriptionHandle subscription_id : subscriptions)
+             Unsubscribe(subscription_id);
+-        const auto widgets = std::move(instance._owned_widgets);
+-        instance._owned_widgets.clear();
+-        if (auto *service = UI::GameUIService::Get())
++        if (auto *manager = UI::UIManager::Get(); manager != nullptr)
++        {
++            for (const auto &owned : animations)
++                manager->Animations().Cancel(owned._animation);
++        }
++        if (auto *service = UI::GameUIService::Get(); service != nullptr)
++        {
++            for (const auto list : lists)
++                service->DestroyList(list);
+             for (const auto widget : widgets)
+                 service->DestroyWidget(widget);
++        }
+     }
+ 
+     void ScriptSystem::DispatchInputEvent(const InputActionEvent &event)
+diff --git a/Test/CMakeLists.txt b/Test/CMakeLists.txt
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@ -1942,6 +1942,38 @@
+         -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+     VERBATIM)
+ # GameUIObservationSmoke requires its explicit fresh task-artifact directory and the appropriate wrapper resource lock.
++# S3 M3 focused fixtures use Engine APIs; no Automation support sources or automatic test invocation are needed.
++foreach(game_ui_m3_target IN ITEMS GameUIReuseSmoke GameUIListSmoke GameUIPresentationSmoke)
++    add_executable(${game_ui_m3_target} EXCLUDE_FROM_ALL ${game_ui_m3_target}.cpp)
++    ailu_configure_test_target(${game_ui_m3_target})
++    set_target_properties(${game_ui_m3_target} PROPERTIES
++        RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
++    add_custom_command(TARGET ${game_ui_m3_target} POST_BUILD
++        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${game_ui_m3_target}>"
++        COMMAND ${CMAKE_COMMAND}
++            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
++            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
++            "-Dconfiguration=$<CONFIG>"
++            "-Ddestination=$<TARGET_FILE_DIR:${game_ui_m3_target}>"
++            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
++        VERBATIM)
++endforeach()
++# Compile the actual disabled facade and generated TU without Engine's PUBLIC Lua=1 definition, Lua includes or PCH.
++add_library(GameUINoLuaCompile OBJECT EXCLUDE_FROM_ALL GameUINoLuaCompile.cpp
++    "${ENGINE_ROOT_PATH}/Src/Framework/Script/ScriptUI.cpp"
++    "${ENGINE_ROOT_PATH}/Inc/Framework/Script/generated/ScriptUI.gen.cpp")
++get_target_property(game_ui_no_lua_includes Engine INCLUDE_DIRECTORIES)
++list(FILTER game_ui_no_lua_includes EXCLUDE REGEX "([Ss][Oo][Ll]2|[Ll][Uu][Aa])")
++target_include_directories(GameUINoLuaCompile PRIVATE ${game_ui_no_lua_includes})
++target_compile_features(GameUINoLuaCompile PRIVATE cxx_std_20)
++target_link_libraries(GameUINoLuaCompile PRIVATE Ailu::Math)
++target_compile_definitions(GameUINoLuaCompile PRIVATE AILU_ENABLE_LUA_SCRIPTING=0 AILU_BUILD_DLL FBXSDK_SHARED UNICODE _UNICODE
++    AILU_ENABLE_ENGINE_PROFILER=$<BOOL:${AILU_ENABLE_ENGINE_PROFILER}>)
++set_target_properties(GameUINoLuaCompile PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
++add_dependencies(GameUINoLuaCompile ailu_reflection_codegen)
++if(MSVC)
++    target_compile_options(GameUINoLuaCompile PRIVATE /utf-8 /W3 /bigobj)
++endif()
+ # Requires an explicit fresh directory under manifest.tests; invoke through the task CPU wrapper.
+ foreach(target IN ITEMS VfxSimulationSmoke VfxAuthoringSmoke)
+     add_custom_command(TARGET ${target} POST_BUILD
