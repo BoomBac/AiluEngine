@@ -5,6 +5,8 @@
 #include "Animation/AnimationController.h"
 #include "Animation/AnimationEvent.h"
 #include "Animation/AnimationInstance.h"
+#include "Animation/AnimationRuntimeSnapshot.h"
+#include "Framework/Core/Delegate.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/SkeletonAsset.h"
 #include "Animation/Skeleton/SkeletonAnimationBinding.h"
@@ -18,7 +20,7 @@ namespace Ailu
     {
         struct AnimatorComponent;
 
-        class AnimationSystem : public System
+        class AILU_API AnimationSystem : public System
         {
             DECLARE_SYSTEM(AnimationSystem)
 
@@ -27,6 +29,10 @@ namespace Ailu
 
             void Update(Register &r, f32 delta_time) final;
             std::span<const AnimationEventMessage> Events() const { return _event_queue.Events(); }
+            // Main owner thread only. Copies existing CPU evaluation; never advances, loads assets or waits for skinning.
+            AnimationRuntimeSnapshot ReadSnapshot(const Register &registry, Entity entity) const;
+            using EventObserver = Delegate<std::span<const AnimationEventMessage>>;
+            EventObserver::EventView ObserveEvents() { return _on_observed_events.GetEventView(); }
             ESystemPhase GetPhase() const final { return ESystemPhase::kAnimation; }
             void OnPushEntity(Entity entity) final;
             Ref<System> Clone() final
@@ -72,7 +78,7 @@ namespace Ailu
 
             void QueueCommand(Entity entity, ParameterCommand command);
             void ApplyCommands(Entity entity, AnimationInstance &instance, AnimatorComponent &animator,
-                               const AnimationControllerAsset &controller_asset);
+                               const AnimationControllerAsset &controller_asset, bool observe);
             Ref<const AnimationClip> ResolveClipSnapshot(const Guid &clip_id);
             const AnimationClip *ResolveClip(const Guid &clip_id);
             void ResolveMotionAssets(Entity entity, const AnimationControllerAsset &controller_asset,
@@ -90,6 +96,20 @@ namespace Ailu
             struct AnimatorRuntime
             {
                 AnimationEvaluation _evaluation;
+                Array<Ref<const AnimationClip>, 4> _evaluated_clips;
+                Array<u64, 4> _clip_revisions{};
+                Ref<const Object> _source_snapshot;
+                Guid _source = Guid::EmptyGuid();
+                u64 _bound_asset_revision = 0u;
+                u64 _evaluation_serial = 0u;
+                AnimationInstanceHandle _instance = kInvalidAnimationInstanceHandle;
+                bool _root_motion_consumed = false;
+                bool _root_motion_evaluated = false;
+                bool _root_motion_applied = false;
+                bool _sprite_bound = false;
+                bool _observed = false;
+                AnimationControllerObservation _observation;
+                Vector<String> _command_diagnostics;
                 RootMotionDelta _root_motion;
                 Map<const SkeletonAsset *, SkeletonRuntimeGroup> _skeleton_groups;
             };
@@ -114,6 +134,9 @@ namespace Ailu
             AnimationInstancePool _animation_instances;
             Scope<SkinningSystem> _skinning_system = MakeScope<SkinningSystem>();
             AnimationEventQueue _event_queue;
+            EventObserver _on_observed_events;
+            u64 _update_serial = 0u;
+            bool _updating = false;
             Vector<AnimationEvent> _event_scratch;
         };
     }
