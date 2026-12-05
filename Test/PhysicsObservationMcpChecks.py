@@ -175,18 +175,23 @@ return fixture
         report.update({"result": "FAIL", "error": str(error)})
         raise
     finally:
-        status = Call("gameplay.status")
-        if status.get("active"):
-            Call("gameplay.stop")
-        if repair_applied:
-            Call("editor.undo")
-        if created:
-            Call("editor.undo")
-            deadline = time.monotonic() + 10
-            while State()["entity_count"] != before["entity_count"]:
-                assert time.monotonic() < deadline, "normal transaction Undo cleanup timed out"
-                time.sleep(.05)
-        assert hashlib.sha256(scene_file.read_bytes()).hexdigest() == saved_hash, "existing saved Scene bytes changed"
-        report["original_scene_sha256"] = saved_hash
-        report["cleanup"] = "standard Undo; saved Scene bytes unchanged"
-        (run / "m2-public-observation-oracle.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        try:
+            status = Call("gameplay.status")
+            if status.get("active"):
+                Call("gameplay.stop")
+            if repair_applied:
+                Call("editor.undo")
+            if created:
+                Call("editor.undo")
+                deadline = time.monotonic() + 10
+                while State()["entity_count"] != before["entity_count"]:
+                    assert time.monotonic() < deadline, "normal transaction Undo cleanup timed out"
+                    time.sleep(.05)
+            assert hashlib.sha256(scene_file.read_bytes()).hexdigest() == saved_hash, "existing saved Scene bytes changed"
+            report["original_scene_sha256"] = saved_hash
+            report["cleanup"] = "standard Undo; saved Scene bytes unchanged"
+        except Exception as error:
+            report.update({"result": "FAIL", "cleanup_error": str(error)})
+            raise
+        finally:
+            (run / "m2-public-observation-oracle.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

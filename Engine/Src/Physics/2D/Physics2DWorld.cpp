@@ -91,6 +91,7 @@ namespace Ailu
 
         b2WorldId _world_id = b2_nullWorldId;
         u64 _observation_epoch = 0;
+        u64 _event_loss_count = 0;
         std::unordered_map<ECS::Entity, BodyRuntime> _bodies;
         Vector<PhysicsContact2D> _pending_events;
         Array<u32, 32> _layer_collision_masks = [] {
@@ -119,6 +120,7 @@ namespace Ailu
         world_def.gravity = b2Vec2{0.0f, -9.8f};
         _impl->_world_id = b2CreateWorld(&world_def);
         _impl->_observation_epoch = s_next_observation_epoch.fetch_add(1, std::memory_order_relaxed);
+        _impl->_event_loss_count = 0;
         b2World_SetCustomFilterCallback(_impl->_world_id, &Impl::CustomFilter, nullptr);
         b2World_SetPreSolveCallback(_impl->_world_id, &Impl::PreSolve, nullptr);
     }
@@ -131,6 +133,7 @@ namespace Ailu
         _impl->_bodies.clear();
         b2DestroyWorld(_impl->_world_id);
         _impl->_world_id = b2_nullWorldId;
+        _impl->_event_loss_count = 0;
     }
 
     void Physics2DWorld::Sync(ECS::Register &r, const std::set<ECS::Entity> &entities)
@@ -641,11 +644,17 @@ namespace Ailu
         auto append_event = [this](b2ShapeId shape_a, b2ShapeId shape_b, EPhysicsContact2DType type,
                                    b2ContactId contact_id = b2_nullContactId, bool sensor_event = false) {
             if (!b2Shape_IsValid(shape_a) || !b2Shape_IsValid(shape_b))
+            {
+                ++_impl->_event_loss_count;
                 return;
+            }
             const auto *data_a = static_cast<const Impl::ShapeRuntime *>(b2Shape_GetUserData(shape_a));
             const auto *data_b = static_cast<const Impl::ShapeRuntime *>(b2Shape_GetUserData(shape_b));
             if (data_a == nullptr || data_b == nullptr)
+            {
+                ++_impl->_event_loss_count;
                 return;
+            }
 
             const ECS::ECollisionResponse2D response = ECS::ResolveCollisionResponse(
                 data_a->_collision_profile.GetResponse(data_b->_collision_profile._object_type),
@@ -817,6 +826,7 @@ namespace Ailu
     }
 
     u64 Physics2DWorld::GetEpoch() const { return IsInitialized() ? _impl->_observation_epoch : 0; }
+    u64 Physics2DWorld::GetEventLossCount() const { return IsInitialized() ? _impl->_event_loss_count : 0; }
     bool Physics2DWorld::ReadBodySnapshot(ECS::Entity entity, Physics2DBodySnapshot &snapshot, u32 max_shapes) const
     {
         if (!IsValidBody(entity))

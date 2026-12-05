@@ -237,6 +237,8 @@ namespace
                             registry, moving, [&](const Physics3DEntityContact &) { ++directed; }, moving_subscription),
                     "new prephysics entity directed subscription");
         };
+        Check(physics->IsContactObserverActive(observer) && !physics->IsContactObserverActive(fixed_subscription),
+              "observer proof distinguishes all-contact token from old directed subscription");
         scene.FixedUpdate(kStep);
         Check(moving != kInvalidEntity && physics->HasBody(moving) && physics->GetStepCount() == 1,
               "actual prephysics phase creates and simulates body in same step");
@@ -267,6 +269,7 @@ namespace
         Require(physics->ObserveContacts([&](const Physics3DEntityContact &) { physics->Stop(registry); }, stop_observer), "stop-callback observer");
         scene.FixedUpdate(kStep);
         Check(!physics->IsSimulating(), "callback Stop interrupts dispatch safely");
+        Check(!physics->IsContactObserverActive(observer) && !physics->IsContactObserverActive(stop_observer), "same-world Stop exposes lost observer tokens");
         const auto stopped_count = events.size();
         physics->SetSimulating(true);
         scene.FixedUpdate(kStep);
@@ -307,6 +310,45 @@ namespace
         Check(events.size() == before_clone, "Clone never inherits observer callbacks");
         physics->Unsubscribe(resumed_observer);
         std::cout << "PASS contacts_dynamic_prephysics_canonical_end_stop_epoch\n";
+    }
+    void EventLoss2D()
+    {
+        Scene scene("Actual2DEventLoss", false);
+        auto &registry = scene.GetRegister();
+        Physics2DWorld world;
+        const auto epoch = world.GetEpoch();
+        const auto sensor = scene.AddObject("Sensor", Guid::Generate(), false);
+        ColliderShape2D sensor_shape;
+        sensor_shape._is_trigger = true;
+        registry.AddComponent<Collider2DComponent>(sensor)._shapes.push_back(sensor_shape);
+        const auto visitor = scene.AddObject("Visitor", Guid::Generate(), false);
+        registry.AddComponent<RigidBody2DComponent>(visitor)._gravity_scale = 0;
+        registry.AddComponent<Collider2DComponent>(visitor)._shapes.emplace_back();
+        world.CreateBody(registry, sensor);
+        world.CreateBody(registry, visitor);
+        u32 begins = 0;
+        const auto token = world._OnContact.Subscribe(
+                [&](const PhysicsContact2D &contact)
+                {
+                    if (contact._type == EPhysicsContact2DType::kTriggerBegin)
+                    {
+                        ++begins;
+                    }
+                });
+        world.Step(kStep);
+        world.FlushEvents();
+        Check(begins == 1 && world.GetEventLossCount() == 0, "normal actual2D sensor event has zero loss baseline");
+        world.DestroyBody(visitor);
+        world.Step(kStep);
+        world.FlushEvents();
+        Check(world.GetEpoch() == epoch && world.GetEventLossCount() > 0,
+              "destroyed real shape loses native End and increments loss count within the same epoch");
+        world._OnContact.Unsubscribe(token);
+        world.Shutdown();
+        Check(world.GetEventLossCount() == 0 && world.GetEpoch() == 0, "shutdown invalidates epoch and loss observation");
+        world.Initialize();
+        Check(world.GetEpoch() != epoch && world.GetEventLossCount() == 0, "new epoch starts a new zero-loss baseline");
+        std::cout << "PASS actual2d_sensor_end_loss_epoch_baseline\n";
     }
     void Observe2D()
     {
@@ -371,6 +413,7 @@ int main(int argc, char **argv)
         Observe3D(runtime);
         ObserveContacts(runtime);
         Observe2D();
+        EventLoss2D();
         Check(runtime.GetWorldCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "World cleanup and SDK errors");
         std::ofstream(fs::path(argv[1]) / "report.json") << "{\"checks\":" << s_checks << ",\"failures\":0}\n";
         std::cout << "PhysicsObservationAutomationSmoke PASS checks=" << s_checks << '\n';
