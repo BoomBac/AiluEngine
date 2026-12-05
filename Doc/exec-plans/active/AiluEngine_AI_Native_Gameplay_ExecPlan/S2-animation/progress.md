@@ -344,3 +344,7 @@ materialoff/allstacks, require every texture path empty and hold source-cache re
 Default remains animation/Skeleton only. Earlier restriction/gap are historical findings, superseded by this approved concrete path, not by weakened guards.
 CPU fixture prepares actual native YBot metadata validation on a private copy; LoadExternalMesh GPU Apply and strict resulting bindings require real Editor MCP.
 No new shared path/target and no intermediate compile. Actual preflight and all M3 validation remain NOT_RUN.
+
+Final pre-build validation source delta adds actual public-project Graph/Cook mode to the same adapter target (no third target/Player build).
+Fresh M3 wrapper CPU runner, empty project staging, independent numerical oracle and real PNG-only contact-sheet CLI are AST-only under task m3/local-20261205-01.
+M3 build/native/Editor/MCP/capture/visual/Cook all remain NOT_RUN; source-ready is not a gate PASS.

@@ -707,3 +707,13 @@ all texture slots empty and both source hashes, writing mesh-preflight.json. Act
 ResourceMgr::LoadExternalMesh ends in Mesh::Apply (GPU upload), so the CPU-only fixture does not call it without a graphics context;
 the real public Editor MCP workflow must additionally exercise the exact product loader/cache/preflight path. No fake CPU graphics backend.
 Target count/closure unchanged (existing adapter already has native SDK include/runtime configuration). No intermediate compile or native launch.
+
+
+IR011 final validation entrypoint (same target, source-only): AnimationPreviewAutomationSmoke additionally accepts
+`--cook-project <actual-MCP-project.ailuproject> <fresh-run> --expected-tests <manifest.tests>`.
+The supplied project must be under this task's m3 tree; its assets are read/hashed independently before/after. A separate fresh native environment owns all outputs.
+Production BuildAssetGraphCollector::Collect uses the actual saved project and its windows_development profile; no reconstructed fixture graph replaces this workflow.
+CookPipeline uses that same full graph, fresh external cache/library outputs and requires every package-required node to appear in results and every Clip to use typed payload.
+Actual source/trimmed Clips, SkeletonMesh and Skeleton must be in closure. No Player/CMake build or package-delivery claim is made by this validation mode.
+This closes the planned real project Graph/Cook test without adding a third target or calling the broad old Cook smoke. NOT_RUN.
+New m3/local-20261205-01 runner/project preparation/value-oracle/contact-sheet scripts are AST-only; the actual MCP workflow driver is still being prepared.

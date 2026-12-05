@@ -2,6 +2,9 @@
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "BuildPipeline/BuildAssetGraph.h"
+#include "BuildPipeline/CookPipeline.h"
+
+#include <map>
 #include "Common/Undo.h"
 
 namespace Ailu::Editor
@@ -16,6 +19,71 @@ namespace
     using namespace Ailu::Tests::AnimationRuntimeFixture;
     using Value = AutomationValue;
     using Body = AutomationObject;
+
+    void CookPublicProject(const std::filesystem::path &project_file, const std::filesystem::path &expected_tests)
+    {
+        namespace fs = std::filesystem;
+        const auto project = fs::canonical(project_file);
+        const auto allowed = fs::canonical(expected_tests / "m3");
+        const auto relative = project.lexically_relative(allowed);
+        Check(!relative.empty() && !relative.is_absolute() && *relative.begin() != ".." && project.extension() == L".ailuproject",
+              "public project Cook reads only the explicitly owned M3 project");
+        const auto asset_root = project.parent_path() / "Assets";
+        const auto inventory = [&]()
+        {
+            std::map<fs::path, String> files;
+            for (const auto &entry : fs::recursive_directory_iterator(asset_root))
+            {
+                if (entry.is_regular_file())
+                {
+                    const auto hash = Build::RuntimeSuiteReader::Sha256File(entry.path().wstring());
+                    Check(hash.size() == 64u, "public project source inventory independently reads and hashes every file");
+                    files.emplace(entry.path().lexically_relative(asset_root), hash);
+                }
+            }
+            return files;
+        };
+        const auto before = inventory();
+        const auto tree = fs::canonical(fs::path(__FILE__)).parent_path().parent_path();
+        Build::BuildGraphRequest collect;
+        collect._project_file_path = project.wstring();
+        collect._profile_name = "windows_development";
+        collect._engine_asset_root = (tree / "Engine/Res").wstring();
+        collect._output_directory = (fs::current_path() / "public-project-graph").wstring();
+        const auto graph = Build::BuildAssetGraphCollector::Collect(collect);
+        Check(graph._success && !graph._nodes.empty(), "production BuildAssetGraph collects the actual public-MCP saved project closure");
+        u32 clip_count = 0u, mesh_count = 0u, skeleton_count = 0u;
+        for (const auto &node : graph._nodes)
+        {
+            clip_count += node._type.ends_with("::AnimationClip") ? 1u : 0u;
+            mesh_count += node._type.ends_with("::SkeletonMesh") ? 1u : 0u;
+            skeleton_count += node._type.ends_with("::SkeletonAsset") ? 1u : 0u;
+        }
+        Check(clip_count >= 4u && mesh_count >= 1u && skeleton_count >= 1u,
+              "actual persisted workflow closure contains source/trimmed Clips, renderable SkeletonMesh and Skeleton");
+        Build::CookRequest request;
+        request._project_asset_root = asset_root.wstring();
+        request._engine_asset_root = collect._engine_asset_root;
+        request._project_library_root = (fs::current_path() / "public-cook-library").wstring();
+        request._intermediate_root = (fs::current_path() / "public-cook-intermediate").wstring();
+        request._platform = graph._profile._platform;
+        request._configuration = graph._profile._configuration;
+        const auto cooked = Build::CookPipeline::Execute(graph, request);
+        const auto required_count = std::count_if(graph._nodes.begin(), graph._nodes.end(), [](const auto &node) { return node._package_required; });
+        Check(cooked._success && cooked._records.size() == static_cast<size_t>(required_count),
+              "production CookPipeline successfully processes every package-required node in the same actual public project closure");
+        for (const auto &node : graph._nodes)
+        {
+            if (!node._type.ends_with("::AnimationClip"))
+                continue;
+            const auto record = std::find_if(cooked._records.begin(), cooked._records.end(), [&](const auto &item) { return item._guid == node._guid; });
+            Check(record != cooked._records.end() && record->_is_cooked && record->_format == Build::ECookFormat::kAnimationPayload,
+                  "each real public-workflow Clip emits typed cooked animation, never compatibility fallback");
+        }
+        Check(inventory() == before, "collect/Cook leave all actual public project source asset bytes and file names unchanged");
+        std::ofstream("report.json") << "{\"checks\":" << s_checks << ",\"failures\":0,\"clip_count\":" << clip_count <<
+            ",\"mesh_count\":" << mesh_count << ",\"skeleton_count\":" << skeleton_count << "}";
+    }
 
     void AdapterChecks(const Assets &assets)
     {
@@ -108,6 +176,17 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;
     try
     {
+        if (argc == 6 && Ailu::StringView(argv[1]) == "--cook-project")
+        {
+            const auto project = std::filesystem::absolute(argv[2]);
+            const auto expected_tests = std::filesystem::absolute(argv[5]);
+            char *root_args[] = {argv[0], argv[3], argv[4], argv[5]};
+            Environment environment(CheckRoot(4, root_args));
+            environment.Initialize();
+            CookPublicProject(project, expected_tests);
+            std::cout << "AnimationPreviewAutomationSmoke public-project-cook checks=" << s_checks << " result=PASS\n";
+            return 0;
+        }
         Environment environment(CheckRoot(argc, argv));
         environment.Initialize();
         {
