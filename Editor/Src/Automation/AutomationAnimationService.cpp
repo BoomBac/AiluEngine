@@ -555,8 +555,20 @@ namespace Ailu::Editor
                     const Asset *asset = resources.GetAsset(guid);
                     if (asset == nullptr || asset->_asset_type != Render::SkeletonMesh::StaticType())
                         return false;
-                    candidate = resources.Load<Render::SkeletonMesh>(guid);
-                    if (candidate == nullptr)
+                    const auto handle = resources.GetOrCreateAssetHandle<Render::SkeletonMesh>(guid);
+                    const auto published = handle.Resolve();
+                    if (resources.GetAssetRegistry().GetState(handle) == EAssetLoadState::kReady && published != nullptr)
+                    {
+                        if (published.get() != asset->_p_obj.get())
+                            return false;
+                        candidate = std::dynamic_pointer_cast<Render::SkeletonMesh>(asset->_p_obj);
+                    }
+                    else
+                        candidate = resources.Load<Render::SkeletonMesh>(guid);
+                    asset = resources.GetAsset(guid);
+                    if (candidate == nullptr || asset == nullptr || asset->_asset_type != Render::SkeletonMesh::StaticType() ||
+                        candidate.get() != asset->_p_obj.get() || handle.Resolve().get() != candidate.get() ||
+                        resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
                         return false;
                 }
                 auto &component = *static_cast<ECS::CSkeletonMesh *>(instance);
