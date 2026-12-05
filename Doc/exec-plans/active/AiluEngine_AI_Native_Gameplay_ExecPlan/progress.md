@@ -15,7 +15,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
 | Physics M2/M3 | M2 **PASS** / M3 **PASS approved_shared_commit** | deliveryeb21824d/compiled0d8; shared332177d7; Native3049/134/25 and actualnewpublic/cold240 PASS; S1-M3 final audit |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 **PASS** / M3 VALIDATING / NOT_PASS | shared d81412ed + d9edc70f applied; own Trim86/Adapter140 PASS in original context; actual04 Sprite projection/3D skin output findings open |
+| Animation M2/M3 | M2 **PASS** / M3 VALIDATING / NOT_PASS | shared d81412ed + d9edc70f applied; own Trim86/Adapter140 PASS in original context; actual05 native preview partialPASS; real Scene bounds crash; one-file shared430d9c86 approved, affected validation pending |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
@@ -379,3 +379,9 @@ become a bind-pose success. Borrowed output is cleared before cache/mesh owner d
 recalculates projection. Owner supplies one frozen source-only batch, necessary Engine/Editor/PreviewAdapter increment, then fresh
 strict 3D image diversity/Sprite area and remaining public/cold/Cook validation. Trim86 retains its exact prior CPU binary context.
 R/s2-m3-render-finding-20261205-01/receipt.json records source-reviewed decision and remaining evidence; source approval is not runtime PASS.
+
+
+Actual Animation05 at1c9ab51c: native render fixes cross the original Sprite2% and3D-diversity thresholds, but successful CSkeletonMesh
+Recipe is followed by actual Scene::UpdateBounds bounds-vector crash. Overall FAIL retained; cleanup belongs to owner exact PID/session.
+Independent one-file shared430d9c86(parent1c9) approved to resize derived bounds at existing frame boundary. Owner adds metadata-only
+PrepareForRender bounds regression and runs necessary affected build/adapter then fresh public/cold/Cook. No M3 or S4 advance.
