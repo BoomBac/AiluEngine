@@ -220,10 +220,11 @@ namespace Ailu
                 _target._scene_guid = resolved._scene->AssetGuid();
 
             if (_target._kind == EAutomationTargetKind::kComponent && resolved._stable_type == ECS::CSkeletonMesh::StaticTypeName() &&
-                _property_path == "_mesh_guid")
+                (_property_path == "_mesh_guid" || _property_path == "_material_guids"))
             {
                 const auto lifetime = _mesh_scene_lifetime.lock();
-                if (_mesh_before && (!lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity))
+                if ((_mesh_before || _materials_before) &&
+                    (!lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity))
                 {
                     return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh target was replaced"};
                 }
@@ -232,10 +233,13 @@ namespace Ailu
                 {
                     return {false, AutomationErrors::kTargetNotFound, "skeletal Mesh target is unavailable"};
                 }
-                if (!_mesh_before)
+                if (!_mesh_before && !_materials_before)
                 {
                     const auto &mesh = *static_cast<const ECS::CSkeletonMesh *>(resolved._instance);
-                    _mesh_before.emplace(mesh._p_mesh, mesh._mesh_guid);
+                    if (_property_path == "_mesh_guid")
+                        _mesh_before.emplace(mesh._p_mesh, mesh._mesh_guid);
+                    else
+                        _materials_before.emplace(mesh._p_mats, mesh._material_guids);
                     _mesh_scene_lifetime = resolved._scene->LifetimeReference();
                     _mesh_entity = resolved._entity;
                 }
@@ -260,7 +264,7 @@ namespace Ailu
         {
             if (!_has_old_value)
                 return {false, AutomationErrors::kCommandFailed, "no old value recorded for undo"};
-            if (_mesh_before)
+            if (_mesh_before || _materials_before)
             {
                 const auto resolved = ResolveTarget(context, _target);
                 const auto lifetime = _mesh_scene_lifetime.lock();
@@ -272,8 +276,18 @@ namespace Ailu
                     return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh target no longer exists"};
                 }
                 auto &mesh = *static_cast<ECS::CSkeletonMesh *>(resolved._instance);
-                mesh._p_mesh = _mesh_before->first;
-                mesh._mesh_guid = _mesh_before->second;
+                if (_mesh_before)
+                {
+                    mesh._p_mesh = _mesh_before->first;
+                    mesh._mesh_guid = _mesh_before->second;
+                }
+                else
+                {
+                    auto materials = _materials_before->first;
+                    auto material_guids = _materials_before->second;
+                    mesh._p_mats = std::move(materials);
+                    mesh._material_guids = std::move(material_guids);
+                }
                 resolved._scene->MarkEdited();
                 _last_was_undo = true;
                 return {true, "", ""};
