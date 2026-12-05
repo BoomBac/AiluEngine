@@ -2003,3 +2003,20 @@ add_custom_target(vfx_m2_acceptance_targets DEPENDS ${vfx_m2_build_targets})
 
 # M3 adds native Editor RPC coverage and extends CPU/Scene regression cases; retain every accepted M1/M2 build target.
 add_custom_target(vfx_m3_acceptance_targets DEPENDS vfx_m2_acceptance_targets)
+
+# AI Native Animation M2 CPU evaluation and real Automation adapter coverage.
+add_executable(AnimationRuntimeSmoke EXCLUDE_FROM_ALL AnimationRuntimeSmoke.cpp)
+add_executable(AnimationRuntimeAutomationSmoke EXCLUDE_FROM_ALL AnimationRuntimeAutomationSmoke.cpp ${vfx_authoring_sources})
+foreach(target IN ITEMS AnimationRuntimeSmoke AnimationRuntimeAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()

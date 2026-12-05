@@ -1,6 +1,7 @@
 #include "Framework/Core/FnvHash.h"
 #include "Gameplay/GameplayRunSession.h"
 
+#include "Animation/AnimationSystem.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Script/ScriptSystem.h"
@@ -20,6 +21,51 @@ namespace Ailu
     {
         constexpr u32 kMaxInputCommands = 1024u;
         constexpr u32 kMaxEvents = 128u;
+
+        bool AnimationGuidAvailable(const Guid &guid)
+        {
+            const auto &text = guid.ToString();
+            if (!guid.IsValid() || text.size() != 36u)
+            {
+                return false;
+            }
+            bool nonzero = false;
+            for (size_t index = 0u; index < text.size(); ++index)
+            {
+                const char ch = text[index];
+                if (index == 8u || index == 13u || index == 18u || index == 23u)
+                {
+                    if (ch != '-')
+                    {
+                        return false;
+                    }
+                }
+                else if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))
+                {
+                    nonzero = nonzero || ch != '0';
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return nonzero;
+        }
+
+        Ref<ECS::AnimationSystem> AnimationOwner(const SceneManagement::Scene *scene)
+        {
+            if (scene != nullptr)
+            {
+                for (const auto &system: scene->GetRegister().SystemView())
+                {
+                    if (system != nullptr && system->GetSystemTypeId() == ECS::AnimationSystem::StaticSystemTypeId())
+                    {
+                        return std::static_pointer_cast<ECS::AnimationSystem>(system);
+                    }
+                }
+            }
+            return {};
+        }
 
         const char *ContactTypeToString(EPhysicsContact2DType type)
         {
@@ -80,10 +126,28 @@ namespace Ailu
             String ignored;
             Stop(true, ignored);
         }
+        DetachRunEvents();
+    }
+
+    const SceneManagement::Scene *GameplayRunSession::RuntimeScene() const
+    {
+        const auto lifetime = _scene_lifetime.lock();
+        if (!HasActiveRun() || _runtime_scene == nullptr || lifetime == nullptr || lifetime->_scene != _runtime_scene ||
+            SceneManagement::SceneMgr::Get().ActiveScene() != _runtime_scene || !SceneManagement::SceneMgr::Get().IsPlaying() ||
+            _runtime_scene->ID() != _runtime_scene_id || _runtime_scene->AssetGuid().ToString() != _status._scene_guid)
+        {
+            return nullptr;
+        }
+        return _runtime_scene;
     }
 
     bool GameplayRunSession::Start(const GameplayRunConfig &config, String &error)
     {
+        if (_step_in_progress)
+        {
+            error = "a gameplay step is in progress";
+            return false;
+        }
         if (HasActiveRun())
         {
             error = "a gameplay run is already active";
@@ -123,6 +187,7 @@ namespace Ailu
 
         _status = {};
         _status._run_id = _config._run_id;
+        _status._run_instance = Guid::Generate().ToString();
         _status._fixed_delta_time = _config._fixed_delta_time;
         _status._seed = _config._seed;
         _status._scene_guid = source_scene->AssetGuid().ToString();
@@ -130,10 +195,20 @@ namespace Ailu
         _input_commands.clear();
         _events.clear();
         _events_truncated = false;
+        _next_event_sequence = 1u;
+        _animation_trace_reason.clear();
+        _animation_last_completed_step = 0u;
+        _animation_step_in_progress = false;
+        _callback_lifetime = std::make_shared<u8>(0u);
+        const std::weak_ptr<u8> weak_run = _callback_lifetime;
         if (ScriptSystem *scripts = ScriptSystem::TryGet())
         {
-            scripts->SetGameplayEventSink([this](StringView type, StringView entity_guid, StringView payload)
+            scripts->SetGameplayEventSink([this, weak_run](StringView type, StringView entity_guid, StringView payload)
             {
+                if (weak_run.expired())
+                {
+                    return;
+                }
                 RecordEvent(String(type), String(entity_guid), {}, Vector3f::kZero, Vector2f::kZero, String(payload));
             });
         }
@@ -149,7 +224,7 @@ namespace Ailu
 
         SceneManagement::SceneMgr::Get().EnterPlayMode();
         SceneManagement::Scene *runtime_scene = SceneManagement::SceneMgr::Get().ActiveScene();
-        if (runtime_scene == nullptr)
+        if (runtime_scene == nullptr || runtime_scene == source_scene || !SceneManagement::SceneMgr::Get().IsPlaying())
         {
             error = "failed to enter play mode";
             _status._state = EGameplayRunState::kFailed;
@@ -158,15 +233,29 @@ namespace Ailu
             ResetRuntimeState(true, false);
             return false;
         }
+        _runtime_scene = runtime_scene;
+        _scene_lifetime = runtime_scene->LifetimeReference();
+        _runtime_scene_id = runtime_scene->ID();
+        if (RuntimeScene() == nullptr)
+        {
+            error = "runtime scene identity does not match the started run";
+            return Fail("scene_identity_mismatch", error);
+        }
         _status._scene_revision = runtime_scene->EditRevision();
         if (ECS::Physics2DSystem *physics = runtime_scene->GetRegister().GetSystem<ECS::Physics2DSystem>())
         {
-            _physics_world = &physics->World();
-            _contact_handle = _physics_world->_OnContact.Subscribe([this](const PhysicsContact2D &contact)
+            _contact_events = physics->World()._OnContact;
+            _contact_handle = _contact_events.Subscribe([this, weak_run](const PhysicsContact2D &contact)
             {
-                SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-                if (scene == nullptr)
+                if (weak_run.expired())
+                {
                     return;
+                }
+                const SceneManagement::Scene *scene = RuntimeScene();
+                if (scene == nullptr)
+                {
+                    return;
+                }
                 RecordEvent(ContactTypeToString(contact._type),
                             EntityGuidString(scene, contact._entity_a),
                             EntityGuidString(scene, contact._entity_b),
@@ -176,6 +265,7 @@ namespace Ailu
                                         static_cast<u32>(contact._object_type_b)));
             });
         }
+        AttachAnimationEvents();
         RecordEvent("run_start", {}, {}, Vector3f::kZero);
         LOG_INFO("[Gameplay] run started: id={} scene={} fixed_dt={} max_steps={}", _status._run_id,
                  _status._scene_guid, _status._fixed_delta_time, _config._max_steps);
@@ -283,6 +373,15 @@ namespace Ailu
 
     void GameplayRunSession::Tick()
     {
+        if (_step_in_progress)
+        {
+            return;
+        }
+        if (HasActiveRun() && RuntimeScene() == nullptr)
+        {
+            Fail("scene_identity_mismatch", "the runtime scene for this run is no longer active");
+            return;
+        }
         if (_status._state != EGameplayRunState::kRunning || _status._step_index >= _status._target_steps)
         {
             return;
@@ -292,7 +391,35 @@ namespace Ailu
         {
             Application &application = Application::Get();
             InputSystem &input_system = application.GetInputSystem();
+            _step_in_progress = true;
+            struct StepGuard
+            {
+                bool &_active;
+                ~StepGuard() { _active = false; }
+            } step_guard{_step_in_progress};
             u32 steps_this_tick = 0u;
+            const auto scene_is_current = [this]()
+            {
+                if (RuntimeScene() != nullptr)
+                {
+                    return true;
+                }
+                return Fail("scene_identity_mismatch", "the runtime scene changed during the gameplay step");
+            };
+            // Match automatic scene scheduling: drain script reloads before advancing this manual batch.
+            const String run_instance = _status._run_instance;
+            if (!application.IsCpuOnly())
+            {
+                ScriptSystem::Get().Tick(_config._fixed_delta_time);
+            }
+            if (!HasActiveRun() || _status._run_instance != run_instance)
+            {
+                return;
+            }
+            if (!scene_is_current())
+            {
+                return;
+            }
             while (_status._state == EGameplayRunState::kRunning && _status._step_index < _status._target_steps &&
                    steps_this_tick < _config._steps_per_tick)
             {
@@ -304,15 +431,38 @@ namespace Ailu
                 ++_status._step_index;
                 ApplyInputsForStep(_status._step_index);
                 input_system.Update(_config._fixed_delta_time);
-                SceneManagement::SceneMgr::Get().FixedUpdate(_config._fixed_delta_time);
-                SceneManagement::SceneMgr::Get().Update(_config._fixed_delta_time);
-                SceneManagement::SceneMgr::Get().LateUpdate(_config._fixed_delta_time, 0.0f);
-                if (SceneManagement::SceneMgr::Get().ActiveScene() == nullptr)
+                if (!scene_is_current())
                 {
-                    Fail("scene_not_open", "active scene disappeared during gameplay run");
                     return;
                 }
-                _status._scene_revision = SceneManagement::SceneMgr::Get().ActiveScene()->EditRevision();
+                SceneManagement::SceneMgr::Get().FixedUpdate(_config._fixed_delta_time);
+                if (!scene_is_current())
+                {
+                    return;
+                }
+                {
+                    _animation_step_in_progress = true;
+                    struct AnimationStepGuard
+                    {
+                        bool &_active;
+                        ~AnimationStepGuard() { _active = false; }
+                    } animation_step_guard{_animation_step_in_progress};
+                    SceneManagement::SceneMgr::Get().Update(_config._fixed_delta_time);
+                }
+                if (_config._observe_animation_events && HasActiveRun() && _animation_last_completed_step != CurrentStep() && _animation_trace_reason.empty())
+                {
+                    _animation_trace_reason = "completed_batch_missing";
+                }
+                if (!scene_is_current())
+                {
+                    return;
+                }
+                SceneManagement::SceneMgr::Get().LateUpdate(_config._fixed_delta_time, 0.0f);
+                if (!scene_is_current())
+                {
+                    return;
+                }
+                _status._scene_revision = _runtime_scene->EditRevision();
                 ++steps_this_tick;
             }
         }
@@ -347,10 +497,10 @@ namespace Ailu
             error = "no gameplay run is active";
             return false;
         }
-        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        const SceneManagement::Scene *scene = RuntimeScene();
         if (scene == nullptr)
         {
-            error = "no active scene";
+            error = "the runtime scene for this run is no longer active";
             return false;
         }
         out = {};
@@ -369,9 +519,11 @@ namespace Ailu
     void GameplayRunSession::CaptureEntities(GameplayRunSnapshot &out, u32 max_entities,
                                              const Vector<String> &entity_guids) const
     {
-        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-        if (scene == nullptr)
+        if (RuntimeScene() == nullptr)
+        {
             return;
+        }
+        SceneManagement::Scene *scene = _runtime_scene;
         const u32 limit = std::clamp(max_entities == 0u ? 64u : max_entities, 1u, 128u);
         ECS::Register &registry = scene->GetRegister();
         ECS::Physics2DSystem *physics = registry.GetSystem<ECS::Physics2DSystem>();
@@ -454,40 +606,213 @@ namespace Ailu
     void GameplayRunSession::RecordEvent(String type, String entity_guid, String other_entity_guid,
                                          const Vector3f &position, const Vector2f &normal, String payload)
     {
+        GameplayEvent event;
+        event._type = std::move(type);
+        event._entity_guid = std::move(entity_guid);
+        event._other_entity_guid = std::move(other_entity_guid);
+        event._position = position;
+        event._normal = normal;
+        event._payload = std::move(payload);
+        event._domain = "gameplay";
+        AppendEvent(std::move(event));
+    }
+
+    void GameplayRunSession::AppendEvent(GameplayEvent event)
+    {
         if (!HasActiveRun())
+        {
             return;
+        }
+        event._sequence = _next_event_sequence++;
+        event._step = _status._step_index;
         if (_events.size() >= kMaxEvents)
         {
             _events_truncated = true;
             return;
         }
-        GameplayEvent event;
-        event._type = std::move(type);
-        event._entity_guid = std::move(entity_guid);
-        event._other_entity_guid = std::move(other_entity_guid);
-        event._step = _status._step_index;
-        event._position = position;
-        event._normal = normal;
-        event._payload = std::move(payload);
         _events.emplace_back(std::move(event));
+    }
+
+
+    GameplayAnimationTraceStatus GameplayRunSession::ReadAnimationTraceStatus() const
+    {
+        GameplayAnimationTraceStatus status;
+        const auto unavailable = [&](const char *reason)
+        {
+            status._reason = reason;
+            return status;
+        };
+        if (!_config._observe_animation_events || IsStepInProgress())
+        {
+            return unavailable("not_ready");
+        }
+        const auto *scene = RuntimeScene();
+        if (scene == nullptr)
+        {
+            return unavailable("scene_identity_mismatch");
+        }
+        const auto owner = _animation_system.lock();
+        if (owner == nullptr || AnimationOwner(scene) != owner || _animation_handle == Delegate<std::span<const AnimationEventMessage>>::kInvalidHandle)
+        {
+            return unavailable("observer_lost");
+        }
+        if (!_animation_trace_reason.empty())
+        {
+            status._reason = _animation_trace_reason;
+            return status;
+        }
+        if (_events_truncated)
+        {
+            return unavailable("truncated");
+        }
+        if (_animation_step_in_progress || CurrentStep() == 0u || _animation_last_completed_step != CurrentStep())
+        {
+            return unavailable("not_ready");
+        }
+        status._complete = true;
+        return status;
+    }
+
+    void GameplayRunSession::AttachAnimationEvents()
+    {
+        if (!_config._observe_animation_events)
+        {
+            return;
+        }
+        const auto owner = AnimationOwner(RuntimeScene());
+        if (owner == nullptr)
+        {
+            _animation_trace_reason = "system_unavailable";
+            return;
+        }
+        _animation_system = owner;
+        _animation_events = owner->ObserveEvents();
+        const std::weak_ptr<u8> weak_run = _callback_lifetime;
+        const auto weak_scene = _scene_lifetime;
+        const auto weak_system = _animation_system;
+        _animation_handle = _animation_events.Subscribe(
+                [this, weak_run, weak_scene, weak_system](std::span<const AnimationEventMessage> events)
+                {
+                    if (weak_run.expired())
+                    {
+                        return;
+                    }
+                    const auto lifetime = weak_scene.lock();
+                    const auto system = weak_system.lock();
+                    const auto *scene = RuntimeScene();
+                    if (lifetime == nullptr || scene == nullptr || lifetime->_scene != scene || system == nullptr || AnimationOwner(scene) != system)
+                    {
+                        _animation_trace_reason = "observer_identity_lost";
+                        for (size_t index = 0u; index < events.size(); ++index)
+                        {
+                            ++_next_event_sequence;
+                        }
+                        _events_truncated = _events_truncated || !events.empty();
+                        return;
+                    }
+                    RecordAnimationEvents(events);
+                });
+        if (_animation_handle == Delegate<std::span<const AnimationEventMessage>>::kInvalidHandle)
+        {
+            _animation_trace_reason = "observer_unavailable";
+        }
+    }
+
+    void GameplayRunSession::RecordAnimationEvents(std::span<const AnimationEventMessage> events)
+    {
+        const auto *scene = RuntimeScene();
+        if (scene == nullptr || !_animation_step_in_progress || CurrentStep() == 0u || _animation_last_completed_step == CurrentStep())
+        {
+            _animation_trace_reason = "unexpected_animation_batch";
+            for (const auto &event: events)
+            {
+                (void) event;
+                ++_next_event_sequence;
+            }
+            _events_truncated = _events_truncated || !events.empty();
+            return;
+        }
+        // The native callback is a completed CPU batch, including when its event span is empty.
+        _animation_last_completed_step = CurrentStep();
+        for (const auto &native: events)
+        {
+            const Guid *guid = scene->GetRegister().IsAlive(native._entity) ? scene->FindEntityGuid(native._entity) : nullptr;
+            const bool identity_available = scene->GetRegister().IsAlive(native._entity) && guid != nullptr && AnimationGuidAvailable(*guid) &&
+                                            scene->FindEntity(*guid) == native._entity;
+            bool generation_changed = false;
+            if (identity_available)
+            {
+                for (const auto &prior: _events)
+                {
+                    if (prior._animation_event.has_value() && prior._entity_guid == guid->ToString() && prior._animation_event->_entity != native._entity)
+                    {
+                        generation_changed = true;
+                        break;
+                    }
+                }
+            }
+            const bool provenance_available = native._provenance_available && AnimationGuidAvailable(native._clip) && native._state.size() <= 256u &&
+                                              native._state.find('\0') == String::npos && std::isfinite(native._key_seconds) &&
+                                              std::isfinite(native._sample_seconds) &&
+                                              (native._kind == EAnimationEventKind::kGameplay || native._kind == EAnimationEventKind::kCosmetic);
+            if (!identity_available || generation_changed || !provenance_available)
+            {
+                if (_animation_trace_reason.empty())
+                {
+                    _animation_trace_reason = !identity_available || generation_changed ? "identity_unavailable" : "provenance_unavailable";
+                }
+                ++_next_event_sequence;
+                _events_truncated = true;
+                continue;
+            }
+            GameplayEvent event;
+            event._type = "animation_event";
+            event._domain = "animation";
+            event._entity_guid = guid->ToString();
+            event._animation_event = GameplayAnimationEventData{native._entity, native._event_id,    native._kind,           native._clip,
+                                                                native._state,  native._key_seconds, native._sample_seconds, native._provenance_available};
+            AppendEvent(std::move(event));
+        }
+    }
+
+    void GameplayRunSession::DetachRunEvents()
+    {
+        const bool had_callbacks = _callback_lifetime != nullptr;
+        _callback_lifetime.reset();
+        _animation_events.Unsubscribe(_animation_handle);
+        _animation_handle = Delegate<std::span<const AnimationEventMessage>>::kInvalidHandle;
+        _animation_events = {};
+        _animation_system.reset();
+        _animation_step_in_progress = false;
+        _contact_events.Unsubscribe(_contact_handle);
+        _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
+        _contact_events = {};
+        if (had_callbacks)
+        {
+            if (ScriptSystem *scripts = ScriptSystem::TryGet())
+            {
+                scripts->SetGameplayEventSink({});
+            }
+        }
     }
 
     void GameplayRunSession::ResetRuntimeState(bool restore_application, bool cancel)
     {
         (void) cancel;
-        if (ScriptSystem *scripts = ScriptSystem::TryGet())
-            scripts->SetGameplayEventSink({});
+        DetachRunEvents();
         InputSystem *input_system = Application::Instance() != nullptr ? Application::Get().GetInputSystemPtr() : nullptr;
         if (input_system != nullptr)
             input_system->ClearActionOverrides();
-        if (_physics_world != nullptr && _contact_handle != Delegate<const PhysicsContact2D &>::kInvalidHandle)
+        const auto lifetime = _scene_lifetime.lock();
+        if (lifetime != nullptr && lifetime->_scene == _runtime_scene && _runtime_scene != nullptr &&
+            _runtime_scene->ID() == _runtime_scene_id && SceneManagement::SceneMgr::Get().ActiveScene() == _runtime_scene &&
+            SceneManagement::SceneMgr::Get().IsPlaying())
         {
-            _physics_world->_OnContact.Unsubscribe(_contact_handle);
-            _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
-            _physics_world = nullptr;
-        }
-        if (SceneManagement::SceneMgr::Get().IsPlaying())
             SceneManagement::SceneMgr::Get().ExitPlayMode();
+        }
+        _runtime_scene = nullptr;
+        _runtime_scene_id = 0u;
+        _scene_lifetime.reset();
         if (restore_application && _application_state_saved && Application::Instance() != nullptr)
         {
             Application &application = Application::Get();

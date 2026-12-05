@@ -156,3 +156,23 @@ mode; it preserves identities and binds the new report to the original public au
 Initialization, first-frame and exit loop variants are separately authored and statically valid. Their explicit runtime deadlines must fail in the
 expected phase; cleanup only owns the launched process. They do not alter the normal frozen game's source, timing or balance.
 See [Player delivery replay guide](../../Test/PlayerDeliveryAcceptance.md) for commands, evidence layers and environment limits.
+
+
+## Opt-in gameplay observation identity
+
+GameplayRunSession owns the active Play clone through its original weak Scene lifetime, object identity and GUID.
+Every Start creates a fresh status.run_instance while preserving the caller run_id. New domain assertions require the
+exact run/instance/Scene/step and actual Scene edit revision. New domain reads reject an in-progress manual step; they
+never advance or synchronize the Scene. RuntimeScene remains available to internal value-copy event callbacks.
+Advancing manual batches drain existing ScriptSystem reloads under the step guard before fixed stepping, then revalidate the run/Scene.
+ViewCapture request/job/status carries the same additive run_instance and the existing run_id/gameplay_step metadata.
+Legacy omitted-domain snapshots, normal vec2, payload string and state hashing retain their previous meaning.
+Events share the existing earliest-128/drop-new queue; attempt sequences and events_truncated expose loss.
+
+Explicit observe_domains:[animation] subscribes to completed native CPU batches, including empty batches, before Scene Lua
+event dispatch. Values are copied under original weak run/Scene/System ownership; missing, duplicate or outside-step batches
+latch incomplete history. Current full Entity and retained asset provenance are required before absence/count PASS.
+Animation event_id is a canonical decimal-u32 string; name matching uses the existing hash without reverse-name inference.
+Animation time units are seconds or unitless. Unknown provenance and truncated snapshots/history cannot prove absence.
+AnimationRuntimeSmoke is Engine-only; AnimationRuntimeAutomationSmoke reuses the existing real VFX Automation source closure.
+Both require a fresh output and explicit --expected-tests pointing to the current task manifest.tests.
