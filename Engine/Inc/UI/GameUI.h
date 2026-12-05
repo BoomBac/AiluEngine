@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 namespace Ailu
 {
@@ -126,6 +127,44 @@ namespace Ailu
             friend bool operator==(const GameUIElementHandle &, const GameUIElementHandle &) = default;
         };
 
+        // Each copied listener checks source lifetime independently, including when an earlier callback deletes its item/widget.
+        struct GameUIEventView
+        {
+            Delegate<>::EventView _events;
+            Weak<bool> _alive;
+            Delegate<>::Handle Subscribe(Delegate<>::HandlerType &&handler)
+            {
+                const auto weak_alive = _alive;
+                return _events.Subscribe([weak_alive, handler = std::move(handler)]() mutable
+                {
+                    const auto alive = weak_alive.lock();
+                    if (alive != nullptr && *alive)
+                    {
+                        handler();
+                    }
+                });
+            }
+            void Unsubscribe(Delegate<>::Handle handle) { _events.Unsubscribe(handle); }
+        };
+
+        struct GameUIListHandle
+        {
+            GameUIHandle _widget;
+            Guid _container = Guid::EmptyGuid();
+            u64 _generation = 0u;
+            [[nodiscard]] bool IsValid() const { return _widget.IsValid() && _container.IsValid() && _generation != 0u; }
+            friend bool operator==(const GameUIListHandle &, const GameUIListHandle &) = default;
+        };
+
+        struct GameUIListItemHandle
+        {
+            GameUIListHandle _list;
+            Guid _root = Guid::EmptyGuid();
+            String _key;
+            [[nodiscard]] bool IsValid() const { return _list.IsValid() && _root.IsValid() && !_key.empty(); }
+            friend bool operator==(const GameUIListItemHandle &, const GameUIListItemHandle &) = default;
+        };
+
         // The game output surface shared by the editor GameView and the packaged Player.
         // One view exists in M1-M3; multi-view is deferred.
         struct GameUIViewContext
@@ -216,6 +255,7 @@ namespace Ailu
             bool SubmitFocused();
             bool CancelActive();
             Delegate<>::EventView GetWidgetCancelView(GameUIHandle handle);
+            GameUIEventView GetGuardedWidgetCancelView(GameUIHandle handle);
 
             // Called by UILayer / Application during input & frame loop.
             bool HandleMouseEvent(UIEvent &ue, Window *window, bool from_editor_host, UIElement *capture_target);
@@ -247,6 +287,17 @@ namespace Ailu
             // Click channel for a Button element. Its EventView becomes a safe no-op when the owning
             // widget is released; stale views cannot bind to a later widget that reuses its slot.
             Delegate<>::EventView GetButtonClickView(const GameUIElementHandle &element) const;
+            GameUIEventView GetGuardedButtonClickView(const GameUIElementHandle &element) const;
+
+            // Bounded copy-template lists own an initially empty VerticalBox/HorizontalBox. Unchanged keys keep their identity and channels.
+            GameUIListHandle CreateList(GameUIHandle widget, const Guid &container_guid, const Ref<WidgetAsset> &row_template, String *error = nullptr);
+            bool SetListKeys(GameUIListHandle list, const Vector<String> &keys, String *error = nullptr);
+            GameUIListItemHandle FindListItem(GameUIListHandle list, const String &key) const;
+            GameUIElementHandle FindItemElement(GameUIListItemHandle item, const Guid &template_element) const;
+            GameUIElementHandle FindItemElementByName(GameUIListItemHandle item, const String &name, String *error = nullptr) const;
+            bool DestroyList(GameUIListHandle list);
+            [[nodiscard]] bool IsListValid(GameUIListHandle list) const;
+            [[nodiscard]] bool IsListItemValid(GameUIListItemHandle item) const;
 
             // Runs on the UI owner thread before rendering: refreshes the view context and
             // recreates the scene-declared HUD when play mode or the active scene changes.
@@ -280,6 +331,25 @@ namespace Ailu
                 Guid _guid = Guid::EmptyGuid();
                 std::shared_ptr<Delegate<>> _delegate;
                 Delegate<>::Handle _handle = Delegate<>::kInvalidHandle;
+                Ref<bool> _alive;
+            };
+            struct ListItem
+            {
+                String _key;
+                Ref<UIElement> _root;
+                Vector<std::pair<Guid, Guid>> _element_guids;
+            };
+            struct ListState
+            {
+                GameUIListHandle _handle;
+                Ref<WidgetAsset> _source;
+                Ref<UIElement> _prototype;
+                Guid _source_guid = Guid::EmptyGuid();
+                u64 _source_revision = 0u, _snapshot_revision = 0u;
+                Vector2f _row_size = Vector2f::kZero;
+                u32 _node_count = 0u, _depth = 0u;
+                bool _active = true, _mutating = false, _destroy_requested = false;
+                Vector<ListItem> _items;
             };
             struct Instance
             {
@@ -298,10 +368,12 @@ namespace Ailu
                 Vector2f _design_size = {1920.0f, 1080.0f};
                 Guid _focused_element_guid = Guid::EmptyGuid();
                 std::shared_ptr<Delegate<>> _cancel_delegate;
+                Ref<bool> _cancel_alive;
                 u32 _sort_key = 0u;
                 u32 _generation = 1u;
                 bool _alive = false;
                 Vector<ClickBinding> _click_bindings;
+                Vector<Ref<ListState>> _lists;
             };
 
             Instance *Find(GameUIHandle handle);
@@ -312,8 +384,9 @@ namespace Ailu
             void EnsureAssetReloadListener();
             void OnAssetReloaded(Asset *asset);
             void ReleaseInstance(u32 index);
-            void BindButtonChannels(Instance &instance);
-            void ReleaseButtonChannels(Instance &instance);
+            void BindButtonChannels(Instance &instance, UIElement *subtree = nullptr);
+            void ReleaseButtonChannels(Instance &instance, UIElement *subtree = nullptr);
+            Ref<ListState> FindList(GameUIListHandle list) const;
             const ClickBinding *FindClickBinding(const Instance &instance, const Guid &element_guid) const;
             void EnsureDefaultTheme();
             void UpdateSceneOwnership();
@@ -348,6 +421,7 @@ namespace Ailu
             GameUIHandle _auto_hud;
             u32 _next_order = 0u;
             u64 _instance_count = 0u;
+            u64 _next_list_generation = 1u;
             u64 _asset_reload_listener_id = 0u;
             bool _was_playing = false;
             bool _is_shutting_down = false;

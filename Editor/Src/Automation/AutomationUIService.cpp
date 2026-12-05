@@ -305,6 +305,40 @@ namespace Ailu::Editor
             AutomationHandler handler = name == "ui.describe" ? Describe : name == "ui.inspect_asset" ? InspectAsset : name == "ui.validate" ? Validate : Patch;
             registry.Register(name, std::move(descriptor), std::move(handler));
         }
+        for (const char *method : {"ui.inspect_style", "ui.copy_template", "ui.apply_style"})
+        {
+            AutomationMethodDesc descriptor;
+            descriptor._name = method;
+            const bool inspect = descriptor._name == "ui.inspect_style", copy_template = descriptor._name == "ui.copy_template";
+            descriptor._description = "Copy/bake existing persisted Widget styles or template subtrees; no linked references or global theme changes.";
+            descriptor._permission = inspect ? EAutomationPermission::kReadOnly : EAutomationPermission::kDestructiveWrite;
+            descriptor._run_mode = inspect ? EAutomationRunMode::kAny : EAutomationRunMode::kEdit;
+            descriptor._input_schema.AddParam("asset_guid", "Existing target WidgetAsset GUID; exactly one GUID or path.", EAutomationValueType::kGuid);
+            descriptor._input_schema.AddParam("asset_path", "Existing target WidgetAsset logical URI; exclusive with asset_guid.",
+                EAutomationValueType::kString);
+            if (!copy_template)
+            {
+                descriptor._input_schema.AddParam("element_guid", "Existing authored target element GUID.", EAutomationValueType::kGuid, true);
+            }
+            if (!inspect)
+            {
+                descriptor._input_schema.AddParam("expected_revision", "Exact target asset edit revision; same contract as ui.patch.",
+                    EAutomationValueType::kInteger, true);
+                descriptor._input_schema.AddParam("source_asset_guid", "Existing immutable source WidgetAsset GUID.", EAutomationValueType::kGuid, true);
+                descriptor._input_schema.AddParam("source_revision", "Exact source edit revision: unsigned integer or decimal string.",
+                    EAutomationValueType::kAny, true);
+                descriptor._input_schema.AddParam("source_element_guid", "Source subtree or persisted style element GUID.", EAutomationValueType::kGuid, true);
+            }
+            if (copy_template)
+            {
+                descriptor._input_schema.AddParam("parent_guid", "Existing target container GUID.", EAutomationValueType::kGuid, true);
+                descriptor._input_schema.AddParam("index", "Destination child insertion index.", EAutomationValueType::kInteger, true).SetRange(0.0, 16384.0);
+                descriptor._input_schema.AddParam("slot", "Complete destination parent-owned slot, using ui.describe child_slot schema.",
+                    EAutomationValueType::kObject, true);
+            }
+            AutomationHandler handler = inspect ? InspectStyle : copy_template ? CopyTemplate : ApplyStyle;
+            registry.Register(method, std::move(descriptor), std::move(handler));
+        }
         for (const char *method : {"ui.inspect", "ui.validate_layout", "ui.interact"})
         {
             AutomationMethodDesc descriptor;
@@ -629,7 +663,9 @@ namespace Ailu::Editor
                 {"enabled", Value(element._enabled)}, {"focusable", Value(element._focusable)}, {"focused", Value(element._focused)},
                 {"hit_test_visible", Value(element._hit_test_visible)}, {"geometry_available", Value(element._geometry_available)},
                 {"text", element._has_text ? Value(element._text) : Value(nullptr)}, {"text_truncated", Value(element._text_truncated)},
-                {"value", element._has_value ? Value(element._value) : Value(nullptr)}, {"value_units", Value("normalized")},
+                {"value", element._has_value ? Value(element._value) : Value(nullptr)}, {"value_units", Value(element._value_units)},
+                {"value_range", element._has_value ? Value(ArrayValue{Value(element._value_min), Value(element._value_max)}) : Value(nullptr)},
+                {"checked", element._has_checked ? Value(element._checked) : Value(nullptr)},
                 {"occlusion", Value("unknown")}, {"interactable", !layout._input_enabled ? Value(false) :
                     element._probe_reachable ? Value(true) : Value(nullptr)}};
             if (element._geometry_available)
@@ -1405,21 +1441,177 @@ namespace Ailu::Editor
         {
             if (!assertion.contains("value") || !assertion.at("value").IsNumber() || !std::isfinite(assertion.at("value").AsFloat()) ||
                 !assertion.contains("tolerance") || !assertion.at("tolerance").IsNumber() || !std::isfinite(assertion.at("tolerance").AsFloat()) ||
-                assertion.at("tolerance").AsFloat() < 0.0 || assertion.at("tolerance").AsFloat() > 1.0 ||
-                assertion.at("value").AsFloat() < 0.0 || assertion.at("value").AsFloat() > 1.0 ||
-                !assertion.contains("units") || !assertion.at("units").IsString() ||
-                assertion.at("units").AsString() != "normalized")
+                assertion.at("tolerance").AsFloat() < 0.0 || !assertion.contains("units") || !assertion.at("units").IsString() ||
+                assertion.at("units").AsString() != element->_value_units || assertion.at("value").AsFloat() < element->_value_min ||
+                assertion.at("value").AsFloat() > element->_value_max ||
+                assertion.at("tolerance").AsFloat() > static_cast<f64>(element->_value_max) - element->_value_min)
             {
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                    "Value comparison requires finite value/nonnegative tolerance and normalized units");
+                    "Value comparison requires a finite in-range value, nonnegative tolerance within the range and exact native units");
             }
             if (!element->_has_value || !std::isfinite(element->_value))
             {
-                return AutomationResult::Fail(AutomationErrors::kInvalidType, "Selected element has no finite normalized value");
+                return AutomationResult::Fail(AutomationErrors::kInvalidType, "Selected element has no finite native numeric value");
             }
             return finish(std::abs(element->_value - assertion.at("value").AsFloat()) <= assertion.at("tolerance").AsFloat(),
-                "ui_value_mismatch", "Actual normalized native value comparison");
+                "ui_value_mismatch", "Actual native value comparison with explicit units");
         }
         return AutomationResult::Fail("unsupported", "Unknown UI assertion type");
+    }
+}
+
+
+namespace Ailu::Editor
+{
+    AutomationResult AutomationUIService::InspectStyle(EditorAutomationContext &, const AutomationObject &arguments)
+    {
+        if (!UIFields(arguments, {"asset_guid", "asset_path", "element_guid"}) || !arguments.contains("element_guid") ||
+            !arguments.at("element_guid").IsString() || !Guid(arguments.at("element_guid").AsString()).IsValid())
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Select one WidgetAsset and an authored element GUID");
+        }
+        Asset *asset = FindUIAsset(arguments);
+        if (asset == nullptr)
+        {
+            return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Widget style source is unavailable");
+        }
+        Vector<WidgetValidationDiagnostic> diagnostics;
+        const String style = InspectWidgetStyle(*asset->As<WidgetAsset>(), Guid(arguments.at("element_guid").AsString()), diagnostics);
+        if (style.empty())
+        {
+            return UIFailure(diagnostics);
+        }
+        auto result = ReadUIJson(style).AsObject();
+        result.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
+        result.emplace("asset_revision", AutomationValue(std::to_string(asset->GetRevision())));
+        result.emplace("source", AutomationValue("authored"));
+        return AutomationResult::Ok(AutomationValue(std::move(result)));
+    }
+
+    AutomationResult AutomationUIService::CopyTemplate(EditorAutomationContext &context, const AutomationObject &arguments)
+    {
+        return Reuse(context, arguments, true);
+    }
+
+    AutomationResult AutomationUIService::ApplyStyle(EditorAutomationContext &context, const AutomationObject &arguments)
+    {
+        return Reuse(context, arguments, false);
+    }
+
+    AutomationResult AutomationUIService::Reuse(EditorAutomationContext &context, const AutomationObject &arguments, bool copy_template)
+    {
+        const bool valid_fields = copy_template ?
+            UIFields(arguments, {"asset_guid", "asset_path", "expected_revision", "source_asset_guid", "source_revision", "source_element_guid",
+                                 "parent_guid", "index", "slot"}) :
+            UIFields(arguments, {"asset_guid", "asset_path", "expected_revision", "source_asset_guid", "source_revision", "source_element_guid",
+                                 "element_guid"});
+        const auto valid_guid = [&](const char *field)
+        {
+            return arguments.contains(field) && arguments.at(field).IsString() && Guid(arguments.at(field).AsString()).IsValid();
+        };
+        u64 source_revision = 0u, insertion_index = 0u;
+        if (!valid_fields || !valid_guid("source_asset_guid") || !valid_guid("source_element_guid") ||
+            !arguments.contains("source_revision") || !UIUnsigned(arguments.at("source_revision"), source_revision, true) ||
+            !valid_guid(copy_template ? "parent_guid" : "element_guid") ||
+            (copy_template && (!arguments.contains("index") || !UIUnsigned(arguments.at("index"), insertion_index, false) || insertion_index > 16384u ||
+                !arguments.contains("slot") || !arguments.at("slot").IsObject())))
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Invalid copy source, authored element identity, index or destination slot");
+        }
+        AutomationObject patch_arguments;
+        for (const char *key : {"asset_guid", "asset_path", "expected_revision"})
+        {
+            if (arguments.contains(key))
+            {
+                patch_arguments.emplace(key, arguments.at(key));
+            }
+        }
+        patch_arguments.emplace("operations", AutomationValue(AutomationArray{}));
+        Asset *destination = nullptr;
+        const auto checked = ReadUIPatchSource(patch_arguments, destination);
+        if (!checked._success)
+        {
+            return checked;
+        }
+        const Guid destination_guid = destination->GetGuid();
+        const auto destination_object = std::dynamic_pointer_cast<WidgetAsset>(destination->_p_obj);
+        const auto destination_snapshot = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(destination_guid).GetRevision();
+        const Guid source_guid(arguments.at("source_asset_guid").AsString());
+        if (source_guid == destination_guid)
+        {
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Copy source and destination must be different assets; source remains immutable");
+        }
+        Asset *source = FindUIAsset({{"asset_guid", AutomationValue(source_guid.ToString())}});
+        if (source == nullptr)
+        {
+            return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Source WidgetAsset is unavailable");
+        }
+        if (source->GetRevision() != source_revision || source->IsDirty())
+        {
+            return AutomationResult::Fail("asset_revision_conflict", "Copy source revision changed or has an unsaved editor copy");
+        }
+        const auto source_object = std::dynamic_pointer_cast<WidgetAsset>(source->_p_obj);
+        const auto source_snapshot = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(source_guid).GetRevision();
+        const Guid source_element(arguments.at("source_element_guid").AsString());
+        Vector<WidgetValidationDiagnostic> diagnostics;
+        String operations, mapping;
+        const bool prepared = copy_template ?
+            PrepareWidgetTemplateCopy(*source_object, source_element, *destination_object, Guid(arguments.at("parent_guid").AsString()),
+                static_cast<u32>(insertion_index), AutomationJson::Write(arguments.at("slot")), operations, mapping, diagnostics) :
+            PrepareWidgetStyleCopy(*source_object, source_element, *destination_object, Guid(arguments.at("element_guid").AsString()), operations, diagnostics);
+        if (!prepared)
+        {
+            return UIFailure(diagnostics);
+        }
+        source = ResourceMgr::Get().GetAsset(source_guid);
+        if (source == nullptr || source->_p_obj != source_object || source->GetRevision() != source_revision || source->IsDirty() ||
+            ResourceMgr::Get().GetOrCreateAssetHandle<Object>(source_guid).GetRevision() != source_snapshot)
+        {
+            return AutomationResult::Fail("asset_revision_conflict", "Copy source changed while preparing the immutable snapshot");
+        }
+        destination = ResourceMgr::Get().GetAsset(destination_guid);
+        if (destination == nullptr || destination->_p_obj != destination_object ||
+            ResourceMgr::Get().GetOrCreateAssetHandle<Object>(destination_guid).GetRevision() != destination_snapshot)
+        {
+            return AutomationResult::Fail("asset_revision_conflict", "Copy destination snapshot changed while preparing the operation");
+        }
+        patch_arguments["operations"] = ReadUIJson(operations);
+        const bool changed = !patch_arguments.at("operations").AsArray().empty();
+        AutomationResult result;
+        if (changed)
+        {
+            result = Patch(context, patch_arguments);
+        }
+        else
+        {
+            const auto rechecked = ReadUIPatchSource(patch_arguments, destination);
+            if (!rechecked._success)
+            {
+                return rechecked;
+            }
+            auto unchanged = UIAssetResult(*destination);
+            unchanged.emplace("committed", AutomationValue(false));
+            unchanged.emplace("saved", AutomationValue(false));
+            result = AutomationResult::Ok(AutomationValue(std::move(unchanged)));
+        }
+        if (!result._success)
+        {
+            return result;
+        }
+        auto value = result._data.AsObject();
+        value.emplace("changed", AutomationValue(changed));
+        value.emplace("mode", AutomationValue("copy_baked"));
+        value.emplace("source_provenance", AutomationValue(AutomationObject{{"asset_guid", AutomationValue(source_guid.ToString())},
+            {"asset_revision", AutomationValue(std::to_string(source_revision))}, {"snapshot_revision", AutomationValue(std::to_string(source_snapshot))},
+            {"element_guid", AutomationValue(source_element.ToString())}}));
+        if (copy_template)
+        {
+            value.emplace("guid_map", ReadUIJson(mapping));
+        }
+        else
+        {
+            value.emplace("precedence", AutomationValue("local_override > copied_preset > current_theme_default"));
+        }
+        return AutomationResult::Ok(AutomationValue(std::move(value)));
     }
 }

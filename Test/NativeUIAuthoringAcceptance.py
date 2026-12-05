@@ -121,7 +121,7 @@ def Authoring(rpc, output, prefix):
     described = rpc.Call('ui.describe')
     SaveJson(output / 'schema.json', described)
     schema = {control['type'].split('::')[-1]: control for control in described['controls']}
-    assert set(schema) == {'Canvas', 'LinearBox', 'HorizontalBox', 'VerticalBox', 'Border', 'Text', 'Image', 'ProgressBar', 'Button'}
+    assert set(schema) == {'Canvas', 'LinearBox', 'HorizontalBox', 'VerticalBox', 'Border', 'Text', 'Image', 'ProgressBar', 'Button', 'Slider', 'CheckBox'}
     textures = rpc.Call('asset.query', dict(type='Ailu.Render.Texture2D', limit=16))['items']
     assert textures, 'A registered real engine/editor texture is required for this fixture'
     root = Node(schema, 'Canvas', 'S3Root')

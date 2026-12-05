@@ -276,3 +276,82 @@ BuildStatus/snapshot and generic value_within(scene_revision) use valid actual R
 Domain AssertOne independently checks actual Scene revision. Same-step real public Lua callback/public snapshot/assert regression PASS in
 manifest.tests/m2-review-public-20261205-01/report.json, native revision/DownScene/capture regressions PASS32; necessary Editor/smoke Debug PASS.
 Provenance approved-glue/S3-IR-006-provenance.json. This closes owner validation of IR006; final independent review remains Integration-owned.
+
+### S3-IR-007 · M3 script-owned list/tween cleanup, copied callback epoch and focused targets
+
+Status: PROPOSED; no shared file edited. Base29044653 + exact eight approved patches, existing19 shared paths retained.
+Target owner files: Engine/Inc/Framework/Script/ScriptSystem.h, Engine/Src/Framework/Script/ScriptSystem.cpp, Test/CMakeLists.txt.
+Need: M3 creates keyed row clones inside borrowed Scene HUD and uses UIAnimationSystem on borrowed elements. Existing OwnWidget only releases script-created whole widgets.
+Existing BindLuaDelegate/BindLuaEventRouter capture Scene/entity key only; copied callbacks after ClearSubscriptions/rebuild can address a replacement script at the same key.
+
+Requested public calls under existing LUA guard (domain facade will call them, no shared implementation duplicated):
+```cpp
+void OwnUIList(UI::GameUIListHandle list);
+void OwnUIAnimation(UI::GameUIElementHandle target, UI::UIAnimationHandle animation);
+```
+GameUI list types are domain values defined in UI/GameUI.h (Widget generation + container GUID + list generation; item adds root GUID/key).
+UIAnimationHandle is existing UI/Animation/UIAnimation.h value. ScriptSystem already includes GameUI.h; include the existing animation value header as needed.
+Per-instance owned list/animation values clear with the existing ClearSubscriptions path before owned Widgets. Cancel only the owned exact animation handles;
+DestroyList only the owned exact list handles. On add, prune stale list/inactive animation values to avoid unbounded stale cleanup entries across restart loops.
+No raw UI pointers or new owner manager. Default/non-script C++ values remain owned by the Widget/UIManager, and no new always-on subscription is added.
+
+For copied callback safety, add per-ScriptInstance lifetime/epoch token used by both BindLuaDelegate and BindLuaEventRouter. Capture weak token and validate
+that the currently resolved instance still owns that exact epoch before InvokeLuaCallback. Invalidate epoch BEFORE unsubscribe/owned cleanup on every existing
+ClearSubscriptions path; rebuild gets a fresh epoch. Comparing current epoch identity also rejects old callbacks even if a nested invocation still strongly retains
+an old token. Do not make Scene pointer/entity key alone proof of instance lifetime. No serialized fields or callback redirection to replacement instance.
+Integration may choose an equivalent minimal token implementation after checking current shared code; provide exact patch/hash before local application.
+
+Focused EXCLUDE_FROM_ALL targets requested (never automatic runs):
+- GameUIReuseSmoke, source Test/GameUIReuseSmoke.cpp; Engine-only fixture, no Editor support sources required.
+- GameUIListSmoke, source Test/GameUIListSmoke.cpp; Engine native Application/UI tests, no unrelated domain source bundle.
+- GameUIPresentationSmoke, source Test/GameUIPresentationSmoke.cpp; Engine native typed facade/UIAnimation tests.
+- GameUINoLuaCompile OBJECT, sources Test/GameUINoLuaCompile.cpp, actual ScriptUI.cpp and generated ScriptUI.gen.cpp with scripting0, no enabled-Lua PCH/includes;
+  use existing Physics3DNoLuaCompile isolation pattern. This is only affected-source NoLua compilation, not whole Engine NoLua acceptance.
+Use existing ailu_configure_test_target and task runtime dependency staging. No SDK mutation/new default target/full rebuild requested.
+
+M3 runtime template facade accepts only existing typed ScriptAssetValue via Widget(...) constructors, not a new string loader, so no ScriptDeclarations loader
+whitelist change requested. Copy authoring/style is baked into existing WidgetAsset fields, existing image/brush closure reused. Independent runtime row templates
+are explicit BuildProfile additionalAssets; do not pretend dynamic script strings form dependency edges. Actual isolated Cook/Player checks remain owner work.
+Validation: real Lua scene-HUD create/list/reconcile/remove, callback self-delete and hot reload/copied-dispatch epoch, owned cleanup count, tween restart/cancel/
+script unload, NoLua compile; targeted build batch only after domain implementation/fixtures complete. Existing M1/M2 gates are not blanket replayed.
+Rollback: remove only this exact additional approved glue after owner coordination, never reset existing19 shared changes. No merge/push.
+
+IR007 APPROVED/APPLIED once at f454002a639b01f50f4b25085315d3cbc91d8cc7, exact patch SHA256
+bf94d45c2f5cfc810da65276c201567ffedd5f60974ab005182293fa236c3ab3; all three post raw hashes match approved table.
+Provenance manifest.tests/approved-glue/S3-IR-007-provenance.json. Nine patches /21shared paths, all excluded from domain commit.
+Mutating list destroy dependency is implemented with pending identity/channel invalidation and exact owner retirement at MutationGuard boundary;
+new focus-lost synchronous destroy/switch and no-Tick ExitPlay fixtures await compilation/runtime. No claim of PASS from patch approval.
+
+### S3-IR-008 / IR009 exact applied increments
+
+IR008 approvala8f6086d58ba9309d794fd73aea68e72443797c0, patchSHA256b347dee454467ada822b2115f5741b5050eac4c5e2e2e2892955a601802d3e56;
+IR009 approval7e302a753c2bb5b241649f9c70ca28ecfb6476e7, patchSHA2566253d0043053fe071951523a648c8acd0b4514daf8819f68fcd9605ee02248b4.
+Both applied once after exact base/applycheck; all post hashes matched. Corresponding provenance under manifest.tests/approved-glue.
+IR008 adds run_instance/completed-step guards and immutable capture identity. IR009 only links actual test-side Lua callbacks using existing readonly provider.
+Current11patches/21shared paths stay excluded from domain commits. Public identity increment PASS, native closure pending; M3 runtime gate held.
+
+### S3-IR-010 · manual gameplay script-reload synchronization
+
+PROPOSED to successor Integration01a24516-f763-7c92-af0b-d8528084f452. Existing21shared/11patches unchanged, no local shared edit.
+Real public03 authoring passed and saved assets reopened; asset.write_script hash update succeeded, then manual step1->2 retained only defective ready event,
+hot reload queue never drained. Failed native Editor42684 exited0, Main/runtime restored. Raw evidence m3-public-20261205-03/reopen-runtime/{mcp.json,FileAppender_log.txt}.
+Actual source: Application::UpdateScenes returns before ScriptSystem::Tick when automatic Scene stepping is disabled. Manual GameplayRunSession::Tick
+runs Input/FixedUpdate/Update/LateUpdate but omits the existing ScriptSystem queue synchronization. Native M3 script fixture explicitly calls Tick and cannot
+be relabeled public-path proof. Request only GameplayRunSession.cpp, once per manual Tick at existing StepScope safe boundary before first fixed update,
+using existing fixed dt and ScriptSystem facilities, then revalidate original run_instance/actual Scene/active ownership. No new clock/frame/update loop.
+Integration confirmed root cause and is preparing exact12th patch; no compilation or public retry until approval/apply/hash/resource window.
+Focused acceptance is fresh same-run public script write + requested ordinary fixed step yielding repaired on_reload/typed list state, stale owner cleanup,
+without repeating the passed copy/style/layout/theme authoring phase. Driver reuses03 phase only after five authoring-source hashes match, and new process
+reopens exact saved trees. New wholeM3/runtime assertions remain required; old M1/M2 matrices and passed native list/presentation/CPU are not rerun without impact.
+
+IR010 APPROVED/APPLIED once at25dd73e7c8b646cafcf85bd081186c361ef54be2, exactSHA256
+e16516a988a2f4abfc767875479d8beed58efaef91bf9352a0beb1d673fbeef3. GameplayRunSession.cpp raw
+ da0836c93a4763720707d16fac67e6160a2ea07bc858f49dbc2c5bd6415468ac ->75d5ba696937386076be0707e82bbbcaba23fd199e1be87dc9ed4354f1ad24ad.
+Existing21shared, now12patches; no shared hunk in domain commit. Compile/runtime pending, no PASS inferred from approval.
+
+## Shared architecture documentation handoff · documentation only
+
+Public architecture documents remain Integration-owned under PARALLEL_PROTOCOL. Please fold the stable contract in S3-ui/m3-workflow.md into game-ui.md:
+baked local-override-first style/template copies; bounded keyed list identities/deferred owner cleanup; typed Slider/CheckBox; guarded subscription epochs;
+existing UIAnimationSystem real-time tween lifecycle and run_instance/safe-point observation semantics. No new shared code/glue is requested by this item.
+Owner evidence now includes native focused gates, public08 and actual Cook01/officialPlayer03; final source/binary/12patch21shared freeze is supplied for review.

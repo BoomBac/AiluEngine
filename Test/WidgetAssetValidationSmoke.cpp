@@ -225,7 +225,7 @@ int main(int argc, char **argv)
         rapidjson::Document schema;
         const String schema_json = DescribeWidgetAuthoringSchema();
         schema.Parse(schema_json.data(), schema_json.size());
-        Check(schema.IsObject() && schema["controls"].Size() == 9u, "discovery returns nine native whitelisted controls and real defaults");
+        Check(schema.IsObject() && schema["controls"].Size() == 11u, "discovery returns eleven native whitelisted controls and real defaults");
         Check(schema["controls"][0]["child_slot"]["_type_name"] == "Ailu::UI::CanvasSlot", "discovery reports the parent factory CanvasSlot");
         Check(schema["controls"][0]["properties"]["_visibility"]["enum"].Size() == 3u &&
               schema["controls"][0]["child_slot_properties"].HasMember("_position"), "discovery includes inherited enum choices and parent-owned slot fields");

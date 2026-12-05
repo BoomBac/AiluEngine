@@ -24,8 +24,10 @@ namespace Ailu::UI
         Array<Vector2f, 4u> _logical_quad = {};
         Matrix4x4f _world_transform = Matrix4x4f::Identity();
         Vector2f _probe_window_point = Vector2f::kZero, _text_size = Vector2f::kZero;
-        f32 _value = 0.0f;
+        f32 _value = 0.0f, _value_min = 0.0f, _value_max = 1.0f;
+        String _value_units;
         bool _has_value = false, _has_text = false, _has_text_metrics = false, _text_truncated = false;
+        bool _has_checked = false, _checked = false;
         bool _visible = false, _enabled = false, _focusable = false, _focused = false, _hit_test_visible = false;
         bool _geometry_available = false, _clip_known = false, _intentional_clip = false;
         // A point probe proves reachability only at this point. It is not a complete occlusion proof.

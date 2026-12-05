@@ -126,7 +126,8 @@ namespace Ailu
         constexpr size_t kWidgetAuthoringBytes = 16u * 1024u * 1024u;
         constexpr u32 kWidgetPatchOperations = 256u;
         const char *const kWidgetAuthoringTypes[] = {"Ailu::UI::Canvas", "Ailu::UI::LinearBox", "Ailu::UI::HorizontalBox", "Ailu::UI::VerticalBox",
-                                                   "Ailu::UI::Border", "Ailu::UI::Text", "Ailu::UI::Image", "Ailu::UI::ProgressBar", "Ailu::UI::Button"};
+                                                   "Ailu::UI::Border", "Ailu::UI::Text", "Ailu::UI::Image", "Ailu::UI::ProgressBar", "Ailu::UI::Button",
+                                                   "Ailu::UI::Slider", "Ailu::UI::CheckBox"};
 
         String WriteWidgetJson(const WidgetJson &value)
         {
@@ -264,10 +265,19 @@ namespace Ailu
                     }
                     field.AddMember("enum", std::move(names), allocator);
                 }
-                if (name == "_opacity" || name == "_value")
+                if (name == "_opacity" || (name == "_value" && type != UI::Slider::StaticType()))
                 {
                     field.AddMember("minimum", 0.0, allocator);
                     field.AddMember("maximum", 1.0, allocator);
+                }
+                else if (type == UI::Slider::StaticType() && name == "_value")
+                {
+                    field.AddMember("minimum_from", "_range[0]", allocator);
+                    field.AddMember("maximum_from", "_range[1]", allocator);
+                }
+                else if (type == UI::Slider::StaticType() && name == "_range")
+                {
+                    field.AddMember("constraint", "finite minimum < maximum with a finite positive f32 span; _value must be within the range", allocator);
                 }
                 else if (name == "_size" || name == "_fill_rate" || name == "_wrap_width" || name == "_corner_radius")
                 {
@@ -296,7 +306,8 @@ namespace Ailu
                 return WidgetAuthoringFailure(_diagnostics, _asset_path, path, code, message);
             }
 
-            bool CheckValue(const WidgetJson &value, const WidgetJson &prototype, const Type *type, const String &path, const String &field = {})
+            bool CheckValue(const WidgetJson &value, const WidgetJson &prototype, const Type *type, const String &path, const String &field = {},
+                            bool normalized_value = true)
             {
                 if (type != nullptr && type->IsEnum())
                 {
@@ -322,7 +333,7 @@ namespace Ailu
                         }
                         const PropertyInfo *property = FindWidgetProperty(type, key);
                         const Type *property_type = property == nullptr ? nullptr : property->GetType();
-                        if (!CheckValue(member->value, prototype[member->name], property_type, path + "." + key, key))
+                        if (!CheckValue(member->value, prototype[member->name], property_type, path + "." + key, key, normalized_value))
                         {
                             return false;
                         }
@@ -337,7 +348,7 @@ namespace Ailu
                     }
                     for (rapidjson::SizeType index = 0u; index < value.Size(); ++index)
                     {
-                        if (!CheckValue(value[index], prototype[index], nullptr, path + "[" + std::to_string(index) + "]", field))
+                        if (!CheckValue(value[index], prototype[index], nullptr, path + "[" + std::to_string(index) + "]", field, normalized_value))
                         {
                             return false;
                         }
@@ -353,7 +364,7 @@ namespace Ailu
                         return Fail(path, "WIDGET_NUMBER_INVALID", "Expected a finite, representable number of the serialized field type");
                     }
                     const double number = value.GetDouble();
-                    if (((field == "_opacity" || field == "_value") && (number < 0.0 || number > 1.0)) ||
+                    if (((field == "_opacity" || (field == "_value" && normalized_value)) && (number < 0.0 || number > 1.0)) ||
                         ((field == "_size" || field == "_fill_rate" || field == "_wrap_width" || field == "_corner_radius") && number < 0.0) ||
                         (field == "_font_size" && number <= 0.0))
                     {
@@ -411,9 +422,23 @@ namespace Ailu
                     }
                     fields.AddMember(WidgetJson(member->name, allocator), WidgetJson(member->value, allocator), allocator);
                 }
-                if (!CheckValue(fields, prototype, type, path))
+                if (!CheckValue(fields, prototype, type, path, {}, type != UI::Slider::StaticType()))
                 {
                     return false;
+                }
+                if (type == UI::Slider::StaticType())
+                {
+                    const auto &range = node.HasMember("_range") ? node["_range"] : prototype["_range"];
+                    const auto &value = node.HasMember("_value") ? node["_value"] : prototype["_value"];
+                    const f32 minimum = static_cast<f32>(range[0].GetDouble()), maximum = static_cast<f32>(range[1].GetDouble());
+                    if (!(minimum < maximum) || !std::isfinite(maximum - minimum))
+                    {
+                        return Fail(path + "._range", "WIDGET_SLIDER_RANGE", "Slider requires finite minimum < maximum and a finite positive f32 span");
+                    }
+                    if (value.GetDouble() < range[0].GetDouble() || value.GetDouble() > range[1].GetDouble())
+                    {
+                        return Fail(path + "._value", "WIDGET_NUMBER_RANGE", "Slider value must be within its authored _range");
+                    }
                 }
                 if (node.HasMember("_slot_obj"))
                 {
@@ -715,7 +740,8 @@ namespace Ailu
             control.AddMember("type", WidgetJson(name, allocator), allocator);
             control.AddMember("defaults", WidgetJson(defaults["node"], allocator), allocator);
             control.AddMember("properties", DescribeWidgetFields(defaults["node"], type, allocator), allocator);
-            const bool leaf = type == UI::Text::StaticType() || type == UI::Image::StaticType() || type == UI::ProgressBar::StaticType();
+            const bool leaf = type == UI::Text::StaticType() || type == UI::Image::StaticType() || type == UI::ProgressBar::StaticType() ||
+                type == UI::Slider::StaticType() || type == UI::CheckBox::StaticType();
             control.AddMember("max_children", leaf ? 0 : type == UI::Border::StaticType() ? 1 : 16384, allocator);
             auto slot = WidgetDefaultSlot(slot_type);
             control.AddMember("child_slot", WidgetJson(slot["slot"], allocator), allocator);
@@ -827,4 +853,230 @@ namespace Ailu
         }
         return candidate;
     }
+
+    namespace
+    {
+        bool CheckWidgetReuseTree(const UI::UIElement *element, u32 depth, std::set<const UI::UIElement *> &seen)
+        {
+            if (element == nullptr || depth > 128u || seen.size() >= 16384u || !seen.insert(element).second)
+            {
+                return false;
+            }
+            for (const auto &child : element->GetChildren())
+            {
+                if (!CheckWidgetReuseTree(child.get(), depth + 1u, seen))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool ReadWidgetReuseDocument(const WidgetAsset &asset, rapidjson::Document &document, Vector<WidgetValidationDiagnostic> &diagnostics)
+        {
+            std::set<const UI::UIElement *> seen;
+            if (!CheckWidgetReuseTree(asset.Root(), 0u, seen))
+            {
+                return WidgetAuthoringFailure(diagnostics, {}, "_root", "WIDGET_REUSE_INVALID",
+                    "Copy source must be a finite, unaliased Widget tree within the native depth and node limits");
+            }
+            const String body = SerializeWidgetAuthoringBody(asset);
+            if (!ValidateWidgetAuthoringJson(body, {}, diagnostics))
+            {
+                return false;
+            }
+            document.Parse(body.data(), body.size());
+            return !document.HasParseError();
+        }
+
+        String WidgetStyleKind(const WidgetJson &node)
+        {
+            const String type = WidgetString(node, "_type_name");
+            if (type == "Ailu::UI::Button")
+            {
+                return "button";
+            }
+            if (type == "Ailu::UI::Canvas" || type == "Ailu::UI::LinearBox" || type == "Ailu::UI::HorizontalBox" ||
+                type == "Ailu::UI::VerticalBox" || type == "Ailu::UI::Border" || type == "Ailu::UI::Text" || type == "Ailu::UI::Image")
+            {
+                return "visual";
+            }
+            return {};
+        }
+
+        void RemapWidgetCopy(WidgetJson &node, WidgetAllocator &allocator, std::set<Guid> &used_guids, WidgetJson &mapping)
+        {
+            const String old_guid = WidgetString(node, "_guid");
+            Guid new_guid;
+            do
+            {
+                new_guid = Guid::Generate();
+            } while (!used_guids.insert(new_guid).second);
+            node["_guid"].SetString(new_guid.ToString().c_str(), allocator);
+            WidgetJson item(rapidjson::kObjectType);
+            item.AddMember("source_guid", WidgetJson(old_guid.c_str(), allocator), allocator);
+            item.AddMember("copied_guid", WidgetJson(new_guid.ToString().c_str(), allocator), allocator);
+            mapping.PushBack(std::move(item), allocator);
+            if (node.HasMember("_children"))
+            {
+                for (auto &child : node["_children"].GetArray())
+                {
+                    RemapWidgetCopy(child, allocator, used_guids, mapping);
+                }
+            }
+        }
+    }
+
+    String InspectWidgetStyle(const WidgetAsset &asset, const Guid &element_guid, Vector<WidgetValidationDiagnostic> &diagnostics)
+    {
+        rapidjson::Document document;
+        if (!element_guid.IsValid() || !ReadWidgetReuseDocument(asset, document, diagnostics))
+        {
+            WidgetAuthoringFailure(diagnostics, {}, "element_guid", "WIDGET_REUSE_INVALID", "A valid authored element identity is required");
+            return {};
+        }
+        const auto *node = FindWidgetNode(document["_root"], element_guid.ToString());
+        const String kind = node != nullptr ? WidgetStyleKind(*node) : String{};
+        if (kind.empty() || !node->HasMember("_style_override") || !(*node)["_style_override"].IsObject())
+        {
+            WidgetAuthoringFailure(diagnostics, {}, "element_guid", "WIDGET_STYLE_UNSUPPORTED", "Select an existing persisted Button or visual style control");
+            return {};
+        }
+        rapidjson::Document result(rapidjson::kObjectType);
+        auto &allocator = result.GetAllocator();
+        result.AddMember("element_guid", WidgetJson(element_guid.ToString().c_str(), allocator), allocator);
+        result.AddMember("control_type", WidgetJson(WidgetString(*node, "_type_name").c_str(), allocator), allocator);
+        result.AddMember("style_kind", WidgetJson(kind.c_str(), allocator), allocator);
+        result.AddMember("style_override", WidgetJson((*node)["_style_override"], allocator), allocator);
+        result.AddMember("mode", "copy_baked", allocator);
+        result.AddMember("precedence", "local_override > copied_preset > current_theme_default", allocator);
+        return WriteWidgetJson(result);
+    }
+
+    bool PrepareWidgetTemplateCopy(const WidgetAsset &source, const Guid &source_element, const WidgetAsset &destination,
+                                   const Guid &parent, u32 index, const String &slot_json, String &operations_json, String &guid_map_json,
+                                   Vector<WidgetValidationDiagnostic> &diagnostics)
+    {
+        operations_json.clear();
+        guid_map_json.clear();
+        rapidjson::Document source_document, destination_document, slot;
+        if (!source_element.IsValid() || !parent.IsValid() || !ReadWidgetReuseDocument(source, source_document, diagnostics) ||
+            !ReadWidgetReuseDocument(destination, destination_document, diagnostics))
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "template", "WIDGET_REUSE_INVALID", "Valid source/parent identities and Widget trees are required");
+        }
+        if (slot_json.size() > kWidgetAuthoringBytes)
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "slot", "WIDGET_REUSE_INVALID", "Destination slot exceeds the document byte limit");
+        }
+        slot.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(slot_json.data(), slot_json.size());
+        if (slot.HasParseError() || !slot.IsObject())
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "slot", "WIDGET_REUSE_INVALID", "A complete destination-owned slot object is required");
+        }
+        const auto *node = FindWidgetNode(source_document["_root"], source_element.ToString());
+        if (node == nullptr || FindWidgetNode(destination_document["_root"], parent.ToString()) == nullptr)
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "template", "WIDGET_REUSE_INVALID", "Source element or destination parent does not exist");
+        }
+        rapidjson::Document operations(rapidjson::kArrayType);
+        auto &allocator = operations.GetAllocator();
+        WidgetJson copied(*node, allocator);
+        std::set<Guid> used_guids;
+        CollectWidgetIdentities(source_document["_root"], used_guids);
+        CollectWidgetIdentities(destination_document["_root"], used_guids);
+        WidgetJson mapping(rapidjson::kArrayType);
+        RemapWidgetCopy(copied, allocator, used_guids, mapping);
+        if (copied.HasMember("_slot_obj"))
+        {
+            copied["_slot_obj"].CopyFrom(slot, allocator);
+        }
+        else
+        {
+            copied.AddMember("_slot_obj", WidgetJson(slot, allocator), allocator);
+        }
+        WidgetJson operation(rapidjson::kObjectType);
+        operation.AddMember("op", "add", allocator);
+        operation.AddMember("parent_guid", WidgetJson(parent.ToString().c_str(), allocator), allocator);
+        operation.AddMember("index", index, allocator);
+        operation.AddMember("node", std::move(copied), allocator);
+        operations.PushBack(std::move(operation), allocator);
+        const String prepared = WriteWidgetJson(operations);
+        if (PrepareWidgetAssetPatch(destination, prepared, diagnostics) == nullptr)
+        {
+            return false; // Includes the complete destination tree depth/count/byte and parent slot checks.
+        }
+        operations_json = prepared;
+        guid_map_json = WriteWidgetJson(mapping);
+        return true;
+    }
+
+    bool PrepareWidgetStyleCopy(const WidgetAsset &source, const Guid &source_element, const WidgetAsset &destination,
+                                const Guid &destination_element, String &operations_json, Vector<WidgetValidationDiagnostic> &diagnostics)
+    {
+        operations_json.clear();
+        const String source_style = InspectWidgetStyle(source, source_element, diagnostics);
+        const String target_style = InspectWidgetStyle(destination, destination_element, diagnostics);
+        if (source_style.empty() || target_style.empty())
+        {
+            return false;
+        }
+        rapidjson::Document preset, target;
+        preset.Parse(source_style.data(), source_style.size());
+        target.Parse(target_style.data(), target_style.size());
+        if (WidgetString(preset, "style_kind") != WidgetString(target, "style_kind"))
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "element_guid", "WIDGET_STYLE_TYPE_MISMATCH", "Button and generic visual presets cannot be mixed");
+        }
+        auto &local = target["style_override"];
+        const auto &copied = preset["style_override"];
+        if (!local.HasMember("_override_mask") || !copied.HasMember("_override_mask") ||
+            !local["_override_mask"].IsUint() || !copied["_override_mask"].IsUint())
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "style_override", "WIDGET_STYLE_INVALID", "Serialized override masks must be unsigned");
+        }
+        const u32 local_mask = local["_override_mask"].GetUint(), preset_mask = copied["_override_mask"].GetUint();
+        if (((local_mask | preset_mask) & ~1023u) != 0u)
+        {
+            return WidgetAuthoringFailure(diagnostics, {}, "style_override", "WIDGET_STYLE_INVALID", "Unknown persisted override mask bits");
+        }
+        const bool is_button = WidgetString(preset, "style_kind") == "button";
+        const char *const button_fields[] = {"_normal", "_hovered", "_pressed", "_focused", "_disabled", "_padding", "_min_size", "_font_size",
+                                             "_font_role", "_transition"};
+        const char *const visual_fields[] = {"_background", "_foreground", "_content_color", "_border_width", "_corner_radius", "_border_color",
+                                             "_opacity", "_padding", "_font_size", "_font_role"};
+        const u32 inherited_mask = preset_mask & ~local_mask;
+        for (u32 bit = 0u; bit < 10u; ++bit)
+        {
+            if ((inherited_mask & (1u << bit)) == 0u)
+            {
+                continue;
+            }
+            const char *field = is_button ? button_fields[bit] : visual_fields[bit];
+            if (!copied.HasMember(field) || !local.HasMember(field))
+            {
+                return WidgetAuthoringFailure(diagnostics, {}, "style_override", "WIDGET_STYLE_INVALID", "Persisted style field is unavailable");
+            }
+            local[field].CopyFrom(copied[field], target.GetAllocator());
+        }
+        local["_override_mask"].SetUint(local_mask | preset_mask);
+        rapidjson::Document operations(rapidjson::kArrayType);
+        auto &allocator = operations.GetAllocator();
+        if (inherited_mask != 0u)
+        {
+            WidgetJson operation(rapidjson::kObjectType);
+            operation.AddMember("op", "set_property", allocator);
+            operation.AddMember("guid", WidgetJson(destination_element.ToString().c_str(), allocator), allocator);
+            operation.AddMember("property", "_style_override", allocator);
+            operation.AddMember("value", WidgetJson(local, allocator), allocator);
+            operations.PushBack(std::move(operation), allocator);
+            if (PrepareWidgetAssetPatch(destination, WriteWidgetJson(operations), diagnostics) == nullptr)
+            {
+                return false;
+            }
+        }
+        operations_json = WriteWidgetJson(operations);
+        return true;
+    }
+
 }

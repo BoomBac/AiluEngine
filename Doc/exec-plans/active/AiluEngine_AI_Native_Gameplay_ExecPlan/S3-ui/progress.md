@@ -3,17 +3,18 @@
 ## Current Milestone
 
 M1 · PASS after Integration final review of 270b7c5ad4889ab08f78b4e9bcef2dc6243b1797, `validation_context=approved_glue`.
-Current milestone: M2 · NEEDS_CHANGE after Integration review of f296738c (2026-12-05); three narrow repairs prepared, validation pending. M3 NOT_STARTED and not loaded.
-S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; final M1 domain commit270b7c5a is accepted. M2 work remains uncommitted.
+Current state: M3 OWNER_VALIDATED / INTEGRATION_REVIEW_PENDING. M2 identity addendum final PASS approved_glue at14eecf43, Integration12e4f006; user authorized domain continuation.
+Original M2 final PASS approved_glue at29044653, Integration c065399d remains historical exact-source evidence.
+S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; final M1 domain commit270b7c5a and M2 domain/repair/test commits f296738c/0db781a1/29044653 are accepted.
 Integration shared implementation/clean-head acceptance is separate; this does not claim S4 Cook/Player PASS.
 
 ## Progress
 
 | Gate | State | Evidence |
 | --- | --- | --- |
-| M1 Widget authoring / Patch | PASS, Integration reviewed | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration re-review pending |
-| M2 Semantics / layout / input | NEEDS_CHANGE, review repairs validating | Prior phase receipts retained; actual revision, encoded response budget and Down/Scene ownership repairs pending |
-| M3 Reuse / lists / animation | NOT_STARTED | Requires M1/M2 PASS |
+| M1 Widget authoring / Patch | PASS, Integration reviewed | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration final PASS |
+| M2 Semantics / layout / input | PASS, Integration final reviewed | c065399d; review native32/public callback revision/full response budget and actual same-pipe followup PASS; old unaffected phases retained |
+| M3 Reuse / lists / animation | OWNER_VALIDATED, Integration review pending | Focused native/NoLua, public08, Cook01 + officialPlayer03 PASS |
 
 ## Decision Log
 
@@ -288,3 +289,130 @@ All three findings are repaired and owner-targeted validation PASS; Integration 
 
 IR006 retains the same19 shared paths and adds only the approved eighth patch; all shared bytes are checked against the seven-patch freeze except the one
 explicitly approved a42fd6d5->d5aabc59 transition. All shared hunks remain outside the domain repair commit. Final repair freeze/commit receipt follows.
+
+## M2 final release and M3 start · 2026-12-05
+
+Integration c065399d56903a1699437257017a9345eb4ee864 formally gives S3 M2 PASS approved_glue, accepting29044653 atop0db781a1/f296738c.
+Independent receipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s3-m2-final-review-20261205-01/receipt.json.
+Final test-only same-pipe evidence m2-review-budget-pipe-20261205-02: one open OS handle616, error900000001 then successful900000002 without reconnect;
+PID41728 naturalexit0/runtime restored. Previous publicReview01 was same client with new pipe per call; it is not relabeled same-connection evidence.
+All frozen production/shared/binary bytes retained. User explicitly authorized continuing M3 after this gate; M3 plan first loaded only after final PASS.
+
+M3 audit: reusable style is copied/baked from persisted WidgetAsset control overrides, no registered StyleAsset/global game theme exists.
+Authoring copies flatten into normal Widget tree and remap all elementGUIDs; brush dependencies stay in existing approved collector. Runtime row templates use
+existing typed Widget(...) ScriptAssetValue references and explicit BuildProfile roots, not hidden string dependencies. Ordinary bounded VerticalBox list is
+preferred over rewriting Editor ListView: reconcile stable keys, detached clone+GUID remap, incrementally bind/release only changed subtree button channels.
+Existing UIAnimationSystem supplies fade/translate/scale presentation; realtime UI clock continues while gameplay paused/time-scale0. No history is invented.
+Script-owned borrowed-HUD lists and tweens need minimal shared owner cleanup; copied Lua subscriptions need per-instance lifetime guard across reload.
+These are Integration requests before any shared edit; M3 domain implementation may proceed independently. M3 build/runtime/NoLua/Cook/Player NOT_RUN.
+
+## M3 source/static checkpoint
+
+Copy/style authoring, bounded keyed native list, typed Lua controls/animation facade, new focused native/NoLua consumers and public MCP/real Cook-Player drivers
+are implemented but uncompiled. Slider/CheckBox discovery extends9 to11 controls; old schema test oracles updated, no old GUI suite replay.
+Independent static cross-review repaired finite nonempty Slider span checks, scene/play identity after diff focus callbacks, pending destroy during mutation,
+actual Player driver phase/restore/path checks and saved public scene fixture binding provenance. New real Lua owner/epoch fixture is being completed.
+IR007 exact ninth glue applied with approved hashes;21shared paths remain unstaged/excluded. Existing prior receipts and binaries remain M2, not M3.
+Integration identified actual repeated caller run_id alias; necessary additional run_instance guard/glue is pending. Build batch is prepared only, NOT_STARTED.
+M3 native/NoLua/public/PNG/Cook/actualPlayer acceptance remains NOT_RUN and M3 NOT_PASS.
+
+## M2 shared identity addendum (local reopen) / M3 build attempts
+
+Integration discovered repeated caller run_id may alias a later run. Original c065399d PASS remains historical exact-source evidence;
+current M2 increment is NEEDS_SHARED_IDENTITY_FIX until focused native/public review closes. M3 runtime/Cook/Player held; existing M3 source retained.
+IR008 approved a8f6086d exact b347dee4 patch applied once, five raw post hashes matched; unique server run_instance and true manual-step scope guard.
+Domain ui.inspect/assert/interact reject in-progress step; active assertions/actions require exact run_instance. Interaction receipt freezes original request identity.
+Legacy no-domain/native Snapshot compatibility is explicitly retained by approved shared scope; it is not described as a safe completed new-UI snapshot.
+
+Build01 failed only new GameUI list row slot UISlot::SizePolicy call; corrected to the actual LinearSlot API. Normal AHT generated ScriptUI12 structs.
+Build02 Engine/Editor linked PASS, then new native test's direct sol callback registration failed24 unresolved Lua C symbols.
+IR009 approved7e302a75 exact6253d004 patch applied once, test-only existing onelua provider support for Observation/Runtime, no Engine/SDK/NoLua change.
+All failures retained, no unrelated target replay. Build03 continuing only unfinished required targets. Eleven patches/21shared paths excluded from domain staging.
+
+Public identity m2-runidentity-public-20261205-01/report.json PASS, wrapperexit0, own Editor32572 naturalexit0, Main Undo/save SHA and runtime/session restored.
+Real MCP same callerID/Scene/revision5/step0, first instance07ad84f7 and second8ff40667 differ. Current legal identities with only old token substituted reject
+(shared assert stale_state, interaction run_identity_conflict), no old click; new token focus/assert succeed. Completed captures preserve each original token,
+old completed job/metadata/PNG hash unchanged after restart. Pending capture across restart NOT_VERIFIED; no visual or full-matrix claim.
+Native fixed-step identity regression remains NOT_RUN until required fixture links; M2 increment not yet closed and M3 runtime still held.
+
+M2 identity native m2-runidentity-native-20261205-01/report.json PASS17 wrapper/nativeexit0; actual Lua fixed step invokes probe once,
+new domain AssertOne/registered inspect/interact not_ready during it, current token and actual revision work after boundary. Native legacy Snapshot compatibility separately PASS.
+Domain-only14eecf43a50efa972b826edfb49bac033942e4aa commits three owned paths, only eight UI identity/step hunks; M3 style/value implementation stays dirty.
+Freeze m2-runidentity-freeze-20261205-01/{validation-context,commit-receipt}.json:30owned source hashes,21shared/11patch/5binaries/3receipts.
+Actual Editor/Engine binaries include M3 dirty production source, never claimed clean-head. Public identity driver and its M3 utility dependency are frozen source-only.
+Build03 linked Lua support+Observation target PASS, then ReuseSmoke test directly addressed private override; corrected to existing IAssetHandler public virtual interface.
+Remaining M3 target build is pending Integration CPU window release. No M3 runtime/NoLua/Cook/Player gate has been passed.
+
+## Historical brief stop checkpoint · superseded by user clarification
+
+Latest user instruction, relayed by Integration, stops all implementation/build/native/MCP/tests/approvals/releases at this checkpoint.
+Current handoff: HANDOFF-20261205-M3-checkpoint.md. Preserve the earlier HANDOFF-20261205.md as historical pre-resume evidence.
+Initial checkpoint inventory exists at manifest.tests/m3-stop-20261205-01/{state.json,git-status.txt}. The planned final-stop inventory was not emitted after stop was revoked.
+HEAD14eecf43, index empty,21shared/11exact patches unchanged, all M3 source/generated/fixtures and managed presets retained.
+No current own process/session, task and GPU/Desktop locks FREE. No remaining native launch/build is authorized before explicit user resume.
+Do not act on delayed old coordination windows. M2 addendum independent closure pending; M3 PARTIAL_BUILD/NOT_RUN, no PASS.
+
+## User clarification revokes domain stop
+
+Integration relayed user's correction: only the Integration chat stops; the other three domain chats may continue prior authorized work.
+The brief all-owner stop record/handoff is preserved as a historical safe checkpoint, superseded by this clarification.
+S3 resumes only necessary unfinished incremental build; no M3 runtime/Cook/Player until the M2 identity addendum receives explicit independent closure.
+Integration CPU/GPU/Desktop released. All wrapper/ownership/precise glue/minimal-test rules remain. No new shared implementation/approval is inferred.
+
+## M2 identity final closure / M3 actual validation start
+
+Integration12e4f00656663b7ec501e614768bc45dd57e5d52 formally closes the M2 identity/safe-point addendum PASS approved_glue at14eecf43.
+Independent receipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s3-m2-identity-final-review-20261205-01/receipt.json.
+Pending capture restart remains NOT_VERIFIED dynamically; existing weak lifetime path unchanged and new predicate only adds conjunctions, source-reviewed limited closure.
+M3 remaining required targets aggregate compile/link PASS; m3-build-receipt-20261205-01/receipt.json retains attempts01..04 failures and05exit0.
+NoLua actual ScriptUI.cpp/generatedTU/consumer macro0+PCHNotUsing threeobjects PASS; not wholeEngine NoLua. Actual officialPlayer suite stage only, no runtime claim.
+M3 CPU wrapper m3-cpu-focused-20261205-01 exit0: reuse31/schema120/UIAnimation CPU PASS. No unrelated old Editor/PNG/theme/fullScript replay.
+Next M3 native list/presentation/real Lua owner+epoch/focus-cleanup tests are running serially through task GPU wrapper, fresh paths, NOT_PASS until actual results.
+
+## M3 native PASS and real public-path finding
+
+Native m3-native-receipt-20261205-01/receipt.json: reuse31/schema120/UIAnimation CPU PASS; list02PASS49, presentation48,
+real Lua owner/reload/copied Delegate/Router/in-diffDestroyComponent+unrelated tween preservation PASS; input cleanup/focus oldstage3/4 PASS.
+List01 failed after35 due test missing active blocking scope, fixed fixture precondition and only List rebuilt06/retested02; all earlier evidence retained.
+Public01 failed correct profile_roots rejection because private fixture lacked BuildProfiles; driver now seeds official Empty config only when absent and restores it.
+Public02 failed strict authored transaction precondition because driver omitted asset.save between edits; corrected to actual public Save per committed edit.
+Public03 authoring/layout defect repair/style/template/theme/save PASS and saved-body reopen PASS, but real same-run hot reload timed out.
+Normal Editor42684 exit0/Main Undo+save SHA/runtime/session restored, failure logs archived. This is a true shared manual-step queue synchronization gap:
+Application skips ScriptSystem::Tick with automatic Scene update disabled, manual GameplayRunSession omitted it. Native direct scripts.Tick proof is separate.
+Successor Integration01a24516-f763-7c92-af0b-d8528084f452 approved IR010 at25dd73e7; exact e16516a9 patch applied once,12patch/21shared.
+Only GameplayRunSession.cpp da0836c9->75d5ba69 rawSHA, provenance approved-glue/S3-IR-010-provenance.json. Not compiled/run yet.
+Next necessary Editor+package_player increment07 waits coordinated CPU window; then fresh runtime04 reuses only hash-verified03 authoring proof,
+new Editor verifies exact saved trees, no repeat of unchanged native/NoLua/theme/copy/layout phases. Cook/actualPlayer still NOT_RUN, M3 notPASS.
+
+## Current M3 runtime preparation / external resource wait
+
+Necessary build07 Editor+package_player passed with IR010; Engine_d.dll SHA187d889102756bf6c3a7a84d201f1129272e1de44fbc470646c874355f91d2de.
+Official Player RuntimeSuite ID b0fb380ba99069ad6087b1577273e799432a8b325117f98caa26683d210ffd64, staged only; actual delivery still NOT_RUN.
+Public04/05 fresh runtime both passed same-run hotreload and ownership replacement. Exact partial raw MCP receipt:
+manifest.tests/m3-public-partial-20261205-01/receipt.json. Overall attempts remain FAIL, with naturalexit0/Main/runtime/session restoration.
+04 exposed the driver's two single-click operations falling within native Widget's400ms double-click interval; driver now uses an actual0.6s interval.
+05 correctly rejected a stale geometry token during presentation animation, applied:false/layout_revision_conflict. Production guard remains unchanged.
+Prepared driver uses actual Tab/Shift+Tab+Enter with exact focus, same run/step, fresh sequence and target GUID click/business-event assertions for animated controls.
+Baseline/active native PNGs will be copied immutably and measured in an isolated AnimatedStatus glyph region; numeric and visual gates remain separate and NOT_RUN.
+06/07 wrapper preflight rejected other-task Editor processes, no UI Editor/MCP/output directory was created. Preserve their stdout/stderr logs.
+Integration is monitoring a StreamingRender native batch; do not kill/connect it, bypass the wrapper, or rapidly retry preflight. Next fresh public tag is08,
+only after coordinated stable release. Current UI owns no native process/session/resource. No new C++ build is required for driver-only corrections.
+Cook preparation uses actual public-saved fixture scene/sidecars/DB, official AiluBuild and PlayerRun, with task Assets hide/restore and exact inventory checks.
+Next: fresh public08 reusing only hash-verified03 authoring -> runtime/captures/normal cleanup -> isolated Cook+actualPlayer -> source/binary/glue freeze/review.
+Twelve exact approved patches/21shared paths remain excluded from domain commits. M3 and S4 are not PASS.
+
+## M3 final owner validation / resources released
+
+public08 complete runtime PASS/wrapperexit0, Editor43336 naturalexit0.03authoring is explicitly reused with5unchanged source hashes;
+fresh08 reopens exact saved bodies, fixes binding in the same run, verifies reload cleanup/borrowedHUD/oldrow retirement, keyed diff/focus/typedvalues/menu/nativekeys.
+Paused fixedstep stays unchanged while actual UI presentation values advance; fresh target-GUID click events/business sequences prove6physical keyboard submits.
+Baseline/active original PNGs independently inspected: readable HUD/list/controls; AnimatedStatus glyph changes; isolatedROI837changedpixels/meanRGBdelta7.853.
+Capture bytes/hash/readback, numeric comparison and visual observations are separate evidence. Main Undo/save SHA/runtime/config/session restored.
+Real Cook01 Collect/Cook/Stage/Verify and Widget/texture/script/startup closure PASS. Player01 failed strict audit on3MacType injected DLLs; exact owned fallback exit retained.
+Player02 passed actual ready/typedstate/capture but final audit rejected5later-loadedSogou DLLs; overallFAIL retained, process exited and Assets restored.
+Player03 uses existing exact desktop_modules(path+SHA) for those8observed extensions, unknownmodule/suite-replacement checks unchanged; no system service changes.
+It reuses exact01Cook inventory and current e2e/tool/suite/engine/profile/scene hashes, performs fresh independent packageVerify and actualPlayer39692 run.
+Readinesslog, correctScene/MainCamera, health.75/slider.35/checkedtrue/nonblocking and actual1600x900PNG PASS; sourceAssets3roots unavailable throughout run.
+Player03 naturalexit0/wrapperexit0/2liveprocess-module identity checks/package unchanged,3Assets inventories restored, inputcooksource unchanged.
+PlayerPNG separately inspected:10item labels,bar,typedcontrols,copycards/buttons readable with no clipped/missing UI. No general theme/performance/wholeEngineNoLua/S4 claim.
+All native processes exited; ownsession absent, wrapper locks released. Next only source/binary/glue freeze + domain-only commit + Integration independent final review.

@@ -4,8 +4,40 @@
 #endif 
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTUI_GEN_H__
+//Struct ScriptUIAnimation begin...........................
+#define SCRIPTUI_GEN_H_18_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScriptUIAnimation_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct ScriptUIAnimation ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIAnimation>();
+//Struct ScriptUIAnimation end...........................
+
+//Struct ScriptUIElement begin...........................
+#define SCRIPTUI_GEN_H_34_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScriptUIElement_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct ScriptUIElement ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIElement>();
+//Struct ScriptUIElement end...........................
+
 //Struct ScriptUIText begin...........................
-#define SCRIPTUI_GEN_H_16_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_67_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIText_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIText>();
 //Struct ScriptUIText end...........................
 
 //Struct ScriptUIImage begin...........................
-#define SCRIPTUI_GEN_H_36_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_91_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIImage_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIImage>()
 //Struct ScriptUIImage end...........................
 
 //Struct ScriptUIProgressBar begin...........................
-#define SCRIPTUI_GEN_H_55_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_114_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIProgressBar_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIProgress
 //Struct ScriptUIProgressBar end...........................
 
 //Struct ScriptUIButton begin...........................
-#define SCRIPTUI_GEN_H_75_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_138_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIButton_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -68,8 +100,72 @@ template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIButton>();
 //Struct ScriptUIButton end...........................
 
+//Struct ScriptUISlider begin...........................
+#define SCRIPTUI_GEN_H_169_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScriptUISlider_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct ScriptUISlider ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUISlider>();
+//Struct ScriptUISlider end...........................
+
+//Struct ScriptUICheckBox begin...........................
+#define SCRIPTUI_GEN_H_192_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScriptUICheckBox_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct ScriptUICheckBox ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUICheckBox>();
+//Struct ScriptUICheckBox end...........................
+
+//Struct ScriptUIListItem begin...........................
+#define SCRIPTUI_GEN_H_215_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScriptUIListItem_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct ScriptUIListItem ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIListItem>();
+//Struct ScriptUIListItem end...........................
+
+//Struct ScriptUIList begin...........................
+#define SCRIPTUI_GEN_H_240_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScriptUIList_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu{
+struct ScriptUIList ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIList>();
+//Struct ScriptUIList end...........................
+
 //Struct ScriptUIHud begin...........................
-#define SCRIPTUI_GEN_H_102_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_256_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIHud_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +181,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIHud>();
 //Struct ScriptUIHud end...........................
 
 //Struct ScriptUI begin...........................
-#define SCRIPTUI_GEN_H_140_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_319_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUI_Type();\
                                 static const Type* GetPrivateStaticClass();\

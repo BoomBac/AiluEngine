@@ -11,6 +11,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
+#include "Framework/Script/ScriptUI.h"
 #include "Framework/Script/ScriptSpriteRenderer.h"
 #include "Input/InputActionAsset.h"
 #include "Objects/JsonArchive.h"
@@ -23,6 +24,7 @@
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"
+#include "UI/Animation/UIAnimationSystem.h"
 #include "UI/Container.h"
 #include "UI/GameUI.h"
 #include "UI/Style/UITheme.h"
@@ -638,6 +640,233 @@ return Probe
         Render::Camera::sCurrent = camera;
         service.Tick();
         Require(service.WidgetCount() == 0u, "ownership probe leaves no widgets");
+    }
+
+    void CheckScriptBorrowedResources(UI::GameUIService &service, Render::Camera *camera, const fs::path &project_dir)
+    {
+#if AILU_ENABLE_LUA_SCRIPTING
+        auto *scripts = ScriptSystem::TryGet();
+        Require(scripts != nullptr && scripts->IsEnabled(), "borrowed resource regression requires the real Lua ScriptSystem");
+        auto host = MakeRef<WidgetAsset>("BorrowedResourcesHost");
+        host->SetDesignSize({320.0f, 180.0f});
+        auto *rows = host->Root()->AddChild<UI::VerticalBox>();
+        rows->Name("Items");
+        rows->GetSlotAs<UI::CanvasSlot>().Position({8.0f, 8.0f}).Size({300.0f, 96.0f});
+        auto *animated = host->Root()->AddChild<UI::Text>("Borrowed");
+        animated->Name("Animated");
+        animated->GetSlotAs<UI::CanvasSlot>().Position({8.0f, 120.0f}).Size({240.0f, 32.0f});
+        auto *unowned = host->Root()->AddChild<UI::Text>("Unowned tween");
+        unowned->Name("Unowned");
+        unowned->GetSlotAs<UI::CanvasSlot>().Position({8.0f, 156.0f}).Size({240.0f, 24.0f});
+        auto row = MakeRef<WidgetAsset>("BorrowedResourcesRow");
+        row->SetDesignSize({300.0f, 32.0f});
+        auto row_button = MakeRef<UI::Button>("Row");
+        row_button->Name("RowAction");
+        row->SetRoot(row_button);
+        const auto host_asset = ResourceMgr::Get().CreateAndSaveAsset("project://Widgets/BorrowedResourcesHost.alasset", host);
+        const auto row_asset = ResourceMgr::Get().CreateAndSaveAsset("project://Widgets/BorrowedResourcesRow.alasset", row);
+        Require(host_asset._success && row_asset._success, "borrowed-resource host and row use actual Widget asset publication");
+        auto scene = MakeRef<SceneManagement::Scene>("ScriptBorrowedResources", false);
+        scene->SetGameUIAssetGuid(host_asset._asset->GetGuid());
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene);
+        Render::Camera::sCurrent = camera;
+        Application::Get()._is_playing_mode = true;
+        service.Tick();
+        const auto hud = service.GetSceneHudHandle();
+        Require(hud.IsValid() && service.WidgetCount() == 1u, "borrowed-resource probe begins with exactly its actual Scene HUD");
+        const auto probe = RegisterProbeScript(project_dir, "BorrowedResources.lua");
+        const auto source = [](u32 version)
+        {
+            return "local version = " + std::to_string(version) + R"LUA(
+local Probe = {}
+function Probe:on_create()
+    reg_borrowed_hud = ui.get_scene_hud()
+    reg_borrowed_list = reg_borrowed_hud:create_list('Items', Widget('project://Widgets/BorrowedResourcesRow.alasset'))
+    assert(reg_borrowed_list:is_valid() and reg_borrowed_list:set_keys({'a', 'b'}))
+    reg_borrowed_tween = reg_borrowed_hud:find_element('Animated'):fade_to(0.2, 30.0, 'linear')
+    assert(reg_borrowed_tween:is_playing())
+    assert(reg_bind_delegate(function()
+        local key = 'reg_borrowed_delegate_v' .. version
+        _G[key] = (_G[key] or 0) + 1
+    end) ~= 0)
+    assert(reg_bind_router(function()
+        local key = 'reg_borrowed_router_v' .. version
+        _G[key] = (_G[key] or 0) + 1
+    end) ~= 0)
+    reg_borrowed_version = version
+end
+function Probe:on_reload()
+    self:on_create()
+end
+return Probe
+)LUA";
+        };
+        WriteProbeScript(probe, source(1u).c_str());
+        const auto entity = scene->AddObject("BorrowedResourcesOwner");
+        auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, probe._guid);
+        const size_t subscription_baseline = scripts->ActiveSubscriptionCount();
+        Delegate<> delegate;
+        EventRouter<u32> router;
+        bool delegate_reload = true, router_reload = true;
+        const auto reload = [&](u32 version)
+        {
+            WriteProbeScript(probe, source(version).c_str());
+            scripts->OnScriptFileChanged(probe._source_path);
+            scripts->Tick(0.0f);
+            scripts->UpdateComponent(scene.get(), entity, component, 0.0f);
+        };
+        delegate.GetEventView().Subscribe([&]()
+        {
+            if (delegate_reload)
+            {
+                delegate_reload = false;
+                reload(2u);
+            }
+        });
+        router.GetEventView().Subscribe(17u, [&]()
+        {
+            if (router_reload)
+            {
+                router_reload = false;
+                reload(3u);
+            }
+        });
+        const auto unrelated_tween = UI::UIManager::Get()->Animations().To(service.FindElement(hud, unowned->GuidValue()),
+            UI::EUIAnimProperty::kOpacityMultiplier, 0.7f, 30.0f, UI::EUIEase::kLinear);
+        Require(UI::UIManager::Get()->Animations().IsPlaying(unrelated_tween),
+                "native unrelated target owns a live 30-second tween outside script ownership");
+        // Declared after both native channels, so exceptional cleanup cannot retain callbacks into a destroyed EventRouter.
+        struct ProbeCleanup
+        {
+            ScriptSystem *_scripts;
+            Ref<SceneManagement::Scene> _scene;
+            ECS::Entity _entity;
+            UI::UIAnimationHandle _unrelated_tween;
+            bool _armed = true, _component_destroyed = false;
+            void Clear()
+            {
+                if (!_armed)
+                {
+                    return;
+                }
+                _armed = false;
+                if (!_component_destroyed && _scene->IsValidEntity(_entity))
+                {
+                    if (auto *component = _scene->GetRegister().GetComponent<ECS::ScriptComponent>(_entity); component != nullptr)
+                    {
+                        _scripts->DestroyComponent(_scene.get(), _entity, *component);
+                    }
+                }
+                _scripts->GetState()["reg_bind_delegate"] = sol::nil;
+                _scripts->GetState()["reg_bind_router"] = sol::nil;
+            }
+            ~ProbeCleanup()
+            {
+                Clear();
+                if (auto *manager = UI::UIManager::Get(); manager != nullptr)
+                {
+                    manager->Animations().Cancel(_unrelated_tween);
+                }
+            }
+        } cleanup{scripts, scene, entity, unrelated_tween};
+        scripts->GetState()["reg_bind_delegate"] = [scripts, view = delegate.GetEventView()](sol::protected_function callback) mutable
+        {
+            return scripts->BindLuaDelegate(view, std::move(callback));
+        };
+        scripts->GetState()["reg_bind_router"] = [scripts, view = router.GetEventView()](sol::protected_function callback) mutable
+        {
+            return scripts->BindLuaEventRouter(view, 17u, std::move(callback));
+        };
+        struct BorrowedValues
+        {
+            ScriptUIList _list;
+            ScriptUIAnimation _tween;
+        };
+        const auto read_current = [&]()
+        {
+            return BorrowedValues{scripts->GetState()["reg_borrowed_list"].get<ScriptUIList>(),
+                scripts->GetState()["reg_borrowed_tween"].get<ScriptUIAnimation>()};
+        };
+        const auto current_is_owned = [&](const BorrowedValues &value)
+        {
+            auto *container = service.FindElement(hud, rows->GuidValue());
+            return service.GetSceneHudHandle() == hud && service.WidgetCount() == 1u && service.IsListValid(value._list._handle) &&
+                UI::UIManager::Get()->Animations().IsPlaying(value._tween._animation) &&
+                UI::UIManager::Get()->Animations().IsPlaying(unrelated_tween) && container != nullptr &&
+                container->GetChildren().size() == 2u && scripts->ActiveSubscriptionCount() == subscription_baseline + 2u;
+        };
+        scripts->UpdateComponent(scene.get(), entity, component, 0.0f);
+        auto first = read_current();
+        Require(scripts->GetGlobalInt("reg_borrowed_version", 0) == 1 && current_is_owned(first),
+                "Lua on_create owns two rows and a real tween inside the borrowed HUD, plus exactly two subscriptions");
+        delegate.Invoke();
+        const auto second = read_current();
+        Require(scripts->GetGlobalInt("reg_borrowed_version", 0) == 2 && !service.IsListValid(first._list._handle) &&
+                    !UI::UIManager::Get()->Animations().IsPlaying(first._tween._animation) && current_is_owned(second),
+                "reload during native delegate dispatch retires old list/tween while retaining the borrowed HUD and fresh owned resources");
+        Require(scripts->GetGlobalInt("reg_borrowed_delegate_v1", 0) == 0 && scripts->GetGlobalInt("reg_borrowed_delegate_v2", 0) == 0,
+                "copied old Lua delegate listener is rejected by its retired owner epoch and fresh listener waits for the next event");
+        delegate.Invoke();
+        Require(scripts->GetGlobalInt("reg_borrowed_delegate_v1", 0) == 0 && scripts->GetGlobalInt("reg_borrowed_delegate_v2", 0) == 1,
+                "next independent delegate event invokes only the current script version");
+        router.Invoke(17u);
+        const auto third = read_current();
+        Require(scripts->GetGlobalInt("reg_borrowed_version", 0) == 3 && !service.IsListValid(second._list._handle) &&
+                    !UI::UIManager::Get()->Animations().IsPlaying(second._tween._animation) && current_is_owned(third),
+                "reload during native router dispatch independently retires the second epoch and keeps exactly fresh owned resources");
+        Require(scripts->GetGlobalInt("reg_borrowed_router_v2", 0) == 0 && scripts->GetGlobalInt("reg_borrowed_router_v3", 0) == 0,
+                "copied old keyed Lua router listener is rejected by its retired owner epoch");
+        router.Invoke(17u);
+        delegate.Invoke();
+        Require(scripts->GetGlobalInt("reg_borrowed_router_v3", 0) == 1 && scripts->GetGlobalInt("reg_borrowed_delegate_v3", 0) == 1 &&
+                    scripts->GetGlobalInt("reg_borrowed_delegate_v2", 0) == 1,
+                "later independent router/delegate dispatch reaches only the final script epoch");
+        const auto focus_item = service.FindListItem(third._list._handle, "a");
+        const auto focus_button = service.FindItemElementByName(focus_item, "RowAction");
+        auto *focus_element = service.FindElement(hud, focus_button._element);
+        Require(focus_element != nullptr && service.FocusElement(hud, focus_button._element),
+                "borrowed-list owner cleanup regression establishes actual native item focus");
+        bool destroyed_in_diff = false, pending_owner_revoked = false;
+        const auto focus_token = focus_element->_on_focus_lost.Subscribe([&]()
+        {
+            scripts->DestroyComponent(scene.get(), entity, component);
+            cleanup._component_destroyed = true;
+            destroyed_in_diff = true;
+            pending_owner_revoked = !service.IsListValid(third._list._handle) &&
+                scripts->ActiveSubscriptionCount() == subscription_baseline;
+        });
+        String diff_error;
+        Require(!service.SetListKeys(third._list._handle, {"replacement"}, &diff_error) && diff_error == "owner_lost" &&
+                    destroyed_in_diff && pending_owner_revoked,
+                "actual focus-lost callback destroys the ScriptComponent during diff and its owner cleanup accepts deferred list retirement");
+        focus_element->_on_focus_lost.Unsubscribe(focus_token);
+        cleanup.Clear();
+        auto *container = service.FindElement(hud, rows->GuidValue());
+        Require(container != nullptr && container->GetChildren().empty() && service.GetSceneHudHandle() == hud && service.WidgetCount() == 1u &&
+                    !service.IsListValid(third._list._handle) && !UI::UIManager::Get()->Animations().IsPlaying(third._tween._animation) &&
+                    scripts->ActiveSubscriptionCount() == subscription_baseline && UI::UIManager::Get()->Animations().IsPlaying(unrelated_tween),
+                "in-diff component destruction clears owned rows/tween/subscriptions while borrowed HUD and unrelated native tween survive");
+        std::ofstream(project_dir.parent_path() / "m3-borrowed-resource-report.json")
+            << "{\"passed\":true,\"versions\":[1,2,3],\"delegate_v1\":" << scripts->GetGlobalInt("reg_borrowed_delegate_v1", 0)
+            << ",\"delegate_v2\":" << scripts->GetGlobalInt("reg_borrowed_delegate_v2", 0)
+            << ",\"delegate_v3\":" << scripts->GetGlobalInt("reg_borrowed_delegate_v3", 0)
+            << ",\"router_v2\":" << scripts->GetGlobalInt("reg_borrowed_router_v2", 0)
+            << ",\"router_v3\":" << scripts->GetGlobalInt("reg_borrowed_router_v3", 0)
+            << ",\"subscriptions_baseline\":" << subscription_baseline << ",\"subscriptions_restored\":" << scripts->ActiveSubscriptionCount()
+            << ",\"borrowed_hud_count\":" << service.WidgetCount() << ",\"rows_after_destroy\":" << container->GetChildren().size()
+            << ",\"destroyed_in_diff\":" << (destroyed_in_diff ? "true" : "false") << ",\"unrelated_tween_preserved\":"
+            << (UI::UIManager::Get()->Animations().IsPlaying(unrelated_tween) ? "true" : "false") << "}\n";
+        Require(UI::UIManager::Get()->Animations().Cancel(unrelated_tween), "fixture explicitly cancels only its unrelated native tween after verification");
+        auto empty = MakeRef<SceneManagement::Scene>("ScriptBorrowedResourcesDone", false);
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(empty);
+        Render::Camera::sCurrent = camera;
+        service.Tick();
+#else
+        (void) service;
+        (void) camera;
+        (void) project_dir;
+        Require(false, "borrowed-resource Lua regressions require scripting enabled");
+#endif
     }
 
     void CheckTypedAssetRuntime(UI::GameUIService &service, Render::Camera *camera, const fs::path &project_dir)
@@ -1297,17 +1526,30 @@ return HUDController
 
 int wmain(int argc, wchar_t **argv)
 {
+    if (argc > 3 || (argc == 3 && std::wstring(argv[2]) != L"--m3-script-only"))
+    {
+        return 2;
+    }
+    const bool m3_script_only = argc == 3;
     const fs::path artifact_root = argc >= 2
         ? fs::absolute(fs::path(argv[1]))
         : fs::temp_directory_path() / ("AiluGameUISmoke_" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (m3_script_only && (fs::exists(artifact_root) ||
+        !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/")))
+    {
+        return 2;
+    }
     const fs::path project_dir = artifact_root / "project";
     const fs::path capture_dir = artifact_root / "capture";
     fs::create_directories(project_dir);
     fs::create_directories(capture_dir);
     try
     {
-        CheckExpiredDelegateEventView();
+        if (!m3_script_only)
+        {
+            CheckExpiredDelegateEventView();
+        }
     }
     catch (const std::exception &error)
     {
@@ -1360,38 +1602,51 @@ int wmain(int argc, wchar_t **argv)
         for (auto *feature : pipeline->GetRenderer()->GetFeatures())
             feature->SetActive(false);
 
-        auto smoke_texture = Render::Texture2D::Create(4u, 4u, Render::ETextureFormat::kRGBA8UNorm);
-        Vector<u8> pixels(4u * 4u * 4u, 255u);
-        smoke_texture->SetPixelData(pixels.data(), 0u);
-        smoke_texture->ApplySync();
-
         const HudAsset hud = MakeHudAsset();
-        CheckAssetCloneIsolation(hud);
-        CheckAuthoredStylePersistence();
-        CheckColdScriptSprite(*scene);
-
         auto *service = UI::GameUIService::Get();
         Require(service != nullptr, "GameUIService is owned by the engine runtime");
-        CheckHandleLifetime(*service, hud);
-        CheckRuntimeControl(*service, hud);
-        UI::Widget *declared_hud = CheckSceneDeclaredHud(*service, hud, &camera);
-        CheckLuaDataApi();
-        CheckInputRouting(*service, hud);
-        CheckRenderedOutput(app, *service, hud, declared_hud, smoke_texture.get(), capture_dir);
-        CheckScriptClickAndReload(*service, hud, &camera, project_dir);
-        CheckSceneOwnership(*service, hud, &camera);
-        CheckDiagnosticsAndSelfDestroy(*service, hud);
-        CheckWidgetAssetReload(*service, hud, &camera);
-        CheckScriptWidgetOwnership(*service, &camera, project_dir);
-        WriteEditorFixture(hud, project_dir);
-        CheckTypedAssetRuntime(*service, &camera, project_dir);
+        if (m3_script_only)
+        {
+            Require(SaveWidgetAsset(hud._asset, Guid(kHudAssetGuidText), kHudAssetPath) &&
+                        ResourceMgr::Get().Load<WidgetAsset>(kHudAssetPath) != nullptr,
+                    "script-only setup publishes the existing HUD fixture without rerunning its asset/render acceptance");
+            CheckScriptClickAndReload(*service, hud, &camera, project_dir);
+            CheckScriptWidgetOwnership(*service, &camera, project_dir);
+        }
+        else
+        {
+            auto smoke_texture = Render::Texture2D::Create(4u, 4u, Render::ETextureFormat::kRGBA8UNorm);
+            Vector<u8> pixels(4u * 4u * 4u, 255u);
+            smoke_texture->SetPixelData(pixels.data(), 0u);
+            smoke_texture->ApplySync();
+
+            CheckAssetCloneIsolation(hud);
+            CheckAuthoredStylePersistence();
+            CheckColdScriptSprite(*scene);
+
+            CheckHandleLifetime(*service, hud);
+            CheckRuntimeControl(*service, hud);
+            UI::Widget *declared_hud = CheckSceneDeclaredHud(*service, hud, &camera);
+            CheckLuaDataApi();
+            CheckInputRouting(*service, hud);
+            CheckRenderedOutput(app, *service, hud, declared_hud, smoke_texture.get(), capture_dir);
+            CheckScriptClickAndReload(*service, hud, &camera, project_dir);
+            CheckSceneOwnership(*service, hud, &camera);
+            CheckDiagnosticsAndSelfDestroy(*service, hud);
+            CheckWidgetAssetReload(*service, hud, &camera);
+            CheckScriptWidgetOwnership(*service, &camera, project_dir);
+            WriteEditorFixture(hud, project_dir);
+            CheckTypedAssetRuntime(*service, &camera, project_dir);
+        }
+        CheckScriptBorrowedResources(*service, &camera, project_dir);
 
         service->ReleaseAll();
         service->ReleaseAll();
         Require(!service->HasWidgets(), "release is idempotent");
         Require(!service->CreateWidget(hud._asset).IsValid(), "released service rejects new instances");
         UI::UIManager::Get()->SetTheme(nullptr);
-        std::cout << "PASS: GameUI runtime ownership, isolation, scene scope and game output composite\n";
+        std::cout << (m3_script_only ? "PASS: M3 Lua owned resources and copied delegate/router reload guards\n" :
+            "PASS: GameUI runtime ownership, isolation, scene scope and game output composite\n");
     }
     catch (const std::exception &error)
     {
@@ -1405,6 +1660,12 @@ int wmain(int argc, wchar_t **argv)
     app.Finalize();
     LogMgr::Shutdown();
 
+    if (m3_script_only)
+    {
+        std::ofstream(artifact_root / "m3-script-report.json")
+            << "{\"passed\":" << (result == 0 ? "true" : "false") << ",\"mode\":\"m3-script-only\"}\n";
+        return result;
+    }
     // The editor fixture is written after shutdown so the runtime asset DB cannot overwrite it.
     {
         std::ofstream(project_path) << R"({"_file_version":1,"_project_name":"GameUISmoke","_project_guid":"2d7f1a44-58d1-4bf1-9c25-7a52f67c31e9","_startup_scene":")"

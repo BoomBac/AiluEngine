@@ -68,10 +68,16 @@ widgets intentionally have no direct InputWindow. Unknown full occlusion is not 
 `ui.validate_layout` runs up to 16 isolated native clone profiles (width/height, native scaler/reference/match, host dpi metadata, optional GUID mock values).
 `ui.preview` owns at most two separate render previews. Use ui.preview_inspect after natural layout, ui.preview_capture with expected asset/layout revisions,
 then ui.preview_capture_status/read and explicit close/cancel. Output capture frame and layout-version frame can differ; real readback manifest is checked.
-`ui.interact` takes a full handle, exact expected_layout_revision, action and optional element/direction; an active run also requires its run_id.
+`ui.interact` takes a full handle, exact expected_layout_revision, action and optional element/direction; an active run also requires its caller run_id and unique server run_instance.
 It returns synchronous native routed input, never a queued/physical mouse claim. Start with observe_domains:[ui] to assert actual Button events;
-normal runs do not subscribe or backfill. Assertions require run/Scene/revision/step and typed fields; layout_valid requires exact layout/frame tokens.
+normal runs do not subscribe or backfill. Assertions require run_instance/run/Scene/revision/step and typed fields; layout_valid requires exact layout/frame tokens.
 
 Native GameUIObservationSmoke and Test/NativeUIObservationAcceptance.py cover these interfaces. All native runs require the task wrapper resources and
 fresh manifest.tests output paths. The public driver restores Camera/HUD through actual Undo and validates its own project/session/PID identity.
 MCP, numerical ROI, raw image review and physical SendInput evidence are tracked separately in progress.md, including explicit evidence reuse provenance.
+
+## M3 reusable UI delivery
+
+The current domain workflow is [m3-workflow.md](m3-workflow.md): baked style/template authoring, bounded keyed lists, typed Lua values and existing presentation tweens.
+Runtime identity includes the complete Widget generation plus element/list identities; script-owned resources in a borrowed HUD retire on reload/destruction.
+Current source/receipt gates and exact shared glue are indexed in progress.md. Owner validation is separate from Integration final review and S4 acceptance.
