@@ -568,8 +568,23 @@ namespace Ailu::ECS
                         const auto found = _impl->_subscriptions.find(token);
                         if (found != _impl->_subscriptions.end())
                         {
-                            auto handler = found->second._handler;
-                            handler(observed);
+                            try
+                            {
+                                auto handler = found->second._handler;
+                                handler(observed);
+                            }
+                            catch (const std::bad_alloc &)
+                            {
+                                throw;// Existing outer capacity path stops simulation and invalidates observers.
+                            }
+                            catch (const std::exception &error)
+                            {
+                                _impl->Report(observed._self, {EPhysics3DError::kSdk, error.what()}, _diagnostic_count);
+                            }
+                            catch (...)
+                            {
+                                _impl->Report(observed._self, {EPhysics3DError::kSdk, "contact observer exception"}, _diagnostic_count);
+                            }
                         }
                     }
                 }

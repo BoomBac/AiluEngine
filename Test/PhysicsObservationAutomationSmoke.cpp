@@ -314,6 +314,30 @@ namespace
         physics->Unsubscribe(resumed_observer);
         std::cout << "PASS contacts_dynamic_prephysics_canonical_end_stop_epoch\n";
     }
+    void ObserverExceptionIsolation(Physics3DRuntime &runtime)
+    {
+        Scene scene("ObserverExceptionIsolation", false);
+        auto *physics = scene.EnablePhysics3D(runtime);
+        auto &registry = scene.GetRegister();
+        physics->SetSimulating(true);
+        const auto fixed = Box(scene, Vector3f(0), false);
+        Box(scene, Vector3f(0, 0, 0.8f), true);
+        u64 throwing_token = 0, normal_token = 0, directed_token = 0;
+        u32 observed = 0, directed = 0;
+        const auto diagnostics = physics->GetDiagnosticCount();
+        Require(physics->ObserveContacts([](const Physics3DEntityContact &) { throw std::runtime_error("controlled observer exception"); }, throwing_token),
+                "throwing observer registration");
+        Require(physics->ObserveContacts([&](const Physics3DEntityContact &) { ++observed; }, normal_token), "later observer registration");
+        Require(physics->Subscribe(registry, fixed, [&](const Physics3DEntityContact &) { ++directed; }, directed_token), "legacy listener registration");
+        scene.FixedUpdate(kStep);
+        Check(observed == 1 && directed == 1, "ordinary observer exception cannot discard later observer or legacy perentity callback");
+        Check(physics->GetDiagnosticCount() > diagnostics && physics->IsSimulating() && !physics->HasSimulationFailed(),
+              "ordinary observer exception reports diagnostic without escaping or stopping simulation");
+        physics->Unsubscribe(throwing_token);
+        physics->Unsubscribe(normal_token);
+        physics->Unsubscribe(directed_token);
+        std::cout << "PASS observer_exception_isolation_and_diagnostics\n";
+    }
     void MotionAndSensors(Physics3DRuntime &runtime)
     {
         {
@@ -457,6 +481,17 @@ namespace
               "unsupported authored2D geometry cannot masquerade as supported applied body");
         Check(unsupported_body.at("applied").AsObject().at("shapes").AsArray().size() == 1,
               "actual prior SDK geometry remains separate from new unsupported authored shape");
+        for (const char *kind: {"velocity_near", "pose_near"})
+        {
+            const auto &expected = unsupported_body.at("applied").AsObject().at(StringView(kind) == "velocity_near" ? "linear_velocity" : "position");
+            const auto assertion = AutomationPhysicsService::Assert(&scene, {{"kind", AutomationValue(kind)},
+                                                                             {"dimension", AutomationValue(2u)},
+                                                                             {"entity_guid", AutomationValue(scene.GetEntityGuid(entity).ToString())},
+                                                                             {"expected", expected},
+                                                                             {"tolerance", AutomationValue(0.001f)}});
+            Check(assertion._success && !assertion._data.AsObject().at("passed").AsBool(),
+                  "unsupported2D near assertion cannot pass merely by matching retained old SDK state");
+        }
         const auto epoch = physics->World().GetEpoch();
         physics->World().Shutdown();
         physics->World().Initialize();
@@ -487,6 +522,7 @@ int main(int argc, char **argv)
         Observe3D(runtime);
         ObserveContacts(runtime);
         MotionAndSensors(runtime);
+        ObserverExceptionIsolation(runtime);
         Observe2D();
         EventLoss2D();
         Check(runtime.GetWorldCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "World cleanup and SDK errors");
