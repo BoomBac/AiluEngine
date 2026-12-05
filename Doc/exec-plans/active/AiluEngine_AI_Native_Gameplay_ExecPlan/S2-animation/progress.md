@@ -338,3 +338,9 @@ and new native/adapter/public M3 validation. Do not use accepted M2 binaries as 
 M3 pre-build fixture followup: add actual typed CookPipeline + persisted dependency extraction + decoded5-time oracle to the existing native trim target.
 Integration approved restricted animation-only FBX import; source metadata scan found no existing strict matching renderable3D asset pair.
 Exact gap sent to Integration; runtime discovery remains NOT_RUN. No GUID rewrite or relaxed Skeleton guard. All new checks remain NOT_RUN.
+
+Integration then approved the narrow include_mesh=true opt-in to close that exact asset gap: existing loader preflight, same FBX/settings,
+materialoff/allstacks, require every texture path empty and hold source-cache refs, source/settings hash receipt, then ordinary importer-generated identities.
+Default remains animation/Skeleton only. Earlier restriction/gap are historical findings, superseded by this approved concrete path, not by weakened guards.
+CPU fixture prepares actual native YBot metadata validation on a private copy; LoadExternalMesh GPU Apply and strict resulting bindings require real Editor MCP.
+No new shared path/target and no intermediate compile. Actual preflight and all M3 validation remain NOT_RUN.

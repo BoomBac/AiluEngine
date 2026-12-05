@@ -3,6 +3,8 @@
 #include "AnimationRuntimeFixture.h"
 #include "Animation/AnimationPreviewSample.h"
 #include "Assets/AnimationClipArtifact.h"
+#include "Framework/Parser/FbxParser.h"
+#include "BuildPipeline/RuntimeSuite.h"
 
 #include <limits>
 
@@ -19,6 +21,50 @@ namespace Ailu::Tests::AnimationPreviewFixture
         Check(BuildAnimationClipArtifact(clip, artifact) && SerializeAnimationClipArtifact(artifact, {}, bytes),
               "existing artifact serializes the preview source");
         return bytes;
+    }
+
+    inline void ImportedMeshPreflight()
+    {
+        namespace fs = std::filesystem;
+        const auto tree = fs::canonical(fs::path(__FILE__)).parent_path().parent_path();
+        const auto original = tree / "Engine/Res/WaterTest/YBot_Walking_M.fbx";
+        Check(fs::is_regular_file(original), "owned existing real YBot FBX is available for no-material metadata preflight");
+        const String original_hash = Build::RuntimeSuiteReader::Sha256File(original.wstring());
+        const auto directory = fs::current_path() / "no-material-preflight";
+        Check(!fs::exists(directory), "mesh metadata preflight has a fresh private source directory");
+        fs::create_directory(directory);
+        const auto input = directory / original.filename();
+        Check(fs::copy_file(original, input) && Build::RuntimeSuiteReader::Sha256File(input.wstring()) == original_hash,
+              "SDK sees only a byte-identical private FBX copy, never the preserved source tree file");
+        MeshImportSetting settings;
+        settings._is_copy = false;
+        settings._import_all_animation_stacks = true;
+        settings._import_flag = MeshImportSetting::kImportFlagMesh | MeshImportSetting::kImportFlagAnimation | MeshImportSetting::kImportFlagSkeleton;
+        // CPU fixture uses the same underlying parser without LoadExternalMesh's final Mesh::Apply GPU upload.
+        // The public Editor importer separately exercises LoadExternalMesh and its guarded source-cache reuse on an actual graphics context.
+        FbxParser parser;
+        parser.Parser(input.wstring(), settings);
+        List<Ref<Render::Mesh>> meshes;
+        parser.GetMeshes(meshes);
+        Check(!meshes.empty() && parser.GetSkeletonAsset() != nullptr && !parser.GetAnimationClips().empty(),
+              "real no-material FBX parse yields native Mesh, Skeleton and all animation takes");
+        u64 material_count = 0u, skeletal_count = 0u;
+        for (const auto &mesh : meshes)
+        {
+            Check(mesh != nullptr && !mesh->GetVertices().empty(), "real parsed FBX mesh has actual vertex geometry");
+            skeletal_count += std::dynamic_pointer_cast<Render::SkeletonMesh>(mesh) != nullptr ? 1u : 0u;
+            for (const auto &material : mesh->GetCacheMaterials())
+            {
+                ++material_count;
+                for (const auto &texture : material._textures)
+                    Check(texture.empty(), "no-material YBot metadata contains no external texture path in any slot");
+            }
+        }
+        Check(skeletal_count > 0u && Build::RuntimeSuiteReader::Sha256File(original.wstring()) == original_hash &&
+              Build::RuntimeSuiteReader::Sha256File(input.wstring()) == original_hash,
+              "actual skeletal geometry exists and both source hashes remain unchanged");
+        std::ofstream("mesh-preflight.json") << "{\"mesh_count\":" << meshes.size() << ",\"skeletal_count\":" << skeletal_count <<
+            ",\"material_count\":" << material_count << ",\"external_texture_count\":0,\"takes\":" << parser.GetAnimationClips().size() << "}";
     }
 
     inline void PreviewChecks(const Assets &assets)

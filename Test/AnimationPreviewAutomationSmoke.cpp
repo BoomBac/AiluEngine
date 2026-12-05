@@ -115,6 +115,7 @@ int main(int argc, char **argv)
             assets.Create();
             Ailu::Tests::AnimationPreviewFixture::PreviewChecks(assets);
             AdapterChecks(assets);
+            Ailu::Tests::AnimationPreviewFixture::ImportedMeshPreflight();
         }
         std::ofstream("report.json") << "{\"checks\":" << s_checks << ",\"failures\":0}";
         std::cout << "AnimationPreviewAutomationSmoke checks=" << s_checks << " result=PASS\n";

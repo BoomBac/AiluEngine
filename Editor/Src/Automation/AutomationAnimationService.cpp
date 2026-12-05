@@ -4,6 +4,8 @@
 #include "Animation/AnimationSystem.h"
 #include "BuildPipeline/RuntimeSuite.h"
 #include "Project/ProjectManager.h"
+#include "Render/Mesh.h"
+#include "Animation/SkeletonAsset.h"
 #include <filesystem>
 #include <unordered_set>
 #include "Automation/AutomationJson.h"
@@ -626,12 +628,14 @@ namespace Ailu::Editor
         AutomationMethodDesc import_method;
         import_method._name = "animation.import";
         import_method._description =
-            "Import all FBX animation takes and Skeleton through the existing importer from a fresh dedicated project source directory.";
+            "Import all FBX animation takes/Skeleton; optional no-material meshes require strict empty texture-reference preflight.";
         import_method._permission = EAutomationPermission::kSafeWrite;
         import_method._run_mode = EAutomationRunMode::kEdit;
         import_method._input_schema.AddParam("project_guid", "Exact current project identity.", EAutomationValueType::kGuid, true);
         import_method._input_schema.AddParam("source_uri", "Authorized project:// FBX in an otherwise empty dedicated directory.",
                                              EAutomationValueType::kString, true);
+        import_method._input_schema.AddParam("include_mesh", "Optional no-material FBX mesh import after empty texture-reference preflight.",
+                                             EAutomationValueType::kBool);
         registry.Register("animation.import", std::move(import_method), Import);
         AutomationMethodDesc trim;
         trim._name = "animation.trim";
@@ -683,7 +687,8 @@ namespace Ailu::Editor
         try
         {
             MainThread();
-            Fields(arguments, {"project_guid", "source_uri"});
+            Fields(arguments, {"project_guid", "source_uri", "include_mesh"});
+            const bool include_mesh = Boolean(arguments, "include_mesh", false);
             if (!ProjectManager::Get().HasOpenedProject() ||
                 Identity(Required(arguments, "project_guid")) != ProjectManager::Get().CurrentProject().Descriptor()._project_guid)
                 return AutomationResult::Fail("project_identity_mismatch", "Import requires the exact currently opened project.");
@@ -736,7 +741,37 @@ namespace Ailu::Editor
             settings._is_copy = false;
             settings._import_flag = MeshImportSetting::kImportFlagAnimation | MeshImportSetting::kImportFlagSkeleton;
             settings._import_all_animation_stacks = true;
-            // No Mesh/Material import: this avoids the existing embedded-material path's external texture reads.
+            List<Ref<Render::Mesh>> preflight_meshes;
+            List<Ref<AnimationClip>> preflight_clips;
+            Ref<SkeletonAsset> preflight_skeleton;
+            u64 preflight_materials = 0u;
+            if (include_mesh)
+            {
+                settings._import_flag |= MeshImportSetting::kImportFlagMesh;
+                // The existing FBX parser disables IMP_FBX_MATERIAL/TEXTURE under these flags. It only parses path metadata;
+                // inspect that metadata before ImportResource can reach embedded-material texture loading. Hold cache owners through import.
+                preflight_meshes = resources.LoadExternalMesh(source, settings, preflight_clips, &preflight_skeleton);
+                if (preflight_meshes.empty() || preflight_clips.empty() || preflight_skeleton == nullptr)
+                    return AutomationResult::Fail("animation_import_preflight_failed", "FBX did not yield a matching Mesh/Skeleton/animation set.");
+                for (const auto &mesh : preflight_meshes)
+                {
+                    if (mesh == nullptr)
+                        return AutomationResult::Fail("animation_import_preflight_failed", "FBX produced an unavailable mesh.");
+                    for (const auto &material : mesh->GetCacheMaterials())
+                    {
+                        ++preflight_materials;
+                        for (const auto &texture : material._textures)
+                        {
+                            if (!texture.empty())
+                                return AutomationResult::Fail("animation_import_external_texture",
+                                                              "No-material mesh preflight found an external texture reference; import refused.");
+                        }
+                    }
+                }
+                if (Build::RuntimeSuiteReader::Sha256File(source.wstring()) != source_hash)
+                    return AutomationResult::Fail("animation_import_source_changed", "FBX source changed during no-material mesh preflight.");
+            }
+            const u64 settings_hash = HashMeshImportSetting(settings);
             const auto imported = resources.ImportResource(source, source.parent_path(), settings);
             Array outputs, takes;
             Vector<Asset *> created;
@@ -752,8 +787,13 @@ namespace Ailu::Editor
             {
                 complete = complete && asset->_asset_path.starts_with(prefix) && !asset->IsDirty();
                 Body item{{"asset_guid", Value(asset->GetGuid().ToString())}, {"asset_path", Value(asset->_asset_path)},
+                    {"type", Value(asset->_asset_type == nullptr ? String{} : asset->_asset_type->FullName())},
                     {"revision", Value(asset->GetRevision())},
                     {"snapshot_revision", Value(resources.GetOrCreateAssetHandle<Object>(asset->GetGuid()).GetRevision())}};
+                if (const auto mesh = asset->As<Render::SkeletonMesh>(); mesh != nullptr)
+                {
+                    item.emplace("skeleton_guid", Value(mesh->GetSkeletonAsset().GetGuid().ToString()));
+                }
                 if (const auto clip = asset->As<AnimationClip>(); clip != nullptr)
                 {
                     item.emplace("take", Value(clip->Name()));
@@ -764,9 +804,16 @@ namespace Ailu::Editor
                 outputs.emplace_back(Value(std::move(item)));
             }
             const bool unchanged = Build::RuntimeSuiteReader::Sha256File(source.wstring()) == source_hash;
+            complete = complete && HashMeshImportSetting(settings) == settings_hash;
             Body receipt{{"source_uri", Value(normalized)}, {"source_sha256", Value(source_hash)}, {"source_unchanged", Value(unchanged)},
                 {"all_takes", Value(std::move(takes))}, {"outputs", Value(std::move(outputs))},
-                {"selection", Value("explicit_clip_guid_required")}, {"mesh_import", Value("unsupported_external_material_boundary")}};
+                {"selection", Value("explicit_clip_guid_and_matching_mesh_guid_required")}, {"include_mesh", Value(include_mesh)},
+                {"mesh_import", Value(include_mesh ? "no_material_empty_texture_preflight" : "not_requested")},
+                {"settings_hash", Value(std::to_string(settings_hash))}, {"import_flags", Value(static_cast<u32>(settings._import_flag))},
+                {"material_import", Value(false)}, {"all_animation_stacks", Value(true)},
+                {"preflight_mesh_count", Value(static_cast<u64>(preflight_meshes.size()))},
+                {"preflight_material_count", Value(preflight_materials)},
+                {"preflight_external_texture_count", Value(0u)}};
             if (!complete || !unchanged || receipt.at("all_takes").AsArray().empty())
             {
                 AutomationError error = AutomationError::Make("animation_import_incomplete",

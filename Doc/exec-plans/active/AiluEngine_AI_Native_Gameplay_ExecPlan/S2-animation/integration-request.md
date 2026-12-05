@@ -689,3 +689,21 @@ Own Engine/Res persisted-header scan found no SkeletonAsset or skeletal Clip doc
 (GUID61719aa4-e2e6-4ba7-bab7-5d6e6b78935f, _skeleton empty, source WaterTest/YBot_Walking_M.fbx).
 No legitimate persisted matching Mesh/Skeleton/Clip pair has yet been established; public runtime query/inspect is NOT_RUN.
 This exact gap has been reported to Integration for the narrow importer decision; no GUID patch/guard weakening is allowed.
+
+
+### IR011 scoped mesh import approval supersedes the animation-only limitation above
+
+Integration explicitly approved optional `animation.import.include_mesh=true`, defaultfalse. No shared source extension.
+Exact flags mesh|animation|skeleton, all stacks, materialoff, is_copy=false; FbxParser::ConfigureIOSettings sets IMP_FBX_MATERIAL/TEXTURE=false.
+Before normal ImportResource, call existing LoadExternalMesh with the same source/settings and keep returned Mesh/Clip/Skeleton refs through import
+so its ordinary FBX source cache remains available. Every imported material slot's complete _textures array must be empty; any nonempty path rejects
+with animation_import_external_texture before the embedded-material loader can read it. Do not clear paths/rewrite source or relax Skeleton identity.
+Source SHA is checked before/preflight/after import; receipt freezes settings hash/flags/materialoff/allstacks, preflight counts and all real output GUIDs/types.
+The ordinary importer creates and binds Mesh/Skeleton/Clip identities. Caller explicitly selects Clip and mesh_guid by public query/inspect.
+The earlier animation-only scope remains the default; it is not a claim that all no-material FBX imports read textures.
+Metadata call paths can read textures if present, so actual cache material values are checked rather than inferred from flag names.
+The native adapter fixture uses the same FbxParser on a byte-identical private existing YBot_Walking_M.fbx copy, verifies actual geometry/Skeleton/takes,
+all texture slots empty and both source hashes, writing mesh-preflight.json. Actual result NOT_RUN.
+ResourceMgr::LoadExternalMesh ends in Mesh::Apply (GPU upload), so the CPU-only fixture does not call it without a graphics context;
+the real public Editor MCP workflow must additionally exercise the exact product loader/cache/preflight path. No fake CPU graphics backend.
+Target count/closure unchanged (existing adapter already has native SDK include/runtime configuration). No intermediate compile or native launch.
