@@ -76,18 +76,19 @@ namespace Ailu::AnimationAuthoring
 
         bool SameBoundary(const Transform &a, const Transform &b)
         {
-            const auto near = [](f32 x, f32 y)
+            const auto scalar_near = [](f32 x, f32 y)
             {
                 return std::isfinite(x) && std::isfinite(y) && std::abs(x - y) <= 0.0001f * std::max({1.0f, std::abs(x), std::abs(y)});
             };
             const auto vector_near = [&](const Vector3f &x, const Vector3f &y)
             {
-                return near(x.x, y.x) && near(x.y, y.y) && near(x.z, y.z);
+                return scalar_near(x.x, y.x) && scalar_near(x.y, y.y) && scalar_near(x.z, y.z);
             };
             const auto &x = a._rotation;
             const auto &y = b._rotation;
-            const bool rotation_near = (near(x.x, y.x) && near(x.y, y.y) && near(x.z, y.z) && near(x.w, y.w)) ||
-                (near(x.x, -y.x) && near(x.y, -y.y) && near(x.z, -y.z) && near(x.w, -y.w));
+            const bool rotation_near =
+                (scalar_near(x.x, y.x) && scalar_near(x.y, y.y) && scalar_near(x.z, y.z) && scalar_near(x.w, y.w)) ||
+                (scalar_near(x.x, -y.x) && scalar_near(x.y, -y.y) && scalar_near(x.z, -y.z) && scalar_near(x.w, -y.w));
             return vector_near(a._position, b._position) && vector_near(a._scale, b._scale) && rotation_near;
         }
     }

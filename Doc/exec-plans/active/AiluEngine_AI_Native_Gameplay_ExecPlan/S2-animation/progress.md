@@ -353,3 +353,10 @@ Public 3D binding audit exposed missing CSkeletonMesh descriptor and GUID-only S
 and took ownership of4shared Command/SceneCommands snapshot+identity repairs. Strong new source fixture checks exact owning Ref/component/revisions/dirty and
 pending/new-entity/new-Scene rejection; no assertion weakened, no shared source edited. Existing public Add/Remove registration confirmed.
 This is required first-batch correctness preparation, not a new milestone or a passed rollback. Actual public Recipe/Editor/cold path remains NOT_RUN.
+
+
+M3 first private Integration build context7efc4e37 (a703 domain + private shared command patch): Check/Configure PASS, build FAIL9.20s at
+Engine/Src/Animation/AnimationClipTrim.cpp79 C2513. Local lambda `near` collided with Windows near macro. Renamed only to scalar_near, no undef/system header change.
+Original Integration m3-animation-20261205-01 build/check/configure receipts/logs retained. Editor/new target links and all M3 tests remain NOT_RUN.
+New source macro-identifier scan found no additional near/far/small/interface variable declarations; normal std::min/max and JSON near/far strings are unchanged.
+This is a source-only compile fix; Integration will resume only failed/unreached3targets, no local owner build/native and no claim of successful compile yet.
