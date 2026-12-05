@@ -142,5 +142,5 @@ Local code checkpoint: 31b5ffaa. M4 was neither read nor started; no push.
 
 ## Resume Protocol
 
-Read AGENTS.md, README.md, progress.md, m3-load-pipeline.md, m3-interface-contract.md and this report, then git diff/current owning source.
-Do not read future milestone documents. Finish M3 evidence/review, save the local checkpoint, stop without pushing or entering M4.
+M3 is accepted at31b5ffaa; identity record e67b4185 is docs-only. Read handoff-m3-accepted-2026-12-05.md, AGENTS.md, README.md, progress.md, m3-interface-contract.md and this report, then verify git/source identity.
+Remain STOP AT M3. Copyable prompts are in resume-prompts.md; only a future explicit user M4 authorization permits reading/starting that milestone. Do not infer authorization from the prompt document itself.

@@ -6,6 +6,7 @@
 M2 remains PASS at b57273c2; restored HEAD 3fef2485 contains only accepted-handoff documentation after that checkpoint.
 Stop after M3 acceptance and local checkpoint. Do not read/implement M4 or push.
 M3 began with only environment-only CMakePresets.json and untracked CMakeUserPresets.json dirty; both remain preserved and excluded from the checkpoint.
+Current accepted handoff: handoff-m3-accepted-2026-12-05.md; copyable new-chat prompts: resume-prompts.md.
 Current execution details: m3-load-pipeline.md; M2 evidence/limitations remain in m2-validation.md.
 New evidence/TEMP root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/.
 
@@ -284,3 +285,9 @@ Copyable context-only and M3-only prompts are in resume-prompts.md; preparing th
 - Final source/architecture/diff review passed; no third-party code or local isolation presets/junctions added to production. All prior failures retained in m3-validation.md.
 - Aggregate: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/final-native-acceptance.json.
 - Local code checkpoint: 31b5ffaa. No push. M4 was not read or started; remain STOPPED AT M3.
+
+### M3 accepted handoff / future-chat prompts — 2026-12-05
+
+- Added handoff-m3-accepted-2026-12-05.md and updated resume-prompts.md with current M3 checkpoint, evidence identities, limits and new-chat-only M4 authorization text.
+- Code checkpoint31b5ffaa and identity-record commit e67b4185 remain unchanged; later documentation-only commits are allowed.
+- This update is documentation only: no build/native rerun, no production source change, no reading/starting M4 or push. M4 remains USER HOLD.
