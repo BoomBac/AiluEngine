@@ -48,6 +48,45 @@ require("scriptanimator")
 require("scriptaudiosource")
 require("scriptaudio")
 
+---@class Physics3DBody
+local Physics3DBody = {}
+---@return boolean
+function Physics3DBody:is_valid() end
+
+---@class Physics3DCharacter
+local Physics3DCharacter = {}
+---@return boolean
+function Physics3DCharacter:is_valid() end
+
+---@class Physics3DCharacterState
+---@field position Vec3
+---@field rotation Quaternion
+---@field velocity Vec3
+---@field ground_normal Vec3? Available only with complete current contacts.
+---@field grounded boolean? Nil cannot prove grounded or absence.
+---@field blocked boolean? Available only with complete current contacts.
+---@field contacts_available boolean
+---@field contacts_truncated boolean
+---@field support Physics3DBody? Validate the returned reference before use.
+---@field triggers Physics3DBody[]? Current sensor membership, not a historical event stream.
+
+physics3d = physics3d or {}
+---@param entity ScriptEntity
+---@return Physics3DCharacter
+function physics3d.character(entity) end
+---@param character Physics3DCharacter
+---@param horizontal_velocity Vec3 World XZ metres per second; y must be zero.
+---@param jump boolean Consumed once at the next actual fixed step.
+function physics3d.move_character(character, horizontal_velocity, jump) end
+---@param character Physics3DCharacter
+---@param position Vec3 World origin in metres.
+---@param rotation Quaternion Normalized Y-up yaw rotation.
+---@param clear_velocity boolean
+function physics3d.teleport_character(character, position, rotation, clear_velocity) end
+---@param character Physics3DCharacter
+---@return Physics3DCharacterState
+function physics3d.character_state(character) end
+
 ---@class AiluScript
 ---@field entity ScriptEntity
 ---@field scene ScriptScene

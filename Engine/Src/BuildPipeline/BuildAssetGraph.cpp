@@ -639,6 +639,53 @@ namespace Ailu::Build
             return true;
         }
 
+        void CollectWidgetBrushReference(BuildAssetNode &node, const JsonValue &owner, const char *field, const String &path)
+        {
+            if (!owner.IsObject() || !owner.HasMember(field) || !owner[field].IsObject())
+            {
+                return;
+            }
+            const auto &brush = owner[field];
+            if (brush.HasMember("_texture_guid") && brush["_texture_guid"].IsString())
+            {
+                AddReference(node, ParseGuid(String(brush["_texture_guid"].GetString(), brush["_texture_guid"].GetStringLength())),
+                             path + "." + field + "._texture_guid");
+            }
+        }
+
+        void CollectWidgetStyleReferences(BuildAssetNode &node, const JsonValue &element, const String &path)
+        {
+            const String type = element.HasMember("_type_name") && element["_type_name"].IsString() ? element["_type_name"].GetString() : "";
+            if (type == "Ailu::UI::ProgressBar")
+            {
+                CollectWidgetBrushReference(node, element, "_fill", path);
+                CollectWidgetBrushReference(node, element, "_background", path);
+            }
+            if (!element.HasMember("_style_override") || !element["_style_override"].IsObject())
+            {
+                return;
+            }
+            const auto &style = element["_style_override"];
+            const String style_path = path + "._style_override";
+            // Persisted references are collected conservatively, even with an inactive override mask or nontexture brush type.
+            if (type == "Ailu::UI::Canvas" || type == "Ailu::UI::LinearBox" || type == "Ailu::UI::HorizontalBox" ||
+                type == "Ailu::UI::VerticalBox" || type == "Ailu::UI::Text" || type == "Ailu::UI::Image" || type == "Ailu::UI::Border")
+            {
+                CollectWidgetBrushReference(node, style, "_background", style_path);
+                CollectWidgetBrushReference(node, style, "_foreground", style_path);
+            }
+            else if (type == "Ailu::UI::Button")
+            {
+                for (const char *state : {"_normal", "_hovered", "_pressed", "_focused", "_disabled"})
+                {
+                    if (style.HasMember(state) && style[state].IsObject())
+                    {
+                        CollectWidgetBrushReference(node, style[state], "_background", style_path + "." + state);
+                    }
+                }
+            }
+        }
+
         // Widget trees are self-describing JSON: every element carries _type_name, _name and _children.
         // Only serialized resource fields are collected; the per-element _guid is identity, not a dependency.
         void CollectWidgetElementReferences(BuildAssetNode &node, const JsonValue &element, const String &path)
@@ -649,6 +696,7 @@ namespace Ailu::Build
                 AddReference(node, ParseGuid(String(element["_texture_guid"].GetString(),
                                                       element["_texture_guid"].GetStringLength())),
                              path + "._texture_guid");
+            CollectWidgetStyleReferences(node, element, path);
             if (!element.HasMember("_children") || !element["_children"].IsArray())
                 return;
             u32 index = 0u;

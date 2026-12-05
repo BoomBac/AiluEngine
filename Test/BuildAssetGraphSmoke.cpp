@@ -563,6 +563,71 @@ int main(int argc, char **argv)
              diagnostic._severity == Build::EBuildDiagnosticSeverity::kError);
     Require(!legacy_strict._success && found_manifest_error, "legacy embedded material manifest fails in strict mode");
 
+
+    CreateFixture(root);
+    const char *style_guid = "10000000-0000-0000-0000-00000000001e";
+    const char *progress_guid = "10000000-0000-0000-0000-00000000001f";
+    auto texture_document = ReadText(root / "Assets/Textures/hud.altex");
+    for (const auto &[guid, name] : {std::pair{style_guid, "style"}, std::pair{progress_guid, "progress"}})
+    {
+        auto document = texture_document;
+        document.replace(document.find(kWidgetTextureGuid), std::strlen(kWidgetTextureGuid), guid);
+        WriteText(root / "Assets/Textures" / (std::string(name) + ".altex"), document);
+    }
+    auto database = ReadText(root / "Library/AssetDatabase.json");
+    const auto end_assets = database.find_last_of(']');
+    Require(end_assets != std::string::npos, "brush fixture asset array found");
+    database.insert(end_assets, R"(,{"guid":"10000000-0000-0000-0000-00000000001e","path":"project://Textures/style.altex","type":"Ailu::Render::Texture2D"},
+        {"guid":"10000000-0000-0000-0000-00000000001f","path":"project://Textures/progress.altex","type":"Ailu::Render::Texture2D"})");
+    WriteText(root / "Library/AssetDatabase.json", database);
+    WriteText(root / "Assets/Widgets/main.alwidget", R"({
+        "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001a","_asset_type":"Ailu::WidgetAsset","_asset_name":"main","_dependencies":[]},
+        "_design_size":[1920,1080],"_metadata":{"_texture_guid":"10000000-0000-0000-0000-0000000000aa"},
+        "_root":{"_type_name":"Ailu::UI::Canvas","_name":"RootCanvas","_guid":"10000000-0000-0000-0000-0000000000fe",
+            "_style_override":{"_override_mask":0,"_background":{"_type":"kColor","_texture_guid":"10000000-0000-0000-0000-00000000001e"},
+                "_metadata":{"_texture_guid":"10000000-0000-0000-0000-0000000000ab"}},
+            "_children":[{"_type_name":"Ailu::UI::ProgressBar","_name":"Health","_guid":"10000000-0000-0000-0000-0000000000fd",
+                "_fill":{"_type":"kTexture","_texture_guid":"10000000-0000-0000-0000-00000000001f"},"_children":[]},
+                {"_type_name":"Ailu::UI::Button","_name":"Pause","_guid":"10000000-0000-0000-0000-0000000000fc",
+                 "_style_override":{"_override_mask":0,"_hovered":{"_background":{"_type":"kTexture",
+                     "_texture_guid":"10000000-0000-0000-0000-00000000001e"},
+                     "_foreground":{"_type":"kTexture","_texture_guid":"10000000-0000-0000-0000-0000000000ad"}}},"_children":[]}]}})");
+    const auto brush_graph = Build::BuildAssetGraphCollector::Collect(request);
+    Require(brush_graph._success && FindNode(brush_graph, style_guid) != nullptr && FindNode(brush_graph, progress_guid) != nullptr,
+            "style-only and ProgressBar-only textures independently enter the closure");
+    const auto *brush_widget = FindNode(brush_graph, kWidgetGuid);
+    bool style_origin = false, progress_origin = false, button_origin = false;
+    Require(brush_widget != nullptr, "brush widget is in graph");
+    for (const auto &reference : brush_widget->_references)
+    {
+        style_origin |= reference._guid == Guid(style_guid) && reference._origin_field == "Root/RootCanvas._style_override._background._texture_guid";
+        progress_origin |= reference._guid == Guid(progress_guid) && reference._origin_field == "Root/RootCanvas/Health._fill._texture_guid";
+        button_origin |= reference._guid == Guid(style_guid) && reference._origin_field == "Root/RootCanvas/Pause._style_override._hovered._background._texture_guid";
+        Require(reference._guid != Guid(kWidgetElementIdentityGuid) && reference._origin_field.find("metadata") == String::npos,
+                "element and arbitrary metadata GUIDs are excluded");
+    }
+    Require(style_origin && progress_origin && button_origin, "all real brush fields preserve exact origin paths even when masked/inactive");
+    Require(FindNode(brush_graph, "10000000-0000-0000-0000-0000000000ad") == nullptr,
+            "unknown Button state foreground is not a serialized resource field and cannot enter the closure");
+    const auto brush_bytes = ReadText(root / "Assets/Widgets/main.alwidget");
+    auto missing_brush = brush_bytes;
+    missing_brush.replace(missing_brush.find(progress_guid), std::strlen(progress_guid), "10000000-0000-0000-0000-0000000000ac");
+    WriteText(root / "Assets/Widgets/main.alwidget", missing_brush);
+    const auto missing_brush_graph = Build::BuildAssetGraphCollector::Collect(request);
+    bool missing_brush_origin = false;
+    for (const auto &diagnostic : missing_brush_graph._diagnostics)
+    {
+        for (const auto &origin : diagnostic._reference_chain)
+        {
+            missing_brush_origin |= diagnostic._code == "MISSING_GUID" && origin.find("Health._fill._texture_guid") != String::npos;
+        }
+    }
+    Require(!missing_brush_graph._success && missing_brush_origin, "missing brush resource fails with its actual field origin");
+    WriteText(root / "Assets/Widgets/main.alwidget", brush_bytes);
+    const auto brush_graph_again = Build::BuildAssetGraphCollector::Collect(request);
+    Require(brush_graph_again._success && brush_graph_again._graph_hash == brush_graph._graph_hash &&
+            ReadText(root / "Assets/Widgets/main.alwidget") == brush_bytes, "brush closure is deterministic and read-only");
+
     if (!preserve_artifacts)
         fs::remove_all(root);
     std::cout << "PASS: BuildAssetGraph CPU-only closure, diagnostics and deterministic reports\n";

@@ -133,7 +133,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::SurfelGICom
 //Struct SurfelGIComponent end...........................
 
 //Struct VfxComponent begin...........................
-#define COMPONENT_GEN_H_786_GENERATED_BODY \
+#define COMPONENT_GEN_H_802_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_VfxComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
