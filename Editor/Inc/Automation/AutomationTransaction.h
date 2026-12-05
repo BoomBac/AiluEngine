@@ -45,7 +45,7 @@ namespace Ailu
             }
 
         private:
-            EditorCommandResult UndoPending(EditorCommandContext &context, EditorCommandResult result);
+            EditorCommandResult UndoPending(EditorCommandContext &context, EditorCommandResult result, bool rollback = false);
             EditorCommandResult CheckScene(EditorCommandContext &context) const;
             Scope<IEditorCommand> Build(const AutomationTransactionOperation &operation, const AutomationObject &resolved_arguments);
             static bool IsStructural(StringView operation_name);

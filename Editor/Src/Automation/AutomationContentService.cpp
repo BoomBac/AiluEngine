@@ -1531,7 +1531,7 @@ return script
                     }
                 }
                 rollback_token._updated_scripts.clear();
-                if (had_created_assets && !ResourceMgr::Get().SaveAllUnsavedAssets())
+                if (had_created_assets && !ResourceMgr::Get().SaveAssetDB(EAssetDomain::kProject))
                     rollback_failures.emplace_back(MakeConflict("rollback_failed", "project://", "failed to persist the rolled-back asset index"));
             }
 
@@ -1977,7 +1977,12 @@ return script
                         command_result._error_code.empty() ? AutomationErrors::kTransactionFailed
                                                           : command_result._error_code,
                         command_result._message);
-                    result._error._details.emplace("rollback_failures", ToValueArray(rollback_failures));
+                    result._error._details = command_result._details;
+                    result._error._details.emplace("asset_rollback_failures", ToValueArray(rollback_failures));
+                    if (!rollback_failures.empty())
+                    {
+                        result._error._details["state_restored"] = AutomationValue(false);
+                    }
                     return result;
                 }
 

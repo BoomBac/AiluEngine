@@ -944,6 +944,38 @@ namespace Ailu::SceneManagement
             return;
         _pending_delete_entities.emplace(entity);
     }
+    bool Scene::DiscardUnpublishedEntity(ECS::Entity entity)
+    {
+        if ((Application::Instance() != nullptr && !Application::IsMainThread()) || !IsValidEntity(entity) ||
+            IsSceneRoot(entity) || IsEntityPendingDelete(entity))
+        {
+            return false;
+        }
+        const auto *hierarchy = _register.GetComponent<ECS::CHierarchy>(entity);
+        if (hierarchy == nullptr || hierarchy->_first_child != ECS::kInvalidEntity || hierarchy->_last_child != ECS::kInvalidEntity ||
+            hierarchy->_children_num != 0u)
+        {
+            return false;
+        }
+        for (const auto type : _register.GetEntityComponentTypes(entity))
+        {
+            if (type != ECS::GetComponentTypeId<ECS::TagComponent>() && type != ECS::GetComponentTypeId<ECS::PersistentIdComponent>() &&
+                type != ECS::GetComponentTypeId<ECS::TransformComponent>() && type != ECS::GetComponentTypeId<ECS::CHierarchy>())
+            {
+                return false;
+            }
+        }
+        _register.WaitForSystems();
+        if (hierarchy->_parent != ECS::kInvalidEntity && !UnlinkFromParent(entity))
+        {
+            return false;
+        }
+        UnregisterEntityGuid(entity);
+        _register.Destory(entity);
+        TouchStructure();
+        return true;
+    }
+
     void Scene::DeletePendingEntities()
     {
         if (_pending_delete_entities.empty())
