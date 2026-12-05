@@ -2,7 +2,8 @@
 
 ## Current gate
 
-Owner mandatory build/direct/public checks PASS; **M2 VALIDATING / final Integration review pending**, M3 HELD/unloaded.
+**M2 PASS (approved_shared_commit)** by Integration5a3285a1413267ca7ab66ac659aa5bd3626ddfdd.
+Accepts085b08a2 documentation delivery and compiled/tested2ec26656/shared07155439. M3 precondition is released; no M3 runtime claim.
 Compiled source `2ec266560bb29ce227c44862aa3949c8959d588c`; approved shared origin `07155439a872e1e42fcd7f4ed25ba46d50991a45`.
 Approval `8e5499d5cb2e99186f314eef6479db750e549ae1:integration-reviews/S2-M2.md` final section authorizes application/validation, not final M2 gate.
 Domain0c9 + exact8 shared paths applied-x; both provenance receipts verify parent/blob/normalized SHA/exact tree, managed hashes unchanged.
@@ -72,6 +73,8 @@ Early resource probe used project/editor_session.json; correction receipt preser
 No new performance, parallel-render, visual, capture, Cook, Player or S4 acceptance. Actual MCP uses hidden-compat and temporary serial render/jobs.
 Owned fixture assets/three new actors remain in own project://AnimationM2/mcp-ir010-own-01 and saved Main; old M1 actors/evidence are retained.
 No shared-independent edits, no merge/push/stash/reset/clean, no generated hand edits, no SDK setup or another-tree mutation.
-Only docs/presets dirty after tested freeze. Need final Integration source/evidence review and explicit M2 gate; do not rebuild/reopen Editor without a concrete gap.
+Final Integration independent source/evidence review PASS; receipt R/s2-m2-final-review-20261205-01/receipt.json.
+Reload row accepted with scoped publication/rebind + source-reviewed shared fresh-object path + unchanged M1 handler evidence; literal ReloadAsset remains NOT_RUN.
+Do not rebuild/reopen Editor without a concrete gap. Planned M3 may proceed under Integration arrangement and existing ownership/resource rules.
 On continuation read current AGENTS,progress,this evidence/API and approval; verify actual source/docs-only ancestry/binary hashes/resources.
 Do not duplicate071 application or reopen M3 until M2 final gate PASS and applicable user milestone authorization.

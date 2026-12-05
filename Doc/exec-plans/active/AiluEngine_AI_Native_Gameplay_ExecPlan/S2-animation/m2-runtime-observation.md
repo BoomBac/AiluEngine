@@ -37,7 +37,7 @@ Agent 可在固定步运行后知道实际状态、转换进度、Motion 采样�
 - [x] 固定步 60Hz controller fixture：Idle → Run → Idle、Attack Trigger/exit、事件发出、blend 中间时刻真实 weights、非循环终点、loop wrap、参数命令消费，使用事先确定的 oracle；同配置两次 replay 行为一致（不要求跨机器 bitwise）。
 - [x] 2D Sprite animation 与 3D Skeleton Clip 各一 fixture，证明 snapshot 不依赖只在可见 skinning 时才存在的数据；动画 skipped/未 ready 标明真实状态。
 - [x] 缺失 motion、错误参数类型、不满足转换条件或缺事件的故障注入：诊断/断言失败具体，修复后同一 replay PASS。
-- [ ] 切 Scene/Stop/disable/reload/Entity generation reuse、观察者移除及有界事件溢出；无悬挂引用、旧 trace 不进入新 run。原 Lua 事件与 RootMotion 行为回归。
+- [x] 切 Scene/Stop/disable/reload/Entity generation reuse、观察者移除及有界事件溢出；无悬挂引用、旧 trace 不进入新 run。原 Lua 事件与 RootMotion 行为回归。
 - [x] 相关动画/Script/Gameplay smoke、真实公开 MCP `gameplay.step/snapshot/assert` 回放和 build-debug PASS。日志/trace/证据路径独立。
 
 ## Outcomes / Resume Protocol
@@ -45,10 +45,12 @@ Agent 可在固定步运行后知道实际状态、转换进度、Motion 采样�
 交付原生 runtime snapshot、按需 trace、诊断及断言 adapter；更新实际 schema/API、integration requests、S2 progress。独立 commit，M2 PASS 后进入 M3。
 
 
-### Owner evidence / pending final Integration gate
+### Owner evidence / final Integration PASS
 
 Source2ec26656 has Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS363main/365includingcleanup.
-Evidence/limits are in m2-acceptance.md. The lifecycle row remains unchecked for final review of reload coverage: native directly tests
+Evidence/limits are in m2-acceptance.md. Integration5a3285a1 CLOSED the lifecycle row with scoped reload evidence: native directly tests
 edit-revision invalidation and real same-GUID BlendSpace publication/fresh binding, not a literal ReloadAsset call or retained-source live refresh;
 unchanged M1 handler/reload passing evidence is retained. Stop/Scene/disable/full generation/unsubscribe/overflow/Lua/RootMotion are executed PASS.
-No M2 final PASS declaration before Integration closes this row and source/evidence review; M3 remains held.
+Formal M2 PASS is in5a3285a1413267ca7ab66ac659aa5bd3626ddfdd final S2-M2 section and independent receipt.
+Literal M2 ReloadAsset NOT_RUN remains explicit; source review confirms edit/reload both fresh-object publish and pointer OR editrev check handles preserved revision.
+M3 predecessor gate is now released; no M3 implementation/runtime result is implied by M2.

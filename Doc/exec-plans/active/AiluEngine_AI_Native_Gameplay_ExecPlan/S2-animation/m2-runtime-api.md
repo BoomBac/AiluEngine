@@ -98,4 +98,4 @@ These are prepared source/static checks only; no runtime PASS is implied. Existi
 Approved07155439 shared applied-x; independent wrapper Debug/native84/adapter55/animation16/Script13 all PASS.
 Real C# MCP main363checks/134calls, full including cleanup365/135 PASS; actual runtime inspection/step/nonadvance, two replays,
 11 expected negative assertions, samecaller exact stale token refusal, event ID strict schema and complete-history/lifecycle all recorded.
-See m2-acceptance.md and public-mcp-audit-01.json. Final Integration gate pending; original source-only NOT_RUN sections remain historical context.
+See m2-acceptance.md and public-mcp-audit-01.json. Final Integration gate PASS by5a3285a1; original source-only NOT_RUN sections remain historical context.

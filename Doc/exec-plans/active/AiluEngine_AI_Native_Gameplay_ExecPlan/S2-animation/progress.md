@@ -2,15 +2,15 @@
 
 ## Current Milestone
 
-**M2 · VALIDATING / WAITING_INTEGRATION_REVIEW (2026-12-05), not PASS. M3 remains NOT_STARTED/unloaded.**
+**M2 · PASS (approved_shared_commit,2026-12-05), Integration5a3285a1. M3 precondition released; current M3 document not yet loaded.**
 Current checkpoint: [HANDOFF-M2-20261205.md](HANDOFF-M2-20261205.md). The relayed all-owner stop was withdrawn: user meant Integration only; S2 remains authorized to continue.
 Resume checks: actual HEAD79a7774b521bc2aabc6af8e3d9f880dbec6f8f1d, only managed presets dirty, index empty;
 M1 source03f6c2d6 is ancestor, manifests/preset hashes match and wrapper Check PASS. M1 remains accepted by451f71ca.
 Native snapshots/actual predicate observation/event provenance and fixtures are source-prepared.
 Historical first Integration compile failed C2664;0c9 repair and final common reload-safe correction later passed private build/native84/adapter55/Session88.
-Independent owner Debug/CPU and real C# MCP now PASS; M2 remains VALIDATING pending final review. Private receipts retain separate contexts.
+Independent owner Debug/CPU and real C# MCP now PASS; M2 final gate PASS by5a3285a1. Private receipts retain separate contexts.
 IR010 origin07155439 is approved by8e5499d5 and applied-x as2ec26656; exact-tree/source provenance PASS.
-Owner Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS at2ec26656; final Integration gate review pending.
+Owner Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS at2ec26656; final Integration gate PASS by5a3285a1.
 Do not duplicate shared application, successful build or unaffected tests without new cause.
 Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2 implementation state is recorded below, not inferred from M1 receipts.
 
@@ -19,7 +19,7 @@ Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2
 | Gate | Scope | State |
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
-| M2 | Runtime observation, events and assertions | VALIDATING / WAITING_INTEGRATION_REVIEW; owner Debug/84/55/16/13 and real C# MCP PASS; final M2 gate pending |
+| M2 | Runtime observation, events and assertions | PASS approved_shared_commit; Integration5a3285a1 accepts085b08a2 / compiled2ec26656 / shared07155439 |
 | M3 | Preview/domain loop | NOT_STARTED |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
@@ -290,3 +290,15 @@ Editor5136 and dotnet48160 naturalexit0 at08:02:48Z, runtime bytes restored, act
 Same-caller legacy four fields equal with distinct run_instance, old token exact stale_gameplay_identity; malformed IDs exact invalid_argument,
 unobserved/truncated absence refused and real Scene replacement no fallback. public-mcp-audit-01.json extracts actual raw calls and file hashes.
 Current source/binary/runner/evidence/limitations in m2-acceptance.md; no product/test delta or additional run. Final Integration M2 review pending, M3 held.
+
+
+## Final M2 gate / approved_shared_commit
+
+Integration5a3285a1413267ca7ab66ac659aa5bd3626ddfdd final S2-M2 review accepts085b08a2, compiled2ec26656/shared07155439.
+Independent receipt: F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s2-m2-final-review-20261205-01/receipt.json.
+16artifacts/5docs/7binaries/8sharedblobs/4CPUlogs,actualC#MCP365checks/135calls,7starts/runtimebackup/session independently match.
+Reload lifecycle row CLOSED via actualsameGUID publication/rebind + source-reviewed fresh-object edit/reload publication and pointer OR editrev stale checks,
+plus unchanged M1 handler evidence. Literal M2 ReloadAsset remains NOT_RUN; no new retained live-refresh promise or extra run required.
+M2 PASS. Integration explicitly arranged continuing planned M3 under overall user task authorization; predecessor HELD condition released.
+Only read M3/current necessary architecture next; batch source/static first, shared requests remain Integration-owned, external StreamingRender holdsGPU so no native.
+Historical failures/NOT_RUN contexts remain intact. This final checkpoint is documentation only; no binary/test change or repeated validation.
