@@ -104,6 +104,9 @@ namespace
         fixture.Tick(character, Vector3f(0), 20, true);
         snapshot = fixture.Read(character);
         Check(!snapshot.IsGrounded() && snapshot._description._pose._position.y > 0.7f, "Grounded jump rises under single gravity integration");
+        Check(snapshot._contacts_available && !snapshot._contacts_truncated && snapshot._ground_state == EPhysics3DGroundState::kInAir &&
+                      snapshot._support_entity == 0,
+              "Actual airborne World snapshot has complete proof and engine-empty support identity");
         fixture.Tick(character, Vector3f(0), 100);
         Check(fixture.Read(character).IsGrounded(), "Jump lands");
         fixture.Box(2, {2, 2.3f, 0}, {2, 0.15f, 2});
