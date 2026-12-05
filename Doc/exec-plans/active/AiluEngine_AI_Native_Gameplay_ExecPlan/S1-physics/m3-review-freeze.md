@@ -2,7 +2,7 @@
 
 ## Purpose / Scope / Current Milestone
 
-Character Controller and Scene collision layers are implemented and owner-validated. **REVIEW_PENDING, not final M3 PASS.** Integration owns final approval. No new milestone, shared source edit, merge or push is requested.
+Character Controller and Scene collision layers are implemented and owner-validated. **M3 PASS, approved_shared_commit**, final Integration approval `08300d55741c6faaedaec964099030e39aceb0a0`. Independent `s1-m3-final-review-20261205-01/receipt.json` accepts deliveryeb21824d/compiled0d8 and the scoped results below. No new milestone, shared source edit, merge or push is requested.
 
 ## Baseline / Architecture Constraints / Relevant Files
 
@@ -44,6 +44,6 @@ Current Main SHAfeaff7e41925e91e3e9ddaeb4cd6f2d105e05113e095a2fb6cbd293d4e8947c5
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
-Static platforms only; moving platforms, character-pair collision, complex dynamic pushing, advanced shapes/networking and queryable proxies remain follow-ups. No native visual/input/capture/Cook/Player/S4 PASS. No source or test work remains pending inside the accepted M3 scope; final Integration gate remains required.
+Static platforms only; moving platforms, character-pair collision, complex dynamic pushing, advanced shapes/networking and queryable proxies remain follow-ups. No native visual/input/capture/Cook/Player/S4 PASS. No source or test work remains pending inside the accepted M3 scope; the final Integration gate has passed.
 
-Preserve original dirty docs and managed presets, no stash/reset/clean/merge/push. Verify exact delivery/source/binary/manifest provenance, then approve or identify a concrete remaining defect. Do not rerun unaffected M1/M2 or successful current checks for bookkeeping. After M3 PASS, update gate and stop S1 expansion.
+Preserve original dirty docs and managed presets, no stash/reset/clean/merge/push. Final independent approval08300d55 verified the exact delivery/source/binary/manifest provenance. Do not rerun unaffected M1/M2 or successful current checks for bookkeeping. S1 is now stopped at completed M3; wait coordinated formal integration.

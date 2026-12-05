@@ -2,7 +2,7 @@
 
 ## Current Milestone / Purpose / Scope
 
-**M3 REVIEW_PENDING / NOT PASS; M1 and M2 PASS.** All required owner implementation/Debug/CPU/public/cold evidence is complete. Integration must give the explicit final M3 gate. Stop expansion at M3; no S4/merge/push. This current record supersedes historical stopped/M1-only and intermediate source-only banners in HANDOFF; their contents and evidence remain preserved.
+**M1/M2/M3 PASS.** Integration final M3 approval `08300d55741c6faaedaec964099030e39aceb0a0`, result `PASS_APPROVED_SHARED_COMMIT`, accepts deliveryeb21824d/compiled0d8. Independent receipt: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s1-m3-final-review-20261205-01/receipt.json`. Stop S1 feature/build/native expansion; wait coordinated formal integration. No S4/merge/push. This current record supersedes historical stopped/M1-only and intermediate source-only banners in HANDOFF; their contents and evidence remain preserved.
 
 ## Baseline / Relevant Files
 
@@ -48,7 +48,11 @@ Managed presets and original dirty/untracked docs remain; no stash/reset/clean. 
 
 1. Read own AGENTS then this current record; verify actual branch/HEAD/index/dirty/manifests/managed hashes and shared provenance.
 2. Check delivery-freeze.json and final-review-freeze.json; confirm no source/binary drift and session absent. Do not rerun passed checks without a new concrete risk.
-3. Ask Integration for the explicit final M3 gate using this exact delivery and evidence; do not self-approve or proceed to S4.
-4. After M3 PASS, update own gate records and stop domain expansion; notify Integration, retain all evidence/limitations. No merge/push.
+3. Final gate is already PASS at08300d55. Verify that approval and the accepted scope; do not restart checks or advance to S4 on this owner branch.
+4. Keep S1 stopped at completed M3, retain evidence/limitations and wait coordinated formal integration. Do not import S2 shared changes, merge or push.
 
 Earlier chronological M3 resume text is preserved in Git and `R/m3-sensor-support-20261205-01/m3-resume-before-final.md`.
+
+## Final Integration gate — 2026-12-05 HKT
+
+PASS_APPROVED_SHARED_COMMIT at08300d55741c6faaedaec964099030e39aceb0a0. Independent review verified47sources/26shared/7binaries/171evidence hashes, raw80+66MCP calls,18+16 identity/unit assertions, real red-green/native/public/cold/cleanup and managed/index preservation. Accepted deliveryeb21824d, compiled0d8 and reusedfca fixture contexts remain exact. This gate-record documentation does not change production/test source or any binary. All ownresourcesreleased; no furtherS1feature/build/native/S4/merge/push.

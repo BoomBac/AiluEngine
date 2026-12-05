@@ -2,7 +2,7 @@
 
 ## Purpose / Scope / Non-goals
 
-Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes native/System APIs through domainfix2eb10285, compiled0d8d0010 with approved shared332177d7. Owner Debug/CPU/public/cold passed; final Integration M3 gate remains pending. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
+Reusable native 3D Y-up capsule control, Scene-authored collision names/matrix, Lua and public Automation observation. This describes native/System APIs through domainfix2eb10285, compiled0d8d0010 with approved shared332177d7. Owner Debug/CPU/public/cold and final Integration M3 gate passed at08300d55. Do not treat API examples as acceptance evidence. Ordinary bodies and 2D keep their existing contracts.
 
 Static platforms only. Moving platforms, character-pair collision, complex dynamic pushing, advanced shapes and networking remain follow-ups. No proxy rigidbody, new global service, second fixed-step loop or historical character contact queue. Existing World ray/sweep/overlap queries enumerate SDK bodies; this virtual character has no inner/proxy body and is not a query hit target. Read/control it through the typed character API. Queryable character proxies require a separately designed pose/lifetime contract and remain a follow-up.
 
@@ -67,20 +67,12 @@ Each `physics_character_state` assertion carries run_id, run_instance, scene_gui
 
 ## Validation / Outcomes / Resume Protocol
 
-Owner compiledfca855c7: four affected Debug targets PASS162.693s, fresh Native2669/Adapter134/CharacterScript25 PASSexit0, including actual complete airborne proof and empty-support identity0. Exact source/shared/7binary receipts are in m3-air-proof-20261205-01. Earlier six-target build/NoLua/old-body Lua passed at7c600fcc. First public matrix-fault trial failed because the old support defaultMAX disagreed with engine emptyEntity0; original FAIL/normal cleanup are retained in m3-live-20261205T1016315897. Domainfix3a7d9b86 changes only that support default and adds World/System/Automation/Lua regressions; it does not relax evidence guards. Public movement difference35/60 remains unresolved until actual Lua callback/axis event evidence. No final M3 PASS yet.
+**M3 PASS, approved_shared_commit**, Integration08300d55741c6faaedaec964099030e39aceb0a0. Accepted deliveryeb21824d, compiled0d8d0010/production2eb10285 with shared332177d7→79d25195. Current Editor+Native build-debug PASS17.127s, full affected Native3049 PASS; existingfca Adapter134/CharacterScript25 exe bytes were reused with the current matching Engine DLL and passed. They were not newly compiled. Earlier NoLua/old-body Lua retain their original7c evidence context.
 
-Only necessary planned batch: Editor, Physics3DCharacterSmoke, PhysicsCharacterAutomationSmoke, Physics3DCharacterScriptSmoke, Physics3DNoLuaCompile and the directly affected old Physics3DScriptSmoke. Use own wrapper/build-debug and assigned resources; no blanket M1/M2 replay.
+Fresh public fault/repaired240 and new-process cold240 passed all native position/velocity/ground/support/trigger/blocked assertions, actual60Lua callbacks/axis1 and no event truncation. Independent review verified47sources/26shared/7binaries/171evidence hashes,80+66rawMCP calls and18+16strong per-assert identities/units. Normal own-GUID cleanup/layer restore/save preserved all original five actors; relative to old M2 bytes, only the approved optional default collision document was added.
 
-Public driver uses actual asset/component/layer transactions, InputAction and typed gameplay assertions, with a genuine matrix fault and unchanged oracle rejection before repair. Save own Main, exit normally, start a new own Editor and replay the saved character/floor/wall/sensor. Then delete only recorded fixture GUIDs, restore original layers and save normally. Preserve original bytes and five-actor semantics; the new writer may add the approved optional default collision field, so do not assert old binary/file identity. No new Scene/SaveAs RPC, raw asset restoration or manual GUID rewriting.
+The fixed integration uses solid-only support refresh, followed by the full native update/contact filter. Independent sensor/no-sensor60step paths match exactly; zero-gravity/zeroXZ initial sensor overlap remains observable with no motion/ground/support. Native World→System→Automation/Lua empty support uses Entity0; unknown or incomplete evidence still cannot prove absence.
 
-### Lua fixture bootstrap clarification
+The Engine-only Lua fixture explicitly invokes FixedUpdateComponent before each Scene step while its component exists, without Application/GPU. Production Scene scheduling is unchanged. Hot reload uses on_reload or fallback on_create, while on_destroy is checked at explicit teardown. Earlier compile/bootstrap/lifecycle/source-URI/support-sentinel/sensor-air FAILs and exact red-green evidence remain in m3-review-freeze.md and the task artifact roots.
 
-The Engine-only character Script fixture creates ScriptSystem/Physics3DRuntime and a CPU Scene, without Application/GPU. It explicitly invokes FixedUpdateComponent before each Scene fixed step while its component exists, matching the existing small Script smoke. Production Scene scheduling is unchanged. Hot reload uses on_reload or fallback on_create, without on_destroy; the latter is checked only at explicit component destruction. Initial setup/lifecycle assertion FAILs remain historical evidence, with test-only fixescce07b99/6d560377. Source changes do not themselves establish runtime PASS.
-
-### Approved shared source
-
-Integration approval34795cd4 publishes shared-only332177d7, applied-x79d25195. Exact26paths/normal AHT provenance verified in own m3-validation-20261205-01/provenance.json; no opposite-domain M3 dependency. Final private Script23 PASS remains private context, owner build/newCPU/public/cold and finalM3gate still pending.
-
-### Final owner validation
-
-Current2eb support-refresh integration preserves full actual sensor contacts, including stationary gravity0/zeroXZ initial overlap. Native3049 and Adapter134/CharacterScript25 with current DLL passed; fresh public fault/repaired240 plus newprocess cold240/normal cleanup passed. Exact source/exe/DLL/receipt and historical FAIL distinctions are in m3-review-freeze.md. M3 remains REVIEW_PENDING until Integration approval.
+Historical test-only BuildIdentity relink was source-equivalent, not binary-identical; archived fca binaries and the later real2eb functional build/public/cold results are separate contexts. No native visual/input/capture/Cook/Player/S4 acceptance is implied. Stop domain expansion at M3, retain dirty/presets/evidence and wait coordinated formal integration; no merge/push.
