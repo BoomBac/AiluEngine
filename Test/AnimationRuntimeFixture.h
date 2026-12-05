@@ -288,6 +288,19 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         AnimationRuntimeSnapshot Snapshot() const { return _system->ReadSnapshot(_scene->GetRegister(), _entity); }
     };
 
+    inline void PublishChangedBlend(const Assets &assets)
+    {
+        auto &resources = ResourceMgr::Get();
+        auto *asset = resources.GetAsset(assets._blend);
+        const auto handle = resources.GetOrCreateAssetHandle<BlendSpaceAsset>(assets._blend);
+        auto candidate = MakeRef<BlendSpaceAsset>("RevisedBlend");
+        candidate->AddSample({assets._idle, {0.0f, 0.0f}});
+        candidate->AddSample({assets._run, {2.0f, 0.0f}});
+        String error;
+        Check(resources.PublishEditedAsset(asset, candidate, asset->GetRevision(), handle.GetRevision(), error),
+            "real same-GUID BlendSpace publication succeeds through the existing asset boundary");
+    }
+
     inline Vector<String> Replay(const Assets &assets)
     {
         Actor actor(assets._controller, false);
@@ -352,6 +365,15 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         typed.Tick();
         Check(typed.Snapshot()._parameters[2u]._int_value == 7 && typed.Snapshot()._diagnostics.empty(),
             "correct native parameter command repairs the injected control fault");
+        for (u32 index = 0u; index < 129u; ++index)
+            typed._system->SetFloat(typed._entity, 2u, 8.0f);
+        typed.Tick();
+        Check(typed.Snapshot()._truncated && typed.Snapshot()._diagnostics.size() == 128u && typed.Snapshot()._parameters[2u]._int_value == 7,
+            "129 real wrong-type commands mark dropped diagnostics without changing typed command behavior");
+        typed._system->SetInt(typed._entity, 2u, 9);
+        typed.Tick();
+        Check(!typed.Snapshot()._truncated && typed.Snapshot()._parameters[2u]._int_value == 9,
+            "next complete command batch repairs diagnostic truncation");
         Actor restarted(assets._controller, false);
         restarted.Tick(2u);
         restarted._system->SetTrigger(restarted._entity, assets._trigger);
@@ -370,6 +392,16 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             "direct Clip never invents controller state names");
         Check(Near(state._normalized_unwrapped, 130.0f / 60.0f) && Near(state._phase, 1.0f / 6.0f), "loop reports separate unwrapped playback and phase");
         Check(state._sprite_bound && state._binding_valid, "Sprite binding snapshot is independent of visibility and skinning");
+        auto &direct_registry = direct._scene->GetRegister();
+        direct_registry.SetComponentEnabled<ECS::SpriteRendererComponent>(direct._entity, false);
+        Check(!direct.Snapshot()._sprite_bound && !direct.Snapshot()._binding_valid,
+            "disabling SpriteRenderer after Update invalidates binding without another tick");
+        direct_registry.RemoveComponent<ECS::SpriteRendererComponent>(direct._entity);
+        Check(!direct.Snapshot()._binding_valid, "removed SpriteRenderer cannot retain the last completed binding");
+        direct_registry.AddComponent<ECS::SpriteRendererComponent>(direct._entity);
+        Check(!direct.Snapshot()._binding_valid, "replacement SpriteRenderer is not certified before actual evaluation");
+        direct.Tick();
+        Check(direct.Snapshot()._binding_valid, "actual Sprite evaluation repairs replacement binding");
         Actor terminal(assets._attack, true);
         terminal.Tick(30u);
         Check(terminal.Snapshot()._available && !terminal.Snapshot()._loop && Near(terminal.Snapshot()._phase, 1.0f),
@@ -380,6 +412,17 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         const auto weights = blend.Snapshot();
         Check(weights._motions.size() == 2u && Near(weights._motions[0]._sample._weight, 0.75f) && Near(weights._motions[1]._sample._weight, 0.25f),
             "actual 1D BlendSpace quarter-position weights follow independent 3:1 oracle");
+        PublishChangedBlend(assets);
+        Check(!blend.Snapshot()._available && blend.Snapshot()._stale_asset,
+            "same-GUID BlendSpace publication invalidates retained evaluated weights immediately");
+        blend.Tick();
+        Check(!blend.Snapshot()._available && blend.Snapshot()._stale_asset,
+            "evaluating retained old BlendSpace cannot erase its original binding revision");
+        Actor rebound_blend(assets._blend_controller, false);
+        rebound_blend._system->SetFloat(rebound_blend._entity, 0u, 0.25f);
+        rebound_blend.Tick();
+        Check(rebound_blend.Snapshot()._available && Near(rebound_blend.Snapshot()._motions[1u]._sample._weight, 0.125f),
+            "new supported runtime binding uses published BlendSpace and independent revised weight oracle");
         Actor skeletal(assets._skeleton_clip, true);
         auto mesh = MakeRef<Render::SkeletonMesh>("InvisibleCpuSkeleton");
         mesh->SetSkeletonAsset(assets._skeleton, assets._skeleton_object);
@@ -393,6 +436,14 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             "actual Skeleton CPU binding reports pose-independent facts without mesh visibility or GPU buffers");
         Check(state._root_motion_evaluated && !state._root_motion_consumed && Near(state._root_motion._translation.x, kStep),
             "real skeletal evaluation exposes unconsumed root translation");
+        registry.SetComponentEnabled<ECS::CSkeletonMesh>(skeletal._entity, false);
+        Check(!skeletal.Snapshot()._binding_valid && skeletal.Snapshot()._bindings[0u]._consumer_count == 0u,
+            "disabled Skeleton consumer cannot retain a completed binding before next Update");
+        registry.SetComponentEnabled<ECS::CSkeletonMesh>(skeletal._entity, true);
+        registry.GetComponent<ECS::CSkeletonMesh>(skeletal._entity)->_p_mesh = MakeRef<Render::SkeletonMesh>("UnboundReplacement");
+        Check(!skeletal.Snapshot()._binding_valid, "replacement Skeleton mesh cannot borrow old consumer binding");
+        registry.GetComponent<ECS::CSkeletonMesh>(skeletal._entity)->_p_mesh = mesh;
+        Check(skeletal.Snapshot()._binding_valid, "restoring exact evaluated Skeleton binding restores current validity");
         const auto delta = skeletal._system->ConsumeRootMotion(skeletal._entity);
         Check(Near(delta._translation.x, kStep) && skeletal.Snapshot()._root_motion_consumed && skeletal.Snapshot()._root_motion.IsIdentity(),
             "ConsumeRootMotion retains behavior and snapshot distinguishes consumption from identity output");

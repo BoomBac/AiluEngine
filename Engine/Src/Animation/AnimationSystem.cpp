@@ -125,23 +125,32 @@ namespace Ailu::ECS
     void AnimationSystem::ApplyCommands(Entity entity, AnimationInstance &instance, AnimatorComponent &animator,
                                          const AnimationControllerAsset &controller_asset, bool observe)
     {
-        auto &diagnostics = _animator_runtimes.at(entity)._command_diagnostics;
+        auto &runtime = _animator_runtimes.at(entity);
+        auto &diagnostics = runtime._command_diagnostics;
         diagnostics.clear();
+        runtime._command_diagnostics_truncated = false;
+        const auto diagnose = [&](const char *code)
+        {
+            if (diagnostics.size() < 128u)
+                diagnostics.emplace_back(code);
+            else
+                runtime._command_diagnostics_truncated = true;
+        };
         const auto commands_iter = _pending_commands.find(entity);
         if (commands_iter == _pending_commands.end())
             return;
 
         for (const ParameterCommand &command : commands_iter->second)
         {
-            if (observe && diagnostics.size() < 128u)
+            if (observe)
             {
                 if (command._type == EParameterCommandType::kPlayState)
                 {
                     if (command._state >= controller_asset.States().size())
-                        diagnostics.push_back("unknown_state_command");
+                        diagnose("unknown_state_command");
                 }
                 else if (command._parameter >= controller_asset.Parameters().size())
-                    diagnostics.push_back("unknown_parameter_command");
+                    diagnose("unknown_parameter_command");
                 else
                 {
                     const auto actual = controller_asset.Parameters()[command._parameter]._type;
@@ -149,9 +158,9 @@ namespace Ailu::ECS
                         command._type == EParameterCommandType::kInt ? EAnimationParameterType::kInt :
                         command._type == EParameterCommandType::kBool ? EAnimationParameterType::kBool : EAnimationParameterType::kTrigger;
                     if (actual != expected)
-                        diagnostics.push_back("parameter_command_type_mismatch");
+                        diagnose("parameter_command_type_mismatch");
                     if (command._type == EParameterCommandType::kFloat && !std::isfinite(command._float_value))
-                        diagnostics.push_back("invalid_parameter_value");
+                        diagnose("invalid_parameter_value");
                 }
             }
             switch (command._type)
@@ -235,6 +244,8 @@ namespace Ailu::ECS
                 if (blend_space == nullptr)
                     continue;
                 blend_space_iter = blend_space_assets.emplace(asset_id, std::move(blend_space)).first;
+                const Asset *asset = resource_mgr.GetAsset(asset_id);
+                _blend_space_revisions[entity][asset_id] = asset != nullptr ? asset->GetRevision() : 0u;
             }
 
             controller.BindBlendSpace(asset_id, blend_space_iter->second.get());
@@ -277,6 +288,7 @@ namespace Ailu::ECS
                     _controllers.erase(entity);
                     _failed_direct_clips.erase(entity);
                     _blend_space_assets.erase(entity);
+                    _blend_space_revisions.erase(entity);
                     _sprite_bindings.erase(entity);
                     _animator_runtimes.erase(entity);
                     _matrix_palettes.erase(entity);
@@ -299,6 +311,7 @@ namespace Ailu::ECS
                 _controllers.erase(entity);
                 _failed_direct_clips.erase(entity);
                 _blend_space_assets.erase(entity);
+                _blend_space_revisions.erase(entity);
             }
 
             if (_controller_assets[entity] == nullptr)
@@ -460,12 +473,29 @@ namespace Ailu::ECS
                 PROFILE_BLOCK_CPU("AnimationSystem::ControllerUpdateAndEvaluate")
                 controller.Update(*instance, dt, observe ? &runtime._observation : nullptr);
                 runtime._evaluation = controller.Evaluate(*instance);
+                runtime._evaluated_blends.clear();
+                const auto capture_blend = [&](u16 state_index)
+                {
+                    if (state_index >= controller_asset.States().size())
+                        return;
+                    const auto &motion = controller_asset.States()[state_index]._motion;
+                    if (motion._type != EAnimationMotionType::kBlendSpace)
+                        return;
+                    const auto found = _blend_space_assets[entity].find(motion._asset);
+                    runtime._evaluated_blends.push_back({motion._asset,
+                        found != _blend_space_assets[entity].end() ? found->second : nullptr, _blend_space_revisions[entity][motion._asset]});
+                };
+                capture_blend(instance->_current_state);
+                if (instance->_in_transition)
+                    capture_blend(instance->_next_state);
                 runtime._evaluation._root_motion_mode = animator->_root_motion_mode;
                 runtime._root_motion = {};
                 runtime._root_motion_consumed = false;
                 runtime._root_motion_evaluated = false;
                 runtime._root_motion_applied = false;
                 runtime._sprite_bound = false;
+                runtime._sprite_guid = Guid::EmptyGuid();
+                runtime._sprite_snapshot = nullptr;
                 runtime._evaluation_serial = _update_serial;
                 runtime._observed = observe;
             }
@@ -590,7 +620,10 @@ namespace Ailu::ECS
             {
                 PROFILE_BLOCK_CPU("AnimationSystem::CollectSkeletonMeshes")
                 for (auto &[skeleton_key, group] : runtime._skeleton_groups)
+                {
                     group._consumers.clear();
+                    group._consumer_meshes.clear();
+                }
                 const auto collect_skeleton_meshes = [&](auto &&self, Entity current) -> void
                 {
                     if (current != entity)
@@ -609,6 +642,7 @@ namespace Ailu::ECS
                                     auto [group_iter, inserted] = runtime._skeleton_groups.try_emplace(skeleton_asset.get());
                                     group_iter->second._skeleton_asset = skeleton_asset;
                                     group_iter->second._consumers.emplace_back(current);
+                                    group_iter->second._consumer_meshes.emplace(current, component->_p_mesh);
                                 }
                             }
                         }
@@ -624,6 +658,7 @@ namespace Ailu::ECS
                             auto [group_iter, inserted] = runtime._skeleton_groups.try_emplace(skeleton_asset.get());
                             group_iter->second._skeleton_asset = skeleton_asset;
                             group_iter->second._consumers.emplace_back(current);
+                            group_iter->second._consumer_meshes.emplace(current, component->_p_mesh);
                         }
                     }
 
@@ -758,6 +793,8 @@ namespace Ailu::ECS
                         sprite_binding.Resolve(clip_id, clip);
                 }
                 runtime._sprite_bound = sprite_binding.EvaluateBinding(runtime._evaluation, *sprite_renderer);
+                runtime._sprite_guid = sprite_renderer->_sprite_guid;
+                runtime._sprite_snapshot = sprite_renderer->_sprite;
             }
         }
 
@@ -848,6 +885,12 @@ namespace Ailu::ECS
         }
         else
             out._stale_asset = true;
+        for (const auto &blend : runtime._evaluated_blends)
+        {
+            const Asset *asset = ResourceMgr::Get().GetAsset(blend._guid);
+            out._stale_asset = out._stale_asset || blend._snapshot == nullptr || asset == nullptr ||
+                asset->_p_obj.get() != blend._snapshot.get() || asset->GetRevision() != blend._revision;
+        }
         if (instance->_current_state >= controller.States().size())
             return unavailable("invalid_state");
         const auto &state = controller.States()[instance->_current_state];
@@ -902,6 +945,7 @@ namespace Ailu::ECS
         out._root_motion_evaluated = runtime._root_motion_evaluated;
         out._root_motion_applied = runtime._root_motion_applied;
         out._diagnostics = runtime._command_diagnostics;
+        out._truncated = out._truncated || runtime._command_diagnostics_truncated;
         out._observation_available = runtime._observed;
         if (runtime._observed)
         {
@@ -980,7 +1024,28 @@ namespace Ailu::ECS
                     binding._skeleton = asset->GetGuid();
                 binding._joint_count = group._skeleton_asset->GetSkeleton().JointNum();
             }
-            binding._consumer_count = static_cast<u32>(group._consumers.size());
+            for (const Entity consumer : group._consumers)
+            {
+                const auto *component = registry.GetComponent<CSkeletonMesh>(consumer);
+                const auto saved = group._consumer_meshes.find(consumer);
+                bool valid = registry.IsAlive(consumer) && registry.IsEntityEnabled(consumer) &&
+                    registry.IsComponentEnabled<CSkeletonMesh>(consumer) && component != nullptr && component->_p_mesh != nullptr &&
+                    saved != group._consumer_meshes.end() && component->_p_mesh.get() == saved->second.get() &&
+                    component->_p_mesh->GetSkeletonAsset().Get().get() == group._skeleton_asset.get();
+                Entity ancestor = consumer;
+                u32 depth = 0u;
+                while (valid && ancestor != entity)
+                {
+                    const auto *hierarchy = registry.GetComponent<CHierarchy>(ancestor);
+                    if (++depth > 128u)
+                        out._truncated = true;
+                    valid = depth <= 128u && hierarchy != nullptr && registry.GetComponent<AnimatorComponent>(ancestor) == nullptr;
+                    ancestor = valid ? hierarchy->_parent : kInvalidEntity;
+                    valid = valid && registry.IsAlive(ancestor);
+                }
+                if (valid)
+                    ++binding._consumer_count;
+            }
             for (u8 index = 0u; index < runtime._evaluation._sample_count; ++index)
             {
                 const auto *clip = group._binding.FindClip(runtime._evaluation._samples[index]._clip);
@@ -993,12 +1058,15 @@ namespace Ailu::ECS
                     if (clip->GetIdAtIndex(track) >= binding._joint_count)
                         ++binding._unbound_tracks;
             }
-            skeleton_bound = skeleton_bound && binding._consumer_count != 0u && binding._unbound_tracks == 0u;
+            skeleton_bound = skeleton_bound && binding._consumer_count != 0u && binding._consumer_count == group._consumers.size() &&
+                binding._unbound_tracks == 0u;
             out._bindings.push_back(binding);
         }
         if (const auto *sprite = registry.GetComponent<SpriteRendererComponent>(entity); sprite != nullptr)
             out._sprite = sprite->_sprite_guid;
-        out._sprite_bound = runtime._sprite_bound;
+        const auto *sprite = registry.GetComponent<SpriteRendererComponent>(entity);
+        out._sprite_bound = runtime._sprite_bound && sprite != nullptr && registry.IsComponentEnabled<SpriteRendererComponent>(entity) &&
+            sprite->_sprite_guid == runtime._sprite_guid && sprite->_sprite == runtime._sprite_snapshot;
         out._binding_valid = resolved && (!requires_sprite || out._sprite_bound) && (!requires_skeleton || skeleton_bound);
         if (!resolved)
             out._diagnostics.push_back("missing_motion");
@@ -1029,6 +1097,7 @@ namespace Ailu::ECS
         _controller_assets.erase(entity);
         _controller_ids.erase(entity);
         _blend_space_assets.erase(entity);
+        _blend_space_revisions.erase(entity);
         _sprite_bindings.erase(entity);
         _failed_direct_clips.erase(entity);
         _pending_commands.erase(entity);
