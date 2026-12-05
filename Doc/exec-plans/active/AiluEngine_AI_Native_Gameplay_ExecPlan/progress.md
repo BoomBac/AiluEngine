@@ -2,9 +2,9 @@
 
 ## Current Milestone
 
-**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; Physics/Animation owners continue M3. UI M3 now PASS(approved_glue); no repeated feature expansion.
+**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; Physics/UI M3 PASS and frozen. Animation M3 is correcting actual native render findings; no repeated feature expansion.
 S0/all M1/all M2 PASS. Physics M3 PASS at eb21824d; Animation M3 VALIDATING / NOT_PASS; UI M3 PASS at2dfd41a3.
-Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. Owner M3 gate is still NOT_PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
+Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. Animation owner M3 gate remains NOT_PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
 Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4 formal integration/Cook/Player/E2E NOT_STARTED.
 
 ## Progress / Gates
@@ -15,7 +15,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
 | Physics M2/M3 | M2 **PASS** / M3 **PASS approved_shared_commit** | deliveryeb21824d/compiled0d8; shared332177d7; Native3049/134/25 and actualnewpublic/cold240 PASS; S1-M3 final audit |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 final5a3285a1; M3 shared d81412ed application approved on4ec785d0; private Trim86/Adapter140 scopedPASS; owner validation pending |
+| Animation M2/M3 | M2 **PASS** / M3 VALIDATING / NOT_PASS | shared d81412ed + d9edc70f applied; own Trim86/Adapter140 PASS in original context; actual04 Sprite projection/3D skin output findings open |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
@@ -363,3 +363,19 @@ Physics freezes production/tests/resources for formalintegration. S2 own16986/14
 actualFBXimport trial02 failed at266-characterpending-save path (normal preflight2mesh/1Skeleton/2takes,5outputs, no rollback claim).
 Owner prepares equallyisolatedshortpath trial03; source/binaryunchanged, originalFAIL preserved. S2actualpreview/cold/GraphCook still
 pending and M3NOTPASS. UI frozenM3PASS. Do not start formal branchintegration/S4 until S2gate closes.
+
+
+## Animation actual native render findings / current next step
+
+Owner actual04 imported normal FBX, trimmed 3D, and produced native 3D/Sprite PNGs. Numerical sample/manifest/hash/read-content checks
+passed in that run, but Sprite pixel coverage was 1.0986% against unchanged >=2% oracle, and five distinct native 3D poses produced
+identical PNG hashes. These are actual render FAILs; no M3 gate or visual PASS follows from CPU pose correctness. Owner reports normal
+Editor/MCP exits and restored runtime/session. Earlier long pending path266/short235 and unsupported BMP fixture failures remain retained.
+
+Integration reviewed current SkinningSystem BeginFrame/Submit/WaitFor/GetVertexBuffer and CommandBuffer DrawMesh/DrawIndexed. Approved
+domain-owned narrow BeginCpuFrame plus instance current-generation mesh/entity output lookup, with no active global system mutation.
+Viewport consumes the same private instance output through existing DrawIndexed/per-object CB; missing current output cannot silently
+become a bind-pose success. Borrowed output is cleared before cache/mesh owner destruction. Sprite final camera configuration explicitly
+recalculates projection. Owner supplies one frozen source-only batch, necessary Engine/Editor/PreviewAdapter increment, then fresh
+strict 3D image diversity/Sprite area and remaining public/cold/Cook validation. Trim86 retains its exact prior CPU binary context.
+R/s2-m3-render-finding-20261205-01/receipt.json records source-reviewed decision and remaining evidence; source approval is not runtime PASS.
