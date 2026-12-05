@@ -360,3 +360,8 @@ Engine/Src/Animation/AnimationClipTrim.cpp79 C2513. Local lambda `near` collided
 Original Integration m3-animation-20261205-01 build/check/configure receipts/logs retained. Editor/new target links and all M3 tests remain NOT_RUN.
 New source macro-identifier scan found no additional near/far/small/interface variable declarations; normal std::min/max and JSON near/far strings are unchanged.
 This is a source-only compile fix; Integration will resume only failed/unreached3targets, no local owner build/native and no claim of successful compile yet.
+
+M3 Integration private26b32f7f increment02: Engine linked PASS; Editor FAIL56.17s at4call sites (local Object helper masks template type,
+implicit matrix Vector-to-span, const command Ref passed to2nonconst APIs). Source-only fix qualifies Ailu::Object, explicitly constructs matrix/clip spans,
+and uses mutable auto commands. Original integration-shared/m3-animation-20261205-02 receipts/logs retained. No native API/contract/assertion change.
+Editor/new target completion and all M3 runtime tests remain NOT_RUN; owner still no build/native. Integration only resumes failed/unreached targets.

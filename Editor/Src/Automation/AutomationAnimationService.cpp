@@ -843,7 +843,7 @@ namespace Ailu::Editor
                 Body item{{"asset_guid", Value(asset->GetGuid().ToString())}, {"asset_path", Value(asset->_asset_path)},
                     {"type", Value(asset->_asset_type == nullptr ? String{} : asset->_asset_type->FullName())},
                     {"revision", Value(asset->GetRevision())},
-                    {"snapshot_revision", Value(resources.GetOrCreateAssetHandle<Object>(asset->GetGuid()).GetRevision())}};
+                    {"snapshot_revision", Value(resources.GetOrCreateAssetHandle<Ailu::Object>(asset->GetGuid()).GetRevision())}};
                 if (const auto mesh = asset->As<Render::SkeletonMesh>(); mesh != nullptr)
                 {
                     item.emplace("skeleton_guid", Value(mesh->GetSkeletonAsset().GetGuid().ToString()));
