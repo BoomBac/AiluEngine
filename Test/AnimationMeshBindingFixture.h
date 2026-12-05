@@ -180,5 +180,54 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         Check(!scene_change.Undo(other_context)._success &&
               Same(*other_scene->GetRegister().GetComponent<ECS::CSkeletonMesh>(other_entity), assigned),
               "old SetProperty Undo refuses a different Scene instance without touching its owning binding");
+
+
+        auto bounds_scene = MakeRef<SceneManagement::Scene>("DerivedSkeletonBounds", false);
+        const auto bounds_entity = bounds_scene->AddObject("PublicBoundedMesh");
+        auto &bounds_registry = bounds_scene->GetRegister();
+        auto &bounds_component = bounds_registry.AddComponent<ECS::CSkeletonMesh>(bounds_entity);
+        auto *bounds_transform = bounds_registry.GetComponent<ECS::TransformComponent>(bounds_entity);
+        Check(bounds_transform != nullptr && bounds_transform->SetLocalPosition(Vector3f(3.0f, 4.0f, 5.0f)),
+              "bounds regression uses a real Scene Transform with independently declared translation");
+        Check(adapter->WriteProperty(type, &bounds_component, "_mesh_guid", Value(target_guid.ToString()))._success &&
+              bounds_component._transformed_aabbs.empty(), "public mesh writer changes only the owning pair, leaving derived bounds to Scene preparation");
+        const AABB first_bounds[]{AABB(Vector3f(-1.0f), Vector3f(1.0f)), AABB(Vector3f(0.0f), Vector3f(2.0f))};
+        target_mesh->SetBounds(std::span<const AABB>(first_bounds, 2u));
+        bounds_scene->PrepareForRender();
+        Check(bounds_component._transformed_aabbs.size() == 2u &&
+              bounds_component._transformed_aabbs[0u]._min == Vector3f(2.0f, 3.0f, 4.0f) &&
+              bounds_component._transformed_aabbs[0u]._max == Vector3f(4.0f, 5.0f, 6.0f) &&
+              bounds_component._transformed_aabbs[1u]._min == Vector3f(3.0f, 4.0f, 5.0f) &&
+              bounds_component._transformed_aabbs[1u]._max == Vector3f(5.0f, 6.0f, 7.0f),
+              "actual PrepareForRender sizes an initially empty skeletal bounds cache and writes both translated boxes");
+        const AABB grown_bounds[]{first_bounds[0u], first_bounds[1u], AABB(Vector3f(-2.0f), Vector3f(0.0f))};
+        target_mesh->SetBounds(std::span<const AABB>(grown_bounds, 3u));
+        Check(bounds_transform->SetLocalPosition(Vector3f(7.0f, 8.0f, 9.0f)), "bounds regression changes the actual Transform before the next frame");
+        bounds_scene->PrepareForRender();
+        Check(bounds_component._transformed_aabbs.size() == 3u &&
+              bounds_component._transformed_aabbs[0u]._min == Vector3f(6.0f, 7.0f, 8.0f) &&
+              bounds_component._transformed_aabbs[2u]._min == Vector3f(5.0f, 6.0f, 7.0f) &&
+              bounds_component._transformed_aabbs[2u]._max == Vector3f(7.0f, 8.0f, 9.0f),
+              "actual PrepareForRender grows the cache with mesh bounds and refreshes existing plus new transformed values");
+        const AABB smaller_bounds[]{AABB(Vector3f(-2.0f), Vector3f(3.0f))};
+        target_mesh->SetBounds(std::span<const AABB>(smaller_bounds, 1u));
+        bounds_scene->PrepareForRender();
+        Check(bounds_component._transformed_aabbs.size() == 1u &&
+              bounds_component._transformed_aabbs[0u]._min == Vector3f(5.0f, 6.0f, 7.0f) &&
+              bounds_component._transformed_aabbs[0u]._max == Vector3f(10.0f, 11.0f, 12.0f),
+              "actual PrepareForRender shrinks the cache and replaces its remaining transformed box");
+        target_mesh->SetBounds(std::span<const AABB>{});
+        bounds_scene->PrepareForRender();
+        Check(bounds_component._transformed_aabbs.empty(), "actual PrepareForRender drops stale cached boxes when the same mesh has no bounds");
+        // The registry now publishes replacement_mesh for original_guid; bind that real current object explicitly.
+        replacement_mesh->SetBounds(std::span<const AABB>(first_bounds, 2u));
+        Check(adapter->WriteProperty(type, &bounds_component, "_mesh_guid", Value(original_guid.ToString()))._success &&
+              bounds_component._p_mesh == replacement_mesh && bounds_component._transformed_aabbs.empty(),
+              "public same-type mesh replacement preserves the pair-only contract before derived synchronization");
+        bounds_scene->PrepareForRender();
+        Check(bounds_component._transformed_aabbs.size() == 2u &&
+              bounds_component._transformed_aabbs[1u]._min == Vector3f(7.0f, 8.0f, 9.0f) &&
+              bounds_component._transformed_aabbs[1u]._max == Vector3f(9.0f, 10.0f, 11.0f),
+              "actual PrepareForRender synchronizes bounds after a real public mesh replacement without GPU Apply");
     }
 }

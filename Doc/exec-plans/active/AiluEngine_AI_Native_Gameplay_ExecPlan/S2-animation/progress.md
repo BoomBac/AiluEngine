@@ -457,3 +457,21 @@ Getter validatesexactmesh/currentcachegeneration/completednotpending; BeginCpuFr
 Actualcapture refusesmissingoutput instead ofreturningbindposeasPASS. Newrunner3Ddiversityandunchanged2%Spriteoraclepreparedbefore rerun.
 All7source files <=160columns anddiffcheckPASS. Thischeckpoint isNOT_BUILT/NOT_RUN; nonewnativeprocess. NextonlyEngine/Editor/PreviewAdapterincrement,
 thenactualnewlabelpublic3D/Sprite/cancel/stale/repair/cold and savedprojectCook; originalTrim86/Adapter140contextsandall01..04failureskept.
+
+
+## M3 actual05 partial rendering success / shared Scene crash retained
+
+At1c9ab51c newEngine/Editor/PreviewAdapter incrementPASS; actual05Sprite area42.041% passes unchanged2% threshold and source/trim3D each5distinctPNG,
+independentnativepose/source-key/manifest/hash/C#imagecontentchecksPASS. Viewed real3Dcontactsheet confirms distinctwalkingposes; this is scoped evidence only.
+Controller/BlendSpace/2Dtrim/cancel/stale reachedpublicRecipe success, thenlosttransport. runtime/crash.log confirmsCRTvector<AABB> bounds atScene.cpp1277,
+notasset.inspect or a silently passedworkflow. Original05receiptFAIL/livePID/runtime_not_restored staysunchanged as thatmoment's observation.
+Later53568explicitNoProcessFound, MCP52036exit0; preserved-crash.log andFileAppender plus exactsessionarchive, privatebackupsrestoredbyte-for-byte,
+ownstalesessionremovedonlyafteridentity/absencecheck. late-cleanup-01.json saysnativeexitUNKNOWN/crash, nevernormalexit0. Nootherprocessmodified.
+
+Integration2dca2567 approves430d9c869ab26a7b36ddf65191986f749b40d224 parent1c9, onlyScene.cpp one derivedcache resize beforeSkeleton boundswrites.
+Owner-x a988ca01; bounds-provenance-before/after-01 records exacttree166e5d94/blob/prepost/approval. OwnerdidnoteditsharedScenehunk.
+Existingfixture addsactualScene::PrepareForRender initial/grow/shrink/empty/replacementbounds andindependenttranslatedboxvalues, noApply/GPU,
+whilepreservingalloriginalpair-only/retainedRef/fullcomponentUndo assertions. Thisnewfixture/source remainsNOT_BUILT/NOT_RUN.
+Userexplicitlyrequiresbackgroundacceptance: allsubsequentnative/MCP useCREATE_NO_WINDOW andhidden-compat (nativekWindow_Hidden), taskresource locks.
+NextonlyEditor+PreviewAdapterincrement withEngine dependency, freshaffectedadapterCPU; Trim86originalcontextreused. NoextraConfigure/fulloldtests.
+ThenbackgroundfreshpublicRecipe/cold/actualsavedprojectCook; M3NOTPASS andallprevious01..05failureskept.

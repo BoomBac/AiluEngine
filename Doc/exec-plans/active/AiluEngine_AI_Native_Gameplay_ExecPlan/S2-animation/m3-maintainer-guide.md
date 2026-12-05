@@ -2,13 +2,13 @@
 
 ## Scope and current evidence
 
-This guide describes owner16948878 (domain4ec785d0 plus approved IR011 d81412ed exact shared application).
-M3 is NOT_PASS. Own wrapper Configure/build-debug and fresh Trim86/Preview140 CPU checks passed, frozen in cpu-validation-freeze-01.json.
-Earlier private Integration passes retain their recorded binary contexts and original failures.
-First actual C# MCP import failed at a266-character native pending-file save path; short-path retry is pending.
-Preview, PNG visual review, cold reload and public-project Cook remain NOT_RUN.
-Shared history-close addendum d9edc70f is applied as3706d4b3 and Editor-only build passed; Engine BuildIdentity metadata has a distinct DLL context.
-Do not interpret CPU metadata-only Mesh binding as handler/GPU loading or capture evidence. Accepted M1/M2 evidence is reused separately.
+Current gate: M3 NOT_PASS. Approved independent shared provenance and the actual source/binary contexts are in progress.md and task receipts.
+Own baseline wrapper build and Trim86/Preview140 CPU checks passed. Native sampled rendering fix1c9ab51c also compiled/linked successfully.
+Actual05 validates Sprite42.041% area, five distinct3D walking PNGs and independent pose/manifest/hash/read checks, then crashes in Scene bounds
+following successful public Mesh Recipe. Original05 FAIL is retained; abnormal process/session cleanup and runtime restoration have separate receipts.
+Integration430d9c86 supplies derived skeletal bounds synchronization; exact-x application and fresh affected bounds regression are pending validation.
+Repair/replay, normal cold reload and actual saved-project Cook still need completion. All acceptance processes run in the background.
+Do not interpret CPU metadata-only Mesh binding as handler/GPU loading, or partial capture correctness as the final M3 gate.
 
 ## Public entrypoints
 
