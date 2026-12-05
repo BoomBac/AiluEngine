@@ -30,7 +30,7 @@ New evidence/TEMP root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_2026
 | M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
 | M1 | PASS | m1-validation.md; final build/native evidence and root diff review passed |
 | M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
-| M3 | PASS | m3-validation.md; current F final-native-acceptance.json; local code CHECKPOINT_PENDING; STOP |
+| M3 | PASS | m3-validation.md; current F final-native-acceptance.json; local code 31b5ffaa; STOP |
 | M4 | USER HOLD | Stop after M3 |
 | M5 | USER HOLD | Stop after M3 |
 | M6 | USER HOLD | Current stop boundary is M3 |
@@ -283,4 +283,4 @@ Copyable context-only and M3-only prompts are in resume-prompts.md; preparing th
 - Real Player passed normal exit0/first frame/scripts1/1/native errors0 after exact8 desktop module pins; initial Sogou module-guard failure retained.
 - Final source/architecture/diff review passed; no third-party code or local isolation presets/junctions added to production. All prior failures retained in m3-validation.md.
 - Aggregate: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/final-native-acceptance.json.
-- Local code checkpoint: CHECKPOINT_PENDING. No push. M4 was not read or started; remain STOPPED AT M3.
+- Local code checkpoint: 31b5ffaa. No push. M4 was not read or started; remain STOPPED AT M3.

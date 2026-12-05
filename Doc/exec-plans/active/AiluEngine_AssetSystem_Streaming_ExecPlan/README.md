@@ -7,7 +7,7 @@
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
 当前交接入口：[M2 已验收交接](handoff-m2-accepted-2026-12-05.md)；[恢复上下文 / 明确启动 M3 的提示词](resume-prompts.md)。
-M2 代码 checkpoint 为 b57273c2。用户授权的 M3 已独立验收 PASS；本地代码 CHECKPOINT_PENDING。当前验收见 [M3 报告](m3-validation.md) 和 progress.md。明确停在 M3，不进入 M4、不推送。
+M2 代码 checkpoint 为 b57273c2。用户授权的 M3 已独立验收 PASS；本地代码 31b5ffaa。当前验收见 [M3 报告](m3-validation.md) 和 progress.md。明确停在 M3，不进入 M4、不推送。
 
 ## Purpose
 

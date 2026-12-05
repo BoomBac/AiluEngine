@@ -82,7 +82,7 @@ M3统一加载与发布已验收，证据与限制见 m3-validation.md。保存�
 
 ## Current Milestone / Progress — 2026-12-05 authorized execution
 
-Status: PASS; M2 PASS at b57273c2, restored HEAD 3fef2485. M3 implementation/acceptance/review complete; code CHECKPOINT_PENDING. No M4+ documents were read.
+Status: PASS; M2 PASS at b57273c2, restored HEAD 3fef2485. M3 implementation/acceptance/review complete; code 31b5ffaa. No M4+ documents were read.
 Preserve local presets/junctions; do not commit environment redirection. New artifacts/TEMP/TMP root:
 F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/.
 

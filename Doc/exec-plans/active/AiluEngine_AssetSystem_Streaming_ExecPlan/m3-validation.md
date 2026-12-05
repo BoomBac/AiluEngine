@@ -138,7 +138,7 @@ Local CMake presets and junctions are excluded from production changes. Main che
 ## Outcomes
 
 M3 accepted. All six criteria in m3-load-pipeline.md are satisfied by the final evidence below. Failed attempts remain failures.
-Local code checkpoint: CHECKPOINT_PENDING. M4 was neither read nor started; no push.
+Local code checkpoint: 31b5ffaa. M4 was neither read nor started; no push.
 
 ## Resume Protocol
 
