@@ -179,7 +179,6 @@ namespace Ailu
         }
         [[nodiscard]] bool IsStepInProgress() const { return _step_in_progress; }
         [[nodiscard]] u64 CurrentStep() const { return _status._step_index; }
-        [[nodiscard]] bool IsStepInProgress() const { return _step_in_progress; }
         [[nodiscard]] const GameplayRunConfig &Config() const { return _config; }
         [[nodiscard]] const Vector<GameplayEvent> &Events() const { return _events; }
         [[nodiscard]] bool EventsTruncated() const { return _events_truncated; }
@@ -246,7 +245,6 @@ namespace Ailu
         bool _automatic_scene_was_enabled = true;
         bool _device_polling_was_enabled = true;
         bool _events_truncated = false;
-        bool _step_in_progress = false;
         u64 _next_run_serial = 1u;
         u64 _next_event_sequence = 1u;
     };
