@@ -174,21 +174,38 @@ namespace Ailu
             if (entity == ECS::kInvalidEntity)
                 return {false, AutomationErrors::kCommandFailed, "failed to create entity"};
             _created_entity_guid = scene->GetEntityGuid(entity);
+            _created_entity = entity;
+            _scene_lifetime = scene->LifetimeReference();
             return {true, "", ""};
         }
 
         EditorCommandResult CreateEntityCommand::Undo(EditorCommandContext &context)
         {
             Scene *scene = ResolveScene(context);
-            if (scene == nullptr)
-                return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
-            if (_created_entity_guid.IsValid())
+            const auto lifetime = _scene_lifetime.lock();
+            if (scene == nullptr || lifetime == nullptr || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid ||
+                scene->FindEntity(_created_entity_guid) != _created_entity)
             {
-                const ECS::Entity entity = scene->FindEntity(_created_entity_guid);
-                if (entity != ECS::kInvalidEntity)
-                    scene->RemoveObject(entity);
+                return {false, AutomationErrors::kSceneRevisionConflict, "the created entity no longer belongs to the original Scene instance"};
             }
+            scene->RemoveObject(_created_entity);
             return {true, "", ""};
+        }
+
+        EditorCommandResult CreateEntityCommand::Rollback(EditorCommandContext &context)
+        {
+            Scene *scene = ResolveScene(context);
+            const auto lifetime = _scene_lifetime.lock();
+            if (scene == nullptr || lifetime == nullptr || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid ||
+                scene->FindEntity(_created_entity_guid) != _created_entity)
+            {
+                return {false, AutomationErrors::kSceneRevisionConflict, "the newly created entity no longer belongs to the original Scene"};
+            }
+            if (SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating() || !scene->DiscardUnpublishedEntity(_created_entity))
+            {
+                return {false, AutomationErrors::kCommandFailed, "new entity still has children, components or pending deletion; rollback is incomplete"};
+            }
+            return {true, {}, {}};
         }
 
         bool CreateEntityCommand::GetTempResult(AutomationValue &out) const

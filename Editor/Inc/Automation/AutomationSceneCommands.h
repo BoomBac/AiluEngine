@@ -56,6 +56,7 @@ namespace Ailu
             EditorCommandResult Validate(EditorCommandContext &context) override;
             EditorCommandResult Execute(EditorCommandContext &context) override;
             EditorCommandResult Undo(EditorCommandContext &context) override;
+            EditorCommandResult Rollback(EditorCommandContext &context) override;
             StringView Name() const override { return "CreateEntity"; }
             bool GetTempResult(AutomationValue &out) const override;
 
@@ -63,6 +64,8 @@ namespace Ailu
             Guid _scene_guid;
             String _name;
             Guid _created_entity_guid;
+            ECS::Entity _created_entity = ECS::kInvalidEntity;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
         };
 
         // Reparent an entity; undo restores the previous parent.

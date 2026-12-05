@@ -53,6 +53,9 @@ namespace Ailu
             ECS::Entity AddObject(String name, const Guid &requested_guid, bool attach_to_scene_root = true);
             ECS::Entity DuplicateEntity(ECS::Entity e);
             void RemoveObject(ECS::Entity entity);
+            // Owner-thread rollback only: a newly created leaf, before any update/render can observe it.
+            // Rejects extra components and pending deletion; never drains unrelated work.
+            bool DiscardUnpublishedEntity(ECS::Entity entity);
 
             // --- Hierarchy API (new) ---
             bool IsValidEntity(ECS::Entity entity) const;
