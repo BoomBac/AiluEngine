@@ -342,3 +342,13 @@ Private original3targetsPASS plus necessary narrowed incrementals; Trim86/actual
 Ready typedMesh binding consumes exactpublishedRef before ordinaryLoad fallback; no fakeGPU/CPUguard change. Owner standalone/public
 import/preview/cold/actualGraphCook pending; M3NOTPASS. S1 current2eb10285 source-only sensor support-refresh fix approved after native
 fault-air reproduction; nextCPU assigned S1 Editor+Native/fullaffectedchar+unchanged adapter/Lua against matchingnewDLL. UI remains frozenPASS.
+
+
+## Latest owner validation and shared lifetime addendum
+
+S1 production2eb/compiled0d8: Native3049/Adapter134/Script25 and new public/cold240step PASS, actualfault x301.99951/ytheory plus proof
+positive/grounded counterexample closes prior sensor-air clipping. Source/finalfreeze and independent final gate review pending.
+S2 own16948878 exact d814 application: own119.07s Debug/Trim86/Adapter140 PASS; no public Editor started yet. Source audit adds exact
+onefile shared-only d9edc70f0035d9759694f31761ccfc1e2ba69001 parent 16948878948ef5cb9af4cdfdd6e007b910a3fa0d to clear owning Automation history at the existing safe shutdown
+boundary. Original baseline evidence frozen; only affected Editor increment needed before actual GPU/public/close/cold. No CPU fixture
+repeat. S1 resources released; next GPU/Desktop goes S2 after this addendum validation. UI frozenPASS; no official integration/S4 yet.

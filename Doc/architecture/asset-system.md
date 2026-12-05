@@ -666,3 +666,7 @@ Skeleton Mesh public binding uses only the typed _mesh_guid descriptor. SetPrope
 restores it without reloading a new object behind the same GUID; all other component fields remain intact. Remove/Undo retains
 the complete CSkeletonMesh value/enabled state. Both validate original weak Scene lifetime, Scene GUID/full Entity and pending
 deletion before restoring. No generic snapshot registry, material authoring API or new runtime owner is introduced.
+
+Owning Automation Undo snapshots are scoped to the open project. Editor service shutdown first unsubscribes and joins GPU work,
+then stops pending Automation requests and clears its history before resource unmount. This releases retained Mesh/material refs
+while runtime services still exist, including snapshots whose weak Scene has expired; history does not survive a project handoff.
