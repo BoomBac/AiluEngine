@@ -320,3 +320,16 @@ Animation owna703 descriptor/strong Undo fixture privately combined7efc4e37; Che
 Owner c37 fix privately26b32f7f: Engine link PASS, four Editor API type/reference errors FAIL56.17s. Two new fixtures/runtime NOT_RUN;
 minimal owner followup then original3target incremental required. S2 independent9shared candidates NOT_RELEASED. UI M3 frozen PASS;
 S1/S2 M3 NOT_PASS, formal integration/S4 NOT_STARTED.
+
+
+## Active latest checkpoint
+
+S1 production3a7d9b86/support0 and own2669/134/25 PASS; public+new-process cold240step scopedPASS independently audited(79+65rawcalls),
+normalcleanup/session exits verified. M3 blocking native sensor-air clipping reproduced by36b330b5 onlyNative14.119s: noSensor x301.999512
+versusSensor x301.166382, full60updates/completeproof. Owner prepares solid-only support-refresh/fullsensor-update fix with stationary
+proof regression; SDKreadonly/no newsystems. Current no S1 runtime; new source-only work remains authorized.
+S2 production4ec785d0 readypublishedMesh identity fix privatelyd8adcbb6: incremental05 onlyEditor+Adapter active. Prior03 all3targetsPASS;
+04 test-only key/localRootMotion correction twofixturesPASS; Trim86+actualCook PASS in exact75a context, Adapter still awaiting strong
+owningUndo/fullcomponent case completion afterCPU graphics guard finding. Shared9path final independentSHA not yet released.
+UI51f03193/product2dfd41a3 frozenPASS. S1/S2 M3NOTPASS; no formal branch integration or S4 started. Original dirty/shared/generated/managed
+state and historical failures retained. CPU ownership Integration until05+freshAdapter complete; S1 source-only preparation, no parallel build.
