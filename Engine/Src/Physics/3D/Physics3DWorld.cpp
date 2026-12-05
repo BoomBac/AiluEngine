@@ -1,5 +1,6 @@
 #include "Physics3DInternal.h"
 #include "Physics/3D/Physics3DWorld.h"
+#include "TerrainPhysicsShape.h"
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -111,6 +112,7 @@ namespace Ailu
             uint32_t _mask = ~0u;
             bool _is_trigger = false;
             uint64_t _pose_revision = 0;
+            std::unique_ptr<TerrainPhysicsShape> _terrain;
         };
         // Keep the owner's SDK state alive through every world/filter/body destructor.
         std::shared_ptr<Physics3DRuntime::Impl> _runtime;
@@ -417,6 +419,87 @@ namespace Ailu
         }
         catch (const std::exception &error) { return {EPhysics3DError::kSdk, std::string("Body creation failed: ") + error.what()}; }
     }
+    Physics3DResult Physics3DWorld::SynchronizeTerrain(const TerrainData &data, const Math::Vector3f &translation, u64 owner,
+                                                     Physics3DBodyHandle &handle, Physics3DTerrainBuildStats &stats)
+    {
+        if (!_impl)
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        if (!Bounded(translation, 1.0e6f))
+            return Error(EPhysics3DError::kInvalidArgument, "Terrain requires finite bounded world translation");
+        std::unique_lock<std::mutex> lock;
+        auto result = _impl->Lock(lock);
+        if (!result)
+            return result;
+        auto *existing = handle.IsValid() ? _impl->Find(handle) : nullptr;
+        if (handle.IsValid() && (!existing || !existing->_terrain || existing->_entity != owner))
+            return Error(EPhysics3DError::kInvalidHandle, "Terrain update needs its original live terrain body handle");
+        u32 slot_index = existing ? handle._slot : 0u;
+        if (!existing)
+        {
+            while (slot_index < _impl->_slots.size() && (!_impl->_slots[slot_index]._id.IsInvalid() || _impl->_slots[slot_index]._generation == 0u))
+                ++slot_index;
+            if (slot_index == _impl->_slots.size())
+                return Error(EPhysics3DError::kCapacity, "World body capacity exhausted");
+        }
+        try
+        {
+            auto candidate = std::make_unique<TerrainPhysicsShape>();
+            result = BuildTerrainPhysicsShape(data, existing ? existing->_terrain.get() : nullptr, *candidate);
+            if (!result)
+                return result;
+            auto &bodies = _impl->_world->GetBodyInterface();
+            auto &slot = _impl->_slots[slot_index];
+            JPH::AABox affected_bounds;
+            if (existing)
+            {
+                result = _impl->ReadBounds(slot._id, affected_bounds);
+                if (!result)
+                    return result;
+                _impl->RemoveContacts(slot._id);
+                bodies.SetShape(slot._id, candidate->_compound.GetPtr(), false, JPH::EActivation::DontActivate);
+                bodies.SetPositionAndRotation(slot._id, ToSdk(translation), JPH::Quat::sIdentity(), JPH::EActivation::DontActivate);
+                ++slot._pose_revision;
+            }
+            else
+            {
+                JPH::BodyCreationSettings settings(candidate->_compound.GetPtr(), ToSdk(translation), JPH::Quat::sIdentity(),
+                                                    JPH::EMotionType::Static, kStaticLayer);
+                settings.mUserData = owner;
+                settings.mFriction = 0.5f;
+                const auto id = bodies.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+                if (id.IsInvalid())
+                    return Error(EPhysics3DError::kCapacity, "Jolt terrain body capacity exhausted");
+                slot._id = id;
+                slot._motion = EPhysics3DMotion::kStatic;
+                slot._entity = owner;
+                slot._layer = 0u;
+                slot._mask = ~0u;
+                slot._is_trigger = false;
+                ++_impl->_body_count;
+                handle = {_impl->_token, slot._generation, slot_index};
+            }
+            const auto completed = candidate->_stats;
+            slot._terrain = std::move(candidate);
+            JPH::AABox new_bounds;
+            if (_impl->ReadBounds(slot._id, new_bounds))
+            {
+                if (existing)
+                    new_bounds.Encapsulate(affected_bounds);
+                _impl->ActivateAffectedBodies(new_bounds);
+            }
+            stats = completed;
+            return {};
+        }
+        catch (const std::bad_alloc &)
+        {
+            return Error(EPhysics3DError::kCapacity, "Terrain collision allocation failed before installation");
+        }
+        catch (const std::exception &error)
+        {
+            return {EPhysics3DError::kSdk, "Terrain collision creation failed: " + std::string(error.what())};
+        }
+    }
+
     Physics3DResult Physics3DWorld::DestroyBody(Physics3DBodyHandle handle)
     {
         if (!_impl) return Error(EPhysics3DError::kInvalidState, "World is not initialized");
@@ -436,6 +519,7 @@ namespace Ailu
         _impl->RemoveContacts(slot->_id);
         bodies.RemoveBody(slot->_id);
         bodies.DestroyBody(slot->_id);
+        slot->_terrain.reset();
         slot->_id = JPH::BodyID();
         ++slot->_generation; // Wrapped slots retire instead of aliasing an old handle.
         --_impl->_body_count;

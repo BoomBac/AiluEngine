@@ -1,0 +1,934 @@
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "Ext/stb/stb_image_write.h"
+
+#include "Assets/AssetEditor.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineConfig.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "RHI/DX12/D3DContext.h"
+#include "Render/CommandBuffer.h"
+#include "Render/GraphicsContext.h"
+#include "Render/Shader.h"
+#include "Render/Terrain/TerrainRenderer.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
+#include "Render/RenderGraph/RenderGraph.h"
+#include "Scene/Scene.h"
+#include "Physics/3D/Physics3DSystem.h"
+#include "Terrain/TerrainInstanceQuery.h"
+#include "Terrain/TerrainLod.h"
+#include <Ext/rapidjson/inc/stringbuffer.h>
+#include <Ext/rapidjson/inc/writer.h>
+#include <d3d12sdklayers.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <thread>
+
+namespace
+{
+    using namespace Ailu;
+    using namespace Ailu::Render;
+    using namespace Ailu::SceneManagement;
+    namespace fs = std::filesystem;
+    constexpr u32 kWidth = 576u, kHeight = 324u;
+    Path s_output;
+    std::atomic<u32> s_checks{0u};
+
+    void Check(bool condition, const String &message)
+    {
+        if (!condition)
+            throw std::runtime_error(message);
+        ++s_checks;
+        std::cout << "PASS " << message << '\n';
+    }
+
+    f32 Half(u16 bits)
+    {
+        const f32 sign = (bits & 0x8000u) ? -1.0f : 1.0f;
+        const u32 exponent = (bits >> 10u) & 31u, mantissa = bits & 1023u;
+        if (exponent == 31u)
+            return std::numeric_limits<f32>::quiet_NaN();
+        return sign * (exponent == 0u ? std::ldexp(static_cast<f32>(mantissa), -24) :
+                       std::ldexp(1.0f + mantissa / 1024.0f, static_cast<i32>(exponent) - 15));
+    }
+
+    template<typename T> T Scalar(const u8 *bytes)
+    {
+        T value;
+        std::memcpy(&value, bytes, sizeof(value));
+        return value;
+    }
+
+    Vector4f Pixel(const ImageCaptureCpuImage &image, u32 x, u32 y)
+    {
+        const auto &sub = image._sub_resources.front();
+        const auto *row = sub._data + static_cast<size_t>(y) * sub._row_pitch;
+        switch (image._format)
+        {
+        case EALGFormat::kALGFormatR8G8B8A8_UNORM:
+        case EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB:
+            return Vector4f(row[x * 4u], row[x * 4u + 1u], row[x * 4u + 2u], row[x * 4u + 3u]) / 255.0f;
+        case EALGFormat::kALGFormatR32_FLOAT:
+        case EALGFormat::kALGFormatD32_FLOAT:
+        case EALGFormat::kALGFormatR32_TYPELESS:
+            return Vector4f(Scalar<f32>(row + x * 4u), 0, 0, 1);
+        case EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT:
+        {
+            // The service compacts each captured plane to its native row size; plane zero stores float depth first.
+            const u32 stride = sub._row_pitch / image._width;
+            if (stride != 4u && stride != 8u)
+                throw std::runtime_error("Unsupported depth-stencil capture footprint");
+            return Vector4f(Scalar<f32>(row + x * stride), 0, 0, 1);
+        }
+        case EALGFormat::kALGFormatR32G32_FLOAT:
+            return Vector4f(Scalar<f32>(row + x * 8u), Scalar<f32>(row + x * 8u + 4u), 0, 1);
+        case EALGFormat::kALGFormatR16G16_FLOAT:
+            return Vector4f(Half(Scalar<u16>(row + x * 4u)), Half(Scalar<u16>(row + x * 4u + 2u)), 0, 1);
+        case EALGFormat::kALGFormatR16G16B16A16_FLOAT:
+            return Vector4f(Half(Scalar<u16>(row + x * 8u)), Half(Scalar<u16>(row + x * 8u + 2u)),
+                            Half(Scalar<u16>(row + x * 8u + 4u)), Half(Scalar<u16>(row + x * 8u + 6u)));
+        case EALGFormat::kALGFormatR32G32B32A32_FLOAT:
+            return Vector4f(Scalar<f32>(row + x * 16u), Scalar<f32>(row + x * 16u + 4u),
+                            Scalar<f32>(row + x * 16u + 8u), Scalar<f32>(row + x * 16u + 12u));
+        case EALGFormat::kALGFormatR11G11B10_FLOAT:
+        {
+            const u32 bits = Scalar<u32>(row + x * 4u);
+            const auto expand = [](u32 value, u32 mantissa_bits)
+            {
+                const u32 exponent = value >> mantissa_bits, mantissa = value & ((1u << mantissa_bits) - 1u);
+                return exponent == 0u ? std::ldexp(static_cast<f32>(mantissa), -14 - static_cast<i32>(mantissa_bits)) :
+                       std::ldexp(1.0f + static_cast<f32>(mantissa) / (1u << mantissa_bits), static_cast<i32>(exponent) - 15);
+            };
+            return Vector4f(expand(bits & 2047u, 6u), expand((bits >> 11u) & 2047u, 6u), expand(bits >> 22u, 5u), 1);
+        }
+        default:
+            throw std::runtime_error("Unsupported capture format " + std::to_string(static_cast<u32>(image._format)));
+        }
+    }
+
+    f32 Linear(f32 srgb)
+    {
+        return srgb <= .04045f ? srgb / 12.92f : std::pow((srgb + .055f) / 1.055f, 2.4f);
+    }
+
+    struct TerrainCaptureFrame
+    {
+        String _name;
+        u64 _frame = 0u, _view = 0u;
+        Ref<Camera> _camera;
+        Ref<Camera> _shadow_camera;
+        bool _capture_shadow = false;
+        u32 _shadow_slice = 0u;
+        std::mutex _mutex;
+        std::map<String, Ref<const ImageCaptureCpuImage>> _images;
+        Vector<ImageCaptureSessionId> _sessions;
+        u32 _expected_images = 0u;
+    };
+
+    CaptureGraphCompletion Capture(const Ref<TerrainCaptureFrame> &frame)
+    {
+        return [frame](RDG::RenderGraph &graph, RDG::RGHandle output, RenderPassContext &data)
+        {
+            frame->_frame = data._frame._frame_index;
+            frame->_view = data._view._view_id;
+            frame->_camera = MakeRef<Camera>(*data._view._camera);
+            const bool camera = data._view._request._purpose == ERenderPurpose::kCamera;
+            Vector<std::pair<String, RDG::RGHandle>> resources = {{"GBuffer1", data._rg_handles._gbuffers[1]},
+                {"Depth", camera ? data._rg_handles._depth_tex : data._rg_handles._depth_target}, {"Final", output}};
+            if (camera)
+                resources.push_back({"Motion", data._rg_handles._motion_vector_tex});
+            if (frame->_capture_shadow && data._rg_handles._main_light_shadow_map.IsValid() && data._view._shadow_set &&
+                !data._view._shadow_set->_views.empty())
+            {
+                resources.push_back({"Shadow", data._rg_handles._main_light_shadow_map});
+                const auto &directional = data._view._shadow_set->_directional;
+                const u32 shadow_index = directional._view_begin + (directional._view_count ? directional._view_count - 1u : 0u);
+                const auto &shadow = data._view._shadow_set->_views[shadow_index];
+                frame->_shadow_camera = MakeRef<Camera>(shadow._camera);
+                frame->_shadow_slice = shadow._target_slice;
+            }
+            for (const auto &[name, handle] : resources)
+            {
+                if (!handle.IsValid())
+                    continue;
+                ImageCaptureSequenceDesc sequence;
+                sequence._output_directory = s_output.wstring();
+                sequence._memory_sink = [frame, name](Ref<const ImageCaptureCpuImage> image, u64)
+                {
+                    std::lock_guard lock(frame->_mutex);
+                    frame->_images[name] = std::move(image);
+                };
+                const auto session = ImageCaptureService::BeginSequence(sequence);
+                Check(session != 0u, "memory capture session " + name);
+                frame->_sessions.push_back(session);
+                ++frame->_expected_images;
+                graph.AddPass("TerrainAcceptance/" + name, {}, [handle](RDG::RenderGraphBuilder &builder)
+                {
+                    builder.Read(handle, EResourceUsage::kCopySrc);
+                }, [handle, session, name, frame](RDG::RenderGraph &executing, CommandBuffer *command, const RenderPassContext &)
+                {
+                    ImageCaptureTextureDesc source;
+                    source._debug_name = name;
+                    source._all_sub_resources = false;
+                    source._array_slice = name == "Shadow" ? frame->_shadow_slice : 0u;
+                    source._has_explicit_restore_state = true;
+                    source._restore_state = EResourceState::kCopySource;
+                    Check(ImageCaptureService::TryCapture(session, *command, executing.Resolve<Texture>(handle), source), "graph capture " + name);
+                });
+            }
+        };
+    }
+
+    void Save(const TerrainCaptureFrame &frame, const String &name, const ImageCaptureCpuImage &image)
+    {
+        Check(image._sub_resources.size() == 1u && image._width > 0u && image._height > 0u &&
+              (name == "Shadow" || (image._width == kWidth && image._height == kHeight)), "capture dimensions and subresources");
+        const auto &sub = image._sub_resources.front();
+        const String stem = frame._name + "-" + name;
+        std::ofstream raw(s_output / (stem + ".raw"), std::ios::binary);
+        raw.write(reinterpret_cast<const char *>(sub._data), static_cast<std::streamsize>(sub._data_size));
+        Check(raw.good(), "native capture bytes written");
+        std::vector<u8> preview(static_cast<size_t>(image._width) * image._height * 4u);
+        for (u32 y = 0u; y < image._height; ++y)
+        {
+            for (u32 x = 0u; x < image._width; ++x)
+            {
+                auto value = Pixel(image, x, y);
+                if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z))
+                    throw std::runtime_error("Non-finite capture pixel in " + name);
+                if (name == "Depth" || name == "Shadow")
+                    value = Vector4f(std::clamp(value.x * 1000.0f, 0.0f, 1.0f));
+                else if (name == "Motion")
+                    value = Vector4f(.5f + value.x * 20.0f, .5f + value.y * 20.0f, .5f, 1.0f);
+                else
+                {
+                    for (u32 channel = 0u; channel < 3u; ++channel)
+                    {
+                        const f32 linear = std::max(value[channel], 0.0f);
+                        const f32 mapped = name == "Final" ? linear / (1.0f + linear) : linear;
+                        value[channel] = mapped <= .0031308f ? mapped * 12.92f : 1.055f * std::pow(mapped, 1.0f / 2.4f) - .055f;
+                    }
+                }
+                const size_t offset = (static_cast<size_t>(y) * image._width + x) * 4u;
+                for (u32 channel = 0u; channel < 3u; ++channel)
+                    preview[offset + channel] = static_cast<u8>(std::clamp(value[channel], 0.0f, 1.0f) * 255.0f);
+                preview[offset + 3u] = 255u;
+            }
+        }
+        Check(stbi_write_png((s_output / (stem + ".png")).string().c_str(), image._width, image._height, 4,
+                            preview.data(), image._width * 4u) != 0,
+              "capture preview written");
+        std::ofstream meta(s_output / (stem + ".json"));
+        meta << "{\"engine_frame\":" << frame._frame << ",\"view_id\":" << frame._view << ",\"format\":" << static_cast<u32>(image._format)
+             << ",\"width\":" << image._width << ",\"height\":" << image._height
+             << ",\"row_pitch\":" << sub._row_pitch << ",\"bytes\":" << sub._data_size << "}\n";
+    }
+
+    void WaitAndSave(const Ref<TerrainCaptureFrame> &frame)
+    {
+        GraphicsContext::Get().WaitForGpu();
+        FrameResourceManager::Get().NewFrame();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;)
+        {
+            ImageCaptureService::Tick();
+            {
+                std::lock_guard lock(frame->_mutex);
+                if (frame->_expected_images != 0u && frame->_images.size() == frame->_expected_images)
+                    break;
+            }
+            for (const auto session : frame->_sessions)
+            {
+                const auto state = ImageCaptureService::GetStatus(session);
+                Check(state._state != EImageCaptureState::kFailed && state._error.empty(), "capture completion remains valid");
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw std::runtime_error("Terrain capture timed out");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        for (const auto &[name, image] : frame->_images)
+            Save(*frame, name, *image);
+        for (const auto session : frame->_sessions)
+            ImageCaptureService::ReleaseMemorySession(session);
+    }
+
+    void Oracle(const TerrainCaptureFrame &frame, const Scene &scene)
+    {
+        Check(frame._images.contains("GBuffer1") && frame._images.contains("Depth") && frame._images.contains("Final"),
+              "actual GBuffer, depth and final outputs were captured");
+        const auto &depth = *frame._images.at("Depth");
+        const auto &color = *frame._images.at("GBuffer1");
+        constexpr std::array<std::array<f32, 3>, 4> kColors = {{{230, 40, 25}, {30, 210, 45}, {35, 70, 230}, {240, 210, 30}}};
+        u32 expected_pixels = 0u, matched_depth = 0u, matched_color = 0u;
+        std::array<u32, 4> layers{};
+        f32 max_depth_error = 0.0f, max_color_error = 0.0f, max_motion = 0.0f;
+        std::ofstream samples(s_output / (frame._name + "-oracle.csv"));
+        samples << "x,y,world_x,world_y,world_z,expected_depth,actual_depth,color_error\n";
+        for (u32 y = 10u; y < kHeight - 10u; y += 13u)
+        {
+            for (u32 x = 10u; x < kWidth - 10u; x += 13u)
+            {
+                const auto direction = frame._camera->ScreenToWorld({x + .5f, y + .5f});
+                TerrainHit nearest;
+                nearest._distance = std::numeric_limits<f32>::max();
+                Ref<const TerrainAsset> selected;
+                Vector3f translation;
+                u32 index = 0u;
+                for (const auto &terrain : scene.GetRegister().View<ECS::TerrainComponent>())
+                {
+                    const auto entity = scene.GetRegister().GetEntity<ECS::TerrainComponent>(index++);
+                    Vector3f position;
+                    const auto asset = terrain._terrain.Resolve();
+                    if (!asset || !terrain._visible || !scene.IsEntityEnabled(entity) ||
+                        !scene.GetRegister().IsComponentEnabled<ECS::TerrainComponent>(entity) || !ResolveTerrainTranslation(scene, entity, position))
+                        continue;
+                    TerrainHit hit;
+                    if (RaycastTerrain(asset->GetData(), Ray(frame._camera->Position() - position, direction), 4000, hit) &&
+                        hit._distance < nearest._distance)
+                    {
+                        nearest = hit;
+                        translation = position;
+                        selected = asset;
+                    }
+                }
+                if (!selected)
+                    continue;
+                ++expected_pixels;
+                const auto world = nearest._sample._position + translation;
+                const Vector4f clip = TransformVector(frame._camera->GetViewProjNoJitter(), Vector4f(world, 1));
+                const f32 expected_depth = clip.z / clip.w, actual_depth = Pixel(depth, x, y).x;
+                const f32 depth_error = std::abs(expected_depth - actual_depth);
+                max_depth_error = std::max(max_depth_error, depth_error);
+                if (!std::isfinite(actual_depth) || depth_error > .00002f)
+                    continue;
+                ++matched_depth;
+                Vector4f expected(0);
+                for (u32 layer = 0u; layer < 4u; ++layer)
+                {
+                    for (u32 channel = 0u; channel < 3u; ++channel)
+                        expected[channel] += nearest._sample._weights[layer] * Linear(kColors[layer][channel] / 255.0f);
+                    expected.w += nearest._sample._weights[layer] * (.2f + .2f * layer);
+                    if (nearest._sample._weights[layer] > .99f)
+                        ++layers[layer];
+                }
+                const auto actual = Pixel(color, x, y);
+                f32 color_error = 0.0f;
+                for (u32 channel = 0u; channel < 4u; ++channel)
+                    color_error = std::max(color_error, std::abs(expected[channel] - actual[channel]));
+                max_color_error = std::max(max_color_error, color_error);
+                if (color_error <= .065f)
+                    ++matched_color;
+                if (frame._images.contains("Motion"))
+                {
+                    const auto motion = Pixel(*frame._images.at("Motion"), x, y);
+                    Check(std::isfinite(motion.x) && std::isfinite(motion.y), "terrain motion is finite at an actual terrain pixel");
+                    max_motion = std::max({max_motion, std::abs(motion.x), std::abs(motion.y)});
+                }
+                samples << x << ',' << y << ',' << world.x << ',' << world.y << ',' << world.z << ',' << expected_depth << ',' << actual_depth
+                        << ',' << color_error << '\n';
+            }
+        }
+        Check(expected_pixels >= 80u && matched_depth >= expected_pixels * .94f, "at least 94% of independent terrain rays match raster depth");
+        Check(matched_color >= matched_depth * .94f, "at least 94% of terrain pixels match four-layer linear albedo and roughness");
+        Check(*std::min_element(layers.begin(), layers.end()) >= 2u, "each of the four authored material layers is measured");
+        Check(max_motion < .01f, "stationary terrain/camera motion remains bounded");
+        std::ofstream metric(s_output / (frame._name + "-analysis.json"));
+        metric << "{\"expected_pixels\":" << expected_pixels << ",\"matched_depth\":" << matched_depth << ",\"matched_color\":" << matched_color
+               << ",\"max_depth_error\":" << max_depth_error << ",\"max_color_error\":" << max_color_error << ",\"max_motion\":" << max_motion << "}\n";
+    }
+
+    void ShadowOracle(const TerrainCaptureFrame &frame, const Scene &scene)
+    {
+        Check(frame._shadow_camera && frame._images.contains("Shadow"), "actual directional shadow slice and its independent camera captured");
+        const auto &image = *frame._images.at("Shadow");
+        const auto inverse = MatrixInverse(frame._shadow_camera->GetViewProjNoJitter());
+        u32 expected_pixels = 0u, matching_pixels = 0u, matching_offscreen = 0u;
+        std::ofstream oracle(s_output / (frame._name + "-shadow-oracle.csv"));
+        oracle << "x,y,expected_depth,actual_depth,outside_consumer_frustum\n";
+        for (u32 y = image._height / 32u; y < image._height; y += std::max(1u, image._height / 32u))
+        {
+            for (u32 x = image._width / 32u; x < image._width; x += std::max(1u, image._width / 32u))
+            {
+                const f32 ndc_x = 2.0f * (x + .5f) / image._width - 1.0f, ndc_y = 1.0f - 2.0f * (y + .5f) / image._height;
+                auto near_point = TransformVector(inverse, Vector4f(ndc_x, ndc_y, kZNear, 1));
+                auto far_point = TransformVector(inverse, Vector4f(ndc_x, ndc_y, kZFar, 1));
+                near_point /= near_point.w;
+                far_point /= far_point.w;
+                const auto direction = Normalize(far_point.xyz - near_point.xyz);
+                TerrainHit nearest;
+                nearest._distance = std::numeric_limits<f32>::max();
+                Vector3f translation;
+                u32 index = 0u;
+                for (const auto &component : scene.GetRegister().View<ECS::TerrainComponent>())
+                {
+                    const auto entity = scene.GetRegister().GetEntity<ECS::TerrainComponent>(index++);
+                    const auto asset = component._terrain.Resolve();
+                    Vector3f position;
+                    if (!asset || !component._cast_shadow || !component._visible || !scene.IsEntityEnabled(entity) ||
+                        !ResolveTerrainTranslation(scene, entity, position))
+                        continue;
+                    TerrainHit hit;
+                    if (RaycastTerrain(asset->GetData(), Ray(near_point.xyz - position, direction), 5000, hit) && hit._distance < nearest._distance)
+                    {
+                        nearest = hit;
+                        translation = position;
+                    }
+                }
+                if (nearest._distance == std::numeric_limits<f32>::max())
+                    continue;
+                const auto world = nearest._sample._position + translation;
+                const auto clip = TransformVector(frame._shadow_camera->GetViewProjNoJitter(), Vector4f(world, 1));
+                const f32 expected = clip.z / clip.w;
+                if (expected < 0.0f || expected > 1.0f)
+                    continue;
+                ++expected_pixels;
+                const f32 actual = Pixel(image, x, y).x;
+                const auto consumer = TransformVector(frame._camera->GetViewProjNoJitter(), Vector4f(world, 1));
+                const bool offscreen = consumer.w <= 0 || std::abs(consumer.x / consumer.w) > 1 || std::abs(consumer.y / consumer.w) > 1;
+                if (std::isfinite(actual) && std::abs(actual - expected) < .0003f)
+                {
+                    ++matching_pixels;
+                    if (offscreen)
+                        ++matching_offscreen;
+                }
+                oracle << x << ',' << y << ',' << expected << ',' << actual << ',' << offscreen << '\n';
+            }
+        }
+        Check(expected_pixels > 20u && matching_pixels > expected_pixels * .90f, "actual shadow depths match canonical Terrain in the independent light view");
+        Check(matching_offscreen > 2u, "Terrain outside the consumer frustum still appears in real directional shadow depth");
+        std::ofstream metric(s_output / (frame._name + "-shadow-analysis.json"));
+        metric << "{\"shadow_slice\":" << frame._shadow_slice << ",\"expected\":" << expected_pixels << ",\"matching\":" << matching_pixels
+               << ",\"matching_offscreen\":" << matching_offscreen << "}\n";
+    }
+
+    void MotionOracle(const TerrainCaptureFrame &frame, const Scene &scene, ECS::Entity entity, const Vector3f &translation_delta)
+    {
+        const auto *component = scene.GetRegister().GetComponent<ECS::TerrainComponent>(entity);
+        const auto asset = component->_terrain.Resolve();
+        Vector3f translation;
+        Check(asset && ResolveTerrainTranslation(scene, entity, translation), "motion oracle resolves actual Terrain translation");
+        const auto &depth = *frame._images.at("Depth"), &motion = *frame._images.at("Motion");
+        u32 samples = 0u, matching = 0u, nonzero = 0u;
+        f32 max_error = 0.0f;
+        std::ofstream csv(s_output / (frame._name + "-motion-oracle.csv"));
+        csv << "x,y,expected_x,expected_y,actual_x,actual_y,error\n";
+        for (u32 y = 12u; y < kHeight - 12u; y += 11u)
+        {
+            for (u32 x = 12u; x < kWidth - 12u; x += 11u)
+            {
+                TerrainHit hit;
+                const auto direction = frame._camera->ScreenToWorld({x + .5f, y + .5f});
+                if (!RaycastTerrain(asset->GetData(), Ray(frame._camera->Position() - translation, direction), 4000, hit))
+                    continue;
+                const auto world = hit._sample._position + translation;
+                auto current = TransformVector(frame._camera->GetViewProjNoJitter(), Vector4f(world, 1));
+                auto previous = TransformVector(frame._camera->GetPrevViewProj(), Vector4f(world - translation_delta, 1));
+                current /= current.w;
+                previous /= previous.w;
+                if (std::abs(Pixel(depth, x, y).x - current.z) > .000002f)
+                    continue; // An ordinary Mesh may be in front of this canonical Terrain hit.
+                const Vector2f expected((current.x - previous.x) * .5f, (previous.y - current.y) * .5f);
+                const auto actual = Pixel(motion, x, y);
+                const f32 error = std::max(std::abs(actual.x - expected.x), std::abs(actual.y - expected.y));
+                ++samples;
+                nonzero += std::max(std::abs(expected.x), std::abs(expected.y)) > .00001f;
+                matching += std::isfinite(error) && error <= .00005f;
+                max_error = std::max(max_error, error);
+                csv << x << ',' << y << ',' << expected.x << ',' << expected.y << ',' << actual.x << ',' << actual.y << ',' << error << '\n';
+            }
+        }
+        Check(samples >= 40u && nonzero >= 40u && matching >= samples * .95f,
+              "nonzero Terrain motion matches actual previous camera and instance transform at 95% of visible samples");
+        std::ofstream(s_output / (frame._name + "-motion-analysis.json")) << "{\"samples\":" << samples << ",\"matching\":" << matching
+            << ",\"nonzero\":" << nonzero << ",\"max_error\":" << max_error << "}\n";
+    }
+
+    void SeamOracle(const TerrainCaptureFrame &production, const TerrainCaptureFrame &finest)
+    {
+        const auto &actual = *production._images.at("Depth"), &reference = *finest._images.at("Depth");
+        u32 interior = 0u, holes = 0u, matching = 0u;
+        f32 max_error = 0.0f;
+        for (u32 y = 3u; y < kHeight - 3u; ++y)
+        {
+            for (u32 x = 3u; x < kWidth - 3u; ++x)
+            {
+                bool covered = true;
+                for (i32 dy = -2; dy <= 2; ++dy)
+                {
+                    for (i32 dx = -2; dx <= 2; ++dx)
+                        covered &= std::abs(Pixel(reference, x + dx, y + dy).x - kZFar) > 1e-7f;
+                }
+                if (!covered)
+                    continue;
+                ++interior;
+                const f32 depth = Pixel(actual, x, y).x, error = std::abs(depth - Pixel(reference, x, y).x);
+                holes += std::abs(depth - kZFar) <= 1e-7f;
+                matching += error <= .00002f;
+                max_error = std::max(max_error, error);
+            }
+        }
+        Check(interior > 1000u && holes == 0u && matching >= interior * .99f,
+              "production LOD has no interior depth holes and matches finest reference at 99% of measured pixels");
+        std::ofstream(s_output / "lod-seam-analysis.json") << "{\"interior\":" << interior << ",\"holes\":" << holes
+            << ",\"matching\":" << matching << ",\"max_depth_error\":" << max_error << "}\n";
+    }
+
+    struct NativeObserver
+    {
+        std::atomic<u32> _errors{0u}, _warnings{0u};
+        Microsoft::WRL::ComPtr<ID3D12InfoQueue1> _queue;
+        DWORD _cookie = 0u;
+        bool _registered = false;
+        static void CALLBACK Message(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *context)
+        {
+            auto &state = *static_cast<NativeObserver *>(context);
+            if (severity <= D3D12_MESSAGE_SEVERITY_ERROR)
+                ++state._errors;
+            if (severity == D3D12_MESSAGE_SEVERITY_WARNING)
+                ++state._warnings;
+        }
+        void Start()
+        {
+            auto *device = static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).GetDevice();
+            Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_queue))), "read-only InfoQueue1 observer is available");
+            Check(SUCCEEDED(_queue->RegisterMessageCallback(Message, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &_cookie)), "native error observer");
+            _registered = true;
+        }
+        void Stop()
+        {
+            if (_registered)
+                _queue->UnregisterMessageCallback(_cookie);
+            _registered = false;
+            _queue.Reset();
+        }
+        ~NativeObserver() { Stop(); }
+    };
+
+    class CapturePipeline final : public RenderPipeline
+    {
+        void Setup() override
+        {
+            RenderPipeline::Setup();
+            _cameras.clear(); // Explicit capture requests below exercise the same production renderer, with independent view outputs.
+        }
+    };
+
+    class CaptureApplication final : public Application
+    {
+    public:
+        using Application::LogicLoop;
+    };
+}
+
+int main(int argc, char **argv)
+{
+    using namespace Ailu;
+    using namespace Ailu::Render;
+    using namespace Ailu::SceneManagement;
+    if (argc != 4)
+    {
+        std::cerr << "usage: TerrainRenderSmoke <fresh-F-output> <TerrainFixtureTool-project-file> <repo-root>\n";
+        return 2;
+    }
+    s_output = fs::absolute(argv[1]).lexically_normal();
+    const auto project = fs::absolute(argv[2]).lexically_normal(), repo = fs::absolute(argv[3]).lexically_normal();
+    if (!s_output.generic_wstring().starts_with(L"F:/AiluEngine/TestArtifacts/") || fs::exists(s_output))
+        return 2;
+    fs::create_directories(s_output);
+    fs::current_path(s_output);
+    std::cout << std::unitbuf;
+    LogMgr::Init();
+    CaptureApplication application;
+    NativeObserver native;
+    bool initialized = false;
+    String failure;
+    try
+    {
+        std::ofstream config(s_output / "EngineConfig.json");
+        config << R"json({"None":0,"Default":1,"ShadowCaster":65536,"All":4294967295,"isMultiThreadRender":true,"enable_graphics_job":true,
+                         "_enable_d3d12_debug_layer":true,"_enable_async_pso_compilation":true,"_enable_rdc":false,"_enable_pix":false})json";
+        config.close();
+        _putenv_s("AILU_D3D12_VALIDATION_REPORT", (s_output / "NativeValidation.json").string().c_str());
+        Application::SetAppCachePath((s_output / "Cache").wstring());
+        Application::SetEngineConfigPath((s_output / "EngineConfig.json").wstring());
+        Microsoft::WRL::ComPtr<ID3D12Debug1> debug;
+        Check(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))), "DX12 debug/GBV interfaces");
+        debug->EnableDebugLayer();
+        debug->SetEnableGPUBasedValidation(TRUE);
+        ApplicationDesc desc;
+        desc._window_width = desc._gameview_width = kWidth;
+        desc._window_height = desc._gameview_height = kHeight;
+        ApplicationInitContext init;
+        init._project_file_path = project.wstring();
+        init._runtime_engine_root = (repo / "Engine/Res").wstring();
+        init._graphics_mode = EApplicationGraphicsMode::kOffscreen;
+        init._batch = true;
+        init._enable_audio = false;
+        init._fixed_delta_seconds = 1.0f / 60.0f;
+        Check(application.Initialize(desc, init) == 0, "production offscreen Application initializes");
+        initialized = true;
+        native.Start();
+        {
+            CapturePipeline pipeline;
+            RenderPipeline::Register(&pipeline);
+            Check(!ResourceMgr::Get().GetRef<Shader>(Guid(kTerrainShaderGuid)), "non-terrain Renderer construction does not hydrate the optional Terrain shader");
+            auto scene = SceneMgr::Get().OpenScene("project://Scenes/Main.almap");
+            Check(scene != nullptr, "real fixture Main scene opens");
+            Camera main(16.0f / 9.0f, .1f, 4000), secondary(16.0f / 9.0f, .1f, 4000), probe(16.0f / 9.0f, .1f, 4000);
+            main.Position({512, 350, -380});
+            main.SetLocalViewAxes({0, -.35f, 1}, {0, 1, 0});
+            secondary.Position({1612, 320, -300});
+            secondary.SetLocalViewAxes({0, -.35f, 1}, {0, 1, 0});
+            probe.Position({512, 650, 512});
+            probe.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
+            std::array<Camera *, 3> cameras = {&main, &secondary, &probe};
+            std::array<Ref<RenderTexture>, 3> targets;
+            for (u32 index = 0u; index < cameras.size(); ++index)
+            {
+                targets[index] = RenderTexture::Create(kWidth, kHeight, "TerrainAcceptanceView" + std::to_string(index), ERenderTargetFormat::kDefaultHDR);
+                cameras[index]->OutputSize(kWidth, kHeight);
+                cameras[index]->TargetTexture(targets[index].get());
+                cameras[index]->SetLens(55, 16.0f / 9.0f, .1f, 4000);
+                cameras[index]->RecalculateMatrix(true);
+                cameras[index]->_anti_aliasing = EAntiAliasing::kNone;
+            }
+            application.SetMultiThreadRendering(true);
+            struct StopBeforeResources
+            {
+                Application &_application;
+                ~StopBeforeResources()
+                {
+                    _application.SetMultiThreadRendering(false);
+                    RenderPipeline::Register(nullptr);
+                }
+            } stop_before_resources{application};
+            const auto submit = [&](u32 index, const Ref<TerrainCaptureFrame> &frame)
+            {
+                cameras[index]->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), pipeline.GetRenderer()->GetTextureMipBias());
+                const auto request = index == 2u ? MakeReflectionProbeRenderRequest(1500) : MakeCameraRenderRequest();
+                Check(pipeline.SubmitCapture(*scene, *cameras[index], request, frame ? Capture(frame) : CaptureGraphCompletion{}) != 0u,
+                      "production view request is queued");
+            };
+            const auto finish_frame = [&]
+            {
+                application.LogicLoop();
+                application.WaitForRender();
+                pipeline.SetRenderThreadFramePending(false);
+            };
+            for (u32 warmup = 0u; warmup < 24u; ++warmup)
+            {
+                for (u32 index = 0u; index < cameras.size(); ++index)
+                    submit(index, nullptr);
+                finish_frame();
+            }
+            std::array<u64, 3> previous_frame{}, view_ids{};
+            for (u32 frame_index = 0u; frame_index < 3u; ++frame_index)
+            {
+                std::array<Ref<TerrainCaptureFrame>, 3> frames;
+                for (u32 index = 0u; index < cameras.size(); ++index)
+                {
+                    frames[index] = MakeRef<TerrainCaptureFrame>();
+                    frames[index]->_name = "view" + std::to_string(index) + "-frame" + std::to_string(frame_index);
+                    submit(index, frames[index]);
+                }
+                finish_frame();
+                for (u32 index = 0u; index < cameras.size(); ++index)
+                {
+                    WaitAndSave(frames[index]);
+                    Oracle(*frames[index], *scene);
+                    if (frame_index != 0u)
+                        Check(frames[index]->_frame == previous_frame[index] + 1u, "capture engine frames are consecutive");
+                    previous_frame[index] = frames[index]->_frame;
+                    view_ids[index] = frames[index]->_view;
+                }
+            }
+            Check(view_ids[0] != view_ids[1] && view_ids[1] != view_ids[2] && view_ids[0] != view_ids[2],
+                  "main/secondary/probe have independent view identities");
+            const auto statuses = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
+            Check(statuses.size() >= 2u, "renderer reports both actual Terrain instances");
+            std::ofstream status_file(s_output / "runtime-status.csv");
+            status_file << "entity,asset_revision,uploaded,ready,recorded,view,patches,shadow_patches,collision_revision,collision_epoch\n";
+            for (const auto &status : statuses)
+            {
+                Check(status._state == ETerrainDerivedState::kReady && status._ready_revision == status._asset_revision &&
+                      status._recorded_revision == status._asset_revision, "actual upload/ready/recorded Terrain revisions agree");
+                TerrainPhysicsStatus physics;
+                auto *system = scene->GetRegister().GetSystem<ECS::Physics3DSystem>();
+                Check(system && system->ReadTerrainStatus(status._entity_identity, physics) && physics._state == ETerrainDerivedState::kReady,
+                      "matching Terrain collision has actually applied");
+                status_file << status._entity_identity << ',' << status._asset_revision << ',' << status._uploaded_revision << ',' << status._ready_revision
+                            << ',' << status._recorded_revision << ',' << status._recorded_view_id << ',' << status._visible_patches
+                            << ',' << status._shadow_patches
+                            << ',' << physics._applied_revision << ',' << physics._applied_epoch << '\n';
+            }
+            const auto settle = [&]
+            {
+                for (u32 frame = 0u; frame < 8u; ++frame)
+                {
+                    for (u32 index = 0u; index < cameras.size(); ++index)
+                        submit(index, nullptr);
+                    finish_frame();
+                }
+            };
+            const auto phase = [&](const String &label, bool numeric, bool shadow = false)
+            {
+                settle();
+                auto captured = MakeRef<TerrainCaptureFrame>();
+                captured->_name = label;
+                captured->_capture_shadow = shadow;
+                submit(0u, captured);
+                submit(1u, nullptr);
+                submit(2u, nullptr);
+                finish_frame();
+                WaitAndSave(captured);
+                if (numeric)
+                    Oracle(*captured, *scene);
+                return captured;
+            };
+            const auto first_entity = scene->GetRegister().GetEntity<ECS::TerrainComponent>(0u);
+            const auto asset_ref = scene->GetRegister().GetComponent<ECS::TerrainComponent>(first_entity)->_terrain;
+            const auto previous_asset = asset_ref.Resolve();
+            const auto record = ResourceMgr::Get().Database().Find(asset_ref.GetGuid());
+            Check(previous_asset && record.has_value(), "lifecycle test uses an actual registered Terrain instance");
+            auto *terrain_feature = dynamic_cast<TerrainRenderer *>(pipeline.GetRenderer()->FindFeature("Terrain"));
+            Check(terrain_feature != nullptr, "production Terrain feature exposes fixed LOD diagnostic selection");
+            const auto production_lod = phase("lod-production", false);
+            terrain_feature->SetFixedLodDebug(0);
+            const auto finest_lod = phase("lod-finest", false);
+            SeamOracle(*production_lod, *finest_lod);
+            main.Position({900, 2000, 512});
+            main.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
+            main.RecalculateMatrix(true);
+            phase("motion-fixed-finest-reference", false);
+            const auto immediate = [&](const String &label)
+            {
+                auto frame = MakeRef<TerrainCaptureFrame>();
+                frame->_name = label;
+                for (u32 index = 0u; index < cameras.size(); ++index)
+                    submit(index, index == 0u ? frame : nullptr);
+                finish_frame();
+                WaitAndSave(frame);
+                return frame;
+            };
+            auto *transform = scene->GetRegister().GetComponent<ECS::TransformComponent>(first_entity);
+            const auto old_translation = transform->GetLocalPosition();
+            Check(transform->SetLocalPosition(old_translation + Vector3f(1, 0, 0)), "translation changes at the completed frame boundary");
+            scene->MarkEdited();
+            const auto translated = immediate("translation-motion");
+            MotionOracle(*translated, *scene, first_entity, {1, 0, 0});
+            Check(transform->SetLocalPosition(old_translation), "restore Terrain translation at completed frame boundary");
+            scene->MarkEdited();
+            settle();
+            pipeline.GetRenderer()->SetShadingMode(EShadingMode::kLitWireframe);
+            u64 moving_previous = 0u;
+            for (u32 frame = 0u; frame < 3u; ++frame)
+            {
+                main.Position(main.Position() + Vector3f(2, 0, 0));
+                main.RecalculateMatrix(true);
+                const auto moving = immediate("lit-wireframe-moving-" + std::to_string(frame));
+                MotionOracle(*moving, *scene, first_entity, {0, 0, 0});
+                if (frame != 0u)
+                    Check(moving->_frame == moving_previous + 1u, "LitWireframe moving camera captures are consecutive engine frames");
+                moving_previous = moving->_frame;
+            }
+            terrain_feature->SetFixedLodDebug(-1);
+            auto *near_component = scene->GetRegister().GetComponent<ECS::TerrainComponent>(first_entity);
+            const f32 previous_lod_error = near_component->_lod_error;
+            near_component->_lod_error = .1f;
+            scene->MarkEdited();
+            main.Position({480, 100, 580});
+            main.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
+            main.RecalculateMatrix(true);
+            settle();
+            TerrainLodData near_lod;
+            String lod_error;
+            Check(BuildTerrainLod(previous_asset->GetData(), near_lod, &lod_error), "near wireframe CPU LOD tree builds from actual source");
+            u64 near_previous_frame = 0u;
+            for (u32 frame = 0u; frame < 3u; ++frame)
+            {
+                main.Position(main.Position() + Vector3f(1, 0, 0));
+                main.RecalculateMatrix(true);
+                const auto near_wire = immediate("lit-wireframe-near-production-" + std::to_string(frame));
+                if (frame != 0u)
+                    Check(near_wire->_frame == near_previous_frame + 1u, "near production LitWireframe captures are consecutive engine frames");
+                near_previous_frame = near_wire->_frame;
+                const auto &camera = *near_wire->_camera;
+                const f32 projection_scale = std::max(std::abs(camera.GetProj()[1][1]), 1e-6f);
+                TerrainLodView selection_view;
+                selection_view._camera_position = camera.Position();
+                Check(ResolveTerrainTranslation(*scene, first_entity, selection_view._translation), "near CPU selector uses actual instance translation");
+                selection_view._perspective = std::abs(camera.GetProj()[3][3]) < .5f;
+                selection_view._fov_y_radians = 2.0f * std::atan(1.0f / projection_scale);
+                selection_view._orthographic_height = 2.0f / projection_scale;
+                selection_view._viewport_height = static_cast<f32>(kHeight);
+                selection_view._near_distance = std::max(camera.Near(), .001f);
+                selection_view._lod_error = near_component->_lod_error;
+                selection_view._frustum = camera.GetViewFrustum();
+                selection_view._cull = true;
+                selection_view._fixed_lod = -1;
+                selection_view._capacity = 262144u;
+                TerrainPatchSelection selection;
+                Check(SelectTerrainPatches(near_lod, selection_view, selection, &lod_error), "near CPU selector uses captured production camera parameters");
+                u32 seam_patches = 0u;
+                std::ofstream patches(s_output / (near_wire->_name + "-cpu-patches.csv"));
+                patches << "cell_x,cell_z,lod,edge_mask\n";
+                for (const auto &patch : selection._patches)
+                {
+                    seam_patches += patch._edge_mask != 0u;
+                    patches << patch._cell_origin.x << ',' << patch._cell_origin.y << ',' << patch._lod << ',' << patch._edge_mask << '\n';
+                }
+                std::ofstream metrics(s_output / (near_wire->_name + "-cpu-selection.json"));
+                metrics << "{\"source\":\"CPU selector using captured camera; not a GPU list readback\",\"selected\":" << selection._selected_patches
+                        << ",\"visible\":" << selection._patches.size() << ",\"seam_patches\":" << seam_patches << ",\"lod_histogram\":[";
+                for (u32 lod = 0u; lod < selection._lod_histogram.size(); ++lod)
+                    metrics << (lod ? "," : "") << selection._lod_histogram[lod];
+                metrics << "]}\n";
+            }
+            near_component->_lod_error = previous_lod_error;
+            scene->MarkEdited();
+            pipeline.GetRenderer()->SetShadingMode(EShadingMode::kLit);
+            const auto mesh_entity = scene->GetRegister().GetEntity<ECS::StaticMeshComponent>(0u);
+            const auto occluder = scene->GetRegister().GetComponent<ECS::TransformComponent>(mesh_entity)->GetLocalPosition();
+            const auto near_position = occluder + Vector3f(0, 14, -35);
+            const auto near_forward = Normalize(occluder - near_position);
+            main.Position(near_position);
+            main.SetLocalViewAxes(near_forward, {0, 1, 0});
+            main.RecalculateMatrix(true);
+            const auto near_capture = phase("near-shadow-occlusion", false, true);
+            ShadowOracle(*near_capture, *scene);
+            const auto occluder_pixel = near_capture->_camera->WorldToScreen(occluder);
+            const u32 pixel_x = static_cast<u32>(std::clamp(occluder_pixel.x, 0.0f, static_cast<f32>(kWidth - 1u)));
+            const u32 pixel_y = static_cast<u32>(std::clamp(occluder_pixel.y, 0.0f, static_cast<f32>(kHeight - 1u)));
+            TerrainHit behind_mesh;
+            const auto direction = near_capture->_camera->ScreenToWorld({pixel_x + .5f, pixel_y + .5f});
+            Check(RaycastTerrain(previous_asset->GetData(), Ray(near_position, direction), 4000, behind_mesh), "ordinary mesh has canonical terrain behind it");
+            const auto terrain_clip = TransformVector(near_capture->_camera->GetViewProjNoJitter(), Vector4f(behind_mesh._sample._position, 1));
+            const f32 mesh_depth = Pixel(*near_capture->_images.at("Depth"), pixel_x, pixel_y).x;
+            const f32 terrain_depth = terrain_clip.z / terrain_clip.w;
+            Check((kZNear > kZFar ? mesh_depth - terrain_depth : terrain_depth - mesh_depth) > .00001f,
+                  "real ordinary Mesh occludes terrain in the shared raster depth target");
+            main.Position({512, 350, -380});
+            main.SetLocalViewAxes({0, -.35f, 1}, {0, 1, 0});
+            main.RecalculateMatrix(true);
+            auto changed_data = previous_asset->GetData();
+            for (auto &height : changed_data._heights)
+                height += 2.0f;
+            auto changed = MakeRef<TerrainAsset>("Runtime publication test");
+            String terrain_error;
+            Check(changed->SetData(std::move(changed_data), &terrain_error) &&
+                  ResourceMgr::Get().Authoring().Create(record->_uri, changed, true)._success,
+                  "runtime-only source publication uses normal asset ownership without saving the fixture");
+            const auto published = phase("published", true);
+            const auto refreshed = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
+            Check(std::all_of(refreshed.begin(), refreshed.end(), [](const TerrainRenderStatus &status)
+                  { return status._state == ETerrainDerivedState::kReady && status._asset_revision == status._ready_revision; }),
+                  "shared instances become render-ready after source publication");
+            Check(previous_asset->GetData()._heights[0u] + 2.0f == changed->GetData()._heights[0u],
+                  "old exact source remains immutable across recorded frames");
+            main.Position(near_position);
+            main.SetLocalViewAxes(near_forward, {0, 1, 0});
+            main.RecalculateMatrix(true);
+            phase("before-disable-current-revision", false);
+            scene->GetRegister().SetComponentEnabled<ECS::TerrainComponent>(first_entity, false);
+            scene->MarkEdited();
+            const auto disabled = phase("disabled", false, true);
+            u32 removed_depth_pixels = 0u;
+            for (u32 y = 0u; y < kHeight; y += 4u)
+            {
+                for (u32 x = 0u; x < kWidth; x += 4u)
+                {
+                    const f32 before_depth = Pixel(*near_capture->_images.at("Depth"), x, y).x;
+                    const f32 after_depth = Pixel(*disabled->_images.at("Depth"), x, y).x;
+                    if (std::abs(before_depth - kZFar) > 1e-6f && std::abs(after_depth - kZFar) < 1e-6f)
+                        ++removed_depth_pixels;
+                }
+            }
+            Check(removed_depth_pixels > 100u, "disabling actual Terrain removes its raster depth over a measured image region");
+            Check(std::abs(Pixel(*disabled->_images.at("Depth"), pixel_x, pixel_y).x - mesh_depth) < .00001f,
+                  "foreground ordinary Mesh retains its depth after Terrain is disabled");
+            Check(disabled->_images.contains("Shadow"), "disabled comparison retains an actual shadow capture");
+            const auto &old_shadow = *near_capture->_images.at("Shadow");
+            const auto &new_shadow = *disabled->_images.at("Shadow");
+            u32 removed_shadow_pixels = 0u;
+            for (u32 y = 0u; y < old_shadow._height; y += 16u)
+            {
+                for (u32 x = 0u; x < old_shadow._width; x += 16u)
+                {
+                    if (std::abs(Pixel(old_shadow, x, y).x - kZFar) > 1e-6f && std::abs(Pixel(new_shadow, x, y).x - kZFar) < 1e-6f)
+                        ++removed_shadow_pixels;
+                }
+            }
+            Check(removed_shadow_pixels > 50u, "Terrain caster removal changes measured directional shadow depth while ordinary Mesh remains");
+            auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>();
+            Check(physics && !physics->HasBody(first_entity), "disabled instance has no collision body");
+            scene->GetRegister().SetComponentEnabled<ECS::TerrainComponent>(first_entity, true);
+            scene->MarkEdited();
+            const auto reenabled = immediate("reenabled-first-frame");
+            Check(reenabled->_camera->GetTemporalHistoryResetRevision() > disabled->_camera->GetTemporalHistoryResetRevision(),
+                  "same-pose re-enabled Terrain invalidates history from frames where its geometry was absent");
+            Check(physics->HasBody(first_entity), "re-enabled instance reinstalls its collision body");
+            scene->GetRegister().RemoveComponent<ECS::TerrainComponent>(first_entity);
+            scene->MarkEdited();
+            const auto removed = phase("removed", false);
+            Check(!physics->HasBody(first_entity), "removed Terrain keeps no collision body");
+            scene->GetRegister().AddComponent<ECS::TerrainComponent>(first_entity)._terrain = asset_ref;
+            scene->MarkStructureChanged();
+            const auto readded = immediate("readded-same-entity-first-frame");
+            Check(readded->_camera->GetTemporalHistoryResetRevision() > removed->_camera->GetTemporalHistoryResetRevision(),
+                  "removing and re-adding Terrain on the same full Entity invalidates its missing-frame history");
+            Check(physics->HasBody(first_entity), "re-added Terrain reinstalls collision for the same full Entity");
+            scene = SceneMgr::Get().OpenScene("project://Scenes/Variants.almap");
+            Check(scene != nullptr, "actual SceneMgr switch to variants succeeds at the frame join");
+            main.Position({200, 180, -170});
+            main.SetLocalViewAxes({0, -.5f, 1}, {0, 1, 0});
+            main.RecalculateMatrix(true);
+            phase("scene-switch", true);
+            application.SetMultiThreadRendering(false);
+            GraphicsContext::Get().WaitForGpu();
+            Check(native._errors.load() == 0u, "DX12 debug/GBV observed no execution ERROR/CORRUPTION");
+            RenderPipeline::Register(nullptr);
+        }
+        native.Stop();
+        application.Finalize();
+        initialized = false;
+    }
+    catch (const std::exception &error)
+    {
+        failure = error.what();
+        std::cerr << "TerrainRenderSmoke FAIL: " << failure << '\n';
+        native.Stop();
+        if (initialized)
+        {
+            application.SetMultiThreadRendering(false);
+            application.Finalize();
+        }
+    }
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    writer.StartObject();
+    writer.Key("passed"); writer.Bool(failure.empty());
+    writer.Key("failure"); writer.String(failure.c_str());
+    writer.Key("checks"); writer.Uint(s_checks.load());
+    writer.Key("native_errors"); writer.Uint(native._errors.load());
+    writer.Key("native_warnings"); writer.Uint(native._warnings.load());
+    writer.Key("scope"); writer.String("Production offscreen main/secondary/probe raster, raw GBuffer/depth/motion/final and independent CPU pixel oracles");
+    writer.Key("editor_picking_player"); writer.String("separate_acceptance_required");
+    writer.EndObject();
+    std::ofstream(s_output / "result.json") << buffer.GetString();
+    std::cout << "TerrainRenderSmoke " << (failure.empty() ? "PASS" : "FAIL") << " checks=" << s_checks.load() << '\n';
+    LogMgr::Shutdown();
+    return failure.empty() ? 0 : 1;
+}

@@ -162,10 +162,7 @@ namespace Ailu::Render
             _ltc_lut2 = lut2;
 
             resources.LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset", &TextureImportSetting::Default());
-            resources.LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "terrain_height.alasset");
-            resources.LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "terrain_color.alasset");
-            for (const char *name : {"blue_noise.alasset", "terrain_height.alasset", "terrain_color.alasset"})
-                keep_builtin(EnginePath::kEngineTexturePath + name);
+            keep_builtin(EnginePath::kEngineTexturePath + "blue_noise.alasset");
         }
         log_initialize_stage("default_resources_and_texture_jobs");
         String mesh_path_cube = "Meshs/src_res/cube.alasset";

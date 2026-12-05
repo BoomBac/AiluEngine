@@ -99,6 +99,7 @@ namespace Ailu::Render
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VfxRenderFeature));
+        _terrain_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, TerrainRenderer));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));
     }
 
@@ -205,6 +206,11 @@ namespace Ailu::Render
             return false;
         const bool default_active = entry->_feature == _raytrace_gi ? _is_use_raytracing.load() : entry->_default_active;
         return feature.IsActive(default_active) && feature.SupportsView(_last_resolved_view_config);
+    }
+
+    Vector<TerrainRenderStatus> Renderer::GetTerrainRuntimeStatuses() const
+    {
+        return _terrain_renderer ? _terrain_renderer->Statuses() : Vector<TerrainRenderStatus>{};
     }
 
     void Renderer::BeginScene(const Camera &cam, const Scene &s, RenderPassContext &rendering_data)
@@ -442,6 +448,7 @@ namespace Ailu::Render
         _last_resolved_view_config = ResolveViewConfig(cam, rendering_data._view._request, rendering_data);
         rendering_data._view._config = _last_resolved_view_config;
         const auto &view_config = rendering_data._view._config;
+        _terrain_renderer->PrepareView(rendering_data);
         if (view_config._purpose != ERenderPurpose::kCamera)
             BuildProbePasses(cam, view_config, rendering_data);
         else if (view_config._path == ERenderPath::kPathTracing)
@@ -542,7 +549,10 @@ namespace Ailu::Render
         entry._last_used_frame = frame_index;
         const bool should_prepare = !entry._preparation->IsPrepared(s, frame_index);
         if (should_prepare)
+        {
             entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
+            _terrain_renderer->PrepareResources(entry._preparation->Data(), frame_index);
+        }
         if (_frame_scene_preparation_stats_enabled)
         {
             auto &stats = _frame_scene_preparation_stats[s.ID()];

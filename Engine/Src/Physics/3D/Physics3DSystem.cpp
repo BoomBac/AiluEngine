@@ -1,8 +1,10 @@
 #include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "Terrain/TerrainInstanceQuery.h"
 #include <algorithm>
 #include <map>
+#include <set>
 #include "Physics/2D/Physics2DComponents.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
@@ -139,6 +141,17 @@ namespace Ailu::ECS
             Physics3DPose _last_pose;
             Vector3f _last_velocity = Vector3f(0);
             Vector3f _last_angular = Vector3f(0);
+            bool _is_terrain = false;
+        };
+        struct TerrainState
+        {
+            TerrainPhysicsStatus _status;
+            Ref<const TerrainAsset> _requested_snapshot;
+            Vector3f _translation = Vector3f(0);
+            String _input_error;
+            u64 _attempted_epoch = 0u;
+            bool _observed = false;
+            bool _active = false;
         };
         enum class ECommand { kForce, kImpulse, kVelocity, kWake, kTeleport };
         struct ForceCommand
@@ -153,6 +166,7 @@ namespace Ailu::ECS
         };
         Physics3DWorld _world;
         std::unordered_map<Entity, BodyState> _bodies;
+        std::unordered_map<Entity, TerrainState> _terrains;
         std::unordered_map<Entity, Vector<ForceCommand>> _commands;
         std::unordered_map<Entity, String> _diagnostics;
         struct Subscription { Entity _entity; Physics3DContactHandler _handler; };
@@ -204,6 +218,9 @@ namespace Ailu::ECS
         std::unordered_map<Entity, Physics3DBodyDesc> desired;
         for (Entity entity : _entities)
         {
+            if (const auto *terrain = r.GetComponent<TerrainComponent>(entity);
+                terrain && terrain->_enable_collision && r.IsComponentEnabled<TerrainComponent>(entity))
+                continue; // Terrain validation reports explicit Collider/Rigidbody conflicts below.
             Physics3DBodyDesc desc;
             auto result = Describe(r, entity, _scene_root, desc);
             if (result && desc._motion == EPhysics3DMotion::kDynamic)
@@ -226,7 +243,12 @@ namespace Ailu::ECS
         for (auto it = _impl->_bodies.begin(); it != _impl->_bodies.end();)
         {
             const auto desired_it = desired.find(it->first);
-            if (desired_it == desired.end() || !SameConfig(it->second._config, desired_it->second))
+            if (it->second._is_terrain && desired_it == desired.end())
+            {
+                ++it;
+                continue;
+            }
+            if (it->second._is_terrain || desired_it == desired.end() || !SameConfig(it->second._config, desired_it->second))
             {
                 _impl->_world.DestroyBody(it->second._handle);
                 if (desired_it != desired.end() && it->second._config._motion != desired_it->second._motion)
@@ -321,6 +343,157 @@ namespace Ailu::ECS
                 }
             }
             if (synchronized) _impl->_diagnostics.erase(entity);
+        }
+        SynchronizeTerrains(r);
+    }
+
+    void Physics3DSystem::SynchronizeTerrains(Register &r)
+    {
+        std::set<Entity> seen;
+        u32 index = 0u;
+        for (const auto &component : r.View<TerrainComponent>())
+        {
+            const Entity entity = r.GetEntity<TerrainComponent>(index++);
+            seen.insert(entity);
+            auto &state = _impl->_terrains[entity];
+            auto &status = state._status;
+            const bool active = r.IsAlive(entity) && r.IsEntityEnabled(entity) && r.IsComponentEnabled<TerrainComponent>(entity) &&
+                                component._enable_collision && (!_scene || !_scene->IsEntityPendingDelete(entity));
+            const auto snapshot = component._terrain.Resolve();
+            const u64 revision = component._terrain.Handle().GetRevision();
+            const bool source_changed = state._requested_snapshot != snapshot;
+            Vector3f translation = Vector3f(0);
+            String input_error;
+            if (snapshot && (source_changed || status._cpu_hash == 0u))
+            {
+                Vector<u8> bytes;
+                if (!SerializeTerrainPayload(snapshot->GetData(), bytes, &input_error))
+                    status._cpu_hash = 0u;
+                else
+                    status._cpu_hash = TerrainPayloadHash(bytes);
+            }
+            else if (!snapshot)
+                status._cpu_hash = 0u;
+            if (active)
+            {
+                if (!r.IsComponentEnabled<TransformComponent>(entity) || !_scene ||
+                    !ResolveTerrainTranslation(*_scene, entity, translation, &input_error))
+                {
+                    if (input_error.empty())
+                        input_error = "Terrain collision requires an enabled Transform and its owning Scene";
+                }
+                else if ((r.HasComponent<CCollider>(entity) && r.IsComponentEnabled<CCollider>(entity)) ||
+                         (r.HasComponent<CRigidBody>(entity) && r.IsComponentEnabled<CRigidBody>(entity)) ||
+                         (r.HasComponent<Collider2DComponent>(entity) && r.IsComponentEnabled<Collider2DComponent>(entity)) ||
+                         (r.HasComponent<RigidBody2DComponent>(entity) && r.IsComponentEnabled<RigidBody2DComponent>(entity)))
+                    input_error = "Terrain collision conflicts with enabled Collider/Rigidbody/2D physics on the same Entity";
+                else if (!snapshot)
+                    input_error = "Terrain collision asset is missing";
+            }
+            const bool changed = !state._observed || state._active != active || status._asset_guid != component._terrain.GetGuid() ||
+                                 status._asset_revision != revision || state._requested_snapshot != snapshot || state._translation != translation ||
+                                 state._input_error != input_error;
+            if (changed)
+                ++status._instance_epoch;
+            status._scene_id = _scene ? _scene->ID() : 0u;
+            status._entity = entity;
+            status._asset_guid = component._terrain.GetGuid();
+            status._asset_revision = revision;
+            state._observed = true;
+            state._active = active;
+            state._translation = translation;
+            state._input_error = input_error;
+            state._requested_snapshot = snapshot;
+            auto body = _impl->_bodies.find(entity);
+            if (!active)
+            {
+                if (body != _impl->_bodies.end() && body->second._is_terrain)
+                {
+                    const auto removed = _impl->_world.DestroyBody(body->second._handle);
+                    if (!removed)
+                    {
+                        status._state = ETerrainDerivedState::kStale;
+                        status._error = removed._message;
+                        _impl->Report(entity, removed, _diagnostic_count);
+                        continue;
+                    }
+                    _impl->_bodies.erase(body);
+                }
+                status._state = ETerrainDerivedState::kNotRequired;
+                status._applied_revision = status._applied_epoch = 0u;
+                status._tiles = {};
+                status._error.clear();
+                _impl->_diagnostics.erase(entity);
+                continue;
+            }
+            if (!input_error.empty())
+            {
+                status._state = body != _impl->_bodies.end() && body->second._is_terrain ? ETerrainDerivedState::kStale : ETerrainDerivedState::kFailed;
+                status._error = input_error;
+                _impl->Report(entity, {EPhysics3DError::kInvalidArgument, input_error}, _diagnostic_count);
+                continue;
+            }
+            if (state._attempted_epoch == status._instance_epoch)
+                continue;
+            state._attempted_epoch = status._instance_epoch;
+            status._state = ETerrainDerivedState::kPending;
+            Physics3DResult result;
+            if (!_impl->_world.IsInitialized())
+                result = _impl->_world.Initialize(*_runtime);
+            bool inserted = false;
+            if (result && body == _impl->_bodies.end())
+            {
+                auto entry = _impl->_bodies.try_emplace(entity);
+                body = entry.first;
+                inserted = entry.second;
+            }
+            Physics3DTerrainBuildStats tiles;
+            if (result)
+                result = _impl->_world.SynchronizeTerrain(snapshot->GetData(), translation, entity, body->second._handle, tiles);
+            if (!result)
+            {
+                if (inserted)
+                    _impl->_bodies.erase(body);
+                status._state = !inserted && body != _impl->_bodies.end() && body->second._is_terrain ?
+                                    ETerrainDerivedState::kStale : ETerrainDerivedState::kFailed;
+                status._error = result._message;
+                _impl->Report(entity, result, _diagnostic_count);
+                continue;
+            }
+            body->second._is_terrain = true;
+            body->second._config = {};
+            body->second._config._shape = EPhysics3DShape::kTerrain;
+            body->second._config._pose._position = translation;
+            body->second._config._user_data = entity;
+            body->second._last_pose = body->second._config._pose;
+            status._applied_revision = revision;
+            status._applied_epoch = status._instance_epoch;
+            status._tiles = tiles;
+            status._state = ETerrainDerivedState::kReady;
+            status._error.clear();
+            _impl->_diagnostics.erase(entity);
+        }
+        for (auto it = _impl->_terrains.begin(); it != _impl->_terrains.end();)
+        {
+            if (seen.contains(it->first))
+            {
+                ++it;
+                continue;
+            }
+            const auto body = _impl->_bodies.find(it->first);
+            if (body != _impl->_bodies.end() && body->second._is_terrain)
+            {
+                const auto result = _impl->_world.DestroyBody(body->second._handle);
+                if (!result)
+                {
+                    _impl->Report(it->first, result, _diagnostic_count);
+                    ++it;
+                    continue;
+                }
+                _impl->_bodies.erase(body);
+            }
+            _impl->_diagnostics.erase(it->first);
+            it = _impl->_terrains.erase(it);
         }
     }
     void Physics3DSystem::Update(Register &r, float fixed_delta_time)
@@ -431,8 +604,11 @@ namespace Ailu::ECS
         struct DispatchGuard { bool &_flag; ~DispatchGuard() { _flag = false; } } guard{_impl->_dispatching};
         const auto valid = [&](Entity entity)
         {
+            const auto *terrain = r.GetComponent<TerrainComponent>(entity);
+            const bool terrain_body = terrain && terrain->_enable_collision && r.IsComponentEnabled<TerrainComponent>(entity) && HasBody(entity);
             return r.IsAlive(entity) && r.IsEntityEnabled(entity) && r.IsComponentEnabled<TransformComponent>(entity) &&
-                r.IsComponentEnabled<CCollider>(entity) && (!r.HasComponent<CRigidBody>(entity) || r.IsComponentEnabled<CRigidBody>(entity)) &&
+                (terrain_body || (r.IsComponentEnabled<CCollider>(entity) &&
+                (!r.HasComponent<CRigidBody>(entity) || r.IsComponentEnabled<CRigidBody>(entity)))) &&
                 (!_scene || !_scene->IsEntityPendingDelete(entity));
         };
         for (const auto &event : events)
@@ -491,6 +667,7 @@ namespace Ailu::ECS
         Stop(r);
         _impl->_subscriptions.clear(); // World rebuild invalidates tokens and releases script captures before Lua teardown.
         _impl->_bodies.clear();
+        _impl->_terrains.clear();
         _impl->_world.Shutdown();
         _simulation_failed = false;
         for (auto &transform : r.View<TransformComponent>()) transform.ResetRenderInterpolation();
@@ -692,6 +869,14 @@ namespace Ailu::ECS
     {
         const auto it = _impl->_diagnostics.find(entity);
         return it == _impl->_diagnostics.end() ? String() : it->second;
+    }
+    bool Physics3DSystem::ReadTerrainStatus(Entity entity, TerrainPhysicsStatus &status) const
+    {
+        const auto found = _impl->_terrains.find(entity);
+        if (found == _impl->_terrains.end())
+            return false;
+        status = found->second._status;
+        return true;
     }
     Physics3DResult Physics3DSystem::ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const
     {

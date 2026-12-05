@@ -20,6 +20,7 @@
 #include "Terrain/TerrainAsset.h"
 #include "Terrain/TerrainInstanceQuery.h"
 #include "Terrain/TerrainQuery.h"
+#include "Terrain/TerrainRuntime.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
@@ -592,7 +593,16 @@ int main(int argc, char **argv)
     String failure;
     try
     {
-        Write(root / "EngineRes/assetdb.alasset", "{\"assets\":[]}");
+        // This CPU-only fixture supplies the geometry Shader identity required by M2 package closure; it never renders with this fixture shader.
+        Write(root / "EngineRes/assetdb.alasset", R"({"assets":[{"guid":"f4f38abe-b1d7-4b98-92bc-2377e495a201",
+            "path":"engine://Shaders/hlsl/terrain_native.alasset","type":"Ailu::Render::Shader"}]})");
+        Write(root / "EngineRes/Shaders/hlsl/terrain_native.alasset", R"({"_header":{"_format_version":1,
+            "_guid":"f4f38abe-b1d7-4b98-92bc-2377e495a201","_asset_type":"Ailu::Render::Shader","_asset_name":"CPU package fixture",
+            "_dependencies":[]},"_file":"terrain_native.hlsl","_vs_entry":"VSMain","_ps_entry":"PSMain"})");
+        Write(root / "EngineRes/Shaders/hlsl/terrain_native.hlsl",
+              "//info begin\n//pass begin::\n//name: terrain_cpu_fixture\n//vert: VSMain\n//pixel: PSMain\n"
+              "//Cull: Off\n//Queue: Opaque\n//pass end::\n//info end\n"
+              "float4 VSMain(float3 p:POSITION):SV_POSITION{return float4(p,1);}\nfloat4 PSMain():SV_TARGET{return 1;}\n");
         for (const char *relative : Build::kRuntimeInitializationFiles)
         {
             Write(root / "EngineRes" / relative, "Terrain CPU package support fixture");

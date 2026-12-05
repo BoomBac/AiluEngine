@@ -2060,3 +2060,16 @@ foreach(target IN ITEMS TerrainQuerySmoke TerrainFoundationSmoke)
 endforeach()
 add_custom_target(terrain_m1_acceptance_targets DEPENDS TerrainQuerySmoke TerrainFoundationSmoke AssetPersistenceSmoke
     AssetReferencesSmoke ResourceRegistrationSmoke SceneAssetSeparationSmoke Physics3DSerializationSmoke)
+
+# Terrain M2: one concentrated build, followed by explicit CPU, native GPU, Editor and packaged Player runs.
+foreach(target IN ITEMS TerrainLodSmoke TerrainPhysicsSmoke TerrainFixtureTool TerrainRenderSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_custom_target(terrain_m2_acceptance_targets DEPENDS AiluBuild TerrainLodSmoke TerrainPhysicsSmoke TerrainFixtureTool TerrainRenderSmoke
+    TerrainQuerySmoke TerrainFoundationSmoke AssetReferencesSmoke SceneAssetSeparationSmoke Physics3DWorldSmoke
+    Physics3DSceneSmoke Physics3DSerializationSmoke Physics3DRetirementSmoke RenderPathContractSmoke PackageVerificationSmoke)

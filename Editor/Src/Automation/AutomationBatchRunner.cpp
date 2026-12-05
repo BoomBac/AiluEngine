@@ -543,6 +543,7 @@ return script
                 {"Memory.AutomationTelemetry", "Automation", "none", ETestKind::kMemoryAutomationTelemetry, 5u},
                 {"Rendering.OffscreenFrameSingle", "Rendering", "offscreen", ETestKind::kOffscreenFrameSingle, 10u},
                 {"Rendering.PickingSceneSwitch", "Rendering", "hidden-compat", ETestKind::kPickingSceneSwitch, 90u},
+                {"Rendering.TerrainPicking", "Rendering", "hidden-compat", ETestKind::kPickingSceneSwitch, 120u},
                 {"Rendering.OffscreenFrameBoundary", "Rendering", "offscreen", ETestKind::kOffscreenFrameBoundary, 10u},
                 {"Rendering.OffscreenFrameStress", "Rendering", "offscreen", ETestKind::kOffscreenFrameStress, 30u},
                 {"Rendering.OffscreenCapture", "Rendering", "offscreen", ETestKind::kOffscreenCapture, 15u},
@@ -2010,7 +2011,7 @@ return script
             if (test._kind == ETestKind::kPickingSceneSwitch)
             {
                 if (!_picking_acceptance)
-                    _picking_acceptance = MakeRef<EditorPickingAcceptance>();
+                    _picking_acceptance = MakeRef<EditorPickingAcceptance>(test._name == "Rendering.TerrainPicking");
                 String error, details;
                 if (!_picking_acceptance->Tick(error, details))
                     return;

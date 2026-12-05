@@ -326,13 +326,18 @@ namespace Ailu::Build
                 for (const auto &reference : node._references)
                 {
                     const bool terrain_texture = reference._origin_field.starts_with("Terrain.Layers[");
-                    if ((reference._kind == EAssetReferenceKind::kRuntimeRequired || terrain_texture) && !available.contains(reference._guid))
+                    const bool terrain_shader = reference._origin_field == "Terrain.Shader";
+                    if ((reference._kind == EAssetReferenceKind::kRuntimeRequired || terrain_texture || terrain_shader) &&
+                        !available.contains(reference._guid))
                         return Error(result, "PACKAGE_STATIC_DEPENDENCY_MISSING", path,
                                      "Required asset " + reference._guid.ToString() + " from " + reference._origin_field + " is absent from the package",
                                      asset._guid, {reference._origin_field, reference._guid.ToString()});
                     if (terrain_texture && !available_types.at(reference._guid).ends_with("::Texture2D"))
                         return Error(result, "PACKAGE_TERRAIN_TEXTURE_TYPE_MISMATCH", path,
                                      "Terrain layer channel requires Texture2D", asset._guid, {reference._origin_field, reference._guid.ToString()});
+                    if (terrain_shader && !available_types.at(reference._guid).ends_with("::Shader"))
+                        return Error(result, "PACKAGE_TERRAIN_SHADER_TYPE_MISMATCH", path,
+                                     "Terrain geometry requires its native Shader", asset._guid, {reference._origin_field, reference._guid.ToString()});
                 }
                 // Uncooked documents still require their declared source sidecars; cooked artifacts deliberately omit build-only inputs.
                 if (asset._format == "document-v1" && !(manifest._strict_shaders &&

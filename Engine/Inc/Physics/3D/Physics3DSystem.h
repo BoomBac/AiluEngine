@@ -2,11 +2,27 @@
 
 #include "Physics/3D/Physics3DWorld.h"
 #include "Scene/Entity.h"
+#include "Terrain/TerrainRuntime.h"
+#include "Framework/Math/Guid.h"
 #include <unordered_map>
 #include <functional>
 
 namespace Ailu
 {
+    struct TerrainPhysicsStatus
+    {
+        u64 _scene_id = 0u;
+        ECS::Entity _entity = ECS::kInvalidEntity;
+        Guid _asset_guid = Guid::EmptyGuid();
+        u64 _asset_revision = 0u;
+        u64 _applied_revision = 0u;
+        u64 _instance_epoch = 0u;
+        u64 _applied_epoch = 0u;
+        u64 _cpu_hash = 0u;
+        ETerrainDerivedState _state = ETerrainDerivedState::kNotRequired;
+        String _error;
+        Physics3DTerrainBuildStats _tiles;
+    };
     namespace SceneManagement { class Scene; }
     // A directed event. Normal points from self to other; teardown cancels events without invoking handlers.
     struct Physics3DEntityContact
@@ -64,6 +80,7 @@ namespace Ailu::ECS
         uint64_t GetStepCount() const { return _step_count; }
         uint64_t GetDiagnosticCount() const { return _diagnostic_count; }
         String GetDiagnostic(Entity entity) const;
+        bool ReadTerrainStatus(Entity entity, TerrainPhysicsStatus &status) const;
         // Read-only applied configuration and current collision pose; never synchronizes or rebuilds on the render thread.
         Physics3DResult ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const;
         ESystemPhase GetPhase() const override { return ESystemPhase::kPhysics; }
@@ -72,6 +89,7 @@ namespace Ailu::ECS
         struct Impl;
         std::unique_ptr<Impl> _impl;
         void DispatchEvents(Register &r);
+        void SynchronizeTerrains(Register &r);
         Physics3DRuntime *_runtime = nullptr;
         SceneManagement::Scene *_scene = nullptr;
         Entity _scene_root = kInvalidEntity;

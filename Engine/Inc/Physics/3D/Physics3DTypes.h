@@ -8,7 +8,7 @@
 namespace Ailu
 {
     enum class EPhysics3DMotion : uint8_t { kStatic, kDynamic, kKinematic };
-    enum class EPhysics3DShape : uint8_t { kBox, kSphere, kCapsule };
+    enum class EPhysics3DShape : uint8_t { kBox, kSphere, kCapsule, kTerrain };
     enum class EPhysics3DAxis : uint8_t { kX, kY, kZ };
     enum class EPhysics3DError : uint8_t { kNone, kInvalidArgument, kInvalidHandle, kInvalidState, kBusy, kCapacity, kSdk };
 

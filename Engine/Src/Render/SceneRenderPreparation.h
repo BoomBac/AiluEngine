@@ -30,6 +30,7 @@ namespace Ailu::Render
 
     private:
         void BuildScenePrimitives(const Scene &s, FrameResource &frame_resource);
+        void PrepareTerrains(const Scene &scene, FrameResource &frame_resource, u64 frame_index);
         void PrepareScene(const Scene &s, FrameResource &frame_resource, u64 frame_index);
         void PrepareLight(const Scene &s, FrameResource &frame_resource);
         void PrepareMaterial(const Scene &s, FrameResource &frame_resource);
@@ -39,6 +40,28 @@ namespace Ailu::Render
         // Batch-owned output storage, retained across frames. Only the caller allocates; workers fill reserved ranges.
         LinearAllocator _primitive_build_scratch{256u * 1024u};
         Vector<ScenePrimitive> _scene_primitives;
+        Vector<TerrainRenderInstance> _terrains;
+        struct TerrainBounds
+        {
+            std::weak_ptr<const TerrainAsset> _asset;
+            f32 _minimum = 0.0f;
+            f32 _maximum = 0.0f;
+        };
+        struct TerrainHistory
+        {
+            Guid _asset_guid;
+            u64 _asset_revision = 0u;
+            u64 _epoch = 0u;
+            u64 _last_frame = ~0ull;
+            Vector3f _translation = Vector3f::kZero;
+            f32 _lod_error = 2.0f;
+            u32 _layer_mask = 1u;
+            bool _cast_shadow = true;
+            bool _active = false;
+        };
+        HashMap<ObjectId, TerrainBounds> _terrain_bounds;
+        HashMap<ECS::Entity, TerrainHistory> _terrain_history;
+        ObjectId _terrain_scene_identity = kInvalidObjectId;
         Vector<PrimitiveData> _primitive_data;
         Vector<PrimitiveGIData> _primitive_gi_data;
         Vector<StaticDiffuseProbeGroupData> _static_diffuse_probe_groups;

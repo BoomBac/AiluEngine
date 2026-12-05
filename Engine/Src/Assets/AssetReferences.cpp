@@ -3,6 +3,7 @@
 #include "Assets/PrefabAsset.h"
 #include "Framework/Script/ScriptDeclarations.h"
 #include "Vfx/VfxCodec.h"
+#include "Terrain/TerrainRuntime.h"
 
 #include <Ext/rapidjson/inc/document.h>
 
@@ -441,6 +442,8 @@ namespace Ailu
         }
         else if (type == "TerrainAsset")
         {
+            result._references.push_back({Guid(kTerrainShaderGuid), Guid::EmptyGuid(), EAssetReferenceKind::kOptionalRuntime,
+                                          "Terrain.Shader", EAssetDependencyType::kRuntime, kTerrainShaderUri, "Shader"});
             ForEachReferenceArray(document, "_layers", [&](const auto &layer, u32 index)
             {
                 for (const char *field : {"_albedo", "_normal", "_mask"})

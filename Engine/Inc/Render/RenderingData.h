@@ -7,6 +7,7 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Math/Geometry.h"
+#include "Terrain/TerrainRuntime.h"
 #include "Render/DrawSubmission.h"
 #include "Texture.h"
 #include "PostprocessSettings.h"
@@ -28,6 +29,7 @@ namespace Ailu::Render
 {
     class ConstantBuffer;
     class GPUBuffer;
+    class TerrainRenderer;
     class Material;
     struct PrimitiveData;
     struct MaterialData;
@@ -336,6 +338,24 @@ struct ResolvedRenderViewConfig
         SurfelLightingData _surfel_lighting{};
     };
 
+    struct TerrainRenderInstance
+    {
+        u64 _entity_identity = 0u;
+        ObjectId _scene_identity = kInvalidObjectId;
+        Ref<const TerrainAsset> _asset;
+        Guid _asset_guid;
+        u64 _asset_revision = 0u;
+        Vector3f _translation = Vector3f::kZero;
+        Vector3f _previous_translation = Vector3f::kZero;
+        u64 _instance_epoch = 0u;
+        AABB _world_bounds{};
+        f32 _lod_error = 2.0f;
+        bool _cast_shadow = true;
+        u32 _layer_mask = 1u;
+        ETerrainDerivedState _state = ETerrainDerivedState::kPending;
+        String _error;
+    };
+
     struct SceneRenderData
     {
         GPUBuffer *_scene_primitive_buffer = nullptr;
@@ -349,6 +369,7 @@ struct ResolvedRenderViewConfig
         Vector4f _mainlight_world_position{};
         ConstantBuffer *_base_scene_cbuf = nullptr;
         const Vector<ScenePrimitive> *_primitives = nullptr;
+        const Vector<TerrainRenderInstance> *_terrains = nullptr;
         const Vector<MaterialData> *_material_data = nullptr;
         u64 _frame_index = 0u;
     };
@@ -364,6 +385,7 @@ struct ResolvedRenderViewConfig
     struct RenderViewContext
     {
         u64 _view_id = 0u;
+        TerrainRenderer *_terrain_renderer = nullptr;
         u64 _source_camera_id = 0u;
         u64 _request_sequence = 0u;
         ObjectId _scene_identity = kInvalidObjectId;

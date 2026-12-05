@@ -44,7 +44,8 @@ Positions and collider dimensions use metres, mass uses kilograms, time uses sec
 (x/y/z/w); finite nonzero quaternions normalize using double precision. Engine AngleAxis accepts degrees; SDK local-axis rotations
 use radians. API pose read/write uses the body origin, not its center of mass.
 
-Each body has one Box, Sphere or Capsule collider. Box uses half extents; capsule uses radius and cylinder half height,
+Ordinary bodies have one Box, Sphere or Capsule collider; TerrainComponent uses the separate static terrain compound path described below.
+Box uses half extents; capsule uses radius and cylinder half height,
 so total height is `2 * (radius + cylinder_half_height)`; zero cylinder half height is a sphere. Capsule axis X/Y/Z is a local shape
 rotation, independent of body rotation. Local collider center is applied through a rotated/translated SDK shape; SDK shape mass
 properties provide inertia. Velocity refers to world-space center-of-mass m/s and angular rad/s.
@@ -129,6 +130,30 @@ automatic rewrite. Selected-body Gizmo reads final applied dimensions/center and
 The Editor Simulate toggle and Stop retain selection because simulation uses the same Scene/entities, so selected collider Gizmos
 continue through simulation, pause/step and return to edit mode. Play/Stop still clears selection when swapping the runtime Scene clone.
 Parent transforms and hierarchy-induced shear remain outside this support boundary.
+
+### Terrain static compounds
+
+`Physics3DSystem` additionally scans enabled TerrainComponent instances and synchronizes one static body per full Entity through
+`Physics3DWorld::SynchronizeTerrain`. A TerrainComponent needs no ordinary Collider/Rigidbody; enabled 3D/2D body or collider components on that same entity
+are explicit conflicts. Terrain requires finite translation-only transforms through its complete parent chain, independently of ordinary collider scale rules.
+
+The private `TerrainPhysicsShape` builds a Jolt StaticCompoundShape from square 128-cell tiles, each with 129x129 canonical row-major samples and
+scale `(size.x/(Nx-1),1,size.y/(Nz-1))`. Tile offsets are source-cell XZ offsets times spacing. SDK padding remains noncolliding; source borders are copied
+for shape ownership, not exposed as independently editable samples. Matching old tile source and spacing reuse exact SDK shape references.
+Heightfield settings use 16 bits/sample and block size 2. Before installation, every decoded source vertex must be finite/colliding and differ from the source
+by at most 9.5 mm; rejected data leaves the previous candidate/body state intact. This construction criterion is not a substitute for real non-diagonal
+raycast, outer-boundary, quantization/seam and moving-body contact validation, nor a blanket precision guarantee for every supported numeric extreme.
+
+Candidate tiles and compound are complete before the serialized World installs a new shape/pose. Initial creation publishes its body handle only on success;
+replacement preserves that handle. Static replacement wakes overlapping moving bodies across the old/new support bounds. Failures retain the previous body
+and report stale/failed state with requested versus applied revision/epoch. Disabling/deleting the terrain removes the body through existing safe boundaries.
+Collision resolution is independent of render LOD. Contacts and queries keep the owning full Entity;
+SDK tile/subshape identifiers do not become gameplay identity.
+
+The World retains the compound, child shape references and source tiles. Cloned/retired Scenes retain their existing independent World ownership and render-join
+shutdown ordering; all shapes release before SDK runtime teardown. `ReadTerrainStatus` exposes CPU hash, requested/applied versions, instance/applied epochs,
+tile reuse/rebuild counts and construction error. No SDK pointer/type enters TerrainAsset or the public CPU query API.
+The implementation boundary is documented here; actual build/SDK/contact/native acceptance remains evidence in the Terrain ExecPlan.
 
 The fixed-step order is: resolve frame edits and capture previous Transform → synchronize structure → FixedScripts/PrePhysics →
 apply queued deletions → synchronize structure/configuration and kinematic targets → consume queued controls and force/torque once →

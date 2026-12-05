@@ -11,6 +11,9 @@
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
+#include "Render/Terrain/TerrainRenderer.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Scene.h"
 
 #include <document.h>
@@ -26,6 +29,7 @@
 #include <cwctype>
 #include <deque>
 #include <fstream>
+#include <format>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -329,11 +333,55 @@ namespace Ailu
                         }
                     item.AddMember("scale", scale, item.GetAllocator());
                     item.AddMember("world_transform_dirty", transform != nullptr && transform->_world_dirty, item.GetAllocator());
+                    auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>();
+                    TerrainPhysicsStatus terrain;
+                    if (physics && physics->ReadTerrainStatus(entity, terrain))
+                    {
+                        Json status;
+                        status.SetObject();
+                        AddString(status, "state", TerrainDerivedStateName(terrain._state));
+                        AddString(status, "asset_guid", terrain._asset_guid.ToString());
+                        AddString(status, "cpu_hash", std::format("{:016x}", terrain._cpu_hash));
+                        AddString(status, "error", terrain._error);
+                        status.AddMember("asset_revision", terrain._asset_revision, status.GetAllocator());
+                        status.AddMember("applied_revision", terrain._applied_revision, status.GetAllocator());
+                        status.AddMember("instance_epoch", terrain._instance_epoch, status.GetAllocator());
+                        status.AddMember("applied_epoch", terrain._applied_epoch, status.GetAllocator());
+                        status.AddMember("tiles", terrain._tiles._tile_count, status.GetAllocator());
+                        status.AddMember("max_height_error", terrain._tiles._max_height_error, status.GetAllocator());
+                        rapidjson::Value value;
+                        value.CopyFrom(status, item.GetAllocator());
+                        item.AddMember("terrain_collision", value, item.GetAllocator());
+                    }
                     rapidjson::Value copied;
                     copied.CopyFrom(item, allocator);
                     entities.PushBack(copied, allocator);
                 }
             document.AddMember("entities", entities, allocator);
+            rapidjson::Value terrain_render(rapidjson::kArrayType);
+            auto *pipeline = Render::RenderPipeline::Instance();
+            auto *renderer = pipeline ? pipeline->GetRenderer() : nullptr;
+            if (renderer)
+                for (const auto &terrain : renderer->GetTerrainRuntimeStatuses())
+                {
+                    Json status;
+                    status.SetObject();
+                    AddString(status, "state", TerrainDerivedStateName(terrain._state));
+                    AddString(status, "asset_guid", terrain._asset_guid.ToString());
+                    AddString(status, "cpu_hash", std::format("{:016x}", terrain._cpu_hash));
+                    AddString(status, "error", terrain._error);
+                    status.AddMember("scene_identity", terrain._scene_identity, status.GetAllocator());
+                    status.AddMember("entity", terrain._entity_identity, status.GetAllocator());
+                    status.AddMember("asset_revision", terrain._asset_revision, status.GetAllocator());
+                    status.AddMember("ready_revision", terrain._ready_revision, status.GetAllocator());
+                    status.AddMember("recorded_revision", terrain._recorded_revision, status.GetAllocator());
+                    status.AddMember("recorded_view", terrain._recorded_view_id, status.GetAllocator());
+                    status.AddMember("patches", terrain._visible_patches, status.GetAllocator());
+                    rapidjson::Value value;
+                    value.CopyFrom(status, allocator);
+                    terrain_render.PushBack(value, allocator);
+                }
+            document.AddMember("terrain_render", terrain_render, allocator);
             WriteJson(_output / "snapshot.json", document);
         }
 
