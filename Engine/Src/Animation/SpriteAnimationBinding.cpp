@@ -25,7 +25,12 @@ namespace Ailu
         return binding != nullptr ? binding->_clip.get() : nullptr;
     }
 
-    bool SpriteAnimationBinding::Evaluate(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer)
+    void SpriteAnimationBinding::Evaluate(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer)
+    {
+        EvaluateBinding(evaluation, renderer);
+    }
+
+    bool SpriteAnimationBinding::EvaluateBinding(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer)
     {
         const ClipBinding *clip_binding = nullptr;
         const AnimationSample *dominant_sample = nullptr;
