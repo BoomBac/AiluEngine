@@ -62,7 +62,7 @@ def RunObservationChecks(request, run, manifest):
             arguments["observe_domains"] = ["physics"]
         started = Call("gameplay.start", arguments)
         report["runs"].append(started["run_id"])
-        Call("gameplay.input", {"action": "HarnessMove", "value": 1.0, "step": 1, "hold_steps": steps})
+        Call("gameplay.input", {"action": "HarnessMove", "value": {"type": "axis1d", "value": 1.0}, "step": 1, "hold_steps": steps})
         Call("gameplay.step", {"steps": steps})
         WaitSteps(steps)
         return Snapshot([force_guid, fixed_guid, moving_guid])

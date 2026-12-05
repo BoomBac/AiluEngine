@@ -1203,7 +1203,7 @@ namespace Ailu::Editor
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
                                                   "Near assertion requires finite dimension vector and positive tolerance<=1");
                 }
-                if (body != nullptr && body->at("applied").IsObject())
+                if (body != nullptr && body->at("configured").AsBool() && body->at("availability").AsString() == "available" && body->at("applied").IsObject())
                 {
                     const auto &applied = body->at("applied").AsObject();
                     actual = applied.at(kind == "pose_near" ? "position" : "linear_velocity");

@@ -457,6 +457,17 @@ namespace
               "unsupported authored2D geometry cannot masquerade as supported applied body");
         Check(unsupported_body.at("applied").AsObject().at("shapes").AsArray().size() == 1,
               "actual prior SDK geometry remains separate from new unsupported authored shape");
+        for (const char *kind: {"velocity_near", "pose_near"})
+        {
+            const auto &expected = unsupported_body.at("applied").AsObject().at(StringView(kind) == "velocity_near" ? "linear_velocity" : "position");
+            const auto assertion = AutomationPhysicsService::Assert(&scene, {{"kind", AutomationValue(kind)},
+                                                                             {"dimension", AutomationValue(2u)},
+                                                                             {"entity_guid", AutomationValue(scene.GetEntityGuid(entity).ToString())},
+                                                                             {"expected", expected},
+                                                                             {"tolerance", AutomationValue(0.001f)}});
+            Check(assertion._success && !assertion._data.AsObject().at("passed").AsBool(),
+                  "unsupported2D near assertion cannot pass merely by matching retained old SDK state");
+        }
         const auto epoch = physics->World().GetEpoch();
         physics->World().Shutdown();
         physics->World().Initialize();
