@@ -176,6 +176,80 @@ namespace
         }
         std::cout << "PASS wall_slide_steps_and_slope\n";
     }
+    void LowStepBaseline(Physics3DRuntime &runtime, const fs::path &output)
+    {
+        // Public CombatSandbox native geometry; no Scene, Lua, Animator, input smoothing or altered stair settings.
+        std::ofstream summary(output / "low-step-summary.json");
+        summary << std::setprecision(9) << "{\"tolerance_m\":0.08,\"expected_y\":0.2,\"cases\":[";
+        bool all_passed = true;
+        bool first_case = true;
+        for (const float speed: {1.0f, 2.0f})
+        {
+            Fixture fixture(runtime);
+            fixture.Box(1, {0, -0.5f, 0}, {10, 0.5f, 8});
+            fixture.Box(2, {1.5f, 0.1f, 2}, {0.5f, 0.1f, 0.6f});
+            fixture.Box(3, {4, 1.5f, 0}, {0.25f, 1.5f, 3});
+            fixture.Box(4, {0, 0.9f, -2.5f}, {0.5f, 0.9f, 0.5f}, true, 2);
+            fixture.Box(5, {1, 0.5f, 0}, {0.5f, 0.5f, 0.5f}, true, 3);
+            Physics3DCharacterDesc description;
+            description._pose._position = {0, 0.2f, 0};
+            description._user_data = 100;
+            description._layer = 1;
+            description._radius = 0.3f;
+            description._cylinder_half_height = 0.5f;
+            description._center = {0, 0.8f, 0};
+            description._step_height = 0.3f;
+            description._max_slope_degrees = 45;
+            description._gravity = 9.81f;
+            description._max_speed = 2;
+            description._jump_speed = 5;
+            Physics3DCharacterHandle character;
+            Require(fixture._world.CreateCharacter(description, character), "Low-step actual character configuration");
+            std::ofstream rows(output / (speed == 1 ? "low-step-speed1.csv" : "low-step-speed2.csv"));
+            rows << "step,intent_x,intent_z,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,normal_x,normal_y,normal_z,support_entity,blocked,contacts_available,contacts_"
+                    "truncated,trigger_count,updates\n";
+            rows << std::setprecision(9);
+            auto previous = fixture.Read(character);
+            Physics3DCharacterSnapshot approach;
+            bool complete = true;
+            for (uint32_t step = 1; step <= 150; ++step)
+            {
+                const Vector3f intent = step <= 60 ? Vector3f(0) : (step <= 90 ? Vector3f(0, 0, 2) : Vector3f(speed, 0, 0));
+                fixture.Tick(character, intent);
+                const auto current = fixture.Read(character);
+                const auto &position = current._description._pose._position;
+                const auto delta = position - previous._description._pose._position;
+                const auto &velocity = current._velocity;
+                rows << step << ',' << intent.x << ',' << intent.z << ',' << position.x << ',' << position.y << ',' << position.z << ',' << delta.x << ','
+                     << delta.y << ',' << delta.z << ',' << velocity.x << ',' << velocity.y << ',' << velocity.z << ','
+                     << static_cast<uint32_t>(current._ground_state) << ',' << current._ground_normal.x << ',' << current._ground_normal.y << ','
+                     << current._ground_normal.z << ',' << current._support_entity << ',' << current._blocked << ',' << current._contacts_available << ','
+                     << current._contacts_truncated << ',' << current._trigger_entities.size() << ',' << current._updates << '\n';
+                complete &= current._contacts_available && !current._contacts_truncated && current._updates == step;
+                if (step == 90)
+                {
+                    approach = current;
+                }
+                previous = current;
+            }
+            rows.close();
+            const auto &start = approach._description._pose._position;
+            const auto &position = previous._description._pose._position;
+            const bool baseline = std::abs(start.x) <= 0.08f && std::abs(start.y) <= 0.08f && std::abs(start.z - 2) <= 0.08f && approach.IsGrounded();
+            const bool passed = baseline && complete && std::abs(position.x - speed) <= 0.08f && std::abs(position.y - 0.2f) <= 0.08f &&
+                                std::abs(position.z - 2) <= 0.08f && previous.IsGrounded() && previous._support_entity == 2;
+            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"expected_x\":" << speed << ",\"x\":" << position.x
+                    << ",\"y\":" << position.y << ",\"z\":" << position.z << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y
+                    << ",\"support\":" << previous._support_entity << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false")
+                    << ",\"blocked\":" << (previous._blocked ? "true" : "false") << ",\"approach_baseline\":" << (baseline ? "true" : "false")
+                    << ",\"complete\":" << (complete ? "true" : "false") << ",\"passed\":" << (passed ? "true" : "false") << '}';
+            first_case = false;
+            all_passed &= passed;
+        }
+        summary << "]}\n";
+        summary.close();
+        Check(all_passed, "Locked low-step position/support oracle at one and two metres per second");
+    }
     void AirFilterMovement(Physics3DRuntime &runtime, const fs::path &output)
     {
         // Same geometry/filter/start/intent as the public fault replay, without Scene, Lua or renderer.
@@ -336,10 +410,11 @@ namespace
 }// namespace
 int main(int argc, char **argv)
 {
-    const bool focused = argc == 3 && std::string(argv[2]) == "air-filter";
+    const std::string mode = argc == 3 ? argv[2] : "";
+    const bool focused = mode == "air-filter" || mode == "low-step";
     if ((argc != 2 && !focused) || !fs::path(argv[1]).is_absolute() || fs::exists(argv[1]))
     {
-        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output> [air-filter]\n";
+        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output> [air-filter|low-step]\n";
         return 2;
     }
     fs::create_directories(argv[1]);
@@ -356,7 +431,14 @@ int main(int argc, char **argv)
             WallsStepsAndSlope(runtime);
             SensorsLayersAndLifetime(runtime);
         }
-        AirFilterMovement(runtime, fs::path(argv[1]));
+        if (mode != "low-step")
+        {
+            AirFilterMovement(runtime, fs::path(argv[1]));
+        }
+        if (mode != "air-filter")
+        {
+            LowStepBaseline(runtime, fs::path(argv[1]));
+        }
         Check(runtime.GetWorldCount() == 0, "All character Worlds released before runtime shutdown");
         Require(runtime.Shutdown(), "Runtime shutdown");
         Check(Physics3DRuntime::GetLiveSdkAllocationCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "SDK cleanup and no native assertion");
