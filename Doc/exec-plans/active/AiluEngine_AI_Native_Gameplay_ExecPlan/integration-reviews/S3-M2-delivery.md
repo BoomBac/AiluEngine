@@ -79,3 +79,19 @@ Preserve all previously documented qualifiers: nativepointprobe is not full Edit
 old beforehost SHA is reconstructed; Basic/Container AHT logs incomplete rather than invented; this review did not repeat visual inspection.
 **S3 M2 PASS, validation_context=approved_glue.** Owner may proceed to its M3 as explicitly requested by the user, with new shared requests still Integration-owned.
 Keep all19shared hunks out of domaincommits and preserve8patch provenance. No clean-head integration, jointCook/Player/E2E or S4 PASS is implied.
+
+## Shared run identity and safe-point correction · 2026-12-05
+
+Confirmed source defect: caller-supplied run_id can be reused after Stop, while the next clone can have the same Scene GUID, step and edit revision.
+The old four-field token is therefore insufficient. Preserve caller run_id (legacy MCP/E2E capture checks depend on it), add status.run_instance as a
+fresh opaque Guid string for every Start. New domain assertions and physics.query must require it; shared adapters strip it before domain calls.
+No ID-history registry. Legacy assertions and original run_id/capture fields retain their behavior; status/capture gain only additive identity metadata.
+
+New domain observation also rejects IsStepInProgress(): a PrePhysics/input callback can otherwise read last SDK state under an already incremented step.
+Session RuntimeScene remains usable by internal value-recording callbacks. Tick rejects recursive entry; RAII covers manual stepping; Stop does not clear
+that guard early. Start and service HandleStart reject a restart from the old step stack before input installation. No implicit Synchronize/Step.
+
+Required focused regressions: same caller run_id Stop/Start with equal old four fields rejects the old run_instance; fresh instance passes;
+actual PrePhysics/input callback sees new domain reads not_ready, and ordinary completed-step reads remain available.
+Original UI M2 PASS evidence is retained, but this new shared correctness addendum is NEEDS_SHARED_IDENTITY_FIX until its focused closure.
+Existing M3 source is preserved; one combined build is allowed, but M3 runtime/Cook/Player acceptance waits for this M2 correction.

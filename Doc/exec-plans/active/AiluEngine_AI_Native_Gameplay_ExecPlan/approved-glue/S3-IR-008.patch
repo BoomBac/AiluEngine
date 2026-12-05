@@ -1,0 +1,237 @@
+diff --git a/Engine/Inc/Gameplay/GameplayRunSession.h b/Engine/Inc/Gameplay/GameplayRunSession.h
+--- a/Engine/Inc/Gameplay/GameplayRunSession.h
++++ b/Engine/Inc/Gameplay/GameplayRunSession.h
+@@ -46,6 +46,7 @@
+     struct GameplayRunStatus
+     {
+         String _run_id;
++        String _run_instance;
+         EGameplayRunState _state = EGameplayRunState::kIdle;
+         u64 _step_index = 0u;
+         u64 _target_steps = 0u;
+@@ -126,6 +127,7 @@
+             return _status._state == EGameplayRunState::kRunning || _status._state == EGameplayRunState::kPaused;
+         }
+         [[nodiscard]] u64 CurrentStep() const { return _status._step_index; }
++        [[nodiscard]] bool IsStepInProgress() const { return _step_in_progress; }
+         [[nodiscard]] const GameplayRunConfig &Config() const { return _config; }
+         [[nodiscard]] const Vector<GameplayEvent> &Events() const { return _events; }
+         [[nodiscard]] bool EventsTruncated() const { return _events_truncated; }
+@@ -163,6 +165,7 @@
+         bool _automatic_scene_was_enabled = true;
+         bool _device_polling_was_enabled = true;
+         bool _events_truncated = false;
++        bool _step_in_progress = false;
+         u64 _next_run_serial = 1u;
+         u64 _next_event_sequence = 1u;
+     };
+diff --git a/Engine/Src/Gameplay/GameplayRunSession.cpp b/Engine/Src/Gameplay/GameplayRunSession.cpp
+--- a/Engine/Src/Gameplay/GameplayRunSession.cpp
++++ b/Engine/Src/Gameplay/GameplayRunSession.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "Framework/Common/Application.h"
+ #include "Framework/Common/Log.h"
++#include "Framework/Math/Guid.h"
+ #include "Framework/Script/ScriptSystem.h"
+ #include "Input/InputSystem.h"
+ #include "Physics/2D/Physics2DSystem.h"
+@@ -97,6 +98,11 @@
+ 
+     bool GameplayRunSession::Start(const GameplayRunConfig &config, String &error)
+     {
++        if (_step_in_progress)
++        {
++            error = "a gameplay step is still in progress";
++            return false;
++        }
+         if (HasActiveRun())
+         {
+             error = "a gameplay run is already active";
+@@ -140,6 +146,7 @@
+             _config._run_id = std::format("gameplay_{}", _next_run_serial++);
+ 
+         _status = {};
++        _status._run_instance = Guid::Generate().ToString();
+         _status._run_id = _config._run_id;
+         _status._fixed_delta_time = _config._fixed_delta_time;
+         _status._seed = _config._seed;
+@@ -354,6 +361,10 @@
+ 
+     void GameplayRunSession::Tick()
+     {
++        if (_step_in_progress)
++        {
++            return;
++        }
+         if (HasActiveRun() && RuntimeScene() == nullptr)
+         {
+             Fail("scene_identity_mismatch", "the runtime scene for this run is no longer active");
+@@ -364,6 +375,12 @@
+             return;
+         }
+ 
++        struct StepScope
++        {
++            bool &_active;
++            ~StepScope() { _active = false; }
++        } step_scope{_step_in_progress};
++        _step_in_progress = true;
+         try
+         {
+             Application &application = Application::Get();
+diff --git a/Editor/Src/Automation/AutomationGameplayService.cpp b/Editor/Src/Automation/AutomationGameplayService.cpp
+--- a/Editor/Src/Automation/AutomationGameplayService.cpp
++++ b/Editor/Src/Automation/AutomationGameplayService.cpp
+@@ -259,11 +259,12 @@
+                 AutomationMethodDesc desc;
+                 desc._name = "gameplay.assert";
+                 desc._description =
+-                    "Evaluate legacy and typed UI assertions. UI assertions require matching run_id, scene_guid and step_index.";
++                    "Evaluate legacy and typed UI assertions. UI assertions require matching run_instance, run_id, scene_guid and step_index.";
+                 desc._permission = EAutomationPermission::kReadOnly;
+                 AutomationParamDesc &assertions = desc._input_schema.AddParam("assertions", "Assertion objects.", EAutomationValueType::kObject, true, true);
+                 assertions.AddField("type", "Assertion type.", EAutomationValueType::kString, true);
+                 assertions.AddField("run_id", "Required for UI assertions; the active run id.", EAutomationValueType::kString);
++                assertions.AddField("run_instance", "Required for UI assertions; the unique active run instance.", EAutomationValueType::kString);
+                 assertions.AddField("scene_guid", "Required for UI assertions; the active run scene GUID.", EAutomationValueType::kGuid);
+                 assertions.AddField("scene_revision", "Required for UI assertions; the current status Scene revision.", EAutomationValueType::kInteger);
+                 assertions.AddField("step_index", "Required for UI assertions; the exact current fixed step, including zero.",
+@@ -482,6 +483,7 @@
+             const auto *runtime_scene = _session.RuntimeScene();
+             AutomationObject result;
+             result.emplace("run_id", AutomationValue(status._run_id));
++            result.emplace("run_instance", AutomationValue(status._run_instance));
+             result.emplace("state", AutomationValue(StateText(status._state)));
+             result.emplace("active", AutomationValue(_session.HasActiveRun()));
+             result.emplace("step_index", AutomationValue(status._step_index));
+@@ -502,6 +504,8 @@
+ 
+         AutomationResult AutomationGameplayService::HandleStart(EditorAutomationContext &, const AutomationObject &arguments)
+         {
++            if (_session.IsStepInProgress())
++                return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "a gameplay step is still in progress");
+             if (_session.HasActiveRun())
+                 return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "a gameplay run is already active");
+             GameplayRunConfig config;
+@@ -671,6 +675,10 @@
+                 }
+                 ui_arguments.emplace("widget_handles", handles->second);
+             }
++            if (include_ui && _session.IsStepInProgress())
++            {
++                return AutomationResult::Fail("not_ready", "UI snapshot is unavailable while a gameplay step is in progress");
++            }
+             u32 max_entities = 64u;
+             if (const auto it = arguments.find("max_entities"); it != arguments.end() && it->second.IsInt())
+                 max_entities = static_cast<u32>(std::clamp<i64>(it->second.AsInt(), 1, 128));
+@@ -844,6 +852,11 @@
+                 const String type = type_it != assertion.end() ? type_it->second.AsString() : String{};
+                 if (IsUIAssertion(type))
+                 {
++                    if (_session.IsStepInProgress())
++                    {
++                        add_ui_failure(index, type, "not_ready", "UI assertion is unavailable while a gameplay step is in progress");
++                        continue;
++                    }
+                     const SceneManagement::Scene *runtime_scene = _session.RuntimeScene();
+                     if (runtime_scene == nullptr)
+                     {
+@@ -851,18 +864,20 @@
+                         continue;
+                     }
+                     const auto run_id = assertion.find("run_id");
++                    const auto run_instance = assertion.find("run_instance");
+                     const auto scene_guid = assertion.find("scene_guid");
+                     const auto step = assertion.find("step_index");
+-                    if (run_id == assertion.end() || !run_id->second.IsString() || scene_guid == assertion.end() || !scene_guid->second.IsString() ||
++                    if (run_id == assertion.end() || !run_id->second.IsString() || run_instance == assertion.end() || !run_instance->second.IsString() ||
++                        run_instance->second.AsString().empty() || scene_guid == assertion.end() || !scene_guid->second.IsString() ||
+                         step == assertion.end() || !step->second.IsInt() || step->second.AsInt() < 0 || !Guid(scene_guid->second.AsString()).IsValid())
+                     {
+-                        add_ui_failure(index, type, "invalid_argument", "UI assertions require run_id, scene_guid and integer step_index");
++                        add_ui_failure(index, type, "invalid_argument", "UI assertions require run_instance, run_id, scene_guid and integer step_index");
+                         continue;
+                     }
+-                    if (run_id->second.AsString() != _session.Status()._run_id || Guid(scene_guid->second.AsString()) != runtime_scene->AssetGuid() ||
+-                        step->second.AsUInt() != _session.CurrentStep())
+-                    {
+-                        add_ui_failure(index, type, "stale_state", "assertion identity does not match the active run, scene and step");
++                    if (run_instance->second.AsString() != _session.Status()._run_instance || run_id->second.AsString() != _session.Status()._run_id ||
++                        Guid(scene_guid->second.AsString()) != runtime_scene->AssetGuid() || step->second.AsUInt() != _session.CurrentStep())
++                    {
++                        add_ui_failure(index, type, "stale_state", "assertion identity does not match the active run instance, scene and step");
+                         continue;
+                     }
+                     if (type == "ui_event_occurred" && !_session.IsUIObservationEnabled())
+@@ -1040,9 +1055,14 @@
+                 (String(key) == "width" ? options._width : options._height) = static_cast<u32>(it->second.AsInt());
+             }
+             options._run_id = _session.Status()._run_id;
++            options._run_instance = _session.Status()._run_instance;
+             options._gameplay_step = _session.CurrentStep();
+             if (const auto handles = arguments.find("widget_handles"); handles != arguments.end())
+             {
++                if (_session.IsStepInProgress())
++                {
++                    return AutomationResult::Fail("not_ready", "UI capture is unavailable while a gameplay step is in progress");
++                }
+                 if (options._view_kind != ViewCaptureService::EViewKind::kGame || !handles->second.IsArray() ||
+                     handles->second.AsArray().empty() || handles->second.AsArray().size() > 128u)
+                 {
+@@ -1078,13 +1098,15 @@
+                 }
+                 GameplayRunSession *session = &_session;
+                 options._include_ui_metadata = true;
+-                options._ui_source_valid = [weak_run, session, runtime_scene, run_id = options._run_id, step = options._gameplay_step]()
++                options._ui_source_valid = [weak_run, session, runtime_scene, run_id = options._run_id,
++                    run_instance = options._run_instance, step = options._gameplay_step]()
+                 {
+                     if (weak_run.expired())
+                     {
+                         return false;
+                     }
+-                    return session->Status()._run_id == run_id && session->CurrentStep() == step && session->RuntimeScene() == runtime_scene;
++                    return !session->IsStepInProgress() && session->Status()._run_instance == run_instance && session->Status()._run_id == run_id &&
++                        session->CurrentStep() == step && session->RuntimeScene() == runtime_scene;
+                 };
+             }
+             AutomationResult result = _view_capture->Request(options);
+diff --git a/Editor/Inc/Automation/ViewCaptureService.h b/Editor/Inc/Automation/ViewCaptureService.h
+--- a/Editor/Inc/Automation/ViewCaptureService.h
++++ b/Editor/Inc/Automation/ViewCaptureService.h
+@@ -45,6 +45,7 @@
+                 u32 _width = 0u;
+                 u32 _height = 0u;
+                 String _run_id;
++                String _run_instance;
+                 u64 _gameplay_step = 0u;
+                 bool _include_ui_metadata = false;
+                 Vector<UI::GameUIHandle> _widget_handles;
+@@ -90,6 +91,7 @@
+                 u64 _scene_revision = 0u;
+                 String _scene_guid;
+                 String _run_id;
++                String _run_instance;
+                 u64 _gameplay_step = 0u;
+                 Vector3f _camera_position = Vector3f::kZero;
+                 Vector3f _camera_forward = Vector3f::kForward;
+diff --git a/Editor/Src/Automation/ViewCaptureService.cpp b/Editor/Src/Automation/ViewCaptureService.cpp
+--- a/Editor/Src/Automation/ViewCaptureService.cpp
++++ b/Editor/Src/Automation/ViewCaptureService.cpp
+@@ -228,6 +228,7 @@
+             job._requested_width = options._width;
+             job._requested_height = options._height;
+             job._run_id = options._run_id;
++            job._run_instance = options._run_instance;
+             job._gameplay_step = options._gameplay_step;
+             job._request_frame = Application::Get().GetFrameCount();
+ 
+@@ -874,6 +875,7 @@
+             result.emplace("scene_guid", AutomationValue(job._scene_guid));
+             result.emplace("scene_revision", AutomationValue(job._scene_revision));
+             result.emplace("run_id", AutomationValue(job._run_id));
++            result.emplace("run_instance", AutomationValue(job._run_instance));
+             result.emplace("gameplay_step", AutomationValue(job._gameplay_step));
+             result.emplace("camera_position", AutomationValue(AutomationArray{
+                 AutomationValue(static_cast<f64>(job._camera_position.x)),
