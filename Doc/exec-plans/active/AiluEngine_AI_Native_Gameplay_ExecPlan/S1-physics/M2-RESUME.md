@@ -8,11 +8,11 @@ This file is the current M2 resume entry; preserve historical M1 HANDOFF.md and 
 
 ## Current Milestone / Target Outcome
 
-**M2 REVIEW_PENDING / NOT PASS — required owner Debug, CPU, hidden Session and public MCP evidence complete; final Integration review pending.**
-Test checkpoint9755b8adef91f6306ab85b997f83877935fc1e41; built/runtime source592d57af7dc1a6141e81f0b7b5a0ad29d32fde54.
-Approved shared62feb0900a714aef52eeaf92b8d830dc088ce906 applied -x with exact9blobs and dirty preserved. No temporary glue.
-Successor Integration01a24516-f763-7c92-af0b-d8528084f452 is active. M3 NOT_STARTED; all own resources released.
-Earlier source-only checkpoints below are historical; the final owner validation section and receipt supersede their pending states.
+**M2 PASS — final Integration approval b291e269353445962fd4c930d24f7e7c82bcb498. M3 NOT_STARTED.**
+Accepted deliveryf3e0a0d06e92cbb2b9473f0b30dade62eecc7392; compiled/runtime source592d57af, publictest9755b8ad, approvedshared62feb090→local592d57af.
+All required owner evidence and independent finalreview passed. DirtyM1docs/presets retained, all resources released.
+This chat's current explicitly authorized phase M2 is complete; do not read/startM3 without the next user phase instruction.
+Earlier source-only/reviewpending records below are historical; the finalPASS section supersedes them.
 
 ## Baseline / Workspace identity
 
@@ -142,3 +142,16 @@ Editor SHA2569c2863240d28318316067410437f7f5ee538a35d3ad8bb9535bccba93842a8c0.
 This is scoped newM2 Debug/native/MCP evidence; historical0f SOURCE_EQUIVALENT_NOT_BINARY_IDENTICAL is not reused forM2.
 No repeatdefaultDebug/463/84/13/M1visual/capture/Cook/Player/S4claim. Missing2Duserdata branch is explicitly source-reviewed NOT_RUN;
 actualdestroyedshape-loss runtime oracle passed. FinalIntegrationgate required; do not startM3.
+
+
+## Final Integration M2 gate — 2026-12-05 HKT — PASS
+
+**M2 PASS, validation_context=approved_shared_commit.** Approval commit b291e269353445962fd4c930d24f7e7c82bcb498,
+Integration integration-reviews/S1-M2.md final section. Accepted delivery f3e0a0d06e92cbb2b9473f0b30dade62eecc7392;
+compiled/runtime source592d57af7dc1a6141e81f0b7b5a0ad29d32fde54; publicdriver9755b8adef91f6306ab85b997f83877935fc1e41;
+shared origin62feb0900a714aef52eeaf92b8d830dc088ce906. Independent review checked24source/8binary/13receipt/3MCP lifecycles,
+9sharedblobs, actualsavedMain/sessionabsent/index/managed. Exact independent receipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s1-m2-final-review-20261205-01/receipt.json.
+All evidence limits and historical FAILs above remain. No binaryidentity, visual/capture/Cook/Player/S4 expansion.
+All own resources released; no new tests/build after review. This final documentation update does not change compiled/runtime context.
+M3 dependency gate is cleared, but M3 remains NOT_STARTED and its document has not been loaded in this chat.
+The current direct user authorization explicitly names M2; this delivery concludes that phase. A subsequent user phase instruction may resume M3.

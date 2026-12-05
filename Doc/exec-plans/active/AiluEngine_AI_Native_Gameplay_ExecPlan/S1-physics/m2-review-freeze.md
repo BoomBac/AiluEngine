@@ -2,7 +2,7 @@
 
 ## Purpose / Scope / Non-goals
 
-Submit complete scoped ownerM2 evidence for Integration final review. M1 PASS; M2 REVIEW_PENDING; M3 NOT_STARTED.
+Submit complete scoped ownerM2 evidence for Integration final review. M1 PASS; M2 PASS by final Integration approval; M3 NOT_STARTED.
 No S4/Cook/Player, capture, image/visual claim or computer-use. Current source and exact evidence are separate from private combination PASS.
 
 ## Architecture Constraints / Baseline / Relevant Files
@@ -14,7 +14,7 @@ Documentation checkpoints do not create a new compiled/runtime context. All bina
 
 ## Milestones / Current Milestone / Target Outcome
 
-Required implementation and ownervalidation complete. Only explicit Integration finalM2gate remains; do not read or implementM3.
+Required implementation and ownervalidation complete. Integration finalM2gate is PASS; this chat has not read or startedM3.
 Finalreview must match source/binary/lifecycle/strongidentity receipts in validation_context=approved_shared_commit.
 
 ## Progress / Validation
@@ -42,7 +42,7 @@ No productionfix/recompile resolved that testfailure. Scene default0.05damping i
 
 ## Known Follow-ups / Outcomes
 
-Only finalIntegrationgate remains. Missing2Duserdata branch source-review-only NOT_RUN is explicitly accepted; realdestroyedshape-loss oracle passed.
+FinalIntegrationgate is PASS; no M2 work remains. Missing2Duserdata branch source-review-only NOT_RUN is explicitly accepted; realdestroyedshape-loss oracle passed.
 HistoricalM1binaryqualification remains and is not reused to claim M2binaryidentity. Unaffected M1 evidence stays in originalcontext.
 All ownedresources released. Preserve originaldirty M1docs/progress/integrationrequest/presets outside this scopedM2documentationcommit.
 
@@ -52,3 +52,16 @@ ReadAGENTS/README/progress/currentm2; verify actualHEAD/dirty/index/manifests an
 F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m2-approved-shared-20261205T074532Z/final-review-freeze.json and publicreceipts
 F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m2-live-20261205T0754522133. No newtest/build/Editor absent a realfailure/sourcechange.
 Obtain finalIntegrationgate, record it, and stop atM2 under currentuser scope. Do not independentlystartM3.
+
+
+## Final Integration M2 gate — 2026-12-05 HKT — PASS
+
+**M2 PASS, validation_context=approved_shared_commit.** Approval commit b291e269353445962fd4c930d24f7e7c82bcb498,
+Integration integration-reviews/S1-M2.md final section. Accepted delivery f3e0a0d06e92cbb2b9473f0b30dade62eecc7392;
+compiled/runtime source592d57af7dc1a6141e81f0b7b5a0ad29d32fde54; publicdriver9755b8adef91f6306ab85b997f83877935fc1e41;
+shared origin62feb0900a714aef52eeaf92b8d830dc088ce906. Independent review checked24source/8binary/13receipt/3MCP lifecycles,
+9sharedblobs, actualsavedMain/sessionabsent/index/managed. Exact independent receipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s1-m2-final-review-20261205-01/receipt.json.
+All evidence limits and historical FAILs above remain. No binaryidentity, visual/capture/Cook/Player/S4 expansion.
+All own resources released; no new tests/build after review. This final documentation update does not change compiled/runtime context.
+M3 dependency gate is cleared, but M3 remains NOT_STARTED and its document has not been loaded in this chat.
+The current direct user authorization explicitly names M2; this delivery concludes that phase. A subsequent user phase instruction may resume M3.
