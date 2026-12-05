@@ -768,14 +768,8 @@ namespace Ailu::ECS
                 if (!_entities.contains(runtime_iter->first))
                 {
                     const Entity entity = runtime_iter->first;
-                    _animation_instances.Destroy(runtime_iter->second._instance);
-                    _controllers.erase(entity);
-                    _controller_assets.erase(entity);
-                    _controller_ids.erase(entity);
-                    _blend_space_assets.erase(entity);
-                    _sprite_bindings.erase(entity);
-                    _pending_commands.erase(entity);
-                    runtime_iter = _animator_runtimes.erase(runtime_iter);
+                    ++runtime_iter;
+                    RetireAnimatorRuntime(entity);
                 }
                 else
                     ++runtime_iter;
@@ -1024,8 +1018,26 @@ namespace Ailu::ECS
         return out;
     }
 
+    void AnimationSystem::RetireAnimatorRuntime(Entity entity)
+    {
+        if (const auto runtime = _animator_runtimes.find(entity); runtime != _animator_runtimes.end())
+        {
+            _animation_instances.Destroy(runtime->second._instance);
+            _animator_runtimes.erase(runtime);
+        }
+        _controllers.erase(entity);
+        _controller_assets.erase(entity);
+        _controller_ids.erase(entity);
+        _blend_space_assets.erase(entity);
+        _sprite_bindings.erase(entity);
+        _failed_direct_clips.erase(entity);
+        _pending_commands.erase(entity);
+    }
+
     void AnimationSystem::OnPushEntity(Entity entity)
     {
+        // Signature insertion also covers remove/re-add before another Update: no old instance or commands may survive.
+        RetireAnimatorRuntime(entity);
         _pending_commands[entity];
     }
 

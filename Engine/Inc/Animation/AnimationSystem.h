@@ -77,6 +77,7 @@ namespace Ailu
             };
 
             void QueueCommand(Entity entity, ParameterCommand command);
+            void RetireAnimatorRuntime(Entity entity);
             void ApplyCommands(Entity entity, AnimationInstance &instance, AnimatorComponent &animator,
                                const AnimationControllerAsset &controller_asset, bool observe);
             Ref<const AnimationClip> ResolveClipSnapshot(const Guid &clip_id);

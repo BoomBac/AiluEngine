@@ -352,6 +352,17 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         typed.Tick();
         Check(typed.Snapshot()._parameters[2u]._int_value == 7 && typed.Snapshot()._diagnostics.empty(),
             "correct native parameter command repairs the injected control fault");
+        Actor restarted(assets._controller, false);
+        restarted.Tick(2u);
+        restarted._system->SetTrigger(restarted._entity, assets._trigger);
+        auto &restart_registry = restarted._scene->GetRegister();
+        restart_registry.RemoveComponent<ECS::AnimatorComponent>(restarted._entity);
+        restart_registry.AddComponent<ECS::AnimatorComponent>(restarted._entity)._controller = assets._controller;
+        Check(!restarted.Snapshot()._available && restarted.Snapshot()._pending_commands == 0u,
+            "same-entity Animator remove/re-add invalidates old evaluation and unconsumed trigger before Update");
+        restarted.Tick();
+        Check(restarted.Snapshot()._current_state == "Idle" && restarted.Snapshot()._next_state.empty() && Near(restarted.Snapshot()._state_seconds, kStep),
+            "replacement Animator starts fresh even when removed and re-added between updates");
         Actor direct(assets._idle, true);
         direct.Tick(130u);
         auto state = direct.Snapshot();
