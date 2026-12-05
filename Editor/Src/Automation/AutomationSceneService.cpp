@@ -380,6 +380,29 @@ namespace Ailu
             }
             {
                 AutomationMethodDesc desc;
+                desc._name = "reflection.get_type_schema";
+                desc._description = "Describe public Automation properties of a registered component or reflected type; no instance values or mutation.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("type_name", "Stable dot-separated or reflected C++ type name.", EAutomationValueType::kString, true);
+                registry.Register("reflection.get_type_schema", std::move(desc),
+                                  [](EditorAutomationContext &, const AutomationObject &arguments)
+                                  {
+                                      const String stable_type = NormalizeTypeName(arguments.at("type_name").AsString());
+                                      if (arguments.size() != 1u || stable_type.empty() || stable_type.size() > 256u)
+                                      {
+                                          return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                                        "type_name must be nonempty, at most 256 bytes and the only argument");
+                                      }
+                                      const auto *adapter = AutomationAdapterRegistry::Get().Resolve(stable_type);
+                                      if (adapter == nullptr)
+                                      {
+                                          return AutomationResult::Fail(AutomationErrors::kInvalidType, "type has no public Automation adapter");
+                                      }
+                                      return adapter->Describe(stable_type);
+                                  });
+            }
+            {
+                AutomationMethodDesc desc;
                 desc._name = "scene.query_entities";
                 desc._description = "Query entities in the active scene by name, required components and hierarchy path.";
                 desc._permission = EAutomationPermission::kReadOnly;

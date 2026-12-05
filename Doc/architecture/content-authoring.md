@@ -282,3 +282,12 @@ Placement history binds the original Scene weak lifetime, instance and registere
 MCP failed-tool responses retain the existing first text/isError envelope and additionally expose `structuredContent.error` and numeric `request_id`. The full native error, including nested diagnostics and rollback details, is cloned into that object; permissions and Automation schema version are unchanged.
 
 Failed synchronous transaction execution uses the command Rollback path before returning to update/render. Creation rollback discards only its own unpublished leaf after all later children restore; ordinary Undo and later recovery keep normal deferred deletion. Complete rollback restores both Scene edit revision and the same linked Asset revision (without rewinding saved/next revision). Structural invalidation and GPU-scene dirty remain active. Unrelated pending deletions are never drained. Recipe preserves transaction diagnostics in error.details, including transaction rollback_failures, and reports its separate asset rollback in asset_rollback_failures; any asset rollback failure clears state_restored.
+
+
+### Public property discovery
+
+`reflection.get_type_schema {type_name}` returns the existing Automation adapter Describe result for a registered component or
+reflected type. Component metadata remains owned by ComponentDescriptorRegistry; other reflected types use GenericReflectionAdapter.
+The endpoint returns public property paths/value types/enums/editability without reading an instance or changing Scene/asset state.
+Stable dot names and C++ names normalize through the existing helper; unknown types reject. C# MCP tools/list exposes the same registry
+method automatically. A schema describes available property support; it does not prove a specific runtime binding is valid.

@@ -14,6 +14,7 @@ namespace Ailu
         //   editor.set_scene_camera
         //   scene.query_entities
         //   scene.inspect_entity
+        //   reflection.get_type_schema
         class AutomationSceneService final : public NonCopyable
         {
         public:
