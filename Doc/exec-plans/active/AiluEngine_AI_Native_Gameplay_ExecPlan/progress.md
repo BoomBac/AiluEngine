@@ -242,3 +242,8 @@ Next: complete real hidden Session fixture under wrapper, publish exact S1/S2 sh
 ### Manual Session reload correction / S3 IR010
 
 Real hidden Session PASS88/7cases naturalexit0 atba6748b0, no render/capture/MCP. UI public03 independently exposed omitted ScriptSystem::Tick in manual harness. Source-only twelfth exact glue approved in integration-reviews/S3-IR-010.md; owner application/build/runtime pending. Common correction added to root/private and both unissued shared variants; no domain source edited. Pre-fix receipts stay distinct; S1/S2 M2 and UI M3 remain NOT_PASS.
+
+
+### S1/S2 independent shared source released
+
+S1 shared62feb0900a714aef52eeaf92b8d830dc088ce906(parentb6f34113), S2 shared07155439a872e1e42fcd7f4ed25ba46d50991a45(parent0c9faa0f) APPROVED_FOR_APPLICATION_AND_VALIDATION, shared-commit route only. Exact9/8paths/provenance/retention refs/remaining owner checks in S1-M2.md/S2-M2.md. Private bdab0639 final common correction build PASS; actual hidden Session fresh88/7cases exit0 PASS. Standalone variants NOT_BUILT/NOT_RUN; S1/S2 M2 still NOT_PASS and M3 HELD. UI IR010 application reported exact post hash; owner new build/public runtime and domain Cook/Player pending. S4 NOT_STARTED.
