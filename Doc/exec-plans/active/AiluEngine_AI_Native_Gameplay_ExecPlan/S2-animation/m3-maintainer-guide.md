@@ -2,11 +2,11 @@
 
 ## Scope and current evidence
 
-Current gate: owner validation COMPLETE, Integration M3 gate PENDING. CompiledHEAD3b6d832e; final acceptance updates are documentation only.
+Current gate: M3 PASS approved_shared_commit byIntegration04e80bc3/e293588f. CompiledHEAD3b6d832e; final acceptance updates are documentation only.
 NativeTrim86 remains in original169/Engine9486context; currentAdapter149 and actualfresh/cold/publicroots/Cook use final3b6d binary context.
 Actual55PNG/11sets have numerical/pixel and separate native-image review; actualCook02 covers5Clips/Mesh/Skeleton from the saved project.
 All validation ran in background and normal finalprocesses exited/restored their ownruntime/session. Originalfailures including05crash remain.
-See m3-acceptance.md for full evidence/context/limitations and M3-HANDOFF.md for resume. No more feature/test extension before finalreview.
+See m3-acceptance.md for full evidence/context/limitations and M3-HANDOFF.md for resume. No more feature/test extension; owner holds delivery for formal cross-domain integration.
 
 ## Public entrypoints
 

@@ -2,15 +2,18 @@
 
 ## Current Milestone
 
-**M3 · OWNER_VALIDATED / INTEGRATION_REVIEW_PENDING (2026-12-05). M1/M2 PASS; formal M3 gate pending.**
+**M3 · PASS (approved_shared_commit), 2026-12-05. M1/M2/M3 all formally accepted.**
+Integration gate04e80bc3597fcd18ecd9e229cb3b7afe10ef88f4, synchronized bye293588f1567d3a2fffef02afcb3b9f5830cf517;
+independentreceipt F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s2-m3-final-review-20261205-01/receipt.json accepts7ada9483/compiled3b6d.
 Compiled source:3b6d832e61516addc986ad47afa62a9df6c18a50. Current HEAD is a documentation-only descendant; exact current HEAD and doc hashes are in
-m3/local-20261205-01/final-owner-freeze-01.json + final-docs-addendum-01.json. No Engine/Editor/Test changes after that compiled checkpoint.
+m3/local-20261205-01/final-owner-freeze-01.json + final-docs-addendum-01.json, with finalgate statusdocs in final-docs-addendum-02.json.
+No Engine/Editor/Test changes after that compiled checkpoint.
 Current handoff:[M3-HANDOFF.md](M3-HANDOFF.md); acceptance:[m3-acceptance.md](m3-acceptance.md). Original HANDOFF.md/M2 handoffs remain historical.
 Shared d814/16948878, d9ed/3706d4b3 and430/a988ca01 were approved and applied-x, with10unique postimages verified. Managed presets dirty/unstaged; index empty.
 Owner Debug, affectedAdapter149, actualfresh/cold publicMCP,55nativePNG numerical/pixel/visual review, publicpackagingroots and realprojectCook allPASS.
 OriginalTrim86 reuses169/Engine9486 context. Exact source/binary contexts and all historical failures remain separated below and in acceptance.
 All acceptance starts in background via CREATE_NO_WINDOW+hidden-compat+wrapper locks. CPU/GPU/Desktop released; no owner native/session remains.
-No more implementation/build/Editor or broad old suite is needed. Await Integration finalM3 review, then only statusdocs/notify and stop. S4 not started.
+No more S2 implementation/build/Editor or broad old suite is needed. Stop owner expansion and hold delivery. Integration is beginning formal S4-M1 branch integration; no S4 PASS is claimed.
 
 ## Progress
 
@@ -18,7 +21,7 @@ No more implementation/build/Editor or broad old suite is needed. Await Integrat
 | --- | --- | --- |
 | M1 | Clip/Controller/BlendSpace authoring, patch, validation and Animator binding | PASS (approved_shared_commit); Integration451f71ca; old failures preserved |
 | M2 | Runtime observation, events and assertions | PASS approved_shared_commit; Integration5a3285a1 accepts085b08a2 / compiled2ec26656 / shared07155439 |
-| M3 | Preview/domain loop | OWNER_VALIDATED / INTEGRATION_REVIEW_PENDING; Debug/Adapter149/fresh+cold/55PNG+visual/publicroots/Cook60 PASS; formal gate pending |
+| M3 | Preview/domain loop | PASS approved_shared_commit; Integration04e80bc3/e293588f accepts7ada9483 / compiled3b6d; exact contexts preserved |
 
 Branch: `codex/ai-peripheral/ai-native-gameplay-20261204/native-animation`.
 S0 release `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; suite baseline ef805796 and required fix005b8850 are ancestors, never reset targets.
@@ -37,7 +40,7 @@ Latest own M2 Engine/Editor/Test freeze: `2ec266560bb29ce227c44862aa3949c8959d58
 | ActualprojectCook |02 PASS60checks/17packagenodes+payloads/5typedClip/1Mesh/1Skeleton; actualpublicprofileConfig55ff5ee7. |
 | Nativevisual |11sets/55PNG; independentpose/pixel/manifest/hash/C#bytes plus all11sheetvisualreview PASS for this scoped fixture. |
 
-No active owner blocker remains; formal Integration M3 acceptance is pending. Gate request, final-owner-freeze-01 + final-docs-addendum-01 and M3-HANDOFF are the current entrypoints.
+No active owner blocker remains; formal Integration M3 acceptance is PASS. final-owner-freeze-01 + docs-addendum-01/02, final acceptance and M3-HANDOFF are current.
 ColdSprite PNG is not promised byte-identical to fresh, but unchanged originalcolor/area42.041%/frame/time/camera/visual criteria pass;3D hashes match.
 Known limits: authorizedYBot/proceduralSprite only, conservative3Dframing, no generalized retargeting/performance/lighting/Player/S4 claim.
 
@@ -130,9 +133,9 @@ S2-IR-009 records the subsequent read-only diagnosis and required owner repair/v
 
 ## Next Step
 
-1. Integration independently reviews final-owner-freeze-01 + final-docs-addendum-01, current acceptance and the completed background public/Cook evidence; issue formal M3 gate.
-2. Do not build/test/launch Editor again for completed owner checks. Preserve original failures and managed presets; no source/shared edits or S4.
-3. After gate, update only owner statusdocs and notify Integration, then stop expansion.
+1. M3 gate PASS is recorded; notify Integration of the final docs-only HEAD and hold delivery for formal integration.
+2. Do not build/test/launch Editor again for completed owner checks. Preserve original failures and managed presets; no owner source/shared edits.
+3. Wait for the coordinator's formal integration result. Cross-domain S4/Player/joint E2E are not owner M3 work or an S4 PASS.
 
 ### Historical M1 next-step snapshot (superseded)
 
@@ -541,3 +544,11 @@ IR010 origin07155439 is approved by8e5499d5 and applied-x as2ec26656; exact-tree
 Owner Debug/native84/adapter55/animation16/Script13 and actual C# MCP PASS at2ec26656; final Integration gate PASS by5a3285a1.
 Do not duplicate shared application, successful build or unaffected tests without new cause.
 Existing HANDOFF and all M1 evidence remain historical and unchanged. Current M2 implementation state is recorded below, not inferred from M1 receipts.
+
+
+## Final M3 gate recorded / owner stopped
+
+Integration04e80bc3 + e293588f formallyPASS approved_shared_commit, accepting7ada9483/compiled3b6d via independentfinal-review receipt.
+34source/10shared/7binary/465artifacts/55PNG/24Assets and actual public/Cook results independently matched. All earlierFAIL/contexts stayhistorical.
+Only thesefinalstatusdocs change; final-docs-addendum-02.json binds latestHEAD and no product/binary/shared drift. No new native/build/test.
+S2 M1/M2/M3 complete; owner stops expansion and waits for coordinator formal S4-M1 integration. This is not an S4/Player/joint E2E PASS.

@@ -32,7 +32,7 @@ Contact Sheet 可由测试/CLI 在已捕获 PNG 上拼接并添加时间标签�
 
 ## Validation / Acceptance Criteria
 
-Owner evidence complete; formal Integration M3 gate remains pending. See m3-acceptance.md for exact receipts, contexts and limitations.
+Owner evidence complete; formal Integration M3 PASS approved_shared_commit by04e80bc3/e293588f. See m3-acceptance.md for exact receipts, contexts and limitations.
 
 - [x] 已有动画素材查询/导入和裁剪成功，正确保留时长、边界 pose、事件、skeleton/root motion；无效范围/不支持输入不会改源资产或留下半产物。
 - [x] 2D/3D 多时间采样真实 capture，PNG 与实际 sample time/asset revision/request id 对应，预览关闭释放资源；CPU pose/frame oracle PASS，截图独立视觉核对 PASS。

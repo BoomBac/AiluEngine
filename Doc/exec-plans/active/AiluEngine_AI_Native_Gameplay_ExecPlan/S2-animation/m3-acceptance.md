@@ -1,12 +1,13 @@
-# S2 M3 owner acceptance / Integration gate request
+# S2 M3 owner acceptance / approved gate
 
 ## Outcome and source context
 
-Owner validation COMPLETE; formal Integration M3 gate PENDING. No more implementation/build/Editor is scheduled.
+M3 PASS (approved_shared_commit): Integration04e80bc3597fcd18ecd9e229cb3b7afe10ef88f4 + e293588f1567d3a2fffef02afcb3b9f5830cf517.
+Independent s2-m3-final-review-20261205-01/receipt.json accepts owner7ada9483/compiled3b6d. No more implementation/build/Editor is scheduled.
 Compiled source3b6d832e61516addc986ad47afa62a9df6c18a50; subsequent acceptance/handoff changes are documentation only.
 Render fix1c9ab51c supplies private CPU skin cache generations/completed VB consumption and final Sprite camera projection recalculation.
 Scene bounds origin430d9c86 is applied-x as a988ca01; fixture3b6d832e exercises actual PrepareForRender synchronization.
-Current final-owner-freeze-01.json + final-docs-addendum-01.json includes corrected current progress entry and doc hashes.
+Immutable final-owner-freeze-01.json + final-docs-addendum-01.json bind accepted source/docs; final-docs-addendum-02.json records only finalPASS statusdocs.
 Final Editor796f129a/Engine0853ebef/Adapter hashes and all raw receipts are frozen separately; managed presets remain unchanged/unstaged.
 
 Evidence root `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation/m3/local-20261205-01/`.
@@ -71,8 +72,8 @@ MCP01 wrapper binding failed beforeEditor;02 native pending save path266chars;03
 No failed receipt/log/original PNG/strong assertion was removed, overwritten or retrospectively declared PASS.
 M1 recipe01/02 original failures, old02 incomplete full comparison and all M1/M2 accepted-context limitations remain historical records.
 
-## Resume protocol and remaining gate
+## Resume protocol and formal integration boundary
 
 Read README/progress/currentM3 plus M3-HANDOFF and this file. Verify actual HEAD/dirty/index/manifests, final-owner-freeze and three origin postimages.
-Do not build or launch Editor again for completed owner checks. Integration independently reviews final source/binary/rawcalls/PNG/Cook/cleanup and issues M3 gate.
-M3 has no later owner milestone; after formalPASS stop expansion and notify Integration. S4/formal cross-domain integration belongs to the coordinator.
+Do not build or launch Editor again for completed owner checks. Integration final source/binary/rawcalls/PNG/Cook/cleanup review is complete and M3 gate is PASS.
+M3 has no later owner milestone; stop expansion and notify Integration. S4/formal cross-domain integration belongs to the coordinator and is not yet passed.
