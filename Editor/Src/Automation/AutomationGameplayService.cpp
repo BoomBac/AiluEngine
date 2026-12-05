@@ -1547,7 +1547,14 @@ namespace Ailu
                 failures.emplace_back(AutomationValue(std::move(failure)));
             };
 
-            const auto add_ui_failure = [&](u32 index, const String &type, String code, String message, AutomationObject details = {}
+            const auto add_ui_failure = [&](u32 index, const String &type, String code, String message, AutomationObject details = {})
+            {
+                add_failure(index, type, std::move(message));
+                AutomationObject &failure = failures.back().Object();
+                failure.emplace("code", AutomationValue(std::move(code)));
+                failure.emplace("details", AutomationValue(std::move(details)));
+            };
+
             GameplayRunSnapshot snapshot;
             bool has_snapshot = false;
             const auto ensure_snapshot = [&]() -> bool
