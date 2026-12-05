@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**Integration ACTIVE, 2026-12-05 HKT. S4-M1 PASS_FORMAL_INTEGRATION; S4-M2 NOT_STARTED.**
+**Integration ACTIVE, 2026-12-05 HKT. S4-M1 PASS_FORMAL_INTEGRATION; S4-M2 ACTIVE / NOT_PASS.**
 S0/all M1/all M2/all M3 PASS; three accepted owner branches and approved shared union are formally merged. Source/BuildIdentity2cde8e3a,
 fullDebug+necessary incremental PASS,18CPU groups, background Session/UI groups, real combined C#MCP/newprocess and lockedM6 all3 PASS.
 Evidence: R/s4-m1-final-review-20261205-01/receipt.json and T/integration-shared/s4-m1-combined-20261205-01. Original dirty/shared bytes,
@@ -22,7 +22,7 @@ Historical STOP and earlier gate snapshots below are superseded by this section.
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
-| S4 integration/Cook/Player/E2E | S4-M1 **PASS_FORMAL_INTEGRATION**; S4-M2 NOT_STARTED | actual formal2cde8e3a; fullDebug/directCPU/GPU/combinedMCP/newprocess/lockedM6 PASS; final independent receipt |
+| S4 integration/Cook/Player/E2E | S4-M1 **PASS_FORMAL_INTEGRATION**; S4-M2 ACTIVE / NOT_PASS | actual formal2cde8e3a; fullDebug/directCPU/GPU/combinedMCP/newprocess/lockedM6 PASS; final independent receipt |
 
 ## Current coordination / Next Step
 
@@ -33,6 +33,7 @@ Historical STOP and earlier gate snapshots below are superseded by this section.
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
+Current: S4-M2 is now loaded and active; oracle/material/public cold-Agent/defect/Cook/Player work required, all NOT_RUN until actual evidence.
 Current: all three owner deliveries frozen; UI supplied only2Integration-requested test-only path/background followups. No owner build/native
 requested. Next: read m5-game-e2e.md only after this formal S4-M1 PASS; complete real joint Cook/Player/E2E with wrapper locks.
 
