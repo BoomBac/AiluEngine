@@ -1,0 +1,17 @@
+diff --git a/Test/CMakeLists.txt b/Test/CMakeLists.txt
+--- a/Test/CMakeLists.txt
++++ b/Test/CMakeLists.txt
+@@ -2042,3 +2042,13 @@
+ 
+ # M3 adds native Editor RPC coverage and extends CPU/Scene regression cases; retain every accepted M1/M2 build target.
+ add_custom_target(vfx_m3_acceptance_targets DEPENDS vfx_m2_acceptance_targets)
++
++# These two fixtures bind actual native callbacks into the Engine-owned Lua state.
++# The source-provider configuration keeps Lua C symbols private inside Engine, so tests link the same SDK sources locally.
++if(AILU_ENABLE_LUA_SCRIPTING AND NOT AILU_LUA_LIBRARY AND EXISTS "${AILU_LUA_SOURCE_DIR}/onelua.c")
++    add_library(GameUILuaFixtureSupport STATIC EXCLUDE_FROM_ALL "${AILU_LUA_SOURCE_DIR}/onelua.c")
++    target_compile_definitions(GameUILuaFixtureSupport PRIVATE MAKE_LIB)
++    set_target_properties(GameUILuaFixtureSupport PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
++    target_link_libraries(GameUIObservationSmoke PRIVATE GameUILuaFixtureSupport)
++    target_link_libraries(GameUIRuntimeSmoke PRIVATE GameUILuaFixtureSupport)
++endif()
