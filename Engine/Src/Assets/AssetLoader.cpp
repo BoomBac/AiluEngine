@@ -1,0 +1,1052 @@
+#include "Assets/AssetLoader.h"
+#include "Assets/AssetDocument.h"
+#include "Assets/AssetReferences.h"
+#include "Assets/DerivedDataCache.h"
+#include "Assets/ScriptAsset.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/TaskGroup.h"
+#include "Framework/Script/ScriptAssetValue.h"
+#include "Objects/Type.h"
+#include "Render/Buffer.h"
+#include "Render/GpuResource.h"
+#include "Render/GraphicsContext.h"
+#include "Render/Material.h"
+#include "Render/RayTracing/RayTracingShader.h"
+#include "Render/Shader.h"
+#include "Scene/Scene.h"
+#include <Ext/rapidjson/inc/document.h>
+#include <algorithm>
+#include <condition_variable>
+#include <map>
+#include <set>
+
+namespace Ailu
+{
+    struct AssetLoader::Impl
+    {
+        struct Waiter
+        {
+            Guid _target, _owner;
+            const Type *_type = nullptr;
+            AssetLoadStatus _status;
+            Completion _callback;
+            bool _notified = false;
+            bool _auto_release = false;
+        };
+        struct RequiredIdentity
+        {
+            Guid _authored, _canonical;
+            AssetHandleBase _handle;
+        };
+        struct Flight
+        {
+            AssetRecord _record;
+            AssetHandleBase _handle;
+            u64 _generation = 1u, _requested_revision = 0u, _epoch = 0u, _sequence = 0u, _base_revision = 0u;
+            i32 _priority = 0;
+            bool _running = false, _abandoned = false, _force_reimport = false, _payload_prepared = false, _defer_shader_compile = false;
+            EAssetUpdateReason _reason = EAssetUpdateReason::kInitialLoad;
+            std::set<u64> _waiters;
+            std::set<Guid> _parents;
+            Vector<AssetReference> _references;
+            Vector<AssetDependencySnapshot> _dependencies;
+            Vector<RequiredIdentity> _required_identities;
+            Ref<AssetPreparedData> _prepared;
+            AssetLoadResult _candidate;
+            String _error;
+        };
+        struct Completed
+        {
+            Guid _owner;
+            u64 _generation = 0u, _epoch = 0u;
+            bool _payload = false;
+            Ref<AssetPreparedData> _prepared;
+            AssetReferenceExtraction _extracted;
+        };
+        ResourceMgr &_system;
+        TaskGroup _tasks;
+        std::map<Guid, Ref<Flight>> _flights;
+        std::map<u64, Waiter> _waiters;
+        std::mutex _completion_mutex;
+        std::condition_variable _completion_ready;
+        Vector<Completed> _completed;
+        AssetLoadBudget _budget;
+        AssetLoadDiagnostics _diagnostics;
+        u64 _next_request_id = 0u, _next_sequence = 0u;
+        bool _stopping = false, _pumping = false;
+        explicit Impl(ResourceMgr &system) : _system(system) {}
+
+        Ref<Flight> Ensure(const AssetRecord &record, i32 priority)
+        {
+            if (const auto found = _flights.find(record._guid); found != _flights.end())
+            {
+                auto flight = found->second;
+                flight->_priority = std::max(priority, flight->_priority);
+                if (flight->_abandoned)
+                {
+                    flight->_abandoned = false;
+                    ++flight->_generation;
+                    flight->_prepared.reset();
+                    flight->_candidate = {};
+                    flight->_payload_prepared = false;
+                    flight->_error.clear();
+                    flight->_record = record;
+                    flight->_handle = _system._asset_registry.FindHandle(record._guid);
+                    flight->_base_revision = flight->_handle.GetRevision();
+                    flight->_requested_revision = _system._is_notifying ? 0u : _system._asset_registry.MarkUpdating(flight->_handle);
+                    flight->_epoch = _system._storage.MountEpoch();
+                }
+                return flight;
+            }
+            auto flight = std::make_shared<Flight>();
+            flight->_record = record;
+            flight->_handle = _system._asset_registry.FindHandle(record._guid);
+            flight->_base_revision = flight->_handle.GetRevision();
+            flight->_requested_revision = _system._is_notifying ? 0u : _system._asset_registry.MarkUpdating(flight->_handle);
+            flight->_epoch = _system._storage.MountEpoch();
+            flight->_priority = priority;
+            flight->_sequence = ++_next_sequence;
+            _flights.emplace(record._guid, flight);
+            return flight;
+        }
+        bool HasDemand(const Flight &flight) const { return !flight._waiters.empty() || !flight._parents.empty(); }
+        bool RequiresGraphics(const Type *type) const
+        {
+            return ResourceMgr::IsTypeCompatible(Render::Texture::StaticType(), type) || ResourceMgr::IsTypeCompatible(Render::Mesh::StaticType(), type) ||
+                   type == Render::Shader::StaticType() || type == Render::ComputeShader::StaticType() || type == Render::RayTracingShader::StaticType() ||
+                   type == Render::Material::StaticType() || type == SceneManagement::Scene::StaticType();
+        }
+        void DropDependencies(const Ref<Flight> &flight)
+        {
+            const auto owner = flight->_record._guid;
+            for (auto &[guid, dependency]: _flights)
+            {
+                if (guid != owner && dependency->_parents.erase(owner) && !HasDemand(*dependency))
+                    Abandon(dependency);
+            }
+            flight->_references.clear();
+            flight->_dependencies.clear();
+            flight->_required_identities.clear();
+        }
+        void Abandon(const Ref<Flight> &flight)
+        {
+            if (flight->_abandoned)
+                return;
+            flight->_abandoned = true;
+            ++flight->_generation;
+            flight->_prepared.reset();
+            flight->_candidate = {};
+            if (!_system._is_notifying)
+                _system._asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
+            DropDependencies(flight);
+        }
+        void Finish(const Ref<Flight> &flight, String error = {})
+        {
+            if (!error.empty())
+                _system._asset_registry.MarkUpdateFailed(flight->_handle, error, flight->_requested_revision);
+            for (const auto id: flight->_waiters)
+            {
+                const auto found = _waiters.find(id);
+                if (found == _waiters.end() || found->second._status.IsTerminal())
+                    continue;
+                auto &waiter = found->second;
+                waiter._status._error = error;
+                waiter._status._state = error.empty() ? EAssetRequestState::kReady : EAssetRequestState::kFailed;
+                if (error.empty())
+                {
+                    auto handle = _system._asset_registry.FindHandle(waiter._target);
+                    waiter._status._object = handle.ResolveMutableSnapshot();
+                    waiter._status._revision = handle.GetRevision();
+                    if (!waiter._status._object || !ResourceMgr::IsTypeCompatible(waiter._type, waiter._status._object->GetType()))
+                    {
+                        waiter._status._state = EAssetRequestState::kFailed;
+                        waiter._status._error = "Published group has no compatible requested child";
+                        waiter._status._object.reset();
+                    }
+                }
+            }
+            if (!error.empty())
+            {
+                for (const auto &parent: flight->_parents)
+                    if (const auto found = _flights.find(parent); found != _flights.end() && found->second->_error.empty())
+                    {
+                        const auto &references = found->second->_references;
+                        const bool strict = std::any_of(references.begin(), references.end(),
+                                                        [&](const AssetReference &reference)
+                                                        {
+                                                            return reference._kind == EAssetReferenceKind::kRuntimeRequired &&
+                                                                   reference._owner_guid == flight->_record._guid && !reference._allow_unresolved;
+                                                        });
+                        if (strict)
+                            found->second->_error = "Required dependency " + flight->_record._guid.ToString() + ": " + error;
+                        else
+                            LOG_WARNING("ASSET_DEPENDENCY_FALLBACK asset={} dependency={} error={}", found->second->_record._uri,
+                                        flight->_record._guid.ToString(), error);
+                    }
+            }
+            flight->_waiters.clear();
+            flight->_parents.clear();
+            DropDependencies(flight);
+            _flights.erase(flight->_record._guid);
+        }
+        bool Validate(const Ref<Flight> &flight) const
+        {
+            const auto record = _system._database.Find(flight->_record._guid);
+            const auto state = flight->_handle.ReadState();
+            return !_stopping && !flight->_abandoned && record && record->_uri == flight->_record._uri && record->_type == flight->_record._type &&
+                   flight->_epoch == _system._storage.MountEpoch() && flight->_handle.IsValid() && state._requested_revision == flight->_requested_revision &&
+                   state._revision == flight->_base_revision;
+        }
+        void ResolveReferences(const Ref<Flight> &flight, Vector<AssetReference> references)
+        {
+            if (flight->_record._type == Render::Mesh::StaticType() || flight->_record._type == Render::SkeletonMesh::StaticType())
+            {
+                rapidjson::Document document;
+                document.Parse(flight->_prepared->_document_text.c_str());
+                const auto add_registered = [&](const String &uri, const char *origin, const Type *expected)
+                {
+                    const auto record = _system._database.Find(uri);
+                    if (record && ResourceMgr::IsTypeCompatible(expected, record->_type))
+                    {
+                        AssetReference reference;
+                        reference._guid = record->_guid;
+                        reference._origin_field = origin;
+                        reference._allow_unresolved = StringView(origin) == "EmbeddedMaterial.Texture";
+                        references.push_back(std::move(reference));
+                    }
+                };
+                bool embedded =
+                        !document.IsObject() || !document.HasMember("_materials") || !document["_materials"].IsArray() || document["_materials"].Empty();
+                if (document.IsObject() && document.HasMember("_materials") && document["_materials"].IsArray())
+                    for (const auto &material: document["_materials"].GetArray())
+                        embedded = embedded || (material.IsString() && StringView(material.GetString()).empty());
+                if (document.IsObject() && document.HasMember("_embedded_materials") && document["_embedded_materials"].IsArray())
+                    for (const auto &material: document["_embedded_materials"].GetArray())
+                    {
+                        embedded = true;
+                        if (material.IsObject() && material.HasMember("_texture_paths") && material["_texture_paths"].IsArray())
+                            for (const auto &texture: material["_texture_paths"].GetArray())
+                                if (texture.IsString())
+                                    add_registered(texture.GetString(), "EmbeddedMaterial.Texture", Render::Texture2D::StaticType());
+                    }
+                if (embedded)
+                    add_registered("engine://Shaders/hlsl/defered_standard_lit.alasset", "EmbeddedMaterial.StandardShader", Render::Shader::StaticType());
+            }
+            flight->_record._dependencies.clear();
+            for (auto &reference: references)
+            {
+                const auto record = reference._guid.IsEmpty() ? _system._database.Find(reference._uri) : _system._database.Find(reference._guid);
+                if (!record)
+                {
+                    const bool source_declaration = flight->_record._type == ScriptAsset::StaticType() && !reference._expected_type.empty();
+                    if ((reference._kind == EAssetReferenceKind::kRuntimeRequired && !reference._allow_unresolved) || source_declaration)
+                        flight->_error =
+                                "Missing asset at " + reference._origin_field + ": " + (reference._uri.empty() ? reference._guid.ToString() : reference._uri);
+                    else if (!reference._guid.IsEmpty())
+                    {
+                        flight->_record._dependencies.emplace_back(reference._guid, reference._dependency_type);
+                        if (reference._allow_unresolved)
+                            LOG_WARNING("ASSET_DEPENDENCY_FALLBACK asset={} origin={} dependency={} (unresolved identity)", flight->_record._uri,
+                                        reference._origin_field, reference._guid.ToString());
+                    }
+                    continue;
+                }
+                if (!reference._expected_type.empty() &&
+                    (reference._kind == EAssetReferenceKind::kRuntimeRequired || flight->_record._type == ScriptAsset::StaticType()))
+                {
+                    const bool script_declaration = flight->_record._type == ScriptAsset::StaticType();
+                    bool compatible = false;
+                    const bool type_alias = reference._expected_type == "Prefab" || reference._expected_type == "Widget" ||
+                                            reference._expected_type == "InputAction" || reference._expected_type == "Script";
+                    if (script_declaration || type_alias)
+                        compatible = ScriptAssetValue::IsTypeCompatible(reference._expected_type, record->_type);
+                    else
+                    {
+                        for (auto *type = record->_type; type; type = type->BaseType())
+                        {
+                            const auto name = type->FullName();
+                            const auto separator = name.rfind("::");
+                            compatible = compatible || name == reference._expected_type ||
+                                         (separator != String::npos && name.substr(separator + 2u) == reference._expected_type);
+                        }
+                    }
+                    bool valid_identity = true;
+                    if (script_declaration)
+                    {
+                        const auto owner = record->_sub_asset ? _system._database.Find(record->_sub_asset->_owner_guid) : record;
+                        AssetDocumentHeader header;
+                        valid_identity = record->_domain != EAssetDomain::kEditor && owner &&
+                                         LoadAssetDocumentHeader(_system._storage.ResolvePath(owner->_uri).wstring(), header) &&
+                                         Guid(header._guid) == owner->_guid && FindAssetType(header._asset_type) == owner->_type;
+                    }
+                    if (!compatible || !valid_identity)
+                    {
+                        if (reference._allow_unresolved && !script_declaration)
+                        {
+                            flight->_record._dependencies.emplace_back(record->_guid, reference._dependency_type);
+                            LOG_WARNING("ASSET_DEPENDENCY_FALLBACK asset={} origin={} dependency={} (incompatible target)", flight->_record._uri,
+                                        reference._origin_field, record->_guid.ToString());
+                        }
+                        else
+                            flight->_error = "Asset declaration identity/type/domain mismatch at " + reference._origin_field;
+                        continue;
+                    }
+                }
+                if (reference._guid.IsEmpty())
+                    reference._guid = record->_guid;
+                reference._owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+                flight->_record._dependencies.emplace_back(record->_guid, reference._dependency_type);
+                if (reference._kind == EAssetReferenceKind::kRuntimeRequired && reference._owner_guid == flight->_record._guid && !record->_sub_asset)
+                {
+                    flight->_error = "Required dependency cycle: " + record->_guid.ToString() + " [" + reference._origin_field + "] -> self";
+                    continue;
+                }
+                if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._owner_guid == flight->_record._guid)
+                    continue;
+                if (!_system._asset_registry.FindHandle(record->_guid).Resolve())
+                {
+                    const auto owner = _system._database.Find(reference._owner_guid);
+                    if (!owner)
+                    {
+                        flight->_error = "Missing canonical owner at " + reference._origin_field;
+                        continue;
+                    }
+                    const auto dependency_state = _system._asset_registry.FindHandle(owner->_guid).ReadState();
+                    if (dependency_state._state == EAssetLoadState::kFailed && !_flights.contains(owner->_guid))
+                    {
+                        if (!reference._allow_unresolved)
+                            flight->_error = "Required dependency previously failed at " + reference._origin_field + ": " + dependency_state._last_error;
+                        else
+                            LOG_WARNING("ASSET_DEPENDENCY_FALLBACK asset={} origin={} dependency={} error={}", flight->_record._uri, reference._origin_field,
+                                        reference._guid.ToString(), dependency_state._last_error);
+                        continue;
+                    }
+                    Ensure(*owner, flight->_priority)->_parents.insert(flight->_record._guid);
+                }
+            }
+            std::map<Guid, EAssetDependencyType> merged;
+            for (const auto &dependency: flight->_record._dependencies)
+            {
+                const auto found = merged.find(dependency._guid);
+                if (found == merged.end())
+                    merged.emplace(dependency._guid, dependency._type);
+                else if (found->second != dependency._type)
+                    found->second = EAssetDependencyType::kBuildAndRuntime;
+            }
+            flight->_record._dependencies.clear();
+            for (const auto &[guid, kind]: merged)
+                flight->_record._dependencies.emplace_back(guid, kind);
+            flight->_record._dependency_state = EAssetDependencyState::kComplete;
+            flight->_references = std::move(references);
+        }
+        bool NeedsPayload(const Flight &flight) const
+        {
+            return flight._record._type == Render::Texture2D::StaticType() || flight._record._type == Render::Mesh::StaticType() ||
+                   flight._record._type == Render::SkeletonMesh::StaticType();
+        }
+        void Collect()
+        {
+            // Notification-time requests/cancellations defer Registry mutation to this stable owner boundary.
+            for (auto &[guid, flight]: _flights)
+            {
+                if (flight->_abandoned)
+                    _system._asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
+                else if (!flight->_requested_revision && !_stopping)
+                {
+                    flight->_base_revision = flight->_handle.GetRevision();
+                    flight->_requested_revision = _system._asset_registry.MarkUpdating(flight->_handle);
+                    if (!flight->_requested_revision)
+                        flight->_error = "Queued asset identity was invalidated before dispatch";
+                }
+            }
+            Vector<Completed> completed;
+            {
+                std::lock_guard lock(_completion_mutex);
+                completed.swap(_completed);
+            }
+            for (auto &result: completed)
+            {
+                if (_diagnostics._running)
+                    --_diagnostics._running;
+                const auto found = _flights.find(result._owner);
+                if (found == _flights.end())
+                {
+                    ++_diagnostics._discarded_completions;
+                    continue;
+                }
+                auto flight = found->second;
+                flight->_running = false;
+                if (result._generation != flight->_generation || result._epoch != flight->_epoch || !Validate(flight))
+                {
+                    ++_diagnostics._discarded_completions;
+                    if (flight->_abandoned || !HasDemand(*flight))
+                    {
+                        // A deleted identity must not leave an artifact written after authoring's earlier cleanup.
+                        if (!_system._database.Find(result._owner) && _system._storage.Cache() && !_system._storage.Cache()->RemoveArtifacts(result._owner))
+                            _system._pending_artifact_cleanup_guids.push(result._owner);
+                        _flights.erase(result._owner);
+                    }
+                    else if (flight->_epoch != _system._storage.MountEpoch() && flight->_record._domain != EAssetDomain::kProject)
+                    {
+                        flight->_epoch = _system._storage.MountEpoch();
+                        ++flight->_generation;
+                        flight->_prepared.reset();
+                        flight->_candidate = {};
+                        flight->_payload_prepared = false;
+                        DropDependencies(flight);
+                    }
+                    else if (result._generation == flight->_generation)
+                        Finish(flight, "Asset request invalidated before integration");
+                    continue;
+                }
+                flight->_prepared = std::move(result._prepared);
+                flight->_payload_prepared = result._payload;
+                if (!flight->_prepared)
+                    flight->_error = "Handler produced no preparation result";
+                else if (!flight->_prepared->_error.empty())
+                    flight->_error = flight->_prepared->_error;
+                else if (!result._extracted._errors.empty())
+                    flight->_error = result._extracted._errors.front();
+                else
+                {
+                    _diagnostics._last_worker_thread_id = flight->_prepared->_worker_thread_id;
+                    _diagnostics._worker_payload_bytes += flight->_prepared->_prepared_payload_bytes;
+                    if (flight->_prepared->_payload_kind == "native-decode")
+                        ++_diagnostics._native_decode_prepares;
+                    if (flight->_prepared->_payload_kind == "artifact-hydration")
+                        ++_diagnostics._artifact_hydration_prepares;
+                    if (result._payload && flight->_record._type == Render::Texture2D::StaticType())
+                        ++_diagnostics._texture_worker_prepares;
+                    if (result._payload && (flight->_record._type == Render::Mesh::StaticType() || flight->_record._type == Render::SkeletonMesh::StaticType()))
+                        ++_diagnostics._mesh_worker_prepares;
+                    if (!result._payload)
+                        ResolveReferences(flight, std::move(result._extracted._references));
+                }
+            }
+            if (_diagnostics._running == 0u)
+                _tasks.Wait();
+        }
+        void DetectCycles()
+        {
+            std::map<Guid, u8> colors;
+            Vector<std::pair<Guid, String>> chain;
+            std::function<void(const Guid &)> visit = [&](const Guid &guid)
+            {
+                const auto found = _flights.find(guid);
+                if (found == _flights.end() || found->second->_abandoned || colors[guid] == 2u)
+                    return;
+                if (colors[guid] == 1u)
+                {
+                    String error = "Required dependency cycle: ";
+                    for (const auto &[node, origin]: chain)
+                        error += node.ToString() + " [" + origin + "] -> ";
+                    error += guid.ToString();
+                    for (const auto &[node, origin]: chain)
+                        _flights.at(node)->_error = error;
+                    return;
+                }
+                colors[guid] = 1u;
+                chain.emplace_back(guid, "owner");
+                for (const auto &reference: found->second->_references)
+                {
+                    if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._owner_guid == guid)
+                        continue;
+                    chain.back().second = reference._origin_field;
+                    visit(reference._owner_guid);
+                }
+                chain.pop_back();
+                colors[guid] = 2u;
+            };
+            for (const auto &[guid, flight]: _flights)
+                visit(guid);
+        }
+        bool DependenciesReady(const Ref<Flight> &flight)
+        {
+            flight->_dependencies.clear();
+            flight->_required_identities.clear();
+            for (const auto &reference: flight->_references)
+            {
+                if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._owner_guid == flight->_record._guid)
+                    continue;
+                const auto record = _system._database.Find(reference._guid);
+                auto snapshot = record ? _system._asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot() : Ref<Object>{};
+                if (!snapshot)
+                {
+                    if (reference._allow_unresolved && (!record || !_flights.contains(reference._owner_guid)))
+                        continue;
+                    if (!record || !_flights.contains(reference._owner_guid))
+                        flight->_error = "Required dependency unavailable at " + reference._origin_field;
+                    return false;
+                }
+                flight->_required_identities.push_back({reference._guid, record->_guid, _system._asset_registry.FindHandle(record->_guid)});
+                flight->_dependencies.push_back({reference._guid, snapshot});
+                if (reference._guid != record->_guid)
+                    flight->_dependencies.push_back({record->_guid, std::move(snapshot)});
+            }
+            return true;
+        }
+        void Dispatch()
+        {
+            Vector<Ref<Flight>> queued;
+            for (const auto &[guid, flight]: _flights)
+                if (!flight->_running && flight->_error.empty() && !flight->_abandoned && HasDemand(*flight) &&
+                    (!flight->_prepared || (NeedsPayload(*flight) && !flight->_payload_prepared && DependenciesReady(flight))))
+                    queued.push_back(flight);
+            std::sort(queued.begin(), queued.end(),
+                      [](const auto &a, const auto &b) { return a->_priority != b->_priority ? a->_priority > b->_priority : a->_sequence < b->_sequence; });
+            for (const auto &flight: queued)
+            {
+                if (_diagnostics._running >= _budget._max_concurrent_loads)
+                    break;
+                if (_system._cpu_only && RequiresGraphics(flight->_record._type))
+                {
+                    flight->_error = "Asset dependency requires graphics unavailable in this CPU-only runtime";
+                    continue;
+                }
+                if (!Core::ThreadPool::TryGet())
+                {
+                    flight->_error = "Asset loading requires the runtime-owned background ThreadPool";
+                    continue;
+                }
+                const auto handler = _system.FindAssetHandler(flight->_record._type);
+                if (!handler)
+                {
+                    flight->_error = "Asset handler is missing";
+                    continue;
+                }
+                AssetPrepareContext context;
+                context._system_path = _system._storage.ResolvePath(flight->_record._uri);
+                context._derived_data_cache = _system._storage.Cache();
+                context._force_reimport = flight->_force_reimport;
+                for (const auto &mount: _system._storage.Mounts())
+                    context._mount_roots.emplace_back(mount._scheme, mount._asset_root);
+                RuntimeCookedPayload payload;
+                if (_system._storage.FindCookedPayload(flight->_record._guid, payload))
+                {
+                    context._has_runtime_payload = true;
+                    context._runtime_payload_path = payload._path;
+                    context._runtime_artifact_key = payload._artifact_key;
+                }
+                if (flight->_prepared)
+                    context._document_text = flight->_prepared->_document_text;
+                const auto generation = flight->_generation;
+                const auto epoch = flight->_epoch;
+                const auto record = flight->_record;
+                const auto type_name = record._type->FullName();
+                const bool payload_phase = flight->_prepared != nullptr && NeedsPayload(*flight);
+                const auto submitted = _tasks.Dispatch(
+                        [this, record, context, handler, generation, epoch, type_name, payload_phase]() mutable
+                        {
+                            Completed result;
+                            result._owner = record._guid;
+                            result._generation = generation;
+                            result._epoch = epoch;
+                            result._payload = payload_phase;
+                            context._record = &record;
+                            try
+                            {
+                                // Discover references before expensive payload preparation; only leaves enter Mesh/Texture hydration.
+                                const bool split_payload = record._type == Render::Texture2D::StaticType() || record._type == Render::Mesh::StaticType() ||
+                                                           record._type == Render::SkeletonMesh::StaticType();
+                                result._prepared = split_payload && !payload_phase ? handler->IAssetHandler::Prepare(context) : handler->Prepare(context);
+                                if (result._prepared && result._prepared->_error.empty() && !payload_phase)
+                                {
+                                    result._extracted = ExtractAssetDocumentReferences(type_name, result._prepared->_document_text);
+                                    if (record._type == ScriptAsset::StaticType())
+                                    {
+                                        auto source = ExtractScriptAssetReferences(result._prepared->_source_text);
+                                        result._extracted._references.insert(result._extracted._references.end(), source._references.begin(),
+                                                                             source._references.end());
+                                        result._extracted._errors.insert(result._extracted._errors.end(), source._errors.begin(), source._errors.end());
+                                    }
+                                }
+                            }
+                            catch (const std::exception &error)
+                            {
+                                result._prepared = std::make_shared<AssetPreparedData>();
+                                result._prepared->_error = error.what();
+                            }
+                            catch (...)
+                            {
+                                result._prepared = std::make_shared<AssetPreparedData>();
+                                result._prepared->_error = "Unknown asset prepare exception";
+                            }
+                            {
+                                std::lock_guard lock(_completion_mutex);
+                                _completed.push_back(std::move(result));
+                            }
+                            _completion_ready.notify_one();
+                        });
+                if (!submitted)
+                {
+                    flight->_error = "Background asset prepare dispatch failed";
+                    continue;
+                }
+                flight->_running = true;
+                _system._asset_registry.MarkLoading(flight->_handle, flight->_requested_revision);
+                ++_diagnostics._prepare_count;
+                ++_diagnostics._running;
+                _diagnostics._peak_running = std::max(_diagnostics._peak_running, _diagnostics._running);
+                for (const auto id: flight->_waiters)
+                    if (const auto waiter = _waiters.find(id); waiter != _waiters.end())
+                        waiter->second._status._state = EAssetRequestState::kLoading;
+            }
+        }
+        void Notify()
+        {
+            Vector<u64> ready;
+            for (const auto &[id, waiter]: _waiters)
+                if (!waiter._notified && waiter._status.IsTerminal())
+                    ready.push_back(id);
+            for (const auto id: ready)
+            {
+                if (_stopping)
+                    break;
+                const auto found = _waiters.find(id);
+                if (found == _waiters.end())
+                    continue;
+                auto callback = std::move(found->second._callback);
+                const auto status = found->second._status;
+                const auto auto_release = found->second._auto_release;
+                found->second._notified = true;
+                _system._is_notifying = true;
+                try
+                {
+                    if (callback)
+                        callback(status);
+                }
+                catch (const std::exception &error)
+                {
+                    LOG_ERROR("Asset completion observer failed: {}", error.what());
+                }
+                catch (...)
+                {
+                    LOG_ERROR("Asset completion observer failed");
+                }
+                _system._is_notifying = false;
+                if (auto_release)
+                    _waiters.erase(id);
+            }
+        }
+        Vector<Render::GpuResource *> Uploads(const Flight &flight) const
+        {
+            Vector<Render::GpuResource *> resources;
+            if (const auto texture = std::dynamic_pointer_cast<Render::Texture>(flight._candidate._object))
+                resources.push_back(texture.get());
+            if (const auto mesh = std::dynamic_pointer_cast<Render::Mesh>(flight._candidate._object))
+            {
+                if (mesh->GetVertexBuffer())
+                    resources.push_back(mesh->GetVertexBuffer().get());
+                for (u16 index = 0u; index < mesh->SubmeshCount(); ++index)
+                    if (mesh->GetIndexBuffer(index))
+                        resources.push_back(mesh->GetIndexBuffer(index).get());
+            }
+            for (const auto &child: flight._candidate._sub_assets)
+                if (const auto material = std::dynamic_pointer_cast<Render::Material>(child._object))
+                    for (const auto &[property, texture]: material->BoundTextures())
+                        if (texture)
+                            resources.push_back(texture.get());
+            return resources;
+        }
+        bool PublishIfUsable(const Ref<Flight> &flight)
+        {
+            for (const auto &dependency: flight->_required_identities)
+            {
+                const auto record = _system._database.Find(dependency._authored);
+                if (!record || record->_guid != dependency._canonical || !dependency._handle.IsValid() || !dependency._handle.Resolve())
+                {
+                    Finish(flight, "Required dependency identity invalidated before publication: " + dependency._authored.ToString());
+                    return true;
+                }
+            }
+            for (auto *resource: Uploads(*flight))
+                if (!resource->IsReady())
+                    return false;
+            if (!Validate(flight))
+            {
+                Finish(flight, "Asset changed before GPU-usable publication");
+                return true;
+            }
+            Vector<AssetPublishedEvent> events;
+            const auto committed = _system.CommitCandidate(flight->_record, std::move(flight->_candidate), flight->_reason, flight->_requested_revision,
+                                                           flight->_base_revision, &events);
+            if (!committed)
+                Finish(flight, committed._message);
+            else
+            {
+                ++_diagnostics._commit_count;
+                Finish(flight);
+                _system.NotifyPublishedGroup(events);
+            }
+            return true;
+        }
+        bool WaitForSubmittedUploads()
+        {
+            for (const auto &[guid, flight]: _flights)
+                if (flight->_candidate._object)
+                    for (auto *resource: Uploads(*flight))
+                        if (!resource->IsReady())
+                        {
+                            const auto fence = resource->CreationFence();
+                            if (fence == ~u64(0))
+                                throw std::logic_error("Asset upload prefix did not produce a submitted creation fence");
+                            if (fence != 0u)
+                            {
+                                Render::GraphicsContext::Get().WaitForFence(fence);
+                                return true;
+                            }
+                        }
+            return false;
+        }
+        void Pump()
+        {
+            if (_stopping || _pumping)
+                return;
+            struct Guard
+            {
+                bool &_value;
+                ~Guard() { _value = false; }
+            } guard{_pumping};
+            _pumping = true;
+            Collect();
+            std::erase_if(_flights, [](const auto &entry) { return entry.second->_abandoned && !entry.second->_running; });
+            for (auto &[guid, flight]: _flights)
+            {
+                if (flight->_epoch != _system._storage.MountEpoch() && flight->_record._domain != EAssetDomain::kProject && !flight->_running)
+                {
+                    flight->_epoch = _system._storage.MountEpoch();
+                    ++flight->_generation;
+                    flight->_prepared.reset();
+                    flight->_payload_prepared = false;
+                    flight->_candidate = {};
+                    DropDependencies(flight);
+                }
+            }
+            DetectCycles();
+            Vector<Ref<Flight>> flights;
+            for (const auto &[guid, flight]: _flights)
+                flights.push_back(flight);
+            std::sort(flights.begin(), flights.end(),
+                      [](const auto &a, const auto &b) { return a->_priority != b->_priority ? a->_priority > b->_priority : a->_sequence < b->_sequence; });
+            u32 integrated = 0u;
+            const auto tick_start = std::chrono::steady_clock::now();
+            for (const auto &flight: flights)
+            {
+                if (flight->_abandoned || flight->_running)
+                    continue;
+                const auto elapsed = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - tick_start).count();
+                if (integrated >= _budget._max_integrate_count || (integrated && elapsed >= _budget._integration_budget_ms))
+                    break;
+                if (flight->_candidate._object)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    try
+                    {
+                        if (PublishIfUsable(flight))
+                            ++integrated;
+                    }
+                    catch (const std::exception &error)
+                    {
+                        Finish(flight, error.what());
+                    }
+                    _diagnostics._last_integration_ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+                    _diagnostics._last_integration_type = flight->_record._type->FullName();
+                    if (_diagnostics._last_integration_ms > _budget._integration_budget_ms)
+                        ++_diagnostics._integration_overruns;
+                    continue;
+                }
+                if (!flight->_error.empty())
+                {
+                    Finish(flight, flight->_error);
+                    continue;
+                }
+                if (!flight->_prepared || (NeedsPayload(*flight) && !flight->_payload_prepared) || !DependenciesReady(flight))
+                    continue;
+                if (!Validate(flight))
+                {
+                    Finish(flight, "Asset changed before owner integration");
+                    continue;
+                }
+                const auto start = std::chrono::steady_clock::now();
+                try
+                {
+                    // CPU reader join precedes domain constructors/Scene mutation; it is not a GPU fence wait.
+                    if (auto *application = Application::Instance())
+                        application->WaitForPendingRenderFrame();
+                    rapidjson::Document document;
+                    document.Parse(flight->_prepared->_document_text.c_str(), flight->_prepared->_document_text.size());
+                    if (document.HasParseError() || !document.IsObject() || !document.HasMember("_header") || !document["_header"].IsObject() ||
+                        !document["_header"].HasMember("_guid") || !document["_header"]["_guid"].IsString() ||
+                        Guid(document["_header"]["_guid"].GetString()) != flight->_record._guid || !document["_header"].HasMember("_asset_type") ||
+                        !document["_header"]["_asset_type"].IsString() ||
+                        FindAssetType(document["_header"]["_asset_type"].GetString()) != flight->_record._type)
+                        throw std::runtime_error("Prepared document identity/type conflicts with Catalog");
+                    AssetLoadContext context;
+                    context._record = &flight->_record;
+                    context._storage = &_system._storage;
+                    context._resource_mgr = &_system;
+                    context._prepared = flight->_prepared;
+                    context._dependencies = flight->_dependencies;
+                    context._system_path = _system._storage.ResolvePath(flight->_record._uri);
+                    context._force_reimport = flight->_force_reimport;
+                    context._derived_data_cache = _system._storage.Cache();
+                    ShaderImportSetting shader_setting;
+                    shader_setting._defer_compile = flight->_defer_shader_compile;
+                    context._import_setting = &shader_setting;
+                    RuntimeCookedPayload payload;
+                    if (_system._storage.FindCookedPayload(flight->_record._guid, payload))
+                    {
+                        context._has_runtime_payload = true;
+                        context._runtime_payload_path = payload._path;
+                        context._runtime_artifact_key = payload._artifact_key;
+                    }
+                    ++_system._handler_load_count;
+                    auto candidate = _system.FindAssetHandler(flight->_record._type)->Load(context);
+                    ++_diagnostics._integrate_count;
+                    if (!candidate)
+                        throw std::runtime_error(candidate._error.empty() ? "Asset integration returned no candidate" : candidate._error);
+                    candidate._dependencies = flight->_record._dependencies;
+                    candidate._dependency_state = EAssetDependencyState::kComplete;
+                    flight->_candidate = std::move(candidate);
+                    if (!Uploads(*flight).empty())
+                        Render::GraphicsContext::Get().FlushPendingCommands();
+                    PublishIfUsable(flight);
+                }
+                catch (const std::exception &error)
+                {
+                    Finish(flight, error.what());
+                }
+                ++integrated;
+                _diagnostics._last_integration_ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+                _diagnostics._last_integration_type = flight->_record._type->FullName();
+                if (_diagnostics._last_integration_ms > _budget._integration_budget_ms)
+                    ++_diagnostics._integration_overruns;
+            }
+            Dispatch();
+            Notify();
+        }
+    };
+
+    AssetLoader::AssetLoader(ResourceMgr &system) : _impl(std::make_unique<Impl>(system)) {}
+    AssetLoader::~AssetLoader()
+    {
+        BeginShutdown();
+        Drain();
+    }
+    AssetLoadTicket AssetLoader::Reject(const Guid &guid, String error, Completion callback, bool auto_release)
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        const auto id = ++state._next_request_id;
+        Impl::Waiter waiter;
+        waiter._target = guid;
+        waiter._status._state = EAssetRequestState::kFailed;
+        waiter._status._error = std::move(error);
+        waiter._callback = std::move(callback);
+        waiter._auto_release = auto_release;
+        state._waiters.emplace(id, std::move(waiter));
+        return {guid, id};
+    }
+    AssetLoadTicket AssetLoader::Request(const Guid &guid, const Type *type, AssetLoadOptions options, Completion callback, bool reload, bool force_reimport,
+                                         EAssetUpdateReason reason, bool auto_release)
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        const auto record = state._system._database.Find(guid);
+        if (state._stopping || state._system._is_shutting_down || !record || !type || !ResourceMgr::IsTypeCompatible(type, record->_type))
+            return Reject(guid, "Asset request rejected: shutdown, missing identity or incompatible type", std::move(callback), auto_release);
+        const auto owner = record->_sub_asset ? state._system._database.Find(record->_sub_asset->_owner_guid) : record;
+        if (!owner)
+            return Reject(guid, "Canonical asset owner is missing", std::move(callback), auto_release);
+        if (state._system._cpu_only && state.RequiresGraphics(owner->_type))
+            return Reject(guid, "Asset requires graphics unavailable in CPU-only runtime", std::move(callback), auto_release);
+        const auto id = ++state._next_request_id;
+        Impl::Waiter waiter;
+        waiter._target = record->_guid;
+        waiter._owner = owner->_guid;
+        waiter._type = type;
+        waiter._callback = std::move(callback);
+        waiter._auto_release = auto_release;
+        const auto handle = state._system._asset_registry.FindHandle(record->_guid);
+        if (auto current = handle.ResolveMutableSnapshot(); current && !reload)
+        {
+            waiter._status._state = EAssetRequestState::kReady;
+            waiter._status._object = std::move(current);
+            waiter._status._revision = handle.GetRevision();
+        }
+        else if (!reload && state._system._asset_registry.FindHandle(owner->_guid).ReadState()._state == EAssetLoadState::kFailed &&
+                 !state._flights.contains(owner->_guid))
+        {
+            waiter._status._state = EAssetRequestState::kFailed;
+            waiter._status._error = state._system._asset_registry.FindHandle(owner->_guid).ReadState()._last_error;
+        }
+        else
+        {
+            const auto existed = state._flights.contains(owner->_guid);
+            auto flight = state.Ensure(*owner, options._priority);
+            if (reload && existed)
+            {
+                ++flight->_generation;
+                flight->_prepared.reset();
+                flight->_candidate = {};
+                flight->_error.clear();
+                state.DropDependencies(flight);
+                flight->_requested_revision = state._system._is_notifying ? 0u : state._system._asset_registry.MarkUpdating(flight->_handle);
+                flight->_base_revision = flight->_handle.GetRevision();
+            }
+            flight->_force_reimport = force_reimport || flight->_force_reimport;
+            flight->_defer_shader_compile = options._defer_shader_compile;
+            flight->_reason = reason;
+            flight->_waiters.insert(id);
+        }
+        state._waiters.emplace(id, std::move(waiter));
+        return {guid, id};
+    }
+    AssetLoadStatus AssetLoader::Query(AssetLoadTicket ticket) const
+    {
+        _impl->_system.RequireOwner();
+        const auto found = _impl->_waiters.find(ticket._request_id);
+        if (found != _impl->_waiters.end())
+            return found->second._status;
+        return {EAssetRequestState::kCancelled, 0u, {}, "Unknown or released asset request"};
+    }
+    void AssetLoader::Cancel(AssetLoadTicket ticket)
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        const auto found = state._waiters.find(ticket._request_id);
+        if (found == state._waiters.end() || found->second._status.IsTerminal())
+            return;
+        auto &waiter = found->second;
+        waiter._status = {EAssetRequestState::kCancelled, 0u, {}, "Asset waiter cancelled"};
+        if (const auto flight = state._flights.find(waiter._owner); flight != state._flights.end())
+        {
+            flight->second->_waiters.erase(ticket._request_id);
+            if (!state.HasDemand(*flight->second))
+                state.Abandon(flight->second);
+        }
+    }
+    void AssetLoader::Release(AssetLoadTicket ticket)
+    {
+        Cancel(ticket);
+        _impl->_waiters.erase(ticket._request_id);
+    }
+    AssetLoadStatus AssetLoader::Wait(AssetLoadTicket ticket)
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        if (state._pumping || state._system._is_notifying || state._system._is_committing)
+            throw std::logic_error("Blocking asset Load cannot pump from integration/notification/streaming tick");
+        while (!Query(ticket).IsTerminal())
+        {
+            state.Pump();
+            if (Query(ticket).IsTerminal())
+                break;
+            if (state.WaitForSubmittedUploads())
+                continue;
+            if (state._diagnostics._running)
+            {
+                std::unique_lock lock(state._completion_mutex);
+                state._completion_ready.wait(lock, [&]() { return !state._completed.empty(); });
+            }
+        }
+        return Query(ticket);
+    }
+    void AssetLoader::Tick()
+    {
+        _impl->_system.RequireOwner();
+        _impl->Pump();
+    }
+    void AssetLoader::Invalidate(const Guid &owner_guid)
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        const auto found = state._flights.find(owner_guid);
+        if (found == state._flights.end())
+            return;
+        const auto flight = found->second;
+        for (const auto id: flight->_waiters)
+            if (const auto waiter = state._waiters.find(id); waiter != state._waiters.end())
+                waiter->second._status = {EAssetRequestState::kCancelled, 0u, {}, "Asset identity invalidated"};
+        flight->_waiters.clear();
+        for (const auto &parent: flight->_parents)
+            if (const auto parent_flight = state._flights.find(parent); parent_flight != state._flights.end())
+                parent_flight->second->_error = "Required asset identity invalidated: " + owner_guid.ToString();
+        flight->_parents.clear();
+        state.Abandon(flight);
+        if (!flight->_running)
+            state._flights.erase(owner_guid);
+    }
+    void AssetLoader::UnmountProject()
+    {
+        Vector<Guid> owners;
+        for (const auto &[guid, flight]: _impl->_flights)
+            if (flight->_record._domain == EAssetDomain::kProject)
+                owners.push_back(guid);
+        for (const auto &guid: owners)
+            Invalidate(guid);
+        _impl->_tasks.Wait();
+        _impl->Collect();
+    }
+    void AssetLoader::BeginShutdown()
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        if (state._stopping)
+            return;
+        state._stopping = true;
+        state._tasks.Close();
+        Vector<Guid> owners;
+        for (const auto &[guid, flight]: state._flights)
+            owners.push_back(guid);
+        for (const auto &guid: owners)
+            Invalidate(guid);
+        for (auto &[id, waiter]: state._waiters)
+        {
+            if (!waiter._status.IsTerminal())
+                waiter._status = {EAssetRequestState::kCancelled, 0u, {}, "Asset runtime shut down"};
+            waiter._callback = {};
+            waiter._status._object.reset();
+        }
+    }
+    void AssetLoader::Drain()
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        if (state._pumping || state._system._is_notifying || state._system._is_committing)
+            throw std::logic_error("Asset drain requires an owner stable point outside callbacks/integration");
+        if (!state._stopping)
+        {
+            while (!state._flights.empty())
+            {
+                state.Pump();
+                if (state.WaitForSubmittedUploads())
+                    continue;
+                if (state._diagnostics._running)
+                {
+                    std::unique_lock lock(state._completion_mutex);
+                    state._completion_ready.wait(lock, [&]() { return !state._completed.empty(); });
+                }
+                std::erase_if(state._flights, [](const auto &entry) { return entry.second->_abandoned && !entry.second->_running; });
+            }
+        }
+        state._tasks.Wait();
+        state.Collect();
+        if (state._stopping)
+            state._flights.clear();
+    }
+    void AssetLoader::SetBudget(AssetLoadBudget budget)
+    {
+        _impl->_system.RequireOwner();
+        if (!budget._max_concurrent_loads || !budget._max_integrate_count || budget._integration_budget_ms < 0.0)
+            throw std::invalid_argument("Asset load budgets must allow progress");
+        _impl->_budget = budget;
+    }
+    AssetLoadDiagnostics AssetLoader::Diagnostics() const
+    {
+        _impl->_system.RequireOwner();
+        return _impl->_diagnostics;
+    }
+}// namespace Ailu

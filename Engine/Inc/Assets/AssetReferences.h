@@ -25,7 +25,23 @@ namespace Ailu
         EAssetReferenceKind _kind = EAssetReferenceKind::kRuntimeRequired;
         String _origin_field;
         EAssetDependencyType _dependency_type = EAssetDependencyType::kRuntime;
+        // Unresolved source declarations keep their URI until the owner resolves Catalog metadata.
+        String _uri;
+        String _expected_type;
+        // Transient existing-handler fallback policy only; never serialized as asset metadata.
+        bool _allow_unresolved = false;
     };
+
+    struct AILU_API AssetReferenceExtraction
+    {
+        Vector<AssetReference> _references;
+        Vector<String> _errors;
+    };
+
+    // Worker-safe extraction from exact immutable input bytes; never consults Catalog, Registry or runtime Objects.
+    // OptionalRuntime means OnDemand: retained by package closure, but not a prerequisite for constructing this asset.
+    AILU_API AssetReferenceExtraction ExtractAssetDocumentReferences(StringView type_name, StringView document_text);
+    AILU_API AssetReferenceExtraction ExtractScriptAssetReferences(StringView source);
 
     struct AILU_API SubAssetMetadata
     {

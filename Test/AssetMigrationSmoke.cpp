@@ -1,3 +1,5 @@
+#include "AssetHandlerFixture.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/DerivedDataCache.h"
 #include "Assets/ScriptAsset.h"
@@ -43,7 +45,7 @@ namespace
 int main(int argc, char **argv)
 {
     const Path initial_directory = std::filesystem::current_path();
-    const Path log_directory = Path(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_20261204_01/M2/migration-logs") /
+    const Path log_directory = Path(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/migration-logs") /
                                PathUtils::FromUtf8(Guid::Generate().ToString());
     std::filesystem::create_directories(log_directory);
     std::filesystem::current_path(log_directory);
@@ -51,6 +53,7 @@ int main(int argc, char **argv)
     ProjectManager::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     try
     {
@@ -162,7 +165,7 @@ int main(int argc, char **argv)
         AssetHandle<Object> handle;
         for (u32 iteration = 0; iteration < 2; ++iteration)
         {
-            auto candidate = handler.Load(load);
+            auto candidate = Test::LoadFixtureCandidate(handler, load);
             Require(candidate && candidate._document_guid == guid, "legacy document GUID");
             Require(candidate._name == "中文_日本_😀", "legacy document name");
             Require(std::dynamic_pointer_cast<ScriptAsset>(candidate._object)->SourceFile() == "project://源文件_😀.lua", "source URI");
@@ -297,7 +300,7 @@ int main(int argc, char **argv)
             Require(ReadBytes(prefab_load._system_path) == ReadBytes(prefab_golden), "replay Prefab copy preserves golden bytes at its mounted URI");
             Require(LoadAssetDocumentHeader(prefab_load._system_path.wstring(), prefab_header), "read legacy Prefab identity");
             prefab_record._guid = Guid(prefab_header._guid);
-            auto prefab_candidate = prefab_loader.Load(prefab_load);
+            auto prefab_candidate = Test::LoadFixtureCandidate(prefab_loader, prefab_load);
             Require(prefab_candidate && prefab_candidate._name == "旧预制_日本_😀", "load version-1 Prefab schema");
             Require(resources.Authoring().RegisterDocument(prefab_record._uri, PrefabAssetDocument::StaticType())._success,
                     "register isolated Prefab fixture without URI conflict");
@@ -426,6 +429,7 @@ int main(int argc, char **argv)
         result = 1;
     }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();
     std::filesystem::current_path(initial_directory);

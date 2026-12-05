@@ -1,8 +1,13 @@
 #include "Assets/AssetReferences.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/PrefabAsset.h"
+#include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/GraphicsContext.h"
+#include "Vfx/VfxCodec.h"
+#include <Ext/rapidjson/inc/stringbuffer.h>
+#include <Ext/rapidjson/inc/writer.h>
 
 #include <algorithm>
 #include <format>
@@ -124,6 +129,150 @@ namespace
         RequireReference(references, MakeGuid(32u), "Header.Dependencies", EAssetReferenceKind::kRuntimeRequired, EAssetDependencyType::kBuildAndRuntime);
     }
 
+    void CheckWorkerDocumentReferences()
+    {
+        for (const char *type : {"ScriptAsset", "Sprite", "SpriteAtlas", "Shader", "ComputeShader", "RayTracingShader", "Texture2D", "Material",
+                                "SkeletonAsset", "AudioClip", "Mesh", "SkeletonMesh", "PrefabAssetDocument", "Scene", "AnimationClip", "AnimationControllerAsset",
+                                "BlendSpaceAsset", "InputActionAsset", "GraphAsset", "StaticDiffuseProbeData", "WidgetAsset"})
+        {
+            const auto extracted = ExtractAssetDocumentReferences(type, "{\"_header\":{\"_dependencies\":[]}}");
+            Require(extracted._errors.empty() && extracted._references.empty(), "known handler documents support immutable worker reference extraction");
+        }
+        rapidjson::StringBuffer vfx_buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> vfx_writer(vfx_buffer);
+        vfx_writer.StartObject();
+        vfx_writer.Key("_header"); vfx_writer.StartObject(); vfx_writer.EndObject();
+        const String body = EncodeVfxEffect(VfxEffectDesc{});
+        vfx_writer.Key("_body"); vfx_writer.String(body.data(), static_cast<rapidjson::SizeType>(body.size()));
+        vfx_writer.EndObject();
+        const auto vfx_refs = ExtractAssetDocumentReferences("VfxAsset", StringView(vfx_buffer.GetString(), vfx_buffer.GetSize()));
+        Require(vfx_refs._errors.empty() && vfx_refs._references.empty(), "Vfx codec payload supports the same immutable document extractor");
+        Require(!ExtractAssetDocumentReferences("UnknownAsset", "{\"_header\":{}}")._errors.empty(), "unknown handler does not claim complete references");
+        Require(!ExtractAssetDocumentReferences("GraphAsset", "")._errors.empty(), "empty immutable document reports a structured error");
+        const String nul_document("{\"_header\":{}}\0suffix", 22u);
+        Require(!ExtractAssetDocumentReferences("GraphAsset", nul_document)._errors.empty(), "embedded NUL document cannot hide a truncated payload");
+        const Guid shader = MakeGuid(70u), texture = MakeGuid(71u), cached = MakeGuid(72u);
+        const String material = "{\"_header\":{\"_dependencies\":[]},\"_shader_guid\":\"" + shader.ToString() +
+            "\",\"_texture_properties\":[{\"_texture_guid\":\"" + texture.ToString() + "\"}]}";
+        const auto material_refs = ExtractAssetDocumentReferences("Material", material);
+        Require(material_refs._errors.empty() && material_refs._references.size() == 2u, "Material typed fields complete Required edges beyond an empty header");
+        RequireReference(material_refs._references, shader, "Shader");
+        RequireReference(material_refs._references, texture, "TextureProperties[0]");
+        Require(std::all_of(material_refs._references.begin(), material_refs._references.end(),
+                    [](const AssetReference &reference) { return reference._allow_unresolved && reference._kind == EAssetReferenceKind::kRuntimeRequired; }),
+                "Material attempts Required bindings while preserving its existing unbound Shader/Texture fallback");
+        const String controller = "{\"_header\":{\"_dependencies\":[{\"_guid\":\"" + cached.ToString() +
+            "\",\"_type\":\"kRuntime\"}]},\"_states\":[{\"_motion\":{\"_asset\":\"" + cached.ToString() + "\"}}]}";
+        const auto controller_refs = ExtractAssetDocumentReferences("AnimationControllerAsset", controller);
+        Require(controller_refs._errors.empty() && controller_refs._references.size() == 2u &&
+                    std::all_of(controller_refs._references.begin(), controller_refs._references.end(),
+                        [](const AssetReference &reference) { return reference._kind == EAssetReferenceKind::kOptionalRuntime; }),
+                "unused animation state remains OnDemand even when a legacy header repeats its runtime edge");
+        const String script_document = "{\"_header\":{\"_dependencies\":[{\"_guid\":\"" + cached.ToString() + "\",\"_type\":\"kRuntime\"}]}}";
+        Require(ExtractAssetDocumentReferences("ScriptAsset", script_document)._references.empty(), "Script stale runtime header is not source declaration authority");
+        const auto declarations = ExtractScriptAssetReferences("local M={}\n-- @property\nM.mesh=Mesh('project://Models/Live.alasset')\nreturn M\n");
+        Require(declarations._errors.empty() && declarations._references.size() == 1u &&
+                    declarations._references.front()._uri == "project://Models/Live.alasset" &&
+                    declarations._references.front()._expected_type == "Mesh" &&
+                    declarations._references.front()._kind == EAssetReferenceKind::kOptionalRuntime,
+                "current immutable Script source carries URI type and OnDemand declaration origin");
+        const String scene = "{\"_header\":{\"_dependencies\":[]},\"_entities\":[{\"_entity_guid\":\"" + shader.ToString() +
+            "\",\"_has_static_mesh_component\":false,\"_static_mesh_component\":{\"_mesh_guid\":\"" + texture.ToString() +
+            "\"},\"_has_hierarchy_component\":true,\"_hierarchy_component\":{\"_parent_guid\":\"" + cached.ToString() + "\"}}]}";
+        Require(ExtractAssetDocumentReferences("Scene", scene)._references.empty(), "worker extraction excludes entity identities and disabled component residue");
+        const Guid prefab_guid = MakeGuid(73u);
+        const String prefab_scene = "{\"_header\":{\"_dependencies\":[]},\"_prefab_instances\":[{\"_prefab_asset\":\"" +
+            prefab_guid.ToString() + "\"}]}";
+        const auto prefab_refs = ExtractAssetDocumentReferences("Scene", prefab_scene);
+        Require(prefab_refs._errors.empty() && prefab_refs._references.size() == 1u,
+                "Scene prefab instances produce their one typed owner dependency without document/header cache edges");
+        RequireReference(prefab_refs._references, prefab_guid, "PrefabInstances[0].Prefab");
+        const auto &prefab_reference = prefab_refs._references.front();
+        Require(!prefab_reference._allow_unresolved && prefab_reference._expected_type == "PrefabAssetDocument" &&
+                    FindAssetType("Ailu::" + prefab_reference._expected_type) == PrefabAssetDocument::StaticType(),
+                "Scene prefab Required type resolves to the concrete reflected runtime payload, not a nonexistent PrefabAsset suffix");
+    }
+
+    void CheckFallbackAndMeshTargetPolicy()
+    {
+        const Guid texture = MakeGuid(90u), nested = MakeGuid(91u), top = MakeGuid(92u), mesh_guid = MakeGuid(93u), material = MakeGuid(94u);
+        for (const char *type : {"Sprite", "SpriteAtlas"})
+        {
+            const String document = "{\"_header\":{\"_dependencies\":[{\"_guid\":\"" + texture.ToString() +
+                "\",\"_type\":\"kRuntime\"}]},\"_texture\":\"" + texture.ToString() + "\"}";
+            const auto references = ExtractAssetDocumentReferences(type, document);
+            Require(references._errors.empty() && references._references.size() == 2u &&
+                        std::all_of(references._references.begin(), references._references.end(), [](const auto &reference)
+                        { return reference._kind == EAssetReferenceKind::kRuntimeRequired && reference._allow_unresolved; }),
+                    "Sprite and Atlas attempt texture readiness but retain existing null fallback, including duplicate header edges");
+        }
+        const String strict = "{\"_header\":{\"_dependencies\":[{\"_guid\":\"" + texture.ToString() + "\",\"_type\":\"kRuntime\"}]}}";
+        const auto graph = ExtractAssetDocumentReferences("GraphAsset", strict);
+        Require(graph._references.size() == 1u && !graph._references.front()._allow_unresolved &&
+                    graph._references.front()._kind == EAssetReferenceKind::kRuntimeRequired, "ordinary declared Required edges do not inherit domain-specific fallback");
+        const String nested_mesh = "{\"_header\":{\"_dependencies\":[]},\"_skeleton\":\"\",\"_import_setting\":{\"_skeleton\":\"" + nested.ToString() + "\"}}";
+        const auto nested_refs = ExtractAssetDocumentReferences("SkeletonMesh", nested_mesh);
+        Require(nested_refs._errors.empty() && nested_refs._references.size() == 1u && nested_refs._references.front()._guid == nested &&
+                    nested_refs._references.front()._origin_field == "ImportSetting.Skeleton" && nested_refs._references.front()._allow_unresolved &&
+                    nested_refs._references.front()._kind == EAssetReferenceKind::kRuntimeRequired,
+                "Mesh uses its effective nested import target as Required with the existing missing-target remap fallback");
+        const String top_mesh = "{\"_header\":{\"_dependencies\":[]},\"_skeleton\":\"" + top.ToString() +
+            "\",\"_import_setting\":{\"_skeleton\":\"" + nested.ToString() + "\"}}";
+        const auto top_refs = ExtractAssetDocumentReferences("SkeletonMesh", top_mesh);
+        Require(top_refs._errors.empty() && top_refs._references.size() == 1u && top_refs._references.front()._guid == top &&
+                    top_refs._references.front()._origin_field == "Skeleton", "top-level Mesh target overrides the inactive nested import setting");
+        const String scene = "{\"_header\":{\"_dependencies\":[]},\"_entities\":[{\"_has_static_mesh_component\":true,\"_static_mesh_component\":{\"_mesh_guid\":\"" +
+            mesh_guid.ToString() + "\",\"_material_guids\":[\"" + material.ToString() + "\"]}}]}";
+        const auto scene_refs = ExtractAssetDocumentReferences("Scene", scene);
+        Require(std::any_of(scene_refs._references.begin(), scene_refs._references.end(), [&](const auto &reference)
+            { return reference._guid == mesh_guid && !reference._allow_unresolved && reference._kind == EAssetReferenceKind::kRuntimeRequired; }),
+                "Scene Mesh remains a strict Required payload");
+        Require(std::any_of(scene_refs._references.begin(), scene_refs._references.end(), [&](const auto &reference)
+            { return reference._guid == material && reference._allow_unresolved && reference._kind == EAssetReferenceKind::kRuntimeRequired; }),
+                "Scene material on an actual Mesh may use the existing embedded-material fallback");
+    }
+
+    void CheckWidgetReferences()
+    {
+        String document = R"json({"_header":{"_dependencies":[{"_guid":"$IMAGE","_type":"kRuntime"}]},"_root":{
+            "_type_name":"Ailu::UI::Canvas","_name":"Root","_children":[{
+                "_type_name":"Ailu::UI::Border","_name":"Panel","_background":{"_type":2,"_texture_guid":"$BORDER"},"_children":[
+                    {"_type_name":"Ailu::UI::Image","_name":"Icon","_texture_guid":"$IMAGE"},
+                    {"_type_name":"Ailu::UI::ProgressBar","_name":"Active","_background":{"_type":"kBackdropBlur","_texture_guid":"$BLUR"},
+                        "_fill":{"_type":2,"_texture_guid":"$FILL"}},
+                    {"_type_name":"Ailu::UI::ProgressBar","_name":"Inactive","_background":{"_type":"kColor","_texture_guid":"$COLOR"},
+                        "_fill":{"_type":"kNone","_texture_guid":"$NONE"}},
+                    {"_type_name":"Ailu::UI::ProgressBar","_name":"MissingType","_background":{"_texture_guid":"$MISSING"},
+                        "_fill":{"_type":3,"_texture_guid":"$NINE"}},
+                    {"_type_name":"Ailu::UI::Button","_name":"Button","_texture_guid":"$BUTTON"}
+                ]}]}})json";
+        u32 value = 80u;
+        for (const char *token : {"$IMAGE", "$BORDER", "$BLUR", "$FILL", "$COLOR", "$NONE", "$MISSING", "$NINE", "$BUTTON"})
+        {
+            const String guid = MakeGuid(value++).ToString();
+            for (size_t offset = document.find(token); offset != String::npos; offset = document.find(token, offset + guid.size()))
+            {
+                document.replace(offset, std::char_traits<char>::length(token), guid);
+            }
+        }
+        const auto extracted = ExtractAssetDocumentReferences("WidgetAsset", document);
+        Require(extracted._errors.empty(), "nested Widget tree uses typed Image and ProgressBar extraction");
+        for (const u32 guid : {80u, 82u, 83u, 87u})
+        {
+            Require(std::any_of(extracted._references.begin(), extracted._references.end(), [&](const AssetReference &reference)
+                { return reference._guid == MakeGuid(guid) && reference._kind == EAssetReferenceKind::kRuntimeRequired && reference._expected_type == "Texture2D" && !reference._allow_unresolved; }),
+                    "Image and active Texture NineSlice BackdropBlur brush references are Required");
+        }
+        for (const u32 guid : {81u, 84u, 85u, 86u, 88u})
+        {
+            Require(std::none_of(extracted._references.begin(), extracted._references.end(), [&](const AssetReference &reference)
+                { return reference._guid == MakeGuid(guid); }), "inactive/default Color/None brushes and unsupported node residue do not preload textures");
+        }
+        Require(std::all_of(extracted._references.begin(), extracted._references.end(), [&](const AssetReference &reference)
+            { return reference._guid != MakeGuid(80u) || reference._kind == EAssetReferenceKind::kRuntimeRequired; }),
+                "a duplicate legacy header edge cannot downgrade a typed Widget Required Texture");
+    }
+
     void CheckSubAssets()
     {
         const Guid owner_guid = MakeGuid(40u);
@@ -212,6 +361,17 @@ namespace
 
 int main()
 {
+    // Type::Find's lazy reflection lookup logs before registration; no ResourceMgr or graphics bootstrap is needed.
+    Allocator::Init();
+    LogMgr::Init();
+    struct FoundationScope
+    {
+        ~FoundationScope()
+        {
+            Allocator::Shutdown();
+            LogMgr::Shutdown();
+        }
+    } foundation_scope;
     try
     {
         Require(ResourceMgr::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "No mounted resource system or graphics device is needed");
@@ -251,6 +411,9 @@ int main()
         CheckEntityReferences(prefab_references);
         CheckHeaderReferences(prefab_references);
         CheckSubAssets();
+        CheckWorkerDocumentReferences();
+        CheckWidgetReferences();
+        CheckFallbackAndMeshTargetPolicy();
         SceneAssetDocument empty;
         Require(ExtractSceneAssetReferences(empty).empty(), "An empty Scene has no invented dependencies");
         Require(ResourceMgr::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "Extraction does not mount resources or initialize graphics");

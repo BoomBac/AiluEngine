@@ -475,49 +475,28 @@ namespace Ailu::Build
             return !input.bad();
         }
 
-        // Widget trees are self-describing JSON: every element carries _type_name, _name and _children.
-        // Only serialized resource fields are collected; the per-element _guid is identity, not a dependency.
-        void CollectWidgetElementReferences(BuildAssetNode &node, const JsonValue &element, const String &path)
-        {
-            if (!element.IsObject())
-                return;
-            if (element.HasMember("_texture_guid") && element["_texture_guid"].IsString())
-                AddReference(node, ParseGuid(String(element["_texture_guid"].GetString(),
-                                                      element["_texture_guid"].GetStringLength())),
-                             path + "._texture_guid");
-            if (!element.HasMember("_children") || !element["_children"].IsArray())
-                return;
-            u32 index = 0u;
-            for (const auto &child : element["_children"].GetArray())
-            {
-                String child_path = std::format("{}/{}", path, index);
-                if (child.IsObject() && child.HasMember("_name") && child["_name"].IsString())
-                {
-                    const String child_name(child["_name"].GetString(), child["_name"].GetStringLength());
-                    if (!child_name.empty())
-                        child_path = std::format("{}/{}", path, child_name);
-                }
-                CollectWidgetElementReferences(node, child, child_path);
-                ++index;
-            }
-        }
-
-        bool CollectWidgetJsonReferences(BuildAssetNode &node, const WString &system_path)
+        // Runtime preparation and package closure share typed Widget fields and their origin paths.
+        bool CollectWidgetJsonReferences(BuildAssetNode &node, BuildGraphResult &result, const WString &system_path)
         {
             JsonDocument document;
             if (!ReadJsonFile(system_path, document) || !document.IsObject())
                 return false;
-            if (!document.HasMember("_root") || !document["_root"].IsObject())
-                return true;
-            const JsonValue &root = document["_root"];
-            String root_path = "Root";
-            if (root.HasMember("_name") && root["_name"].IsString())
+            rapidjson::StringBuffer buffer;
+            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+            document.Accept(writer);
+            auto extracted = ExtractAssetDocumentReferences(node._type, StringView(buffer.GetString(), buffer.GetSize()));
+            for (const auto &error : extracted._errors)
             {
-                const String root_name(root["_name"].GetString(), root["_name"].GetStringLength());
-                if (!root_name.empty())
-                    root_path += "/" + root_name;
+                AddDiagnostic(result, "WIDGET_REFERENCE_INVALID", EBuildDiagnosticSeverity::kError, node._guid, system_path, {}, error);
             }
-            CollectWidgetElementReferences(node, root, root_path);
+            if (!extracted._errors.empty())
+                return false;
+            for (auto &reference : extracted._references)
+            {
+                // The existing build Header collector preserves its dependency flags and adds these exactly once.
+                if (reference._origin_field != "Header.Dependencies")
+                    node._references.emplace_back(std::move(reference));
+            }
             return true;
         }
 
@@ -566,7 +545,10 @@ namespace Ailu::Build
                 MeshAssetDocument document;
                 if (!LoadDocument(system_path, document))
                     return false;
-                AddReference(node, document._skeleton, "Skeleton");
+                if (!document._skeleton.IsEmpty())
+                    AddReference(node, document._skeleton, "Skeleton");
+                else
+                    AddReference(node, document._import_setting._skeleton, "ImportSetting.Skeleton");
                 for (u32 index = 0u; index < document._materials.size(); ++index)
                     AddReference(node, document._materials[index], std::format("Materials[{}]", index));
                 const SubAssetExtraction sub_assets = ExtractMeshSubAssets(node._guid, document);
@@ -750,7 +732,7 @@ namespace Ailu::Build
             }
             else if (HasSuffix(node._type, "::WidgetAsset") || HasSuffix(node._type, "::WidgetAssetDocument"))
             {
-                return CollectWidgetJsonReferences(node, system_path);
+                return CollectWidgetJsonReferences(node, result, system_path);
             }
             else if (HasSuffix(node._type, "::Skeleton") || HasSuffix(node._type, "::SkeletonAsset") ||
                      HasSuffix(node._type, "::InputActionAsset") ||

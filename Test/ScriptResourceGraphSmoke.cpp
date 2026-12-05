@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "BuildPipeline/BuildAssetGraph.h"
 
 #include "Assets/AssetDatabase.h"
@@ -216,6 +217,7 @@ int wmain(int argc, wchar_t **argv)
     Write(root / "EngineRes/assetdb.alasset", "{\"assets\":[]}");
     String failure;
     LogMgr::Init(); Allocator::Init(); TimeMgr::Init(); Enum::InitTypeInfo(); JobSystem::Init(2u);
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     try
     {
         const auto created = CreateProjectFromTemplate(fs::absolute(argv[2]), "empty", root.wstring(), "project");
@@ -450,6 +452,7 @@ int wmain(int argc, wchar_t **argv)
     {
         ResourceMgr::Get().BeginShutdown(); ResourceMgr::Get().Drain(); ResourceMgr::Get().ReleaseRuntimeResources(); ResourceMgr::Shutdown();
     }
+    Core::ThreadPool::Shutdown();
     JobSystem::Shutdown(); TimeMgr::Shutdown(); LogMgr::Shutdown();
     WriteReport(root / "report.json", failure);
     std::cout << (failure.empty() ? "PASS" : "FAIL") << ": " << s_checks.size() << " Script resource graph checks\n";

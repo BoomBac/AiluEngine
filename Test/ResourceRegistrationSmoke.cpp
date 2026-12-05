@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "AssetHandlerFixture.h"
 #include "Animation/Clip.h"
 #include "Assets/ScriptAsset.h"
@@ -350,6 +351,7 @@ int wmain(int argc, wchar_t **argv)
     TimeMgr::Get().Initialize();
     Enum::InitTypeInfo();
     JobSystem::Init(2u);
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     try
     {
@@ -406,6 +408,7 @@ int wmain(int argc, wchar_t **argv)
         ResourceMgr::Get().ReleaseRuntimeResources();
         ResourceMgr::Shutdown();
     }
+    Core::ThreadPool::Shutdown();
     JobSystem::Shutdown();
     TimeMgr::Get().Finalize();
     TimeMgr::Shutdown();

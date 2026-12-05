@@ -2039,7 +2039,11 @@ namespace Ailu
             if (!_texture_guid.empty())
             {
                 const Guid guid(_texture_guid);
-                Ref<Texture2D> texture = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Texture2D>(guid);
+                auto &resources = ResourceMgr::Get();
+                Ref<Texture2D> texture = guid.IsEmpty() ? nullptr : resources.GetRef<Texture2D>(guid);
+                // Asset integration plans this as Required; direct authoring deserialization may still load on the owner.
+                if (!texture && !guid.IsEmpty())
+                    texture = resources.Load<Texture2D>(guid);
                 if (texture == nullptr)
                     LOG_ERROR("Image '{}' texture asset '{}' failed to load", Name(), _texture_guid);
                 SetTexture(texture.get());
@@ -2102,7 +2106,12 @@ namespace Ailu
             brush._texture = nullptr;
             if (brush._type == EUIBrushType::kColor || brush._type == EUIBrushType::kNone || brush._texture_guid.empty())
                 return;
-            texture_ref = ResourceMgr::Get().Load<Render::Texture2D>(Guid(brush._texture_guid));
+            auto &resources = ResourceMgr::Get();
+            const Guid guid(brush._texture_guid);
+            texture_ref = resources.GetRef<Render::Texture2D>(guid);
+            // Widget integration receives prepared dependencies; dynamic brush setters retain their normal owner load.
+            if (!texture_ref)
+                texture_ref = resources.Load<Render::Texture2D>(guid);
             if (texture_ref == nullptr)
             {
                 LOG_ERROR("ProgressBar '{}' brush texture asset '{}' failed to load", Name(), brush._texture_guid);

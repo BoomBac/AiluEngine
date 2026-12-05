@@ -294,6 +294,7 @@ int main(int argc, char **argv)
     fs::create_directories(root);
     fs::current_path(root);
     LogMgr::Init();
+    Enum::InitTypeInfo();
     CreateFixture(root);
 
     Build::BuildGraphRequest request;
@@ -483,6 +484,124 @@ int main(int argc, char **argv)
     Require(!broken_widget._success && found_widget_missing,
             "missing WidgetAsset image texture fails collection");
     Require(found_widget_origin, "missing widget texture diagnostic keeps its field origin");
+
+    CreateFixture(root);
+    const char *kBrushBackground = "10000000-0000-0000-0000-00000000001e";
+    const char *kBrushFill = "10000000-0000-0000-0000-00000000001f";
+    const char *kBrushColor = "10000000-0000-0000-0000-000000000020";
+    const char *kBrushNone = "10000000-0000-0000-0000-000000000021";
+    const char *kBrushDefault = "10000000-0000-0000-0000-000000000022";
+    std::string brush_database = ReadText(root / "Library/AssetDatabase.json");
+    for (const auto &[guid, name] : {std::pair{kBrushBackground, "brush-background"}, std::pair{kBrushFill, "brush-fill"},
+                                    std::pair{kBrushColor, "brush-color"}, std::pair{kBrushNone, "brush-none"}, std::pair{kBrushDefault, "brush-default"}})
+    {
+        std::string texture = ReadText(root / "Assets/Textures/hud.altex");
+        const auto identity = texture.find(kWidgetTextureGuid);
+        Require(identity != std::string::npos, "clone independent brush texture identity");
+        texture.replace(identity, std::strlen(kWidgetTextureGuid), guid);
+        WriteText(root / "Assets/Textures" / (std::string(name) + ".altex"), texture);
+        const std::string entry = ",{\"guid\":\"" + std::string(guid) + "\",\"path\":\"project://Textures/" + name +
+            ".altex\",\"type\":\"Ailu::Render::Texture2D\"}";
+        brush_database.insert(brush_database.rfind(']'), entry);
+    }
+    WriteText(root / "Library/AssetDatabase.json", brush_database);
+    std::string brush_widget = ReadText(root / "Assets/Widgets/main.alwidget");
+    const std::string brush_nodes = ", {\"_type_name\":\"Ailu::UI::ProgressBar\",\"_name\":\"BrushProgress\","
+        "\"_background\":{\"_type\":4,\"_texture_guid\":\"" + std::string(kBrushBackground) +
+        "\"},\"_fill\":{\"_type\":\"kNineSlice\",\"_texture_guid\":\"" + kBrushFill + "\"}},"
+        "{\"_type_name\":\"Ailu::UI::ProgressBar\",\"_name\":\"InactiveProgress\","
+        "\"_background\":{\"_type\":\"kColor\",\"_texture_guid\":\"" + kBrushColor +
+        "\"},\"_fill\":{\"_type\":\"kNone\",\"_texture_guid\":\"" + kBrushNone + "\"}},"
+        "{\"_type_name\":\"Ailu::UI::ProgressBar\",\"_name\":\"DefaultProgress\","
+        "\"_background\":{\"_texture_guid\":\"" + kBrushDefault + "\"}}";
+    brush_widget.insert(brush_widget.rfind(']'), brush_nodes);
+    WriteText(root / "Assets/Widgets/main.alwidget", brush_widget);
+    const auto brush_closure = Build::BuildAssetGraphCollector::Collect(request);
+    Require(brush_closure._success && FindNode(brush_closure, kBrushBackground) && FindNode(brush_closure, kBrushFill),
+            "active ProgressBar BackdropBlur and NineSlice textures enter strict package closure through actual Widget typed fields");
+    Require(!FindNode(brush_closure, kBrushColor) && !FindNode(brush_closure, kBrushNone) && !FindNode(brush_closure, kBrushDefault),
+            "inactive Color None and default-type brush texture residues do not enter package closure");
+    const auto *brush_widget_node = FindNode(brush_closure, kWidgetGuid);
+    Require(brush_widget_node && std::any_of(brush_widget_node->_references.begin(), brush_widget_node->_references.end(), [&](const auto &reference)
+        { return reference._guid == Guid(kBrushFill) && reference._origin_field == "Root/RootCanvas/BrushProgress._fill._texture_guid"; }),
+            "shared Widget extraction preserves active brush field origin in BuildGraph");
+    const auto missing_brush_position = brush_widget.find(kBrushFill);
+    Require(missing_brush_position != std::string::npos, "locate active brush-only texture fixture reference");
+    brush_widget.replace(missing_brush_position, std::strlen(kBrushFill), "10000000-0000-0000-0000-0000000000ab");
+    WriteText(root / "Assets/Widgets/main.alwidget", brush_widget);
+    const auto missing_brush = Build::BuildAssetGraphCollector::Collect(request);
+    bool active_brush_origin = false;
+    for (const auto &diagnostic : missing_brush._diagnostics)
+    {
+        if (diagnostic._code != "MISSING_GUID")
+        {
+            continue;
+        }
+        for (const auto &origin : diagnostic._reference_chain)
+        {
+            active_brush_origin |= origin.find("Root/RootCanvas/BrushProgress._fill._texture_guid") != String::npos;
+        }
+    }
+    Require(!missing_brush._success && active_brush_origin, "missing active brush dependency fails closure with its exact nested Widget field origin");
+
+    CreateFixture(root);
+    const char *kNestedSkeleton = "10000000-0000-0000-0000-000000000023";
+    const char *kTopSkeleton = "10000000-0000-0000-0000-000000000024";
+    std::string target_database = ReadText(root / "Library/AssetDatabase.json");
+    for (const auto &[guid, name] : {std::pair{kNestedSkeleton, "nested-target"}, std::pair{kTopSkeleton, "top-target"}})
+    {
+        std::string skeleton = ReadText(root / "Assets/Animations/main.alskeleton");
+        const auto identity = skeleton.find(kSkeletonGuid);
+        Require(identity != std::string::npos, "clone independent Mesh target Skeleton fixture");
+        skeleton.replace(identity, std::strlen(kSkeletonGuid), guid);
+        WriteText(root / "Assets/Animations" / (std::string(name) + ".alskeleton"), skeleton);
+        const std::string entry = ",{\"guid\":\"" + std::string(guid) + "\",\"path\":\"project://Animations/" + name +
+            ".alskeleton\",\"type\":\"Ailu::SkeletonAsset\"}";
+        target_database.insert(target_database.rfind(']'), entry);
+    }
+    WriteText(root / "Library/AssetDatabase.json", target_database);
+    MeshAssetDocument target_mesh;
+    JsonArchive target_archive;
+    target_archive.Load(root / "Assets/Meshes/main.almesh");
+    Require(target_archive.IsLoaded(), "read actual Mesh document for effective import target closure");
+    target_archive >> target_mesh;
+    target_mesh._skeleton = Guid::EmptyGuid();
+    target_mesh._import_setting._skeleton = Guid(kNestedSkeleton);
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto nested_target = Build::BuildAssetGraphCollector::Collect(request);
+    const auto *nested_mesh_node = FindNode(nested_target, kMeshGuid);
+    Require(nested_target._success && FindNode(nested_target, kNestedSkeleton) && !FindNode(nested_target, kTopSkeleton) && nested_mesh_node &&
+                std::any_of(nested_mesh_node->_references.begin(), nested_mesh_node->_references.end(), [&](const auto &reference)
+                { return reference._guid == Guid(kNestedSkeleton) && reference._origin_field == "ImportSetting.Skeleton"; }),
+            "effective nested Mesh import target enters package closure with its field origin, independent of startup roots");
+    target_mesh._skeleton = Guid(kTopSkeleton);
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto top_target = Build::BuildAssetGraphCollector::Collect(request);
+    Require(top_target._success && FindNode(top_target, kTopSkeleton) && !FindNode(top_target, kNestedSkeleton),
+            "top-level Mesh Skeleton overrides the inactive nested import target in package closure");
+    target_mesh._header._dependencies.emplace_back(Guid(kNestedSkeleton), EAssetDependencyType::kRuntime);
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto independent_header = Build::BuildAssetGraphCollector::Collect(request);
+    Require(independent_header._success && FindNode(independent_header, kTopSkeleton) && FindNode(independent_header, kNestedSkeleton),
+            "effective Mesh target selection does not erase an independently authored header dependency");
+    target_mesh._header._dependencies.clear();
+    target_mesh._skeleton = Guid::EmptyGuid();
+    target_mesh._import_setting._skeleton = Guid("10000000-0000-0000-0000-0000000000ac");
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto missing_target = Build::BuildAssetGraphCollector::Collect(request);
+    bool nested_target_origin = false;
+    for (const auto &diagnostic : missing_target._diagnostics)
+    {
+        if (diagnostic._code != "MISSING_GUID")
+        {
+            continue;
+        }
+        for (const auto &origin : diagnostic._reference_chain)
+        {
+            nested_target_origin |= origin.find("ImportSetting.Skeleton") != String::npos;
+        }
+    }
+    Require(!missing_target._success && nested_target_origin, "missing effective Mesh import target fails package closure with nested field origin");
 
     CreateFixture(root);
     std::string legacy_scene = ReadText(root / "Assets/Scenes/main.almap");

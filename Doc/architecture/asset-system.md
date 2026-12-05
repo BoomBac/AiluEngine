@@ -145,13 +145,14 @@ number after that ownership boundary changes is not by itself a process-memory r
 ### Catalog, Storage and payload ownership
 
 `EngineRuntime` owns the existing `ResourceSystem` / `ResourceMgr` instance. ResourceMgr owns Catalog (`AssetDatabase`), Storage, Registry and its concrete
-Engine authoring entry `AssetEditor`; it has no payload adapter or parallel global/subasset owning pool.
+Engine authoring entry `AssetEditor`, plus one concrete `AssetLoader` request coordinator; it has no payload adapter or parallel global/subasset owning pool.
 
 - Catalog is the sole authority for persistent GUID/URI/type/domain/name/source metadata, child owner/local identity, aliases, dependency completeness/edges
   and editing revisions. URI, owner children, aliases and reverse edges are derived indices. All Catalog queries and mutations require its owner thread;
   query results are value copies and metadata queries do not materialize runtime Objects.
 - Storage owns mounts/roots, DDC, manifest/cooked-payload locations. It owns no asset identity or runtime Object. Explicit init/project-mount configuration
   supplies these paths; `Storage()` exposes read-only access.
+- `AssetLoader` owns in-flight requests, task-owned metadata/prepared inputs, completion queues and unpublished candidates. It does not own another current-version cache.
 - `AssetLoadResult` owns an unpublished candidate Object, observed document identity/type, dependency/artifact/import-setting state and complete child candidates.
   All 22 handlers return this result. Handlers do not publish, register or write source documents during Load.
 - `CommitCandidate` validates owner/children/aliases, expected slot/request/published versions and dependencies, stages only affected Catalog nodes and installs
@@ -175,19 +176,72 @@ Catalog dependency edges remain authoritative; Registry dependency links are syn
 Material owns exact Shader/Texture references used by its bindings. Registry publication epoch invalidates derived bindings without raw-this registry listeners.
 Editor preview requests are keyed by GUID/published revision and retain their input snapshot only while generating/retrying a preview.
 
-### Owner thread and temporary loading bridge
+### Owner-coordinated load pipeline
 
 Catalog 的全部查询与修改限制在构造它的 owner 线程；跨线程只能传返回的不可变副本，mutex 不会放宽该契约。
 普通 runtime 中 owner 是主线程；独立 Build 使用在构建调用线程构造的局部 Catalog/Storage。
-当前 builtin bootstrap 顺序调用 `Load`；`LoadAsync` 只在 owner 线程接收请求，将复制后的 setting 和 callback 排入 owner queue，
-由 `Tick` 串行执行 Load 和 callback。它不表示 worker CPU prepare 或并行 handler integration。
-这是当前 owner 串行加载桥接；immutable CPU worker prepare/owner integrate 拆分尚未实现。
+`ResourceMgr` 的同步 `Load`、`LoadAsync`、`RequestLoad` 和 reload/reimport 请求使用同一个 `AssetLoader`；authoring `ImportAsync` 另见下文。
+Loader 使用现有 `TaskGroup` / `Core::ThreadPool` 执行后台准备，不创建另一套线程池或公开 Future。
 
-Worker 只可用 Registry `FindHandle(guid)` 在其锁内查找已存在 slot；缺失返回 invalid，不创建 slot、不解析 Catalog alias。
-`GetAssetHandle` 的 worker 分支只做该非创建查询；owner 分支解析 Catalog canonical identity，slot 由元数据/发布批次登记。
-Shader handler 在 owner 端将准确资产 document URI（与可共享的 source URI 区分）传入 graphics/compute factory，保存在 immutable input/snapshot 中；
-后续编译/PSO Recipe worker 直接消费该 URI，不调用 `ResourceMgr::GetAssetPath`、访问 Catalog 或按 source 猜测资产身份。
-这仅固定现有 worker 的输入/只读句柄边界，不提供自动驻留或驱逐。
+URI runtime 入口共用 owner-only `ResolveLoadRecord`。已知 URI 直接查 Catalog；未登记的现存文档在稳定点读取并验证 header/type，
+通过 `IndexSubAssets(..., register_owner=true)` 原子安装 Catalog/Registry metadata-only owner/children/alias 批次。
+该发现过程只读取现存文件并改变内存元数据，不调用 AssetEditor authoring、不生成 GUID、不写文档或数据库；只读 engine/editor/strict 域同样可用。
+身份/类型/子资产冲突失败保留原元数据。通知或 shutdown 中不能执行未知 URI 的新发现。
+
+请求先在 owner 解析 GUID/URI/alias/child，按 canonical owner GUID single-flight。`AssetLoadTicket` 的 request ID 标识等待者；
+候选 generation、Registry requested revision / slot generation、published revision 和 Storage mount epoch 分别校验。
+同组请求共享准备和 owner/children 提交；已 Ready 的普通请求直接返回具体版本快照。取消一个等待者不取消其他需求；
+全组无等待者/父依赖时，运行中的 IO 可完成，但其过期结果不发布。reload 保留 last-known-good，更新合并为下一 generation，
+同一 owner 不并行运行两个物理准备任务。首次失败保留 Failed，非阻塞 RequestLoad/LoadAsync 不自动重试；
+显式 owner blocking Load 可重试该首次失败，reload 或源变更也可解除失败。reload 失败保留旧 current/revision 并记录错误。
+
+Worker 先读取确切文档字节并提取 typed references；Script 还读取并静态分析当前源声明。owner 解析引用与 Required closure、
+校验类型及身份、检测 GUID/origin 循环，等待 Required 版本就绪；OnDemand 不预加载，build-only 不要求 runtime payload。
+缺失的 OnDemand/build GUID 仍保留为依赖元数据，不阻塞父对象；Script 当前源声明继续遵守既有严格身份/类型校验。
+有明确既有 fallback 的 typed 边仍为 Required，已注册目标先加载并等待；允许空 snapshot 的范围为 Sprite/Atlas Texture、
+Material Shader/Texture（保留 GUID 的 unbound 状态）、Mesh 有效 target Skeleton（缺失时 remap-skipped），
+以及带非空 mesh GUID 的 Scene StaticMesh/SkeletonMesh material 槽位。Scene 在非空 authored material GUID 无主材质时必须找到实际 embedded child；
+两者都不可得则失败，不以 null slot 或自动 default 宣称成功，原有 empty material slot 行为保留。
+Mesh target 取顶层 `_skeleton` 非空优先，否则取 `_import_setting._skeleton`；invalid geometry 或 weighted remap 失败不属于 fallback。
+`_allow_unresolved` 是非持久化加载 DTO 策略，同 GUID header 缓存边继承它；同目标混合要求以严格边为准。
+Mesh 的 embedded texture paths 若解析到已注册 Texture，也沿用既有默认绑定 fallback 并记录诊断；embedded standard Shader 边仍严格。
+Graph、Scene Mesh/Sprite asset、SpriteRenderer Material、Widget Texture 等未标记 Required 边不因此降级，也不新增视觉默认值。
+Widget 的 Image `_texture_guid` 和 ProgressBar `_background` / `_fill` 的活动 brush `_texture_guid` 属于 Required：
+这些原生控件在 PostDeserialize 绑定纹理。ProgressBar 只跳过 kNone/kColor（含省略类型的默认 kColor）；
+kTexture、kNineSlice、kBackdropBlur 都按现有绑定行为准备。其他控件的未解析 style brush 不因同名字段而预加载。
+Mesh/Texture 使用第二段 worker payload prepare，复用 discovery 的相同文档字节，在 Required 叶节点就绪后执行磁盘读取、
+DDC/cooked artifact hydration 或 native decode。TextureImporter、FBX/glTF parser 在该后台阶段运行；FBX 复用现有 native parser mutex。
+Worker 输入为任务持有的 record、mount roots、artifact path 和 prepared 值；不得访问 Catalog、发布 Registry、递归阻塞 Load 或修改 Scene/Editor。
+CPU-only 门禁同时检查直接请求和依赖 flight dispatch；Texture/Mesh/Shader/Compute/RayTracingShader/Material/Scene 等 graphics 类型
+在进入 worker prepare/integrate 前明确失败，不能由纯 CPU 父对象的 Required 边绕过。runtime 软边保留不表示 strict package 忽略缺失闭包诊断。
+
+Owner integrate 使用 `AssetLoadContext` 中的 exact dependency snapshots，通过 `ResolveDependency<T>` 绑定依赖。
+`BuildEmbeddedMaterialCandidates` 通过显式 `dependencies_prepared` 区分调用契约，不能以 dependency span 为空推测 authoring。
+加载管线即使没有 dependency 条目也传 true：先查准备快照/已有 current，不递归调用阻塞 Load，embedded standard Shader 必须已准备。
+显式 authoring 调用默认 false，保留原 owner blocking load 与已拥有默认 Shader 路径；两者不创建新的全局缓存。
+Script 声明及已知类型别名 Prefab/Widget/InputAction/Script 使用 `ScriptAssetValue::IsTypeCompatible` 的既有映射与基类兼容规则；
+Scene PrefabInstances typed 边使用实际 payload 名 `PrefabAssetDocument`；`PrefabAsset` 不是等价的已知别名，不能凭相似类型字符串推断。
+Runtime wrapper/Shader/Material/Scene 构造、Mesh skeleton remap、remapped artifact 写入、embedded Material 准备及 GPU Apply 留在 owner。
+Embedded 材质引用的未注册外部纹理仍由其 owner `LoadExternalTexture` 读取/解码并创建；其生成纹理由具体 Material 持有，
+不注册假资产。该 native fallback 也可能超出单件软预算，不属于 registered Texture worker 准备覆盖范围。
+其单件工作不可抢占；每次 tick 默认最多 8 个 integrate，软预算 1 ms；后台并发默认最多 8。
+`LoadDiagnostics` 记录准备/集成/提交、过期 completion、worker payload 来源/字节及单件超预算，不代表性能改进结论。
+现有多线程渲染、Graphics Jobs、后台线程池及异步 native PSO 编译路径继续使用原 ownership/同步规则；加载管线没有通过关闭这些路径获得可用性。
+
+Texture 及 Mesh VB/IB 在 Apply 后先保持候选。现有 `FlushPendingCommands` 只完成上传前缀的 CPU recording/submission；
+Loader 等这些具体资源 `IsReady()` 后，才通过 M2 `CommitCandidate` 安装 owner/children 并通知。
+异步 tick 轮询已提交资源就绪；owner 同步 Load 在安全点 pump 同一管线，CPU 未完成时等 completion 条件变量，
+GPU 未完成时只等待资源 `CreationFence()` 指明的实际 submitted fence，不调用逐资产 `WaitForGpu`，也不等待未提交的本帧 fence。
+阻塞 pump 拒绝 integration、通知或 loader tick 重入。CPU render-reader join、上传提交与 GPU fence 完成是不同边界。
+
+Mount 在替换 DDC 前 drain 后台任务；Unmount 取消 project 请求并排空 worker 后才撤除 project 元数据/Storage，保留内置域。
+Shutdown 拒绝新请求、取消等待者及后续通知、drain CPU 准备并丢弃失效 completion，然后沿现有 runtime render/fence 顺序释放 Registry/Storage。
+文件监视事件在 owner 消费；非 resident 源变更失效依赖完整性、错误状态及 artifact，不主动加载全工程。
+这些加载机制没有增加 residency pin 或自动 eviction；`Ref` 仍是具体版本强引用，`AssetRef` 仍未实现未来的 RAII pin。
+
+Worker 的 `GetAssetHandle` 只执行 Registry 非创建查询，不解析 Catalog alias。
+Shader factory 在 owner 保存准确的资产 document URI；compiler/PSO Recipe worker 消费该 immutable URI，
+不调用 `ResourceMgr::GetAssetPath`、访问 Catalog 或按共享 source 推测资产身份。
 
 ### Authoring filesystem transactions
 
@@ -225,7 +279,7 @@ A procedural object that needs persistent GUID identity uses authoring Create/Sa
 
 `AssetEditor::Import()` runs on the owner thread and returns the first successfully created runtime object, or null for unsupported/missing/duplicate input,
 invalid destination or importer failure. It does not distinguish all null-result causes or certify complete multi-output success. `ImportAsync` copies its
-setting and queues the same synchronous authoring work/callback on the owner; it is not parallel worker decoding. Editor batch preparation yields between files,
+setting and queues the same synchronous authoring work/callback in ResourceMgr `_sync_tasks` on the owner; it is not the worker runtime-load pipeline. Editor batch preparation yields between files,
 not inside a single importer call.
 
 ## Asset domains and paths
@@ -348,9 +402,9 @@ Build 在显式项目 roots 下构造局部 Catalog/Storage，Register 同一记
 CPU-only build graph extraction also covers game UI assets:
 
 - `SceneAssetDocument._game_ui_asset_guid` is a runtime-required reference from the scene to its HUD widget asset.
-- `WidgetAsset` trees are walked as self-describing JSON. `Image._texture_guid` (and any future serialized
-  brush `_texture_guid`) becomes a runtime reference with an origin such as
-  `Root/RootCanvas/HealthBar._texture_guid`.
+- Runtime preparation and the CPU-only build collector share immutable Widget JSON extraction. `Image._texture_guid` and active ProgressBar
+  `_background._texture_guid` / `_fill._texture_guid` are Required, with origins such as `Root/RootCanvas/HealthBar._fill._texture_guid`.
+  ProgressBar color/none/default-color brushes and unrelated style brushes do not add texture preparation/package edges from those fields.
 - Per-element `UIElement._guid` is instance identity and must never be collected as an asset reference.
 - Missing referenced textures produce the existing `MISSING_GUID` diagnostic with the field-origin chain.
 
@@ -393,7 +447,8 @@ Script defaults are declared in Lua typed variables (`Widget("project://...")`, 
 `AnalyzeScriptDeclarations` is shared by source import/load/save, the existing ScriptComponent Inspector, collection and static package verification.
 It does not execute Lua. Inspector synchronization also uses static defaults; normal runtime prototype execution retains its lifecycle.
 
-The Script handler derives Runtime edges from source and projects them into `Header.Dependencies`. Previous Build responsibilities remain intact;
+Runtime loading derives Script Runtime edges from worker-read source declarations and resolves them on the owner; handler Save projects source-derived edges into
+`Header.Dependencies`. Previous Build responsibilities remain intact;
 a source-removed runtime use of BuildAndRuntime becomes Build. Derived dependencies are committed through Catalog and Registry rather than a second ScriptAsset dependency cache. Save failure retains the previous metadata,
 registry publication and document. Load/reload publish freshly derived edges rather than overwriting them with stale Header data.
 Collect and Verify resolve current source URI/GUID/type against their own asset/manifest indexes, including actual subasset owner membership.

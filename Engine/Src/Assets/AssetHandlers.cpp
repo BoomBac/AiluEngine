@@ -70,6 +70,7 @@
 #include <filesystem>
 #include <unordered_set>
 #include <type_traits>
+#include <thread>
 
 namespace Ailu
 {
@@ -79,6 +80,47 @@ using AssetDocumentInternal::SerializeAssetDocument;
 
 using namespace Render;
 using namespace SceneManagement;
+
+// Existing external-import serialization, shared with the authoring importer.
+extern std::mutex g_mesh_load_mutex;
+
+Path AssetPrepareContext::ResolvePath(StringView input) const
+{
+    if (PathUtils::IsSystemPath(String(input)))
+        return PathUtils::FromUtf8(input);
+    String canonical;
+    if (!AssetStorage::NormalizeUri(input, canonical))
+        return {};
+    for (const auto &[scheme, root] : _mount_roots)
+    {
+        if (canonical.starts_with(scheme))
+            return root / PathUtils::FromUtf8(StringView(canonical).substr(scheme.size()));
+    }
+    return {};
+}
+
+Ref<AssetPreparedData> IAssetHandler::Prepare(const AssetPrepareContext &context)
+{
+    auto prepared = MakeRef<AssetPreparedData>();
+    prepared->_worker_thread_id = static_cast<u64>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    if (!context._document_text.empty())
+    {
+        prepared->_document_text = context._document_text;
+        prepared->_prepared_payload_bytes = prepared->_document_text.size();
+        return prepared;
+    }
+    std::ifstream input(context._system_path, std::ios::binary);
+    if (!input)
+    {
+        prepared->_error = "Asset document could not be read";
+        return prepared;
+    }
+    prepared->_document_text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    prepared->_prepared_payload_bytes = prepared->_document_text.size();
+    if (input.bad() || prepared->_document_text.empty())
+        prepared->_error = "Asset document is empty or unreadable";
+    return prepared;
+}
 
 namespace
 {
@@ -231,10 +273,44 @@ namespace
     }
 }
 
+Ref<AssetPreparedData> ScriptAssetHandler::Prepare(const AssetPrepareContext &context)
+{
+    auto prepared = IAssetHandler::Prepare(context);
+    if (!prepared->_error.empty())
+        return prepared;
+    ScriptAssetDocument document;
+    JsonArchive archive;
+    if (!archive.LoadFromString(prepared->_document_text) || !AssetDocumentInternal::DeserializeAssetDocument(archive, document))
+    {
+        prepared->_error = "Script document could not be decoded";
+        return prepared;
+    }
+    if (!context._record || Guid(document._header._guid) != context._record->_guid ||
+        !context._record->_type || document._header._asset_type != context._record->_type->FullName())
+    {
+        prepared->_error = "Prepared document identity/type differs from the requested owner";
+        return prepared;
+    }
+    const Path source_path = context.ResolvePath(ResolveExternalAssetPath(context._record->_uri, document._file));
+    std::ifstream source(source_path, std::ios::binary | std::ios::ate);
+    const auto length = source ? source.tellg() : std::streampos(-1);
+    if (length < 0 || static_cast<u64>(length) > 4u * 1024u * 1024u)
+    {
+        prepared->_error = "Script source is missing or oversized";
+        return prepared;
+    }
+    prepared->_prepared_payload_bytes += static_cast<u64>(length);
+    prepared->_source_text.resize(static_cast<size_t>(length));
+    source.seekg(0);
+    if (!source.read(prepared->_source_text.data(), static_cast<std::streamsize>(length)) || prepared->_source_text.find('\0') != String::npos)
+        prepared->_error = "Script source is unreadable or contains NUL";
+    return prepared;
+}
+
 AssetLoadResult ScriptAssetHandler::Load(const AssetLoadContext &context)
 {
     ScriptAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document))
+    if (!LoadAssetDocument(context, document))
     {
         return {._error = "Script document could not be read"};
     }
@@ -245,13 +321,7 @@ AssetLoadResult ScriptAssetHandler::Load(const AssetLoadContext &context)
     }
     const String source_file = ResolveExternalAssetPath(context._record->_uri, document._file);
     auto script_asset = MakeRef<ScriptAsset>(source_file);
-    bool has_dynamic_resources = false;
-    if (!DeriveScriptDependencies(context._resource_mgr->Database(), *context._storage, context._record->_uri, source_file,
-                                 document._header._dependencies, result._dependencies, has_dynamic_resources))
-    {
-        result._error = "Script resource declarations could not be resolved";
-        return result;
-    }
+    result._dependencies = context._record->_dependencies;
     script_asset->Name(result._name);
     result._source_reference = document._file;
     result._dependency_state = EAssetDependencyState::kComplete;
@@ -693,7 +763,7 @@ const Type *SpriteAssetHandler::AssetType() const
 AssetLoadResult SpriteAssetHandler::Load(const AssetLoadContext &context)
 {
     SpriteAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document))
+    if (!LoadAssetDocument(context, document))
         return {};
     auto result = BeginAssetLoad(context, document._header);
     if (!result._error.empty())
@@ -703,7 +773,7 @@ AssetLoadResult SpriteAssetHandler::Load(const AssetLoadContext &context)
 
     Ref<Texture2D> texture;
     if (document._texture != Guid::EmptyGuid())
-        texture = context._resource_mgr->Load<Texture2D>(document._texture);
+        texture = context.ResolveDependency<Texture2D>(document._texture);
 
     auto sprite = MakeRef<Sprite>(document._header._asset_name);
     sprite->_texture.Set(document._texture, std::move(texture));
@@ -754,7 +824,7 @@ const Type *SpriteAtlasAssetHandler::AssetType() const
 AssetLoadResult SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
 {
     SpriteAtlasAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document))
+    if (!LoadAssetDocument(context, document))
     {
         return {._error = "Sprite atlas document could not be read"};
     }
@@ -772,7 +842,7 @@ AssetLoadResult SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
     Ref<Texture2D> texture;
     if (!document._texture.IsEmpty())
     {
-        texture = context._resource_mgr->Load<Texture2D>(document._texture);
+        texture = context.ResolveDependency<Texture2D>(document._texture);
         result._dependencies.emplace_back(document._texture, EAssetDependencyType::kRuntime);
     }
     auto atlas = MakeRef<SpriteAtlas>(result._name);
@@ -880,7 +950,7 @@ const Type *AudioClipAssetHandler::AssetType() const
 AssetLoadResult AudioClipAssetHandler::Load(const AssetLoadContext &context)
 {
     AudioClipDocument doc;
-    if (!LoadAssetDocument(context._system_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -928,9 +998,8 @@ const Type *ShaderAssetHandler::AssetType() const
 
 AssetLoadResult ShaderAssetHandler::Load(const AssetLoadContext &context)
 {
-    auto sys_path = context._system_path;
     ShaderAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -972,9 +1041,8 @@ const Type *ComputeShaderAssetHandler::AssetType() const
 
 AssetLoadResult ComputeShaderAssetHandler::Load(const AssetLoadContext &context)
 {
-    auto sys_path = context._system_path;
     ComputeShaderAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -1023,9 +1091,8 @@ const Type *RayTracingShaderAssetHandler::AssetType() const
 
 AssetLoadResult RayTracingShaderAssetHandler::Load(const AssetLoadContext &context)
 {
-    auto sys_path = context._system_path;
     ShaderAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -1058,181 +1125,94 @@ const Type *TextureAssetHandler::AssetType() const
     return Texture2D::StaticType();
 }
 
-AssetLoadResult TextureAssetHandler::Load(const AssetLoadContext &context)
+namespace
 {
-    auto sys_path = context._system_path;
-    Texture2DAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
-        return {};
-    auto result = BeginAssetLoad(context, doc._header);
-    if (!result._error.empty())
+    struct PreparedTexture final : AssetPreparedData
     {
-        return result;
+        Texture2DAssetDocument _document;
+        TextureArtifact _artifact;
+        AssetArtifactKey _artifact_key;
+    };
+
+    Ref<AssetPreparedData> FinishPreparedTexture(Ref<PreparedTexture> prepared, const char *kind)
+    {
+        prepared->_payload_kind = kind;
+        prepared->_prepared_payload_bytes = prepared->_artifact._pixel_data.size();
+        return prepared;
     }
-    auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
-    auto json_setting = doc._import_setting;
+}
 
-    const Path source_system_path = context._storage->ResolvePath(resolved_file);
-    AssetArtifactKey artifact_key;
-    SourceFingerprint source_fingerprint;
-    artifact_key._importer_version = kTextureImporterVersion;
-    artifact_key._artifact_version = kTextureArtifactVersion;
-    artifact_key._import_setting_hash = HashTextureImportSetting(json_setting);
-
-    Ref<Texture2D> tex;
-    bool loaded_from_artifact = false;
-    u64 artifact_read_us = 0u;
-    u64 native_import_us = 0u;
-    u64 runtime_create_us = 0u;
-    u64 gpu_upload_us = 0u;
-    u64 artifact_write_us = 0u;
-    u64 artifact_size = 0u;
-    Path artifact_path;
-    Vector<u8> artifact_data;
-    bool artifact_loaded = false;
-    bool artifact_deserialized = false;
-    bool artifact_store_attempted = false;
-    bool artifact_stored = false;
-    bool artifact_serialized = false;
-    bool artifact_exists_before_load = false;
-    bool artifact_exists_after_store = false;
-    bool native_imported = false;
-    const bool has_source_fingerprint = CalculateSourceFingerprint(source_system_path, source_fingerprint);
+Ref<AssetPreparedData> TextureAssetHandler::Prepare(const AssetPrepareContext &context)
+{
+    auto prepared = MakeRef<PreparedTexture>();
+    const auto document_data = IAssetHandler::Prepare(context);
+    static_cast<AssetPreparedData &>(*prepared) = *document_data;
+    if (!prepared->_error.empty())
+        return prepared;
+    JsonArchive archive;
+    auto &document = prepared->_document;
+    if (!archive.LoadFromString(prepared->_document_text) || !AssetDocumentInternal::DeserializeAssetDocument(archive, document))
+    {
+        prepared->_error = "Texture document could not be decoded";
+        return prepared;
+    }
+    if (!context._record || Guid(document._header._guid) != context._record->_guid ||
+        !context._record->_type || document._header._asset_type != context._record->_type->FullName())
+    {
+        prepared->_error = "Prepared document identity/type differs from the requested owner";
+        return prepared;
+    }
+    auto &key = prepared->_artifact_key;
+    auto &artifact = prepared->_artifact;
+    const Path source_path = context.ResolvePath(ResolveExternalAssetPath(context._record->_uri, document._file));
+    Vector<u8> bytes;
     if (context._has_runtime_payload)
     {
-        artifact_key = context._runtime_artifact_key;
-        artifact_path = context._runtime_payload_path;
-        artifact_loaded = ReadBinaryFile(artifact_path, artifact_data);
-        artifact_size = artifact_data.size();
-        TextureArtifact artifact;
-        artifact_deserialized = artifact_loaded &&
-                                DeserializeTextureArtifact(artifact_data, artifact_key, artifact);
-        if (artifact_deserialized)
-        {
-            tex = CreateTextureFromArtifact(artifact);
-            loaded_from_artifact = tex != nullptr;
-        }
-        artifact_data.clear();
-        if (tex == nullptr)
-        {
-            LOG_ERROR("Texture cooked payload failed: asset_path={}, payload_path={}", context._record->_uri,
-                      PathUtils::ToUtf8(context._runtime_payload_path));
-            return {};
-        }
+        key = context._runtime_artifact_key;
+        if (!ReadBinaryFile(context._runtime_payload_path, bytes) || !DeserializeTextureArtifact(bytes, key, artifact))
+            prepared->_error = "Texture cooked payload could not be hydrated";
+        return FinishPreparedTexture(std::move(prepared), "artifact-hydration");
     }
-    if (!context._has_runtime_payload && has_source_fingerprint)
+    key._importer_version = kTextureImporterVersion;
+    key._artifact_version = kTextureArtifactVersion;
+    key._import_setting_hash = HashTextureImportSetting(document._import_setting);
+    SourceFingerprint fingerprint;
+    const bool has_fingerprint = CalculateSourceFingerprint(source_path, fingerprint);
+    if (has_fingerprint)
+        key._source_hash = fingerprint._content_hash;
+    if (!context._force_reimport && has_fingerprint && context._derived_data_cache &&
+        context._derived_data_cache->TryLoad(context._record->_guid, key, bytes) && DeserializeTextureArtifact(bytes, key, artifact))
+        return FinishPreparedTexture(std::move(prepared), "artifact-hydration");
+    TextureImporter importer;
+    if (!importer.Import(source_path, document._import_setting, artifact))
     {
-        artifact_key._source_hash = source_fingerprint._content_hash;
-        if (context._derived_data_cache != nullptr)
-        {
-            artifact_path = context._derived_data_cache->GetArtifactPath(Guid(doc._header._guid), artifact_key);
-            std::error_code artifact_error;
-            artifact_exists_before_load = fs::is_regular_file(artifact_path, artifact_error);
-            if (artifact_error && artifact_error != std::errc::no_such_file_or_directory)
-                LOG_WARNING("Texture artifact inspect failed: {} ({})", PathUtils::ToUtf8(artifact_path),
-                            artifact_error.message());
-        }
-        const auto artifact_read_start = std::chrono::steady_clock::now();
-        artifact_loaded = !context._force_reimport && context._derived_data_cache != nullptr &&
-                          context._derived_data_cache->TryLoad(Guid(doc._header._guid), artifact_key, artifact_data);
-        artifact_read_us = ElapsedMicroseconds(artifact_read_start);
-        if (artifact_loaded)
-        {
-            artifact_size = artifact_data.size();
-            const auto runtime_create_start = std::chrono::steady_clock::now();
-            TextureArtifact artifact;
-            artifact_deserialized = DeserializeTextureArtifact(artifact_data, artifact_key, artifact);
-            if (artifact_deserialized)
-            {
-                tex = CreateTextureFromArtifact(artifact);
-                if (tex != nullptr)
-                {
-                    loaded_from_artifact = true;
-                    LOG_MODULE_DEBUG(ELogModule::kAsset, "Texture artifact cache hit: {}",
-                                     PathUtils::ToUtf8(source_system_path));
-                }
-            }
-            runtime_create_us = ElapsedMicroseconds(runtime_create_start);
-            artifact_data.clear();
-        }
+        prepared->_error = "Texture source import failed";
+        return prepared;
     }
+    if (has_fingerprint && context._derived_data_cache && SerializeTextureArtifact(artifact, key, bytes))
+        context._derived_data_cache->Store(context._record->_guid, key, bytes);
+    return FinishPreparedTexture(std::move(prepared), "native-decode");
+}
 
-    if (tex == nullptr && !context._has_runtime_payload)
-    {
-        TextureArtifact artifact;
-        TextureImporter importer;
-        const auto native_import_start = std::chrono::steady_clock::now();
-        native_imported = importer.Import(source_system_path, json_setting, artifact);
-        if (native_imported)
-        {
-            native_import_us = ElapsedMicroseconds(native_import_start);
-            tex = CreateTextureFromArtifact(artifact);
-            if (tex != nullptr && has_source_fingerprint && context._derived_data_cache != nullptr)
-            {
-                artifact_store_attempted = true;
-                const auto artifact_write_start = std::chrono::steady_clock::now();
-                Vector<u8> serialized_artifact;
-                artifact_serialized = SerializeTextureArtifact(artifact, artifact_key, serialized_artifact);
-                if (artifact_serialized)
-                {
-                    artifact_size = serialized_artifact.size();
-                    artifact_stored = context._derived_data_cache->Store(Guid(doc._header._guid), artifact_key,
-                                                                          serialized_artifact);
-                    std::error_code artifact_error;
-                    artifact_exists_after_store = fs::is_regular_file(artifact_path, artifact_error);
-                    if (artifact_error && artifact_error != std::errc::no_such_file_or_directory)
-                        LOG_WARNING("Texture artifact inspect after store failed: {} ({})",
-                                    PathUtils::ToUtf8(artifact_path), artifact_error.message());
-                }
-                artifact_write_us = ElapsedMicroseconds(artifact_write_start);
-            }
-        }
-        else
-        {
-            native_import_us = ElapsedMicroseconds(native_import_start);
-        }
-    }
-    if (tex == nullptr)
-    {
-        LOG_ERROR("Texture load failed: asset_path={}, source_path={}, PathUtils::ToUtf8(artifact_path)={}, "
-                  "has_source_fingerprint={}, cache_available={}, artifact_exists_before_load={}, "
-                  "artifact_loaded={}, artifact_deserialized={}, native_imported={}, artifact_store_attempted={}, "
-                  "artifact_serialized={}, artifact_stored={}, artifact_read={} us, native_import={} us, "
-                  "runtime_create={} us, artifact_write={} us)",
-                  context._record->_uri, PathUtils::ToUtf8(source_system_path), PathUtils::ToUtf8(artifact_path),
-                  has_source_fingerprint, context._derived_data_cache != nullptr, artifact_exists_before_load,
-                  artifact_loaded, artifact_deserialized, native_imported, artifact_store_attempted,
-                  artifact_serialized, artifact_stored, artifact_read_us, native_import_us, runtime_create_us,
-                  artifact_write_us);
-        return {};
-    }
-    const String texture_name = !doc._header._asset_name.empty()
-        ? doc._header._asset_name
-        : PathUtils::GetFileName(context._record->_uri);
-    tex->Name(texture_name);
-    tex->SetSamplerDesc(json_setting._sampler_desc);
-    const auto gpu_upload_start = std::chrono::steady_clock::now();
-    tex->Apply();
-    gpu_upload_us = ElapsedMicroseconds(gpu_upload_start);
-    LOG_MODULE_DEBUG(ELogModule::kAsset,
-                     "Texture artifact {}: {} (PathUtils::ToUtf8(artifact_path)={}, has_source_fingerprint={}, "
-                     "cache_available={}, "
-                     "artifact_exists_before_load={}, artifact_store_attempted={}, artifact_serialized={}, "
-                     "artifact_stored={}, artifact_exists_after_store={}, artifact_read={} us, "
-                     "native_import={} us, runtime_create={} us, gpu_upload={} us, artifact_write={} us, "
-                     "artifact_size={} bytes)",
-                     loaded_from_artifact ? "hit" : "miss", PathUtils::ToUtf8(source_system_path),
-                     PathUtils::ToUtf8(artifact_path), has_source_fingerprint, context._derived_data_cache != nullptr,
-                     artifact_exists_before_load, artifact_store_attempted, artifact_serialized, artifact_stored,
-                     artifact_exists_after_store, artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
-                     artifact_write_us, artifact_size);
-    result._source_reference = file;
-    result._artifact_key = artifact_key;
-    result._object = tex;
-
-    // Return the effective import settings with the unpublished candidate.
-    result._import_setting = MakeRef<TextureImportSetting>(json_setting);
+AssetLoadResult TextureAssetHandler::Load(const AssetLoadContext &context)
+{
+    const auto prepared = std::dynamic_pointer_cast<const PreparedTexture>(context._prepared);
+    if (!prepared || !prepared->_error.empty())
+        return {._error = prepared ? prepared->_error : "Texture CPU preparation is required"};
+    const auto &document = prepared->_document;
+    auto result = BeginAssetLoad(context, document._header);
+    if (!result._error.empty())
+        return result;
+    auto texture = CreateTextureFromArtifact(prepared->_artifact);
+    if (!texture)
+        return {._error = "Prepared texture could not create a runtime object"};
+    texture->Name(result._name.empty() ? PathUtils::GetFileName(context._record->_uri) : result._name);
+    texture->SetSamplerDesc(document._import_setting._sampler_desc);
+    texture->Apply();
+    result._source_reference = document._file;
+    result._artifact_key = prepared->_artifact_key;
+    result._import_setting = MakeRef<TextureImportSetting>(document._import_setting);
+    result._object = std::move(texture);
     return result;
 }
 
@@ -1269,7 +1249,7 @@ AssetLoadResult MaterialAssetHandler::Load(const AssetLoadContext &context)
 {
     Path sys_path = context._system_path;
     MaterialAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -1278,7 +1258,7 @@ AssetLoadResult MaterialAssetHandler::Load(const AssetLoadContext &context)
     }
 
     const Guid shader_guid(doc._shader_guid);
-    Ref<Shader> shader_asset = shader_guid.IsEmpty() ? nullptr : context._resource_mgr->Load<Shader>(shader_guid);
+    Ref<Shader> shader_asset = shader_guid.IsEmpty() ? nullptr : context.ResolveDependency<Shader>(shader_guid);
     Shader *shader = shader_asset.get();
     if (shader == nullptr && !shader_guid.IsEmpty())
         LOG_WARNING("Load material with path: {} has missing shader reference {}", PathUtils::ToUtf8(sys_path),
@@ -1322,20 +1302,11 @@ AssetLoadResult MaterialAssetHandler::Load(const AssetLoadContext &context)
             continue;
         const Guid texture_guid(prop._texture_guid);
         mat->SetTextureGuid(prop._name, texture_guid);
-        auto texture_asset_path = context._resource_mgr->GuidToAssetPath(texture_guid);
-        if (!texture_asset_path.empty())
-        {
-            Ref<Texture2D> texture = context._resource_mgr->Load<Texture2D>(texture_asset_path);
-            if (texture != nullptr)
-                mat->SetTexture(prop._name, texture.get());
-            else
-                LOG_WARNING("Load material: {}, property {} has missing texture reference {}", mat->Name(),
-                            prop._name, prop._texture_guid);
-        }
+        Ref<Texture2D> texture = context.ResolveDependency<Texture2D>(texture_guid);
+        if (texture)
+            mat->SetTexture(prop._name, texture.get());
         else
-        {
-            LOG_WARNING("Load material: {}, property {} failed!", mat->Name(), prop._name);
-        }
+            LOG_WARNING("Load material: {}, property {} has missing texture reference {}", mat->Name(), prop._name, prop._texture_guid);
     }
 
     if (mat->IsStandardLit())
@@ -1475,7 +1446,7 @@ const Type *SkeletonAssetHandler::AssetType() const
 AssetLoadResult SkeletonAssetHandler::Load(const AssetLoadContext &context)
 {
     SkeletonAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document))
+    if (!LoadAssetDocument(context, document))
         return {};
     auto result = BeginAssetLoad(context, document._header);
     if (!result._error.empty())
@@ -1532,253 +1503,206 @@ const Type *MeshAssetHandler::AssetType() const
     return Mesh::StaticType();
 }
 
+namespace
+{
+    struct PreparedMesh final : AssetPreparedData
+    {
+        MeshAssetDocument _document;
+        MeshArtifact _artifact;
+        AssetArtifactKey _artifact_key;
+        std::optional<Skeleton> _source_skeleton;
+        MeshImportSetting _setting;
+        bool _store_remapped_artifact = false;
+    };
+
+    Ref<AssetPreparedData> FinishPreparedMesh(Ref<PreparedMesh> prepared, const char *kind)
+    {
+        prepared->_payload_kind = kind;
+        const auto &artifact = prepared->_artifact;
+        prepared->_prepared_payload_bytes = artifact._positions.size() * sizeof(Vector3f) + artifact._normals.size() * sizeof(Vector3f) +
+                                            artifact._tangents.size() * sizeof(Vector4f) + artifact._triangle_data.size() * sizeof(TriangleData);
+        for (const auto &submesh : artifact._submeshes)
+            prepared->_prepared_payload_bytes += submesh._indices.size() * sizeof(u32);
+        return prepared;
+    }
+
+    Ref<AssetPreparedData> PrepareMesh(const AssetPrepareContext &context, const Ref<AssetPreparedData> &document_data)
+    {
+        auto prepared = MakeRef<PreparedMesh>();
+        static_cast<AssetPreparedData &>(*prepared) = *document_data;
+        if (!prepared->_error.empty())
+            return prepared;
+        JsonArchive archive;
+        auto &document = prepared->_document;
+        if (!archive.LoadFromString(prepared->_document_text) || !AssetDocumentInternal::DeserializeAssetDocument(archive, document))
+        {
+            prepared->_error = "Mesh document could not be decoded";
+            return prepared;
+        }
+        if (!context._record || Guid(document._header._guid) != context._record->_guid ||
+            !context._record->_type || document._header._asset_type != context._record->_type->FullName())
+        {
+            prepared->_error = "Prepared document identity/type differs from the requested owner";
+            return prepared;
+        }
+        if (document._material_identity_version > 1u)
+        {
+            prepared->_error = "Unsupported mesh material identity version";
+            return prepared;
+        }
+        auto &setting = prepared->_setting;
+        setting = document._import_setting;
+        setting._import_flag |= MeshImportSetting::kImportFlagMesh;
+        setting._mesh_name = document._inner_file_name;
+        if (!document._skeleton.IsEmpty())
+            setting._skeleton = document._skeleton;
+        auto &key = prepared->_artifact_key;
+        auto &artifact = prepared->_artifact;
+        const Path source_path = context.ResolvePath(ResolveExternalAssetPath(context._record->_uri, document._file));
+        Vector<u8> bytes;
+        if (context._has_runtime_payload)
+        {
+            key = context._runtime_artifact_key;
+            if (!ReadBinaryFile(context._runtime_payload_path, bytes) || !DeserializeMeshArtifact(bytes, key, artifact))
+                prepared->_error = "Mesh cooked payload could not be hydrated";
+            return FinishPreparedMesh(std::move(prepared), "artifact-hydration");
+        }
+        if (source_path.extension() == ".almesh")
+        {
+            AssetArtifactKey native_key;
+            native_key._artifact_version = kMeshArtifactVersion;
+            if (!ReadBinaryFile(source_path, bytes) || !DeserializeMeshArtifact(bytes, native_key, artifact))
+                prepared->_error = "Durable mesh source could not be hydrated";
+            return FinishPreparedMesh(std::move(prepared), "artifact-hydration");
+        }
+        key._importer_version = kMeshImporterVersion;
+        key._artifact_version = kMeshArtifactVersion;
+        key._import_setting_hash = HashMeshImportSetting(setting);
+        key._dependency_hash = CalculateMeshDependencyHash(source_path);
+        SourceFingerprint fingerprint;
+        const bool has_fingerprint = CalculateSourceFingerprint(source_path, fingerprint);
+        if (has_fingerprint)
+            key._source_hash = fingerprint._content_hash;
+        if (!context._force_reimport && has_fingerprint && context._derived_data_cache &&
+            context._derived_data_cache->TryLoad(context._record->_guid, key, bytes) && DeserializeMeshArtifact(bytes, key, artifact))
+            return FinishPreparedMesh(std::move(prepared), "artifact-hydration");
+        const String extension = StringUtils::ToLower(PathUtils::ToUtf8(source_path.extension()));
+        const auto loader = extension == ".fbx" ? std::optional<EMeshLoader>(EMeshLoader::kFbx) :
+                            (extension == ".gltf" ? std::optional<EMeshLoader>(EMeshLoader::kGltf) : std::nullopt);
+        if (!loader)
+        {
+            prepared->_error = "Unsupported native mesh format";
+            return prepared;
+        }
+        List<Ref<Mesh>> meshes;
+        {
+            // The FBX SDK's cross-manager concurrency is not an established engine contract.
+            // Reuse the authoring import guard only around its native parser, including SDK-owned file reads.
+            std::unique_lock<std::mutex> parser_guard(g_mesh_load_mutex, std::defer_lock);
+            if (*loader == EMeshLoader::kFbx)
+                parser_guard.lock();
+            auto parser = CreateMeshParser(*loader);
+            parser->Parser(source_path.wstring(), setting);
+            parser->GetMeshes(meshes);
+            if (!setting._skeleton.IsEmpty())
+            {
+                if (const auto source_skeleton = parser->GetSkeletonAsset())
+                    prepared->_source_skeleton = source_skeleton->GetSkeleton();
+            }
+        }
+        auto selected = std::find_if(meshes.begin(), meshes.end(), [&](const Ref<Mesh> &mesh)
+        {
+            return mesh && (setting._is_combine_mesh || setting._mesh_name.empty() || mesh->Name() == setting._mesh_name);
+        });
+        if (selected != meshes.end())
+            (*selected)->BuildDerivedData();
+        if (selected == meshes.end() || !BuildMeshArtifact(**selected, artifact))
+        {
+            prepared->_error = "Native mesh import produced no requested geometry";
+            return prepared;
+        }
+        prepared->_store_remapped_artifact = has_fingerprint && context._derived_data_cache && prepared->_source_skeleton.has_value();
+        if (has_fingerprint && context._derived_data_cache && !prepared->_store_remapped_artifact && SerializeMeshArtifact(artifact, key, bytes))
+            context._derived_data_cache->Store(context._record->_guid, key, bytes);
+        return FinishPreparedMesh(std::move(prepared), "native-decode");
+    }
+}
+
+Ref<AssetPreparedData> MeshAssetHandler::Prepare(const AssetPrepareContext &context)
+{
+    return PrepareMesh(context, IAssetHandler::Prepare(context));
+}
+
+Ref<AssetPreparedData> SkeletonMeshAssetHandler::Prepare(const AssetPrepareContext &context)
+{
+    return PrepareMesh(context, IAssetHandler::Prepare(context));
+}
+
 static AssetLoadResult LoadMeshImpl(const AssetLoadContext &context)
 {
-    auto sys_path = context._system_path;
-    List<Ref<AnimationClip>> clips;
-    MeshAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
-        return {};
-    auto result = BeginAssetLoad(context, doc._header);
+    const auto prepared = std::dynamic_pointer_cast<const PreparedMesh>(context._prepared);
+    if (!prepared || !prepared->_error.empty())
+        return {._error = prepared ? prepared->_error : "Mesh CPU preparation is required"};
+    const auto &document = prepared->_document;
+    auto result = BeginAssetLoad(context, document._header);
     if (!result._error.empty())
-    {
         return result;
-    }
-    if (doc._material_identity_version > 1u)
+    auto mesh = CreateMeshFromArtifact(prepared->_artifact);
+    if (!mesh)
+        return {._error = "Prepared mesh could not create a runtime object"};
+    Vector<Guid> material_guids;
+    material_guids.reserve(document._materials.size());
+    for (const auto &value : document._materials)
+        material_guids.emplace_back(value.empty() ? Guid::EmptyGuid() : Guid(value));
+    for (u16 slot = 0u; slot < material_guids.size() && slot < mesh->GetCacheMaterials().size(); ++slot)
+        mesh->SetCacheMaterialAssetGuid(slot, material_guids[slot]);
+    String identity_error;
+    if (!ResolveEmbeddedMaterialIdentities(mesh->GetMutableCacheMaterials(), document._embedded_materials,
+                                          document._material_identity_version >= 1u, identity_error))
+        return {._error = identity_error};
+    bool store_remapped_artifact = prepared->_store_remapped_artifact;
+    const Guid skeleton_guid = prepared->_setting._skeleton;
+    if (!skeleton_guid.IsEmpty())
     {
-        LOG_ERROR("Unsupported mesh material identity version {}", doc._material_identity_version);
-        return {};
-    }
-
-    auto file = doc._file;
-    auto resolved_file = ResolveExternalAssetPath(context._record->_uri, file);
-    MeshImportSetting setting = doc._import_setting;
-    setting._import_flag |= MeshImportSetting::kImportFlagMesh;
-    setting._mesh_name = doc._inner_file_name;
-    if (!doc._skeleton.IsEmpty())
-        setting._skeleton = doc._skeleton;
-    result._import_setting = MakeRef<MeshImportSetting>(setting);
-    // 文档里按 submesh 记录了导入时生成的材质资产，重新走原生导入时要把这些槽位接回去
-    Vector<Guid> slot_material_guids;
-    slot_material_guids.reserve(doc._materials.size());
-    for (const String &material_guid : doc._materials)
-        slot_material_guids.emplace_back(material_guid.empty() ? Guid::EmptyGuid() : Guid(material_guid));
-
-    const auto apply_doc_material_refs = [&slot_material_guids, &doc](const Ref<Mesh> &mesh) -> bool
-    {
-        if (mesh == nullptr)
-            return false;
-        for (u16 slot = 0u; slot < slot_material_guids.size() && slot < mesh->GetCacheMaterials().size(); ++slot)
-            mesh->SetCacheMaterialAssetGuid(slot, slot_material_guids[slot]);
-        String error;
-        if (!ResolveEmbeddedMaterialIdentities(mesh->GetMutableCacheMaterials(), doc._embedded_materials,
-                                              doc._material_identity_version >= 1u, error))
+        auto target = context.ResolveDependency<SkeletonAsset>(skeleton_guid);
+        auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get());
+        if (!skeleton_mesh)
+            return {._error = "Mesh references a SkeletonAsset but its geometry is not skinned"};
+        if (!target)
         {
-            LOG_ERROR("Mesh material identity: {}", error);
-            return false;
+            LOG_WARNING("Mesh {} has missing SkeletonAsset reference {}; retaining source geometry without target remapping",
+                        context._record->_uri, skeleton_guid.ToString());
+            store_remapped_artifact = false;
         }
-        return true;
-    };
-
-    if (context._has_runtime_payload)
+        if (target && prepared->_source_skeleton)
+        {
+            const auto &source = *prepared->_source_skeleton;
+            const auto &destination = target->GetSkeleton();
+            Vector<u16> bone_remap(source.JointNum(), Joint::kInvalidJointIndex);
+            for (u32 index = 0u; index < source.JointNum(); ++index)
+            {
+                const i32 target_index = Skeleton::GetJointIndexByName(destination, source[index]._name);
+                if (target_index >= 0)
+                    bone_remap[index] = static_cast<u16>(target_index);
+            }
+            if (!skeleton_mesh->RemapBoneIndices(bone_remap))
+                return {._error = "Mesh skeleton remap failed for a weighted bone"};
+        }
+        skeleton_mesh->SetSkeletonAsset(skeleton_guid, std::move(target));
+    }
+    if (store_remapped_artifact && context._derived_data_cache)
     {
-        Vector<u8> payload;
         MeshArtifact artifact;
-        if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
-            !DeserializeMeshArtifact(payload, context._runtime_artifact_key, artifact))
-        {
-            LOG_ERROR("Mesh cooked payload failed: asset_path={}, payload_path={}", context._record->_uri,
-                      PathUtils::ToUtf8(context._runtime_payload_path));
-            return {};
-        }
-
-        Ref<Mesh> mesh = CreateMeshFromArtifact(artifact);
-        if (mesh == nullptr)
-        {
-            LOG_ERROR("Mesh cooked payload created no runtime mesh: asset_path={}, payload_path={}",
-                      context._record->_uri, PathUtils::ToUtf8(context._runtime_payload_path));
-            return {};
-        }
-        if (!apply_doc_material_refs(mesh))
-        {
-            return {};
-        }
-        if (!doc._skeleton.IsEmpty())
-        {
-            Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
-            if (skeleton_asset == nullptr)
-                skeleton_asset = context._resource_mgr->Load<SkeletonAsset>(doc._skeleton);
-            auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get());
-            if (skeleton_mesh == nullptr)
-            {
-                LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._record->_uri,
-                          doc._skeleton.ToString());
-                return {};
-            }
-            skeleton_mesh->SetSkeletonAsset(doc._skeleton, std::move(skeleton_asset));
-        }
-        mesh->Apply();
-        result._source_reference = file;
-        result._artifact_key = context._runtime_artifact_key;
-        result._object = mesh;
-        result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh, slot_material_guids);
-        return result;
+        Vector<u8> bytes;
+        if (BuildMeshArtifact(*mesh, artifact) && SerializeMeshArtifact(artifact, prepared->_artifact_key, bytes))
+            context._derived_data_cache->Store(context._record->_guid, prepared->_artifact_key, bytes);
     }
-
-    const Path source_system_path = context._storage->ResolvePath(resolved_file);
-    // Durable procedural mesh source, independent of disposable DDC and external DCC files.
-    if (std::filesystem::path(source_system_path).extension() == ".almesh")
-    {
-        std::ifstream source(source_system_path, std::ios::binary);
-        Vector<u8> bytes((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
-        MeshArtifact artifact;
-        AssetArtifactKey native_key;
-        native_key._artifact_version = kMeshArtifactVersion;
-        if (!source.is_open() || source.bad() || !DeserializeMeshArtifact(bytes, native_key, artifact))
-            return {};
-        auto mesh = CreateMeshFromArtifact(artifact);
-        if (!mesh)
-        {
-            return {};
-        }
-        if (!apply_doc_material_refs(mesh))
-        {
-            return {};
-        }
-        mesh->Apply();
-        result._object = mesh;
-        result._source_reference = file;
-        result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh, slot_material_guids);
-        return result;
-    }
-    AssetArtifactKey artifact_key;
-    SourceFingerprint source_fingerprint;
-    artifact_key._importer_version = kMeshImporterVersion;
-    artifact_key._artifact_version = kMeshArtifactVersion;
-    artifact_key._import_setting_hash = HashMeshImportSetting(setting);
-    artifact_key._dependency_hash = CalculateMeshDependencyHash(source_system_path);
-
-    List<Ref<Mesh>> mesh_list;
-    bool loaded_from_artifact = false;
-    u64 artifact_read_us = 0u;
-    u64 native_import_us = 0u;
-    u64 runtime_create_us = 0u;
-    u64 gpu_upload_us = 0u;
-    u64 artifact_write_us = 0u;
-    u64 artifact_size = 0u;
-    Path artifact_path;
-    if (CalculateSourceFingerprint(source_system_path, source_fingerprint))
-    {
-        artifact_key._source_hash = source_fingerprint._content_hash;
-        if (context._derived_data_cache != nullptr)
-            artifact_path = context._derived_data_cache->GetArtifactPath(Guid(doc._header._guid), artifact_key);
-        Vector<u8> artifact_data;
-        const auto artifact_read_start = std::chrono::steady_clock::now();
-        const bool artifact_loaded = !context._force_reimport && context._derived_data_cache != nullptr &&
-                                     context._derived_data_cache->TryLoad(Guid(doc._header._guid), artifact_key,
-                                                                          artifact_data);
-        artifact_read_us = ElapsedMicroseconds(artifact_read_start);
-        if (artifact_loaded)
-        {
-            artifact_size = artifact_data.size();
-            const auto runtime_create_start = std::chrono::steady_clock::now();
-            MeshArtifact artifact;
-            if (DeserializeMeshArtifact(artifact_data, artifact_key, artifact))
-            {
-                auto mesh = CreateMeshFromArtifact(artifact);
-                if (mesh != nullptr)
-                {
-                    mesh_list.emplace_back(std::move(mesh));
-                    loaded_from_artifact = true;
-                    LOG_MODULE_DEBUG(ELogModule::kAsset, "Mesh artifact cache hit: {}",
-                                     PathUtils::ToUtf8(source_system_path));
-                }
-            }
-            runtime_create_us = ElapsedMicroseconds(runtime_create_start);
-        }
-    }
-
-    // 文档是材质引用的权威来源：写回 cache materials，避免重新导入或重建 artifact 时丢掉引用
-    const auto apply_doc_material_refs_to_list = [&apply_doc_material_refs, &mesh_list]() -> bool
-    {
-        for (const Ref<Mesh> &mesh : mesh_list)
-            if (!apply_doc_material_refs(mesh))
-            {
-                return false;
-            }
-        return true;
-    };
-
-    if (!loaded_from_artifact)
-    {
-        LOG_MODULE_DEBUG(ELogModule::kAsset, "Mesh artifact cache miss: {}", PathUtils::ToUtf8(source_system_path));
-        const auto native_import_start = std::chrono::steady_clock::now();
-        mesh_list = std::move(context._resource_mgr->LoadExternalMesh(source_system_path, setting, clips));
-        native_import_us = ElapsedMicroseconds(native_import_start);
-        if (!apply_doc_material_refs_to_list())
-        {
-            return {};
-        }
-        if (!mesh_list.empty() && artifact_key._source_hash != 0u && context._derived_data_cache != nullptr)
-        {
-            const auto artifact_write_start = std::chrono::steady_clock::now();
-            MeshArtifact artifact;
-            Vector<u8> serialized_artifact;
-            if (BuildMeshArtifact(*mesh_list.front(), artifact) &&
-                SerializeMeshArtifact(artifact, artifact_key, serialized_artifact))
-            {
-                artifact_size = serialized_artifact.size();
-                context._derived_data_cache->Store(Guid(doc._header._guid), artifact_key, serialized_artifact);
-            }
-            artifact_write_us = ElapsedMicroseconds(artifact_write_start);
-        }
-    }
-    if (mesh_list.empty())
-        return {};
-    if (!apply_doc_material_refs_to_list())
-    {
-        return {};
-    }
-    if (!doc._skeleton.IsEmpty())
-    {
-        Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
-        if (skeleton_asset == nullptr)
-            skeleton_asset = context._resource_mgr->Load<SkeletonAsset>(doc._skeleton);
-        auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh_list.front().get());
-        if (skeleton_mesh == nullptr)
-        {
-            LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._record->_uri,
-                      doc._skeleton.ToString());
-            return {};
-        }
-        if (skeleton_asset != nullptr)
-            skeleton_mesh->SetSkeletonAsset(doc._skeleton, std::move(skeleton_asset));
-        else
-        {
-            skeleton_mesh->SetSkeletonAsset(doc._skeleton, nullptr);
-            LOG_WARNING("Mesh {} has missing SkeletonAsset reference {}", context._record->_uri,
-                        doc._skeleton.ToString());
-        }
-    }
-    if (loaded_from_artifact)
-    {
-        const auto gpu_upload_start = std::chrono::steady_clock::now();
-        mesh_list.front()->Apply();
-        gpu_upload_us = ElapsedMicroseconds(gpu_upload_start);
-    }
-    LOG_MODULE_DEBUG(
-            ELogModule::kAsset,
-            "Mesh artifact {}: {} (PathUtils::ToUtf8(artifact_path)={}, artifact_read={} us, native_import={} us, "
-            "runtime_create={} us, gpu_upload={} us, artifact_write={} us, artifact_size={} bytes)",
-            loaded_from_artifact ? "hit" : "miss", PathUtils::ToUtf8(source_system_path),
-            PathUtils::ToUtf8(artifact_path), artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
-            artifact_write_us, artifact_size);
-
-    result._source_reference = file;
-    result._artifact_key = artifact_key;
-    result._object = mesh_list.front();
-
-    result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh_list.front(), slot_material_guids);
+    mesh->Apply();
+    result._object = mesh;
+    result._source_reference = document._file;
+    result._artifact_key = prepared->_artifact_key;
+    result._import_setting = MakeRef<MeshImportSetting>(prepared->_setting);
+    result._sub_assets = context._resource_mgr->BuildEmbeddedMaterialCandidates(*context._record, mesh, material_guids, context._dependencies, true);
     return result;
 }
 
@@ -1944,7 +1868,7 @@ const Type *PrefabAssetHandler::AssetType() const
 AssetLoadResult PrefabAssetHandler::Load(const AssetLoadContext &context)
 {
     auto prefab = MakeRef<PrefabAssetDocument>();
-    if (!LoadAssetDocument(context._system_path, *prefab))
+    if (!LoadAssetDocument(context, *prefab))
         return {};
     auto result = BeginAssetLoad(context, prefab->_header);
     if (!result._error.empty())
@@ -2004,9 +1928,8 @@ AssetSaveResult PrefabAssetHandler::Save(const AssetSaveContext &context)
 
 AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
 {
-    Path sys_path = context._system_path;
     SceneAssetDocument doc;
-    if (!LoadAssetDocument(sys_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -2082,7 +2005,7 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
     }
 
     // Helper to load material refs
-    auto loadMaterialRefs = [&](const Vector<String> &mat_guids, Mesh *mesh, Vector<Ref<Material>> &materials)
+    auto loadMaterialRefs = [&](const Vector<String> &mat_guids, Mesh *mesh, Vector<Ref<Material>> &materials, u32 entity_index) -> String
     {
         materials.clear();
         materials.reserve(mat_guids.size());
@@ -2093,8 +2016,7 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
             if (!mat_guid_str.empty())
             {
                 const Guid mat_guid(mat_guid_str);
-                context._resource_mgr->Load<Material>(mat_guid);
-                loaded_material = context._resource_mgr->GetRef<Material>(mat_guid);
+                loaded_material = context.ResolveDependency<Material>(mat_guid);
             }
             if (loaded_material == nullptr && mesh != nullptr)
             {
@@ -2120,9 +2042,13 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
             }
             else
             {
+                if (!mat_guid_str.empty())
+                    return std::format("Required material and embedded fallback unavailable at Entities[{}].StaticMesh.Materials[{}]: {}",
+                                       entity_index, index, mat_guid_str);
                 LOG_WARNING("Load material slot {} failed for mesh {}", index, mesh != nullptr ? mesh->Name() : String("null"));
             }
         }
+        return {};
     };
 
     auto is_component_disabled = [](const SceneEntityDocument &entity_doc, StringView component_name)
@@ -2166,14 +2092,15 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
             if (!entity_doc._static_mesh_component._mesh_guid.empty())
             {
                 const Guid mesh_guid(entity_doc._static_mesh_component._mesh_guid);
-                context._resource_mgr->Load<Mesh>(mesh_guid);
-                component._p_mesh = context._resource_mgr->GetRef<Mesh>(mesh_guid);
+                component._p_mesh = context.ResolveDependency<Mesh>(mesh_guid);
                 if (component._p_mesh != nullptr)
                 {
                     component._transformed_aabbs.resize(component._p_mesh->SubmeshCount() + 1u);
                 }
             }
-            loadMaterialRefs(entity_doc._static_mesh_component._material_guids, component._p_mesh.get(), component._p_mats);
+            if (const auto error = loadMaterialRefs(entity_doc._static_mesh_component._material_guids, component._p_mesh.get(), component._p_mats, doc_index);
+                !error.empty())
+                return {._error = error};
         }
         if (entity_doc._has_light_component)
         {
@@ -2324,7 +2251,30 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
         if (entity_doc._has_skeleton_mesh_component)
         {
             auto &component = reg.AddComponent<ECS::CSkeletonMesh>(entity);
-            entity_doc._skeleton_mesh_component.ApplyTo(component, context._resource_mgr);
+            const auto &mesh_document = entity_doc._skeleton_mesh_component;
+            mesh_document.ApplyTo(component, nullptr);
+            component._p_mesh = context.ResolveDependency<SkeletonMesh>(component._mesh_guid);
+            component._transformed_aabbs.resize(component._p_mesh ? component._p_mesh->SubmeshCount() + 1u : 0u);
+            for (size_t slot = 0u; slot < component._material_guids.size(); ++slot)
+            {
+                auto material = context.ResolveDependency<Material>(component._material_guids[slot]);
+                if (!material && component._p_mesh && slot <= std::numeric_limits<u16>::max())
+                {
+                    const auto &imported = component._p_mesh->GetCacheMaterials();
+                    const auto found = std::find_if(imported.begin(), imported.end(), [slot](const auto &entry) { return entry._slot == slot; });
+                    if (found != imported.end())
+                    {
+                        const Guid child(std::format("{}:EmbeddedMaterial:{}", component._mesh_guid.ToString(), GetImportedMaterialLocalId(*found)));
+                        material = context._resource_mgr->GetRef<Material>(child);
+                    }
+                }
+                if (!material && !component._material_guids[slot].IsEmpty())
+                    return {._error = std::format("Required material and embedded fallback unavailable at Entities[{}].SkeletonMesh.Materials[{}]: {}",
+                                                 doc_index, slot, component._material_guids[slot].ToString())};
+                if (!material)
+                    LOG_WARNING("Load material slot {} failed for mesh {}", slot, component._p_mesh ? component._p_mesh->Name() : String("null"));
+                component._p_mats[slot] = std::move(material);
+            }
             reg.SetComponentEnabled<ECS::CSkeletonMesh>(entity, !is_component_disabled(entity_doc, "CSkeletonMesh"));
         }
         if (entity_doc._has_animator_component)
@@ -2371,14 +2321,12 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
             if (!entity_doc._sprite_renderer_component._sprite_guid.empty())
             {
                 const Guid sprite_guid(entity_doc._sprite_renderer_component._sprite_guid);
-                context._resource_mgr->Load<Sprite>(sprite_guid);
-                component._sprite = context._resource_mgr->Get<Sprite>(sprite_guid);
+                component._sprite = context.ResolveDependency<Sprite>(sprite_guid).get();
             }
             if (!entity_doc._sprite_renderer_component._material_guid.empty())
             {
                 const Guid mat_guid(entity_doc._sprite_renderer_component._material_guid);
-                context._resource_mgr->Load<Material>(mat_guid);
-                component._material = context._resource_mgr->GetRef<Material>(mat_guid);
+                component._material = context.ResolveDependency<Material>(mat_guid);
             }
             const auto &c = entity_doc._sprite_renderer_component._color;
             component._color = Color(c.x, c.y, c.z, c.w);
@@ -2663,7 +2611,10 @@ AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     const auto load_start = std::chrono::steady_clock::now();
     Path sys_path = context._system_path;
     AssetDocumentHeader header;
-    const bool has_header = LoadAssetDocumentHeader(sys_path, header);
+    AnimationClipAssetDocument header_document;
+    const bool has_header = LoadAssetDocument(context, header_document);
+    if (has_header)
+        header = header_document._header;
     auto result = BeginAssetLoad(context, header);
     if (!has_header || !result._error.empty())
     {
@@ -2727,7 +2678,7 @@ AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
 
     AnimationClipAssetDocument doc;
     const auto json_load_start = std::chrono::steady_clock::now();
-    if (!LoadAssetDocument(sys_path, doc))
+    if (!LoadAssetDocument(context, doc))
     {
         return {._error = "Animation document could not be read"};
     }
@@ -2910,7 +2861,7 @@ const Type *AnimationControllerAssetHandler::AssetType() const
 AssetLoadResult AnimationControllerAssetHandler::Load(const AssetLoadContext &context)
 {
     AnimationControllerAssetDocument doc;
-    if (!LoadAssetDocument(context._system_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -2966,7 +2917,7 @@ const Type *BlendSpaceAssetHandler::AssetType() const
 AssetLoadResult BlendSpaceAssetHandler::Load(const AssetLoadContext &context)
 {
     BlendSpaceAssetDocument doc;
-    if (!LoadAssetDocument(context._system_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -3023,7 +2974,7 @@ const Type *InputActionAssetHandler::AssetType() const
 AssetLoadResult InputActionAssetHandler::Load(const AssetLoadContext &context)
 {
     InputActionAssetDocument doc;
-    if (!LoadAssetDocument(context._system_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -3068,7 +3019,7 @@ const Type *GraphAssetHandler::AssetType() const
 AssetLoadResult GraphAssetHandler::Load(const AssetLoadContext &context)
 {
     GraphAssetDocument doc;
-    if (!LoadAssetDocument(context._system_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -3114,7 +3065,7 @@ const Type *StaticDiffuseProbeDataAssetHandler::AssetType() const
 AssetLoadResult StaticDiffuseProbeDataAssetHandler::Load(const AssetLoadContext &context)
 {
     StaticDiffuseProbeDataAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document))
+    if (!LoadAssetDocument(context, document))
         return {};
     auto result = BeginAssetLoad(context, document._header);
     if (!result._error.empty())
@@ -3172,7 +3123,7 @@ const Type *WidgetAssetHandler::AssetType() const
 AssetLoadResult WidgetAssetHandler::Load(const AssetLoadContext &context)
 {
     Vector<WidgetValidationDiagnostic> diagnostics;
-    if (!ValidateWidgetDocumentFile(context._system_path.wstring(), diagnostics))
+    if (!context._prepared || !ValidateWidgetDocumentJson(context._prepared->_document_text, context._system_path.wstring(), diagnostics))
     {
         for (const auto &diagnostic : diagnostics)
             LOG_ERROR("{}: {} at {} [{}], actual={}, expected={}", diagnostic._code, diagnostic._message,
@@ -3180,7 +3131,7 @@ AssetLoadResult WidgetAssetHandler::Load(const AssetLoadContext &context)
         return {};
     }
     WidgetAssetDocument doc;
-    if (!LoadAssetDocument(context._system_path, doc))
+    if (!LoadAssetDocument(context, doc))
         return {};
     auto result = BeginAssetLoad(context, doc._header);
     if (!result._error.empty())
@@ -3226,7 +3177,7 @@ const Type *VfxAssetHandler::AssetType() const
 AssetLoadResult VfxAssetHandler::Load(const AssetLoadContext &context)
 {
     VfxAssetDocument document;
-    if (!LoadAssetDocument(context._system_path, document))
+    if (!LoadAssetDocument(context, document))
     {
         return {};
     }

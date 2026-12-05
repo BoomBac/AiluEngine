@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "AssetHandlerFixture.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/WidgetAuthoring.h"
@@ -190,6 +191,7 @@ int wmain(int argc, wchar_t **argv)
     TimeMgr::Init();
     Enum::InitTypeInfo();
     JobSystem::Init(2u);
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     try
     {
         const auto project = CreateProjectFromTemplate(template_root, "empty", root.wstring(), "project");
@@ -346,6 +348,7 @@ int wmain(int argc, wchar_t **argv)
         }
     }
     ShutdownResources();
+    Core::ThreadPool::Shutdown();
     JobSystem::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();

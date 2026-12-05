@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetDocument.h"
 #include "Framework/Common/Allocator.hpp"
@@ -186,6 +187,7 @@ int main(int argc, char **argv)
             ResourceMgr::Shutdown();
             resources_started = false;
         }
+        Core::ThreadPool::Shutdown();
         if (jobs_started)
         {
             JobSystem::Shutdown();
@@ -230,6 +232,7 @@ int main(int argc, char **argv)
         allocator_started = true;
         TimeMgr::Init();
         Enum::InitTypeInfo();
+        Core::ThreadPool::Init(4u, "AssetSmokeBackground");
         JobSystem::Init(2u);
         jobs_started = true;
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initializes for CPU scene ticks");

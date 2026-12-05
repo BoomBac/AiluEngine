@@ -6,6 +6,7 @@ namespace Ailu
     class AILU_API ScriptAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;
+        Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) final;
         AssetLoadResult Load(const AssetLoadContext &context) final;
         AssetSaveResult Save(const AssetSaveContext &context) final;
     };
@@ -52,6 +53,7 @@ namespace Ailu
     class AILU_API TextureAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;
+        Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) final;
         AssetLoadResult Load(const AssetLoadContext &context) final;
         AssetSaveResult Save(const AssetSaveContext &context) final;
     };
@@ -66,6 +68,7 @@ namespace Ailu
     class AILU_API MeshAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;
+        Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) final;
         AssetLoadResult Load(const AssetLoadContext &context) final;
         AssetSaveResult Save(const AssetSaveContext &context) final;
     };
@@ -80,6 +83,7 @@ namespace Ailu
     class AILU_API SkeletonMeshAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;
+        Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) final;
         AssetLoadResult Load(const AssetLoadContext &context) final;
         AssetSaveResult Save(const AssetSaveContext &context) final;
     };

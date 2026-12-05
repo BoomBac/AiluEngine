@@ -182,14 +182,18 @@ namespace Ailu
 		}
 	}// namespace
 
-        ResourceMgr::ResourceMgr() : _editor(*this)
+        ResourceMgr::ResourceMgr() : _editor(*this), _loader(std::make_unique<AssetLoader>(*this))
         {
                 AL_ASSERT_MSG(g_pResourceMgr == nullptr, "ResourceMgr already init!");
+                Type::GetAllTypes();
                 g_pResourceMgr = this;
         }
 
         ResourceMgr::~ResourceMgr()
         {
+                _loader->BeginShutdown();
+                _loader->Drain();
+                _loader.reset();
                 if (g_pResourceMgr == this)
                 {
                         AssetReferenceRuntime::SetHandleResolver({});
@@ -392,6 +396,10 @@ namespace Ailu
                         LOG_ERROR("ResourceMgr::MountProject: ResourceMgr is shutting down");
                         return -1;
                 }
+                RequireOwner();
+                if (_is_notifying || _is_committing)
+                    return -1;
+                _loader->Drain(); // Storage replaces the DDC; all borrowed worker inputs must be retired first.
                 String storage_error;
                 if (!_storage.MountProject(config, storage_error))
                 {
@@ -420,14 +428,14 @@ namespace Ailu
     void ResourceMgr::UnmountProject(const Path &fallback_cache_root)
     {
         RequireOwner();
-        Drain();
+        if (_is_notifying || _is_committing)
+            throw std::logic_error("UnmountProject requires an owner stable point outside callbacks");
+        _loader->UnmountProject();
         s_p_file_watch_service = nullptr;
         _reload_listeners.clear();
         _pending_reload_requests.clear();
         while (!_sync_tasks.empty())
             _sync_tasks.pop();
-        while (!_async_tasks.empty())
-            _async_tasks.pop();
         for (const auto &record : _database.Query(AssetQuery{EAssetDomain::kProject}))
         {
             if (!record._sub_asset)
@@ -460,23 +468,23 @@ namespace Ailu
     void ResourceMgr::BeginShutdown()
     {
         RequireOwner();
-        _task_group.Close();
+        _loader->BeginShutdown();
         _is_shutting_down = true;
         _pending_reload_requests.clear();
-        while (!_async_tasks.empty())
-            _async_tasks.pop();
         while (!_sync_tasks.empty())
             _sync_tasks.pop();
     }
 
         void ResourceMgr::Drain()
         {
-                _task_group.Wait();
+                _loader->Drain();
         }
 
     void ResourceMgr::ReleaseRuntimeResources()
     {
         RequireOwner();
+        BeginShutdown();
+        Drain();
         s_p_file_watch_service = nullptr;
         _reload_listeners.clear();
         _pending_reload_requests.clear();
@@ -505,7 +513,6 @@ namespace Ailu
             return;
         }
         const auto pending_sync_count = _sync_tasks.size();
-        const auto pending_async_count = _async_tasks.size();
 		const size_t pending_cleanup_count = _pending_artifact_cleanup_guids.size();
 		for (size_t index = 0u; index < pending_cleanup_count; ++index)
 		{
@@ -533,7 +540,17 @@ namespace Ailu
                 }
                 for (const auto &[guid, reason]: reload_requests)
                 {
-                        Reload(guid, reason, false);
+                        const auto record = _database.Find(guid);
+                        if (record && _asset_registry.FindHandle(record->_guid).Resolve())
+                            _loader->Request(guid, record->_type, {}, {}, true, false, reason, true);
+                        else if (record)
+                        {
+                            _loader->Invalidate(record->_guid);
+                            _asset_registry.MarkSourceChanged(_asset_registry.FindHandle(record->_guid));
+                            CommitAssetDependencies(record->_guid, record->_dependencies, EAssetDependencyState::kUnknown);
+                            if (_storage.Cache())
+                                _storage.Cache()->RemoveArtifacts(record->_guid);
+                        }
                 }
 		for (size_t index = 0u; index < pending_sync_count && !_is_shutting_down; ++index)
 		{
@@ -541,12 +558,7 @@ namespace Ailu
 			_sync_tasks.pop();
             task();
 		}
-                for (size_t index = 0u; index < pending_async_count && !_is_shutting_down; ++index)
-                {
-                        auto task = std::move(_async_tasks.front());
-                        _async_tasks.pop();
-                        task();
-                }
+        _loader->Tick();
 	}
 
     void ResourceMgr::CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error)
@@ -625,36 +637,36 @@ namespace Ailu
         if (known._state != EAssetDependencyState::kUnknown || record->_sub_asset)
             return known;
         const Path path = GetResSysPath(record->_uri);
-        Vector<AssetReference> references;
-        bool loaded = false;
-        if (record->_type == Scene::StaticType())
+        std::ifstream input(path, std::ios::binary);
+        String text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        auto extracted = ExtractAssetDocumentReferences(record->_type->FullName(), text);
+        if (!input.good() && !input.eof())
+            extracted._errors.emplace_back("Typed document could not be read: " + record->_uri);
+        if (!extracted._errors.empty())
         {
-            SceneAssetDocument document;
-            loaded = LoadAssetDocument(path, document);
-            if (loaded)
-                references = ExtractSceneAssetReferences(document);
-        }
-        else if (record->_type == PrefabAssetDocument::StaticType())
-        {
-            PrefabAssetDocument document;
-            loaded = LoadAssetDocument(path, document);
-            if (loaded)
-                references = ExtractPrefabAssetReferences(document);
-        }
-        else
-            return known; // M3 extends typed coverage; header-only data remains explicitly incomplete.
-        if (!loaded)
-        {
-            CommitAssetDependencies(record->_guid, record->_dependencies, EAssetDependencyState::kError, "Typed document could not be read: " + record->_uri);
+            CommitAssetDependencies(record->_guid, record->_dependencies, EAssetDependencyState::kError, extracted._errors.front());
             return _database.GetDependencies(record->_guid);
         }
-        Vector<AssetDependency> dependencies;
-        for (const auto &reference : references)
+        // Metadata discovery never constructs payloads. Script source declarations remain authoritative after load/reload;
+        // an unloaded Script query retains explicit build edges until source preparation has validated its declarations.
+        std::map<Guid, EAssetDependencyType> merged;
+        for (const auto &reference : extracted._references)
         {
-            if (!reference._guid.IsEmpty())
-                dependencies.push_back({reference._guid, reference._dependency_type});
+            const auto target = reference._guid.IsEmpty() ? _database.Find(reference._uri) : _database.Find(reference._guid);
+            const auto identity = target ? target->_guid : reference._guid;
+            if (identity.IsEmpty())
+                continue;
+            const auto found = merged.find(identity);
+            if (found == merged.end())
+                merged.emplace(identity, reference._dependency_type);
+            else if (found->second != reference._dependency_type)
+                found->second = EAssetDependencyType::kBuildAndRuntime;
         }
-        CommitAssetDependencies(record->_guid, std::move(dependencies), EAssetDependencyState::kComplete);
+        Vector<AssetDependency> dependencies;
+        for (const auto &[identity, type] : merged)
+            dependencies.emplace_back(identity, type);
+        CommitAssetDependencies(record->_guid, std::move(dependencies), record->_type == ScriptAsset::StaticType() ?
+                                EAssetDependencyState::kUnknown : EAssetDependencyState::kComplete);
         return _database.GetDependencies(record->_guid);
     }
 
@@ -671,37 +683,15 @@ namespace Ailu
         const auto record = _database.Find(guid);
         if (!record || _is_shutting_down)
             return false;
-        if (record->_sub_asset)
-            return Reload(record->_sub_asset->_owner_guid, reason, force_reimport);
         if (_is_notifying)
         {
             _sync_tasks.push([this, guid, reason, force_reimport]() { Reload(guid, reason, force_reimport); });
             return false;
         }
-        const auto handle = _asset_registry.FindHandle(record->_guid);
-        const auto requested = _asset_registry.MarkUpdating(handle);
-        if (!requested)
-            return false;
-        try
-        {
-            AssetRecord document_record;
-            String document_error;
-            if (!ReadDocumentRecord(record->_uri, document_record, document_error))
-            {
-                _asset_registry.MarkUpdateFailed(handle, document_error, requested);
-                return false;
-            }
-            auto candidate = PrepareCandidate(*record, nullptr, force_reimport);
-            const auto committed = CommitCandidate(*record, std::move(candidate), reason, requested);
-            if (!committed)
-                _asset_registry.MarkUpdateFailed(handle, committed._message, requested);
-            return committed._success;
-        }
-        catch (const std::exception &error)
-        {
-            _asset_registry.MarkUpdateFailed(handle, error.what(), requested);
-            return false;
-        }
+        const auto ticket = _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason);
+        const auto status = _loader->Wait(ticket);
+        _loader->Release(ticket);
+        return status._state == EAssetRequestState::kReady;
     }
 
     bool ResourceMgr::ReimportAsset(const Guid &guid)
@@ -868,6 +858,7 @@ namespace Ailu
 					++mesh_iter;
 			}
 		}
+		lock.unlock(); // CPU importer/cache section ends before any blocking asset dependency request.
 		Ref<SkeletonAsset> skeleton_asset = source_skeleton_asset;
 		if (!setting._skeleton.IsEmpty() && skeleton_asset != nullptr)
 		{
@@ -960,61 +951,87 @@ namespace Ailu
                  texture_load_timer.GetElapsedSinceLastLocalMark());
         return texture;
     }
+    AssetLoadTicket ResourceMgr::RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
+    {
+        RequireOwner();
+        return _loader->Request(guid, type, options, std::move(callback));
+    }
+    AssetLoadTicket ResourceMgr::RequestLoad(const String &input, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
+    {
+        RequireOwner();
+        String error;
+        const auto record = ResolveLoadRecord(input, type, error);
+        return record ? _loader->Request(record->_guid, type, options, std::move(callback)) : _loader->Reject({}, error, std::move(callback));
+    }
+    std::optional<AssetRecord> ResourceMgr::ResolveLoadRecord(const String &input, const Type *type, String &error)
+    {
+        RequireOwner();
+        const auto uri = NormalizeAssetPath(input);
+        if (const auto record = _database.Find(uri))
+            return record;
+        if (_is_notifying || _is_shutting_down || uri.empty() || !type)
+        {
+            error = "Runtime asset discovery requires an owner stable point and a valid URI/type";
+            return {};
+        }
+        AssetRecord record;
+        if (!ReadDocumentRecord(uri, record, error) || !IsTypeCompatible(type, record._type))
+        {
+            if (error.empty())
+                error = "Runtime asset document type is incompatible";
+            return {};
+        }
+        // Runtime discovery indexes existing documents without authoring writes, including readonly engine/editor/strict domains.
+        if (!IndexSubAssets(record, _storage.ResolvePath(uri), true))
+        {
+            error = "Runtime asset metadata or child identities conflict with Catalog";
+            return {};
+        }
+        return _database.Find(record._guid);
+    }
+    AssetLoadTicket ResourceMgr::RequestReload(const Guid &guid, bool force_reimport, EAssetUpdateReason reason)
+    {
+        RequireOwner();
+        const auto record = _database.Find(guid);
+        return record ? _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason) : _loader->Reject(guid, "Asset is not registered");
+    }
+    AssetLoadStatus ResourceMgr::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _loader->Query(ticket); }
+    void ResourceMgr::CancelLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Cancel(ticket); }
+    void ResourceMgr::ReleaseLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Release(ticket); }
+    void ResourceMgr::SetLoadBudget(AssetLoadBudget budget) { RequireOwner(); _loader->SetBudget(budget); }
+    AssetLoadDiagnostics ResourceMgr::LoadDiagnostics() const { RequireOwner(); return _loader->Diagnostics(); }
+
     Ref<Object> ResourceMgr::Load(const String &input, const ImportSetting *setting, const Type *type)
     {
         RequireOwner();
         if (_is_shutting_down)
             return nullptr;
         const auto uri = NormalizeAssetPath(input);
-        if (uri.empty() || !type)
+        const auto record = _database.Find(uri);
+        if (!type || uri.empty())
             return nullptr;
-        auto record = _database.Find(uri);
         if (record && !IsTypeCompatible(type, record->_type))
             return nullptr;
         if (record && (!setting || !setting->_is_reimport))
-        {
             if (auto current = GetRef<Object>(record->_guid))
                 return current;
-        }
         if (_is_notifying)
         {
-            AssetEditor::ImportSettingValue copied = setting ? *setting : ImportSetting::Default();
-            if (const auto typed = dynamic_cast<const TextureImportSetting *>(setting))
-                copied = *typed;
-            else if (const auto typed = dynamic_cast<const MeshImportSetting *>(setting))
-                copied = *typed;
-            else if (const auto typed = dynamic_cast<const ShaderImportSetting *>(setting))
-                copied = *typed;
-            _sync_tasks.push([this, uri, type, copied]()
-            {
-                std::visit([&](const auto &value) { Load(uri, &value, type); }, copied);
-            });
+            _sync_tasks.push([this, uri, type]() { Load(uri, nullptr, type); });
             return nullptr;
         }
-        AssetRecord metadata;
-        String error;
-        if (!ReadDocumentRecord(uri, metadata, error) || !IsTypeCompatible(type, metadata._type))
-        {
-            LOG_ERROR("Asset load rejected: {}: {}", uri, error);
-            return nullptr;
-        }
-        if (record && (record->_guid != metadata._guid || record->_type != metadata._type))
-            return nullptr;
-        if (_cpu_only && (IsTypeCompatible(Texture::StaticType(), metadata._type) || IsTypeCompatible(Mesh::StaticType(), metadata._type) ||
-            metadata._type == Shader::StaticType() || metadata._type == ComputeShader::StaticType() ||
-            metadata._type == Material::StaticType() || metadata._type == Scene::StaticType()))
-            return nullptr;
-        auto candidate = PrepareCandidate(metadata, setting, setting && setting->_is_reimport);
-        if (!candidate)
-        {
-            LOG_ERROR("Asset prepare failed: {}: {}", uri, candidate._error);
-            return nullptr;
-        }
-        auto object = candidate._object;
-        const auto result = CommitCandidate(std::move(metadata), std::move(candidate), EAssetUpdateReason::kInitialLoad);
-        return result ? object : nullptr;
+        AssetLoadOptions options;
+        if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
+            options._defer_shader_compile = shader_setting->_defer_compile;
+        const bool explicit_retry = record && _asset_registry.FindHandle(record->_guid).ReadState()._state == EAssetLoadState::kFailed;
+        const auto ticket = setting && setting->_is_reimport && record ? RequestReload(record->_guid, true) :
+                            explicit_retry ? RequestReload(record->_guid, false, EAssetUpdateReason::kInitialLoad) : RequestLoad(uri, type, options);
+        const auto status = _loader->Wait(ticket);
+        _loader->Release(ticket);
+        if (status._state != EAssetRequestState::kReady)
+            LOG_ERROR("Asset load failed: {}: {}", uri, status._error);
+        return status._object;
     }
-
     Ref<Object> ResourceMgr::LoadSubAsset(const Guid &guid, const Type *type)
     {
         RequireOwner();
@@ -1023,20 +1040,16 @@ namespace Ailu
             return nullptr;
         if (auto current = GetRef<Object>(record->_guid))
             return current;
-        const auto owner = _database.Find(record->_sub_asset->_owner_guid);
-        if (!owner || !Load(owner->_uri, nullptr, owner->_type))
+        if (_is_notifying)
+        {
+            _sync_tasks.push([this, guid, type]() { LoadSubAsset(guid, type); });
             return nullptr;
-        return GetRef<Object>(record->_guid);
+        }
+        const auto ticket = RequestLoad(guid, type);
+        const auto status = _loader->Wait(ticket);
+        _loader->Release(ticket);
+        return status._object;
     }
-
-
-
-
-
-
-
-
-
 
 
 	AssetPath ResourceMgr::GetAssetPath(Object *obj) const
@@ -1208,11 +1221,25 @@ namespace Ailu
 				 manifest_records_timer.GetElapsedSinceLastLocalMark());
 	}
     Vector<SubAssetLoadResult> ResourceMgr::BuildEmbeddedMaterialCandidates(const AssetRecord &owner, const Ref<Mesh> &mesh,
-                                                                           std::span<const Guid> slot_material_assets)
+                                                                           std::span<const Guid> slot_material_assets,
+                                                                           std::span<const AssetDependencySnapshot> dependencies, bool dependencies_prepared)
     {
         RequireOwner();
         if (!mesh || owner._guid.IsEmpty() || owner._sub_asset)
             throw std::invalid_argument("Embedded material candidates require a mesh and top-level owner identity");
+        const auto resolve_dependency = [&]<typename T>(const Guid &guid) -> Ref<T>
+        {
+            for (const auto &dependency : dependencies)
+            {
+                if (dependency._guid == guid)
+                    return std::dynamic_pointer_cast<T>(dependency._object);
+            }
+            auto object = GetRef<T>(guid);
+            // Authoring has no loader plan; its explicit owner call retains the original blocking behavior.
+            if (!object && !dependencies_prepared)
+                object = Load<T>(guid);
+            return object;
+        };
         const auto &cached = mesh->GetCacheMaterials();
         MeshAssetDocument document;
         document._material_identity_version = 1u;
@@ -1224,7 +1251,7 @@ namespace Ailu
             if (!external_guid.IsEmpty())
             {
                 // Persistent material references remain independent assets, never synthetic children of this mesh.
-                if (!Load<Material>(external_guid))
+                if (!resolve_dependency.template operator()<Material>(external_guid))
                     throw std::runtime_error("Mesh material dependency is unavailable: " + external_guid.ToString());
                 document._materials.push_back(external_guid.ToString());
                 continue;
@@ -1241,6 +1268,22 @@ namespace Ailu
         const auto extracted = ExtractMeshSubAssets(owner._guid, document);
         if (!extracted._errors.empty())
             throw std::invalid_argument("Invalid embedded material manifest: " + extracted._errors.front());
+        Ref<Shader> standard_shader;
+        Guid standard_shader_guid;
+        if (!extracted._sub_assets.empty())
+        {
+            const auto shader_record = _database.Find("engine://Shaders/hlsl/defered_standard_lit.alasset");
+            if (shader_record)
+            {
+                standard_shader_guid = shader_record->_guid;
+                if (dependencies_prepared)
+                    standard_shader = resolve_dependency.template operator()<Shader>(standard_shader_guid);
+            }
+            if (!dependencies_prepared)
+                standard_shader = Shader::s_p_defered_standart_lit.lock();
+            else if (!standard_shader)
+                throw std::runtime_error("Embedded material requires its prepared standard Shader dependency");
+        }
         Vector<SubAssetLoadResult> candidates;
         candidates.reserve(extracted._sub_assets.size());
         for (const auto &entry : extracted._sub_assets)
@@ -1248,7 +1291,10 @@ namespace Ailu
             if (entry._slot >= cached.size())
                 throw std::invalid_argument("Embedded material slot is outside the mesh material cache");
             const auto &material_info = cached[entry._slot];
-            auto material = Material::CreateStandard("MAT_" + material_info._name + "_embedded");
+            auto material = MakeRef<Material>(standard_shader.get(), "MAT_" + material_info._name + "_embedded");
+            material->SetVector(StandardMaterialProperty::kAlbedo._value_name, Math::Colors::kWhite);
+            material->SetFloat(StandardMaterialProperty::kRoughness._value_name, 1.0f);
+            material->SetFloat(StandardMaterialProperty::kMetallic._value_name, 0.0f);
             if (!material)
                 throw std::runtime_error("Could not create embedded material candidate");
             SubAssetLoadResult candidate;
@@ -1257,6 +1303,8 @@ namespace Ailu
             candidate._name = entry._name;
             candidate._aliases = entry._legacy_aliases;
             candidate._dependencies.emplace_back(owner._guid, EAssetDependencyType::kRuntime);
+            if (standard_shader && !standard_shader_guid.IsEmpty())
+                candidate._dependencies.emplace_back(standard_shader_guid, EAssetDependencyType::kRuntime);
             for (u8 texture_index = 0u; texture_index < 3u; ++texture_index)
             {
                 const auto &texture_source = material_info._textures[texture_index];
@@ -1265,11 +1313,16 @@ namespace Ailu
                 Ref<Texture2D> texture;
                 if (const auto record = _database.Find(texture_source); record && record->_type == Texture2D::StaticType())
                 {
-                    texture = Load<Texture2D>(record->_guid);
+                    texture = resolve_dependency.template operator()<Texture2D>(record->_guid);
+                    if (!texture)
+                        LOG_WARNING("ASSET_DEPENDENCY_FALLBACK asset={} material={} texture={} (retain standard material defaults)",
+                                    owner._uri, entry._name, record->_guid.ToString());
                     candidate._dependencies.emplace_back(record->_guid, EAssetDependencyType::kRuntime);
                 }
                 else
                 {
+                    LOG_MODULE_DEBUG(ELogModule::kAsset, "Asset integrate owner work: embedded source Texture decode, owner={}, source={}",
+                                     owner._uri, texture_source);
                     auto setting = TextureImportSetting::Default();
                     setting._is_srgb = texture_index != 1u;
                     texture = LoadExternalTexture(GetResSysPath(texture_source), setting);
@@ -1730,51 +1783,6 @@ namespace Ailu
         return true;
     }
 
-    AssetLoadResult ResourceMgr::PrepareCandidate(const AssetRecord &record, const ImportSetting *setting, bool force_reimport)
-    {
-        RequireOwner();
-        AssetLoadResult failed;
-        if (std::find(_active_loads.begin(), _active_loads.end(), record._guid) != _active_loads.end())
-        {
-            failed._error = "Cyclic owner asset load: " + record._uri;
-            return failed;
-        }
-        const auto handler = FindAssetHandler(record._type);
-        if (!handler)
-        {
-            failed._error = "Asset handler is missing";
-            return failed;
-        }
-        AssetLoadContext context;
-        context._record = &record;
-        context._storage = &_storage;
-        context._resource_mgr = this;
-        context._system_path = _storage.ResolvePath(record._uri);
-        context._import_setting = setting ? setting : _editor.GetImportSetting(record._guid);
-        context._derived_data_cache = _storage.Cache();
-        context._force_reimport = force_reimport;
-        RuntimeCookedPayload payload;
-        if (_storage.FindCookedPayload(record._guid, payload))
-        {
-            context._has_runtime_payload = true;
-            context._runtime_payload_path = payload._path;
-            context._runtime_artifact_key = payload._artifact_key;
-        }
-        _active_loads.push_back(record._guid);
-        try
-        {
-            ++_handler_load_count;
-            auto result = handler->Load(context);
-            _active_loads.pop_back();
-            return result;
-        }
-        catch (...)
-        {
-            _active_loads.pop_back();
-            throw;
-        }
-    }
-
     void ResourceMgr::RequireOwner() const
     {
         if (!_database.IsOwnerThread())
@@ -1807,6 +1815,7 @@ namespace Ailu
             _database.RemoveAlias(guid);
             return;
         }
+        _loader->Invalidate(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid);
         auto guids = record->_sub_asset ? Vector<Guid>{} : _database.Children(record->_guid);
         guids.push_back(record->_guid);
         // All group handles become invalid under one read gate. Payload destruction follows Catalog cleanup outside that gate.

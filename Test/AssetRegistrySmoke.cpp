@@ -53,6 +53,68 @@ namespace
         }
     };
 
+    void CheckLoadStateTransitions()
+    {
+        AssetRegistry registry;
+        const Guid guid("registry-load-state");
+        const auto handle = registry.RegisterIdentity(guid);
+        const auto first = registry.MarkUpdating(handle);
+        Require(first == 1u && handle.ReadState()._state == EAssetLoadState::kQueued && handle.GetRevision() == 0u,
+                "first request queues without publishing a revision");
+        registry.MarkLoading(handle, first);
+        Require(handle.ReadState()._state == EAssetLoadState::kLoading && handle.ReadState()._requested_revision == first,
+                "dispatch changes only load state, retaining the request generation");
+        registry.MarkLoadCancelled(handle, first);
+        Require(handle.ReadState()._state == EAssetLoadState::kUnloaded && !handle.ReadState()._last_update_failed,
+                "cancelled initial request restores unloaded without a failure");
+        const auto second = registry.MarkUpdating(handle);
+        registry.MarkLoading(handle, first);
+        registry.MarkLoadCancelled(handle, first);
+        Require(handle.ReadState()._state == EAssetLoadState::kQueued && handle.ReadState()._requested_revision == second,
+                "stale dispatch and cancellation cannot change a newer request");
+        registry.MarkUpdateFailed(handle, "initial failure", second);
+        Require(handle.ReadState()._state == EAssetLoadState::kFailed && handle.ReadState()._last_error == "initial failure" &&
+                    handle.GetRevision() == 0u, "first failure keeps the unpublished revision and error");
+        registry.MarkSourceChanged(handle);
+        const auto source_changed = handle.ReadState();
+        Require(source_changed._state == EAssetLoadState::kUnloaded && source_changed._revision == 0u &&
+                    source_changed._requested_revision == second + 1u && !source_changed._last_update_failed && source_changed._last_error.empty(),
+                "nonresident source change permits explicit retry without loading or publishing");
+        registry.MarkUpdateFailed(handle, "late old failure", second);
+        Require(handle.ReadState()._state == EAssetLoadState::kUnloaded && handle.ReadState()._last_error.empty(),
+                "source invalidation rejects an old request failure");
+        const auto object = std::make_shared<Object>("last-known-good");
+        const auto third = registry.MarkUpdating(handle);
+        Require(registry.Publish(handle, object, {}, EAssetUpdateReason::kInitialLoad, third), "publish first successful request");
+        const auto published = handle.GetRevision();
+        const auto reload = registry.MarkUpdating(handle);
+        Require(handle.ReadState()._state == EAssetLoadState::kReloading && handle.Resolve().get() == object.get(),
+                "reload retains its exact last-known-good object");
+        registry.MarkLoading(handle, reload);
+        Require(handle.ReadState()._state == EAssetLoadState::kReloading, "reload dispatch preserves visible reloading state");
+        registry.MarkLoadCancelled(handle, reload);
+        Require(handle.ReadState()._state == EAssetLoadState::kReady && handle.GetRevision() == published &&
+                    handle.Resolve().get() == object.get(), "reload cancellation preserves current and published revision");
+        const auto newer_reload = registry.MarkUpdating(handle);
+        registry.MarkUpdateFailed(handle, "reload failure", newer_reload);
+        const auto failed = handle.ReadState();
+        Require(failed._state == EAssetLoadState::kReady && failed._last_update_failed && failed._last_error == "reload failure" &&
+                    failed._revision == published && handle.Resolve().get() == object.get(), "failed reload keeps last-known-good and exact revision");
+        registry.MarkSourceChanged(handle);
+        const auto resident_changed = handle.ReadState();
+        Require(resident_changed._state == EAssetLoadState::kReady && resident_changed._revision == published &&
+                    resident_changed._requested_revision == newer_reload + 1u && !resident_changed._last_update_failed &&
+                    resident_changed._last_error.empty() && handle.Resolve().get() == object.get(),
+                "resident source invalidation preserves exact current and published revision while clearing prior failure");
+        Require(!registry.Publish(handle, std::make_shared<Object>("late old candidate"), {}, EAssetUpdateReason::kSourceChanged, newer_reload) &&
+                    handle.Resolve().get() == object.get(), "source invalidation prevents an older requested candidate from publishing");
+        registry.Unregister(guid);
+        registry.MarkSourceChanged(handle);
+        registry.MarkLoading(handle, newer_reload);
+        registry.MarkLoadCancelled(handle, newer_reload);
+        Require(!handle.IsValid(), "late request transitions cannot revive an unregistered identity");
+    }
+
     void CheckTransactionAndLifetime()
     {
         const Guid owner("registry-owner"), child("registry-child"), removed("registry-removed");
@@ -425,6 +487,7 @@ int main()
 {
     try
     {
+        CheckLoadStateTransitions();
         CheckTransactionAndLifetime();
         CheckConcurrentGroupRead();
         CheckReferenceAndSharedObject();

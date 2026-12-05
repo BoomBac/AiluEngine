@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "Assets/DerivedDataCache.h"
 #include "AssetHandlerFixture.h"
 #include "Assets/MeshArtifact.h"
@@ -317,6 +318,7 @@ int main(int argc, char **argv)
     ProjectManager::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     try
     {
@@ -460,6 +462,7 @@ int main(int argc, char **argv)
         result = 1;
     }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();
     CoUninitialize();

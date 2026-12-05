@@ -2020,3 +2020,12 @@ foreach(target IN ITEMS EngineRuntimeBaseSmoke NativeSdkConsumer)
     endif()
 endforeach()
 add_custom_target(asset_system_m2_acceptance_targets DEPENDS ${asset_system_m2_build_targets})
+
+# M3 unified loader: real background prepare and owner publication, with explicit isolated native fixtures.
+add_executable(AssetLoadPipelineSmoke EXCLUDE_FROM_ALL AssetLoadPipelineSmoke.cpp)
+ailu_configure_test_target(AssetLoadPipelineSmoke)
+add_custom_command(TARGET AssetLoadPipelineSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetLoadPipelineSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetLoadPipelineSmoke)
+add_custom_target(asset_system_m3_acceptance_targets DEPENDS asset_system_m2_acceptance_targets AssetLoadPipelineSmoke)

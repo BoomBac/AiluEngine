@@ -21,7 +21,7 @@ namespace Ailu
     class AssetRegistry;
     inline constexpr u32 kInvalidAssetSlotIndex = std::numeric_limits<u32>::max();
 
-    enum class EAssetLoadState : u8 { kUnloaded, kLoading, kReady, kUpdating, kFailed };
+    enum class EAssetLoadState : u8 { kUnloaded, kQueued, kLoading, kReady, kReloading, kFailed };
     enum class EAssetUpdateReason : u8
     {
         kInitialLoad, kSourceChanged, kImportSettingChanged, kDependencyChanged, kManualReimport, kArtifactChanged,
@@ -176,6 +176,9 @@ namespace Ailu
         [[nodiscard]] AssetArtifactKey GetArtifactKey(const AssetHandleBase &handle) const;
         [[nodiscard]] EAssetLoadState GetState(const AssetHandleBase &handle) const;
         [[nodiscard]] u64 MarkUpdating(const AssetHandleBase &handle);
+        void MarkLoading(const AssetHandleBase &handle, u64 requested_revision);
+        void MarkLoadCancelled(const AssetHandleBase &handle, u64 requested_revision);
+        void MarkSourceChanged(const AssetHandleBase &handle);
         void MarkUpdateFailed(const AssetHandleBase &handle, String error, u64 requested_revision = 0u);
         void SetDependencies(const AssetHandleBase &handle, const Vector<AssetDependency> &dependencies);
         [[nodiscard]] Vector<AssetDependency> GetDependencies(const AssetHandleBase &handle) const;

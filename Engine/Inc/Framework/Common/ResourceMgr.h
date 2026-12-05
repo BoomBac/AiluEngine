@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets/AssetDatabase.h"
+#include "Assets/AssetLoader.h"
 #include "Assets/AssetEditor.h"
 #include "Assets/AssetRef.h"
 #include "Assets/AssetRegistry.h"
@@ -140,29 +141,47 @@ namespace Ailu
         template<typename T> T *Get(const String &uri) const { return GetRef<T>(uri).get(); }
         template<typename T> T *Get(const Guid &guid) const { return GetRef<T>(guid).get(); }
         template<typename T> T *Get(ObjectId id) const { return GetRef<T>(id).get(); }
+        AssetLoadTicket RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options = {}, AssetLoader::Completion callback = {});
+        AssetLoadTicket RequestLoad(const String &uri, const Type *type, AssetLoadOptions options = {}, AssetLoader::Completion callback = {});
+        AssetLoadTicket RequestReload(const Guid &guid, bool force_reimport = false,
+                                      EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
+        AssetLoadStatus QueryLoad(AssetLoadTicket ticket) const;
+        void CancelLoad(AssetLoadTicket ticket);
+        void ReleaseLoad(AssetLoadTicket ticket);
+        void SetLoadBudget(AssetLoadBudget budget);
+        AssetLoadDiagnostics LoadDiagnostics() const;
         template<typename T> void LoadAsync(const String &uri, const ImportSetting *setting = nullptr, OnLoadTaskCompleted<T> callback = {})
         {
             RequireOwner();
-            if (_is_shutting_down)
-                return;
-            auto copied = CopyImportSetting(setting, static_cast<const T *>(nullptr));
-            _async_tasks.push([this, uri, copied = std::move(copied), callback = std::move(callback)]() mutable
+            String error;
+            const auto record = ResolveLoadRecord(uri, T::StaticType(), error);
+            const auto completed = [callback = std::move(callback)](const AssetLoadStatus &status)
             {
-                if (!_is_shutting_down)
-                {
-                    auto object = Load<T>(uri, &copied);
-                    if (callback)
-                        callback(std::move(object));
-                }
-            });
+                if (callback)
+                    callback(std::dynamic_pointer_cast<T>(status._object));
+            };
+            if (!record)
+            {
+                _loader->Reject({}, error, completed, true);
+                return;
+            }
+            AssetLoadOptions options;
+            if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
+                options._defer_shader_compile = shader_setting->_defer_compile;
+            _loader->Request(record->_guid, T::StaticType(), options, completed, setting && setting->_is_reimport,
+                             setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
         }
         template<typename T> void LoadAsync(const Guid &guid, const ImportSetting *setting = nullptr, OnLoadTaskCompleted<T> callback = {})
         {
-            const auto record = _database.Find(guid);
-            if (record && !record->_sub_asset)
-                LoadAsync<T>(record->_uri, setting, std::move(callback));
-            else if (callback)
-                _async_tasks.push([this, guid, callback = std::move(callback)]() { callback(Load<T>(guid)); });
+            RequireOwner();
+            AssetLoadOptions options;
+            if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
+                options._defer_shader_compile = shader_setting->_defer_compile;
+            _loader->Request(guid, T::StaticType(), options, [callback = std::move(callback)](const AssetLoadStatus &status)
+            {
+                if (callback)
+                    callback(std::dynamic_pointer_cast<T>(status._object));
+            }, setting && setting->_is_reimport, setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
         }
         bool ReloadAsset(const Guid &guid);
         bool ReimportAsset(const Guid &guid);
@@ -181,19 +200,22 @@ namespace Ailu
         Ref<Shader> LoadExternalShader(const Path &path);
         Ref<ComputeShader> LoadExternalComputeShader(const Path &path);
         Vector<SubAssetLoadResult> BuildEmbeddedMaterialCandidates(const AssetRecord &owner, const Ref<Mesh> &mesh,
-                                                                  std::span<const Guid> material_assets = {});
+                                                                  std::span<const Guid> material_assets = {},
+                                                                  std::span<const AssetDependencySnapshot> dependencies = {},
+                                                                  bool dependencies_prepared = false);
         IAssetHandler *FindAssetHandler(const Type *type) const;
         Ref<Object> LoadSubAsset(const Guid &guid, const Type *type);
 
     private:
         friend class AssetEditor;
+        friend class AssetLoader;
         void RequireOwner() const;
         bool Reload(const Guid &guid, EAssetUpdateReason reason, bool force_reimport);
-        AssetLoadResult PrepareCandidate(const AssetRecord &record, const ImportSetting *setting, bool force_reimport);
         AssetOperationResult CommitCandidate(AssetRecord record, AssetLoadResult candidate, EAssetUpdateReason reason,
                                               u64 requested_revision = 0u, u64 expected_snapshot_revision = 0u,
                                               Vector<AssetPublishedEvent> *deferred_events = nullptr);
         bool ReadDocumentRecord(const String &uri, AssetRecord &record, String &error) const;
+        std::optional<AssetRecord> ResolveLoadRecord(const String &uri, const Type *type, String &error);
         bool IndexSubAssets(const AssetRecord &owner, const Path &path, bool register_owner = false);
         void LoadAssetDB(const AssetMount &mount);
         void LoadRuntimeManifest(const Path &path);
@@ -201,35 +223,6 @@ namespace Ailu
         void CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error = {});
         void NotifyPublishedGroup(std::span<const AssetPublishedEvent> events);
         static bool IsTypeCompatible(const Type *requested, const Type *actual);
-        template<typename T> static ImportSetting CopyImportSetting(const ImportSetting *setting, const T *)
-        {
-            return setting ? *setting : ImportSetting::Default();
-        }
-        static TextureImportSetting CopyImportSetting(const ImportSetting *setting, const Texture2D *)
-        {
-            const auto *typed = dynamic_cast<const TextureImportSetting *>(setting);
-            return typed ? *typed : TextureImportSetting::Default();
-        }
-        static MeshImportSetting CopyImportSetting(const ImportSetting *setting, const Mesh *)
-        {
-            const auto *typed = dynamic_cast<const MeshImportSetting *>(setting);
-            return typed ? *typed : MeshImportSetting::Default();
-        }
-        static MeshImportSetting CopyImportSetting(const ImportSetting *setting, const SkeletonMesh *)
-        {
-            const auto *typed = dynamic_cast<const MeshImportSetting *>(setting);
-            return typed ? *typed : MeshImportSetting::Default();
-        }
-        static ShaderImportSetting CopyImportSetting(const ImportSetting *setting, const Shader *)
-        {
-            const auto *typed = dynamic_cast<const ShaderImportSetting *>(setting);
-            return typed ? *typed : ShaderImportSetting::Default();
-        }
-        static ShaderImportSetting CopyImportSetting(const ImportSetting *setting, const ComputeShader *)
-        {
-            const auto *typed = dynamic_cast<const ShaderImportSetting *>(setting);
-            return typed ? *typed : ShaderImportSetting::Default();
-        }
         struct PendingAssetReload
         {
             EAssetUpdateReason _reason = EAssetUpdateReason::kSourceChanged;
@@ -239,14 +232,12 @@ namespace Ailu
         AssetRegistry _asset_registry;
         AssetStorage _storage;
         AssetEditor _editor;
-        TaskGroup _task_group;
+        Scope<AssetLoader> _loader;
         Map<const Type *, Scope<IAssetHandler>> _handlers;
         Queue<std::function<void()>> _sync_tasks;
-        Queue<std::function<void()>> _async_tasks;
         Queue<Guid> _pending_artifact_cleanup_guids;
         HashMap<Guid, PendingAssetReload, GuidHasher> _pending_reload_requests;
         Map<u64, AssetReloadedCallback> _reload_listeners;
-        Vector<Guid> _active_loads;
         u64 _next_reload_listener_id = 0u;
         u64 _handler_load_count = 0u;
         bool _is_shutting_down = false;

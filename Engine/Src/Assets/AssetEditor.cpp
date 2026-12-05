@@ -1487,7 +1487,7 @@ namespace Ailu
             copied = *typed;
         else if (const auto *typed = dynamic_cast<const ShaderImportSetting *>(&setting))
             copied = *typed;
-        _system._async_tasks.push([this, source, target, copied = std::move(copied), callback = std::move(callback)]()
+        _system._sync_tasks.push([this, source, target, copied = std::move(copied), callback = std::move(callback)]()
         {
             if (_system._is_shutting_down)
                 return;

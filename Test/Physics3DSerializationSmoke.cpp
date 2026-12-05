@@ -130,7 +130,7 @@ namespace
         context._record = &record;
         context._storage = &resources.Storage();
         context._system_path = path;
-        return handler.Load(context);
+        return Test::LoadFixtureCandidate(handler, context);
     }
     void SaveScene(ResourceMgr &resources, const AssetLoadResult &asset, const Path &path)
     {
@@ -464,7 +464,7 @@ namespace
         load._record = &prefab_record;
         load._storage = &resources.Storage();
         load._system_path = save._system_path;
-        auto loaded = handler.Load(load);
+        auto loaded = Test::LoadFixtureCandidate(handler, load);
         Check(bool(loaded), "production Prefab Load");
         Scene other("Other", false);
         const auto other_entity = PrefabSystem::Instantiate(other, *std::dynamic_pointer_cast<PrefabAssetDocument>(loaded._object).get())._root;
@@ -753,6 +753,7 @@ int main(int argc, char **argv)
     ProjectManager::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     const String selected = argc > 1 ? argv[1] : "all";
     try
@@ -805,6 +806,7 @@ int main(int argc, char **argv)
         result = 1;
     }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();

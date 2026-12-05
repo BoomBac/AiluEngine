@@ -2,10 +2,12 @@
 
 ## Current Milestone
 
-**M2 — PASS (2026-12-05).** Implementation, scoped build/runtime/image/package acceptance and root final review passed.
-Evidence and limits: m2-validation.md; artifact summary M2/final-native-acceptance.json.
-Accepted implementation checkpoint: b57273c2 (local, not pushed). Current handoff: handoff-m2-accepted-2026-12-05.md; prompts: resume-prompts.md.
-STOP after M2. M3 and later milestones remain on user hold and were not read or started.
+**M3 — PASS / STOPPED AT M3 (2026-12-05).** Authorized implementation, necessary migration, documentation and independent acceptance are complete.
+M2 remains PASS at b57273c2; restored HEAD 3fef2485 contains only accepted-handoff documentation after that checkpoint.
+Stop after M3 acceptance and local checkpoint. Do not read/implement M4 or push.
+M3 began with only environment-only CMakePresets.json and untracked CMakeUserPresets.json dirty; both remain preserved and excluded from the checkpoint.
+Current execution details: m3-load-pipeline.md; M2 evidence/limitations remain in m2-validation.md.
+New evidence/TEMP root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/.
 
 ## Baseline
 
@@ -28,11 +30,11 @@ STOP after M2. M3 and later milestones remain on user hold and were not read or 
 | M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
 | M1 | PASS | m1-validation.md; final build/native evidence and root diff review passed |
 | M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
-| M3 | USER HOLD | Stop after M2; wait for new user instruction |
-| M4 | USER HOLD | Stop after M2 |
-| M5 | USER HOLD | Stop after M2 |
-| M6 | USER HOLD | Stop boundary revised to M2 |
-| M7 | USER HOLD | Future work only; current stop boundary is M2 |
+| M3 | PASS | m3-validation.md; current F final-native-acceptance.json; local code CHECKPOINT_PENDING; STOP |
+| M4 | USER HOLD | Stop after M3 |
+| M5 | USER HOLD | Stop after M3 |
+| M6 | USER HOLD | Current stop boundary is M3 |
+| M7 | USER HOLD | Future work only; current stop boundary is M3 |
 | M8 | USER HOLD | — |
 
 ## Decision Log
@@ -219,3 +221,66 @@ Copyable context-only and M3-only prompts are in resume-prompts.md; preparing th
 - Evidence and explicit limits: m2-validation.md; M2/final-native-acceptance.json. Earlier failures remain historical evidence, not retroactively passing runs.
 - Local CMakePresets/CMakeUserPresets adaptations remain environment-only. Main checkout dirty work was preserved. Local M2 checkpoint b57273c2 is saved, not pushed.
 - M3+ remains user-held. No worker prepare/pin/eviction/entity-streaming claim is made. STOP after checkpoint delivery.
+
+## M3 execution checkpoint — 2026-12-05 (not accepted)
+
+- Single owner coordinator, two-stage document discovery / Required-leaf payload preparation, Mesh/Texture worker IO/decode,
+  owner integration budgets and submitted-resource fence gating are implemented in source. No pin/eviction work started.
+- All 22 handlers use prepared documents and resolved snapshots; legacy handler recursive Load and `_async_tasks` scheduling are removed.
+- Review closed notification-triggered reload loss, mount DDC lifetime, Script declaration identity/domain preservation,
+  nonresident source-change retry, stale epoch candidate reuse and dependency invalidation during GPU-pending publication.
+- New native pipeline/Registry/reference tests are written; explicit ThreadPool lifecycle is added to direct ResourceMgr test hosts.
+- First focused build failed at AssetLoader.cpp: rapidjson include path. Log/receipt: new task root logs/build-m3-01.log and build-m3-01-receipt.json.
+  The path is corrected. No M3 runtime result exists yet; no old binary is being claimed as M3 evidence.
+- Next: finish scoped real GPU test oracle, batch Debug/focused/suite build, run sealed current-binary CPU/native/image/package validation,
+  close failures, review architecture/diff, save local M3 checkpoint and stop.
+
+### M3 validation update — build04 / preliminary native checks
+
+- Full Debug + M3 focused targets + current official Player suite PASS in build-m3-04-receipt.json; suite abc14e6d9cf8c196a5287ef370a72422c348450cd0bba896fc64933cf56330b0.
+- Registry PASS258 and actual Build graph/Widget brush closure PASS. Shared-reference test found unsupported-node phantom Widget refs; fixed in source.
+- Pipeline native observed 1000 requests =1 worker prepare/1 integrate/1 group commit and correct cold chain/shared/cycle/missing/OnDemand behavior;
+  later failed at a test trying to author engine:// metadata. Fixture now enters via a real Engine database at initialization, preserving the readonly production contract.
+- GPU oracle PASS with real cold decode2/warm hydration2, native-ready first Load, correct old snapshots/revisions, actual worker provenance;
+  native validation report completed=true, GBV=true, errors0, warnings35 (sampler comparison/pipeline-library misses), frames0.
+  This is resource/CPU draw-state evidence, not rendered-frame evidence. The full FileAppender also reports22 process reflection base-type allocations at shutdown;
+  no whole-process leak-free claim is made. Earlier GPU failure was the test's missing debug-layer prerequisite and remains preserved.
+- Build05 is running after the readonly fixture, Widget phantom-field and true top-level Required self-cycle fixes. Current-binary full CPU/native/render/package gates remain pending.
+
+### M3 validation update — build06
+
+- Full Debug/M3 focused/current official suite PASS; suite bed371b551375f167fd993af7edaca8d1d381e0db1dd578afffed592b3aee5ee.
+- Sealed validation06 completed24 checks with no source/binary drift:22 PASS,2 FAIL. Pipeline PASS1224; Registry258; registration52; persistence110;
+  references/Catalog/script/handler/migration/offscreen checks passed. The original readonly URI and unresolved Sprite assertions are retained and now pass.
+- ScriptResourceDelivery first failed package directory rename with system5 AccessDenied; after all other native checks exited, same binaries + fresh serial directory PASS48.
+  Lock owner was not established; do not relabel the original failed attempt. Evidence logs/serial-delivery-06.log.
+- BuildAssetGraph failed in a new test fixture: no Enum::InitTypeInfo before serializing an explicit Header dependency, yielding _type:{}.
+  Read-only debugger captured JsonArchive String exception → terminate → CRT modal; failed owned process cleanup recorded in buildgraph-debug06.
+  Only the test initialization prerequisite is being repaired; production assertions and package collector remain intact.
+- GPU06 PASS: cold decode2/warm hydrate2, first-load usable natives, old snapshots/revisions and unbound Material GUID preservation.
+  Full GBV report completed/errors0/warnings35; rendering multi-thread=true, graphics jobs=true, async PSO=true. No rendered-frame claim from its frames0 report.
+- Next: build/reseal after the test-only enum prerequisite, run necessary failed/current gates serially, then native Editor cold/hot/FinalBlit and strict package/Player.
+
+### M3 validation update — build09 / final review
+
+- Full Debug/focused/official suite09 PASS; test-only10 PASS compilation. GPU09 PASS against current production DLL SHA
+  2b54cac90981523ae4412b0ca81991bbb117dd9a06dd702f75e7971350867917, GBV/errors0/warnings35.
+- Sealed validation08 passed24/24. Real Editor07 then exposed a Scene Prefab expected-type mismatch before session publication; failure retained.
+  Final owning-source audit corrected the extractor to actual PrefabAssetDocument; all other emitted expected types match current reflected declarations.
+- Validation10 passed23/24 without source/binary drift; only the new actual-reflection assertion in AssetReferencesSmoke AVs because its pure extraction
+  host had no logging initialization before Type::Find lazy registration. Repairing that test prerequisite; no production assertion is weakened.
+- Handler/coordinator/Registry ownership review found no additional blocker; original Registration52/Persistence110 assertions remain unchanged.
+- Next: final test-only rebuild/reseal, actual Editor cold/hot/captures, strict package/Player, final documentation/checkpoint, STOP at M3.
+
+### Final M3 acceptance — 2026-12-05
+
+- PASS all six M3 criteria. Current full Debug09 + test-only11; production Engine SHA2b54cac90981523ae4412b0ca81991bbb117dd9a06dd702f75e7971350867917.
+- Sealed24/24 checks PASS, final source/binary rehash no drift; 1000 waiters=1 prepare/1 integrate/1 commit. Registry258 and original Registration52/Persistence110 pass.
+- Actual GPU cold decode2/warm hydrate2 and first native/draw usability pass; normal MT/jobs/asyncPSO true, GBV errors0.
+- Real Editor cold/hot Main180/Streaming2008, Play/Stop/Physics3D, scripts1/1, normal exits0, native errors0;599 GBV frames each/errors0.
+- Two actual three-frame FinalBlit sequences passed transport/continuity/pixels; cold/hot representative images inspected. Scope/limitations remain explicit.
+- Strict package133 assets/513 files; persistent133/child6/startup/Shader81 source+variant closure equal M2;237 captured PSO records.
+- Real Player passed normal exit0/first frame/scripts1/1/native errors0 after exact8 desktop module pins; initial Sogou module-guard failure retained.
+- Final source/architecture/diff review passed; no third-party code or local isolation presets/junctions added to production. All prior failures retained in m3-validation.md.
+- Aggregate: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/final-native-acceptance.json.
+- Local code checkpoint: CHECKPOINT_PENDING. No push. M4 was not read or started; remain STOPPED AT M3.

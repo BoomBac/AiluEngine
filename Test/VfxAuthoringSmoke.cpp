@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "Input/InputActionAsset.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetRegistry.h"
@@ -126,6 +127,7 @@ int main(int argc, char **argv)
             ResourceMgr::Shutdown();
         }
         if (scene_started) SceneManagement::SceneMgr::Shutdown();
+        Core::ThreadPool::Shutdown();
         if (jobs_started) JobSystem::Shutdown();
         if (time_started)
         {
@@ -150,6 +152,7 @@ int main(int argc, char **argv)
         log_started = true;
         TimeMgr::Init();
         Enum::InitTypeInfo();
+        Core::ThreadPool::Init(4u, "AssetSmokeBackground");
         JobSystem::Init(2u);
         jobs_started = true;
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initialization failed");

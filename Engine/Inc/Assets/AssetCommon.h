@@ -5,6 +5,7 @@
 #include "Framework/Core/ReflectionMacros.h"
 #include <optional>
 #include <span>
+#include <utility>
 #include "generated/AssetCommon.gen.h"
 
 namespace Ailu
@@ -93,11 +94,54 @@ namespace Ailu
         explicit operator bool() const { return _object != nullptr && _error.empty(); }
     };
 
+    struct AILU_API AssetPrepareContext
+    {
+        // Points into task-owned immutable metadata; the coordinator drains tasks before cache teardown.
+        const AssetRecord *_record = nullptr;
+        Path _system_path;
+        String _document_text;
+        Vector<std::pair<String, Path>> _mount_roots;
+        DerivedDataCache *_derived_data_cache = nullptr;
+        Path _runtime_payload_path;
+        AssetArtifactKey _runtime_artifact_key;
+        bool _has_runtime_payload = false;
+        bool _force_reimport = false;
+        Path ResolvePath(StringView source) const;
+    };
+
+    struct AILU_API AssetPreparedData
+    {
+        virtual ~AssetPreparedData() = default;
+        String _document_text;
+        String _source_text;
+        String _error;
+        u64 _worker_thread_id = 0u;
+        u64 _prepared_payload_bytes = 0u;
+        String _payload_kind = "document";
+    };
+
+    struct AssetDependencySnapshot
+    {
+        Guid _guid = Guid::EmptyGuid();
+        Ref<Object> _object;
+    };
+
     struct AILU_API AssetLoadContext
     {
         const AssetRecord *_record = nullptr;
         const AssetStorage *_storage = nullptr;
         ResourceMgr *_resource_mgr = nullptr;
+        Ref<const AssetPreparedData> _prepared;
+        std::span<const AssetDependencySnapshot> _dependencies;
+        template<typename T> Ref<T> ResolveDependency(const Guid &guid) const
+        {
+            for (const auto &dependency : _dependencies)
+            {
+                if (dependency._guid == guid)
+                    return std::dynamic_pointer_cast<T>(dependency._object);
+            }
+            return nullptr;
+        }
         Path _system_path;
         const ImportSetting *_import_setting = nullptr;
         DerivedDataCache *_derived_data_cache = nullptr;
@@ -135,6 +179,7 @@ namespace Ailu
     public:
         virtual ~IAssetHandler() = default;
         virtual const Type *AssetType() const = 0;
+        virtual Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context);
         virtual AssetLoadResult Load(const AssetLoadContext &context) = 0;
         virtual AssetSaveResult Save(const AssetSaveContext &context) = 0;
     };

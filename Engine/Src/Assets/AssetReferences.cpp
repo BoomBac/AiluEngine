@@ -1,6 +1,10 @@
 #include "Assets/AssetReferences.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/PrefabAsset.h"
+#include "Framework/Script/ScriptDeclarations.h"
+#include "Vfx/VfxCodec.h"
+
+#include <Ext/rapidjson/inc/document.h>
 
 #include <algorithm>
 #include <format>
@@ -127,6 +131,358 @@ namespace Ailu
             CollectSceneEntityReferences(references, document._entities[index]._entity, index);
         }
         return references;
+    }
+
+    namespace
+    {
+        using ReferenceJson = rapidjson::Value;
+
+        const ReferenceJson *ReferenceField(const ReferenceJson &object, const char *name)
+        {
+            if (!object.IsObject())
+                return nullptr;
+            const auto field = object.FindMember(name);
+            return field == object.MemberEnd() ? nullptr : &field->value;
+        }
+
+        String ReferenceString(const ReferenceJson *value)
+        {
+            return value != nullptr && value->IsString() ? String(value->GetString(), value->GetStringLength()) : String{};
+        }
+
+        bool ReferenceFlag(const ReferenceJson &object, const char *name, bool fallback)
+        {
+            const auto *value = ReferenceField(object, name);
+            return value != nullptr && value->IsBool() ? value->GetBool() : fallback;
+        }
+
+        void AddJsonReference(AssetReferenceExtraction &result, const ReferenceJson *value, String origin,
+                              EAssetReferenceKind kind = EAssetReferenceKind::kRuntimeRequired, String expected_type = {}, bool allow_unresolved = false)
+        {
+            if (value == nullptr)
+                return;
+            if (!value->IsString())
+            {
+                result._errors.push_back(origin + ": asset reference must be a GUID string");
+                return;
+            }
+            const Guid guid(ReferenceString(value));
+            if (!guid.IsEmpty())
+            {
+                result._references.push_back({guid, Guid::EmptyGuid(), kind, std::move(origin),
+                    kind == EAssetReferenceKind::kBuildInput ? EAssetDependencyType::kBuild : EAssetDependencyType::kRuntime,
+                    {}, std::move(expected_type), allow_unresolved});
+            }
+        }
+
+        template<typename TCallback>
+        void ForEachReferenceArray(const ReferenceJson &object, const char *field, TCallback &&callback)
+        {
+            const auto *values = ReferenceField(object, field);
+            if (values == nullptr || !values->IsArray())
+                return;
+            u32 index = 0u;
+            for (const auto &value : values->GetArray())
+            {
+                callback(value, index++);
+            }
+        }
+
+        void CollectJsonEntityReferences(AssetReferenceExtraction &result, const ReferenceJson &entity, const String &prefix,
+                                         EAssetReferenceKind kind)
+        {
+            const auto component = [&](const char *field, const char *legacy_flag) -> const ReferenceJson *
+            {
+                const auto *value = ReferenceField(entity, field);
+                return ReferenceFlag(entity, legacy_flag, value != nullptr) ? value : nullptr;
+            };
+            const auto collect = [&](const ReferenceJson *value, const char *field, String origin, String expected_type = {})
+            {
+                if (value != nullptr)
+                    AddJsonReference(result, ReferenceField(*value, field), prefix + std::move(origin), kind, std::move(expected_type));
+            };
+            const auto material_array = [&](const ReferenceJson &value, const String &origin)
+            {
+                const bool mesh_fallback = kind == EAssetReferenceKind::kRuntimeRequired &&
+                    !Guid(ReferenceString(ReferenceField(value, "_mesh_guid"))).IsEmpty();
+                ForEachReferenceArray(value, "_material_guids", [&](const auto &guid, u32 index)
+                {
+                    AddJsonReference(result, &guid, std::format("{}{}.Materials[{}]", prefix, origin, index), kind, "Material", mesh_fallback);
+                });
+            };
+            if (const auto *script = component("_script_component", "_has_script_component"))
+            {
+                collect(script, "_script_asset", ".Script.Asset", "ScriptAsset");
+                ForEachReferenceArray(*script, "_properties", [&](const auto &property, u32 index)
+                {
+                    const auto *type = ReferenceField(property, "_type");
+                    const bool asset = type != nullptr && ((type->IsString() && ReferenceString(type) == "kAsset") ||
+                                                           (type->IsUint() && type->GetUint() == static_cast<u32>(ECS::EScriptPropertyType::kAsset)));
+                    if (asset && !ReferenceFlag(property, "_is_orphan", false) && ReferenceFlag(property, "_is_override", true))
+                    {
+                        AddJsonReference(result, ReferenceField(property, "_guid_value"),
+                                          std::format("{}.Script.Properties[{}]", prefix, index), kind);
+                    }
+                });
+            }
+            if (const auto *mesh = component("_static_mesh_component", "_has_static_mesh_component"))
+            {
+                collect(mesh, "_mesh_guid", ".StaticMesh.Mesh", "Mesh");
+                material_array(*mesh, ".StaticMesh");
+            }
+            if (const auto *mesh = component("_skeleton_mesh_component", "_has_skeleton_mesh_component"))
+            {
+                collect(mesh, "_mesh_guid", ".SkeletonMesh.Mesh", "SkeletonMesh");
+                collect(mesh, "_anim_clip_guid", ".SkeletonMesh.AnimationClip", "AnimationClip");
+                material_array(*mesh, ".SkeletonMesh");
+            }
+            if (const auto *animator = component("_animator_component", "_has_animator_component"))
+            {
+                collect(animator, "_controller_guid", ".Animator.Controller", "AnimationControllerAsset");
+                collect(animator, "_clip_guid", ".Animator.Clip", "AnimationClip");
+            }
+            collect(component("_vfx_component", "_has_vfx_component"), "_asset_guid", ".Vfx.Asset", "VfxAsset");
+            if (const auto *sprite = component("_sprite_renderer_component", "_has_sprite_renderer_component"))
+            {
+                collect(sprite, "_sprite_guid", ".Sprite.Sprite", "Sprite");
+                collect(sprite, "_material_guid", ".Sprite.Material", "Material");
+            }
+            if (const auto *environment = component("_environment_component", "_has_environment_component"))
+            {
+                collect(environment, "_texture_guid", ".Environment.Texture", "Texture2D");
+                collect(environment, "_background_texture_guid", ".Environment.BackgroundTexture", "Texture2D");
+            }
+            collect(component("_light_probe_group_component", "_has_light_probe_group_component"),
+                      "_baked_data_guid", ".LightProbeGroup.BakedData", "StaticDiffuseProbeData");
+        }
+
+        void CollectJsonWidgetReferences(AssetReferenceExtraction &result, const ReferenceJson &element, const String &path)
+        {
+            const String type_name = ReferenceString(ReferenceField(element, "_type_name"));
+            const bool image = type_name == "Image" || type_name.ends_with("::Image");
+            if (image)
+                AddJsonReference(result, ReferenceField(element, "_texture_guid"), path + "._texture_guid",
+                                  EAssetReferenceKind::kRuntimeRequired, "Texture2D");
+            if (type_name == "ProgressBar" || type_name.ends_with("::ProgressBar"))
+            {
+                for (const char *field : {"_background", "_fill"})
+                {
+                    const auto *brush = ReferenceField(element, field);
+                    const auto *type = brush != nullptr ? ReferenceField(*brush, "_type") : nullptr;
+                    // ProgressBar resolves every non-color/non-none brush at PostDeserialize, including BackdropBlur.
+                    // An omitted type keeps UIBrush's kColor default and must not preload a stale texture GUID.
+                    const String type_value = ReferenceString(type);
+                    const bool active = type != nullptr &&
+                        ((type->IsString() && type_value != "kNone" && type_value != "kColor") ||
+                         (type->IsInt() && type->GetInt() != 0 && type->GetInt() != 1));
+                    if (active)
+                        AddJsonReference(result, ReferenceField(*brush, "_texture_guid"), path + "." + field + "._texture_guid",
+                                          EAssetReferenceKind::kRuntimeRequired, "Texture2D");
+                }
+            }
+            ForEachReferenceArray(element, "_children", [&](const auto &child, u32 index)
+            {
+                const String name = ReferenceString(ReferenceField(child, "_name"));
+                CollectJsonWidgetReferences(result, child, path + "/" + (name.empty() ? std::to_string(index) : name));
+            });
+        }
+
+        void CollectJsonHeaderReferences(AssetReferenceExtraction &result, const ReferenceJson &document, bool script)
+        {
+            const auto *header = ReferenceField(document, "_header");
+            if (header == nullptr || !header->IsObject())
+            {
+                result._errors.emplace_back("Asset document has no object header");
+                return;
+            }
+            ForEachReferenceArray(*header, "_dependencies", [&](const auto &dependency, u32 index)
+            {
+                const auto *type_field = ReferenceField(dependency, "_type");
+                const String type = ReferenceString(type_field);
+                EAssetDependencyType dependency_type = EAssetDependencyType::kRuntime;
+                if (type == "kBuild" || (type_field != nullptr && type_field->IsUint() && type_field->GetUint() == 1u))
+                    dependency_type = EAssetDependencyType::kBuild;
+                else if (type == "kBuildAndRuntime" || (type_field != nullptr && type_field->IsUint() && type_field->GetUint() == 2u))
+                    dependency_type = EAssetDependencyType::kBuildAndRuntime;
+                else if (!type.empty() && type != "kRuntime" && type != "kHard" && type != "kSoft" && type != "kEditorOnly")
+                {
+                    result._errors.push_back(std::format("Header.Dependencies[{}]: unknown dependency type {}", index, type));
+                    return;
+                }
+                // Script runtime header edges cache former source declarations; current source supplies those edges.
+                if (script && dependency_type == EAssetDependencyType::kRuntime)
+                    return;
+                const Guid guid(ReferenceString(ReferenceField(dependency, "_guid")));
+                EAssetReferenceKind kind = script || dependency_type == EAssetDependencyType::kBuild ? EAssetReferenceKind::kBuildInput
+                    : EAssetReferenceKind::kRuntimeRequired;
+                // Typed fields define loading semantics even when a legacy header cached the same OnDemand dependency.
+                const auto typed = std::find_if(result._references.begin(), result._references.end(),
+                    [&](const AssetReference &reference) { return reference._guid == guid; });
+                if (typed != result._references.end() && kind == EAssetReferenceKind::kRuntimeRequired)
+                    kind = typed->_kind;
+                const bool allow_unresolved = typed != result._references.end() &&
+                    std::all_of(result._references.begin(), result._references.end(), [&](const AssetReference &reference)
+                    {
+                        return reference._guid != guid || reference._allow_unresolved;
+                    });
+                const size_t previous_size = result._references.size();
+                AddJsonReference(result, ReferenceField(dependency, "_guid"), "Header.Dependencies", kind, {}, allow_unresolved);
+                if (result._references.size() != previous_size)
+                    result._references.back()._dependency_type = dependency_type;
+            });
+        }
+    }
+
+    AssetReferenceExtraction ExtractAssetDocumentReferences(StringView type_name, StringView document_text)
+    {
+        AssetReferenceExtraction result;
+        if (document_text.empty() || document_text.find('\0') != StringView::npos)
+        {
+            result._errors.emplace_back("Asset document bytes are empty or contain embedded NUL");
+            return result;
+        }
+        rapidjson::Document document;
+        document.Parse<rapidjson::kParseValidateEncodingFlag>(document_text.data(), document_text.size());
+        if (document.HasParseError() || !document.IsObject())
+        {
+            result._errors.emplace_back("Asset document is not a valid JSON object");
+            return result;
+        }
+        const auto separator = type_name.rfind("::");
+        const StringView type = separator == StringView::npos ? type_name : type_name.substr(separator + 2u);
+        const bool prefab = type == "PrefabAsset" || type == "PrefabAssetDocument";
+        const bool script = type == "ScriptAsset";
+        if (type == "Scene" || prefab)
+        {
+            ForEachReferenceArray(document, "_entities", [&](const auto &entry, u32 index)
+            {
+                const auto *entity = prefab ? ReferenceField(entry, "_entity") : &entry;
+                if (entity != nullptr)
+                    CollectJsonEntityReferences(result, *entity, std::format("Entities[{}]", index),
+                        prefab ? EAssetReferenceKind::kOptionalRuntime : EAssetReferenceKind::kRuntimeRequired);
+            });
+            if (!prefab)
+            {
+                ForEachReferenceArray(document, "_prefab_instances", [&](const auto &instance, u32 index)
+                {
+                    AddJsonReference(result, ReferenceField(instance, "_prefab_asset"), std::format("PrefabInstances[{}].Prefab", index),
+                                      EAssetReferenceKind::kRuntimeRequired, "PrefabAssetDocument");
+                });
+                AddJsonReference(result, ReferenceField(document, "_game_ui_asset_guid"), "GameUIAsset",
+                                  EAssetReferenceKind::kRuntimeRequired, "WidgetAsset");
+            }
+        }
+        else if (type == "Material")
+        {
+            AddJsonReference(result, ReferenceField(document, "_shader_guid"), "Shader", EAssetReferenceKind::kRuntimeRequired, "Shader", true);
+            ForEachReferenceArray(document, "_texture_properties", [&](const auto &property, u32 index)
+            {
+                AddJsonReference(result, ReferenceField(property, "_texture_guid"), std::format("TextureProperties[{}]", index),
+                                  EAssetReferenceKind::kRuntimeRequired, "Texture2D", true);
+            });
+        }
+        else if (type == "Mesh" || type == "SkeletonMesh")
+        {
+            const auto *skeleton = ReferenceField(document, "_skeleton");
+            if (!Guid(ReferenceString(skeleton)).IsEmpty())
+                AddJsonReference(result, skeleton, "Skeleton", EAssetReferenceKind::kRuntimeRequired, "SkeletonAsset", true);
+            else if (const auto *setting = ReferenceField(document, "_import_setting"))
+                AddJsonReference(result, ReferenceField(*setting, "_skeleton"), "ImportSetting.Skeleton",
+                                  EAssetReferenceKind::kRuntimeRequired, "SkeletonAsset", true);
+            ForEachReferenceArray(document, "_materials", [&](const auto &guid, u32 index)
+            {
+                AddJsonReference(result, &guid, std::format("Materials[{}]", index), EAssetReferenceKind::kRuntimeRequired, "Material");
+            });
+        }
+        else if (type == "Sprite" || type == "SpriteAtlas")
+        {
+            AddJsonReference(result, ReferenceField(document, "_texture"), "Texture", EAssetReferenceKind::kRuntimeRequired, "Texture2D", true);
+        }
+        else if (type == "AnimationClip")
+        {
+            AddJsonReference(result, ReferenceField(document, "_skeleton"), "Skeleton", EAssetReferenceKind::kOptionalRuntime, "SkeletonAsset");
+            AddJsonReference(result, ReferenceField(document, "_preview_mesh_guid"), "PreviewMesh", EAssetReferenceKind::kBuildInput, "Mesh");
+            ForEachReferenceArray(document, "_sprite_frames", [&](const auto &frame, u32 index)
+            {
+                AddJsonReference(result, ReferenceField(frame, "_sprite"), std::format("SpriteFrames[{}]", index),
+                                  EAssetReferenceKind::kOptionalRuntime, "Sprite");
+            });
+        }
+        else if (type == "AnimationControllerAsset")
+        {
+            ForEachReferenceArray(document, "_states", [&](const auto &state, u32 index)
+            {
+                if (const auto *motion = ReferenceField(state, "_motion"))
+                    AddJsonReference(result, ReferenceField(*motion, "_asset"), std::format("States[{}].Motion", index),
+                                      EAssetReferenceKind::kOptionalRuntime);
+            });
+        }
+        else if (type == "BlendSpaceAsset")
+        {
+            ForEachReferenceArray(document, "_samples", [&](const auto &sample, u32 index)
+            {
+                AddJsonReference(result, ReferenceField(sample, "_clip"), std::format("Samples[{}]", index),
+                                  EAssetReferenceKind::kOptionalRuntime, "AnimationClip");
+            });
+        }
+        else if (type == "WidgetAsset" || type == "WidgetAssetDocument")
+        {
+            if (const auto *root = ReferenceField(document, "_root"))
+            {
+                const String name = ReferenceString(ReferenceField(*root, "_name"));
+                CollectJsonWidgetReferences(result, *root, name.empty() ? "Root" : "Root/" + name);
+            }
+        }
+        else if (type == "VfxAsset" || type == "VfxAssetDocument")
+        {
+            VfxEffectDesc description;
+            if (!DecodeVfxEffect(ReferenceString(ReferenceField(document, "_body")), description))
+            {
+                result._errors.emplace_back("Vfx effect body could not be decoded");
+            }
+            for (u32 emitter_index = 0u; emitter_index < description._emitters.size(); ++emitter_index)
+            {
+                const auto &emitter = description._emitters[emitter_index];
+                for (u32 renderer_index = 0u; renderer_index < emitter._renderers.size(); ++renderer_index)
+                {
+                    const auto &renderer = emitter._renderers[renderer_index];
+                    const String prefix = std::format("Vfx.Emitters[{}].Renderers[{}]", emitter_index, renderer_index);
+                    for (const auto &[guid, field] : {std::pair{renderer._material_guid, ".Material"}, std::pair{renderer._texture_guid, ".Texture"}})
+                    {
+                        if (!guid.IsEmpty())
+                            result._references.push_back({guid, Guid::EmptyGuid(), EAssetReferenceKind::kOptionalRuntime, prefix + field});
+                    }
+                }
+            }
+        }
+        else if (!script && type != "Texture2D" && type != "Texture3D" && type != "Shader" && type != "ComputeShader" &&
+                 type != "RayTracingShader" && type != "AudioClip" && type != "Skeleton" && type != "SkeletonAsset" &&
+                 type != "InputActionAsset" && type != "GraphAsset" && type != "StaticDiffuseProbeData")
+        {
+            result._errors.emplace_back("No typed asset reference extractor for " + String(type_name));
+        }
+        CollectJsonHeaderReferences(result, document, script);
+        return result;
+    }
+
+    AssetReferenceExtraction ExtractScriptAssetReferences(StringView source)
+    {
+        AssetReferenceExtraction result;
+        const auto analysis = AnalyzeScriptDeclarations(source);
+        for (const auto &resource : analysis._resources)
+        {
+            AssetReference reference;
+            reference._kind = EAssetReferenceKind::kOptionalRuntime;
+            reference._origin_field = std::format("Script.Properties[{}] (line {})", resource._name, resource._line);
+            reference._expected_type = resource._asset_type;
+            if (resource._reference.find("://") != String::npos)
+                reference._uri = resource._reference;
+            else
+                reference._guid = Guid(resource._reference);
+            if (!reference._guid.IsEmpty() || !reference._uri.empty())
+                result._references.emplace_back(std::move(reference));
+        }
+        return result;
     }
 
     SubAssetExtraction ExtractMeshSubAssets(const Guid &owner_guid, const MeshAssetDocument &document)

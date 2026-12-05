@@ -1885,7 +1885,7 @@ namespace
         if (registry.Publish(handle, first, {}, EAssetUpdateReason::kSourceChanged, first_request))
             return false;
         registry.MarkUpdateFailed(handle, "stale request", first_request);
-        return registry.GetState(handle) == EAssetLoadState::kUpdating && handle.Resolve() == stable &&
+        return registry.GetState(handle) == EAssetLoadState::kReloading && handle.Resolve() == stable &&
                registry.Publish(handle, second, {}, EAssetUpdateReason::kSourceChanged, second_request) &&
                handle.Resolve() == second;
     }

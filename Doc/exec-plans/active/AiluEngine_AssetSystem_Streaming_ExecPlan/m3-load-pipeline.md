@@ -10,6 +10,10 @@
 
 M0 handler/thread 矩阵、M2 commit；AssetCommon/Handlers、AssetRegistry、ResourceMgr/AssetSystem、TaskGroup、Application resource tick、BuildAssetGraph、GraphicsContext/FrameSlot/上传、EngineRuntime shutdown。必要时读现有 RHI/threading 文档。
 
+## Architecture Constraints / Target Outcome
+
+M2 ownership/metadata/commit/GUID/alias/serialization contracts remain authoritative. One ResourceMgr-owned coordinator, immutable worker inputs, owner integration/publication and existing GPU queue/fence protocol. No new global service/current cache/pins/eviction. The outcome is the six independently checked criteria below; concrete current interfaces are in m3-interface-contract.md.
+
 ## Design / Implementation
 
 ### 1. 最小请求结构与 API
@@ -65,13 +69,61 @@ Owner Request -> queue (bounded concurrency)
 
 ## Validation / Acceptance Criteria
 
-- [ ] 1000 个同 GUID 请求（含 URI/alias/child）只有 1 次实际 handler 构建/owner group commit，所有有效等待者同版本；不同 GUID 并发上限不超预算。
-- [ ] 冷缓存并发加载 A→B→C，Required ready 顺序正确；共享依赖只构建一次；循环 A→B→A 和缺失 Required 快速结构化失败，无阻塞死锁；OnDemand 不误加载。
-- [ ] cancel 单 waiter 不影响其他；cancel all、reload newer generation、delete、unmount/remount、shutdown 的迟到 completion 无 publish/UAF；等待者状态终止。
-- [ ] 首次失败与 reload 失败状态/revision/错误正确，事件仅 owner thread、lock-free callback、无中间态；重复 reload 合并。
-- [ ] Mesh/Texture 实际 IO/CPU decode worker 证据；GPU 上传后首帧使用无 debug-layer error、无缺失内容，未新增长全局 GPU wait；strict packaged Player/CPU-only smoke 通过。
-- [ ] M0 所有 handler 列表已迁移，没有 worker recursive blocking Load、旧 `_async_tasks` 平行调度；build-debug PASS。
+- [x] 1000 个同 GUID 请求（含 URI/alias/child）只有 1 次实际 handler 构建/owner group commit，所有有效等待者同版本；不同 GUID 并发上限不超预算。
+- [x] 冷缓存并发加载 A→B→C，Required ready 顺序正确；共享依赖只构建一次；循环 A→B→A 和缺失 Required 快速结构化失败，无阻塞死锁；OnDemand 不误加载。
+- [x] cancel 单 waiter 不影响其他；cancel all、reload newer generation、delete、unmount/remount、shutdown 的迟到 completion 无 publish/UAF；等待者状态终止。
+- [x] 首次失败与 reload 失败状态/revision/错误正确，事件仅 owner thread、lock-free callback、无中间态；重复 reload 合并。
+- [x] Mesh/Texture 实际 IO/CPU decode worker 证据；GPU 上传后首帧使用无 debug-layer error、无缺失内容，未新增长全局 GPU wait；strict packaged Player/CPU-only smoke 通过。
+- [x] M0 所有 handler 列表已迁移，没有 worker recursive blocking Load、旧 `_async_tasks` 平行调度；build-debug PASS。
 
 ## Outcomes / Next
 
-统一加载与发布已可用；M4 接入 pin、grace period 和 Evict，不新增另一条加载路径。
+M3统一加载与发布已验收，证据与限制见 m3-validation.md。保存本地checkpoint后明确停止；不进入M4，不推送。
+
+## Current Milestone / Progress — 2026-12-05 authorized execution
+
+Status: PASS; M2 PASS at b57273c2, restored HEAD 3fef2485. M3 implementation/acceptance/review complete; code CHECKPOINT_PENDING. No M4+ documents were read.
+Preserve local presets/junctions; do not commit environment redirection. New artifacts/TEMP/TMP root:
+F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/.
+
+Implementation order used:
+1. Confirm concrete worker inputs, prepared results and read-only dependency snapshot interfaces before parallel edits.
+2. Extend typed direct-reference discovery across all handlers; separate Required, OnDemand and build-only meanings with field origins.
+3. Implement one ResourceMgr-owned coordinator: canonical owner single-flight, bounded worker dispatch, owner integration budgets,
+   waiter cancellation/terminal state, generation/slot/mount validation, dependency ordering and coalesced reload.
+4. Split Mesh/Texture actual IO/decode/artifact hydration from owner runtime/GPU integration; migrate old recursive handler loads.
+   Preserve existing owner-only Shader/Widget/Scene integration where construction is unsafe on workers; expose overruns.
+5. Integrate watcher/authoring and drain/unmount/shutdown with the same requests. Audit existing graphics submission readiness without new global GPU waits.
+6. Batch related implementation, run focused checks and full build-debug, then native scoped GPU/strict Player/CPU acceptance using actual M3 binaries.
+7. Review diff and architecture, record failures/limits and AC evidence, save local checkpoint and STOP at M3.
+
+Parallel ownership: root owns ResourceMgr/coordinator and integration; handlers agent owns AssetCommon/AssetHandlers only;
+references agent owns AssetReferences only. Interfaces are confirmed before edits; tests use a separate owner after the API is fixed.
+
+Independent acceptance passed all six checked criteria above; final evidence is in m3-validation.md and the current F aggregate. Evidence must include real 1000-waiter coalescing/alias-child version equality,
+bounded distinct loads, dependency/cycle/missing/OnDemand behavior, cancellation and stale completion lifecycle, owner callbacks,
+first/reload failure state/revisions, actual Mesh/Texture worker provenance, current Debug and native strict package/Player checks.
+Source checks, compile/link, automation, transport, image analysis and scoped visual inspection are reported separately.
+
+## Decision Log
+
+- M3 authorization supersedes the old stop-at-M2 text only for this milestone; M2 remains accepted and is not reimplemented.
+- Keep ResourceMgr as existing runtime owner; no new global service/cache, Asset wrapper, pin/eviction implementation or GPU upload scheduler.
+- Use existing background ThreadPool/TaskGroup for blocking IO, not JobSystem workers that a render join may help execute.
+
+## Surprises & Discoveries
+
+- Restored worktree contains only local preset dirty changes; subsequent M2 checkpoint commit is documentation-only.
+- Actual baseline LoadAsync is owner-queued synchronous Load, and handler Load still performs recursive dependency loads.
+- Registry already separates requested and published revisions; Storage already exposes MountEpoch. Reuse these contracts.
+
+## Validation / Known Follow-ups / Outcomes
+
+M3 source/full Debug/automation/actual GPU/Editor/capture/image/strict package/Player and final review PASS; see m3-validation.md.
+Earlier failures and scoped limitations remain recorded. M4+ stays held; STOP after local checkpoint.
+
+## Resume Protocol
+
+Read AGENTS.md, README.md, progress.md and this file; inspect current git diff and concrete owning source.
+Read m3-interface-contract.md when present. Do not load future milestone documents. Continue only M3 until independent acceptance,
+then save the local checkpoint, update progress/report and stop without pushing.

@@ -1,3 +1,4 @@
+#include "Framework/Common/ThreadPool.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/WidgetAsset.h"
@@ -115,6 +116,7 @@ int wmain(int argc, wchar_t **argv)
     TimeMgr::Init();
     Enum::InitTypeInfo();
     JobSystem::Init(2u);
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     String failure;
     try
     {
@@ -273,6 +275,7 @@ return M
         std::cerr << "FAIL: " << failure << '\n';
     }
     Shutdown();
+    Core::ThreadPool::Shutdown();
     JobSystem::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();

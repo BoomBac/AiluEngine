@@ -162,6 +162,7 @@ int main(int argc, char **argv)
     LogMgr::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     ProjectManager::Init();
     int exit_code = 0;
     try
@@ -217,7 +218,7 @@ int main(int argc, char **argv)
                 context._record = &record;
                 context._storage = &resources.Storage();
                 context._system_path = (project_root / "Assets/Scenes/JoltDelivery.almap").wstring();
-                auto asset = static_cast<IAssetHandler &>(handler).Load(context);
+                auto asset = Test::LoadFixtureCandidate(static_cast<IAssetHandler &>(handler), context);
                 Check(static_cast<bool>(asset), "Load shared scene asset through production SceneAssetHandler");
                 auto *scene = std::dynamic_pointer_cast<SceneManagement::Scene>(asset._object).get();
                 Check(scene != nullptr, "Scene asset type");
@@ -238,6 +239,7 @@ int main(int argc, char **argv)
     }
     catch (const std::exception &error) { std::cerr << "FAIL " << error.what() << '\n'; exit_code = 1; }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();

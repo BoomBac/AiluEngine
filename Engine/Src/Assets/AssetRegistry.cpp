@@ -221,8 +221,59 @@ namespace Ailu
         {
             return 0u;
         }
-        slot->_state = slot->_current ? EAssetLoadState::kUpdating : EAssetLoadState::kLoading;
+        slot->_state = slot->_current ? EAssetLoadState::kReloading : EAssetLoadState::kQueued;
         return ++slot->_requested_revision;
+    }
+    void AssetRegistry::MarkLoading(const AssetHandleBase &handle, u64 requested_revision)
+    {
+        RequireOwner();
+        if (_notifying)
+        {
+            throw std::logic_error("AssetRegistry publication listener cannot dispatch loads");
+        }
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(handle);
+        if (slot == nullptr || requested_revision == 0u || requested_revision != slot->_requested_revision)
+        {
+            return;
+        }
+        if (slot->_state == EAssetLoadState::kQueued)
+        {
+            slot->_state = EAssetLoadState::kLoading;
+        }
+    }
+    void AssetRegistry::MarkLoadCancelled(const AssetHandleBase &handle, u64 requested_revision)
+    {
+        RequireOwner();
+        if (_notifying)
+        {
+            throw std::logic_error("AssetRegistry publication listener cannot cancel loads");
+        }
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(handle);
+        if (slot == nullptr || requested_revision == 0u || requested_revision != slot->_requested_revision)
+        {
+            return;
+        }
+        slot->_state = slot->_current ? EAssetLoadState::kReady : EAssetLoadState::kUnloaded;
+    }
+    void AssetRegistry::MarkSourceChanged(const AssetHandleBase &handle)
+    {
+        RequireOwner();
+        if (_notifying)
+        {
+            throw std::logic_error("AssetRegistry publication listener cannot invalidate source state");
+        }
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(handle);
+        if (slot == nullptr)
+        {
+            return;
+        }
+        ++slot->_requested_revision;
+        slot->_state = slot->_current ? EAssetLoadState::kReady : EAssetLoadState::kUnloaded;
+        slot->_last_update_failed = false;
+        slot->_last_error.clear();
     }
     void AssetRegistry::MarkUpdateFailed(const AssetHandleBase &handle, String error, u64 requested_revision)
     {
