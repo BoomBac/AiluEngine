@@ -220,3 +220,25 @@ S3 **M1 PASS (approved_glue)** at270b7c5a aboveab52b7b5 after both review findin
 ### S3 M2 exact shared glue · 2026-12-05
 
 IR005 approved for source-only local validation, combined patch94d9495c... on270b+six M1 patches. Eleven shared files add opt-in run UI observation/typed assert/snapshot, App preview ownership and actual after-render capture association, with Renderer/RHI unchanged. Evidence and minimum validation: integration-reviews/S3-M2.md. No M2 build/runtime/visual PASS yet; owner will batch its implementation before necessary targets. S1/S2 M1 final focused/real workflow closures remain active; no S4.
+
+
+### Integration successor active · 2026-12-05 HKT
+
+User explicitly assigned the new Integration coordinator; only the previous coordinator stopped. Physics/Animation/UI continue under existing gates and exclusive ownership. Do not replay old all-owner stop notices.
+
+Fresh five-tree state/manifests/managed hashes/index and lock probes: `F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/resume-20261205-04/{state,locks}.json`. Root HEAD c19d914a; private dfbd395c; owners b6f34113/0c9faa0f/14eecf43. All five indexes empty; all managed preset hashes matched. Existing root seven shared dirty paths/new Session fixture and private/UI dirty sources preserved. Locks were FREE only at snapshot time; UI subsequently acquired Desktop through wrapper.
+
+Reviewed/imported exact S1 b6f34113 reader+fixture and S2 0c9faa0f four explicit Value returns into private checkpoint **ba6748b05854a585c7d692d5ceae7702fa33c26a**. Original dfbd first-build FAIL retained. Reused prior Check/Configure; wrapper build-debug six previously failed/unreached targets **PASS**,112.57s/exit0: Editor, PhysicsObservationAutomationSmoke, GameplayPhysicsObservationSmoke, AnimationRuntimeSmoke, AnimationRuntimeAutomationSmoke, Physics3DScriptSmoke. Receipt: `T/integration-shared/m2-shared-20261205-02/build.json` (`T` as in latest handoff).
+
+Fresh private-combination CPU runs `T/integration-shared/m2-direct-20261205-01`: Physics observation379, Animation native84, Animation adapter55 all PASS; PhysicsScript exit0 PASS (expected expired-reference negative emits sol diagnostic). Each wrapper receipt records executable/Engine hash and exact context; no old binary promoted. Hidden Application Session fixture waits for coordinated Gpu wrapper window. No public M2 owner Session/MCP result yet.
+
+Independent S1/S2 shared-only candidates have latest owner parent, common run_instance/capture options-job-status closure and only their own CMake tests/architecture. Artifact `R/m2-shared-release-20261205-01/{S1,S2}/receipt.json` remains CANDIDATE_NOT_RELEASED until current Session check/source review closes. Git objects made through artifact-only indexes; no owner branch/tree/index edited. Standalone variants NOT_BUILT; private-combination PASS is not standalone or formal integration PASS.
+
+UI M3 latest own List49, presentation/Lua/input native PASS reported; independent receipts being reviewed. Public01/02/03 driver failures and cleanup remain historical; domain runtime repair/Cook/Player pending. UI M2 stays PASS(12e4f006); UI M3 NOT_PASS. S1/S2 M2 NOT_PASS, M3 HELD. S4 NOT_STARTED.
+
+Next: complete real hidden Session fixture under wrapper, publish exact S1/S2 shared-only approval + provenance/remaining owner checks, then review latest UI public/Cook/Player evidence. Do not repeat unaffected M1 full Debug/visual matrices.
+
+
+### Manual Session reload correction / S3 IR010
+
+Real hidden Session PASS88/7cases naturalexit0 atba6748b0, no render/capture/MCP. UI public03 independently exposed omitted ScriptSystem::Tick in manual harness. Source-only twelfth exact glue approved in integration-reviews/S3-IR-010.md; owner application/build/runtime pending. Common correction added to root/private and both unissued shared variants; no domain source edited. Pre-fix receipts stay distinct; S1/S2 M2 and UI M3 remain NOT_PASS.

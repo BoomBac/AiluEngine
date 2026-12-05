@@ -97,13 +97,13 @@ Mesh/Compound/Convex Collider、PhysicsMaterialAsset 持久化扩展、复杂 Jo
 
 ## Resume Protocol
 
-- 集成者：读 AGENTS → [最新协调者交接](HANDOFF-20261205.md) → 本 README → PARALLEL_PROTOCOL/contract/根 progress → 当前 review、实际 git 状态和 owner 交接。未到 S4 不预加载其阶段。
+- 集成者：读 AGENTS → [最新协调者交接](HANDOFF-20261205-COORDINATOR-STOP.md) → 本 README → PARALLEL_PROTOCOL/contract/根 progress → 当前 review、实际 git 状态和 owner 交接。未到 S4 不预加载其阶段。
 - 领域 Agent：读 AGENTS → 本 README（只需全局契约）→ PARALLEL_PROTOCOL → 自己的 README + progress + 当前 milestone → 相关 architecture 与源码。不要加载其它领域的完整里程碑。
 - Context compaction 前记录实际 SHA、当前检查点、已完成变更、下一条可执行命令、证据和 blocker。恢复后核对工作树、suite manifest、前置 PASS；不得凭聊天记忆跳过 gate。
 
 ## Coordinator handoff
 
-2026-12-05 最新入口：[HANDOFF-20261205.md](HANDOFF-20261205.md)，包含实际状态、shared/glue provenance、证据、未完成项和恢复提示词。当前全部停止；恢复需用户明确指示。[HANDOFF.md](HANDOFF.md) 保留早期历史，不重放其快照。
+2026-12-05 最新入口：[HANDOFF-20261205-COORDINATOR-STOP.md](HANDOFF-20261205-COORDINATOR-STOP.md)。用户已明确指派接任 Integration；三个领域继续获授权，旧全员停止消息已撤销。当前状态、shared 发布与验证以 progress.md 最后接续记录为准。[HANDOFF.md](HANDOFF.md) 保留早期历史，不重放其快照。
 
 ## Start Here
 
