@@ -4,6 +4,7 @@
 
 **M2 — PASS (2026-12-05).** Implementation, scoped build/runtime/image/package acceptance and root final review passed.
 Evidence and limits: m2-validation.md; artifact summary M2/final-native-acceptance.json.
+Accepted implementation checkpoint: b57273c2 (local, not pushed). Current handoff: handoff-m2-accepted-2026-12-05.md; prompts: resume-prompts.md.
 STOP after M2. M3 and later milestones remain on user hold and were not read or started.
 
 ## Baseline
@@ -130,25 +131,27 @@ actual last-pin/old-Ref/fence convergence; M5 must prove no-side-effect document
 ## Next Step
 
 M2 is accepted. STOP; do not read or start M3 without a new explicit user instruction.
-If the user later resumes M2, follow handoff-2026-12-05.md and complete the partial migration before any acceptance build.
-Latest accepted source remains M1 7a6e663c. Preserve all M2 WIP and local environment adaptations; never reset them to create an apparent clean checkpoint.
+For context restoration, read handoff-m2-accepted-2026-12-05.md and resume-prompts.md. Latest accepted implementation is b57273c2.
+Preserve the environment-only preset adaptations and any later user changes. No M2 implementation WIP remains.
 
 ## Known Follow-ups
 
-README non-goals remain out of scope. Native SDK runtime-owner migrations, AnimationClipLibrary removal and raw Editor preview/material consumers remain required asset-stage
-work, not optional deferred changes. M7/M8 remain user-held.
+README non-goals remain out of scope. Native SDK/runtime-owner migration, AnimationClipLibrary removal and Editor preview/material consumer migration passed in M2.
+Remaining raw-borrow/residency/worker work and its validation belong to later milestones; M3+ remains user-held. Scoped limits are in m2-validation.md.
 
 ## Outcomes
 
 M0 PASS: evidence-backed ownership/handler/thread/GPU audit and repeatable real baselines established. Two existing asset lifetime/URI delivery defects were repaired with
 explicit approval. M1 Catalog/Storage/adapter/shared extraction migration is implemented; all required build/test/native gates pass, and root final review/sign-off passed.
-Evidence is consolidated in m1-validation.md and M1/final-native-acceptance.json. M2 source migration started and was paused at explicit user request; no M2 validation or acceptance. M3+ was not read or started.
+M1 evidence is consolidated in m1-validation.md and M1/final-native-acceptance.json. M2 subsequently resumed, passed its scoped acceptance and was committed locally
+as b57273c2; see m2-validation.md and the current accepted handoff. M3+ was not read or started.
 
 ## Resume Protocol
 
-Wait for explicit user resumption. Then read README.md, this file, current m2-single-registry.md, handoff-2026-12-05.md and relevant source/architecture only.
-M2-interface-contract.md contains agreed but partly unimplemented interfaces; actual source and the handoff determine what exists.
-Do not read/start M3+. Finish M2 implementation → necessary verification → diff review → progress/sign-off/report → STOP after M2.
+Read AGENTS.md, handoff-m2-accepted-2026-12-05.md, README.md, this file and m2-validation.md, then relevant architecture/source only as needed.
+M2 interfaces are implemented; source remains authoritative. The original paused handoff and historical sections below are not the current status.
+Default to context restoration and STOP. Only a new explicit M3 instruction permits reading m3-load-pipeline.md and executing that milestone.
+Copyable context-only and M3-only prompts are in resume-prompts.md; preparing those prompts does not itself authorize execution.
 
 ## M1 decisions and outcome
 
@@ -172,7 +175,7 @@ Do not read/start M3+. Finish M2 implementation → necessary verification → d
 - Root review PASS: staged source/tests diff, new files, architecture consistency and diff --check; generated-code edits0. Source hashes: M1/accepted-source-hashes.json.
   Commit the checkpoint, then begin M2. User later requested immediate pause; see Current Milestone and handoff.
 
-## M2 frozen WIP
+## Historical — M2 frozen WIP (superseded)
 
 - Latest user instruction: stop at the nearest checkpoint and prepare handoff. All implementation and agents are frozen; no M2 build or test was started.
 - Latest accepted checkpoint: M1 7a6e663c. M2 remains unaccepted, with no checked Acceptance Criteria.
@@ -182,7 +185,7 @@ Do not read/start M3+. Finish M2 implementation → necessary verification → d
 - Source WIP stays uncommitted. Only handoff/status documents are committed; local CMake preset adaptations remain outside the commit.
 - Preservation snapshot:86 code files including4 new files, all copied hashes verified; tracked source diff --check exit0, no NUL/CRCRLF. This is not M2 functional validation.
 
-## M2 resumed execution — 2026-12-05
+## Historical — M2 resumed execution — 2026-12-05
 
 - User explicitly authorized completing all M2 core migration, old API removal and verification, batching changes before builds; stop after M2 acceptance, do not enter M3.
 - Work remains in the original isolated worktree. Existing WIP was preserved. Core/authoring, Editor consumers, runtime/default owners and Test migrations were integrated.
@@ -193,7 +196,7 @@ Do not read/start M3+. Finish M2 implementation → necessary verification → d
 - Build attempt 02 is running. Logs: M2/logs/build-m2-01.log and build-m2-02.log under the task artifact root. No M2 smoke/native/visual/package result yet.
 - RegisterDocument new-owner metadata atomicity is being closed in the same IndexSubAssets/Registry CommitMetadata operation; latest edits must be included in the next build if necessary.
 - Earlier PAUSED/frozen descriptions above are historical handoff state, superseded by this explicit resumption section. M2 AC remain unchecked until actual evidence passes.
-### M2 integration validation update
+### Historical — M2 integration validation update
 
 - Full Debug + focused asset_system_m2_acceptance_targets + package_player first passed in build-m2-06, then build-m2-07 after test harness fixes. Official suite 07 ID: 8b4accd11e1eac7945e49c226c772f1299d2cd22a6c1de4eaebae88271928170.
 - All logs/receipts/runners are under task-root M2/. Current test runner is Run-M2Validation.ps1 (Seal/Run); F-only fixture/temp/log paths, actual code/exe/DLL/suite SHA recorded.
@@ -214,5 +217,5 @@ Do not read/start M3+. Finish M2 implementation → necessary verification → d
 - Final lifecycle smoke assertion was migrated from the removed Font pseudo-asset cache to the actual RenderDefaults Font/page owner and passed build/run16.
 - Production code remained unchanged after the passing native/CPU package suite; later changes were targeted test-oracle migration and documentation.
 - Evidence and explicit limits: m2-validation.md; M2/final-native-acceptance.json. Earlier failures remain historical evidence, not retroactively passing runs.
-- Local CMakePresets/CMakeUserPresets adaptations remain environment-only. Main checkout dirty work was preserved. Create local M2 checkpoint, no push.
+- Local CMakePresets/CMakeUserPresets adaptations remain environment-only. Main checkout dirty work was preserved. Local M2 checkpoint b57273c2 is saved, not pushed.
 - M3+ remains user-held. No worker prepare/pin/eviction/entity-streaming claim is made. STOP after checkpoint delivery.

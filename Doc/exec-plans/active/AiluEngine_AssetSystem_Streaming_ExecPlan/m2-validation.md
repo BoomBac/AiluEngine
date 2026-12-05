@@ -89,8 +89,9 @@ All paths below are relative to the M2 evidence root.
 
 ## Outcomes
 
-M2 acceptance criteria are satisfied by the source and scoped evidence above. Root final review passed; create the local checkpoint without pushing.
+M2 acceptance criteria are satisfied by the source and scoped evidence above. Root final review passed; local checkpoint b57273c2 is saved, not pushed.
 The main checkout's unrelated dirty changes were not incorporated or overwritten.
+Current handoff: handoff-m2-accepted-2026-12-05.md. Copyable prompts: resume-prompts.md.
 
 ## Resume Protocol
 

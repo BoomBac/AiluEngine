@@ -6,6 +6,9 @@
 > Delivery: Windows x64 / 现有 RHI；Editor、Player、CPU-only Build Tool。
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
+当前交接入口：[M2 已验收交接](handoff-m2-accepted-2026-12-05.md)；[恢复上下文 / 明确启动 M3 的提示词](resume-prompts.md)。
+M2 代码 checkpoint 为 b57273c2，当前停止在 M2；提示词文档本身不授权下一阶段。
+
 ## Purpose
 
 借实体流式加载之机收敛长期迭代形成的资产/资源双重生命周期系统，建立唯一资产身份、唯一当前版本缓存、统一加载发布、明确驻留需求及版本级安全退休。在此基础上将 Scene Asset 描述与 ECS 实例分离，实现以实体（及不可拆分层级组）和依赖资源为最小单位的流式加载。避免以新的 Streaming Resource Manager 叠加第三套缓存。
