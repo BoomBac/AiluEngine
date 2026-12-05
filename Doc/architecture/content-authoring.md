@@ -291,3 +291,17 @@ reflected type. Component metadata remains owned by ComponentDescriptorRegistry;
 The endpoint returns public property paths/value types/enums/editability without reading an instance or changing Scene/asset state.
 Stable dot names and C++ names normalize through the existing helper; unknown types reject. C# MCP tools/list exposes the same registry
 method automatically. A schema describes available property support; it does not prove a specific runtime binding is valid.
+
+
+### Skeletal mesh material slots
+
+The Animation-owned CSkeletonMesh descriptor separates `_mesh_guid` from `_material_guids`: assigning a mesh preserves existing material,
+bounds and motion fields. Material slots are an explicit0..64array of canonical Material GUID strings; an empty string is a null slot and
+[]clears both Ref/GUID vectors. Writers stage all typed/current-published candidates before changing the component. Reads return the authored
+GUID array without filling missing identities from retained refs. Normal Scene rendering requires actual nonnull material slots; mesh binding
+or preview success alone does not establish visible gameplay output.
+
+SetPropertyCommand retains the original owning material refs and GUIDs, including unequal array lengths and refs with empty identities.
+Undo restores those arrays directly instead of loading newer objects by GUID. The existing actual Scene weak lifetime/fullEntity/pending-delete
+checks apply to both mesh and material writes. Remove-component Undo retains the whole original component. Project shutdown clears command
+history before resource teardown so these refs cannot outlive their intended editor context.

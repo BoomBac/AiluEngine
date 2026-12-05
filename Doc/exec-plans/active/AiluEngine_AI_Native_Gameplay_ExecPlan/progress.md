@@ -33,9 +33,8 @@ Historical STOP and earlier gate snapshots below are superseded by this section.
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
-Current: S4-M2 is now loaded and active; oracle/material/public cold-Agent/defect/Cook/Player work required, all NOT_RUN until actual evidence.
-Current: all three owner deliveries frozen; UI supplied only2Integration-requested test-only path/background followups. No owner build/native
-requested. Next: read m5-game-e2e.md only after this formal S4-M1 PASS; complete real joint Cook/Player/E2E with wrapper locks.
+Current: S4-M2 fixed oracle/CC0 source and cold public authoring are active. Real first Attack/raycast/health/UI, movement and Pause/Resume have scoped PASS on f0cbb088; regular Scene skeletal materials are a concrete visual blocker. Minimal typed material binding + complete owning Undo are being fixed; full replay/defects/cold/Cook/hidden Player remain NOT_RUN.
+Current: Physics/UI deliveries stay frozen. Animation resumes only the Integration-requested S4 material descriptor/fixture source follow-up; no owner build/native requested. m5-game-e2e.md is current; complete its joint replay/Cook/Player/E2E through wrapper locks.
 
 ### Historical initial-resume snapshot (superseded)
 
