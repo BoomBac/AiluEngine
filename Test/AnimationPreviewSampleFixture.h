@@ -17,9 +17,12 @@ namespace Ailu::Tests::AnimationPreviewFixture
     inline Vector<u8> ClipBytes(const AnimationClip &clip)
     {
         AnimationClipArtifact artifact;
+        AssetArtifactKey key;
+        key._importer_version = kAnimationClipImporterVersion;
+        key._artifact_version = kAnimationClipArtifactVersion;
         Vector<u8> bytes;
-        Check(BuildAnimationClipArtifact(clip, artifact) && SerializeAnimationClipArtifact(artifact, {}, bytes),
-              "existing artifact serializes the preview source");
+        Check(BuildAnimationClipArtifact(clip, artifact), "existing artifact builds the native preview source");
+        Check(SerializeAnimationClipArtifact(artifact, key, bytes), "existing artifact serializes the preview source");
         return bytes;
     }
 
