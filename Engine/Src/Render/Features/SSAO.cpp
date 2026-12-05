@@ -37,9 +37,10 @@ namespace Ailu::Render
     SSAOPass::SSAOPass() : RenderPass("SSAOPass")
     {
         _ssao_computer = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/ssao_cs.alasset");
-        _ssao_gen_kernel = _ssao_computer->FindKernel("SSAOGen");
-        _ssao_blur_x_kernel = _ssao_computer->FindKernel("SSAOBlurX");
-        _ssao_blur_y_kernel = _ssao_computer->FindKernel("SSAOBlurY");
+        const auto ssao_computer_snapshot = _ssao_computer.Get();
+        _ssao_gen_kernel = ssao_computer_snapshot->FindKernel("SSAOGen");
+        _ssao_blur_x_kernel = ssao_computer_snapshot->FindKernel("SSAOBlurX");
+        _ssao_blur_y_kernel = ssao_computer_snapshot->FindKernel("SSAOBlurY");
         _ssao_gen = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/ssao.alasset"), "Runtime/SSAOGen");
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
@@ -69,6 +70,7 @@ namespace Ailu::Render
             }, 
             [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                 {
+                const auto ssao_computer_snapshot = _ssao_computer.Get();
                 Vector4f params;
                     if (_is_half_res)
                         params = {1.0f, 1.0f, (f32) (data._view._width >> 1), (f32) (data._view._height >> 1)};
@@ -77,20 +79,21 @@ namespace Ailu::Render
                     params.x /= params.z;
                     params.y /= params.w;
                     u16 w = (u16) params.z, h = (u16) params.w;
-                _ssao_computer->SetVector("_AOScreenParams", params);
-                _ssao_computer->SetVector("_HBAOParams", _ao_params);
-                _ssao_computer->SetFloat("_KernelSize", 2.5f);
-                _ssao_computer->SetFloat("_Space_Sigma", 10.1f);
-                _ssao_computer->SetFloat("_Range_Sigma", 0.31f);
-                _ssao_computer->SetTexture(_ssao_gen_kernel, "_CameraNormalsTexture",
+                ssao_computer_snapshot->SetVector("_AOScreenParams", params);
+                ssao_computer_snapshot->SetVector("_HBAOParams", _ao_params);
+                ssao_computer_snapshot->SetFloat("_KernelSize", 2.5f);
+                ssao_computer_snapshot->SetFloat("_Space_Sigma", 10.1f);
+                ssao_computer_snapshot->SetFloat("_Range_Sigma", 0.31f);
+                ssao_computer_snapshot->SetTexture(_ssao_gen_kernel, "_CameraNormalsTexture",
                                            graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                _ssao_computer->SetTexture(_ssao_gen_kernel, "_CameraDepthTexture",
+                ssao_computer_snapshot->SetTexture(_ssao_gen_kernel, "_CameraDepthTexture",
                                            graph.Resolve<Texture>(data._rg_handles._depth_tex));
-                _ssao_computer->SetTexture(_ssao_gen_kernel, "_AOResult",
+                ssao_computer_snapshot->SetTexture(_ssao_gen_kernel, "_AOResult",
                                            graph.Resolve<Texture>(data._rg_handles._ao_tex));
                 {
-                    auto [x,y,z] = _ssao_computer->CalculateDispatchNum(_ssao_gen_kernel,_is_cbr? w >> 1 : w,_is_cbr? h >> 1 : h,1);
-                    cmd->Dispatch(_ssao_computer.get(), _ssao_gen_kernel, x, y, 1);
+                    const auto ssao_computer_snapshot = _ssao_computer.Get();
+                    auto [x,y,z] = ssao_computer_snapshot->CalculateDispatchNum(_ssao_gen_kernel,_is_cbr? w >> 1 : w,_is_cbr? h >> 1 : h,1);
+                    cmd->Dispatch(ssao_computer_snapshot.get(), _ssao_gen_kernel, x, y, 1);
                 }
             });
         graph.AddPass("SSAO Blur", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
@@ -101,22 +104,24 @@ namespace Ailu::Render
                         blur_temp = builder.Write(blur_temp, EResourceUsage::kWriteUAV); 
                     }, [params, w, h, this, blur_temp](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                       { 
-                _ssao_computer->SetVector("_AOScreenParams", params);
-                _ssao_computer->SetVector("_HBAOParams", _ao_params);
-                _ssao_computer->SetFloat("_KernelSize", 2.5f);
-                _ssao_computer->SetFloat("_Space_Sigma", 10.1f);
-                _ssao_computer->SetFloat("_Range_Sigma", 0.31f);
+                const auto ssao_computer_snapshot = _ssao_computer.Get();
+                ssao_computer_snapshot->SetVector("_AOScreenParams", params);
+                ssao_computer_snapshot->SetVector("_HBAOParams", _ao_params);
+                ssao_computer_snapshot->SetFloat("_KernelSize", 2.5f);
+                ssao_computer_snapshot->SetFloat("_Space_Sigma", 10.1f);
+                ssao_computer_snapshot->SetFloat("_Range_Sigma", 0.31f);
                 {
-                    auto [x,y,z] = _ssao_computer->CalculateDispatchNum(_ssao_blur_x_kernel, w, h, 1);
-                    _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_SourceTex",
+                    const auto ssao_computer_snapshot = _ssao_computer.Get();
+                    auto [x,y,z] = ssao_computer_snapshot->CalculateDispatchNum(_ssao_blur_x_kernel, w, h, 1);
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_SourceTex",
                                                graph.Resolve<Texture>(data._rg_handles._ao_tex));
-                    _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                    _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                    _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_DenoiseResult",
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_DenoiseResult",
                                                graph.Resolve<Texture>(blur_temp));
-                    cmd->Dispatch(_ssao_computer.get(), _ssao_blur_x_kernel, x, y, 1);
+                    cmd->Dispatch(ssao_computer_snapshot.get(), _ssao_blur_x_kernel, x, y, 1);
                 }
             });
         graph.AddPass("SSAO Final", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
@@ -127,21 +132,23 @@ namespace Ailu::Render
                     rendering_data._rg_handles._ao_tex = builder.Write(rendering_data._rg_handles._ao_tex, EResourceUsage::kWriteUAV);
                      }, [params, w, h, this, blur_temp](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                       { 
-                _ssao_computer->SetVector("_AOScreenParams", params);
-                _ssao_computer->SetVector("_HBAOParams", _ao_params);
-                _ssao_computer->SetFloat("_KernelSize", 2.5f);
-                _ssao_computer->SetFloat("_Space_Sigma", 10.1f);
-                _ssao_computer->SetFloat("_Range_Sigma", 0.31f);
+                const auto ssao_computer_snapshot = _ssao_computer.Get();
+                ssao_computer_snapshot->SetVector("_AOScreenParams", params);
+                ssao_computer_snapshot->SetVector("_HBAOParams", _ao_params);
+                ssao_computer_snapshot->SetFloat("_KernelSize", 2.5f);
+                ssao_computer_snapshot->SetFloat("_Space_Sigma", 10.1f);
+                ssao_computer_snapshot->SetFloat("_Range_Sigma", 0.31f);
                 {
-                    auto [x,y,z] = _ssao_computer->CalculateDispatchNum(_ssao_blur_y_kernel, w, h, 1);
-                    _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_SourceTex", graph.Resolve<Texture>(blur_temp));
-                    _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
+                    const auto ssao_computer_snapshot = _ssao_computer.Get();
+                    auto [x,y,z] = ssao_computer_snapshot->CalculateDispatchNum(_ssao_blur_y_kernel, w, h, 1);
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_SourceTex", graph.Resolve<Texture>(blur_temp));
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                    _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                    _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_DenoiseResult",
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_DenoiseResult",
                                                graph.Resolve<Texture>(data._rg_handles._ao_tex));
-                    cmd->Dispatch(_ssao_computer.get(), _ssao_blur_y_kernel, x, y, 1);
+                    cmd->Dispatch(ssao_computer_snapshot.get(), _ssao_blur_y_kernel, x, y, 1);
                 }
                 });
         if (_is_debug_mode)

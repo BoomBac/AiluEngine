@@ -190,7 +190,7 @@ namespace Ailu::Editor
                             if (resolve(m))
                             {
                                 auto texture = guid.IsEmpty() ? nullptr :
-                                    ResourceMgr::Get().Load<Render::Texture2D>(guid);
+                                    ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(guid);
                                 m.SetTexture(id, texture.get());
                             }
                         });
@@ -225,7 +225,7 @@ namespace Ailu::Editor
         {
             auto mesh = MakeInspectorField<TComponent>("_mesh_guid", "Mesh", [](auto &c)
                 { return c._mesh_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c._p_mesh.get()) : c._mesh_guid; },
-                [](auto &c, Guid guid) { c._p_mesh = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<TMesh>(guid);
+                [](auto &c, Guid guid) { c._p_mesh = guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<TMesh>(guid);
                     c._mesh_guid = guid; });
             mesh._asset_type = TMesh::StaticType();
             mesh._rebuild = true;
@@ -269,7 +269,7 @@ namespace Ailu::Editor
                     {
                         if (c._p_mats.size() <= slot) c._p_mats.resize(slot + 1);
                         if (c._material_guids.size() <= slot) c._material_guids.resize(slot + 1);
-                        c._p_mats[slot] = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Render::Material>(guid);
+                        c._p_mats[slot] = guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Render::Material>(guid);
                         c._material_guids[slot] = guid;
                     });
                 material._asset_type = Render::Material::StaticType();

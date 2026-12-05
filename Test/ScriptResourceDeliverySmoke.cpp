@@ -427,13 +427,13 @@ int wmain(int argc, wchar_t **argv)
             for (size_t index = 1u; index < names.size(); ++index)
             {
                 const String uri = "project://Widgets/" + String(names[index]) + ".alasset";
-                const auto page = ResourceMgr::Get().Load<WidgetAsset>(uri);
+                const auto page = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(uri);
                 Require(page && page->CreateInstance() && ResourceMgr::Get().Database().Find(uri)->_guid == pages[index],
                         String("source-free native Widget load and clone: ") + names[index]);
             }
-            Require(ResourceMgr::Get().Load<InputActionAsset>("project://Input/Actions.alasset") != nullptr,
+            Require(ResourceMgr::Get().LoadSnapshot<InputActionAsset>("project://Input/Actions.alasset") != nullptr,
                     "source-free native InputActionAsset load succeeds");
-            const auto loaded_script = ResourceMgr::Get().Load<ScriptAsset>(script_uri);
+            const auto loaded_script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script_uri);
             Require(loaded_script && ResourceMgr::Get().GetAssetDependencies(script._guid)._dependencies.size() == 5u,
                     "source-free native ScriptAsset re-derives its five default resource references from packaged Lua");
             ShutdownResources();

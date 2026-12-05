@@ -1,6 +1,7 @@
-﻿#include "Scene/Component.h"
+#include "Scene/Component.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/Gizmo.h"
+#include "Render/Material.h"
 #include "Render/2D/Sprite.h"
 #include "pch.h"
 #include <cmath>
@@ -40,6 +41,38 @@ namespace Ailu::ECS
 namespace Ailu::ECS
 {
     using namespace Render;
+
+    void SpriteRendererComponent::SetSprite(const Guid &guid, Ref<Sprite> sprite)
+    {
+        _sprite_guid = guid;
+        _sprite_asset.SetGuid(guid);
+        _sprite = guid.IsEmpty() ? std::move(sprite) : nullptr;
+    }
+
+    void SpriteRendererComponent::SetSprite(Ref<Sprite> sprite)
+    {
+        auto *resources = ResourceMgr::TryGet();
+        const Guid guid = resources && sprite ? resources->GetAssetGuid(sprite.get()) : Guid::EmptyGuid();
+        SetSprite(guid, std::move(sprite));
+    }
+
+    Ref<Sprite> SpriteRendererComponent::SpriteSnapshot() const
+    {
+        return !_sprite_guid.IsEmpty() ? _sprite_asset.Get() : _sprite;
+    }
+
+    void SpriteRendererComponent::SetMaterial(const Guid &guid, Ref<Material> material)
+    {
+        _material_guid = guid;
+        _material_asset.SetGuid(guid);
+        _material = guid.IsEmpty() ? std::move(material) : nullptr;
+    }
+
+    Ref<Material> SpriteRendererComponent::MaterialSnapshot() const
+    {
+        // Play instances keep the authored source GUID while exclusively owning their mutable runtime material.
+        return _material ? _material : _material_asset.Get();
+    }
     CLightProbe::CLightProbe()
     {
         _cubemap = RenderTexture::Create(512, "light probe", Ailu::Render::ERenderTargetFormat::kDefaultHDR, true, true, true);
@@ -77,6 +110,7 @@ namespace Ailu::ECS
 namespace Ailu
 {
     using namespace Render;
+
     namespace DebugDrawer
     {
         void DebugWireframe(const ECS::CCollider &c, const Matrix4x4f &mat, Color color)

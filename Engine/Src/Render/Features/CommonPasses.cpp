@@ -392,7 +392,7 @@ namespace Ailu::Render
         _compiling_shader_pass_id = 1;
         _forward_lit_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset");
         AL_ASSERT(_forward_lit_shader != nullptr);
-        _brdf_lut = ResourceMgr::Get().Load<Texture2D>("Textures/ibl_brdf_lut.alasset");
+        _brdf_lut = ResourceMgr::Get().LoadSnapshot<Texture2D>("Textures/ibl_brdf_lut.alasset");
         TextureDesc shadow_desc(1u, 1u, ERenderTargetFormat::kShadowMap);
         shadow_desc._array_size = 1u;
         shadow_desc._dimension = ETextureDimension::kTex2DArray;
@@ -600,7 +600,7 @@ namespace Ailu::Render
 
     void CubeMapGenPass::Initialize(Texture *src_tex, Material *source_material, u16 size)
     {
-        _cube_mesh = ResourceMgr::Get().Load<Mesh>("Meshs/src_res/cube.alasset");
+        _cube_mesh = ResourceMgr::Get().LoadSnapshot<Mesh>("Meshs/src_res/cube.alasset");
         if (_cube_mesh == nullptr)
             throw std::runtime_error("Cubemap generation requires the builtin cube mesh");
         _source_texture = src_tex != nullptr ? std::dynamic_pointer_cast<Texture>(src_tex->SharedFromThis()) : nullptr;
@@ -853,7 +853,7 @@ namespace Ailu::Render
         _p_lighting_material = MakeRef<Material>(
                 ResourceMgr::Get().Get<Shader>("Shaders/hlsl/deferred_lighting.alasset"), "DeferedGbufferLighting");
         _p_lighting_material->EnableKeyword("STATIC_DIFFUSE_PROBE_GPU");
-        _brdf_lut = ResourceMgr::Get().Load<Texture2D>("Textures/ibl_brdf_lut.alasset");
+        _brdf_lut = ResourceMgr::Get().LoadSnapshot<Texture2D>("Textures/ibl_brdf_lut.alasset");
         TextureDesc shadow_desc(1u, 1u, ERenderTargetFormat::kShadowMap);
         shadow_desc._array_size = 1u;
         shadow_desc._dimension = ETextureDimension::kTex2DArray;
@@ -990,7 +990,7 @@ namespace Ailu::Render
         _p_skybox_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/skybox.alasset"), "Skybox");
         _p_procedural_material = _p_skybox_material;
         // SkyPass is constructed on the owner; the Material retains the concrete Shader for later recording.
-        const auto texture_sky_shader = ResourceMgr::Get().Load<Shader>("engine://Shaders/hlsl/texture_sky.alasset");
+        const auto texture_sky_shader = ResourceMgr::Get().LoadSnapshot<Shader>("engine://Shaders/hlsl/texture_sky.alasset");
         _p_texture_material = MakeRef<Material>(texture_sky_shader.get(), "TextureSky");
         _p_skybox_material->SetCullMode(ECullMode::kFront);
         _p_texture_material->SetCullMode(ECullMode::kFront);
@@ -1442,7 +1442,8 @@ namespace Ailu::Render
     HZBPass::HZBPass() : RenderPass("HZB")
     {
         _hzb_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/hzb.alasset");
-        _hzb_kernel = _hzb_gen->FindKernel("CSMain");
+        const auto hzb_gen_snapshot = _hzb_gen.Get();
+        _hzb_kernel = hzb_gen_snapshot->FindKernel("CSMain");
         _event = ERenderPassEvent::kAfterGbuffer;
     }
     HZBPass::~HZBPass()
@@ -1461,18 +1462,20 @@ namespace Ailu::Render
                                                                                0u, first_dispatch_mip_num);
                       }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
+                            const auto hzb_gen_snapshot = _hzb_gen.Get();
                             auto *depth_tex = graph.Resolve<Texture>(rendering_data._rg_handles._depth_tex);
                             auto *hzb_tex = graph.Resolve<Texture>(rendering_data._rg_handles._hzb);
-                            _hzb_gen->SetTexture(_hzb_kernel, "_DepthInput", depth_tex);
+                            hzb_gen_snapshot->SetTexture(_hzb_kernel, "_DepthInput", depth_tex);
                             {
-                                _hzb_gen->SetInt("NumMipLevels", first_dispatch_mip_num);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 0);
+                                const auto hzb_gen_snapshot = _hzb_gen.Get();
+                                hzb_gen_snapshot->SetInt("NumMipLevels", first_dispatch_mip_num);
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 0);
                                 // The shader skips unused outputs, but all reflected UAV slots still need valid views.
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(1u, mip - 1u));
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(2u, mip - 1u));
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(3u, mip - 1u));
-                                auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, w, h, 1);
-                                cmd->Dispatch(_hzb_gen.get(), _hzb_kernel, x, y);
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(1u, mip - 1u));
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(2u, mip - 1u));
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(3u, mip - 1u));
+                                auto [x, y, z] = hzb_gen_snapshot->CalculateDispatchNum(_hzb_kernel, w, h, 1);
+                                cmd->Dispatch(hzb_gen_snapshot.get(), _hzb_kernel, x, y);
                             }
                       });
         if (u16 second_dispatch_mip_num = mip - first_dispatch_mip_num; second_dispatch_mip_num > 0)
@@ -1484,17 +1487,18 @@ namespace Ailu::Render
                                                                                    first_dispatch_mip_num, std::min<u16>(4u, second_dispatch_mip_num));
                           }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                           {
-                                _hzb_gen->SetInt("NumMipLevels", second_dispatch_mip_num);
+                                const auto hzb_gen_snapshot = _hzb_gen.Get();
+                                hzb_gen_snapshot->SetInt("NumMipLevels", second_dispatch_mip_num);
                                 auto *hzb_tex = graph.Resolve<Texture>(rendering_data._rg_handles._hzb);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_DepthInput", hzb_tex, ECubemapFace::kUnknown, 3);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 4);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(5u, mip - 1u));
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(6u, mip - 1u));
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(7u, mip - 1u));
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_DepthInput", hzb_tex, ECubemapFace::kUnknown, 3);
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 4);
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(5u, mip - 1u));
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(6u, mip - 1u));
+                                hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(7u, mip - 1u));
                                 //u16 base_w = w, base_h = h;
                                 auto [base_w, base_h] = Texture::CalculateMipSize(w, h, 4);
-                                auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, base_w, base_h, 1);
-                                cmd->Dispatch(_hzb_gen.get(), _hzb_kernel, x, y);
+                                auto [x, y, z] = hzb_gen_snapshot->CalculateDispatchNum(_hzb_kernel, base_w, base_h, 1);
+                                cmd->Dispatch(hzb_gen_snapshot.get(), _hzb_kernel, x, y);
                           });
         }
 

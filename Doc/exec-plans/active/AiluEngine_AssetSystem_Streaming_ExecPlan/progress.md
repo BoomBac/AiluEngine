@@ -2,13 +2,13 @@
 
 ## Current Milestone
 
-**M3 — PASS / STOPPED AT M3 (2026-12-05).** Authorized implementation, necessary migration, documentation and independent acceptance are complete.
-M2 remains PASS at b57273c2; restored HEAD 3fef2485 contains only accepted-handoff documentation after that checkpoint.
-Stop after M3 acceptance and local checkpoint. Do not read/implement M4 or push.
-M3 began with only environment-only CMakePresets.json and untracked CMakeUserPresets.json dirty; both remain preserved and excluded from the checkpoint.
-Current accepted handoff: handoff-m3-accepted-2026-12-05.md; copyable new-chat prompts: resume-prompts.md.
-Current execution details: m3-load-pipeline.md; M2 evidence/limitations remain in m2-validation.md.
-New evidence/TEMP root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_20261205_01/.
+**M4 — PASS (2026-12-05); STOPPED AT M4.** All six residency/eviction criteria passed; M0–M3 remain accepted.
+Current implementation/evidence: m4-residency-eviction.md and m4-validation.md. Local checkpoint identity is recorded at the end after saving.
+Resumed HEAD424471d0; accepted M3 code31b5ffaa and identity e67b4185 were verified ancestors with only subsequent docs commits at resume.
+Initial local CMakePresets.json/untracked CMakeUserPresets.json and junctions are preserved/excluded from production. No reset/checkout or push.
+M5+ remains unread/unimplemented and USER HOLD. Current source, not old M2/M3 pause text below, is authoritative.
+New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M4_20261205_01/.
+Before replacing working output,538 reusable M3 inputs/binaries/configuration/suite files were frozen and hash-verified in baseline/freeze-receipt.json.
 
 ## Baseline
 
@@ -31,11 +31,11 @@ New evidence/TEMP root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M3_2026
 | M0 | PASS | `a4ab93c8`; m0-audit.md and M0 evidence listed below |
 | M1 | PASS | m1-validation.md; final build/native evidence and root diff review passed |
 | M2 | PASS | m2-validation.md; current native/CPU/source evidence in M2/final-native-acceptance.json |
-| M3 | PASS | m3-validation.md; current F final-native-acceptance.json; local code 31b5ffaa; STOP |
-| M4 | USER HOLD | Stop after M3 |
-| M5 | USER HOLD | Stop after M3 |
-| M6 | USER HOLD | Current stop boundary is M3 |
-| M7 | USER HOLD | Future work only; current stop boundary is M3 |
+| M3 | PASS | m3-validation.md; M3 final-native-acceptance.json; local code31b5ffaa |
+| M4 | PASS | m4-validation.md; Debug06, sealed25/25, GPU20cycles, Editor cold/hot, strict package + actual Player; STOP |
+| M5 | USER HOLD | Stop after M4; no authorization |
+| M6 | USER HOLD | Current stop boundary is M4 |
+| M7 | USER HOLD | Future work only; current stop boundary is M4 |
 | M8 | USER HOLD | — |
 
 ## Decision Log
@@ -126,35 +126,32 @@ Historical failures and rejected preflight evidence were preserved:
 
 ## Blockers
 
-No remaining M0 acceptance blocker after the two explicitly approved prerequisite fixes.
-No remaining M2 acceptance blocker. The original paused handoff is historical; implementation and scoped acceptance are complete. Limits are recorded in m2-validation.md.
-Future gate owners: M3 must validate candidate/worker affinity and upload-before-consume semantics; M4 must prove pins/raw-borrow ownership, lock-free final retirement and
-actual last-pin/old-Ref/fence convergence; M5 must prove no-side-effect document load and independent instances. Audit details remain in m0-audit.md.
+No remaining M4 acceptance blocker. Failed Editor startup timeout remains unexplained/not reproduced by diagnostic retry; final normal cold/hot passed.
+Warnings and scope limitations are retained in m4-validation.md. This is not a universal no-hang, no-warning or leak-free result.
 
 ## Next Step
 
-M2 is accepted. STOP; do not read or start M3 without a new explicit user instruction.
-For context restoration, read handoff-m2-accepted-2026-12-05.md and resume-prompts.md. Latest accepted implementation is b57273c2.
-Preserve the environment-only preset adaptations and any later user changes. No M2 implementation WIP remains.
+STOP AT M4 after the local checkpoint and final sealed evidence recheck. Do not read/start M5+, push, or rebuild without a new reason/authorization.
+Preserve local isolation presets/junctions and all evidence. No M4 implementation WIP remains.
 
 ## Known Follow-ups
 
-README non-goals remain out of scope. Native SDK/runtime-owner migration, AnimationClipLibrary removal and Editor preview/material consumer migration passed in M2.
-Remaining raw-borrow/residency/worker work and its validation belong to later milestones; M3+ remains user-held. Scoped limits are in m2-validation.md.
+README non-goals and future milestones remain out of scope. M4 implements residency, eviction and scoped version/fence safety, not Scene asset separation.
+Owner-side nonpreemptible handlers,22 reflection Type allocations, M2 OOM exclusions, GBV warnings, original Editor timeout, source/module isolation and
+scoped visual/concurrency coverage limits remain explicit in m4-validation.md. No performance/process-memory/physical-residency/global leak-free claim.
 
 ## Outcomes
 
-M0 PASS: evidence-backed ownership/handler/thread/GPU audit and repeatable real baselines established. Two existing asset lifetime/URI delivery defects were repaired with
-explicit approval. M1 Catalog/Storage/adapter/shared extraction migration is implemented; all required build/test/native gates pass, and root final review/sign-off passed.
-M1 evidence is consolidated in m1-validation.md and M1/final-native-acceptance.json. M2 subsequently resumed, passed its scoped acceptance and was committed locally
-as b57273c2; see m2-validation.md and the current accepted handoff. M3+ was not read or started.
+M0–M3 accepted outcomes remain recorded below and in their milestone validation reports. M4 all six acceptance criteria now PASS.
+Catalog metadata authority, Registry sole current cache, unified M3 pipeline and persisted identity remain; real demand and concrete snapshots now have separate ownership.
+M4 source/binary/evidence identities, failure history and independent review are consolidated in m4-validation.md and the new F-root final-native-acceptance.json.
 
 ## Resume Protocol
 
-Read AGENTS.md, handoff-m2-accepted-2026-12-05.md, README.md, this file and m2-validation.md, then relevant architecture/source only as needed.
-M2 interfaces are implemented; source remains authoritative. The original paused handoff and historical sections below are not the current status.
-Default to context restoration and STOP. Only a new explicit M3 instruction permits reading m3-load-pipeline.md and executing that milestone.
-Copyable context-only and M3-only prompts are in resume-prompts.md; preparing those prompts does not itself authorize execution.
+Read worktree AGENTS.md, README.md, this file, m4-residency-eviction.md and m4-validation.md; inspect git status/checkpoint/current owning source as needed.
+Recheck final-native-acceptance.json/checkpoint identity before making consequential current-state claims. Do not load all historical milestone details by default.
+Historical sections below preserve chronology and superseded statuses; they do not change the current M4 PASS/STOP boundary.
+Default to context restoration and STOP. Only new explicit authorization permits a future milestone; M5+ was not read/implemented in this execution.
 
 ## M1 decisions and outcome
 
@@ -291,3 +288,28 @@ Copyable context-only and M3-only prompts are in resume-prompts.md; preparing th
 - Added handoff-m3-accepted-2026-12-05.md and updated resume-prompts.md with current M3 checkpoint, evidence identities, limits and new-chat-only M4 authorization text.
 - Code checkpoint31b5ffaa and identity-record commit e67b4185 remain unchanged; later documentation-only commits are allowed.
 - This update is documentation only: no build/native rerun, no production source change, no reading/starting M4 or push. M4 remains USER HOLD.
+
+### Historical — M4 implementation / initial validation — 2026-12-05
+
+- M3 baseline538 files frozen/verified before replacing working outputs. No initial production dirty changes; local presets/junctions preserved.
+- RAII pin/control, canonical Acquire/Load, explicit LoadSnapshot, version Required ownership, dirty/edit and owner group trim implemented.
+- Existing consumers audited/migrated without changing Scene asset architecture; runtime fixed-version instances keep exact Ref, auto-follow consumers keep pins.
+- Source review found/fixed planning-time Ready dependency demand, postcommit allocation hazards, dynamic Material old-binding retention and actual retired-snapshot cycles.
+- Build01 failed on three migration compile issues; build02 full Debug/focused/tools/official suite passed. Final build03 includes last source hardening.
+- New M4 CPU/GPU runners and negative cases are prepared. No M4 native acceptance or PASS claimed yet. M5 remains held/unread.
+
+### Final M4 acceptance — 2026-12-05
+
+- All six M4 criteria PASS. RAII reasoned owner-group demand, version-bound Required ownership, dirty/edit safety, grace/budget trim and alias-preserving eviction implemented.
+- Final Debug06 PASS; Engine e8f4ef43fecf1949f25f57e346df4256e7be91c7928170ad4b62649c7e4471bd;
+  official suite6676adde6ef4eca8f073c945ad4a515da422d15a15eca792d59200352d5db71d. Source bytes unchanged after final build/seal.
+- Sealed25/25 PASS,2146 source files, no source/binary drift; Residency183, Registry259, Registration52, Persistence111, Pipeline1224.
+- Real GPU20cycles/110frames, shared B/retired V1/current+retired-cycle/real persistent alias/native retirement PASS; errors0/warnings313.
+  Real Mesh/Texture decode2/hydrate2 first native/draw usability and CPU-only JobSystem lifecycle PASS.
+- Actual Editor cold/hot normal exits, Main180/Streaming2008, Play/Stop/scripts1/1, native errors0;599 GBVframes/run/errors0/warnings270/271.
+  Actual FinalBlit3frames/run transport/continuity/pixels and scoped representative visual inspection PASS.
+- Strict133assets/513files package static PASS (runtime=not_run); actual current packaged Player separately PASS normal exit0/first frame/scripts1/1.
+- Failures remain in m4-validation.md: compile/fixture cleanup/alias attempts, original Editor startup timeout unresolved, diagnostic plugin-port errors and analyzer calibration.
+  Existing process-local Blender port override used with plugin active; original manifest precisely restored. No unrelated native process touched.
+- Root/core/consumer source/diff/architecture review PASS; original assertions/MT/jobs/asyncPSO/reload/module guard retained; no third-party source edits.
+- Save the local checkpoint, complete independent sealed rehash/checkpoint aggregation, then STOP AT M4. No push; M5+ remains held/unread.

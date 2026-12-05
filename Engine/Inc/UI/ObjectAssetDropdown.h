@@ -52,7 +52,7 @@ namespace Ailu
             Ref<UIElement> BuildPopup(Vector2f anchor_size);
             void PopulateListView(ListView *list_view, const String &search_text);
             Ref<UIElement> BuildPopupItem(i32 index);
-            Render::Texture *GetPreviewTexture(Entry &entry) const;
+            Ref<Render::Texture> GetPreviewTexture(Entry &entry) const;
 
         private:
             const Type *_object_type = nullptr;

@@ -668,7 +668,7 @@ namespace Ailu::Editor
         {
             _preview_clip = ResourceMgr::Get().GetRef<AnimationClip>(clip_guid);
             if (_preview_clip == nullptr)
-                _preview_clip = ResourceMgr::Get().Load<AnimationClip>(clip_guid);
+                _preview_clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(clip_guid);
         }
         if (_preview_clip != nullptr)
         {
@@ -682,7 +682,7 @@ namespace Ailu::Editor
             {
                 _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh == nullptr)
-                _preview_mesh = ResourceMgr::Get().Load<Render::SkeletonMesh>(_preview_mesh_guid);
+                _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
             }
         }
 
@@ -694,13 +694,13 @@ namespace Ailu::Editor
                     continue;
                 Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
                 if (clip == nullptr)
-                    clip = ResourceMgr::Get().Load<AnimationClip>(sample._clip);
+                    clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
                 if (clip == nullptr || clip->PreviewMeshGuid().IsEmpty())
                     continue;
                 _preview_mesh_guid = clip->PreviewMeshGuid();
                 _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh == nullptr)
-                    _preview_mesh = ResourceMgr::Get().Load<Render::SkeletonMesh>(_preview_mesh_guid);
+                    _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh != nullptr)
                     break;
             }
@@ -867,7 +867,7 @@ namespace Ailu::Editor
                     continue;
                 Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
                 if (clip == nullptr)
-                    clip = ResourceMgr::Get().Load<AnimationClip>(sample._clip);
+                    clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
                 if (clip == nullptr)
                     continue;
                 duration_sum += clip->Duration() * sample._weight;

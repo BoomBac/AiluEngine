@@ -105,7 +105,7 @@ namespace Ailu::Render
     class AILU_API Material : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
-        friend class ResourceMgr;
+        friend class ::Ailu::ResourceMgr;
         struct PassVariantInfo
         {
             String _pass_name;
@@ -234,11 +234,16 @@ namespace Ailu::Render
         [[nodiscard]] const Guid &ShaderGuid() const { return _shader_guid; }
         void SetShaderGuid(const Guid &guid)
         {
+            if (_shader_guid != guid)
+                ValidateAssetBinding(guid);
             _shader_guid = guid;
             UpdateShaderHandle();
         }
         void SetTextureGuid(const String &name, const Guid &guid)
         {
+            const auto previous = _texture_guids.find(name);
+            if (previous == _texture_guids.end() || previous->second != guid)
+                ValidateAssetBinding(guid);
             _texture_guids[name] = guid;
             UpdateTextureHandle(ShaderPropertyRegistry::Get().Intern(name), guid);
         }
@@ -384,8 +389,10 @@ namespace Ailu::Render
         // 只用缓存的 property -> slot 映射刷新全局资源指针，不重新做 layout 查找。
         static void ApplyGlobalBindings(BindingCacheEntry &cache, const ShaderGlobalResourceSnapshot &global_resources);
     private:
-        void UpdateShaderHandle();
-        void UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid);
+        Material(Shader *shader, String name, bool acquire_residency);
+        void ValidateAssetBinding(const Guid &guid, const Object *exact = nullptr) const;
+        void UpdateShaderHandle(bool acquire_residency = true);
+        void UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid, bool mark_changed = true);
         void UpdateBindTexture(u16 pass_index, ShaderVariantHash new_hash);
         void ResolveStandardMaterialLayout();
         void MarkTextureUsed(std::initializer_list<ETextureUsage> usages, bool used);
@@ -419,8 +426,12 @@ namespace Ailu::Render
         Shader *_p_active_shader = nullptr;
         Guid _shader_guid = Guid::EmptyGuid();
         AssetHandle<Shader> _shader_handle;
+        AssetResidencyPin _shader_pin;
+        Guid _shader_pin_guid = Guid::EmptyGuid();
         Map<String, Guid> _texture_guids;
         Map<ShaderPropertyId, AssetHandle<Texture>> _texture_handles_by_id;
+        Map<ShaderPropertyId, AssetResidencyPin> _texture_pins;
+        Map<ShaderPropertyId, Guid> _texture_pin_guids;
         //运行时每个pass的关键字信息
         Vector<PassVariantInfo> _pass_variants;
         //跟随材质持久化的关键字

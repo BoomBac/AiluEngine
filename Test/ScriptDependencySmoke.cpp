@@ -283,7 +283,7 @@ int wmain(int argc, wchar_t **argv)
                 "retry Header contains only the source InputAction plus its preserved Build requirement");
         ShutdownResources();
         InitializeResources(root);
-        const auto reopened = ResourceMgr::Get().Load<ScriptAsset>(uri);
+        const auto reopened = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(uri);
         Require(reopened != nullptr && ResourceMgr::Get().Database().Find(uri)->_guid == script_guid, "fresh ResourceMgr resolves the same saved URI/GUID");
         Require(SameDependencies(ResourceMgr::Get().GetAssetDependencies(script_guid)._dependencies, final_edges),
                 "fresh load derives current source defaults and preserves legacy Build requirements");

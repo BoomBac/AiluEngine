@@ -55,6 +55,8 @@ namespace Ailu
             Vector<RequiredIdentity> _required_identities;
             Ref<AssetPreparedData> _prepared;
             AssetLoadResult _candidate;
+            AssetResidencyPin _in_flight_pin;
+            std::map<Guid, AssetResidencyPin> _dependency_pins;
             String _error;
         };
         struct Completed
@@ -87,6 +89,7 @@ namespace Ailu
                 if (flight->_abandoned)
                 {
                     flight->_abandoned = false;
+                    flight->_in_flight_pin = _system.PinAsset(record._guid, EAssetPinReason::kInFlight);
                     ++flight->_generation;
                     flight->_prepared.reset();
                     flight->_candidate = {};
@@ -102,6 +105,7 @@ namespace Ailu
             }
             auto flight = std::make_shared<Flight>();
             flight->_record = record;
+            flight->_in_flight_pin = _system.PinAsset(record._guid, EAssetPinReason::kInFlight);
             flight->_handle = _system._asset_registry.FindHandle(record._guid);
             flight->_base_revision = flight->_handle.GetRevision();
             flight->_requested_revision = _system._is_notifying ? 0u : _system._asset_registry.MarkUpdating(flight->_handle);
@@ -126,6 +130,7 @@ namespace Ailu
                 if (guid != owner && dependency->_parents.erase(owner) && !HasDemand(*dependency))
                     Abandon(dependency);
             }
+            flight->_dependency_pins.clear();
             flight->_references.clear();
             flight->_dependencies.clear();
             flight->_required_identities.clear();
@@ -135,6 +140,7 @@ namespace Ailu
             if (flight->_abandoned)
                 return;
             flight->_abandoned = true;
+            flight->_in_flight_pin.Reset();
             ++flight->_generation;
             flight->_prepared.reset();
             flight->_candidate = {};
@@ -189,6 +195,7 @@ namespace Ailu
             flight->_waiters.clear();
             flight->_parents.clear();
             DropDependencies(flight);
+            flight->_in_flight_pin.Reset();
             _flights.erase(flight->_record._guid);
         }
         bool Validate(const Ref<Flight> &flight) const
@@ -305,6 +312,8 @@ namespace Ailu
                 }
                 if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._owner_guid == flight->_record._guid)
                     continue;
+                if (!flight->_dependency_pins.contains(reference._owner_guid))
+                    flight->_dependency_pins.emplace(reference._owner_guid, _system.PinAsset(reference._owner_guid, EAssetPinReason::kDependency));
                 if (!_system._asset_registry.FindHandle(record->_guid).Resolve())
                 {
                     const auto owner = _system._database.Find(reference._owner_guid);
@@ -669,6 +678,21 @@ namespace Ailu
                 Finish(flight, "Asset changed before GPU-usable publication");
                 return true;
             }
+            auto residency = std::make_shared<AssetVersionResidency>();
+            for (const auto &[owner, pin] : flight->_dependency_pins)
+            {
+                residency->_owners.push_back(owner);
+                residency->_pins.push_back(pin);
+            }
+            std::set<ObjectId> snapshots;
+            for (const auto &dependency : flight->_dependencies)
+                if (dependency._object && snapshots.insert(dependency._object->ID()).second)
+                {
+                    const auto record = _system._database.Find(dependency._guid);
+                    residency->_snapshots.push_back(dependency._object);
+                    residency->_snapshot_owners.push_back(record && record->_sub_asset ? record->_sub_asset->_owner_guid : dependency._guid);
+                }
+            flight->_candidate._residency = std::move(residency);
             Vector<AssetPublishedEvent> events;
             const auto committed = _system.CommitCandidate(flight->_record, std::move(flight->_candidate), flight->_reason, flight->_requested_revision,
                                                            flight->_base_revision, &events);
@@ -860,6 +884,12 @@ namespace Ailu
         const auto owner = record->_sub_asset ? state._system._database.Find(record->_sub_asset->_owner_guid) : record;
         if (!owner)
             return Reject(guid, "Canonical asset owner is missing", std::move(callback), auto_release);
+        const auto residency = state._system._asset_registry.QueryResidency(state._system._asset_registry.FindHandle(owner->_guid));
+        if (reload && (state._system._editor.EditState(owner->_guid).IsDirty() || residency._counts[static_cast<size_t>(EAssetPinReason::kEditSession)]))
+        {
+            LOG_WARNING("ASSET_RELOAD_CONFLICT asset={} reason=dirty_or_active_edit_session", owner->_uri);
+            return Reject(guid, "Reload conflicts with unsaved asset edits or an active edit session", std::move(callback), auto_release);
+        }
         if (state._system._cpu_only && state.RequiresGraphics(owner->_type))
             return Reject(guid, "Asset requires graphics unavailable in CPU-only runtime", std::move(callback), auto_release);
         const auto id = ++state._next_request_id;

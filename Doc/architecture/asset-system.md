@@ -161,9 +161,18 @@ Engine authoring entry `AssetEditor`, plus one concrete `AssetLoader` request co
 
 Browser/pickers enumerate Catalog records, including unloaded assets. Loading resolves a canonical owner; child loads resolve that owner's complete published
 group. `GetAssetHandle` canonicalizes on the owner thread and otherwise performs noncreating Registry lookup; `GetRef` by GUID returns an exact version Ref.
-`GetRef` by URI reads Catalog and requires the owner. Remaining raw Get/AssetRef pointer helpers are scoped borrows; consumers that cross a lifetime boundary
-must keep their own exact Ref. `AssetRef` currently stores GUID/nonowning handle plus a weak fallback for unregistered objects: RAII residency pins and automatic
-eviction are not implemented. Registered current stays resident until explicit unregister/unmount/shutdown.
+`GetRef` by URI reads Catalog and requires the owner. `Ref` keeps an exact version; an `AssetHandle` creates no residency demand.
+`AssetRef` holds a registered identity and an explicit RAII owner-group pin. It has no unregistered weak fallback or temporary raw pointer helper;
+`Resolve()` returns a const exact snapshot, while `Get()` / `ResolveMutableSnapshot()` explicitly acquire a mutable snapshot without granting mutation/thread permission.
+Neither resolution nor copying an existing pin performs IO. Persistent unresolved fields retain their GUID separately from valid runtime residency.
+Creator-owned procedural resources use explicit `Ref` fields, mutually exclusive with their registered source.
+
+`ResourceMgr::Acquire<T>` is owner-only, obtains a canonical owner-group pin and requests the same nonblocking M3 pipeline.
+`LoadAssetRef<T>` waits through that pipeline and returns a pin on success; `Load<T>` returns an owning AssetRef and `LoadSnapshot<T>` returns an explicit exact version for audited fixed-version consumers.
+`PinAsset` only obtains registered demand, without starting IO. Alias/child identity stays on the reference while demand belongs to its Catalog owner.
+Standard-heap control records contain atomic counts by Consumer, Dependency, InFlight, EditorDirty, EditSession and ExplicitKeep.
+Copy/move/reset/destruction operate only on that independent record; unmount/unregister/shutdown inactivates it before slot reuse.
+New pin creation requires owner affinity. Worker copies/releases never access Registry or Catalog; Handle resolution versus shutdown retains the existing drain contract.
 
 ### Publication and consumers
 
@@ -237,11 +246,34 @@ GPU 未完成时只等待资源 `CreationFence()` 指明的实际 submitted fenc
 Mount 在替换 DDC 前 drain 后台任务；Unmount 取消 project 请求并排空 worker 后才撤除 project 元数据/Storage，保留内置域。
 Shutdown 拒绝新请求、取消等待者及后续通知、drain CPU 准备并丢弃失效 completion，然后沿现有 runtime render/fence 顺序释放 Registry/Storage。
 文件监视事件在 owner 消费；非 resident 源变更失效依赖完整性、错误状态及 artifact，不主动加载全工程。
-这些加载机制没有增加 residency pin 或自动 eviction；`Ref` 仍是具体版本强引用，`AssetRef` 仍未实现未来的 RAII pin。
+M4 的 residency 与该加载管线组合：flight 持 InFlight pin；Required 规划时取得外部 owner pin，完成候选后将 pin 与 exact snapshots
+安装到具体 Object 的 `AssetVersionResidency`。非 Material 对象可共享版本 bundle；Material 按实际绑定特化，所有逃逸 Ref 保持各自 Object 的依赖 ownership；同组 child 不产生 self-pin。
+候选失败/取消释放其需求，retired V1 直到最后一个真实 snapshot 释放才解除依赖。OnDemand/build-only 不因此预加载或 pin。
+Object 常规 copy/move 和 Material 显式克隆路径保留依赖 ownership；bundle 只在成功 commit 后安装，不在失败事务中修改已发布版本。
+Material 的实际 Shader/Texture 字段持精确绑定和 binding-time pins，版本 bundle 过滤对应重复边；动态绑定前校验 canonical group 以及实际传入 snapshot 图，包含无 current ObjectId 映射的 retired 版本。版本 provenance 只在成功发布后无抛移动安装，新 Object copy/move 不复制该身份。
+Authoring 使用 typed document extraction 为实际已绑定版本准备依赖，不通过 Save 隐式加载 metadata-only 引用；runtime Required 完整性仍由 M3 验证。
 
 Worker 的 `GetAssetHandle` 只执行 Registry 非创建查询，不解析 Catalog alias。
 Shader factory 在 owner 保存准确的资产 document URI；compiler/PSO Recipe worker 消费该 immutable URI，
 不调用 `ResourceMgr::GetAssetPath`、访问 Catalog 或按共享 source 推测资产身份。
+
+### Residency trim and eviction
+
+ResourceMgr owner tick observes unused Ready owner groups. Grace defaults to10 seconds and starts at the zero-demand observation;
+new owner pin acquisition cancels the timer. `EvictUnused()` skips grace only. Configured CPU-owned capacity/GPU logical payload budgets can also skip grace;
+zero budget disables that pressure dimension. Candidates sort by observation time then GUID. Pinned, dirty, queued/loading/reloading groups remain blocked.
+Successful saves/discards release dirty demand; edit sessions have independent pins. Dirty pin bookkeeping is noexcept after commit; allocation failure is counted and Catalog IsDirty independently blocks eviction/reload/normal Unregister, so unsaved data remains protected even when reason-count tracking is incomplete. Reload rejects unsaved edits or an active edit session instead of replacing them.
+
+Registry `EvictGroup` clears owner/children current and current-object index atomically, advances published revisions and publication epoch, and leaves Catalog,
+GUID/aliases/child locators, artifact keys, dependencies and slot generations intact. `kEvicted` events reach Registry observers outside its gate;
+reload-specific GUID listeners receive successful publications only. Normal `Unregister` refuses business pins; explicit Delete/unmount invalidates them.
+An evicted handle remains valid and another Acquire uses the same loader. Exact Object snapshots and command/frame ownership retire naturally outside Registry locks.
+Trim joins prior CPU render readers, while native backing is released only by the existing RHI queue/fence retirement, never by an eviction event.
+Dependency cascades are observed on a later tick, not recursively emptied.
+
+Residency diagnostics report current groups/demand and known CPU payload capacity/GPU logical resource sizes, with unknown CPU coverage explicit.
+Weak retired-version observations count escaped concrete Objects without keeping them alive; tracking allocation failure is best-effort and counted separately.
+The separate `_rhi_*` fields reuse whole-context allocator live/retiring bytes and Registry pending/retiring resource counts; they include nonassets and are not per-asset attribution. These domains differ from allocator reserved pages, process memory and physical residency; no hard budget or leak-free guarantee follows.
 
 ### Authoring filesystem transactions
 

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "Assets/AssetResidency.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/SmartPtr.h"
+#include "Framework/Core/Containers/Vector.h"
 
 namespace Ailu
 {
@@ -43,6 +45,7 @@ namespace Ailu
             const Ref<Font> &DefaultFont() const { return _default_font; }
 
         private:
+            Vector<AssetResidencyPin> _builtin_pins;
             Ref<Texture2D> _white_texture;
             Ref<Texture2D> _black_texture;
             Ref<Texture2D> _gray_texture;

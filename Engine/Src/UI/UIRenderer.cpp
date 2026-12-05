@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by 22292 on 2024/10/29.
 //
 
@@ -119,8 +119,9 @@ namespace Ailu
             _shadow_material->SetFloat("_ShadowSpread", kWindowShadowSpread);
             _shadow_material->SetVector("_Color", Colors::kWhite);
             _backdrop_blur_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
-            _backdrop_blur_x_kernel = _backdrop_blur_cs->FindKernel("blur_x");
-            _backdrop_blur_y_kernel = _backdrop_blur_cs->FindKernel("blur_y");
+            const auto backdrop_blur_cs_snapshot = _backdrop_blur_cs.Get();
+            _backdrop_blur_x_kernel = backdrop_blur_cs_snapshot->FindKernel("blur_x");
+            _backdrop_blur_y_kernel = backdrop_blur_cs_snapshot->FindKernel("blur_y");
             for (auto &frame_blocks: _drawer_blocks)
             {
                 frame_blocks.push_back(AL_NEW(DrawerBlock, _default_material,9600u));
@@ -483,15 +484,15 @@ namespace Ailu
                     ++required_backdrop_blocks;
                 if (is_texture_cache_supported && !use_cache_materials && _texture_cache_composite_material == nullptr)
                 {
-                    auto cache_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ui_cache_opaque.alasset");
+                    auto cache_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_opaque.alasset");
                     if (cache_shader != nullptr)
                         _texture_cache_composite_material = MakeRef<Material>(cache_shader.get(), "UITextureCacheOpaque");
                 }
                 if (is_texture_cache_supported && use_cache_materials && _texture_cache_alpha_composite_material == nullptr)
                 {
-                    auto composite_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ui_cache_alpha.alasset");
-                    auto ui_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ui_cache_draw.alasset");
-                    auto text_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ui_cache_text.alasset");
+                    auto composite_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_alpha.alasset");
+                    auto ui_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_draw.alasset");
+                    auto text_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_text.alasset");
                     if (composite_shader != nullptr && ui_shader != nullptr && text_shader != nullptr)
                     {
                         _texture_cache_alpha_composite_material = MakeRef<Material>(composite_shader.get(), "UITextureCacheAlpha");
@@ -1451,17 +1452,18 @@ namespace Ailu
             cmd->Blit(source, downsample);
             cmd->RequireState(downsample_rt, EResourceState::kNonPixelShaderResource);
             cmd->RequireState(blur_x_rt, EResourceState::kUnorderedAccess);
-            _backdrop_blur_cs->SetTexture(_backdrop_blur_x_kernel, "_BlurSource", downsample);
-            _backdrop_blur_cs->SetTexture(_backdrop_blur_x_kernel, "_BlurResult", blur_x);
-            auto [group_num_x, group_num_y, group_num_z] = _backdrop_blur_cs->CalculateDispatchNum(_backdrop_blur_x_kernel, blur_width, blur_height, 1u);
-            cmd->Dispatch(_backdrop_blur_cs.get(), _backdrop_blur_x_kernel, group_num_x, group_num_y, 1u);
+            const auto backdrop_blur_cs_snapshot = _backdrop_blur_cs.Get();
+            backdrop_blur_cs_snapshot->SetTexture(_backdrop_blur_x_kernel, "_BlurSource", downsample);
+            backdrop_blur_cs_snapshot->SetTexture(_backdrop_blur_x_kernel, "_BlurResult", blur_x);
+            auto [group_num_x, group_num_y, group_num_z] = backdrop_blur_cs_snapshot->CalculateDispatchNum(_backdrop_blur_x_kernel, blur_width, blur_height, 1u);
+            cmd->Dispatch(backdrop_blur_cs_snapshot.get(), _backdrop_blur_x_kernel, group_num_x, group_num_y, 1u);
             // The following transition out of kUnorderedAccess already orders the dispatch writes; an explicit
             // UAV barrier before it is redundant.
             cmd->RequireState(blur_x_rt, EResourceState::kNonPixelShaderResource);
             cmd->RequireState(blur_y_rt, EResourceState::kUnorderedAccess);
-            _backdrop_blur_cs->SetTexture(_backdrop_blur_y_kernel, "_BlurSource", blur_x);
-            _backdrop_blur_cs->SetTexture(_backdrop_blur_y_kernel, "_BlurResult", blur_y);
-            cmd->Dispatch(_backdrop_blur_cs.get(), _backdrop_blur_y_kernel, group_num_x, group_num_y, 1u);
+            backdrop_blur_cs_snapshot->SetTexture(_backdrop_blur_y_kernel, "_BlurSource", blur_x);
+            backdrop_blur_cs_snapshot->SetTexture(_backdrop_blur_y_kernel, "_BlurResult", blur_y);
+            cmd->Dispatch(backdrop_blur_cs_snapshot.get(), _backdrop_blur_y_kernel, group_num_x, group_num_y, 1u);
             cmd->RequireState(blur_y_rt, EResourceState::kPixelShaderResource);
 
             _frame_backdrop_blur_cache[source] = blur_y_rt;

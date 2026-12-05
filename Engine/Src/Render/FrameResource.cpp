@@ -61,8 +61,15 @@ namespace Ailu::Render
         return entry._buffer.get();
     }
 
+    void FrameResource::RetainAssetSnapshot(const Ref<Object> &snapshot)
+    {
+        if (snapshot)
+            _asset_snapshots.try_emplace(snapshot->ID(), snapshot);
+    }
+
     void FrameResource::BeginFrame(u64 frame_index)
     {
+        _asset_snapshots.clear();
         _frame_index = frame_index;
         const auto is_idle = [frame_index](const auto &entry)
         {

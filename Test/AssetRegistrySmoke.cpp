@@ -260,15 +260,21 @@ namespace
         Require(result._success && registry.FindCurrent(shared->ID())._guid == a, "reverse identity is deterministic for shared current payloads");
         registry.Unregister(a);
         Require(registry.FindCurrent(shared->ID())._guid == b, "removing one current identity preserves the other shared-object membership");
-        AssetReferenceRuntime::SetHandleResolver([&](const Guid &guid) { return registry.FindHandle(guid); });
+        AssetReferenceRuntime::SetBindingResolver([&](const Guid &guid, EAssetPinReason reason)
+        {
+            const auto handle = registry.FindHandle(guid);
+            return AssetReferenceBinding{guid, handle, registry.AcquirePin(handle, reason)};
+        });
         AssetRef<Object> reference;
         reference.Set(b, shared);
         Require(reference.Get() == shared, "AssetRef uses the explicit mutable snapshot query");
         registry.Unregister(b);
         Require(reference.IsMissing() && !reference.Get(), "persistent reference cannot fall back to an old unregistered payload");
-        reference = shared;
-        Require(reference.Get() == shared, "nonasset reference retains its existing weak consumer semantics");
-        AssetReferenceRuntime::SetHandleResolver({});
+        reference.Set(Guid::EmptyGuid(), shared);
+        Require(!reference.IsAssigned() && !reference.Get(), "AssetRef rejects unregistered fallback ownership");
+        Ref<Object> nonasset_owner = shared;
+        Require(nonasset_owner == shared, "nonassets remain alive through their concrete strong owner");
+        AssetReferenceRuntime::SetBindingResolver({});
     }
 
     void CheckClearAndStopRetirement()

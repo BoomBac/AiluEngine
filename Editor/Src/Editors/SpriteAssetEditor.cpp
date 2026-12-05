@@ -81,8 +81,8 @@ namespace Ailu
             {
                 if (!_sprite || !_session)
                     return false;
-                auto texture = data._texture.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Texture2D>(data._texture);
-                _sprite->_texture.Set(data._texture, std::move(texture));
+                auto texture = data._texture.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Texture2D>(data._texture);
+                _sprite->SetTexture(data._texture, std::move(texture));
                 _sprite->_uv_rect = data._uv_rect;
                 _sprite->_pivot = data._pivot;
                 _sprite->_size = data._size;
@@ -395,10 +395,10 @@ namespace Ailu
         void SpriteAssetEditor::ReadFromAsset()
         {
             if (!_sprite_asset) return;
-            _editing._texture = _sprite_asset->_texture.GetGuid();
+            _editing._texture = _sprite_asset->TextureGuid();
             if (_editing._texture.IsEmpty() && _sprite_asset->_texture)
             {
-                _editing._texture = ResourceMgr::Get().GetAssetGuid(_sprite_asset->_texture.get());
+                _editing._texture = ResourceMgr::Get().GetAssetGuid(_sprite_asset->Texture().get());
             }
             _editing._uv_rect = _sprite_asset->_uv_rect;
             _editing._pivot   = _sprite_asset->_pivot;
@@ -413,7 +413,7 @@ namespace Ailu
             Ref<Texture2D> texture;
             if (!_editing._texture.IsEmpty())
                 texture = ResourceMgr::Get().GetRef<Texture2D>(_editing._texture);
-            _sprite_asset->_texture.Set(_editing._texture, std::move(texture));
+            _sprite_asset->SetTexture(_editing._texture, std::move(texture));
             _sprite_asset->_uv_rect = _editing._uv_rect;
             _sprite_asset->_pivot   = _editing._pivot;
             _sprite_asset->_size    = _editing._size;
@@ -720,10 +720,10 @@ namespace Ailu
             if (!_editing._texture.IsEmpty())
             {
                 Ref<Render::Texture2D> texture = ResourceMgr::Get().GetRef<Render::Texture2D>(_editing._texture);
-                sprite->_texture.Set(_editing._texture, std::move(texture));
+                sprite->SetTexture(_editing._texture, std::move(texture));
             }
             if (sprite->_texture != nullptr)
-                _sprite_atlas->SetTexture(sprite->_texture.GetGuid(), sprite->_texture.Get());
+                _sprite_atlas->SetTexture(sprite->TextureGuid(), sprite->_texture.Get());
             sprite->_uv_rect = _editing._uv_rect;
             sprite->_pivot = _editing._pivot;
             sprite->_size = _editing._size;
@@ -890,7 +890,7 @@ namespace Ailu
                 {
                     const String name = MakeAtlasSpriteName(index++);
                     auto sprite = MakeRef<Sprite>(name);
-                    sprite->_texture.Set(_sprite_atlas->TextureRef().GetGuid(), _sprite_atlas->TextureRef().Get());
+                    sprite->SetTexture(_sprite_atlas->TextureGuid(), _sprite_atlas->Texture());
                     sprite->_uv_rect = Vector4f(static_cast<f32>(x) / texture_width,
                                                 1.0f - static_cast<f32>(y + cell_height) / texture_height,
                                                 static_cast<f32>(cell_width) / texture_width,
@@ -1003,7 +1003,7 @@ namespace Ailu
                 const u32 sprite_height = static_cast<u32>(rect.w - rect.y + 1);
                 const String name = MakeAtlasSpriteName(index++);
                 auto sprite = MakeRef<Sprite>(name);
-                sprite->_texture.Set(texture_guid, atlas_texture);
+                sprite->SetTexture(texture_guid, atlas_texture);
                 sprite->_uv_rect = Vector4f(static_cast<f32>(rect.x) / width,
                                             1.0f - static_cast<f32>(rect.y + static_cast<i32>(sprite_height)) / height,
                                             static_cast<f32>(sprite_width) / width,
@@ -1169,7 +1169,7 @@ namespace Ailu
         {
             if (_editing._texture == Guid::EmptyGuid()) return nullptr;
             Ref<Render::Texture2D> tex = ResourceMgr::Get().GetRef<Render::Texture2D>(_editing._texture);
-            if (!tex) tex = ResourceMgr::Get().Load<Render::Texture2D>(_editing._texture);
+            if (!tex) tex = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(_editing._texture);
             return tex.get();
         }
 

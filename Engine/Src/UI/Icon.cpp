@@ -10,7 +10,7 @@ namespace Ailu::UI
     {
         constexpr const char *kAtlasPath = "Icons/UIControls.alasset";
         auto atlas = ResourceMgr::Get().GetRef<Render::Texture2D>(kAtlasPath);
-        return atlas ? atlas : ResourceMgr::Get().Load<Render::Texture2D>(kAtlasPath);
+        return atlas ? atlas : ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
     }
 
     void DrawUIIcon(UIRenderer &renderer, Render::Texture2D *atlas, EUIIcon icon, Vector4f rect, const Matrix4x4f &matrix, Color color)

@@ -1,4 +1,4 @@
-﻿#include "Render/Features/VolumetricClouds.h"
+#include "Render/Features/VolumetricClouds.h"
 #include "Inc/Framework/Common/Application.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -54,16 +54,17 @@ namespace Ailu::Render
         TextureImportSetting setting;
         setting._generate_mipmap = true;
         _weather_map =
-                ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath + "weather_map.alasset", &setting);
-        auto cloud_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/global_volumetric_cloud.alasset");
+                ResourceMgr::Get().LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "weather_map.alasset", &setting);
+        auto cloud_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/global_volumetric_cloud.alasset");
         _global_cloud = MakeRef<Material>(cloud_shader.get(), "Runtime/VolumetricClouds");
         _event = ERenderPassEvent::kAfterMotionVector;
         _noise_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
                 "Shaders/hlsl/Compute/volumetric_noise_generator.alasset");
         _cloud_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/volumetric_cloud.alasset");
-        _cloud_main_kernel = _cloud_gen->FindKernel("CloudMain");
-        _cloud_reprojection_kernel = _cloud_gen->FindKernel("CloudReprojection");
-        _cloud_gen->EnableKeyword("_QUALITY_HIGH");
+        const auto cloud_gen_snapshot = _cloud_gen.Get();
+        _cloud_main_kernel = cloud_gen_snapshot->FindKernel("CloudMain");
+        _cloud_reprojection_kernel = cloud_gen_snapshot->FindKernel("CloudReprojection");
+        cloud_gen_snapshot->EnableKeyword("_QUALITY_HIGH");
         u16 w = 128, h = w, d = w;
         TextureDesc desc;
         desc._width = w;
@@ -78,12 +79,13 @@ namespace Ailu::Render
         _shape_noise->Name("VolumetricCloudsShapeNoise");
         _shape_noise->Apply();
         u16 thread_size_x, thread_size_y, thread_size_z;
-        auto shape_kernel = _noise_gen->FindKernel("ShapeNoiseMain");
-        _noise_gen->SetVector("_Size", Vector4f((f32) w, (f32) w, (f32) w, 0.f));
-        _noise_gen->SetTexture(shape_kernel, "_OutNoise3D", _shape_noise.get());
-        _noise_gen->GetThreadNum(shape_kernel, thread_size_x, thread_size_y, thread_size_z);
+        const auto noise_gen_snapshot = _noise_gen.Get();
+        auto shape_kernel = noise_gen_snapshot->FindKernel("ShapeNoiseMain");
+        noise_gen_snapshot->SetVector("_Size", Vector4f((f32) w, (f32) w, (f32) w, 0.f));
+        noise_gen_snapshot->SetTexture(shape_kernel, "_OutNoise3D", _shape_noise.get());
+        noise_gen_snapshot->GetThreadNum(shape_kernel, thread_size_x, thread_size_y, thread_size_z);
         auto cmd = CommandBufferPool::Get("CloudNoiseGen");
-        cmd->Dispatch(_noise_gen.get(), shape_kernel, w / thread_size_x, h / thread_size_y, d / thread_size_z);
+        cmd->Dispatch(noise_gen_snapshot.get(), shape_kernel, w / thread_size_x, h / thread_size_y, d / thread_size_z);
         w = h = d = 32;
         desc._width = w;
         desc._height = h;
@@ -91,10 +93,10 @@ namespace Ailu::Render
         _detail_noise = Texture3D::Create(desc);
         _detail_noise->Name("VolumetricCloudsDetailNoise");
         _detail_noise->Apply();
-        shape_kernel = _noise_gen->FindKernel("DetailNoiseMain");
-        _noise_gen->SetVector("_Size", Vector4f((f32) w, (f32) w, (f32) w, 0.f));
-        _noise_gen->SetTexture(shape_kernel, "_OutNoise3D", _detail_noise.get());
-        cmd->Dispatch(_noise_gen.get(), shape_kernel, w / thread_size_x, h / thread_size_y, d / thread_size_z);
+        shape_kernel = noise_gen_snapshot->FindKernel("DetailNoiseMain");
+        noise_gen_snapshot->SetVector("_Size", Vector4f((f32) w, (f32) w, (f32) w, 0.f));
+        noise_gen_snapshot->SetTexture(shape_kernel, "_OutNoise3D", _detail_noise.get());
+        cmd->Dispatch(noise_gen_snapshot.get(), shape_kernel, w / thread_size_x, h / thread_size_y, d / thread_size_z);
         TextureDesc curl_desc;
         curl_desc._width = 128;
         curl_desc._height = 128;
@@ -105,16 +107,16 @@ namespace Ailu::Render
         _curl_noise = Texture2D::Create(curl_desc);
         _curl_noise->Apply();
         _curl_noise->Name("CurlNoise");
-        auto curl_kernel = _noise_gen->FindKernel("CurlNoiseMain");
-        _noise_gen->SetVector("_Size", Vector4f(128.0f, 128.0f, 1.0f / 128.0f, 1.0f / 128.0f));
-        _noise_gen->SetTexture(curl_kernel, "_CurlOut", _curl_noise.get());
-        _noise_gen->GetThreadNum(curl_kernel, thread_size_x, thread_size_y, thread_size_z);
-        cmd->Dispatch(_noise_gen.get(), curl_kernel, 128 / thread_size_x, 128 / thread_size_y, 1);
+        auto curl_kernel = noise_gen_snapshot->FindKernel("CurlNoiseMain");
+        noise_gen_snapshot->SetVector("_Size", Vector4f(128.0f, 128.0f, 1.0f / 128.0f, 1.0f / 128.0f));
+        noise_gen_snapshot->SetTexture(curl_kernel, "_CurlOut", _curl_noise.get());
+        noise_gen_snapshot->GetThreadNum(curl_kernel, thread_size_x, thread_size_y, thread_size_z);
+        cmd->Dispatch(noise_gen_snapshot.get(), curl_kernel, 128 / thread_size_x, 128 / thread_size_y, 1);
         g_pGfxContext->ExecuteCommandBuffer(cmd);
         CommandBufferPool::Release(cmd);
         _shape_noise->GenerateMipmap();
         _detail_noise->GenerateMipmap();
-        _blue_noise = ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
+        _blue_noise = ResourceMgr::Get().LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
     }
     VolumetricCloudsPass::~VolumetricCloudsPass()
     {
@@ -199,10 +201,11 @@ namespace Ailu::Render
         const f32 current_far = camera.Far();
         const u8 current_projection_type = static_cast<u8>(camera.Type());
 
+        const auto cloud_gen_snapshot = _cloud_gen.Get();
         if (tile_render && can_reproject)
-            _cloud_gen->EnableKeyword("_TILE_RENDER");
+            cloud_gen_snapshot->EnableKeyword("_TILE_RENDER");
         else
-            _cloud_gen->DisableKeyword("_TILE_RENDER");
+            cloud_gen_snapshot->DisableKeyword("_TILE_RENDER");
 
         static const Vector2UInt kOffsetTable[16] = {
                 Vector2UInt(0u, 0u),
@@ -237,6 +240,7 @@ namespace Ailu::Render
                (RDG::RenderGraph &graph, CommandBuffer *cmd,
                                                                const RenderPassContext &data)
         {
+            const auto cloud_gen_snapshot = _cloud_gen.Get();
             auto *cur_rt = graph.Resolve<RenderTexture>(_cloud_cur_handle);
             auto *history_rt = graph.Resolve<RenderTexture>(_cloud_history_handle);
             auto *depth_tex = graph.Resolve<Texture>(depth_handle);
@@ -245,21 +249,22 @@ namespace Ailu::Render
                 return;
 
             auto rt_desc = data._view._camera_data._camera_color_target_desc;
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_ShapeNoise", _shape_noise.get());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_NoiseTex", _blue_noise.get());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_DetailNoise", _detail_noise.get());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_WeatherMap", _weather_map.get());
-            _cloud_gen->SetVector("_CloudTex_TexelSize", cur_rt->TexelSize());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_CameraDepthTexture", depth_tex);
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_TexSkyViewLUT", sky_view_lut);
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_ShapeNoise", _shape_noise.get());
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_NoiseTex", _blue_noise.get());
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_DetailNoise", _detail_noise.get());
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_WeatherMap", _weather_map.get());
+            cloud_gen_snapshot->SetVector("_CloudTex_TexelSize", cur_rt->TexelSize());
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_CameraDepthTexture", depth_tex);
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_TexSkyViewLUT", sky_view_lut);
             const Vector2UInt offset = tile_render && can_reproject ? cur_offset : Vector2UInt(0u, 0u);
-            _cloud_gen->SetVector("_pixel_offset", Vector4f((f32) offset.x, (f32) offset.y, 0.f, 0.f));
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_CloudTex", cur_rt);
+            cloud_gen_snapshot->SetVector("_pixel_offset", Vector4f((f32) offset.x, (f32) offset.y, 0.f, 0.f));
+            cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_CloudTex", cur_rt);
             {
-                auto [x, y, z] = _cloud_gen->CalculateDispatchNum(
+                const auto cloud_gen_snapshot = _cloud_gen.Get();
+                auto [x, y, z] = cloud_gen_snapshot->CalculateDispatchNum(
                     _cloud_main_kernel, rt_desc._width >> (tile_render && can_reproject ? 2 : 0),
                     rt_desc._height >> (tile_render && can_reproject ? 2 : 0), 1);
-                cmd->Dispatch(_cloud_gen.get(), _cloud_main_kernel, x, y, 1);
+                cmd->Dispatch(cloud_gen_snapshot.get(), _cloud_main_kernel, x, y, 1);
             }
             _history_write_executed = true;
         });
@@ -275,19 +280,20 @@ namespace Ailu::Render
             }, [this, previous_uv_jitter, current_uv_jitter, motion_handle](RDG::RenderGraph &graph, CommandBuffer *cmd,
                                                              const RenderPassContext &data)
             {
+                const auto cloud_gen_snapshot = _cloud_gen.Get();
                 auto rt_desc = data._view._camera_data._camera_color_target_desc;
                 auto *cloud_rt = graph.Resolve<RenderTexture>(_cloud_cur_handle);
                 auto *history_rt = graph.Resolve<RenderTexture>(_cloud_history_handle);
                 auto *motion_texture = graph.Resolve<Texture>(motion_handle);
                 if (!_history_write_executed || cloud_rt == nullptr || history_rt == nullptr || motion_texture == nullptr)
                     return;
-                _cloud_gen->SetTexture(_cloud_reprojection_kernel, "_CloudTex", cloud_rt);
-                _cloud_gen->SetTexture(_cloud_reprojection_kernel, "_CloudHistoryTex", history_rt);
-                _cloud_gen->SetTexture(_cloud_reprojection_kernel, "_MotionVectorTexture", motion_texture);
-                _cloud_gen->SetVector("_JitterPrev", Vector4f(previous_uv_jitter.x, previous_uv_jitter.y, 0.0f, 0.0f));
-                _cloud_gen->SetVector("_JitterCur", Vector4f(current_uv_jitter.x, current_uv_jitter.y, 0.0f, 0.0f));
-                auto [x, y, z] = _cloud_gen->CalculateDispatchNum(_cloud_reprojection_kernel, rt_desc._width, rt_desc._height, 1);
-                cmd->Dispatch(_cloud_gen.get(), _cloud_reprojection_kernel, x, y, 1);
+                cloud_gen_snapshot->SetTexture(_cloud_reprojection_kernel, "_CloudTex", cloud_rt);
+                cloud_gen_snapshot->SetTexture(_cloud_reprojection_kernel, "_CloudHistoryTex", history_rt);
+                cloud_gen_snapshot->SetTexture(_cloud_reprojection_kernel, "_MotionVectorTexture", motion_texture);
+                cloud_gen_snapshot->SetVector("_JitterPrev", Vector4f(previous_uv_jitter.x, previous_uv_jitter.y, 0.0f, 0.0f));
+                cloud_gen_snapshot->SetVector("_JitterCur", Vector4f(current_uv_jitter.x, current_uv_jitter.y, 0.0f, 0.0f));
+                auto [x, y, z] = cloud_gen_snapshot->CalculateDispatchNum(_cloud_reprojection_kernel, rt_desc._width, rt_desc._height, 1);
+                cmd->Dispatch(cloud_gen_snapshot.get(), _cloud_reprojection_kernel, x, y, 1);
                 _reprojection_executed = true;
             });
         }
@@ -366,6 +372,7 @@ namespace Ailu::Render
     }
     void VolumetricCloudsPass::UpdateShaderParams()
     {
+        const auto cloud_gen_snapshot = _cloud_gen.Get();
         // _global_cloud->SetVector("_Params", _params._params);
         // _global_cloud->SetVector("_Absorption", _params._absorption);
         // _global_cloud->SetVector("_Scattering", _params._scattering);
@@ -373,18 +380,18 @@ namespace Ailu::Render
         // _global_cloud->SetFloat("_DensityMultply", _params._density_multply);
         // _global_cloud->SetFloat("_Threshold", _params._threshold);
         if (_params._is_high_quailty)
-            _cloud_gen->EnableKeyword("_QUALITY_HIGH");
+            cloud_gen_snapshot->EnableKeyword("_QUALITY_HIGH");
         else
-            _cloud_gen->EnableKeyword("_QUALITY_LOW");
-        _cloud_gen->SetVector("_BaseWorldPos", _params._base_pos);
-        _cloud_gen->SetVector("_Params", _params._params);
-        _cloud_gen->SetVector("_Absorption", _params._absorption);
-        _cloud_gen->SetVector("_Scattering", _params._scattering);
-        _cloud_gen->SetFloat("_Exposure", _params._exposure);
-        _cloud_gen->SetFloat("_DensityMultply", _params._density_multply);
-        _cloud_gen->SetFloat("_Threshold", _params._threshold);
-        _cloud_gen->SetFloat("_thickness", _params._thickness);
-        _cloud_gen->SetFloat("_height", _params._height);
+            cloud_gen_snapshot->EnableKeyword("_QUALITY_LOW");
+        cloud_gen_snapshot->SetVector("_BaseWorldPos", _params._base_pos);
+        cloud_gen_snapshot->SetVector("_Params", _params._params);
+        cloud_gen_snapshot->SetVector("_Absorption", _params._absorption);
+        cloud_gen_snapshot->SetVector("_Scattering", _params._scattering);
+        cloud_gen_snapshot->SetFloat("_Exposure", _params._exposure);
+        cloud_gen_snapshot->SetFloat("_DensityMultply", _params._density_multply);
+        cloud_gen_snapshot->SetFloat("_Threshold", _params._threshold);
+        cloud_gen_snapshot->SetFloat("_thickness", _params._thickness);
+        cloud_gen_snapshot->SetFloat("_height", _params._height);
     }
 
 #pragma endregion

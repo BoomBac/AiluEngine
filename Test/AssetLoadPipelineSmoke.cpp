@@ -221,7 +221,7 @@ namespace
                 "owner callbacks can resolve the complete published group outside the Registry read gate");
         resources.GetMutableAssetRegistry().RemovePublishedGroupListener(publication);
         const auto cache_before = resources.LoadDiagnostics();
-        Require(resources.Load<Render::SpriteAtlas>(atlas) == owner, "blocking ready lookup returns the same exact snapshot");
+        Require(resources.LoadSnapshot<Render::SpriteAtlas>(atlas) == owner, "blocking ready lookup returns the same exact snapshot");
         auto wrong = resources.RequestLoad(atlas, InputActionAsset::StaticType());
         Pump(resources, {wrong});
         Require(resources.QueryLoad(wrong)._state == EAssetRequestState::kFailed &&
@@ -428,7 +428,7 @@ namespace
             resources.ReleaseLoad(second);
         }
         const auto reload_guid = Register(resources, "project://pipeline/newer.alasset", GraphAsset::StaticType());
-        Require(resources.Load<GraphAsset>(reload_guid) != nullptr, "generation fixture loads old current");
+        Require(resources.LoadSnapshot<GraphAsset>(reload_guid) != nullptr, "generation fixture loads old current");
         const auto handle = resources.GetAssetHandle<GraphAsset>(reload_guid);
         const auto old = handle.Resolve();
         const auto revision = handle.GetRevision();
@@ -608,7 +608,7 @@ namespace
             BackgroundGate gate;
             resources.Tick(0.0f);
             Require(resources.LoadDiagnostics()._running == 1u, "listener cancellation fixture has a deterministically dispatched active prepare");
-            const auto published = resources.Authoring().Create(trigger_uri, MakeRef<GraphAsset>("Notification trigger"));
+            const auto published = resources.Authoring().CreateAndSave(trigger_uri, MakeRef<GraphAsset>("Notification trigger"), true);
             gate.Release();
             Require(published._success, "normal authoring publication triggers listeners while background prepare is held");
         }
@@ -684,7 +684,7 @@ namespace
         Require(builtin_record && builtin_record->_type == GraphAsset::StaticType() && builtin_record->_domain == EAssetDomain::kEngine,
                 "readonly engine fixture metadata was populated through initial LoadAssetDB");
         const auto builtin = builtin_record->_guid;
-        Require(resources.Load<GraphAsset>(builtin) != nullptr, "unmount fixture has an engine current to retain");
+        Require(resources.LoadSnapshot<GraphAsset>(builtin) != nullptr, "unmount fixture has an engine current to retain");
         const auto engine_snapshot = resources.GetRef<GraphAsset>(builtin);
         const auto project = Register(resources, "project://pipeline/remount.alasset", GraphAsset::StaticType());
         Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "persist remount fixture identity before unmount");

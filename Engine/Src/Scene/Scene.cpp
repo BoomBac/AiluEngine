@@ -114,8 +114,15 @@ namespace Ailu::SceneManagement
             }
             for (auto &component : registry.View<ECS::SpriteRendererComponent>())
             {
-                if (component._material != nullptr)
-                    component._material = component._material->CreateInstance();
+                const auto material = component.MaterialSnapshot();
+                if (material != nullptr)
+                {
+                    if (auto instance = material->CreateInstance())
+                    {
+                        component._material_asset.Clear();
+                        component._material = std::move(instance);
+                    }
+                }
             }
         }
     }
@@ -1522,10 +1529,13 @@ namespace Ailu::SceneManagement
         _temporary_scene.reset();
         _retired_temporary_scenes.clear();
         _all_scene.clear();
+        _scene_asset_pins.clear();
+        _temporary_prefab_pin.Reset();
         _transform_cache.clear();
         _simulated_scene = nullptr;
         _is_playing = _is_simulating = _physics3d_paused = _physics3d_single_step = false;
         _temporary_prefab_asset_guid = Guid::EmptyGuid();
+        _temporary_prefab_pin.Reset();
         _temporary_prefab_root_entity = ECS::kInvalidEntity;
         _temporary_scene_initial_edit_revision = 0u;
         Camera::sMain = nullptr;
@@ -1602,8 +1612,10 @@ namespace Ailu::SceneManagement
             MemoryDebugService::Get().RecordLifecycleMarker("scene_load", scene_path);
             return it->second;
         }
-        auto s = ResourceMgr::Get().Load<Scene>(scene_path);
+        auto s = ResourceMgr::Get().LoadSnapshot<Scene>(scene_path);
         _all_scene[scene_path] = s;
+        if (s)
+            _scene_asset_pins[scene_path] = ResourceMgr::Get().PinAsset(ResourceMgr::Get().GetAssetGuid(s.get()));
         _p_current = s.get();
         if (_p_current != nullptr)
         {
@@ -1647,6 +1659,7 @@ namespace Ailu::SceneManagement
         _p_current = _temporary_scene.get();
         _p_current->_tlas_dirty = true;
         _temporary_prefab_asset_guid = prefab_asset_guid;
+        _temporary_prefab_pin = ResourceMgr::Get().PinAsset(prefab_asset_guid, EAssetPinReason::kEditSession);
         _temporary_prefab_root_entity = prefab_root_entity;
         _temporary_scene_initial_edit_revision = _temporary_scene->EditRevision();
         if (Application::Instance() && !Application::Get().IsCpuOnly()) RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
@@ -1668,6 +1681,7 @@ namespace Ailu::SceneManagement
         if (Application::Instance() && !Application::Get().IsCpuOnly()) _retired_temporary_scenes.push_back(std::move(_temporary_scene));
         else _temporary_scene.reset();
         _temporary_prefab_asset_guid = Guid::EmptyGuid();
+        _temporary_prefab_pin.Reset();
         _temporary_prefab_root_entity = ECS::kInvalidEntity;
         _temporary_scene_initial_edit_revision = 0u;
         Camera::sMain = _p_current != nullptr ? _p_current->FindMainCamera() : nullptr;

@@ -170,7 +170,7 @@ namespace Ailu
 
         TransformGizmo::TransformGizmo()
         {
-            auto shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/transform_gizmo.alasset");
+            auto shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/transform_gizmo.alasset");
             auto mat_x = MakeRef<Render::Material>(shader.get(), "TransformGizmoMat");
             mat_x->SetVector("_color", Colors::kRed);
             auto mat_y = MakeRef<Render::Material>(shader.get(), "TransformGizmoMat");

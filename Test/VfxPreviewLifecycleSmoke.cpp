@@ -270,7 +270,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             _asset_guid = registered._guid;
 
             {
-                const Ref<VfxAsset> asset = resources.Load<VfxAsset>(_asset_guid);
+                const Ref<VfxAsset> asset = resources.LoadSnapshot<VfxAsset>(_asset_guid);
                 Require(asset != nullptr, "projection regression fixture asset did not load");
                 const auto handle = resources.GetAssetHandle<VfxAsset>(_asset_guid);
                 VfxPreviewSettings settings;

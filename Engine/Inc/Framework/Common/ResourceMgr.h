@@ -105,27 +105,27 @@ namespace Ailu
             return AssetHandle<T>(_asset_registry.FindHandle(record ? record->_guid : guid));
         }
         Ref<Object> Load(const String &uri, const ImportSetting *setting, const Type *type);
-        template<typename T> Ref<T> Load(const String &uri, const ImportSetting *setting = nullptr)
+        template<typename T> AssetRef<T> Load(const String &uri, const ImportSetting *setting = nullptr) { return LoadAssetRef<T>(uri, setting); }
+        template<typename T> AssetRef<T> Load(const Guid &guid, const ImportSetting *setting = nullptr) { return LoadAssetRef<T>(guid, setting); }
+        // Explicit exact-version load for instance snapshots and short-lived owner preparation; no implicit residency demand.
+        template<typename T> Ref<T> LoadSnapshot(const String &uri, const ImportSetting *setting = nullptr)
         {
             return std::dynamic_pointer_cast<T>(Load(uri, setting, T::StaticType()));
         }
-        template<typename T> Ref<T> Load(const Guid &guid, const ImportSetting *setting = nullptr)
+        template<typename T> Ref<T> LoadSnapshot(const Guid &guid, const ImportSetting *setting = nullptr)
         {
             const auto record = _database.Find(guid);
             if (!record)
                 return nullptr;
             if (record->_sub_asset)
                 return std::dynamic_pointer_cast<T>(LoadSubAsset(record->_guid, T::StaticType()));
-            return Load<T>(record->_uri, setting);
+            return LoadSnapshot<T>(record->_uri, setting);
         }
         template<typename T> AssetRef<T> LoadAssetRef(const String &uri, const ImportSetting *setting = nullptr)
         {
-            auto object = Load<T>(uri, setting);
-            AssetRef<T> reference;
+            auto object = LoadSnapshot<T>(uri, setting);
             const auto record = _database.Find(NormalizeAssetPath(uri));
-            if (record && object)
-                reference.Set(record->_guid, std::move(object));
-            return reference;
+            return record && object ? AssetRef<T>::FromBinding(BindAssetReference(record->_guid)) : AssetRef<T>{};
         }
         template<typename T> Ref<T> GetRef(const Guid &guid) const { return GetAssetHandle<T>(guid).ResolveMutableSnapshot(); }
         template<typename T> Ref<T> GetRef(const String &uri) const
@@ -186,7 +186,33 @@ namespace Ailu
         bool ReloadAsset(const Guid &guid);
         bool ReimportAsset(const Guid &guid);
         void MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
-        void Unregister(const Guid &guid);
+        void Unregister(const Guid &guid, bool invalidate_pins = false);
+        void ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact = nullptr) const;
+        AssetResidencyPin PinAsset(const Guid &guid, EAssetPinReason reason = EAssetPinReason::kConsumer);
+        AssetReferenceBinding BindAssetReference(const Guid &guid, EAssetPinReason reason = EAssetPinReason::kConsumer);
+        template<typename T> AssetRef<T> Acquire(const Guid &guid, AssetLoadOptions options = {}, EAssetPinReason reason = EAssetPinReason::kConsumer)
+        {
+            RequireOwner();
+            const auto record = _database.Find(guid);
+            if (!record || !IsTypeCompatible(T::StaticType(), record->_type))
+                return {};
+            auto reference = AssetRef<T>::FromBinding(BindAssetReference(record->_guid, reason));
+            if (reference.IsAssigned())
+                _loader->Request(record->_guid, T::StaticType(), options, {}, false, false, EAssetUpdateReason::kInitialLoad, true);
+            return reference;
+        }
+        template<typename T> AssetRef<T> LoadAssetRef(const Guid &guid, const ImportSetting *setting = nullptr)
+        {
+            RequireOwner();
+            const auto record = _database.Find(guid);
+            if (!record || !LoadSnapshot<T>(record->_guid, setting))
+                return {};
+            // The request's canonical child identity survives an authored alias update during publication.
+            return AssetRef<T>::FromBinding(BindAssetReference(record->_guid));
+        }
+        void SetResidencyBudget(AssetResidencyBudget budget);
+        AssetResidencyDiagnostics ResidencyDiagnostics() const;
+        u64 EvictUnused();
         u64 AddAssetReloadedListener(AssetReloadedCallback callback);
         void RemoveAssetReloadedListener(u64 id);
         void SubmitTaskSync(ResourceTask task);
@@ -210,6 +236,13 @@ namespace Ailu
         friend class AssetEditor;
         friend class AssetLoader;
         void RequireOwner() const;
+        bool HasResidencyPath(const Guid &from, const Guid &to) const;
+        void RefreshDirtyResidency(const Guid &guid) noexcept;
+        void InstallVersionResidency(const AssetLoadResult &candidate);
+        Ref<AssetVersionResidency> SpecializeVersionResidency(const Ref<Object> &object, const Ref<AssetVersionResidency> &residency);
+        Ref<AssetVersionResidency> PrepareVersionResidency(const Guid &owner, StringView type_name, StringView document, String &error);
+        u64 TrimResidency(bool force);
+        void TrackRetired(std::span<const Ref<Object>> objects) noexcept;
         bool Reload(const Guid &guid, EAssetUpdateReason reason, bool force_reimport);
         AssetOperationResult CommitCandidate(AssetRecord record, AssetLoadResult candidate, EAssetUpdateReason reason,
                                               u64 requested_revision = 0u, u64 expected_snapshot_revision = 0u,
@@ -240,6 +273,15 @@ namespace Ailu
         Map<u64, AssetReloadedCallback> _reload_listeners;
         u64 _next_reload_listener_id = 0u;
         u64 _handler_load_count = 0u;
+        AssetResidencyBudget _residency_budget;
+        HashMap<Guid, AssetResidencyPin, GuidHasher> _dirty_pins;
+        HashMap<Guid, std::chrono::steady_clock::time_point, GuidHasher> _unused_since;
+        Vector<Weak<Object>> _retired_versions;
+        u64 _evicted_groups = 0u;
+        u64 _retirement_tracking_failures = 0u;
+        u64 _dirty_pin_failures = 0u;
+        bool _is_trimming = false;
+        bool _unmounting_project = false;
         bool _is_shutting_down = false;
         bool _is_committing = false;
         bool _is_notifying = false;

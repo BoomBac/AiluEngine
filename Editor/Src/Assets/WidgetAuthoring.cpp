@@ -101,7 +101,7 @@ namespace Ailu::Editor::WidgetAuthoring
                 return validation;
             }
             Result result = FromOperation(ResourceMgr::Get().Authoring().RegisterDocument(uri, WidgetAsset::StaticType()));
-            if (result._success && !widget_json.empty() && Body(*ResourceMgr::Get().Load<WidgetAsset>(result._guid)) != Body(*widget))
+            if (result._success && !widget_json.empty() && Body(*ResourceMgr::Get().LoadSnapshot<WidgetAsset>(result._guid)) != Body(*widget))
                 return Failure("widget_content_conflict", "Existing Widget content differs; edit and save it without replacing its identity: " + uri);
             return result;
         }

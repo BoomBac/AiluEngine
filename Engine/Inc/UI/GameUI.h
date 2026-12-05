@@ -2,6 +2,7 @@
 #ifndef __GAME_UI_H__
 #define __GAME_UI_H__
 
+#include "Assets/AssetResidency.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -270,7 +271,9 @@ namespace Ailu
             struct Instance
             {
                 Ref<Widget> _widget;
+                // Instantiation source is a fixed document version; the live instance also demands its registered identity.
                 Ref<WidgetAsset> _asset;
+                AssetResidencyPin _asset_pin;
                 Guid _asset_guid = Guid::EmptyGuid();
                 SceneManagement::Scene *_scene = nullptr;
                 EGameUIOwnership _ownership = EGameUIOwnership::kScene;
@@ -317,7 +320,6 @@ namespace Ailu
             Vector<u32> _sorted_indices;
             Vector<Widget *> _draw_order;
             // Channels are owned by their instance; EventViews hold weak state and expire on release.
-            HashMap<String, Ref<Render::Texture2D>> _bound_textures;
             Scope<UITheme> _default_theme;
             Ref<InputContext> _ui_blocking_context;
             Ref<InputActionMap> _ui_action_map;

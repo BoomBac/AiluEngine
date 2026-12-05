@@ -46,9 +46,10 @@ namespace Ailu::Render
         _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/auto_exposure.alasset");
         if (_shader != nullptr)
         {
-            _clear_histogram_kernel = _shader->FindKernel("ClearHistogram");
-            _build_histogram_kernel = _shader->FindKernel("BuildHistogram");
-            _reduce_exposure_kernel = _shader->FindKernel("ReduceAndAdaptExposure");
+            const auto shader_snapshot = _shader.Get();
+            _clear_histogram_kernel = shader_snapshot->FindKernel("ClearHistogram");
+            _build_histogram_kernel = shader_snapshot->FindKernel("BuildHistogram");
+            _reduce_exposure_kernel = shader_snapshot->FindKernel("ReduceAndAdaptExposure");
         }
     }
 
@@ -161,11 +162,12 @@ namespace Ailu::Render
             },
             [this, histogram_cleared](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
+                const auto shader_snapshot = _shader.Get();
                 GPUBuffer *buffer = pass_graph.Resolve<GPUBuffer>(*histogram_cleared);
                 if (buffer == nullptr)
                     return;
-                _shader->SetBuffer(_clear_histogram_kernel, "_Histogram", buffer);
-                cmd->Dispatch(_shader.get(), _clear_histogram_kernel, 1u, 1u, 1u);
+                shader_snapshot->SetBuffer(_clear_histogram_kernel, "_Histogram", buffer);
+                cmd->Dispatch(shader_snapshot.get(), _clear_histogram_kernel, 1u, 1u, 1u);
             });
 
         const u32 sample_width = (source_desc._extent._width + kHistogramSampleStep - 1u) / kHistogramSampleStep;
@@ -183,22 +185,23 @@ namespace Ailu::Render
              pre_exposure_valid, metering_mode]
             (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
+                const auto shader_snapshot = _shader.Get();
                 Texture *source_texture = pass_graph.Resolve<Texture>(source);
                 GPUBuffer *histogram_buffer = pass_graph.Resolve<GPUBuffer>(*histogram_built);
                 if (source_texture == nullptr || histogram_buffer == nullptr)
                     return;
 
-                _shader->SetTexture(_build_histogram_kernel, "_SourceTex", source_texture);
-                _shader->SetTexture(_build_histogram_kernel, "_PreviousExposureEV",
+                shader_snapshot->SetTexture(_build_histogram_kernel, "_SourceTex", source_texture);
+                shader_snapshot->SetTexture(_build_histogram_kernel, "_PreviousExposureEV",
                                     pass_graph.Resolve<Texture>(history_read));
-                _shader->SetBuffer(_build_histogram_kernel, "_Histogram", histogram_buffer);
-                _shader->SetVector("_SourceSize", Vector4f(static_cast<f32>(source_desc._extent._width),
+                shader_snapshot->SetBuffer(_build_histogram_kernel, "_Histogram", histogram_buffer);
+                shader_snapshot->SetVector("_SourceSize", Vector4f(static_cast<f32>(source_desc._extent._width),
                                                             static_cast<f32>(source_desc._extent._height), 0.0f, 0.0f));
-                _shader->SetInt("_HistoryValid", pre_exposure_valid ? 1 : 0);
-                _shader->SetVector("_LogRange", Vector4f(kLogLuminanceMinimum, kLogLuminanceMaximum,
+                shader_snapshot->SetInt("_HistoryValid", pre_exposure_valid ? 1 : 0);
+                shader_snapshot->SetVector("_LogRange", Vector4f(kLogLuminanceMinimum, kLogLuminanceMaximum,
                                                           0.0f, 0.0f));
-                _shader->SetInt("_MeteringMode", metering_mode);
-                cmd->Dispatch(_shader.get(), _build_histogram_kernel, static_cast<u16>(dispatch_x),
+                shader_snapshot->SetInt("_MeteringMode", metering_mode);
+                cmd->Dispatch(shader_snapshot.get(), _build_histogram_kernel, static_cast<u16>(dispatch_x),
                               static_cast<u16>(dispatch_y), 1u);
             });
 
@@ -242,26 +245,27 @@ namespace Ailu::Render
              exposure_mode, metering_mode, pre_exposure_valid]
             (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
+                const auto shader_snapshot = _shader.Get();
                 GPUBuffer *histogram_buffer = pass_graph.Resolve<GPUBuffer>(*histogram_built);
                 Texture *history_texture = pass_graph.Resolve<Texture>(history_read);
                 Texture *output_texture = pass_graph.Resolve<Texture>(*exposure_output);
                 if (histogram_buffer == nullptr || history_texture == nullptr || output_texture == nullptr)
                     return;
 
-                _shader->SetBuffer(_reduce_exposure_kernel, "_Histogram", histogram_buffer);
-                _shader->SetTexture(_reduce_exposure_kernel, "_PreviousExposureEV", history_texture);
-                _shader->SetTexture(_reduce_exposure_kernel, "_OutputExposureEV", output_texture);
-                _shader->SetVector("_Percentiles", Vector4f(low_percentile * 0.01f,
+                shader_snapshot->SetBuffer(_reduce_exposure_kernel, "_Histogram", histogram_buffer);
+                shader_snapshot->SetTexture(_reduce_exposure_kernel, "_PreviousExposureEV", history_texture);
+                shader_snapshot->SetTexture(_reduce_exposure_kernel, "_OutputExposureEV", output_texture);
+                shader_snapshot->SetVector("_Percentiles", Vector4f(low_percentile * 0.01f,
                                                              high_percentile * 0.01f, 0.0f, 0.0f));
-                _shader->SetVector("_Adaptation", Vector4f(delta_time, speed_brighten, speed_darken, 0.0f));
-                _shader->SetVector("_CameraParams", camera_params);
-                _shader->SetVector("_ControlLimits", control_limits);
-                _shader->SetVector("_ExposureLimits", exposure_limits);
-                _shader->SetVector("_PhotometricCalibration", photometric_calibration);
-                _shader->SetInt("_ExposureMode", static_cast<i32>(exposure_mode));
-                _shader->SetInt("_HistoryValid", exposure_valid ? 1 : 0);
-                _shader->SetInt("_MeteringMode", metering_mode);
-                cmd->Dispatch(_shader.get(), _reduce_exposure_kernel, 1u, 1u, 1u);
+                shader_snapshot->SetVector("_Adaptation", Vector4f(delta_time, speed_brighten, speed_darken, 0.0f));
+                shader_snapshot->SetVector("_CameraParams", camera_params);
+                shader_snapshot->SetVector("_ControlLimits", control_limits);
+                shader_snapshot->SetVector("_ExposureLimits", exposure_limits);
+                shader_snapshot->SetVector("_PhotometricCalibration", photometric_calibration);
+                shader_snapshot->SetInt("_ExposureMode", static_cast<i32>(exposure_mode));
+                shader_snapshot->SetInt("_HistoryValid", exposure_valid ? 1 : 0);
+                shader_snapshot->SetInt("_MeteringMode", metering_mode);
+                cmd->Dispatch(shader_snapshot.get(), _reduce_exposure_kernel, 1u, 1u, 1u);
 
                 auto state_it = _camera_states.find(camera_hash);
                 if (state_it == _camera_states.end())

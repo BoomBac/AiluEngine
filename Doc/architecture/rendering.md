@@ -646,6 +646,16 @@ resources exist before their first dispatch. History validity, previous UV jitte
 actual primary/denoise dispatch; skipped primary work cannot commit denoise history. These are single-camera resources;
 the M7 fixture does not establish multi-camera isolation or interactive acceptance.
 
+## Asset snapshot lifetime
+
+Scene extraction retains each unique Mesh/Material exact Object once in the existing FrameResource on the caller before parallel primitive jobs.
+The frame clears that ownership only at its existing fenced reuse boundary. ECS mesh/material fields remain explicit instance versions; they change at owner
+instantiation/edit/reload boundaries. SpriteRenderer's registered identity follows current via AssetRef and resolves a local snapshot; procedural sprites/materials
+have mutually exclusive Ref owners. Shader-bearing feature/pass AssetRefs retain local exact snapshots for complete recording scopes, without per-draw pin creation.
+Material bindings own their Shader/Texture exact snapshots plus binding-time dependency pins; same identity epoch refresh reuses demand. Runtime worker transient
+bindings keep exact snapshots and never create owner pins or perform Catalog IO. Native command sidecars and RHI queue/fence retirement remain required after CPU
+Object/cache release. RenderDefaults owns explicit built-in pins; generated resources retain their concrete creator owners.
+
 ## Frame resources
 
 ### Path tracer emissive hits

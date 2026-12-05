@@ -361,9 +361,9 @@ namespace Ailu::SceneManagement
         {
             entity_doc._has_sprite_renderer_component = true;
             entity_doc._sprite_renderer_component._sprite_guid = !sprite->_sprite_guid.IsEmpty()
-                ? sprite->_sprite_guid.ToString() : asset_guid_string(sprite->_sprite);
+                ? sprite->_sprite_guid.ToString() : asset_guid_string(sprite->SpriteSnapshot().get());
             entity_doc._sprite_renderer_component._material_guid = !sprite->_material_guid.IsEmpty()
-                ? sprite->_material_guid.ToString() : asset_guid_string(sprite->_material.get());
+                ? sprite->_material_guid.ToString() : asset_guid_string(sprite->MaterialSnapshot().get());
             entity_doc._sprite_renderer_component._color =
                 Vector4f(sprite->_color.r, sprite->_color.g, sprite->_color.b, sprite->_color.a);
             entity_doc._sprite_renderer_component._sorting_layer = sprite->_sorting_layer;

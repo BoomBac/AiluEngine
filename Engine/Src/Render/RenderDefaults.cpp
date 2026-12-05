@@ -25,6 +25,12 @@ namespace Ailu::Render
 
     bool RenderDefaults::Initialize(ResourceMgr &resources)
     {
+        const auto keep_builtin = [&](const String &uri)
+        {
+            const auto record = resources.Database().Find(ResourceMgr::NormalizeAssetPath(uri));
+            if (record)
+                _builtin_pins.emplace_back(resources.PinAsset(record->_guid, EAssetPinReason::kExplicitKeep));
+        };
         TimeMgr stage_timer;
         stage_timer.MarkLocal();
         const auto log_initialize_stage = [&](const char *stage)
@@ -72,7 +78,8 @@ namespace Ailu::Render
 
         TimeMgr shader_wait_timer;
         shader_wait_timer.MarkLocal();
-        Shader::s_p_defered_standart_lit = resources.Load<Shader>("Shaders/hlsl/defered_standard_lit.alasset");
+        Shader::s_p_defered_standart_lit = resources.LoadSnapshot<Shader>("Shaders/hlsl/defered_standard_lit.alasset");
+        keep_builtin("Shaders/hlsl/defered_standard_lit.alasset");
         Vector<String> compute_shader_paths = {
                 "Shaders/hlsl/Compute/cs_mipmap_gen.alasset",
                 "Shaders/hlsl/Compute/compute_skinning.alasset",
@@ -84,20 +91,23 @@ namespace Ailu::Render
                 };
         for (const auto &path : shader_asset_paths)
         {
-            resources.Load<Shader>(path);
+            resources.LoadSnapshot<Shader>(path);
+            keep_builtin(path);
         }
         for (const auto &path : shader_paths)
         {
-            resources.Load<Shader>(path);
+            resources.LoadSnapshot<Shader>(path);
+            keep_builtin(path);
         }
         for (const auto &path : compute_shader_paths)
         {
-            resources.Load<ComputeShader>(path);
+            resources.LoadSnapshot<ComputeShader>(path);
+            keep_builtin(path);
         }
         const auto mipmap_record = resources.Database().Find("engine://Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         if (!mipmap_record)
             return false;
-        GraphicsContext::Get().SetMipmapShader(resources.GetAssetHandle<ComputeShader>(mipmap_record->_guid));
+        GraphicsContext::Get().SetMipmapShader(resources.LoadAssetRef<ComputeShader>(mipmap_record->_guid));
         LOG_INFO("[StartupTiming] ResourceMgr owner=shader_loads ms={}", shader_wait_timer.GetElapsedSinceLastLocalMark());
         {
             std::array<u8, 64> default_data{};
@@ -151,9 +161,11 @@ namespace Ailu::Render
             _ltc_lut1 = lut1;
             _ltc_lut2 = lut2;
 
-            resources.Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset", &TextureImportSetting::Default());
-            resources.Load<Texture2D>(EnginePath::kEngineTexturePath + "terrain_height.alasset");
-            resources.Load<Texture2D>(EnginePath::kEngineTexturePath + "terrain_color.alasset");
+            resources.LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset", &TextureImportSetting::Default());
+            resources.LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "terrain_height.alasset");
+            resources.LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "terrain_color.alasset");
+            for (const char *name : {"blue_noise.alasset", "terrain_height.alasset", "terrain_color.alasset"})
+                keep_builtin(EnginePath::kEngineTexturePath + name);
         }
         log_initialize_stage("default_resources_and_texture_jobs");
         String mesh_path_cube = "Meshs/src_res/cube.alasset";
@@ -165,15 +177,18 @@ namespace Ailu::Render
         String mesh_path_cylinder = "Meshs/src_res/cylinder.alasset";
         String mesh_path_torus = "Meshs/src_res/torus.alasset";
 
-        Mesh::s_cube = resources.Load<Mesh>(mesh_path_cube);
-        Mesh::s_sphere = resources.Load<Mesh>(mesh_path_sphere);
-        Mesh::s_plane = resources.Load<Mesh>(mesh_path_plane);
-        Mesh::s_capsule = resources.Load<Mesh>(mesh_path_capsule);
-        Mesh::s_monkey = resources.Load<Mesh>(mesh_path_monkey);
-        Mesh::s_cone = resources.Load<Mesh>(mesh_path_cone);
-        Mesh::s_cylinder = resources.Load<Mesh>(mesh_path_cylinder);
-        Mesh::s_torus = resources.Load<Mesh>(mesh_path_torus);
-        resources.Load<Mesh>("Meshs/src_res/terrain_plane.alasset");
+        Mesh::s_cube = resources.LoadSnapshot<Mesh>(mesh_path_cube);
+        Mesh::s_sphere = resources.LoadSnapshot<Mesh>(mesh_path_sphere);
+        Mesh::s_plane = resources.LoadSnapshot<Mesh>(mesh_path_plane);
+        Mesh::s_capsule = resources.LoadSnapshot<Mesh>(mesh_path_capsule);
+        Mesh::s_monkey = resources.LoadSnapshot<Mesh>(mesh_path_monkey);
+        Mesh::s_cone = resources.LoadSnapshot<Mesh>(mesh_path_cone);
+        Mesh::s_cylinder = resources.LoadSnapshot<Mesh>(mesh_path_cylinder);
+        Mesh::s_torus = resources.LoadSnapshot<Mesh>(mesh_path_torus);
+        resources.LoadSnapshot<Mesh>("Meshs/src_res/terrain_plane.alasset");
+        for (const auto &uri : {mesh_path_cube, mesh_path_sphere, mesh_path_plane, mesh_path_monkey, mesh_path_capsule, mesh_path_cone,
+                               mesh_path_cylinder, mesh_path_torus, String("Meshs/src_res/terrain_plane.alasset")})
+            keep_builtin(uri);
 
         auto fullscreen_quad = MakeRef<Mesh>("FullScreenQuad");
         Vector<u32> indices = {0, 1, 2, 1, 3, 2};
@@ -204,18 +219,19 @@ namespace Ailu::Render
                      pso_cache_timer.GetElapsedSinceLastLocalMark());
             TimeMgr material_timer;
             material_timer.MarkLocal();
-            resources.Load<Material>("Materials/StandardPBR.alasset");
+            resources.LoadSnapshot<Material>("Materials/StandardPBR.alasset");
+            keep_builtin("Materials/StandardPBR.alasset");
             Material::s_standard_defered_lit = resources.GetRef<Material>("Materials/StandardPBR.alasset");
-            _wireframe_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/wireframe.alasset").get(), "Wireframe");
-            _skybox_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/skybox.alasset").get(), "Skybox");
-            _cubemap_gen_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/cubemap_gen.alasset").get(), "CubemapGen");
-            _envmap_filter_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/filter_irradiance.alasset").get(), "EnvmapFilter");
-            _blit_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/blit.alasset").get(), "Blit");
-            _gizmo_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/gizmo.alasset").get(), "GizmoDrawer");
-            _grid_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/plane_grid.alasset").get(), "GridPlane");
+            _wireframe_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/wireframe.alasset").get(), "Wireframe");
+            _skybox_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/skybox.alasset").get(), "Skybox");
+            _cubemap_gen_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/cubemap_gen.alasset").get(), "CubemapGen");
+            _envmap_filter_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/filter_irradiance.alasset").get(), "EnvmapFilter");
+            _blit_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/blit.alasset").get(), "Blit");
+            _gizmo_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/gizmo.alasset").get(), "GizmoDrawer");
+            _grid_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/plane_grid.alasset").get(), "GridPlane");
             _grid_material->SetFloat("_grid_alpha", 1.0f);
-            _forward_lit_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/forwardlit.alasset").get(), "ForwardLit");
-            _texture3d_drawer_material = MakeRef<Material>(resources.Load<Shader>("engine://Shaders/hlsl/texture3d_drawer.alasset").get(), "Texture3dDrawer");
+            _forward_lit_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/forwardlit.alasset").get(), "ForwardLit");
+            _texture3d_drawer_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/texture3d_drawer.alasset").get(), "Texture3dDrawer");
             Material::s_standard_forward_lit = _forward_lit_material;
             Material::s_standard_forward_lit.lock()->SetVector("_AlbedoValue", Math::Colors::kWhite);
             LOG_INFO("[StartupTiming] ResourceMgr stage=materials ms={}",
@@ -277,5 +293,6 @@ namespace Ailu::Render
         _gray_texture.reset();
         _black_texture.reset();
         _white_texture.reset();
+        _builtin_pins.clear();
     }
 }

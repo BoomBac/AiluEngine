@@ -611,7 +611,7 @@ namespace Ailu
         }
         for (const Guid &guid : removed_guids)
         {
-            _system.Unregister(guid);
+            _system.Unregister(guid, true);
             _import_settings.erase(guid);
             if (_system._storage.Cache() == nullptr || !_system._storage.Cache()->RemoveArtifacts(guid))
                 _system._pending_artifact_cleanup_guids.push(guid);
@@ -819,6 +819,9 @@ namespace Ailu
             error = description._error;
             return false;
         }
+        candidate._residency = _system.PrepareVersionResidency(record._guid, record._type->FullName(), description._document, error);
+        if (!candidate._residency)
+            return false;
         candidate._dependencies = description._dependencies;
         candidate._dependency_state = description._dependency_state;
         candidate._source_reference = description._mesh_sidecar ? record._uri + ".almesh" : description._source_reference;
@@ -898,6 +901,7 @@ namespace Ailu
         if (result)
         {
             _system._database._edit_states.at(record._guid) = edit_state;
+            _system.RefreshDirtyResidency(record._guid);
             _system.NotifyPublishedGroup(events);
         }
         return result;
@@ -957,6 +961,11 @@ namespace Ailu
         auto saved = handler->Save(context);
         if (!saved)
             return false;
+        String residency_error;
+        candidate._residency = _system.PrepareVersionResidency(record._guid, record._type->FullName(), saved._document, residency_error);
+        if (!candidate._residency)
+            return false;
+        candidate._residency = _system.SpecializeVersionResidency(candidate._object, candidate._residency);
         candidate._dependencies = saved._dependencies;
         candidate._dependency_state = saved._dependency_state;
         candidate._source_reference = saved._mesh_sidecar ? uri + ".almesh" : saved._source_reference;
@@ -1056,8 +1065,11 @@ namespace Ailu
                 throw;
             }
         }
+        if (candidate._object) // The current-object save branch did not move its candidate into CommitCandidate.
+            _system.InstallVersionResidency(candidate);
         // The entry already exists; this scalar assignment cannot allocate after Registry publication.
         _system._database._edit_states.at(record._guid) = saved_state;
+        _system.RefreshDirtyResidency(record._guid);
         files._committed = true;
         if (publication)
             *publication = {saved_state._revision, events.empty() ? expected_snapshot_revision : events.front()._new_revision};
@@ -1163,12 +1175,13 @@ namespace Ailu
         const auto record = _system._database.Find(guid);
         if (!record || record->_sub_asset || _system._storage.IsReadOnly(record->_domain))
             return nullptr;
-        auto snapshot = _system.Load<Object>(record->_uri, nullptr);
+        auto snapshot = _system.LoadSnapshot<Object>(record->_uri, nullptr);
         auto working = CloneEditable(snapshot);
         if (!snapshot)
             return nullptr;
         auto session = MakeRef<AssetEditSession>();
         session->_guid = record->_guid;
+        session->_residency_pin = _system.PinAsset(record->_guid, EAssetPinReason::kEditSession);
         session->_snapshot = snapshot;
         session->_working = working;
         session->_edit_revision = EditState(record->_guid)._revision;
@@ -1241,6 +1254,7 @@ namespace Ailu
             return false;
         }
         _system._database._edit_states.at(guid) = edit_state;
+        _system.RefreshDirtyResidency(guid);
         if (publication)
             *publication = {edit_state._revision, events.front()._new_revision};
         _system.NotifyPublishedGroup(events);
@@ -1328,6 +1342,7 @@ namespace Ailu
         }
         session._snapshot = published;
         _system._database._edit_states.at(session._guid) = edit_state;
+        _system.RefreshDirtyResidency(session._guid);
         session._edit_revision = edit_state._revision;
         session._snapshot_revision = events.front()._new_revision;
         RebindAtlasChildren(published, session._working, children);
@@ -1382,6 +1397,7 @@ namespace Ailu
         auto state = EditState(guid);
         const auto revision = state.MarkModified();
         _system._database.SetEditState(guid, state);
+        _system.RefreshDirtyResidency(guid);
         return revision;
     }
 
@@ -1390,6 +1406,7 @@ namespace Ailu
         auto state = EditState(guid);
         state.RestoreRevision(revision);
         _system._database.SetEditState(guid, state);
+        _system.RefreshDirtyResidency(guid);
     }
 
     AssetEditState AssetEditor::EditState(const Guid &guid) const

@@ -13,7 +13,7 @@ namespace Ailu::Editor
     {
         constexpr const char *kAtlasPath = "editor://Icons/B1Controls.alasset";
         auto atlas = ResourceMgr::Get().GetRef<Render::Texture2D>(kAtlasPath);
-        return atlas != nullptr ? atlas : ResourceMgr::Get().Load<Render::Texture2D>(kAtlasPath);
+        return atlas != nullptr ? atlas : ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
     }
 
     inline Vector4f EditorIconUV(EEditorIcon icon)

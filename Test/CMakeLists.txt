@@ -2029,3 +2029,12 @@ add_custom_command(TARGET AssetLoadPipelineSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets AssetLoadPipelineSmoke)
 add_custom_target(asset_system_m3_acceptance_targets DEPENDS asset_system_m2_acceptance_targets AssetLoadPipelineSmoke)
+
+# M4 explicit residency and safe eviction: isolated native acceptance is invoked separately.
+add_executable(AssetResidencySmoke EXCLUDE_FROM_ALL AssetResidencySmoke.cpp)
+ailu_configure_test_target(AssetResidencySmoke)
+add_custom_command(TARGET AssetResidencySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetResidencySmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetResidencySmoke)
+add_custom_target(asset_system_m4_acceptance_targets DEPENDS asset_system_m3_acceptance_targets AssetResidencySmoke)

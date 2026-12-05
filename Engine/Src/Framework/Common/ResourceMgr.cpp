@@ -61,6 +61,11 @@
 #include <cwctype>
 #include <unordered_set>
 #include <fstream>
+#include <algorithm>
+#include <cmath>
+#include <type_traits>
+#include "Framework/Common/CpuPayload.h"
+#include "Render/Buffer.h"
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/prettywriter.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
@@ -161,8 +166,10 @@ namespace Ailu
 				skeleton_mesh->SetBoneIndices(source_skeleton_mesh->GetBoneIndices());
 				skeleton_mesh->SetBoneWeights(source_skeleton_mesh->GetBoneWeights());
 				skeleton_mesh->SetMeshBindGlobalTransform(source_skeleton_mesh->GetMeshBindGlobalTransform());
-				skeleton_mesh->SetSkeletonAsset(source_skeleton_mesh->GetSkeletonAsset().GetGuid(),
-				                               source_skeleton_mesh->GetSkeletonAsset().Get());
+                if (source_skeleton_mesh->SkeletonGuid().IsEmpty())
+                    skeleton_mesh->SetSkeletonAsset(source_skeleton_mesh->SkeletonSnapshot());
+                else
+                    skeleton_mesh->SetSkeletonAsset(source_skeleton_mesh->SkeletonGuid(), source_skeleton_mesh->SkeletonSnapshot());
 			}
 			return clone;
 		}
@@ -197,6 +204,7 @@ namespace Ailu
                 if (g_pResourceMgr == this)
                 {
                         AssetReferenceRuntime::SetHandleResolver({});
+                AssetReferenceRuntime::SetBindingResolver({});
                         g_pResourceMgr = nullptr;
                 }
         }
@@ -211,6 +219,7 @@ namespace Ailu
         {
                 s_fbx_source_import_cache.clear();
                 AssetReferenceRuntime::SetHandleResolver({});
+                AssetReferenceRuntime::SetBindingResolver({});
                 AL_DELETE(g_pResourceMgr);
 	}
 
@@ -318,6 +327,10 @@ namespace Ailu
         _read_only = config._read_only;
         _project_mounted = config._mount_project;
         Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
+        AssetReferenceRuntime::SetBindingResolver([this](const Guid &guid, EAssetPinReason reason)
+        {
+            return BindAssetReference(guid, reason);
+        });
         AssetReferenceRuntime::SetHandleResolver([](const Guid &guid)
         {
             return ResourceMgr::Get().GetAssetHandle<Object>(guid);
@@ -430,6 +443,8 @@ namespace Ailu
         RequireOwner();
         if (_is_notifying || _is_committing)
             throw std::logic_error("UnmountProject requires an owner stable point outside callbacks");
+        _unmounting_project = true;
+        struct UnmountScope { bool &_active; ~UnmountScope() { _active = false; } } unmount_scope{_unmounting_project};
         _loader->UnmountProject();
         s_p_file_watch_service = nullptr;
         _reload_listeners.clear();
@@ -468,8 +483,9 @@ namespace Ailu
     void ResourceMgr::BeginShutdown()
     {
         RequireOwner();
-        _loader->BeginShutdown();
         _is_shutting_down = true;
+        _asset_registry.BeginResidencyShutdown();
+        _loader->BeginShutdown();
         _pending_reload_requests.clear();
         while (!_sync_tasks.empty())
             _sync_tasks.pop();
@@ -488,6 +504,9 @@ namespace Ailu
         s_p_file_watch_service = nullptr;
         _reload_listeners.clear();
         _pending_reload_requests.clear();
+        _dirty_pins.clear();
+        _unused_since.clear();
+        _retired_versions.clear();
         _asset_registry.Clear();
         _database.Clear();
         _editor._import_settings.clear();
@@ -559,6 +578,7 @@ namespace Ailu
             task();
 		}
         _loader->Tick();
+        TrimResidency(false);
 	}
 
     void ResourceMgr::CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error)
@@ -864,7 +884,7 @@ namespace Ailu
 		{
 			Ref<SkeletonAsset> target_skeleton = GetRef<SkeletonAsset>(setting._skeleton);
 			if (target_skeleton == nullptr)
-				target_skeleton = Load<SkeletonAsset>(setting._skeleton);
+				target_skeleton = LoadSnapshot<SkeletonAsset>(setting._skeleton);
 			if (target_skeleton == nullptr)
 			{
 				LOG_WARNING("Skeleton remap skipped: target SkeletonAsset {} could not be loaded", setting._skeleton.ToString());
@@ -993,6 +1013,8 @@ namespace Ailu
     {
         RequireOwner();
         const auto record = _database.Find(guid);
+        if (record && _editor.EditState(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid).IsDirty())
+            return _loader->Reject(guid, "Reload conflicts with unsaved asset edits");
         return record ? _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason) : _loader->Reject(guid, "Asset is not registered");
     }
     AssetLoadStatus ResourceMgr::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _loader->Query(ticket); }
@@ -1237,7 +1259,7 @@ namespace Ailu
             auto object = GetRef<T>(guid);
             // Authoring has no loader plan; its explicit owner call retains the original blocking behavior.
             if (!object && !dependencies_prepared)
-                object = Load<T>(guid);
+                object = LoadSnapshot<T>(guid);
             return object;
         };
         const auto &cached = mesh->GetCacheMaterials();
@@ -1799,12 +1821,12 @@ namespace Ailu
         return requested == nullptr;
     }
 
-    void ResourceMgr::Unregister(const Guid &guid)
+    void ResourceMgr::Unregister(const Guid &guid, bool invalidate_pins)
     {
         RequireOwner();
         if (_is_notifying)
         {
-            _sync_tasks.push([this, guid]() { Unregister(guid); });
+            _sync_tasks.push([this, guid, invalidate_pins]() { Unregister(guid, invalidate_pins); });
             return;
         }
         const auto record = _database.Find(guid);
@@ -1815,7 +1837,16 @@ namespace Ailu
             _database.RemoveAlias(guid);
             return;
         }
-        _loader->Invalidate(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid);
+        const Guid owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+        if (!invalidate_pins && !_unmounting_project && !_is_shutting_down &&
+            (_asset_registry.QueryResidency(_asset_registry.FindHandle(owner_guid))._pin_count != 0u || _editor.EditState(owner_guid).IsDirty()))
+        {
+            LOG_WARNING("ASSET_UNREGISTER_BLOCKED asset={} reason=resident_pins", record->_uri);
+            return;
+        }
+        _loader->Invalidate(owner_guid);
+        _dirty_pins.erase(owner_guid);
+        _unused_since.erase(owner_guid);
         auto guids = record->_sub_asset ? Vector<Guid>{} : _database.Children(record->_guid);
         guids.push_back(record->_guid);
         // All group handles become invalid under one read gate. Payload destruction follows Catalog cleanup outside that gate.
@@ -1852,6 +1883,8 @@ namespace Ailu
             }
             for (const auto &event : events)
             {
+                if (event._reason == EAssetUpdateReason::kEvicted)
+                    continue; // Registry observers receive eviction; successful-reload consumers keep their exact instance version.
                 for (const auto &[id, callback] : listeners)
                 {
                     try
@@ -1896,6 +1929,17 @@ namespace Ailu
         if ((requested_revision && requested_revision != owner_state._requested_revision) ||
             (expected_snapshot_revision && expected_snapshot_revision != owner_state._revision))
             return AssetFailure("stale_candidate", "The owner request or published revision has changed");
+        const auto version_residency = candidate._residency;
+        struct VersionTarget { Ref<Object> _object; Ref<AssetVersionResidency> _residency; Guid _owner; };
+        Vector<VersionTarget> residency_targets;
+        static_assert(std::is_nothrow_move_assignable_v<Guid>);
+        if (version_residency)
+        {
+            residency_targets.push_back({candidate._object, SpecializeVersionResidency(candidate._object, version_residency), record._guid});
+            for (const auto &child : candidate._sub_assets)
+                if (child._object)
+                    residency_targets.push_back({child._object, SpecializeVersionResidency(child._object, version_residency), record._guid});
+        }
         record._name = candidate._name.empty() ? record._name : candidate._name;
         record._source_reference = candidate._source_reference;
         record._dependencies = candidate._dependencies;
@@ -2171,10 +2215,437 @@ namespace Ailu
             throw;
         }
         _is_committing = false;
+        for (auto &target : residency_targets)
+        {
+            target._object->_asset_residency = std::move(target._residency);
+            target._object->_asset_version_owner = std::move(target._owner);
+        }
+        TrackRetired(committed._retired);
         if (deferred_events)
             *deferred_events = std::move(committed._events);
         else
             NotifyPublishedGroup(committed._events);
         return success;
+    }
+
+    bool ResourceMgr::HasResidencyPath(const Guid &from, const Guid &to) const
+    {
+        std::set<Guid> visited;
+        std::function<bool(const Guid &)> visit = [&](const Guid &node)
+        {
+            if (node == to)
+                return true;
+            if (!visited.insert(node).second)
+                return false;
+            const auto current = _asset_registry.FindHandle(node).ResolveMutableSnapshot();
+            if (!current)
+                return false;
+            if (current->_asset_residency)
+                for (const auto &next : current->_asset_residency->_owners)
+                    if (visit(next))
+                        return true;
+            if (const auto material = std::dynamic_pointer_cast<Material>(current))
+            {
+                const auto bound_reaches = [&](const Guid &guid)
+                {
+                    const auto record = _database.Find(guid);
+                    return record && visit(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid);
+                };
+                if (bound_reaches(material->ShaderGuid()))
+                    return true;
+                for (const auto &[name, guid] : material->TextureGuids())
+                    if (bound_reaches(guid))
+                        return true;
+            }
+            return false;
+        };
+        return visit(from);
+    }
+
+    void ResourceMgr::ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact) const
+    {
+        RequireOwner();
+        const auto record = dependency.IsEmpty() ? std::optional<AssetRecord>{} : _database.Find(dependency);
+        if (!record && !exact)
+            return;
+        if (record)
+        {
+            const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+            if (!consumer._asset_version_owner.IsEmpty() && HasResidencyPath(owner, consumer._asset_version_owner))
+                throw std::logic_error("Required residency binding would create an owner-group cycle");
+        }
+        // Inspect the actual supplied version, including a retired snapshot that has no current ObjectId mapping.
+        // Active dependency pins identify group demand; inactive old-mount controls do not claim the new mount.
+        std::set<ObjectId> visited;
+        std::function<bool(const Object *)> reaches_consumer = [&](const Object *object)
+        {
+            if (!object)
+                return false;
+            if (object == &consumer)
+                return true;
+            if (!visited.insert(object->ID()).second)
+                return false;
+            if (object->_asset_residency)
+            {
+                const auto &residency = *object->_asset_residency;
+                for (size_t index = 0u; index < residency._owners.size(); ++index)
+                    if (!consumer._asset_version_owner.IsEmpty() && residency._owners[index] == consumer._asset_version_owner &&
+                        index < residency._pins.size() && residency._pins[index].IsActive())
+                        return true;
+                for (const auto &snapshot : residency._snapshots)
+                    if (reaches_consumer(snapshot.get()))
+                        return true;
+            }
+            if (const auto *material = dynamic_cast<const Material *>(object))
+            {
+                const auto active_group_reaches = [&](const Object *bound, const AssetResidencyPin &pin)
+                {
+                    return bound && pin.IsActive() && !consumer._asset_version_owner.IsEmpty() &&
+                           bound->_asset_version_owner == consumer._asset_version_owner;
+                };
+                if (active_group_reaches(material->_shader_ref.get(), material->_shader_pin) || reaches_consumer(material->_shader_ref.get()))
+                    return true;
+                for (const auto &[property, texture] : material->BoundTextures())
+                {
+                    const auto pin = material->_texture_pins.find(property);
+                    if ((pin != material->_texture_pins.end() && active_group_reaches(texture.get(), pin->second)) || reaches_consumer(texture.get()))
+                        return true;
+                }
+            }
+            return false;
+        };
+        const auto current = record && !exact ? _asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot() : Ref<Object>{};
+        if (reaches_consumer(exact ? exact : current.get()))
+            throw std::logic_error("Required residency binding would create an exact-version or active group cycle");
+    }
+
+    AssetResidencyPin ResourceMgr::PinAsset(const Guid &guid, EAssetPinReason reason)
+    {
+        RequireOwner();
+        if (_is_shutting_down)
+            return {};
+        const auto record = _database.Find(guid);
+        if (!record)
+            return {};
+        const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+        _unused_since.erase(owner);
+        return _asset_registry.AcquirePin(_asset_registry.FindHandle(owner), reason);
+    }
+
+    AssetReferenceBinding ResourceMgr::BindAssetReference(const Guid &guid, EAssetPinReason reason)
+    {
+        RequireOwner();
+        const auto record = _database.Find(guid);
+        if (!record || _is_shutting_down)
+            return {};
+        return {record->_guid, _asset_registry.FindHandle(record->_guid), PinAsset(record->_guid, reason)};
+    }
+
+    Ref<AssetVersionResidency> ResourceMgr::SpecializeVersionResidency(const Ref<Object> &object, const Ref<AssetVersionResidency> &residency)
+    {
+        const auto material = std::dynamic_pointer_cast<Material>(object);
+        if (!material || !residency)
+            return residency;
+        // Material's actual binding fields own exact snapshots and per-binding pins, including later owner rebinding.
+        // Keep only non-binding Required edges here so an obsolete bound Texture is not retained until Material destruction.
+        std::set<Guid> bound_owners;
+        const auto add_owner = [&](const Guid &guid)
+        {
+            const auto record = _database.Find(guid);
+            if (record)
+                bound_owners.insert(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid);
+        };
+        add_owner(material->ShaderGuid());
+        for (const auto &[name, guid] : material->TextureGuids())
+            add_owner(guid);
+        auto specialized = std::make_shared<AssetVersionResidency>();
+        for (size_t index = 0u; index < residency->_owners.size(); ++index)
+            if (!bound_owners.contains(residency->_owners[index]))
+            {
+                specialized->_owners.push_back(residency->_owners[index]);
+                specialized->_pins.push_back(residency->_pins[index]);
+            }
+        for (size_t index = 0u; index < residency->_snapshots.size(); ++index)
+            if (index >= residency->_snapshot_owners.size() || !bound_owners.contains(residency->_snapshot_owners[index]))
+            {
+                specialized->_snapshots.push_back(residency->_snapshots[index]);
+                specialized->_snapshot_owners.push_back(index < residency->_snapshot_owners.size() ? residency->_snapshot_owners[index] : Guid::EmptyGuid());
+            }
+        return specialized;
+    }
+
+    void ResourceMgr::InstallVersionResidency(const AssetLoadResult &candidate)
+    {
+        if (candidate._object && candidate._residency)
+        {
+            candidate._object->_asset_residency = candidate._residency;
+            for (const auto &child : candidate._sub_assets)
+                if (child._object)
+                    child._object->_asset_residency = candidate._residency;
+        }
+    }
+
+    void ResourceMgr::RefreshDirtyResidency(const Guid &guid) noexcept
+    {
+        try
+        {
+            const auto record = _database.Find(guid);
+            if (!record)
+                return;
+            const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+            if (!_is_shutting_down && _editor.EditState(owner).IsDirty() && _asset_registry.FindHandle(owner).Resolve())
+            {
+                if (!_dirty_pins.contains(owner))
+                    _dirty_pins.emplace(owner, PinAsset(owner, EAssetPinReason::kEditorDirty));
+            }
+            else
+                _dirty_pins.erase(owner);
+        }
+        catch (...)
+        {
+            ++_dirty_pin_failures; // Catalog IsDirty remains an unconditional eviction/reload/unregister safety guard.
+        }
+    }
+
+    Ref<AssetVersionResidency> ResourceMgr::PrepareVersionResidency(const Guid &owner, StringView type_name, StringView document, String &error)
+    {
+        auto extracted = ExtractAssetDocumentReferences(type_name, document);
+        if (!extracted._errors.empty())
+        {
+            error = extracted._errors.front();
+            return {};
+        }
+        auto residency = std::make_shared<AssetVersionResidency>();
+        std::set<Guid> seen, targets;
+        for (const auto &reference : extracted._references)
+        {
+            if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._guid.IsEmpty())
+                continue;
+            const auto record = _database.Find(reference._guid);
+            if (!record)
+                continue; // Preserve existing authored unresolved/fallback semantics; no new implicit load.
+            const Guid dependency_owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+            if (dependency_owner == owner || !targets.insert(record->_guid).second)
+                continue;
+            auto snapshot = _asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot();
+            if (!snapshot)
+                continue;
+            // Validate new dynamic Required edges using actual version demand, never build/OnDemand metadata edges.
+            if (HasResidencyPath(dependency_owner, owner))
+            {
+                error = "Required residency cycle at " + reference._origin_field;
+                return {};
+            }
+            if (seen.insert(dependency_owner).second)
+            {
+                residency->_owners.push_back(dependency_owner);
+                residency->_pins.push_back(PinAsset(dependency_owner, EAssetPinReason::kDependency));
+            }
+            residency->_snapshots.push_back(std::move(snapshot));
+            residency->_snapshot_owners.push_back(dependency_owner);
+        }
+        return residency;
+    }
+
+    void ResourceMgr::SetResidencyBudget(AssetResidencyBudget budget)
+    {
+        RequireOwner();
+        if (!std::isfinite(budget._grace_seconds) || budget._grace_seconds < 0.0)
+            throw std::invalid_argument("Residency grace must be finite and nonnegative");
+        _residency_budget = budget;
+    }
+
+    namespace
+    {
+        struct ResidencyBytes { u64 _cpu = 0u, _gpu = 0u, _unknown = 0u; };
+        ResidencyBytes MeasureResidency(const Ref<Object> &object, CpuPayloadContext &cpu_context, std::set<const GpuResource *> &gpu_seen)
+        {
+            ResidencyBytes bytes;
+            if (const auto *provider = dynamic_cast<const ICpuPayloadProvider *>(object.get()))
+            {
+                const auto usage = provider->GetCpuPayloadUsage(cpu_context);
+                if (usage._available)
+                    bytes._cpu = usage._capacity_bytes;
+                else
+                    ++bytes._unknown;
+            }
+            else
+                ++bytes._unknown;
+            const auto add_gpu = [&](const GpuResource *resource)
+            {
+                if (resource && gpu_seen.insert(resource).second)
+                    bytes._gpu += resource->GetSize();
+            };
+            add_gpu(dynamic_cast<const GpuResource *>(object.get()));
+            if (const auto mesh = std::dynamic_pointer_cast<Mesh>(object))
+            {
+                add_gpu(mesh->GetVertexBuffer().get());
+                for (u16 index = 0u; index < mesh->SubmeshCount(); ++index)
+                    add_gpu(mesh->GetIndexBuffer(index).get());
+            }
+            return bytes;
+        }
+    }
+
+    void ResourceMgr::TrackRetired(std::span<const Ref<Object>> objects) noexcept
+    {
+        try
+        {
+            for (const auto &object : objects)
+                if (object && std::none_of(_retired_versions.begin(), _retired_versions.end(), [&](const auto &weak) { return weak.lock() == object; }))
+                    _retired_versions.emplace_back(object);
+        }
+        catch (...)
+        {
+            ++_retirement_tracking_failures; // Diagnostics cannot turn an already committed publication/eviction into failure.
+        }
+    }
+
+    AssetResidencyDiagnostics ResourceMgr::ResidencyDiagnostics() const
+    {
+        RequireOwner();
+        if (auto *application = Application::Instance())
+            application->WaitForPendingRenderFrame();
+        AssetResidencyDiagnostics diagnostics;
+        diagnostics._evicted_groups = _evicted_groups;
+        diagnostics._retirement_tracking_failures = _retirement_tracking_failures;
+        diagnostics._dirty_pin_failures = _dirty_pin_failures;
+        CpuPayloadContext cpu_context;
+        std::set<const GpuResource *> gpu_seen;
+        std::set<ObjectId> objects;
+        std::set<Guid> resident_owners;
+        for (const auto &entry : _asset_registry.QueryResident())
+        {
+            const auto record = _database.Find(entry._guid);
+            if (!record)
+                continue;
+            const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+            const auto pin = _asset_registry.QueryResidency(_asset_registry.FindHandle(owner));
+            const auto state = _asset_registry.FindHandle(owner).ReadState()._state;
+            const bool blocked = pin._pin_count != 0u || state != EAssetLoadState::kReady || _editor.EditState(owner).IsDirty();
+            if (resident_owners.insert(owner).second)
+            {
+                diagnostics._pin_count += pin._pin_count;
+                if (pin._pin_count)
+                    ++diagnostics._pinned_groups;
+                if (!blocked)
+                    ++diagnostics._evictable_groups;
+            }
+            auto object = entry._handle.ResolveMutableSnapshot();
+            if (!object || !objects.insert(object->ID()).second)
+                continue;
+            const auto bytes = MeasureResidency(object, cpu_context, gpu_seen);
+            diagnostics._cpu_payload_bytes += bytes._cpu;
+            diagnostics._gpu_payload_bytes += bytes._gpu;
+            diagnostics._unknown_cpu_payloads += bytes._unknown;
+            if (blocked)
+            {
+                diagnostics._blocked_cpu_payload_bytes += bytes._cpu;
+                diagnostics._blocked_gpu_payload_bytes += bytes._gpu;
+            }
+        }
+        diagnostics._resident_groups = resident_owners.size();
+        // These weak entries describe escaped concrete Objects, not GPU native fence-pending owners or physical residency.
+        for (const auto &weak : _retired_versions)
+            if (const auto object = weak.lock(); object && objects.insert(object->ID()).second)
+            {
+                const auto bytes = MeasureResidency(object, cpu_context, gpu_seen);
+                diagnostics._retired_cpu_payload_bytes += bytes._cpu;
+                diagnostics._retired_gpu_payload_bytes += bytes._gpu;
+            }
+        if (g_pGfxContext != nullptr)
+        {
+            const auto native = g_pGfxContext->QueryGpuMemorySnapshot(false);
+            diagnostics._rhi_telemetry_available = native._available;
+            for (const auto &memory_class : native._classes)
+            {
+                diagnostics._rhi_native_live_bytes += memory_class._live_bytes + memory_class._dedicated_bytes;
+                diagnostics._rhi_native_retiring_bytes += memory_class._retiring_bytes;
+            }
+            const auto pending = GpuResourceRegistry::Get().GetPendingStats();
+            diagnostics._rhi_pending_retire_count = pending._pending_retire_count;
+            GpuResourceInventorySummary inventory;
+            GpuResourceRegistry::Get().CaptureQuickSummary(inventory);
+            diagnostics._rhi_retiring_resource_count = inventory._retiring_count;
+        }
+        return diagnostics;
+    }
+
+    u64 ResourceMgr::EvictUnused() { return TrimResidency(true); }
+
+    u64 ResourceMgr::TrimResidency(bool force)
+    {
+        RequireOwner();
+        if (_is_shutting_down)
+            return 0u;
+        if (_is_notifying || _is_committing || _is_trimming)
+            throw std::logic_error("Asset trim requires a nonreentrant owner stable point");
+        struct TrimScope { bool &_active; ~TrimScope() { _active = false; } } trim_scope{_is_trimming};
+        _is_trimming = true;
+        const auto now = std::chrono::steady_clock::now();
+        struct Candidate { Guid _owner; std::chrono::steady_clock::time_point _unused; };
+        Vector<Candidate> candidates;
+        for (const auto &entry : _asset_registry.QueryResident())
+        {
+            const auto record = _database.Find(entry._guid);
+            if (!record || record->_sub_asset)
+                continue;
+            RefreshDirtyResidency(record->_guid);
+            const auto handle = _asset_registry.FindHandle(record->_guid);
+            if (handle.ReadState()._state != EAssetLoadState::kReady ||
+                _asset_registry.QueryResidency(handle)._pin_count || _editor.EditState(record->_guid).IsDirty())
+            {
+                _unused_since.erase(record->_guid);
+                continue;
+            }
+            const auto [unused, inserted] = _unused_since.try_emplace(record->_guid, now);
+            candidates.push_back({record->_guid, unused->second});
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
+        { return a._unused != b._unused ? a._unused < b._unused : a._owner < b._owner; });
+        const bool budget_enabled = _residency_budget._cpu_payload_budget_bytes != 0u || _residency_budget._gpu_payload_budget_bytes != 0u;
+        const bool grace_due = std::any_of(candidates.begin(), candidates.end(), [&](const auto &candidate)
+        { return std::chrono::duration<f64>(now - candidate._unused).count() >= _residency_budget._grace_seconds; });
+        if (candidates.empty() || (!force && !budget_enabled && !grace_due))
+        {
+            std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+            return 0u;
+        }
+        // Payload providers and concrete binding graphs obey their owner stable-point contract.
+        if (auto *application = Application::Instance())
+            application->WaitForPendingRenderFrame();
+        auto totals = ResidencyDiagnostics();
+        const auto pressure = [&]()
+        {
+            return (_residency_budget._cpu_payload_budget_bytes && totals._cpu_payload_bytes > _residency_budget._cpu_payload_budget_bytes) ||
+                   (_residency_budget._gpu_payload_budget_bytes && totals._gpu_payload_bytes > _residency_budget._gpu_payload_budget_bytes);
+        };
+        u64 evicted = 0u;
+        for (const auto &candidate : candidates)
+        {
+            if (_editor.EditState(candidate._owner).IsDirty())
+                continue;
+            const f64 seconds = std::chrono::duration<f64>(now - candidate._unused).count();
+            if (!force && !pressure())
+            {
+                const auto unused = _unused_since.find(candidate._owner);
+                if (unused == _unused_since.end() || unused->second != candidate._unused || seconds < _residency_budget._grace_seconds)
+                    continue; // A prior group's eviction observer may have acquired/released this group and cancelled its old timer.
+            }
+            auto group = _database.Children(candidate._owner);
+            group.push_back(candidate._owner);
+            auto result = _asset_registry.EvictGroup(group);
+            if (!result._success)
+                continue;
+            TrackRetired(result._retired);
+            _unused_since.erase(candidate._owner);
+            ++_evicted_groups;
+            ++evicted;
+            NotifyPublishedGroup(result._events);
+            result._retired.clear(); // Never destroy Objects under Registry gate; cascading dependencies wait for next owner tick.
+            totals = ResidencyDiagnostics();
+        }
+        std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+        return evicted;
     }
 }// namespace Ailu

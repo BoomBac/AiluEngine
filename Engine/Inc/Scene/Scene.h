@@ -262,7 +262,10 @@ namespace Ailu
             bool IsPlaying() const { return _is_playing; }
             bool IsSimulating() const { return _is_simulating; }
         private:
+            // Open scenes retain their editing instances and registered identities until ShutdownScenes; Play clones are not assets.
             Map<String, Ref<Scene>> _all_scene;
+            Map<String, AssetResidencyPin> _scene_asset_pins;
+            AssetResidencyPin _temporary_prefab_pin;
             u16 _scene_index = 0u;
             Scene *_p_current = nullptr;
             Scene *_runtime_scene = nullptr;

@@ -595,7 +595,7 @@ namespace Ailu::Editor
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "VFX asset metadata is not registered");
             if (registered_asset->_type != VfxAsset::StaticType())
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "asset_guid does not identify a VFX asset");
-            Ref<VfxAsset> loaded_asset = resources.Load<VfxAsset>(asset_guid);
+            Ref<VfxAsset> loaded_asset = resources.LoadSnapshot<VfxAsset>(asset_guid);
             if (loaded_asset == nullptr)
                 return AutomationResult::Fail("asset_pending", "VFX asset snapshot is not ready; retry preview creation");
             auto handle = resources.GetAssetHandle<VfxAsset>(asset_guid);

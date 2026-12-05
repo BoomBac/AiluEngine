@@ -496,9 +496,9 @@ namespace Ailu::Editor
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
-            _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
+            _skeleton_cone = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cone.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()) || !AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             return;
 

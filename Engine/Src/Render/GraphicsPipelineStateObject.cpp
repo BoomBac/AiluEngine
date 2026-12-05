@@ -192,7 +192,7 @@ namespace Ailu::Render
             if (shader_ref == nullptr && !IsRecipeAssetUri(recipe._logical_shader_uri))
                 return stale("shader reference");
             if (shader_ref == nullptr)
-                shader_ref = ResourceMgr::Get().Load<Shader>(recipe._logical_shader_uri);
+                shader_ref = ResourceMgr::Get().LoadSnapshot<Shader>(recipe._logical_shader_uri);
             auto *shader = shader_ref.get();
             if (shader == nullptr)
                 return stale("shader reference");
@@ -621,7 +621,7 @@ namespace Ailu::Render
                 {
                     auto shader_ref = ResourceMgr::Get().GetRef<ComputeShader>(recipe._logical_shader_uri);
                     if (shader_ref == nullptr && IsRecipeAssetUri(recipe._logical_shader_uri))
-                        shader_ref = ResourceMgr::Get().Load<ComputeShader>(recipe._logical_shader_uri);
+                        shader_ref = ResourceMgr::Get().LoadSnapshot<ComputeShader>(recipe._logical_shader_uri);
                     auto *shader = shader_ref.get();
                     if (shader == nullptr)
                         outcome = EOutcome::kStale;

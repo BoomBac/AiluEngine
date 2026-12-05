@@ -151,7 +151,7 @@ namespace
         auto compute = MakeRef<ComputeShader>();
         const u64 compute_bytes = 2u * ComputeShader::kCBufferSize;
         Check(compute->GetCpuPayloadUsage()._used_bytes == compute_bytes, "Compute CPU constant arrays are counted");
-        auto compiled_compute = ResourceMgr::Get().Load<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
+        auto compiled_compute = ResourceMgr::Get().LoadSnapshot<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
         Check(compiled_compute != nullptr && compiled_compute->GetCpuPayloadUsage()._used_bytes > compute_bytes,
               "DX12 Compute payload includes compiled bytecode and root-signature bytes");
         auto material = Material::CreateStandard("TelemetryMaterialPayload");

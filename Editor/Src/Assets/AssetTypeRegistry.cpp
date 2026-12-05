@@ -319,7 +319,7 @@ namespace Ailu
                 _icon_cache[cache_type] = nullptr;
                 return nullptr;
             }
-            Ref<Render::Texture2D> icon = ResourceMgr::Get().Load<Render::Texture2D>(icon_path);
+            Ref<Render::Texture2D> icon = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(icon_path);
             _icon_cache[cache_type] = icon;
             return icon.get();
         }

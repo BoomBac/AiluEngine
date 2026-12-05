@@ -282,7 +282,7 @@ return script
                 }
                 if (component_type == "Ailu.ECS.ScriptComponent")
                 {
-                    if (ResourceMgr::Get().Load<ScriptAsset>(guid) == nullptr)
+                    if (ResourceMgr::Get().LoadSnapshot<ScriptAsset>(guid) == nullptr)
                     {
                         error = std::format("script asset {} could not be loaded", guid.ToString());
                         return false;
@@ -291,7 +291,7 @@ return script
                 }
                 if (component_type == "Ailu.ECS.SpriteRendererComponent" && property_path == "_sprite_guid")
                 {
-                    if (ResourceMgr::Get().Load<Render::Sprite>(guid) == nullptr)
+                    if (ResourceMgr::Get().LoadSnapshot<Render::Sprite>(guid) == nullptr)
                     {
                         error = std::format("sprite asset {} could not be loaded", guid.ToString());
                         return false;
@@ -300,7 +300,7 @@ return script
                 }
                 if (component_type == "Ailu.ECS.SpriteRendererComponent" && property_path == "_material_guid")
                 {
-                    if (ResourceMgr::Get().Load<Render::Material>(guid) == nullptr)
+                    if (ResourceMgr::Get().LoadSnapshot<Render::Material>(guid) == nullptr)
                     {
                         error = std::format("material asset {} could not be loaded", guid.ToString());
                         return false;
@@ -1201,7 +1201,7 @@ return script
                 if (!spec._texture_guid.empty())
                 {
                     const Guid guid(spec._texture_guid);
-                    if (guid.IsEmpty() || !guid.IsValid() || ResourceMgr::Get().Load<Texture2D>(guid) == nullptr)
+                    if (guid.IsEmpty() || !guid.IsValid() || ResourceMgr::Get().LoadSnapshot<Texture2D>(guid) == nullptr)
                     {
                         error = std::format("texture guid '{}' could not be loaded", spec._texture_guid);
                         return false;
@@ -1226,7 +1226,7 @@ return script
                         return false;
                     }
                     const Guid guid(it->second);
-                    if (!guid.IsValid() || ResourceMgr::Get().Load<Texture2D>(guid) == nullptr)
+                    if (!guid.IsValid() || ResourceMgr::Get().LoadSnapshot<Texture2D>(guid) == nullptr)
                     {
                         error = std::format("texture reference '{}' is not a Texture2D asset", reference);
                         return false;
@@ -1234,7 +1234,7 @@ return script
                     out_guid = it->second;
                     return true;
                 }
-                Ref<Texture2D> texture = ResourceMgr::Get().Load<Texture2D>(reference);
+                Ref<Texture2D> texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(reference);
                 if (texture == nullptr)
                 {
                     error = std::format("texture '{}' could not be loaded", reference);
@@ -1613,7 +1613,7 @@ return script
                             return false;
                         }
                         const Guid guid(texture_guid);
-                        Ref<Texture2D> texture = ResourceMgr::Get().Load<Texture2D>(guid);
+                        Ref<Texture2D> texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(guid);
                         if (texture == nullptr)
                         {
                             error = std::format("texture '{}' could not be loaded", texture_guid);
@@ -1621,7 +1621,7 @@ return script
                             return false;
                         }
                         auto sprite = MakeRef<Render::Sprite>(UriStem(spec._asset_path));
-                        sprite->_texture.Set(guid, texture);
+                        sprite->SetTexture(guid, texture);
                         sprite->_pivot = spec._pivot;
                         sprite->_uv_rect = spec._uv_rect;
                         sprite->_size = spec._size;
@@ -1646,7 +1646,7 @@ return script
                         Ref<Render::Material> material;
                         if (!spec._shader_path.empty())
                         {
-                            Ref<Render::Shader> shader = ResourceMgr::Get().Load<Render::Shader>(spec._shader_path);
+                            Ref<Render::Shader> shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(spec._shader_path);
                             if (shader == nullptr)
                             {
                                 error = std::format("shader '{}' could not be loaded", spec._shader_path);
@@ -2226,11 +2226,11 @@ return script
                 if (const auto guid_it = arguments.find("texture_guid"); guid_it != arguments.end())
                 {
                     texture_guid = Guid(guid_it->second.AsString());
-                    texture = ResourceMgr::Get().Load<Texture2D>(texture_guid);
+                    texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(texture_guid);
                 }
                 else if (const auto path_it2 = arguments.find("texture_path"); path_it2 != arguments.end())
                 {
-                    texture = ResourceMgr::Get().Load<Texture2D>(path_it2->second.AsString());
+                    texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(path_it2->second.AsString());
                     if (texture != nullptr)
                         texture_guid = ResourceMgr::Get().GetAssetGuid(texture.get());
                 }
@@ -2238,7 +2238,7 @@ return script
                     return AutomationResult::Fail(AutomationErrors::kAssetReferenceMissing,
                                                   "texture_guid or texture_path must resolve to a Texture2D asset");
                 auto sprite = MakeRef<Render::Sprite>(name);
-                sprite->_texture.Set(texture_guid, texture);
+                sprite->SetTexture(texture_guid, texture);
                 if (const auto size_it = arguments.find("size"); size_it != arguments.end())
                 {
                     if (!size_it->second.IsNumber() || size_it->second.AsFloat() <= 0.0)
@@ -2280,7 +2280,7 @@ return script
                 Ref<Render::Material> material;
                 if (const auto shader_it = arguments.find("shader_path"); shader_it != arguments.end())
                 {
-                    Ref<Render::Shader> shader = ResourceMgr::Get().Load<Render::Shader>(shader_it->second.AsString());
+                    Ref<Render::Shader> shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(shader_it->second.AsString());
                     if (shader == nullptr)
                         return AutomationResult::Fail(AutomationErrors::kAssetReferenceMissing,
                                                       "shader_path could not be loaded");
@@ -2549,13 +2549,13 @@ return script
                     header._guid != asset->_guid.ToString() || NormalizeTypeName(header._asset_type) != AssetTypeName(asset))
                     return AutomationResult::Fail(AutomationErrors::kAssetConflict,
                                                   "Script document identity differs from its registered asset; no changes were made");
-                if (ResourceMgr::Get().Load<ScriptAsset>(asset_path) == nullptr)
+                if (ResourceMgr::Get().LoadSnapshot<ScriptAsset>(asset_path) == nullptr)
                     return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script asset could not be loaded; no changes were made");
                 asset = ResourceMgr::Get().Database().Find(asset_path);
                 if (!asset)
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Script asset is unavailable after loading");
             }
-            const auto script = ResourceMgr::Get().Load<ScriptAsset>(asset->_guid);
+            const auto script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(asset->_guid);
             if (script == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetConflict, "asset is not a ScriptAsset");
             if (script->SourceFile().empty())

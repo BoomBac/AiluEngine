@@ -6,8 +6,9 @@
 > Delivery: Windows x64 / 现有 RHI；Editor、Player、CPU-only Build Tool。
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
-当前交接入口：[M3 已验收交接](handoff-m3-accepted-2026-12-05.md)；[恢复 M3 上下文 / 新会话授权继续 M4 的提示词](resume-prompts.md)。旧 M2 交接仅保留历史。
-M2 代码 checkpoint 为 b57273c2。用户授权的 M3 已独立验收 PASS；本地代码 31b5ffaa。当前验收见 [M3 报告](m3-validation.md) 和 progress.md。明确停在 M3，不进入 M4、不推送。
+当前状态：**M4 独立验收 PASS，停在 M4**；实现/证据/限制见 [M4 报告](m4-validation.md)、m4-residency-eviction.md 和 progress.md。
+M2 代码 checkpoint b57273c2、M3 代码31b5ffaa 保留；M3 交接和 resume-prompts.md 是历史恢复入口，不代表当前能力或新的阶段授权。
+当前 M4 本地 checkpoint 身份见 progress.md / M4 报告。未推送；M5+ 未读取/实施，需新的明确授权。
 
 ## Purpose
 

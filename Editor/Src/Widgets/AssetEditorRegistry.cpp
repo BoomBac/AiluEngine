@@ -72,7 +72,7 @@ namespace Ailu
 
             RegisterOpenHandler(PrefabAssetDocument::StaticType(), [](const Guid &guid)
             {
-                auto prefab = ResourceMgr::Get().Load<PrefabAssetDocument>(guid);
+                auto prefab = ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(guid);
                 if (prefab == nullptr)
                     return;
 
@@ -91,7 +91,7 @@ namespace Ailu
 
             RegisterOpenHandler(ScriptAsset::StaticType(), [](const Guid &guid)
             {
-                auto script = ResourceMgr::Get().Load<ScriptAsset>(guid);
+                auto script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(guid);
                 if (script == nullptr)
                     return;
                 const WString script_sys_path = ResourceMgr::GetResSysPath(script->SourceFile());

@@ -1,6 +1,7 @@
 #pragma once
 #include "Framework/Common/Path.h"
 #include "AssetArtifact.h"
+#include "Assets/AssetResidency.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include <optional>
@@ -81,6 +82,7 @@ namespace Ailu
     struct AILU_API AssetLoadResult
     {
         Ref<Object> _object;
+        Ref<AssetVersionResidency> _residency;
         Guid _document_guid = Guid::EmptyGuid();
         String _document_type;
         String _name;

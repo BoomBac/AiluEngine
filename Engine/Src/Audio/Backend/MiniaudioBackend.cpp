@@ -142,7 +142,7 @@ namespace Ailu
             asset_path = resources->GuidToAssetPath(create_info._clip);
             if (!clip && !asset_path.empty())
             {
-                clip = resources->Load<AudioClip>(create_info._clip);
+                clip = resources->LoadSnapshot<AudioClip>(create_info._clip);
             }
         }
         if (!clip)

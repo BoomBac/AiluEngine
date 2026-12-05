@@ -185,7 +185,7 @@ namespace Ailu
                 {
                     return false;
                 }
-                if (!ResourceMgr::Get().Load<AudioClip>(asset))
+                if (!ResourceMgr::Get().LoadSnapshot<AudioClip>(asset))
                     return false;
 
                 if (s_audio_preview_handle.IsValid())

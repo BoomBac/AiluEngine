@@ -115,7 +115,11 @@ late cancelled/replaced/unmounted completions cannot authorize publication. Moun
 before removing project storage, and shutdown stops requests/notifications before worker drain and the existing render/fence release sequence.
 
 Registry `_current` remains the sole system-level asset cache. Loader candidates/waiter results are exact temporary versions, not another current pool.
-`Ref` remains a concrete-version strong snapshot; RAII residency pins and automatic eviction are not implemented.
+`Ref` remains a concrete-version strong snapshot. `AssetRef` adds owner-group RAII residency demand, with standard-heap atomic controls independent of Registry lifetime.
+Only the owner creates a new identity pin or requests IO; workers may copy/release an existing pin without calling Registry. Required pins and exact snapshots follow
+concrete Object versions through cancellation/publication/reload/retirement. Owner stable-point trim observes demand and clears groups atomically outside notifications;
+it joins old CPU render readers but never equates that join, upload submission or cache eviction with GPU fence completion.
+BeginShutdown rejects new pins and inactivates controls before draining/clearing; escaped late destructors touch only their still-owned control record.
 M3 retains normal multithread rendering, Graphics Jobs and async native PSO compilation; background asset tasks do not change their ownership or disable them.
 Registry handle/group reads use a shared lifetime read gate. `CommitGroup` and metadata-only batches install their complete changes under that gate; retired
 Refs and notifications leave the gate before callbacks/destructors run. ResourceMgr stages affected Catalog nodes on the owner before Registry installation,

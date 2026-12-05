@@ -526,6 +526,8 @@ namespace Ailu::Render
 		_bone_indices.clear();
 		_previous_vertices.clear();
         _skeleton_asset.Clear();
+        _runtime_skeleton.reset();
+        _skeleton_guid = Guid::EmptyGuid();
 	}
 
 	void SkeletonMesh::SetBoneWeights(std::span<const Vector4f> bone_weights)
@@ -580,9 +582,10 @@ namespace Ailu::Render
 	                                             Vector<Matrix4x4f> &out_palette) const
 	{
 		out_palette.clear();
-		if (!_skeleton_asset.IsResolved())
+		const auto skeleton_asset = SkeletonSnapshot();
+		if (!skeleton_asset)
 			return;
-		const Skeleton &skeleton = _skeleton_asset->GetSkeleton();
+		const Skeleton &skeleton = skeleton_asset->GetSkeleton();
 		if (global_pose_palette.size() != skeleton.JointNum())
 			return;
 		out_palette.resize(skeleton.JointNum());
@@ -597,9 +600,10 @@ namespace Ailu::Render
 	                                                 Vector<Vector3f> &out_positions) const
 	{
 		out_positions.clear();
-		if (!_skeleton_asset.IsResolved())
+		const auto skeleton_asset = SkeletonSnapshot();
+		if (!skeleton_asset)
 			return;
-		const Skeleton &skeleton = _skeleton_asset->GetSkeleton();
+		const Skeleton &skeleton = skeleton_asset->GetSkeleton();
 		if (global_pose_palette.size() != skeleton.JointNum())
 			return;
 		out_positions.resize(skeleton.JointNum());

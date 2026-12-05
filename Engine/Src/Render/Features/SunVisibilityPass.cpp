@@ -36,8 +36,9 @@ namespace Ailu::Render
     SunVisibilityPass::SunVisibilityPass()
     {
         _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/sun_visibility.alasset");
+        const auto shader_snapshot = _shader.Get();
         if (_shader != nullptr)
-            _kernel = _shader->FindKernel("SunVisibility");
+            _kernel = shader_snapshot->FindKernel("SunVisibility");
     }
 
     RenderTexture *SunVisibilityPass::GetOutput(const Camera &camera) const
@@ -97,12 +98,13 @@ namespace Ailu::Render
             }, [this, depth, output, camera_id, frame_index, tan_half_fov_y, depth_tex_width, depth_tex_height]
                (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
             {
-                _shader->SetFloat(kTanHalfFovYPropertyId, tan_half_fov_y);
-                _shader->SetFloat(kDepthTexWidthPropertyId, depth_tex_width);
-                _shader->SetFloat(kDepthTexHeightPropertyId, depth_tex_height);
-                _shader->SetTexture(_kernel, kCameraDepthTexturePropertyId, graph.Resolve<Texture>(depth));
-                _shader->SetTexture(_kernel, kSunVisibilityPropertyId, graph.Resolve<Texture>(*output));
-                cmd->Dispatch(_shader.get(), _kernel, 1u, 1u, 1u);
+                const auto shader_snapshot = _shader.Get();
+                shader_snapshot->SetFloat(kTanHalfFovYPropertyId, tan_half_fov_y);
+                shader_snapshot->SetFloat(kDepthTexWidthPropertyId, depth_tex_width);
+                shader_snapshot->SetFloat(kDepthTexHeightPropertyId, depth_tex_height);
+                shader_snapshot->SetTexture(_kernel, kCameraDepthTexturePropertyId, graph.Resolve<Texture>(depth));
+                shader_snapshot->SetTexture(_kernel, kSunVisibilityPropertyId, graph.Resolve<Texture>(*output));
+                cmd->Dispatch(shader_snapshot.get(), _kernel, 1u, 1u, 1u);
                 if (const auto state_it = _camera_states.find(camera_id); state_it != _camera_states.end())
                 {
                     state_it->second._last_render_frame = frame_index;

@@ -10,6 +10,11 @@
 
 AssetRef.h/.cpp、AssetRegistry、M3 AssetLoader、SmartPtr/Object、Mesh/Material/Texture/Shader、ECS Component、Animation/UI/Audio/Script、Editor preview/edit session、GraphicsContext、FrameSlot、RHI resource retirement、现有 memory tracking。读 M0 consumer 清单。
 
+## Architecture Constraints / Target Outcome / Milestones
+
+Catalog 保持 owner-only metadata 权威，Registry current 保持唯一系统级 current 强缓存。沿用 M3 loader/commit 和 RHI fence retirement；禁止 use_count 推断需求、worker 新建 pin 或关闭正常并发。
+唯一当前 milestone 为 M4；目标是下方六项独立 AC 全部通过。实现顺序与已完成结果见本文件及 m4-validation.md；不进入后续阶段。
+
 ## Design / Implementation
 
 ### 1. 四种引用（硬契约）
@@ -71,13 +76,53 @@ OnDemand 依赖仅在使用时 Acquire 并保持到使用结束，不把整个 B
 
 ## Validation / Acceptance Criteria
 
-- [ ] copy/move/reset/self-assignment/容器迁移/late destruction 单元测试：pin 精确，无下溢，旧 generation 不影响新 slot；Handle 不持 pin，Resolve 不隐式 IO；非资产直接 Ref 生命周期正确。
-- [ ] A/B 共享 Mesh/Material/Texture：释放 A 后 B 可正常渲染；释放最后一个 pin，grace 到期/强制 trim 后 cache Unloaded、GUID/Handle/child locator 仍有效；再次加载正常且 revision 单调。
-- [ ] Material V1 snapshot 跨 reload V2 与 Evict：V1 绑定 Shader/Texture 仍合法，旧依赖 pin/Ref 直到 V1 使用结束；Required DAG 可级联回收；OnDemand 不误 pin；alias/child 单独 pin 保持 owner group。
-- [ ] Dirty/edit/explicit keep、in-flight/reload/cancel 与 trim 竞态：均不会错误驱逐；budget 不可达时统计 blocked 而非伪成功。
-- [ ] 实际 GPU fixture 执行加载→提交帧→Evict→下一帧→fence 完成：无 UAF/debug-layer 错误，逻辑 resident count 下降、Ref 释放后 CPU live payload 下降、GPU pending retire drain 后 live allocation 回落；allocator reserved page 可保留，不能把 reserved 不降误判为 leak。
-- [ ] 20 次反复加载/驱逐，等待稳定/retirement drain 后无单调增长 live object/payload；测试 dirty save、project remount、shutdown；build-debug PASS。
+- [x] copy/move/reset/self-assignment/容器迁移/late destruction 单元测试：pin 精确，无下溢，旧 generation 不影响新 slot；Handle 不持 pin，Resolve 不隐式 IO；非资产直接 Ref 生命周期正确。
+- [x] A/B 共享 Mesh/Material/Texture：释放 A 后 B 可正常渲染；释放最后一个 pin，grace 到期/强制 trim 后 cache Unloaded、GUID/Handle/child locator 仍有效；再次加载正常且 revision 单调。
+- [x] Material V1 snapshot 跨 reload V2 与 Evict：V1 绑定 Shader/Texture 仍合法，旧依赖 pin/Ref 直到 V1 使用结束；Required DAG 可级联回收；OnDemand 不误 pin；alias/child 单独 pin 保持 owner group。
+- [x] Dirty/edit/explicit keep、in-flight/reload/cancel 与 trim 竞态：均不会错误驱逐；budget 不可达时统计 blocked 而非伪成功。
+- [x] 实际 GPU fixture 执行加载→提交帧→Evict→下一帧→fence 完成：无 UAF/debug-layer 错误，逻辑 resident count 下降、Ref 释放后 CPU live payload 下降、GPU pending retire drain 后 live allocation 回落；allocator reserved page 可保留，不能把 reserved 不降误判为 leak。
+- [x] 20 次反复加载/驱逐，等待稳定/retirement drain 后无单调增长 live object/payload；测试 dirty save、project remount、shutdown；build-debug PASS。
 
 ## Outcomes / Next
 
-资产驻留和具体版本生命期独立。M5 复用该 API 分离 Scene asset；不得在场景层重复维护 resource pin count。
+M4 六项独立验收通过。资产驻留与具体版本生命期分离；本次交付停在 M4，不读取或进入 M5，不推送。详细证据、失败历史和限制见 m4-validation.md。
+
+## Current Milestone / Progress — 2026-12-05
+
+M4 only is authorized. M3 code31b5ffaa / identity e67b4185 are ancestors of resumed HEAD424471d0; no subsequent committed source drift.
+Only local isolation presets were dirty. No M5+ content was read. M4 acceptance is PASS; local checkpoint identity is recorded in progress.md / m4-validation.md after saving.
+
+Implementation order (all belong to this independently accepted milestone):
+1. Standard-allocated owner-group control + RAII pin/AssetRef, identity-preserving atomic group eviction.
+2. Facade canonical Acquire, in-flight demand and concrete-version Required dependency pins; dirty/edit/keep protection.
+3. M0 consumer migration: registered residency versus explicitly owned procedural/exact versions; no temporary raw AssetRef helpers.
+4. Owner stable-point grace/ordered payload-budget trim and truthful blocked/retired diagnostics, existing CPU join and RHI fence retirement.
+5. Focused CPU/regression checks, full build-debug, real GPU frame/retirement and20-cycle checks plus necessary native business regression.
+6. Review diff/architecture, record new source/binary/evidence identities, local checkpoint; STOP AFTER M4, no push.
+
+Parallel file ownership: core agent owns AssetResidency/AssetRef/AssetRegistry; consumer agent owns runtime/Editor consumers;
+validation agent owns Test/CMake and new F-root runner/baseline artifacts; root owns ResourceMgr/AssetLoader/AssetEditor/Object and documents.
+Public pin/Acquire/eviction interfaces are agreed before dependent edits. One build/deploy owner; no native process holding task DLL during build.
+
+## Decision Log
+
+- Registry owns the sole registered-current cache. Facade resolves child/alias to Catalog canonical owner before obtaining its group pin.
+- New pin control is standard heap storage independent of engine allocator/Registry lifetime; late copies/destructors never call the system.
+- Required pins travel with the concrete Object version (including retired snapshots), never a slot-only sidecar; no self-group pin.
+- Load returns AssetRef; explicit LoadSnapshot exact-Ref calls use the same M3 loading path. Persistent consumers acquire residency or document fixed-version ownership.
+- Grace begins at owner observation of zero demand; manual trim skips grace only, never demand/loading/dirty safety.
+
+## Surprises & Discoveries
+
+- Ordinary sandbox git status/diff reports 'must be run in a work tree'; expanded-permission checks are valid and showed only local presets.
+- At resume M3 AssetRef had weak unregistered fallback and temporary raw helpers; replacing both required consumer migration, not only a counter.
+
+## Validation
+
+PASS all six original criteria above; per-criterion evidence is in m4-validation.md. Debug06 + sealed25/25, actual GPU20cycles/110frames, current Editor cold/hot and strict package/actual Player pass. Source/binary identities and failed/superseded attempts are preserved.
+M3 baseline538 files were frozen before working-output replacement; M3 PASS is never substituted for new M4 evidence. Final aggregation/checkpoint: new F-root final-native-acceptance.json.
+
+## Known Follow-ups / Resume Protocol
+
+Read README/progress/current M4 plus current source/diff. Preserve every failed attempt and M3 limitations. Do not read or implement M5+.
+No performance/process-memory/physical-residency/global leak-free inference. Stop after M4 acceptance/checkpoint, without push.

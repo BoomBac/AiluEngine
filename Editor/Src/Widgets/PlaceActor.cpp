@@ -238,7 +238,7 @@ namespace Ailu
                 {
                     entry._mesh = ResourceMgr::Get().GetRef<Render::Mesh>(entry._asset_path);
                     if (entry._mesh == nullptr)
-                        entry._mesh = ResourceMgr::Get().Load<Render::Mesh>(entry._asset_path);
+                        entry._mesh = ResourceMgr::Get().LoadSnapshot<Render::Mesh>(entry._asset_path);
                 }
                 if (entry._asset.IsEmpty())
                 {

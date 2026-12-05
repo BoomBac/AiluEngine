@@ -1148,15 +1148,16 @@ namespace
     bool TestAssetRefStates()
     {
         AssetRegistry registry;
-        AssetReferenceRuntime::SetHandleResolver([&registry](const Guid &guid)
+        AssetReferenceRuntime::SetBindingResolver([&registry](const Guid &guid, EAssetPinReason reason)
         {
-            return registry.GetOrCreateHandle<Object>(guid);
+            const auto handle = registry.GetOrCreateHandle<Object>(guid);
+            return AssetReferenceBinding{guid, handle, registry.AcquirePin(handle, reason)};
         });
 
         AssetRef<Object> reference;
         if (reference.IsAssigned() || reference.IsResolved() || reference.IsMissing())
         {
-            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
             return false;
         }
 
@@ -1164,7 +1165,7 @@ namespace
         reference.SetGuid(guid);
         if (!reference.IsAssigned() || reference.IsResolved() || !reference.IsMissing() || reference.GetGuid() != guid)
         {
-            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
             return false;
         }
 
@@ -1172,34 +1173,34 @@ namespace
         const AssetHandle<Object> handle = registry.GetOrCreateHandle<Object>(guid);
         if (!registry.Publish(handle, object, {}))
         {
-            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
             return false;
         }
         if (!reference.IsAssigned() || !reference.IsResolved() || reference.IsMissing() || reference.Get() != object)
         {
-            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
             return false;
         }
 
         AssetRef<Object> transient_reference;
         Ref<Object> transient_object = MakeRef<Object>("Transient");
-        transient_reference = transient_object;
-        if (!transient_reference.IsResolved())
+        transient_reference.Set(Guid::EmptyGuid(), transient_object);
+        if (transient_reference.IsResolved() || transient_reference.IsAssigned())
         {
-            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
             return false;
         }
         transient_object.reset();
         if (transient_reference.IsResolved())
         {
-            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
             return false;
         }
 
         reference.Clear();
         const bool result = !reference.IsAssigned() && !reference.IsResolved() && !reference.IsMissing() &&
                             reference.Get() == nullptr;
-        AssetReferenceRuntime::SetHandleResolver({});
+        AssetReferenceRuntime::SetBindingResolver({});
         return result;
     }
 

@@ -184,7 +184,7 @@ namespace Ailu
         component._p_mesh.reset();
         if (resources && !component._mesh_guid.IsEmpty())
         {
-            resources->Load<Render::SkeletonMesh>(component._mesh_guid);
+            resources->LoadSnapshot<Render::SkeletonMesh>(component._mesh_guid);
             component._p_mesh = resources->GetRef<Render::SkeletonMesh>(component._mesh_guid);
         }
         component._transformed_aabbs.resize(component._p_mesh ? component._p_mesh->SubmeshCount() + 1u : 0u);
@@ -200,7 +200,7 @@ namespace Ailu
             Ref<Render::Material> material;
             if (resources && !guid.IsEmpty())
             {
-                resources->Load<Render::Material>(guid);
+                resources->LoadSnapshot<Render::Material>(guid);
                 material = resources->GetRef<Render::Material>(guid);
             }
             if (!material && resources && component._p_mesh && slot <= std::numeric_limits<u16>::max())

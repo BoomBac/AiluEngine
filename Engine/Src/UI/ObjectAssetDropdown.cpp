@@ -202,7 +202,7 @@ namespace Ailu
                 _selected_guid = entry._guid;
                 return;
             }
-            const Ref<Object> object = ResourceMgr::Get().Load<Object>(entry._guid);
+            const Ref<Object> object = ResourceMgr::Get().LoadSnapshot<Object>(entry._guid);
             _selected_guid = entry._guid;
             if (notify)
             {
@@ -319,9 +319,9 @@ namespace Ailu
                     .Size({0.0f, kItemHeight}).Margin(Padding(6.0f));
                 return row;
             }
-            if (Render::Texture *preview = GetPreviewTexture(entry); preview != nullptr)
+            if (const auto preview = GetPreviewTexture(entry); preview != nullptr)
             {
-                auto *image = row->AddChild<Image>(preview);
+                auto *image = row->AddChild<Image>(preview.get());
                 image->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed)
                     .Size({kPreviewSize, kPreviewSize}).Margin({4.0f, 2.0f, 6.0f, 2.0f});
             }
@@ -332,18 +332,19 @@ namespace Ailu
             return row;
         }
 
-        Render::Texture *ObjectAssetDropdown::GetPreviewTexture(Entry &entry) const
+        Ref<Render::Texture> ObjectAssetDropdown::GetPreviewTexture(Entry &entry) const
         {
             const Ref<Object> object = ResourceMgr::Get().GetRef<Object>(entry._guid);
             if (auto *sprite = dynamic_cast<Render::Sprite *>(object.get()); sprite != nullptr)
             {
-                return sprite->_texture.get();
+                return sprite->Texture();
             }
             if (auto *preview = dynamic_cast<Render::Texture *>(object.get()); preview != nullptr)
             {
-                return preview;
+                return std::dynamic_pointer_cast<Render::Texture>(object);
             }
-            return s_asset_icon_provider ? s_asset_icon_provider(entry._guid, entry._record._type, object) : nullptr;
+            auto *preview = s_asset_icon_provider ? s_asset_icon_provider(entry._guid, entry._record._type, object) : nullptr;
+            return preview ? std::dynamic_pointer_cast<Render::Texture>(preview->SharedFromThis()) : nullptr;
         }
     }// namespace UI
 }// namespace Ailu

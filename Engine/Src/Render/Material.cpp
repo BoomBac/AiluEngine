@@ -28,7 +28,9 @@ namespace Ailu::Render
         return usage;
     }
 
-    Material::Material(Shader *shader, String name) : _p_shader(shader)
+    Material::Material(Shader *shader, String name) : Material(shader, std::move(name), true) {}
+
+    Material::Material(Shader *shader, String name, bool acquire_residency) : _p_shader(shader)
     {
         //AL_ASSERT(s_total_material_num < RenderConstants::kMaxMaterialDataCount);
         _name = name;
@@ -39,12 +41,14 @@ namespace Ailu::Render
         if (!shader_guid.IsEmpty())
         {
             _shader_guid = shader_guid;
-            UpdateShaderHandle();
+            UpdateShaderHandle(acquire_residency);
         }
         else
         {
             _shader_guid = Guid::EmptyGuid();
             _shader_handle = {};
+            _shader_pin.Reset();
+            _shader_pin_guid = Guid::EmptyGuid();
         }
         if (_p_active_shader != nullptr)
         {
@@ -67,6 +71,7 @@ namespace Ailu::Render
     {
         if (this == &other)
             return *this;
+        MoveAssetResidency(other);
         _asset_registry_lifetime = std::move(other._asset_registry_lifetime);
         _resolved_publication_epoch = other._resolved_publication_epoch;
         if (_p_active_shader != nullptr)
@@ -83,8 +88,12 @@ namespace Ailu::Render
         }
         _shader_guid = other._shader_guid;
         _shader_handle = other._shader_handle;
+        _shader_pin = std::move(other._shader_pin);
+        _shader_pin_guid = other._shader_pin_guid;
         _texture_guids = std::move(other._texture_guids);
         _texture_handles_by_id = std::move(other._texture_handles_by_id);
+        _texture_pins = std::move(other._texture_pins);
+        _texture_pin_guids = std::move(other._texture_pin_guids);
         _standard_pass_index = other._standard_pass_index;
         _render_queue = other._render_queue;
         _mat_cbuf_per_pass_size = other._mat_cbuf_per_pass_size;
@@ -122,8 +131,9 @@ namespace Ailu::Render
         return *this;
     }
 
-    Material::Material(const Material &other) : Material(other._p_shader, other._name)
+    Material::Material(const Material &other) : Material(other._p_shader, other._name, false)
     {
+        CopyAssetResidency(other);
         if (_p_active_shader != other._p_active_shader)
         {
             if (_p_active_shader != nullptr)
@@ -137,8 +147,12 @@ namespace Ailu::Render
         _active_shader_ref = other._active_shader_ref;
         _shader_guid = other._shader_guid;
         _shader_handle = other._shader_handle;
+        _shader_pin = other._shader_pin;
+        _shader_pin_guid = other._shader_pin_guid;
         _texture_guids = other._texture_guids;
         _texture_handles_by_id = other._texture_handles_by_id;
+        _texture_pins = other._texture_pins;
+        _texture_pin_guids = other._texture_pin_guids;
         _standard_pass_index = other._standard_pass_index;
         _render_queue = other._render_queue;
         _mat_cbuf_per_pass_size = other._mat_cbuf_per_pass_size;
@@ -181,8 +195,12 @@ namespace Ailu::Render
         }
         _shader_guid = other._shader_guid;
         _shader_handle = other._shader_handle;
+        _shader_pin = std::move(other._shader_pin);
+        _shader_pin_guid = other._shader_pin_guid;
         _texture_guids = std::move(other._texture_guids);
         _texture_handles_by_id = std::move(other._texture_handles_by_id);
+        _texture_pins = std::move(other._texture_pins);
+        _texture_pin_guids = std::move(other._texture_pin_guids);
         _standard_pass_index = other._standard_pass_index;
         _render_queue = other._render_queue;
         _mat_cbuf_per_pass_size = other._mat_cbuf_per_pass_size;
@@ -209,6 +227,7 @@ namespace Ailu::Render
         _property_data_version = other._property_data_version;
         _resource_binding_version = other._resource_binding_version;
         _draw_state_version = other._draw_state_version;
+        MoveAssetResidency(other);
         _asset_registry_lifetime = std::move(other._asset_registry_lifetime);
         _resolved_publication_epoch = other._resolved_publication_epoch;
         _asset_reference_version.store(other._asset_reference_version.load(std::memory_order_relaxed),
@@ -230,31 +249,81 @@ namespace Ailu::Render
         --s_total_material_num;
     }
 
+    void Material::ValidateAssetBinding(const Guid &guid, const Object *exact) const
+    {
+        if (guid.IsEmpty() && exact == nullptr)
+            return;
+        auto *resources = ResourceMgr::TryGet();
+        if (resources && resources->Database().IsOwnerThread())
+            resources->ValidateResidencyBinding(*this, guid, exact);
+    }
+
     void Material::CaptureRegistryLifetime()
     {
         _asset_registry_lifetime = ResourceMgr::Get().GetAssetRegistry().GetLifetime();
     }
 
-    void Material::UpdateShaderHandle()
+    void Material::UpdateShaderHandle(bool acquire_residency)
     {
         CaptureRegistryLifetime();
         MarkAssetReferencesDirty();
-        _shader_handle = _shader_guid.IsEmpty() ? AssetHandle<Shader>{}
-                                                : ResourceMgr::Get().GetAssetHandle<Shader>(_shader_guid);
+        auto &resources = ResourceMgr::Get();
+        const bool same_identity = _shader_pin_guid == _shader_guid;
+        if (_shader_guid.IsEmpty())
+        {
+            _shader_handle = {};
+            _shader_pin.Reset();
+            _shader_pin_guid = Guid::EmptyGuid();
+            return;
+        }
+        if (acquire_residency && (!same_identity || !_shader_pin))
+        {
+            // New persistent binding demand is owner-only. Recording workers only copy existing demand or use exact draw snapshots.
+            if (!resources.Database().IsOwnerThread())
+            {
+                // A transient worker-created material owns this exact Shader; it cannot create or follow a new persistent demand.
+                _shader_pin.Reset();
+                _shader_pin_guid = Guid::EmptyGuid();
+                _shader_handle = {};
+                return;
+            }
+            _shader_pin = resources.PinAsset(_shader_guid, EAssetPinReason::kDependency);
+            _shader_pin_guid = _shader_guid;
+        }
+        if (!same_identity || !_shader_handle.IsValid())
+            _shader_handle = resources.GetAssetHandle<Shader>(_shader_guid);
     }
 
-    void Material::UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid)
+    void Material::UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid, bool mark_changed)
     {
         CaptureRegistryLifetime();
-        MarkAssetReferencesDirty();
+        if (mark_changed)
+            MarkAssetReferencesDirty();
         if (guid.IsEmpty())
         {
             _texture_handles_by_id.erase(property_id);
+            _texture_pins.erase(property_id);
+            _texture_pin_guids.erase(property_id);
+            return;
         }
-        else
+        auto &resources = ResourceMgr::Get();
+        const auto previous = _texture_pin_guids.find(property_id);
+        const bool same_identity = previous != _texture_pin_guids.end() && previous->second == guid;
+        if (!same_identity || !_texture_pins.contains(property_id) || !_texture_pins.at(property_id))
         {
-            _texture_handles_by_id[property_id] = ResourceMgr::Get().GetAssetHandle<Texture>(guid);
+            if (!resources.Database().IsOwnerThread())
+            {
+                // Transient render/UI binding: its exact Ref and command snapshot own this version, with no new worker pin or IO.
+                _texture_handles_by_id.erase(property_id);
+                _texture_pins.erase(property_id);
+                _texture_pin_guids.erase(property_id);
+                return;
+            }
+            _texture_pins[property_id] = resources.PinAsset(guid, EAssetPinReason::kDependency);
+            _texture_pin_guids[property_id] = guid;
         }
+        if (!same_identity || !_texture_handles_by_id.contains(property_id) || !_texture_handles_by_id.at(property_id).IsValid())
+            _texture_handles_by_id[property_id] = resources.GetAssetHandle<Texture>(guid);
     }
 
     Material::AssetSnapshot Material::CaptureAssetSnapshots() const
@@ -609,6 +678,8 @@ namespace Ailu::Render
     {
         if (_p_shader == shader && _p_active_shader == shader)
             return;
+        const Guid shader_guid = ResourceMgr::Get().GetAssetGuid(shader);
+        ValidateAssetBinding(shader_guid, shader);
         Ref<Shader> shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
         Shader *old_active_shader = _p_active_shader;
         if (old_active_shader != nullptr)
@@ -617,16 +688,18 @@ namespace Ailu::Render
         _active_shader_ref = std::move(shader_ref);
         _p_shader = shader;
         _p_active_shader = shader;
-        const Guid shader_guid = ResourceMgr::Get().GetAssetGuid(_p_shader);
         if (!shader_guid.IsEmpty())
         {
-            _shader_guid = shader_guid;
+            if (_shader_guid.IsEmpty() || _shader_handle.ReadState()._guid != shader_guid)
+                _shader_guid = shader_guid;
             UpdateShaderHandle();
         }
         else
         {
             _shader_guid = Guid::EmptyGuid();
             _shader_handle = {};
+            _shader_pin.Reset();
+            _shader_pin_guid = Guid::EmptyGuid();
         }
         if (_p_active_shader != nullptr)
             _p_active_shader->AddMaterialRef(this);
@@ -962,7 +1035,6 @@ namespace Ailu::Render
 
     void Material::SetTexture(const String &name, Texture *texture)
     {
-        _texture_guids[name] = ResourceMgr::Get().GetAssetGuid(texture);
         SetTexture(ShaderPropertyRegistry::Get().Intern(name), texture);
     }
 
@@ -975,13 +1047,14 @@ namespace Ailu::Render
         {
             throw std::invalid_argument("Material texture binding requires an owned texture snapshot");
         }
+        Guid texture_guid = ResourceMgr::Get().GetAssetGuid(texture);
+        if (const auto previous = _texture_pin_guids.find(property_id);
+            previous != _texture_pin_guids.end() && _texture_handles_by_id.contains(property_id) &&
+            _texture_handles_by_id.at(property_id).ReadState()._guid == texture_guid)
+            texture_guid = previous->second;
+        ValidateAssetBinding(texture_guid, texture);
         _bind_textures_by_id[property_id] = std::move(texture_ref);
-        CaptureRegistryLifetime();
-        const Guid texture_guid = ResourceMgr::Get().GetAssetGuid(texture);
-        if (!texture_guid.IsEmpty())
-            _texture_handles_by_id[property_id] = ResourceMgr::Get().GetAssetHandle<Texture>(texture_guid);
-        else
-            _texture_handles_by_id.erase(property_id);
+        UpdateTextureHandle(property_id, texture_guid, false);
         const auto &name = ShaderPropertyRegistry::Get().GetName(property_id);
         if (!name.empty())
         {

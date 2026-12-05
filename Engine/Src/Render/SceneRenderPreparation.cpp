@@ -138,7 +138,7 @@ namespace Ailu::Render
             ScratchVector<PrimitiveData> _primitive_data;
         };
 
-        auto build_chunks = [this, &s, &r, &gi_data_indices](auto &renderables, bool is_skinned)
+        auto build_chunks = [this, &s, &r, &gi_data_indices, &frame_resource](auto &renderables, bool is_skinned)
         {
             using ComponentType = std::remove_cvref_t<decltype(*renderables.begin())>;
             constexpr u32 kChunkSize = 256u;
@@ -160,6 +160,9 @@ namespace Ailu::Render
                     const ECS::Entity entity = r.GetEntity<ComponentType>(entity_index);
                     if (!s.IsEntityEnabled(entity) || !r.IsComponentEnabled<ComponentType>(entity) || !renderable._p_mesh)
                         continue;
+                    frame_resource.RetainAssetSnapshot(renderable._p_mesh);
+                    for (const auto &material : renderable._p_mats)
+                        frame_resource.RetainAssetSnapshot(material);
                     if (renderable._p_mesh->GetVertexBuffer() != nullptr)
                         primitive_capacity += renderable._p_mesh->SubmeshCount();
                 }

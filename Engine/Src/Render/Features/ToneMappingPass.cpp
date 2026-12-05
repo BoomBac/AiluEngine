@@ -11,9 +11,10 @@ namespace Ailu::Render
     ToneMappingPass::ToneMappingPass()
     {
         _shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/PostProcess/tone_mapping.alasset");
+        const auto shader_snapshot = _shader.Get();
         if (_shader != nullptr)
-            _shader->Compile();
-        _material = MakeRef<Material>(_shader.get(), "ToneMapping");
+            shader_snapshot->Compile();
+        _material = MakeRef<Material>(shader_snapshot.get(), "ToneMapping");
     }
 
     RDG::RGHandle ToneMappingPass::Record(RDG::RenderGraph &graph, RDG::RGHandle source,

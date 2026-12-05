@@ -45,7 +45,7 @@ namespace Ailu::Render
             if (!scene.IsEntityEnabled(entity) || !registry.IsComponentEnabled<ECS::CLightProbeGroup>(entity) ||
                 component._baked_data.IsEmpty())
                 continue;
-            ResourceMgr::Get().Load<StaticDiffuseProbeData>(component._baked_data);
+            ResourceMgr::Get().LoadSnapshot<StaticDiffuseProbeData>(component._baked_data);
             auto data = ResourceMgr::Get().GetRef<StaticDiffuseProbeData>(component._baked_data);
             const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity);
             if (data == nullptr || transform == nullptr || data->_grid.ProbeCount() == 0u)

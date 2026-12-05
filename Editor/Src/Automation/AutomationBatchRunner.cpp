@@ -1134,7 +1134,7 @@ return script
                         fail("script_reference_missing", "persisted player has no serialized script reference");
                         break;
                     }
-                    Ref<ScriptAsset> script_asset = ResourceMgr::Get().Load<ScriptAsset>(script->_script_asset);
+                    Ref<ScriptAsset> script_asset = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script->_script_asset);
                     if (script_asset == nullptr || script_asset->SourceFile().empty())
                     {
                         fail("script_asset_missing", "persisted script asset could not be loaded");
@@ -1150,7 +1150,7 @@ return script
                         fail("script_source_missing", "persisted script source is missing or stale");
                         break;
                     }
-                    if (sprite == nullptr || sprite->_sprite_guid.IsEmpty() || sprite->_sprite == nullptr)
+                    if (sprite == nullptr || sprite->_sprite_guid.IsEmpty() || sprite->SpriteSnapshot() == nullptr)
                     {
                         fail("sprite_reference_missing", "persisted sprite reference was not resolved");
                         break;
@@ -1675,7 +1675,7 @@ return script
                 {
                     TestResult result;
                     result._name = test._name;
-                    const auto shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/default_ui.alasset");
+                    const auto shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/default_ui.alasset");
                     const bool passed = ResourceMgr::Get().IsCpuOnly() && shader == nullptr &&
                         Render::g_pGfxContext == nullptr;
                     result._status = passed ? "passed" : "failed";

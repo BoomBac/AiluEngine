@@ -1,3 +1,4 @@
+#include "Assets/AssetReferences.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Framework/Common/EngineConfig.h"
@@ -12,6 +13,10 @@
 #include "Render/Texture.h"
 #include "Render/Material.h"
 #include "Render/FrameAllocator.h"
+#include "Framework/Common/CpuPayload.h"
+#include "Render/CommandBuffer.h"
+#include "Render/FrameResource.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/GraphicsContext.h"
 #include "Assets/AssetDocument.h"
 #include "Objects/JsonArchive.h"
@@ -98,12 +103,12 @@ namespace
         const auto mesh_guid = save_document("project://mesh.alasset", mesh_document, Mesh::StaticType());
         require(!resources.GetRef<Object>(texture_guid) && !resources.GetRef<Object>(mesh_guid), "GPU fixture starts with two genuinely unloaded assets");
         const auto before = resources.LoadDiagnostics();
-        auto texture = resources.Load<Texture2D>(texture_guid);
+        auto texture = resources.LoadSnapshot<Texture2D>(texture_guid);
         // The first assertions precede every test-side Flush, Apply, fence wait or material/buffer capture.
         require(texture && texture->IsReady() && static_cast<bool>(texture->NativeResource()) && texture->Width() > 0u && texture->Height() > 0u &&
                     texture->CreationFence() != ~u64(0) && texture->UploadRevision() > 0u,
                 "first Texture Load returns a completed native upload ready for immediate consumption");
-        auto mesh = resources.Load<Mesh>(mesh_guid);
+        auto mesh = resources.LoadSnapshot<Mesh>(mesh_guid);
         require(mesh && mesh->GetVertexCount() > 0u && mesh->GetTriangleCount() > 0u && mesh->SubmeshCount() > 0u && mesh->GetVertexBuffer() &&
                     mesh->GetVertexBuffer()->IsReady() && static_cast<bool>(mesh->GetVertexBuffer()->NativeResource()) &&
                     mesh->GetVertexBuffer()->UploadRevision() > 0u && mesh->GetVertexBuffer()->CreationFence() != ~u64(0),
@@ -158,7 +163,7 @@ namespace
         absent_binding._texture_guid = absent_texture.ToString();
         unbound_document._texture_properties.push_back(absent_binding);
         const auto unbound_guid = save_document("project://unbound.alasset", unbound_document, Material::StaticType());
-        const auto unbound = resources.Load<Material>(unbound_guid);
+        const auto unbound = resources.LoadSnapshot<Material>(unbound_guid);
         require(unbound && !unbound->GetShader() && unbound->ShaderGuid() == absent_shader && unbound->TextureGuid("_MainTex") == absent_texture,
                 "missing Material Shader and Texture keep the existing unbound payload and exact authored GUIDs");
         const auto unbound_dependencies = resources.GetAssetDependencies(unbound_guid);
@@ -221,6 +226,8 @@ namespace
         resources.UnmountProject(run_root / "Cache");
     }
 
+    #include "AssetResidencyGpu.inl"
+
     bool IsJobSystemUnavailable()
     {
         try
@@ -254,11 +261,12 @@ int main(int argc, char **argv)
     const bool missing_font_mode = argc > 1 && std::string_view(argv[1]) == "--fail-missing-font";
     const bool job_lifecycle_mode = argc > 1 && std::string_view(argv[1]) == "--job-lifecycle";
     const bool asset_load_gpu_mode = argc > 1 && std::string_view(argv[1]) == "--asset-load-gpu";
+    const bool asset_residency_gpu_mode = argc > 1 && std::string_view(argv[1]) == "--asset-residency-gpu";
     namespace fs = std::filesystem;
     const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path run_parent = argc > 2 && (job_lifecycle_mode || asset_load_gpu_mode || failure_argument == "--artifact-root") ? fs::path(argv[2]) :
+    const fs::path run_parent = argc > 2 && (job_lifecycle_mode || asset_load_gpu_mode || asset_residency_gpu_mode || failure_argument == "--artifact-root") ? fs::path(argv[2]) :
         fs::path(L"F:/AiluEngine/TestArtifacts/EditorProjectLauncher/EngineRuntimeBaseSmoke");
-    if (asset_load_gpu_mode && (argc != 3 || !fs::absolute(run_parent).lexically_normal().generic_wstring().starts_with(L"F:/AiluEngine/TestArtifacts/")))
+    if ((asset_load_gpu_mode || asset_residency_gpu_mode) && (argc != 3 || !fs::absolute(run_parent).lexically_normal().generic_wstring().starts_with(L"F:/AiluEngine/TestArtifacts/")))
     {
         std::cerr << "usage: EngineRuntimeBaseSmoke --asset-load-gpu <F:/AiluEngine/TestArtifacts/task-root>\n";
         return 2;
@@ -267,7 +275,7 @@ int main(int argc, char **argv)
     fs::create_directories(run_root);
     fs::current_path(run_root);
     Application::SetAppCachePath((run_root / L"Cache").wstring());
-    if (asset_load_gpu_mode)
+    if (asset_load_gpu_mode || asset_residency_gpu_mode)
     {
         const fs::path source_config = fs::path(Application::GetAiluRoot()) / "Editor/EngineConfig.json";
         std::ifstream input(source_config, std::ios::binary);
@@ -545,6 +553,18 @@ int main(int argc, char **argv)
         catch (const std::exception &error)
         {
             std::cerr << "FAIL Asset Load GPU: " << error.what() << '\n';
+            ++failures;
+        }
+    }
+    if (asset_residency_gpu_mode)
+    {
+        try
+        {
+            CheckAssetResidencyGpu(app, run_root);
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "FAIL Asset Residency GPU: " << error.what() << '\n';
             ++failures;
         }
     }

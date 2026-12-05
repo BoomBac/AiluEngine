@@ -273,33 +273,39 @@ namespace Ailu
             }
             if (_gi_raytracing_shader != nullptr)
             {
+                const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
                 if (_enable_mnee)
-                    _gi_raytracing_shader->EnableKeyword("PATH_TRACER_MNEE");
+                    gi_raytracing_shader_snapshot->EnableKeyword("PATH_TRACER_MNEE");
                 else
-                    _gi_raytracing_shader->DisableKeyword("PATH_TRACER_MNEE");
+                    gi_raytracing_shader_snapshot->DisableKeyword("PATH_TRACER_MNEE");
             }
+            const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
             if (_enable_mnee)
-                _gi_compute_shader->EnableKeyword("PATH_TRACER_MNEE");
+                gi_compute_shader_snapshot->EnableKeyword("PATH_TRACER_MNEE");
             else
-                _gi_compute_shader->DisableKeyword("PATH_TRACER_MNEE");
+                gi_compute_shader_snapshot->DisableKeyword("PATH_TRACER_MNEE");
             if (_use_power_weighted_light_sampling)
             {
-                _gi_compute_shader->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
+                const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                gi_compute_shader_snapshot->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
+                const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
                 if (_gi_raytracing_shader != nullptr)
-                    _gi_raytracing_shader->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
+                    gi_raytracing_shader_snapshot->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
             }
             else
             {
-                _gi_compute_shader->DisableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
+                const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                gi_compute_shader_snapshot->DisableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
+                const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
                 if (_gi_raytracing_shader != nullptr)
-                    _gi_raytracing_shader->DisableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
+                    gi_raytracing_shader_snapshot->DisableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
             }
             const bool use_guides = _denoiser_use_guides && _denoiser == EPathTracingDenoiser::kOidnGpu &&
                                     _accumulation_mode == EPathTracerAccumulationMode::kReference;
             if (use_guides)
-                _gi_compute_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
+                gi_compute_shader_snapshot->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
             else
-                _gi_compute_shader->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
+                gi_compute_shader_snapshot->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
             std::erase_if(_view_passes, [frame_index](const auto &entry)
             {
                 return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;
@@ -325,9 +331,10 @@ namespace Ailu
             auto *gi_pass = view->second._pass.get();
             if (gi_pass->_denoiser_active_flag->exchange(true) != true)
                 ++gi_pass->_denoiser_activation_revision;
-            _gi_compute_shader->SetBool("_show_debug", _is_show_debug);
-            _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
-            _gi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
+            const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+            gi_compute_shader_snapshot->SetBool("_show_debug", _is_show_debug);
+            gi_compute_shader_snapshot->SetBool("_enable_ris", _enable_ris);
+            gi_compute_shader_snapshot->SetBool("_enable_resampling", _enable_resampling);
             if (s_is_debug_collecting && s_global_frame_counter - s_debug_collect_begin_frame >= kCollectDebugFrameNum)
             {
                 s_is_debug_collecting = false;
@@ -352,7 +359,7 @@ namespace Ailu
             gi_pass->_enable_resampling = _enable_resampling;
             gi_pass->_enable_environment_nee = _enable_environment_nee;
             gi_pass->_debug_temporal_target = _debug_temporal_target;
-            _gi_compute_shader->SetInts("_PickPixel", {(i32)_debug_pos.x, (i32)_debug_pos.y});
+            gi_compute_shader_snapshot->SetInts("_PickPixel", {(i32)_debug_pos.x, (i32)_debug_pos.y});
             if (_debug_pos.x >= 0 && _debug_pos.y >= 0)
             {
                 if (s_debug_collect_begin_frame == 0u)
@@ -365,7 +372,7 @@ namespace Ailu
                 s_is_debug_collecting = false;
                 _debug_pos = {-1.0f, -1.0f};
             }
-            _gi_compute_shader->SetInt("_debug_hit_box_idx", _debug_hit_box);
+            gi_compute_shader_snapshot->SetInt("_debug_hit_box_idx", _debug_hit_box);
 
             if (gi_pass->CanUseHardwareRayTracing())
             {
@@ -420,12 +427,13 @@ namespace Ailu
 
 
             _debug_line_mat = MakeRef<Material>(
-                    ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ray_trace/raytrace_debug_draw.alasset").get(),
+                    ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ray_trace/raytrace_debug_draw.alasset").get(),
                     "RayDebugLineMat");
-            _kernel_primary_ray = cs->FindKernel("PrimaryRay");
-            _kernel_denoise = cs->FindKernel("Denoise");
-            _kernel_build_environment_weights = cs->FindKernel("BuildEnvironmentWeights");
-            _kernel_build_environment_cdf = cs->FindKernel("BuildEnvironmentCDF");
+            const auto cs_snapshot = cs.Get();
+            _kernel_primary_ray = cs_snapshot->FindKernel("PrimaryRay");
+            _kernel_denoise = cs_snapshot->FindKernel("Denoise");
+            _kernel_build_environment_weights = cs_snapshot->FindKernel("BuildEnvironmentWeights");
+            _kernel_build_environment_cdf = cs_snapshot->FindKernel("BuildEnvironmentCDF");
             // Produce opaque RT color before TAAOpaqueSnapshot456 and Sprite460.
             _event = ERenderPassEvent::kAfterMotionVector;
             _scene_rt_proxy = MakeScope<SceneRayTracingProxy>();
@@ -453,11 +461,12 @@ namespace Ailu
             {
                 if (kernel == kInvalidComputeShaderKernelId)
                     return false;
-                const auto variant = _gi_compute_shader->ActiveVariant(kernel);
-                if (_gi_compute_shader->GetKernelVariantState(kernel, variant) ==
+                const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                const auto variant = gi_compute_shader_snapshot->ActiveVariant(kernel);
+                if (gi_compute_shader_snapshot->GetKernelVariantState(kernel, variant) ==
                     EShaderVariantState::kReady)
                     return true;
-                return _gi_compute_shader->CompileKernelVariant(kernel, variant);
+                return gi_compute_shader_snapshot->CompileKernelVariant(kernel, variant);
             };
             return ensure_variant(_kernel_primary_ray) && ensure_variant(_kernel_denoise) &&
                    ensure_variant(_kernel_build_environment_weights) && ensure_variant(_kernel_build_environment_cdf);
@@ -541,8 +550,11 @@ namespace Ailu
                                        guides_changed;
             if (use_guides)
             {
-                _gi_compute_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
-                if (_gi_raytracing_shader) _gi_raytracing_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
+                const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                gi_compute_shader_snapshot->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
+                const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
+                if (_gi_raytracing_shader)
+                    gi_raytracing_shader_snapshot->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
                 if (!_guide_albedo || _guide_albedo->Width() != rendering_data._view._width ||
                     _guide_albedo->Height() != rendering_data._view._height)
                 {
@@ -557,8 +569,11 @@ namespace Ailu
             }
             else
             {
-                _gi_compute_shader->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
-                if (_gi_raytracing_shader) _gi_raytracing_shader->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
+                const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                gi_compute_shader_snapshot->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
+                const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
+                if (_gi_raytracing_shader)
+                    gi_raytracing_shader_snapshot->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
                 _guide_albedo.reset();
                 _guide_normal.reset();
                 _guide_albedo_handle = _guide_normal_handle = {};
@@ -629,38 +644,40 @@ namespace Ailu
                     },
                     [this](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &data)
                     {
+                        const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
                         Texture *distribution = pass_graph.Resolve<Texture>(_environment_distribution_handle);
-                        _gi_compute_shader->SetTexture(_kernel_build_environment_weights, "_EnvironmentSky",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_build_environment_weights, "_EnvironmentSky",
                             pass_graph.Resolve<Texture>(data._rg_handles._environment_sky));
-                        _gi_compute_shader->SetTexture(_kernel_build_environment_weights,
+                        gi_compute_shader_snapshot->SetTexture(_kernel_build_environment_weights,
                             "_EnvironmentDistributionOutput", distribution);
                         const u16 resolution = static_cast<u16>(distribution->Height());
                         const auto [groups_x, groups_y, groups_z] =
-                            _gi_compute_shader->CalculateDispatchNum(_kernel_build_environment_weights,
+                            gi_compute_shader_snapshot->CalculateDispatchNum(_kernel_build_environment_weights,
                                                                       distribution->Width(), resolution, 1u);
-                        cmd->Dispatch(_gi_compute_shader.get(), _kernel_build_environment_weights,
+                        cmd->Dispatch(gi_compute_shader_snapshot.get(), _kernel_build_environment_weights,
                                       groups_x, groups_y, groups_z);
                         cmd->UavBarrier(distribution);
-                        _gi_compute_shader->SetTexture(_kernel_build_environment_cdf,
+                        gi_compute_shader_snapshot->SetTexture(_kernel_build_environment_cdf,
                             "_EnvironmentDistributionOutput", distribution);
-                        cmd->Dispatch(_gi_compute_shader.get(), _kernel_build_environment_cdf, 1u, 1u, 1u);
+                        cmd->Dispatch(gi_compute_shader_snapshot.get(), _kernel_build_environment_cdf, 1u, 1u, 1u);
                     });
             }
             _history_prev_handle = graph.Import(_is_history_a ? _history_texture_b.get() : _history_texture_a.get());
             _history_curr_handle = graph.Import(_is_history_a ? _history_texture_a.get() : _history_texture_b.get());
             _temporal_debug_handle = graph.Import(_temporal_debug_texture.get());
-            _gi_compute_shader->SetInt("_frame_index", _frame_counter);
+            const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+            gi_compute_shader_snapshot->SetInt("_frame_index", _frame_counter);
             if (reset_history)
                 _temporal_history_valid = false;
-            _gi_compute_shader->SetBool("_temporal_history_valid", _temporal_history_valid);
+            gi_compute_shader_snapshot->SetBool("_temporal_history_valid", _temporal_history_valid);
             if (reset_history || shader_changed || render_gap)
                 _reservoir_history_valid = false;
-            _gi_compute_shader->SetBool("_reservoir_history_valid", _reservoir_history_valid);
-            _gi_compute_shader->SetInt("_accumulation_mode", static_cast<i32>(_accumulation_mode));
-            _gi_compute_shader->SetInt("_debug_temporal_target", (i32)_debug_temporal_target);
-            _gi_compute_shader->SetBool("_enable_environment_nee", _enable_environment_nee);
-            _gi_compute_shader->SetInt("_prev_surface_buffer_idx", _is_cur_a ? (_surface_buffer_b ? _surface_buffer_b->GetBindlessUAVIndex() : -1) : (_surface_buffer_a ? _surface_buffer_a->GetBindlessUAVIndex() : -1));
-            _gi_compute_shader->SetInt("_curr_surface_buffer_idx", _is_cur_a ? (_surface_buffer_a ? _surface_buffer_a->GetBindlessUAVIndex() : -1) : (_surface_buffer_b ? _surface_buffer_b->GetBindlessUAVIndex() : -1));
+            gi_compute_shader_snapshot->SetBool("_reservoir_history_valid", _reservoir_history_valid);
+            gi_compute_shader_snapshot->SetInt("_accumulation_mode", static_cast<i32>(_accumulation_mode));
+            gi_compute_shader_snapshot->SetInt("_debug_temporal_target", (i32)_debug_temporal_target);
+            gi_compute_shader_snapshot->SetBool("_enable_environment_nee", _enable_environment_nee);
+            gi_compute_shader_snapshot->SetInt("_prev_surface_buffer_idx", _is_cur_a ? (_surface_buffer_b ? _surface_buffer_b->GetBindlessUAVIndex() : -1) : (_surface_buffer_a ? _surface_buffer_a->GetBindlessUAVIndex() : -1));
+            gi_compute_shader_snapshot->SetInt("_curr_surface_buffer_idx", _is_cur_a ? (_surface_buffer_a ? _surface_buffer_a->GetBindlessUAVIndex() : -1) : (_surface_buffer_b ? _surface_buffer_b->GetBindlessUAVIndex() : -1));
 
             const bool use_hardware_ray_tracing = CanUseHardwareRayTracing();
             if (!use_hardware_ray_tracing && _scene_rt_proxy != nullptr)
@@ -684,11 +701,12 @@ namespace Ailu
                 auto light_data = _scene_rt_proxy->GetUnifiedLightData();
                 if (!light_data->IsReady())
                     return;
-                _gi_compute_shader->SetBuffer("_UnifiedLights", _scene_rt_proxy->GetUnifiedLightData());
-                _gi_compute_shader->SetBuffer(_kernel_primary_ray, "_PathLightLookup",
+                const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                gi_compute_shader_snapshot->SetBuffer("_UnifiedLights", _scene_rt_proxy->GetUnifiedLightData());
+                gi_compute_shader_snapshot->SetBuffer(_kernel_primary_ray, "_PathLightLookup",
                                              _scene_rt_proxy->GetPathLightLookup());
                 if (_use_power_weighted_light_sampling)
-                    _gi_compute_shader->SetBuffer(_kernel_primary_ray, "_UnifiedLightSamplingTable", unified_light_sampling_data);
+                    gi_compute_shader_snapshot->SetBuffer(_kernel_primary_ray, "_UnifiedLightSamplingTable", unified_light_sampling_data);
             }
             const auto raw_executed = std::make_shared<bool>(false);
             {
@@ -766,36 +784,38 @@ namespace Ailu
                     }
                     if (use_hardware_ray_tracing)
                     {
+                        const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
                         auto *rt_scene = _scene_rt_proxy->GetScene();
                         if (rt_scene == nullptr || rt_scene->NeedsUpdate() || !_scene_rt_proxy->HasRenderableScene() ||
                             output == nullptr || !rt_scene->IsReady())
                             return;
 
-                        _gi_raytracing_shader->SetScene(rt_scene);
-                        _gi_raytracing_shader->SetInt("_enable_environment_nee", _enable_environment_nee ? 1 : 0);
-                        _gi_raytracing_shader->SetBuffer("g_primitive_data", _scene_rt_proxy->GetPrimitiveData());
-                        _gi_raytracing_shader->SetBuffer("g_rayGenCB", _raygen_data.get());
-                        _gi_raytracing_shader->SetBuffer("g_perSceneData", data._view._p_per_scene_cbuf);
-                        _gi_raytracing_shader->SetBuffer("g_perCamData", data._view._p_per_camera_cbuf);
-                        _gi_raytracing_shader->SetBuffer("g_material_buffer", data._scene_data._material_buffer);
-                        _gi_raytracing_shader->SetBuffer("_UnifiedLights", _scene_rt_proxy->GetUnifiedLightData());
-                        _gi_raytracing_shader->SetBuffer("_PathLightLookup", _scene_rt_proxy->GetPathLightLookup());
-                        _gi_raytracing_shader->SetBuffer("_UnifiedLightConfig", _scene_rt_proxy->GetUnifiedLightConfig());
+                        gi_raytracing_shader_snapshot->SetScene(rt_scene);
+                        gi_raytracing_shader_snapshot->SetInt("_enable_environment_nee", _enable_environment_nee ? 1 : 0);
+                        gi_raytracing_shader_snapshot->SetBuffer("g_primitive_data", _scene_rt_proxy->GetPrimitiveData());
+                        gi_raytracing_shader_snapshot->SetBuffer("g_rayGenCB", _raygen_data.get());
+                        gi_raytracing_shader_snapshot->SetBuffer("g_perSceneData", data._view._p_per_scene_cbuf);
+                        gi_raytracing_shader_snapshot->SetBuffer("g_perCamData", data._view._p_per_camera_cbuf);
+                        gi_raytracing_shader_snapshot->SetBuffer("g_material_buffer", data._scene_data._material_buffer);
+                        gi_raytracing_shader_snapshot->SetBuffer("_UnifiedLights", _scene_rt_proxy->GetUnifiedLightData());
+                        gi_raytracing_shader_snapshot->SetBuffer("_PathLightLookup", _scene_rt_proxy->GetPathLightLookup());
+                        gi_raytracing_shader_snapshot->SetBuffer("_UnifiedLightConfig", _scene_rt_proxy->GetUnifiedLightConfig());
                         if (_use_power_weighted_light_sampling)
-                            _gi_raytracing_shader->SetBuffer("_UnifiedLightSamplingTable",
+                            gi_raytracing_shader_snapshot->SetBuffer("_UnifiedLightSamplingTable",
                                                              _scene_rt_proxy->GetUnifiedLightSamplingData());
-                         _gi_raytracing_shader->SetTexture("_EnvironmentSky",
+                         gi_raytracing_shader_snapshot->SetTexture("_EnvironmentSky",
                                                           graph.Resolve<Texture>(data._rg_handles._environment_sky));
-                        _gi_raytracing_shader->SetTexture("_EnvironmentDistribution",
+                        gi_raytracing_shader_snapshot->SetTexture("_EnvironmentDistribution",
                                                           graph.Resolve<Texture>(_environment_distribution_handle));
-                        _gi_raytracing_shader->SetTexture("RenderTarget", output);
+                        gi_raytracing_shader_snapshot->SetTexture("RenderTarget", output);
                         if (use_guides)
                         {
-                            _gi_raytracing_shader->SetInt("_PathGuideSampleCount", _reference_sample_count);
-                            _gi_raytracing_shader->SetTexture("_PathGuideAlbedo", _guide_albedo.get());
-                            _gi_raytracing_shader->SetTexture("_PathGuideNormal", _guide_normal.get());
+                            const auto gi_raytracing_shader_snapshot = _gi_raytracing_shader.Get();
+                            gi_raytracing_shader_snapshot->SetInt("_PathGuideSampleCount", _reference_sample_count);
+                            gi_raytracing_shader_snapshot->SetTexture("_PathGuideAlbedo", _guide_albedo.get());
+                            gi_raytracing_shader_snapshot->SetTexture("_PathGuideNormal", _guide_normal.get());
                         }
-                        cmd->DispatchRays(_gi_raytracing_shader.get(), rt_scene, static_cast<u16>(data._view._width), static_cast<u16>(data._view._height), 1u);
+                        cmd->DispatchRays(gi_raytracing_shader_snapshot.get(), rt_scene, static_cast<u16>(data._view._width), static_cast<u16>(data._view._height), 1u);
                         ++_primary_dispatch_count;
                         *raw_executed = true;
                         if (!accumulation_enabled) _is_cur_a = !_is_cur_a;
@@ -807,6 +827,7 @@ namespace Ailu
                     params.y /= params.w;
                     u16 w = (u16) params.z, h = (u16) params.w;
                     {
+                        const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
                         constexpr u32 kTileCountX = 1u;
                         constexpr u32 kTileCountY = 1u;
                         const u16 tile_w = (u16) ((w + kTileCountX - 1u) / kTileCountX);
@@ -820,45 +841,46 @@ namespace Ailu
                         const u16 tile_size_y = (u16) ((tile_offset_y + tile_h > h) ? (h - tile_offset_y) : tile_h);
                         if (s_is_debug_collecting && s_debug_collect_begin_frame == s_global_frame_counter - 1)
                             _debug_buffer->SetCounter(0u);
-                        auto [x, y, z] = _gi_compute_shader->CalculateDispatchNum(_kernel_primary_ray, tile_size_x, tile_size_y, 1);
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_GBuffer0",
+                        auto [x, y, z] = gi_compute_shader_snapshot->CalculateDispatchNum(_kernel_primary_ray, tile_size_x, tile_size_y, 1);
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_GBuffer0",
                                                        graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_GBuffer1",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_GBuffer1",
                                                        graph.Resolve<Texture>(data._rg_handles._gbuffers[1]));
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_GBuffer2",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_GBuffer2",
                                                        graph.Resolve<Texture>(data._rg_handles._gbuffers[2]));
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_GBuffer3",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_GBuffer3",
                                                        graph.Resolve<Texture>(data._rg_handles._gbuffers[3]));
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_CameraDepthTexture",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_CameraDepthTexture",
                                                        graph.Resolve<Texture>(data._rg_handles._depth_tex));
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_MotionVectorTexture",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_MotionVectorTexture",
                                                        graph.Resolve<Texture>(data._rg_handles._motion_vector_tex));
-                        _gi_compute_shader->SetVector("_CameraUvJitter", camera_uv_jitter);
+                        gi_compute_shader_snapshot->SetVector("_CameraUvJitter", camera_uv_jitter);
                         Texture *environment_sky = graph.Resolve<Texture>(data._rg_handles._environment_sky);
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_EnvironmentSky", environment_sky);
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_EnvironmentDistribution",
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_EnvironmentSky", environment_sky);
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_EnvironmentDistribution",
                                                        graph.Resolve<Texture>(_environment_distribution_handle));
-                        _gi_compute_shader->SetBuffer("_debug_rays", _debug_buffer.get());
-                        _gi_compute_shader->SetBuffer("_debug_ray_indices", _debug_index_buffer.get());
+                        gi_compute_shader_snapshot->SetBuffer("_debug_rays", _debug_buffer.get());
+                        gi_compute_shader_snapshot->SetBuffer("_debug_ray_indices", _debug_index_buffer.get());
                         auto light_count = _scene_rt_proxy->GetUnifiedLightCount();
-                        _gi_compute_shader->SetInt("_light_count", light_count);
-                        _gi_compute_shader->SetInts("_GI_TileOffset", {(i32) tile_offset_x, (i32) tile_offset_y});
-                        _gi_compute_shader->SetInts("_GI_TileSize", {(i32) tile_size_x, (i32) tile_size_y});
-                        _gi_compute_shader->SetTexture(_kernel_primary_ray, "_GI_Texture",
+                        gi_compute_shader_snapshot->SetInt("_light_count", light_count);
+                        gi_compute_shader_snapshot->SetInts("_GI_TileOffset", {(i32) tile_offset_x, (i32) tile_offset_y});
+                        gi_compute_shader_snapshot->SetInts("_GI_TileSize", {(i32) tile_size_x, (i32) tile_size_y});
+                        gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_GI_Texture",
                                                        graph.Resolve<Texture>(_raw_path_trace_handle));
                         if (use_guides)
                         {
-                            _gi_compute_shader->SetInt("_PathGuideSampleCount", _reference_sample_count);
-                            _gi_compute_shader->SetTexture(_kernel_primary_ray, "_PathGuideAlbedo",
+                            const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                            gi_compute_shader_snapshot->SetInt("_PathGuideSampleCount", _reference_sample_count);
+                            gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_PathGuideAlbedo",
                                                            _guide_albedo.get());
-                            _gi_compute_shader->SetTexture(_kernel_primary_ray, "_PathGuideNormal",
+                            gi_compute_shader_snapshot->SetTexture(_kernel_primary_ray, "_PathGuideNormal",
                                                            _guide_normal.get());
                         }
-                        _gi_compute_shader->SetBuffer(_kernel_primary_ray, "g_prev_reservoir",
+                        gi_compute_shader_snapshot->SetBuffer(_kernel_primary_ray, "g_prev_reservoir",
                                                       prev_reservoir);
-                        _gi_compute_shader->SetBuffer(_kernel_primary_ray, "g_curr_reservoir",
+                        gi_compute_shader_snapshot->SetBuffer(_kernel_primary_ray, "g_curr_reservoir",
                                                       curr_reservoir);
-                        cmd->Dispatch(_gi_compute_shader.get(), _kernel_primary_ray, x, y, 1);
+                        cmd->Dispatch(gi_compute_shader_snapshot.get(), _kernel_primary_ray, x, y, 1);
                         ++_primary_dispatch_count;
                         *raw_executed = true;
                         _reservoir_history_valid = true;
@@ -902,27 +924,28 @@ namespace Ailu
                 params.y /= params.w;
                 u16 w = (u16) params.z, h = (u16) params.w;
                 {
-                    auto [x, y, z] = _gi_compute_shader->CalculateDispatchNum(_kernel_denoise, w, h, 1);
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_PathTraceRaw",
+                    const auto gi_compute_shader_snapshot = _gi_compute_shader.Get();
+                    auto [x, y, z] = gi_compute_shader_snapshot->CalculateDispatchNum(_kernel_denoise, w, h, 1);
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_PathTraceRaw",
                                                    graph.Resolve<Texture>(_raw_path_trace_handle));
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_HistoryPrev",
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_HistoryPrev",
                                                    graph.Resolve<Texture>(_history_prev_handle));
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_HistoryCurr",
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_HistoryCurr",
                                                    graph.Resolve<Texture>(_history_curr_handle));
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_MotionVectorTexture",
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_MotionVectorTexture",
                                                    graph.Resolve<Texture>(data._rg_handles._motion_vector_tex));
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_GBuffer0",
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_GBuffer0",
                                                    graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_CameraDepthTexture",
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_CameraDepthTexture",
                                                    graph.Resolve<Texture>(data._rg_handles._depth_tex));
-                    _gi_compute_shader->SetVector("_CameraUvJitter", camera_uv_jitter);
-                    _gi_compute_shader->SetTexture(_kernel_denoise, "_TemporalDebug",
+                    gi_compute_shader_snapshot->SetVector("_CameraUvJitter", camera_uv_jitter);
+                    gi_compute_shader_snapshot->SetTexture(_kernel_denoise, "_TemporalDebug",
                                                    graph.Resolve<Texture>(_temporal_debug_handle));
-                    _gi_compute_shader->SetInt("_prev_surface_buffer_idx",
+                    gi_compute_shader_snapshot->SetInt("_prev_surface_buffer_idx",
                                                prev_surface_buffer != nullptr ? prev_surface_buffer->GetBindlessUAVIndex() : -1);
-                    _gi_compute_shader->SetInt("_curr_surface_buffer_idx",
+                    gi_compute_shader_snapshot->SetInt("_curr_surface_buffer_idx",
                                                curr_surface_buffer != nullptr ? curr_surface_buffer->GetBindlessUAVIndex() : -1);
-                    cmd->Dispatch(_gi_compute_shader.get(), _kernel_denoise, x, y, 1);
+                    cmd->Dispatch(gi_compute_shader_snapshot.get(), _kernel_denoise, x, y, 1);
                     _temporal_history_valid = true;
                     if (_accumulation_mode == EPathTracerAccumulationMode::kReference)
                         ++_reference_sample_count;

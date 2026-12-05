@@ -34,6 +34,8 @@ namespace Ailu::Render
         ~FrameResource() override;
         // Called after the frame-slot fence wait; retires idle CPU/GPU cache owners safely.
         void BeginFrame(u64 frame_index);
+        // Owner extraction only, before recording jobs. Concrete versions retire with this existing fenced frame slot.
+        void RetainAssetSnapshot(const Ref<Object> &snapshot);
         void SetFrameSlot(u32 frame_slot) { _frame_slot = frame_slot; }
         ConstantBuffer * GetMatCB(u32 index);
         ConstantBuffer * GetCameraCB(u64 hash);
@@ -52,6 +54,7 @@ namespace Ailu::Render
         static void SetActive(FrameResource *frame_resource) { s_active = frame_resource; }
         GPUBuffer *GetMaterialBuffer(u64 scene_hash);
     private:
+        Map<ObjectId, Ref<Object>> _asset_snapshots;
         Vector<ConstantBuffer *> _mat_cbs;
         Vector<Ref<ConstantBuffer>> _mat_cb_refs;
         Vector<u32> _primitive_indices;

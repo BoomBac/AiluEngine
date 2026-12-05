@@ -38,9 +38,10 @@ namespace Ailu::Editor
             Vector<UI::TreeItemId> roots;
             if (_mesh == nullptr)
                 return roots;
-            if (!_mesh->GetSkeletonAsset().IsResolved())
+            const auto skeleton_snapshot = _mesh->SkeletonSnapshot();
+            if (!skeleton_snapshot)
                 return roots;
-            const Skeleton &skeleton = _mesh->GetSkeletonAsset()->GetSkeleton();
+            const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
             for (u16 index = 0u; index < skeleton.JointNum(); ++index)
             {
                 const u16 parent = skeleton[index]._parent;
@@ -55,9 +56,10 @@ namespace Ailu::Editor
             Vector<UI::TreeItemId> children;
             if (_mesh == nullptr)
                 return children;
-            if (!_mesh->GetSkeletonAsset().IsResolved())
+            const auto skeleton_snapshot = _mesh->SkeletonSnapshot();
+            if (!skeleton_snapshot)
                 return children;
-            const Skeleton &skeleton = _mesh->GetSkeletonAsset()->GetSkeleton();
+            const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
             const u16 parent_index = ToJointIndex(parent);
             if (parent_index == Joint::kInvalidJointIndex || parent_index >= skeleton.JointNum())
                 return children;
@@ -73,9 +75,10 @@ namespace Ailu::Editor
         {
             if (_mesh == nullptr)
                 return UI::kInvalidTreeItemId;
-            if (!_mesh->GetSkeletonAsset().IsResolved())
+            const auto skeleton_snapshot = _mesh->SkeletonSnapshot();
+            if (!skeleton_snapshot)
                 return UI::kInvalidTreeItemId;
-            const Skeleton &skeleton = _mesh->GetSkeletonAsset()->GetSkeleton();
+            const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
             const u16 joint_index = ToJointIndex(item);
             if (joint_index == Joint::kInvalidJointIndex || joint_index >= skeleton.JointNum())
                 return UI::kInvalidTreeItemId;
@@ -86,16 +89,17 @@ namespace Ailu::Editor
 
         UI::TreeItemPresentation GetPresentation(UI::TreeItemId item) const override
         {
+            const auto skeleton_snapshot = _mesh ? _mesh->SkeletonSnapshot() : nullptr;
             UI::TreeItemPresentation presentation;
             const u16 joint_index = ToJointIndex(item);
             if (_mesh == nullptr || joint_index == Joint::kInvalidJointIndex ||
-                !_mesh->GetSkeletonAsset().IsResolved() || joint_index >= _mesh->GetSkeletonAsset()->GetSkeleton().JointNum())
+                !skeleton_snapshot || joint_index >= skeleton_snapshot->GetSkeleton().JointNum())
             {
                 presentation._label = "<Invalid>";
                 presentation._selectable = false;
                 return presentation;
             }
-            const Joint &joint = _mesh->GetSkeletonAsset()->GetSkeleton()[joint_index];
+            const Joint &joint = skeleton_snapshot->GetSkeleton()[joint_index];
             presentation._label = joint._name.empty() ? std::format("Joint {}", joint_index) : joint._name;
             presentation._selectable = true;
             return presentation;
@@ -103,8 +107,9 @@ namespace Ailu::Editor
 
         bool IsValid(UI::TreeItemId item) const override
         {
-            return _mesh != nullptr && _mesh->GetSkeletonAsset().IsResolved() &&
-                   ToJointIndex(item) < _mesh->GetSkeletonAsset()->GetSkeleton().JointNum();
+            const auto skeleton_snapshot = _mesh ? _mesh->SkeletonSnapshot() : nullptr;
+            return _mesh != nullptr && skeleton_snapshot != nullptr &&
+                   ToJointIndex(item) < skeleton_snapshot->GetSkeleton().JointNum();
         }
 
     private:
@@ -340,6 +345,7 @@ namespace Ailu::Editor
             _data_source->SetMesh(nullptr);
             if (_skeleton_tree != nullptr)
                 _skeleton_tree->Refresh();
+        const auto skeleton_snapshot = _mesh ? _mesh->SkeletonSnapshot() : nullptr;
         }
     }
 
@@ -357,13 +363,11 @@ namespace Ailu::Editor
         if (_txt_vertex_count) _txt_vertex_count->SetText(_mesh != nullptr ? std::format("{}", _mesh->GetVertexCount()) : "-");
         if (_txt_triangle_count) _txt_triangle_count->SetText(_mesh != nullptr ? std::format("{}", _mesh->GetTriangleCount()) : "-");
         if (_skeleton_dropdown != nullptr)
-            _skeleton_dropdown->SetSelectedGuid(_mesh != nullptr ? _mesh->GetSkeletonAsset().GetGuid() : Guid::EmptyGuid());
-        const Ref<SkeletonAsset> skeleton_asset = _mesh != nullptr ? _mesh->GetSkeletonAsset().Get() : nullptr;
+            _skeleton_dropdown->SetSelectedGuid(_mesh != nullptr ? _mesh->SkeletonGuid() : Guid::EmptyGuid());
+        const Ref<SkeletonAsset> skeleton_asset = _mesh != nullptr ? _mesh->SkeletonSnapshot() : nullptr;
         if (_txt_skeleton_guid)
         {
-            const AssetRef<SkeletonAsset> *skeleton_ref = _mesh != nullptr ? &_mesh->GetSkeletonAsset() : nullptr;
-            _txt_skeleton_guid->SetText(skeleton_ref != nullptr && skeleton_ref->IsAssigned() ?
-                                            skeleton_ref->GetGuid().ToString() : "-");
+            _txt_skeleton_guid->SetText(_mesh && !_mesh->SkeletonGuid().IsEmpty() ? _mesh->SkeletonGuid().ToString() : "-");
         }
         if (_txt_bone_count) _txt_bone_count->SetText(skeleton_asset != nullptr ?
                                                        std::format("{}", skeleton_asset->GetSkeleton().JointNum()) : "-");
@@ -377,8 +381,9 @@ namespace Ailu::Editor
             return;
         _data_source->SetMesh(_mesh);
         _skeleton_tree->Refresh();
+        const auto skeleton_snapshot = _mesh ? _mesh->SkeletonSnapshot() : nullptr;
         if (_mesh == nullptr || _selected_joint == Joint::kInvalidJointIndex ||
-            !_mesh->GetSkeletonAsset().IsResolved() || _selected_joint >= _mesh->GetSkeletonAsset()->GetSkeleton().JointNum())
+            !skeleton_snapshot || _selected_joint >= skeleton_snapshot->GetSkeleton().JointNum())
         {
             _skeleton_tree->ClearSelection(false);
             return;
@@ -391,8 +396,9 @@ namespace Ailu::Editor
 
     void SkeletonMeshAssetEditor::RefreshBoneInfo()
     {
-        if (_mesh == nullptr || !_mesh->GetSkeletonAsset().IsResolved() || _selected_joint == Joint::kInvalidJointIndex ||
-            _selected_joint >= _mesh->GetSkeletonAsset()->GetSkeleton().JointNum())
+        const auto skeleton_snapshot = _mesh ? _mesh->SkeletonSnapshot() : nullptr;
+        if (_mesh == nullptr || !skeleton_snapshot || _selected_joint == Joint::kInvalidJointIndex ||
+            _selected_joint >= skeleton_snapshot->GetSkeleton().JointNum())
         {
             if (_txt_selected_bone) _txt_selected_bone->SetText("None");
             if (_txt_parent) _txt_parent->SetText("-");
@@ -400,7 +406,7 @@ namespace Ailu::Editor
             if (_txt_bind_position) _txt_bind_position->SetText("-");
             return;
         }
-        const Skeleton &skeleton = _mesh->GetSkeletonAsset()->GetSkeleton();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
         const Joint &joint = skeleton[_selected_joint];
         const String parent_name = joint._parent == Joint::kInvalidJointIndex ? "Root" :
             (joint._parent < skeleton.JointNum() ? skeleton[joint._parent]._name : "-");
@@ -458,7 +464,7 @@ namespace Ailu::Editor
         {
             const size_t clip_index = static_cast<size_t>(index - 1);
             if (_clips[clip_index] == nullptr && clip_index < _clip_asset_paths.size())
-                _clips[clip_index] = ResourceMgr::Get().Load<AnimationClip>(_clip_asset_paths[clip_index]);
+                _clips[clip_index] = ResourceMgr::Get().LoadSnapshot<AnimationClip>(_clip_asset_paths[clip_index]);
             _clip = _clips[clip_index].get();
             _preview.SetClip(_clip);
         }

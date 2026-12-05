@@ -2,6 +2,7 @@
 
 #include "Assets/AssetArtifact.h"
 #include "Assets/AssetCommon.h"
+#include "Assets/AssetResidency.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/SmartPtr.h"
@@ -24,7 +25,7 @@ namespace Ailu
     enum class EAssetLoadState : u8 { kUnloaded, kQueued, kLoading, kReady, kReloading, kFailed };
     enum class EAssetUpdateReason : u8
     {
-        kInitialLoad, kSourceChanged, kImportSettingChanged, kDependencyChanged, kManualReimport, kArtifactChanged,
+        kInitialLoad, kSourceChanged, kImportSettingChanged, kDependencyChanged, kManualReimport, kArtifactChanged, kEvicted,
     };
 
     // Standard allocation is required: escaped handles may outlive the engine allocator and registry.
@@ -90,6 +91,7 @@ namespace Ailu
     {
         Ref<Object> _current;
         Vector<AssetDependency> _dependencies;
+        std::shared_ptr<AssetResidencyControl> _residency;
     };
     struct AILU_API AssetResolvedSnapshot
     {
@@ -172,6 +174,11 @@ namespace Ailu
         [[nodiscard]] AssetCurrentIdentity FindCurrent(ObjectId object_id) const;
         [[nodiscard]] Ref<const AssetRegistryLifetime> GetLifetime() const { return _lifetime; }
         [[nodiscard]] AssetRegistryOperationCounts OperationCounts() const;
+        // The facade supplies the canonical owner handle for aliases and children.
+        [[nodiscard]] AssetResidencyPin AcquirePin(const AssetHandleBase &canonical_owner, EAssetPinReason reason = EAssetPinReason::kConsumer);
+        [[nodiscard]] AssetResidencyState QueryResidency(const AssetHandleBase &canonical_owner) const;
+        [[nodiscard]] AssetRegistryCommitResult EvictGroup(std::span<const Guid> guids);
+        void BeginResidencyShutdown();
         [[nodiscard]] u64 GetRevision(const AssetHandleBase &handle) const;
         [[nodiscard]] AssetArtifactKey GetArtifactKey(const AssetHandleBase &handle) const;
         [[nodiscard]] EAssetLoadState GetState(const AssetHandleBase &handle) const;
@@ -222,6 +229,7 @@ namespace Ailu
         u64 _next_listener_id = 0u;
         u64 _batch_revision = 0u;
         bool _notifying = false;
+        bool _residency_stopping = false;
         AssetRegistryOperationCounts _operation_counts;
         friend struct AssetHandleBase;
     };

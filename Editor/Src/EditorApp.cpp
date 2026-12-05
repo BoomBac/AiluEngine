@@ -427,11 +427,11 @@ namespace Ailu
                 };
             for (const auto &path : texture_sys_path)
             {
-                ResourceMgr::Get().Load<Texture2D>(path, &color_tex_setting);
+                ResourceMgr::Get().LoadSnapshot<Texture2D>(path, &color_tex_setting);
             }
-            ResourceMgr::Get().Load<Texture2D>("engine://Textures/T_Default_Material_Grid_N.alasset", &normal_tex_setting);
+            ResourceMgr::Get().LoadSnapshot<Texture2D>("engine://Textures/T_Default_Material_Grid_N.alasset", &normal_tex_setting);
             auto &resources = ResourceMgr::Get();
-            const auto billboard_shader = resources.Load<Shader>("engine://Shaders/hlsl/billboard.alasset");
+            const auto billboard_shader = resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/billboard.alasset");
             if (!billboard_shader)
             {
                 throw std::runtime_error("Editor billboard shader is unavailable");
@@ -451,7 +451,7 @@ namespace Ailu
             billboards._light_probe = create_billboard("LightProbeBillboard", "light_probe");
             _pipeline->GetRenderer()->SetBillboardMaterials(std::move(billboards));
             Material::s_checker =
-                    ResourceMgr::Get().Load<Material>("engine://Materials/M_Default.alasset");
+                    ResourceMgr::Get().LoadSnapshot<Material>("engine://Materials/M_Default.alasset");
         }
 
         void EditorApp::WatchEditorThemeFiles()

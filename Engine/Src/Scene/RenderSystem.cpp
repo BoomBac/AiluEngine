@@ -431,7 +431,7 @@ namespace Ailu
                     _static_probe_bake_index = 0u;
                     u64 previous_revision = 0u;
                     if (!group._baked_data.IsEmpty())
-                        if (const auto previous_data = ResourceMgr::Get().Load<Render::StaticDiffuseProbeData>(group._baked_data); previous_data != nullptr)
+                        if (const auto previous_data = ResourceMgr::Get().LoadSnapshot<Render::StaticDiffuseProbeData>(group._baked_data); previous_data != nullptr)
                             previous_revision = previous_data->_revision;
                     _static_probe_bake_data = MakeRef<Render::StaticDiffuseProbeData>("StaticDiffuseProbeData");
                     _static_probe_bake_data->_revision = NextProbeBakeRevision(previous_revision);

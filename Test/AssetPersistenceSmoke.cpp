@@ -195,7 +195,7 @@ namespace
         const auto reused = resources.Authoring().RegisterDocument(uri, InputActionAsset::StaticType());
         Require(reused._success && reused._reused && reused._guid == guid && notifications == 0u && !handle.Resolve(),
                 "repeated metadata registration neither loads nor emits publication events");
-        Require(resources.Load<InputActionAsset>(guid) != nullptr && notifications == 1u && coherent,
+        Require(resources.LoadSnapshot<InputActionAsset>(guid) != nullptr && notifications == 1u && coherent,
                 "explicit load emits exactly one event after metadata and snapshot are queryable");
         resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
         resources.Unregister(guid);
@@ -216,7 +216,7 @@ namespace
         const u64 record_count = resources.AssetNum();
         const Path path = ResourceMgr::GetResSysPath(uri);
         const String saved_document = Read(path);
-        const auto session = resources.Authoring().BeginEdit(owner);
+        auto session = resources.Authoring().BeginEdit(owner);
         auto working = std::dynamic_pointer_cast<Render::SpriteAtlas>(session->_working);
         auto added = MakeRef<Render::Sprite>("Unsaved sprite");
         working->Sprites().push_back(added);
@@ -239,7 +239,9 @@ namespace
         Require(!resources.Authoring().Save(*session) && resources.Database().Children(owner) == committed_children &&
                     Read(path) == committed_document, "duplicate Atlas child identity fails before changing the document or catalog");
         working->Sprites().pop_back();
+        session.reset();
         resources.Unregister(created._guid);
+        Require(!resources.Database().Find(owner), "Atlas fixture releases its edit-session demand and unregisters metadata before deleting its document");
         fs::remove(path);
         Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "Atlas save failure fixture cleans its persisted index");
     }
@@ -517,7 +519,7 @@ int wmain(int argc, wchar_t **argv)
         identities.emplace(register_retry_uri, register_retry_guid);
 
         const Guid input_guid = resources.Database().Find(input_uri)->_guid;
-        const auto input = resources.Authoring().BeginEdit(input_guid);
+        auto input = resources.Authoring().BeginEdit(input_guid);
         std::dynamic_pointer_cast<InputActionAsset>(input->_working)->GetActionMaps().front().SetName("Updated");
         const auto before_save_failure = Snapshot(project_root);
         {
@@ -526,7 +528,10 @@ int wmain(int argc, wchar_t **argv)
                         resources.GetRef<InputActionAsset>(input_guid)->FindActionMap("Updated") == nullptr, "locked document save fails and leaves the asset dirty");
             Require(Snapshot(project_root) == before_save_failure, "failed save preserves original document and cleans temporary files");
         }
-        Require(resources.Authoring().Save(*input) && input->_edit_revision == resources.Authoring().EditState(input_guid)._saved_revision && resources.ReloadAsset(input_guid) &&
+        const bool input_saved = resources.Authoring().Save(*input);
+        const auto input_saved_revision = input->_edit_revision;
+        input.reset(); // Release the clean edit session before requesting a normal reload of its saved owner.
+        Require(input_saved && input_saved_revision == resources.Authoring().EditState(input_guid)._saved_revision && resources.ReloadAsset(input_guid) &&
                     resources.GetRef<InputActionAsset>(input_guid).get()->FindActionMap("Updated") != nullptr, "save retry persists the changed Input document with stable owner");
 
         const auto pending = resources.Authoring().Create(input_uri, MakeInput("PendingRetry"), true);
@@ -542,7 +547,7 @@ int wmain(int argc, wchar_t **argv)
         const String discarded_uri = "project://Input/DiscardedPending.alasset";
         const auto discarded = resources.Authoring().Create(discarded_uri, MakeInput("Discarded"), false);
         Require(discarded._success, "legacy creation can enqueue a pending asset");
-        resources.Unregister(discarded._guid);
+        resources.Unregister(discarded._guid, true); // This fixture explicitly discards its unsaved pending publication.
         Require(resources.Authoring().SaveAllUnsaved() && !fs::exists(ResourceMgr::GetResSysPath(discarded_uri)),
                 "unregister removes pending raw pointers without saving a deleted owner");
         resources.Finalize();
@@ -550,7 +555,7 @@ int wmain(int argc, wchar_t **argv)
 
         const Guid texture_guid = Guid::Generate();
         auto sprite = MakeRef<Render::Sprite>("Dependency metadata");
-        sprite->_texture.SetGuid(texture_guid);
+        sprite->SetTexture(texture_guid, {});
         const String sprite_uri = "project://Sprites/Dependency.alasset";
         const auto sprite_result = resources.Authoring().CreateAndSave(sprite_uri, sprite);
         Require(sprite_result._success && !sprite_result._guid.IsEmpty(), "Sprite uses the same generic creation path without a GPU");
@@ -615,15 +620,15 @@ int wmain(int argc, wchar_t **argv)
             Require(entry && entry->_guid == guid && ResourceMgr::Get().GuidToAssetPath(guid) == uri,
                     "restart resolves the same URI/GUID owner: " + uri);
         }
-        Require(ResourceMgr::Get().Load<WidgetAsset>("project://Widgets/HUD.alasset") != nullptr, "reopened Widget loads through its normal handler");
-        auto reopened_input = ResourceMgr::Get().Load<InputActionAsset>(input_uri);
+        Require(ResourceMgr::Get().LoadSnapshot<WidgetAsset>("project://Widgets/HUD.alasset") != nullptr, "reopened Widget loads through its normal handler");
+        auto reopened_input = ResourceMgr::Get().LoadSnapshot<InputActionAsset>(input_uri);
         Require(reopened_input && reopened_input->FindActionMap("PendingRetry"), "reopened Input retains the last successful pending save");
-        auto reopened_script = ResourceMgr::Get().Load<ScriptAsset>("project://Scripts/Controller.alasset");
+        auto reopened_script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>("project://Scripts/Controller.alasset");
         Require(reopened_script && reopened_script->SourceFile() == "project://Scripts/Controller.lua",
                 "Script source reference survives generic save/restart");
-        Require(ResourceMgr::Get().Load<Render::Sprite>(sprite_uri) != nullptr && HasDependency(sprite_guid, texture_guid),
+        Require(ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_uri) != nullptr && HasDependency(sprite_guid, texture_guid),
                 "reopened Sprite retains its unresolved dependency metadata without forcing texture loading success");
-        const auto reopened_audio = ResourceMgr::Get().Load<AudioClip>(audio_uri);
+        const auto reopened_audio = ResourceMgr::Get().LoadSnapshot<AudioClip>(audio_uri);
         Require(reopened_audio && ResourceMgr::Get().Database().Find(audio_uri)->_guid == audio_guid &&
                     ResourceMgr::Get().Database().Find(audio_uri)->_source_reference == "Tone.wav" &&
                     fs::equivalent(PathUtils::FromUtf8(reopened_audio->_runtime_path), copied_audio),
@@ -641,7 +646,7 @@ int wmain(int argc, wchar_t **argv)
             Guid asset;
             if (domain == EAssetDomain::kProject)
             {
-                Require(read_only_resources.Load<InputActionAsset>(uri) != nullptr, "read-only project payload loads without authoring writes");
+                Require(read_only_resources.LoadSnapshot<InputActionAsset>(uri) != nullptr, "read-only project payload loads without authoring writes");
                 asset = read_only_resources.Database().Find(uri)->_guid;
             }
             else
@@ -649,7 +654,7 @@ int wmain(int argc, wchar_t **argv)
                 const Guid guid = Guid::Generate();
                 // Fixture serialization deliberately bypasses the authoring facade under test.
                 WriteInputDocument(uri, guid, domain);
-                Require(read_only_resources.Load<InputActionAsset>(uri) != nullptr, "readonly fixture runtime load needs no authoring write");
+                Require(read_only_resources.LoadSnapshot<InputActionAsset>(uri) != nullptr, "readonly fixture runtime load needs no authoring write");
                 asset = guid;
             }
             Require(!asset.IsEmpty() && read_only_resources.Storage().IsReadOnly(domain), "read-only fixture has a registered loaded payload: " + uri);

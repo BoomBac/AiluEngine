@@ -236,7 +236,7 @@ namespace Ailu
                 return std::nullopt;
             if (const auto asset = ResourceMgr::Get().GetRef<ScriptAsset>(script_asset))
                 return ResolveScriptPath(asset->SourceFile());
-            Ref<ScriptAsset> loaded_asset = ResourceMgr::Get().Load<ScriptAsset>(script_asset);
+            Ref<ScriptAsset> loaded_asset = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script_asset);
             return loaded_asset == nullptr ? std::nullopt : ResolveScriptPath(loaded_asset->SourceFile());
         }
 

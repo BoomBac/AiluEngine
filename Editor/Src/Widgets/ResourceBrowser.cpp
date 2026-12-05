@@ -459,7 +459,7 @@ namespace Ailu
                             if (selected_object == nullptr)
                             {
                                 selected_object =
-                                        ResourceMgr::Get().Load<Sprite>(selected_asset->_uri);
+                                        ResourceMgr::Get().LoadSnapshot<Sprite>(selected_asset->_uri);
                             }
 
                             sprite = dynamic_cast<Sprite *>(selected_object.get());

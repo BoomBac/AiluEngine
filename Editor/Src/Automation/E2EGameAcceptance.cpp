@@ -1443,7 +1443,7 @@ namespace Ailu
                 error = "player script reference was not applied";
                 return false;
             }
-            if (player_sprite == nullptr || player_sprite->_sprite == nullptr ||
+            if (player_sprite == nullptr || player_sprite->SpriteSnapshot() == nullptr ||
                 player_sprite->_sprite_guid.ToString() != _asset_guids.at(_tracked._sprite_asset_id))
             {
                 error = "player sprite reference was not resolved";
@@ -1455,12 +1455,12 @@ namespace Ailu
                 error = "enemy 2D physics components were not applied";
                 return false;
             }
-            if (bar_sprite == nullptr || bar_sprite->_sprite == nullptr)
+            if (bar_sprite == nullptr || bar_sprite->SpriteSnapshot() == nullptr)
             {
                 error = "score bar sprite reference was not resolved";
                 return false;
             }
-            if (ResourceMgr::Get().Load<ScriptAsset>(Guid(_asset_guids.at(_tracked._script_asset_id))) == nullptr)
+            if (ResourceMgr::Get().LoadSnapshot<ScriptAsset>(Guid(_asset_guids.at(_tracked._script_asset_id))) == nullptr)
             {
                 error = "generated script asset could not be loaded";
                 return false;
@@ -1520,12 +1520,12 @@ namespace Ailu
             const auto *enemy_collider = registry.GetComponent<ECS::Collider2DComponent>(enemy);
             const auto *bar_sprite = registry.GetComponent<ECS::SpriteRendererComponent>(score_bar);
             if (player_script == nullptr || player_script->_script_asset.IsEmpty() ||
-                ResourceMgr::Get().Load<ScriptAsset>(player_script->_script_asset) == nullptr)
+                ResourceMgr::Get().LoadSnapshot<ScriptAsset>(player_script->_script_asset) == nullptr)
             {
                 error = "persisted player script reference was not resolved";
                 return false;
             }
-            if (player_sprite == nullptr || player_sprite->_sprite == nullptr || player_sprite->_sprite_guid.IsEmpty())
+            if (player_sprite == nullptr || player_sprite->SpriteSnapshot() == nullptr || player_sprite->_sprite_guid.IsEmpty())
             {
                 error = "persisted player sprite reference was not resolved";
                 return false;
@@ -1535,7 +1535,7 @@ namespace Ailu
                 error = std::format("persisted enemy collider preset is not kEnemy (defect active?)");
                 return false;
             }
-            if (bar_sprite == nullptr || bar_sprite->_sprite == nullptr)
+            if (bar_sprite == nullptr || bar_sprite->SpriteSnapshot() == nullptr)
             {
                 error = "persisted score bar sprite reference was not resolved";
                 return false;

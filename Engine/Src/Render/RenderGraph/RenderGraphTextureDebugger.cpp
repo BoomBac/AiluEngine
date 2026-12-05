@@ -29,7 +29,7 @@ namespace Ailu::Render
             const auto record = resources->Database().Find(StringView("engine://Shaders/hlsl/blit_volume.alasset"));
             if (record)
             {
-                resources->Load<Shader>(record->_guid);
+                resources->LoadSnapshot<Shader>(record->_guid);
                 _debug_texture_volume_plane_shader_handle = resources->GetAssetHandle<Shader>(record->_guid);
             }
         }

@@ -100,8 +100,8 @@ namespace Ailu::Editor
         preview->_scene->GetRegister().GetSystem<ECS::VfxSystem>()->SetAutoDestroyAllowed(false);
         if (settings._ground)
         {
-            auto ground_mesh = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/plane.alasset");
-            auto ground_material = ResourceMgr::Get().Load<Render::Material>("Materials/StandardPBR.alasset");
+            auto ground_mesh = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/plane.alasset");
+            auto ground_material = ResourceMgr::Get().LoadSnapshot<Render::Material>("Materials/StandardPBR.alasset");
             if (ground_mesh == nullptr || ground_material == nullptr)
             {
                 error = "preview_ground_resource_unavailable";

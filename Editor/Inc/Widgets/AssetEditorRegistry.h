@@ -31,7 +31,7 @@ namespace Ailu
             {
                 RegisterEditor(TAsset::StaticType(), [](const Guid &guid) -> Ref<DockWindow>
                 {
-                    if (!ResourceMgr::Get().Load<TAsset>(guid))
+                    if (!ResourceMgr::Get().LoadSnapshot<TAsset>(guid))
                         return nullptr;
                     auto editor = MakeRef<TEditor>();
                     return editor->Open(guid) ? editor : nullptr;

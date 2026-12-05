@@ -268,7 +268,7 @@ namespace Ailu
                                                          { return instance._root_entity == *root_guid; });
                             if (it != scene->PrefabInstances().end() && !it->_prefab_asset.IsEmpty())
                             {
-                                ResourceMgr::Get().Load<PrefabAssetDocument>(it->_prefab_asset);
+                                ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(it->_prefab_asset);
                                 if (Ref<PrefabAssetDocument> prefab = ResourceMgr::Get().GetRef<PrefabAssetDocument>(it->_prefab_asset))
                                 {
                                     action(*scene, _selected_entity, *prefab);

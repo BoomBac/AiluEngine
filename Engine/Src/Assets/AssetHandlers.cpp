@@ -776,7 +776,7 @@ AssetLoadResult SpriteAssetHandler::Load(const AssetLoadContext &context)
         texture = context.ResolveDependency<Texture2D>(document._texture);
 
     auto sprite = MakeRef<Sprite>(document._header._asset_name);
-    sprite->_texture.Set(document._texture, std::move(texture));
+    sprite->SetTexture(document._texture, std::move(texture));
     sprite->_uv_rect = document._uv_rect;
     sprite->_pivot = document._pivot;
     // Sprite assets written before the uniform-size model stored the final width and height.
@@ -796,8 +796,8 @@ AssetSaveResult SpriteAssetHandler::Save(const AssetSaveContext &context)
 
     SpriteAssetDocument document;
     document._header = MakeAssetDocumentHeader(*context._record);
-    document._texture = sprite->_texture.GetGuid();
-    const auto texture = sprite->_texture.Get();
+    document._texture = sprite->TextureGuid();
+    const auto texture = sprite->Texture();
     if (document._texture.IsEmpty() && texture && context._registry != nullptr)
     {
         document._texture = context._registry->FindCurrent(texture->ID())._guid;
@@ -852,7 +852,7 @@ AssetLoadResult SpriteAtlasAssetHandler::Load(const AssetLoadContext &context)
         const auto &entry = document._sprites[index];
         const auto &identity = extracted._sub_assets[index];
         auto sprite = MakeRef<Sprite>(entry._name);
-        sprite->_texture.Set(document._texture, texture);
+        sprite->SetTexture(document._texture, texture);
         sprite->_uv_rect = entry._uv_rect;
         sprite->_pivot = entry._pivot;
         sprite->_size = std::max(entry._size, 0.0001f);
@@ -885,7 +885,7 @@ AssetSaveResult SpriteAtlasAssetHandler::Save(const AssetSaveContext &context)
     }
     SpriteAtlasAssetDocument document;
     document._header = MakeAssetDocumentHeader(*context._record);
-    document._texture = atlas->TextureRef().GetGuid();
+    document._texture = atlas->TextureGuid();
     const auto texture = atlas->Texture();
     if (document._texture.IsEmpty() && texture && context._registry != nullptr)
     {
@@ -1778,7 +1778,7 @@ namespace
         }
         if (const auto *skeleton_mesh = dynamic_cast<const SkeletonMesh *>(context._snapshot.get()))
         {
-            const Guid &skeleton_guid = skeleton_mesh->GetSkeletonAsset().GetGuid();
+            const Guid &skeleton_guid = skeleton_mesh->SkeletonGuid();
             doc._skeleton = skeleton_guid;
             if (!skeleton_guid.IsEmpty())
                 doc._header._dependencies.emplace_back(skeleton_guid, EAssetDependencyType::kRuntime);
@@ -2321,12 +2321,12 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
             if (!entity_doc._sprite_renderer_component._sprite_guid.empty())
             {
                 const Guid sprite_guid(entity_doc._sprite_renderer_component._sprite_guid);
-                component._sprite = context.ResolveDependency<Sprite>(sprite_guid).get();
+                component.SetSprite(sprite_guid, context.ResolveDependency<Sprite>(sprite_guid));
             }
             if (!entity_doc._sprite_renderer_component._material_guid.empty())
             {
                 const Guid mat_guid(entity_doc._sprite_renderer_component._material_guid);
-                component._material = context.ResolveDependency<Material>(mat_guid);
+                component.SetMaterial(mat_guid, context.ResolveDependency<Material>(mat_guid));
             }
             const auto &c = entity_doc._sprite_renderer_component._color;
             component._color = Color(c.x, c.y, c.z, c.w);

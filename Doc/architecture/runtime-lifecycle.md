@@ -228,7 +228,10 @@ Shutdown
 ResourceMgr owns Catalog (`AssetDatabase`), Storage, Registry and its concrete Engine `AssetEditor`. Registry is the sole registered-current cache;
 there are no Asset payload adapters or parallel global/subasset owning pools. Catalog owns persistent metadata/edit state; Storage owns roots/DDC/locators.
 Explicit init/project-mount configuration supplies paths. Unmount drains the owner queue/watcher and removes only project-domain Catalog/Registry identities,
-retaining Engine/Editor domains. Current `LoadAsync` is an owner-queue synchronous loading bridge; worker prepare and RAII residency pins are not implemented.
+retaining Engine/Editor domains. Runtime `LoadAsync` uses the ResourceMgr-owned AssetLoader with ThreadPool immutable preparation and owner integration/publication.
+`AssetRef` pins registered canonical owner groups, while `Ref` snapshots retain concrete versions. BeginShutdown rejects new requests/pins and inactivates pin
+controls before worker drain; Scene/Editor/default owners release before Registry/graphics destruction. Late pin destructors touch only independent standard storage.
+Owner trim joins CPU render readers and clears current cache, while existing RHI fence retirement independently protects submitted native backing.
 See [asset-system.md](asset-system.md) for the current candidate/session/group-commit contracts; validation status remains in ExecPlan.
 
 In graphical base initialization, EngineRuntime creates GraphicsContext, initializes ResourceMgr metadata, then constructs and initializes its `RenderDefaults`.

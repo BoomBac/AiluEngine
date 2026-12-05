@@ -57,7 +57,7 @@ namespace
         Require(registered._success && registered._guid == guid && resources.Database().Find(uri)->_guid == guid,
                 "unloaded metadata registers with the exact persisted URI and GUID");
         Require(handle.IsValid() && !handle.Resolve() && handle.GetRevision() == 0u, "metadata registration creates no fictitious snapshot");
-        const auto first = resources.Load<ScriptAsset>(guid);
+        const auto first = resources.LoadSnapshot<ScriptAsset>(guid);
         Require(first && handle.Resolve().get() == first.get() && handle.GetRevision() == 1u && resources.GetRef<ScriptAsset>(first->ID()) == first,
                 "first load publishes one snapshot across handle and current object lookup");
         const auto saved = resources.Authoring().MarkModified(guid);
@@ -70,7 +70,8 @@ namespace
         Require(resources.GetAssetGuid(first.get()).IsEmpty() && !resources.GetRef<ScriptAsset>(first->ID()) &&
                     resources.GetAssetGuid(second.get()) == guid && resources.GetAssetPath(second.get()) == uri,
                 "replacement updates current object identity index without retaining stale current ownership");
-        resources.Unregister(guid);
+        // This suite explicitly invalidates identity lifetime, including dirty fixture publications and deferred listener cleanup.
+        resources.Unregister(guid, true);
         Require(!handle.IsValid() && !handle.Resolve() && !resources.Database().Find(uri) && resources.GetAssetGuid(second.get()).IsEmpty(),
                 "unregister invalidates identity, current index and handle together");
     }
@@ -89,7 +90,7 @@ namespace
                 "move updates the metadata and current reverse URI without old-key aliases");
         Require(handle.IsValid() && handle.GetRevision() == revision && handle.Resolve().get() == first.get(),
                 "move preserves handle generation and exact snapshot revision");
-        resources.Unregister(created._guid);
+        resources.Unregister(created._guid, true);
         Require(!handle.IsValid(), "moved owner unregister invalidates its old handle");
     }
     void CheckAliases(ResourceMgr &resources)
@@ -101,10 +102,10 @@ namespace
         const auto first_handle = resources.GetAssetHandle<ScriptAsset>(first._guid), second_handle = resources.GetAssetHandle<ScriptAsset>(second._guid);
         const Guid reverse = resources.GetAssetGuid(shared.get());
         const Guid removed = reverse, survivor = reverse == first._guid ? second._guid : first._guid;
-        resources.Unregister(removed);
+        resources.Unregister(removed, true);
         Require(resources.GetAssetGuid(shared.get()) == survivor && resources.GetRef<ScriptAsset>(survivor) == shared &&
                     resources.GetRef<ScriptAsset>(shared->ID()) == shared, "current reverse ownership reselects a surviving identity");
-        resources.Unregister(survivor);
+        resources.Unregister(survivor, true);
         Require(!first_handle.IsValid() && !second_handle.IsValid() && resources.GetAssetGuid(shared.get()).IsEmpty() &&
                     shared->SourceFile() == "project://source.lua", "last unregister retires current cache while exact consumer snapshot remains valid");
     }
@@ -122,7 +123,7 @@ namespace
                 return;
             ++callbacks;
             observed = resources.Database().Find(uri)->_guid == initial._guid && handle.Resolve().get() == next.get();
-            resources.Unregister(initial._guid);
+            resources.Unregister(initial._guid, true);
         });
         const auto changed = resources.Authoring().Create(uri, next);
         resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
@@ -149,7 +150,7 @@ namespace
         registry.RemovePublishedListener(following);
         Require(result._success && errors == 1u && healthy == 1u && handle.Resolve().get() == next.get(),
                 "observer failures cannot roll back committed publication or skip later observers");
-        resources.Unregister(initial._guid);
+        resources.Unregister(initial._guid, true);
     }
     void CheckCompleteMetadata(ResourceMgr &resources)
     {
@@ -165,10 +166,10 @@ namespace
                 complete = resources.GetAssetDependencies(guid)._state == EAssetDependencyState::kComplete &&
                            resources.GetAssetRegistry().GetDependencies(handle).empty();
         });
-        Require(resources.Load<ScriptAsset>(guid) != nullptr, "complete metadata fixture loads");
+        Require(resources.LoadSnapshot<ScriptAsset>(guid) != nullptr, "complete metadata fixture loads");
         resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
         Require(complete, "publication sees complete authoritative dependencies and matching registry projection");
-        resources.Unregister(guid);
+        resources.Unregister(guid, true);
     }
     void CheckDeferredOwnerCallback(ResourceMgr &resources)
     {
@@ -196,7 +197,7 @@ namespace
                     !resources.GetAssetRegistry().FindHandle(missing).IsValid(), "worker handle reads neither access Catalog nor invent identities");
         resources.Tick(0.0f);
         Require(called && owner_callback, "deferred loading callback executes on owner thread");
-        resources.Unregister(created._guid);
+        resources.Unregister(created._guid, true);
     }
     void CheckUnreadableDependencyDocument(ResourceMgr &resources)
     {
@@ -214,14 +215,14 @@ namespace
         const auto dependencies = resources.GetAssetDependencies(guid);
         Require(dependencies._state == EAssetDependencyState::kError && !dependencies._error.empty() && resources.HandlerLoadCount() == count,
                 "unreadable dependency document errors without handler side effects");
-        resources.Unregister(guid);
+        resources.Unregister(guid, true);
     }
     void CheckReloadIdentityConflict(ResourceMgr &resources)
     {
         const String uri = "project://registration/conflict.alasset";
         const Guid guid = Guid::Generate();
         WriteScript(resources, guid, uri);
-        Require(resources.Authoring().RegisterDocument(uri)._success && resources.Load<ScriptAsset>(guid), "load identity fixture");
+        Require(resources.Authoring().RegisterDocument(uri)._success && resources.LoadSnapshot<ScriptAsset>(guid), "load identity fixture");
         const auto handle = resources.GetAssetHandle<ScriptAsset>(guid);
         const auto old = handle.Resolve();
         const auto revision = handle.GetRevision(), count = resources.HandlerLoadCount();
@@ -229,7 +230,7 @@ namespace
         Require(!resources.ReloadAsset(guid) && handle.Resolve() == old && handle.GetRevision() == revision &&
                     resources.HandlerLoadCount() == count && resources.Database().Find(uri)->_guid == guid,
                 "header identity conflict fails before handler work and leaves last known good untouched");
-        resources.Unregister(guid);
+        resources.Unregister(guid, true);
     }
     void CheckAtlasCommit(ResourceMgr &resources)
     {
@@ -245,7 +246,7 @@ namespace
         Require(loaded && loaded != atlas && resources.Database().Children(created._guid) == children &&
                     !resources.GetAssetGuid(loaded->Sprites()[0].get()).IsEmpty() && resources.GetAssetGuid(atlas->Sprites()[0].get()).IsEmpty(),
                 "Atlas reload preserves child identities and replaces only current reverse indices");
-        resources.Unregister(created._guid);
+        resources.Unregister(created._guid, true);
         Require(!child.IsValid() && !resources.Database().Find(children.front()), "owner unregister invalidates child metadata and handles together");
     }
     void CheckDocumentChildCollision(ResourceMgr &resources)
@@ -295,7 +296,7 @@ namespace
                     child_handle.GetRevision() == child_revision && resources.GetAssetGuid(atlas->Sprites().front().get()) == children.front() &&
                     read_bytes(mount->_database_path) == database_before && read_bytes(rejected_path) == document_before && notifications == 0u,
                 "late child collision restores the whole Catalog/Registry owner group and exact persisted bytes without success events");
-        resources.Unregister(created._guid);
+        resources.Unregister(created._guid, true);
     }
 
     void CheckUnmountAliases(ResourceMgr &resources)
@@ -303,7 +304,7 @@ namespace
         const auto shared = MakeRef<ScriptAsset>("project://source.lua");
         const Guid engine_guid = Guid::Generate();
         WriteScript(resources, engine_guid, "engine://registration/shared.alasset");
-        Require(resources.Load<ScriptAsset>("engine://registration/shared.alasset") != nullptr, "engine fixture loads through readonly runtime path");
+        Require(resources.LoadSnapshot<ScriptAsset>("engine://registration/shared.alasset") != nullptr, "engine fixture loads through readonly runtime path");
         AssetCommitEntry engine_candidate;
         engine_candidate._guid = engine_guid;
         engine_candidate._object = shared;
@@ -315,7 +316,7 @@ namespace
         resources.UnmountProject();
         Require(!project_handle.IsValid() && !resources.Database().Find(project._guid) && engine_handle.Resolve().get() == shared.get() &&
                     resources.GetAssetGuid(shared.get()) == engine_guid, "project unmount retains engine current ownership and invalidates project identity");
-        resources.Unregister(engine_guid);
+        resources.Unregister(engine_guid, true);
     }
     void CheckClipShutdown(ResourceMgr &resources)
     {

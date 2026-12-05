@@ -36,7 +36,7 @@ namespace Ailu
         struct SpriteBinding
         {
             Guid _sprite_id = Guid::EmptyGuid();
-            Render::Sprite *_sprite = nullptr;
+            Ref<Render::Sprite> _sprite;
         };
 
         const ClipBinding *FindClipBinding(const Guid &clip_id) const;

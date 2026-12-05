@@ -172,7 +172,7 @@ int main(int argc, char **argv)
             if (iteration == 0u)
             {
                 Require(resources.Authoring().RegisterDocument(uri, ScriptAsset::StaticType())._success, "register legacy Script document identity");
-                Require(resources.Load<ScriptAsset>(uri) != nullptr, "load registered Script document");
+                Require(resources.LoadSnapshot<ScriptAsset>(uri) != nullptr, "load registered Script document");
                 handle = resources.GetAssetHandle<Object>(guid);
             }
             else
@@ -304,7 +304,7 @@ int main(int argc, char **argv)
             Require(prefab_candidate && prefab_candidate._name == "旧预制_日本_😀", "load version-1 Prefab schema");
             Require(resources.Authoring().RegisterDocument(prefab_record._uri, PrefabAssetDocument::StaticType())._success,
                     "register isolated Prefab fixture without URI conflict");
-            const auto prefab_asset = resources.Load<PrefabAssetDocument>(prefab_record._guid);
+            const auto prefab_asset = resources.LoadSnapshot<PrefabAssetDocument>(prefab_record._guid);
             Require(prefab_asset != nullptr, "legacy Prefab acquires a real published snapshot");
             SceneManagement::Scene prefab_scene("Prefab encoding acceptance", false);
             const auto instance = SceneManagement::PrefabSystem::Instantiate(
@@ -384,7 +384,7 @@ int main(int argc, char **argv)
             }
             Require(script_archive.Save(asset_root / L"脚本_日本_😀.alasset") &&
                     resources.Authoring().RegisterDocument("project://脚本_日本_😀.alasset", ScriptAsset::StaticType())._success &&
-                    resources.Load<ScriptAsset>(script_guid) != nullptr, "register Unicode script asset");
+                    resources.LoadSnapshot<ScriptAsset>(script_guid) != nullptr, "register Unicode script asset");
             const auto entity = script_scene.AddObject("脚本实体_😀");
             auto &component = script_scene.GetRegister().AddComponent<ECS::ScriptComponent>(entity, script_guid);
             scripts.FixedUpdateComponent(&script_scene, entity, component, 0.02f);

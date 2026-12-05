@@ -468,7 +468,7 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
     raytrace->_accumulation_mode = EPathTracerAccumulationMode::kDisabled;
     camera._anti_aliasing = EAntiAliasing::kNone;
     camera._is_scene_camera = true;
-    const auto grid_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/plane_grid.alasset");
+    const auto grid_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/plane_grid.alasset");
     if (!grid_shader)
         return false;
     const auto defaults = Application::Get().GetRenderDefaults();

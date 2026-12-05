@@ -226,7 +226,7 @@ namespace Ailu::SceneManagement
                 if (!material_guids[index].empty())
                 {
                     const Guid material_guid(material_guids[index]);
-                    ResourceMgr::Get().Load<Material>(material_guid);
+                    ResourceMgr::Get().LoadSnapshot<Material>(material_guid);
                     material = ResourceMgr::Get().GetRef<Material>(material_guid);
                 }
                 if (material == nullptr && mesh != nullptr)
@@ -273,7 +273,7 @@ namespace Ailu::SceneManagement
                 if (!entity_doc._static_mesh_component._mesh_guid.empty())
                 {
                     const Guid mesh_guid(entity_doc._static_mesh_component._mesh_guid);
-                    ResourceMgr::Get().Load<Mesh>(mesh_guid);
+                    ResourceMgr::Get().LoadSnapshot<Mesh>(mesh_guid);
                     component._p_mesh = ResourceMgr::Get().GetRef<Mesh>(mesh_guid);
                     if (component._p_mesh != nullptr)
                         component._transformed_aabbs.resize(component._p_mesh->SubmeshCount() + 1u);
@@ -478,14 +478,14 @@ namespace Ailu::SceneManagement
                 if (!entity_doc._sprite_renderer_component._sprite_guid.empty())
                 {
                     const Guid sprite_guid(entity_doc._sprite_renderer_component._sprite_guid);
-                    ResourceMgr::Get().Load<Render::Sprite>(sprite_guid);
-                    component._sprite = ResourceMgr::Get().Get<Render::Sprite>(sprite_guid);
+                    ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_guid);
+                    component.SetSprite(sprite_guid, ResourceMgr::Get().GetRef<Render::Sprite>(sprite_guid));
                 }
                 if (!entity_doc._sprite_renderer_component._material_guid.empty())
                 {
                     const Guid material_guid(entity_doc._sprite_renderer_component._material_guid);
-                    ResourceMgr::Get().Load<Material>(material_guid);
-                    component._material = ResourceMgr::Get().GetRef<Material>(material_guid);
+                    ResourceMgr::Get().LoadSnapshot<Material>(material_guid);
+                    component.SetMaterial(material_guid, ResourceMgr::Get().GetRef<Material>(material_guid));
                 }
                 const Vector4f &color = entity_doc._sprite_renderer_component._color;
                 component._color = Color(color.x, color.y, color.z, color.w);
@@ -718,7 +718,7 @@ namespace Ailu::SceneManagement
         if (root_entity == ECS::kInvalidEntity)
             return false;
 
-        ResourceMgr::Get().Load<PrefabAssetDocument>(instance->_prefab_asset);
+        ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(instance->_prefab_asset);
         const Ref<PrefabAssetDocument> prefab = ResourceMgr::Get().GetRef<PrefabAssetDocument>(instance->_prefab_asset);
         return prefab != nullptr && Refresh(scene, root_entity, *prefab);
     }
@@ -865,7 +865,7 @@ namespace Ailu::SceneManagement
                 if (!entity_doc._static_mesh_component._mesh_guid.empty())
                 {
                     const Guid mesh_guid(entity_doc._static_mesh_component._mesh_guid);
-                    ResourceMgr::Get().Load<Mesh>(mesh_guid);
+                    ResourceMgr::Get().LoadSnapshot<Mesh>(mesh_guid);
                     component._p_mesh = ResourceMgr::Get().GetRef<Mesh>(mesh_guid);
                     if (component._p_mesh != nullptr) component._transformed_aabbs.resize(component._p_mesh->SubmeshCount() + 1u);
                 }
@@ -873,7 +873,7 @@ namespace Ailu::SceneManagement
                 {
                     if (material_guid_string.empty()) continue;
                     const Guid material_guid(material_guid_string);
-                    ResourceMgr::Get().Load<Material>(material_guid);
+                    ResourceMgr::Get().LoadSnapshot<Material>(material_guid);
                     if (Ref<Material> material = ResourceMgr::Get().GetRef<Material>(material_guid); material != nullptr)
                         component._p_mats.emplace_back(std::move(material));
                 }
@@ -1049,14 +1049,14 @@ namespace Ailu::SceneManagement
                 if (!entity_doc._sprite_renderer_component._sprite_guid.empty())
                 {
                     const Guid sprite_guid(entity_doc._sprite_renderer_component._sprite_guid);
-                    ResourceMgr::Get().Load<Render::Sprite>(sprite_guid);
-                    component._sprite = ResourceMgr::Get().Get<Render::Sprite>(sprite_guid);
+                    ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_guid);
+                    component.SetSprite(sprite_guid, ResourceMgr::Get().GetRef<Render::Sprite>(sprite_guid));
                 }
                 if (!entity_doc._sprite_renderer_component._material_guid.empty())
                 {
                     const Guid material_guid(entity_doc._sprite_renderer_component._material_guid);
-                    ResourceMgr::Get().Load<Material>(material_guid);
-                    component._material = ResourceMgr::Get().GetRef<Material>(material_guid);
+                    ResourceMgr::Get().LoadSnapshot<Material>(material_guid);
+                    component.SetMaterial(material_guid, ResourceMgr::Get().GetRef<Material>(material_guid));
                 }
                 const Vector4f &color = entity_doc._sprite_renderer_component._color;
                 component._color = Color(color.x, color.y, color.z, color.w);

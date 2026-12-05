@@ -160,7 +160,7 @@ namespace Ailu
                 auto shader = Render::Shader::s_p_defered_standart_lit.lock();
                 if (!shader)
                 {
-                    shader = ResourceMgr::Get().Load<Render::Shader>("Shaders/hlsl/defered_standard_lit.alasset");
+                    shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>("Shaders/hlsl/defered_standard_lit.alasset");
                     Render::Shader::s_p_defered_standart_lit = shader;
                 }
                 return shader;
@@ -235,7 +235,7 @@ namespace Ailu
             query._type = Render::Shader::StaticType();
             for (const auto &record : ResourceMgr::Get().Database().Query(query))
             {
-                auto shader = ResourceMgr::Get().Load<Render::Shader>(record._guid);
+                auto shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(record._guid);
                 if (!shader)
                     continue;
                 const bool already_added = std::any_of(shaders.begin(), shaders.end(), [shader](const Ref<Render::Shader> &item)

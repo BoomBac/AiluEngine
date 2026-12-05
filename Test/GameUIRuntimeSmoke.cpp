@@ -812,7 +812,7 @@ return probe
         const auto border_guid = border->GuidValue();
         const String path = "project://Widgets/InstanceStyleProbe.alasset";
         Require(SaveWidgetAsset(asset, Guid::Generate(), path), "public local override setters save through Widget handler");
-        auto reopened = ResourceMgr::Get().Load<WidgetAsset>(path);
+        auto reopened = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(path);
         Require(reopened != nullptr, "styled asset reopens through ResourceMgr");
         auto *manager = UI::UIManager::Get();
         auto *previous_theme = manager->GetTheme();
@@ -902,7 +902,7 @@ return probe
         const Guid hud_guid(kHudAssetGuidText);
         const String asset_path = kHudAssetPath;
         Require(SaveWidgetAsset(hud._asset, hud_guid, asset_path), "WidgetAsset saves to the project asset path");
-        Require(ResourceMgr::Get().Load<WidgetAsset>(asset_path) != nullptr,
+        Require(ResourceMgr::Get().LoadSnapshot<WidgetAsset>(asset_path) != nullptr,
                 "saved WidgetAsset reloads through the normal handler");
 
         auto scene_a = MakeRef<SceneManagement::Scene>("GameUI_DeclaredA");
@@ -1265,7 +1265,7 @@ return HUDController
         auto hud_asset_entry = ResourceMgr::Get().Database().Find(kHudAssetPath);
         if (!hud_asset_entry)
         {
-            auto loaded = ResourceMgr::Get().Load<WidgetAsset>(kHudAssetPath);
+            auto loaded = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(kHudAssetPath);
             Require(loaded != nullptr, "MainHUD loads into ResourceMgr for reload check");
             hud_asset_entry = ResourceMgr::Get().Database().Find(kHudAssetPath);
         }

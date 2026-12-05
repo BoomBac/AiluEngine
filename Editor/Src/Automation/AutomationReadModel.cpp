@@ -767,17 +767,15 @@ namespace Ailu
                         const Guid guid(ToString(value));
                         if (guid.IsEmpty())
                         {
-                            c._sprite_guid = Guid::EmptyGuid();
-                            c._sprite = nullptr;
+                            c.SetSprite({}, nullptr);
                             return true;
                         }
                         if (!guid.IsValid())
                             return false;
-                        Ref<Render::Sprite> sprite = ResourceMgr::Get().Load<Render::Sprite>(guid);
+                        Ref<Render::Sprite> sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(guid);
                         if (sprite == nullptr)
                             return false;
-                        c._sprite_guid = guid;
-                        c._sprite = sprite.get();
+                        c.SetSprite(guid, sprite);
                         return true;
                     });
                 AddField<ECS::SpriteRendererComponent>(desc, "_material_guid", "Material", EAutomationValueType::kGuid,
@@ -787,17 +785,15 @@ namespace Ailu
                         const Guid guid(ToString(value));
                         if (guid.IsEmpty())
                         {
-                            c._material_guid = Guid::EmptyGuid();
-                            c._material = nullptr;
+                            c.SetMaterial({}, nullptr);
                             return true;
                         }
                         if (!guid.IsValid())
                             return false;
-                        Ref<Render::Material> material = ResourceMgr::Get().Load<Render::Material>(guid);
+                        Ref<Render::Material> material = ResourceMgr::Get().LoadSnapshot<Render::Material>(guid);
                         if (material == nullptr)
                             return false;
-                        c._material_guid = guid;
-                        c._material = material;
+                        c.SetMaterial(guid, material);
                         return true;
                     });
                 AddField<ECS::SpriteRendererComponent>(desc, "_color", "Color", EAutomationValueType::kColor, "Sprite",
@@ -884,7 +880,7 @@ namespace Ailu
                             c._script_asset = Guid::EmptyGuid();
                             return true;
                         }
-                        if (!guid.IsValid() || ResourceMgr::Get().Load<ScriptAsset>(guid) == nullptr)
+                        if (!guid.IsValid() || ResourceMgr::Get().LoadSnapshot<ScriptAsset>(guid) == nullptr)
                             return false;
                         c._script_asset = guid;
                         return true;

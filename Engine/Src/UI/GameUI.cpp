@@ -31,6 +31,7 @@
 #include <format>
 #include <functional>
 #include <limits>
+#include <set>
 
 namespace Ailu::UI
 {
@@ -258,7 +259,7 @@ namespace Ailu::UI
         if (_is_shutting_down)
             return {};
         EnsureAssetReloadListener();
-        auto asset = ResourceMgr::Get().Load<WidgetAsset>(asset_path);
+        auto asset = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(asset_path);
         if (asset == nullptr)
         {
             LOG_ERROR("GameUIService: failed to load widget asset '{}'", asset_path);
@@ -1229,18 +1230,11 @@ namespace Ailu::UI
             image->SetTexture(nullptr);
             return true;
         }
-        Ref<Render::Texture2D> texture;
-        if (auto it = _bound_textures.find(texture_asset_path); it != _bound_textures.end())
-            texture = it->second;
-        else
+        const auto texture = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(texture_asset_path);
+        if (texture == nullptr)
         {
-            texture = ResourceMgr::Get().Load<Render::Texture2D>(texture_asset_path);
-            if (texture == nullptr)
-            {
-                LOG_ERROR("GameUIService::SetImageTexture: texture '{}' failed to load", texture_asset_path);
-                return false;
-            }
-            _bound_textures[texture_asset_path] = texture;
+            LOG_ERROR("GameUIService::SetImageTexture: texture '{}' failed to load", texture_asset_path);
+            return false;
         }
         image->SetTexture(texture.get());
         return true;
@@ -1391,7 +1385,20 @@ namespace Ailu::UI
         diag._active_widget_count = _instance_count;
         diag._total_slot_count = static_cast<u64>(_instances.size());
         diag._free_slot_count = static_cast<u64>(_free_slots.size());
-        diag._pinned_texture_count = static_cast<u64>(_bound_textures.size());
+        std::set<ObjectId> texture_ids;
+        const auto collect_textures = [&](auto &&self, UIElement *element) -> void
+        {
+            if (!element)
+                return;
+            if (auto *image = dynamic_cast<Image *>(element); image && image->HasTexturePin() && image->GetTexture())
+                texture_ids.insert(image->GetTexture()->ID());
+            for (const auto &child : element->GetChildren())
+                self(self, child.get());
+        };
+        for (const auto &instance : _instances)
+            if (instance._alive && instance._widget)
+                collect_textures(collect_textures, instance._widget->Root());
+        diag._pinned_texture_count = static_cast<u64>(texture_ids.size());
         diag._blocking_context_pushed = _is_ui_blocking_context_pushed;
         for (const Instance &instance : _instances)
         {
@@ -1449,8 +1456,6 @@ namespace Ailu::UI
             return;
         if (asset->_type == Render::Texture2D::StaticType())
         {
-            if (!asset->_uri.empty())
-                _bound_textures.erase(asset->_uri);
             return;
         }
         if (asset->_type != WidgetAsset::StaticType())
@@ -1512,7 +1517,6 @@ namespace Ailu::UI
         _free_slots.clear();
         _sorted_indices.clear();
         _draw_order.clear();
-        _bound_textures.clear();
         _instance_count = 0u;
         _auto_scene = nullptr;
         _auto_hud = {};
@@ -1708,6 +1712,7 @@ namespace Ailu::UI
         instance._widget = std::move(widget);
         instance._asset = std::move(asset);
         instance._asset_guid = asset_guid;
+        instance._asset_pin = ResourceMgr::Get().PinAsset(asset_guid);
         instance._scene = scene;
         instance._ownership = ownership;
         instance._layer = layer;
@@ -1743,6 +1748,7 @@ namespace Ailu::UI
             _auto_hud = {};
         instance._widget.reset();
         instance._asset.reset();
+        instance._asset_pin.Reset();
         instance._asset_guid = Guid::EmptyGuid();
         instance._scene = nullptr;
         instance._focused_element_guid = Guid::EmptyGuid();
@@ -1793,7 +1799,7 @@ namespace Ailu::UI
             _auto_hud = {};
             if (active_scene != nullptr && !active_scene->GameUIAssetGuid().IsEmpty())
             {
-                auto asset = ResourceMgr::Get().Load<WidgetAsset>(active_scene->GameUIAssetGuid());
+                auto asset = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(active_scene->GameUIAssetGuid());
                 if (asset != nullptr)
                 {
                     _auto_hud = CreateWidget(asset, EGameUIOwnership::kScene, EGameUILayer::kHud);

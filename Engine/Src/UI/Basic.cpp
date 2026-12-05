@@ -1976,9 +1976,9 @@ namespace Ailu
         Image::Image() : UIElement("Image")
         {
         }
-        Image::Image(Render::Texture *texture) : _texture(texture), UIElement("Image")
+        Image::Image(Render::Texture *texture) : UIElement("Image")
         {
-
+            SetTexture(texture);
         }
         void Image::ResolveStyle(const UIStyleContext &context)
         {
@@ -2020,6 +2020,12 @@ namespace Ailu
         {
             if (_texture == tex)
                 return;
+            const auto snapshot = tex ? std::dynamic_pointer_cast<Render::Texture>(tex->SharedFromThis()) : nullptr;
+            AssetResidencyPin pin;
+            if (auto *resources = ResourceMgr::TryGet(); resources && snapshot)
+                pin = resources->PinAsset(resources->GetAssetGuid(snapshot.get()));
+            _texture_snapshot = snapshot;
+            _texture_pin = std::move(pin);
             _texture = tex;
             Vector2f old_tex_size = _tex_size;
             if (_texture)
@@ -2043,7 +2049,7 @@ namespace Ailu
                 Ref<Texture2D> texture = guid.IsEmpty() ? nullptr : resources.GetRef<Texture2D>(guid);
                 // Asset integration plans this as Required; direct authoring deserialization may still load on the owner.
                 if (!texture && !guid.IsEmpty())
-                    texture = resources.Load<Texture2D>(guid);
+                    texture = resources.LoadSnapshot<Texture2D>(guid);
                 if (texture == nullptr)
                     LOG_ERROR("Image '{}' texture asset '{}' failed to load", Name(), _texture_guid);
                 SetTexture(texture.get());
@@ -2111,7 +2117,7 @@ namespace Ailu
             texture_ref = resources.GetRef<Render::Texture2D>(guid);
             // Widget integration receives prepared dependencies; dynamic brush setters retain their normal owner load.
             if (!texture_ref)
-                texture_ref = resources.Load<Render::Texture2D>(guid);
+                texture_ref = resources.LoadSnapshot<Render::Texture2D>(guid);
             if (texture_ref == nullptr)
             {
                 LOG_ERROR("ProgressBar '{}' brush texture asset '{}' failed to load", Name(), brush._texture_guid);

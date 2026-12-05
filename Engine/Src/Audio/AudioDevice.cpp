@@ -187,7 +187,7 @@ namespace Ailu
 
         Ref<AudioEvent> audio_event = ResourceMgr::Get().GetRef<AudioEvent>(event);
         if (!audio_event && !ResourceMgr::Get().GuidToAssetPath(event).empty())
-            audio_event = ResourceMgr::Get().Load<AudioEvent>(event);
+            audio_event = ResourceMgr::Get().LoadSnapshot<AudioEvent>(event);
         if (!audio_event || audio_event->_clips.empty())
             return AudioHandle::Invalid();
 

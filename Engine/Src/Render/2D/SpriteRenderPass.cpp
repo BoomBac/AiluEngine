@@ -88,36 +88,12 @@ namespace Ailu::Render
                 !sprite_renderer._visible)
                 continue;
 
-            Guid sprite_guid = sprite_renderer._sprite_guid;
-            if (sprite_guid.IsEmpty() && sprite_renderer._sprite != nullptr)
-            {
-                sprite_guid = ResourceMgr::Get().GetAssetGuid(sprite_renderer._sprite);
-            }
-            if (sprite_renderer._sprite_handle_guid != sprite_guid)
-            {
-                sprite_renderer._sprite_handle_guid = sprite_guid;
-                sprite_renderer._sprite_handle = sprite_guid.IsEmpty()
-                    ? AssetHandle<Sprite>{}
-                    : ResourceMgr::Get().GetAssetHandle<Sprite>(sprite_guid);
-            }
-            Ref<const Sprite> sprite_snapshot = sprite_renderer._sprite_handle.Resolve();
+            Ref<const Sprite> sprite_snapshot = sprite_renderer.SpriteSnapshot();
             if (sprite_snapshot == nullptr)
                 continue;
-
             const Sprite *sprite = sprite_snapshot.get();
-
-            if (sprite_renderer._material_handle_guid != sprite_renderer._material_guid)
-            {
-                sprite_renderer._material_handle_guid = sprite_renderer._material_guid;
-                sprite_renderer._material_handle = sprite_renderer._material_guid.IsEmpty()
-                    ? AssetHandle<Material>{}
-                    : ResourceMgr::Get().GetAssetHandle<Material>(sprite_renderer._material_guid);
-            }
-            Ref<const Material> material_snapshot = sprite_renderer._material_handle.Resolve();
-            if (material_snapshot == nullptr && sprite_renderer._material != nullptr)
-                material_snapshot = sprite_renderer._material;
-
-            const Ref<const Texture2D> texture_snapshot = sprite->_texture.Handle().Resolve();
+            Ref<const Material> material_snapshot = sprite_renderer.MaterialSnapshot();
+            const Ref<const Texture2D> texture_snapshot = sprite->Texture();
             if (texture_snapshot == nullptr)
                 continue;
 

@@ -540,7 +540,7 @@ namespace Ailu::Editor
         const auto asset = ResourceMgr::Get().Database().Find(guid);
         if (!asset || asset->_type != VfxAsset::StaticType())
             return AutomationResult::Fail(AutomationErrors::kInvalidType, "asset is not a VFX asset");
-        const auto vfx = ResourceMgr::Get().Load<VfxAsset>(asset->_guid);
+        const auto vfx = ResourceMgr::Get().LoadSnapshot<VfxAsset>(asset->_guid);
         if (vfx == nullptr) return AutomationResult::Fail(AutomationErrors::kInvalidType, "VFX asset object is unavailable");
         const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(asset->_guid);
         AutomationObject result;

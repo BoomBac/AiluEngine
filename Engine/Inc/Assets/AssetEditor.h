@@ -30,6 +30,7 @@ namespace Ailu
     struct AssetEditSession
     {
         Guid _guid = Guid::EmptyGuid();
+        AssetResidencyPin _residency_pin;
         Ref<Object> _snapshot;
         Ref<Object> _working;
         Vector<SubAssetLoadResult> _sub_assets;

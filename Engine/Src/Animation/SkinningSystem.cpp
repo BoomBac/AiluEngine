@@ -351,9 +351,10 @@ namespace Ailu::ECS
                 "Shaders/hlsl/Compute/compute_skinning.alasset");
         if (_compute_shader == nullptr)
             return false;
-        if (!_compute_shader->IsKernelValid(_kernel))
-            _kernel = _compute_shader->FindKernel("Skinning");
-        return _compute_shader->IsKernelValid(_kernel);
+        const auto compute_shader_snapshot = _compute_shader.Get();
+        if (!compute_shader_snapshot->IsKernelValid(_kernel))
+            _kernel = compute_shader_snapshot->FindKernel("Skinning");
+        return compute_shader_snapshot->IsKernelValid(_kernel);
     }
 
     void SkinningSystem::RecordRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderPassContext &data)
@@ -425,17 +426,18 @@ namespace Ailu::ECS
                                                          Render::CommandBuffer *cmd,
                                                          const Render::RenderPassContext &render_data)
                       {
+                          const auto compute_shader_snapshot = _compute_shader.Get();
                           (void)render_graph;
                           (void)render_data;
-                          _compute_shader->SetBuffer("_bone_palette", _palette_buffer.get());
-                          _compute_shader->SetBuffer("_skinning_jobs", _job_buffer.get());
+                          compute_shader_snapshot->SetBuffer("_bone_palette", _palette_buffer.get());
+                          compute_shader_snapshot->SetBuffer("_skinning_jobs", _job_buffer.get());
                           const u32 max_vertices = std::max_element(_jobs.begin(), _jobs.end(),
                                                                      [](const auto &lhs, const auto &rhs)
                                                                      { return lhs._vertex_count < rhs._vertex_count; })->_vertex_count;
-                          auto [group_x, group_y, group_z] = _compute_shader->CalculateDispatchNum(
+                          auto [group_x, group_y, group_z] = compute_shader_snapshot->CalculateDispatchNum(
                               _kernel, static_cast<u16>(std::min(max_vertices, 65535u)),
                               static_cast<u16>(_jobs.size()), 1u);
-                          cmd->Dispatch(_compute_shader.get(), _kernel, group_x, group_y, group_z);
+                          cmd->Dispatch(compute_shader_snapshot.get(), _kernel, group_x, group_y, group_z);
                           (void)palette_handle;
                           (void)job_handle;
                       });

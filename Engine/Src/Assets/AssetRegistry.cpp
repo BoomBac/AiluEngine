@@ -49,6 +49,151 @@ namespace Ailu
         _lifetime->_owner = this;
     }
     AssetRegistry::~AssetRegistry() { Stop(); }
+    AssetResidencyPin AssetRegistry::AcquirePin(const AssetHandleBase &canonical_owner, EAssetPinReason reason)
+    {
+        RequireOwner();
+        if (static_cast<size_t>(reason) >= kAssetPinReasonCount)
+            throw std::invalid_argument("Invalid asset residency pin reason");
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(canonical_owner);
+        if (!slot || _residency_stopping)
+            return {};
+        if (!slot->_residency)
+            slot->_residency = std::make_shared<AssetResidencyControl>();
+        if (!slot->_residency->_active.load(std::memory_order_acquire))
+            return {};
+        return AssetResidencyPin(slot->_residency, reason);
+    }
+    AssetResidencyState AssetRegistry::QueryResidency(const AssetHandleBase &canonical_owner) const
+    {
+        std::lock_guard lock(_lifetime->_read_gate);
+        const auto *slot = TryGetSlotLocked(canonical_owner);
+        AssetResidencyState state;
+        if (!slot)
+            return state;
+        state._active = !_residency_stopping;
+        if (slot->_residency)
+        {
+            state._active = slot->_residency->_active.load(std::memory_order_acquire);
+            state._pin_count = slot->_residency->_pin_count.load(std::memory_order_acquire);
+            for (size_t index = 0u; index < kAssetPinReasonCount; ++index)
+                state._counts[index] = slot->_residency->_counts[index].load(std::memory_order_acquire);
+        }
+        return state;
+    }
+    void AssetRegistry::BeginResidencyShutdown()
+    {
+        RequireOwner();
+        std::lock_guard lock(_lifetime->_read_gate);
+        _residency_stopping = true;
+        for (const auto &slot : _slots)
+        {
+            if (slot->_residency)
+                slot->_residency->_active.store(false, std::memory_order_release);
+        }
+    }
+    AssetRegistryCommitResult AssetRegistry::EvictGroup(std::span<const Guid> guids)
+    {
+        RequireOwner();
+        AssetRegistryCommitResult result;
+        if (_notifying)
+        {
+            result._code = "reentrant_eviction";
+            result._message = "Eviction must be queued outside publication notifications.";
+            return result;
+        }
+        struct SlotChange
+        {
+            u32 _index;
+            Scope<AssetSlot> _next;
+        };
+        Vector<SlotChange> changes;
+        changes.reserve(guids.size());
+        result._events.reserve(guids.size());
+        result._retired.reserve(guids.size());
+        {
+            std::lock_guard lock(_lifetime->_read_gate);
+            if (_lifetime->_owner != this || _residency_stopping)
+            {
+                result._code = "stopped";
+                return result;
+            }
+            std::unordered_set<Guid, GuidHasher> seen;
+            // Prepare every allocation and validate the entire group before changing any published slot.
+            for (const auto &guid : guids)
+            {
+                if (!seen.insert(guid).second)
+                    continue;
+                const auto found = _guid_to_slot.find(guid);
+                if (found == _guid_to_slot.end())
+                {
+                    result._code = "identity_missing";
+                    result._events.clear();
+                    result._retired.clear();
+                    return result;
+                }
+                const auto &previous = *_slots[found->second];
+                if ((previous._residency && previous._residency->_pin_count.load(std::memory_order_acquire) != 0u) ||
+                    previous._state == EAssetLoadState::kQueued || previous._state == EAssetLoadState::kLoading ||
+                    previous._state == EAssetLoadState::kReloading)
+                {
+                    result._code = "residency_blocked";
+                    result._events.clear();
+                    result._retired.clear();
+                    return result;
+                }
+                if (!previous._current)
+                    continue;
+                if (previous._state != EAssetLoadState::kReady || previous._revision == std::numeric_limits<u64>::max() ||
+                    _batch_revision == std::numeric_limits<u64>::max())
+                {
+                    result._code = "state_not_evictable";
+                    result._events.clear();
+                    result._retired.clear();
+                    return result;
+                }
+                auto next = MakeScope<AssetSlot>(previous);
+                next->_current.reset();
+                ++next->_revision;
+                next->_state = EAssetLoadState::kUnloaded;
+                next->_last_update_failed = false;
+                next->_last_error.clear();
+                AssetPublishedEvent event;
+                event._asset = MakeHandleLocked(found->second);
+                event._guid = guid;
+                event._state = EAssetLoadState::kUnloaded;
+                event._old_revision = previous._revision;
+                event._new_revision = next->_revision;
+                event._batch_revision = _batch_revision + 1u;
+                event._reason = EAssetUpdateReason::kEvicted;
+                result._events.push_back(std::move(event));
+                result._retired.push_back(previous._current);
+                changes.push_back({found->second, std::move(next)});
+            }
+            for (auto &change : changes)
+            {
+                const auto &previous = *_slots[change._index];
+                const auto found = _object_to_current.find(previous._current->ID());
+                if (found != _object_to_current.end())
+                {
+                    found->second.erase(previous._guid);
+                    if (found->second.empty())
+                        _object_to_current.erase(found);
+                }
+                _slots[change._index].swap(change._next);
+                ++_operation_counts._slot_updates;
+                ++_operation_counts._object_index_updates;
+            }
+            if (!changes.empty())
+            {
+                ++_batch_revision;
+                _lifetime->_publication_epoch.fetch_add(1u, std::memory_order_release);
+            }
+            result._success = true;
+        }
+        // Both the old slot owners and the returned retirement owners leave the gate before any final destruction.
+        return result;
+    }
     void AssetRegistry::RequireOwner() const
     {
         if (std::this_thread::get_id() != _owner_thread)
@@ -657,6 +802,8 @@ namespace Ailu
             {
                 if (change._removed)
                 {
+                    if (_slots[change._index]->_residency)
+                        _slots[change._index]->_residency->_active.store(false, std::memory_order_release);
                     _guid_to_slot.erase(_slots[change._index]->_guid);
                     _free_slots.push_back(change._index);
                 }
@@ -853,6 +1000,11 @@ namespace Ailu
                 slots.push_back(std::move(empty));
                 free_slots.push_back(index);
             }
+            for (const auto &slot : _slots)
+            {
+                if (slot->_residency)
+                    slot->_residency->_active.store(false, std::memory_order_release);
+            }
             _slots.swap(slots);
             _free_slots.swap(free_slots);
             _guid_to_slot.swap(identities);
@@ -871,6 +1023,12 @@ namespace Ailu
             throw std::logic_error("AssetRegistry publication listener cannot stop");
         {
             std::lock_guard lock(_lifetime->_read_gate);
+            _residency_stopping = true;
+            for (const auto &slot : _slots)
+            {
+                if (slot->_residency)
+                    slot->_residency->_active.store(false, std::memory_order_release);
+            }
             _lifetime->_owner = nullptr;
             _lifetime->_publication_epoch.fetch_add(1u, std::memory_order_release);
         }

@@ -325,12 +325,12 @@ int wmain(int argc, wchar_t **argv)
         {
             const auto entry = ResourceMgr::Get().Database().Find(uri);
             Require(entry && entry->_guid == guid, "reopen resolves original URI/GUID: " + uri);
-            auto loaded = ResourceMgr::Get().Load<WidgetAsset>(uri);
+            auto loaded = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(uri);
             Require(loaded != nullptr && loaded->CreateInstance() != nullptr, "reopen loads and instantiates: " + uri);
-            Require(ResourceMgr::Get().GuidToAssetPath(guid) == uri && ResourceMgr::Get().Load<WidgetAsset>(guid) == loaded,
+            Require(ResourceMgr::Get().GuidToAssetPath(guid) == uri && ResourceMgr::Get().LoadSnapshot<WidgetAsset>(guid) == loaded,
                     "reopen GUID load resolves the same owner: " + uri);
         }
-        auto reopened_hud = ResourceMgr::Get().Load<WidgetAsset>(hud_uri);
+        auto reopened_hud = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(hud_uri);
         Require(Label(reopened_hud) != nullptr && Label(reopened_hud)->GetText() == "HUD updated", "text edit survives resource-manager restart");
         Require(Read(profiles) == profiles_before, "reopen retains unchanged additionalAssets");
     }
