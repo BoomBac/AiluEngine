@@ -31,6 +31,30 @@ namespace Ailu
         ECS::ECollisionChannel2D _object_type_b = ECS::ECollisionChannel2D::kWorldDynamic;
     };
 
+    // Copied applied geometry and SDK state; no Box2D identifiers or borrowed storage.
+    struct Physics2DShapeSnapshot
+    {
+        String _shape;
+        Vector2f _center = Vector2f::kZero;
+        Vector<Vector2f> _points;
+        f32 _radius = 0;
+        u32 _layer = 0;
+        u32 _mask = 0;
+        bool _is_trigger = false;
+    };
+    struct Physics2DBodySnapshot
+    {
+        ECS::EBody2DType _motion = ECS::EBody2DType::kStatic;
+        Vector2f _position = Vector2f::kZero;
+        f32 _rotation = 0;
+        Vector2f _linear_velocity = Vector2f::kZero;
+        f32 _angular_velocity = 0;
+        bool _sleeping = false;
+        Vector<Physics2DShapeSnapshot> _shapes;
+        bool _shapes_truncated = false;
+        u64 _world_epoch = 0;
+    };
+
     struct PhysicsQueryFilter
     {
         u32 _layer_mask = 0xffffffffu;

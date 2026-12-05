@@ -57,6 +57,16 @@ namespace Ailu
         float _angular_damping = 0.05f;
     };
 
+    // Owner-thread value copy of the applied SDK state, with no implicit synchronization.
+    struct Physics3DBodySnapshot
+    {
+        Physics3DBodyDesc _description;
+        Math::Vector3f _linear_velocity = Math::Vector3f(0);
+        Math::Vector3f _angular_velocity = Math::Vector3f(0);
+        bool _sleeping = false;
+        uint64_t _world_epoch = 0;
+    };
+
     enum class EPhysics3DContactType : uint8_t { kBegin, kStay, kEnd };
     struct Physics3DQueryFilter
     {

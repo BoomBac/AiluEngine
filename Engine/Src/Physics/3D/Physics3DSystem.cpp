@@ -197,6 +197,7 @@ namespace Ailu::ECS
             bool _clear_velocity = false;
         };
         Physics3DWorld _world;
+        const Register *_observation_registry = nullptr;
         std::unordered_map<Entity, BodyState> _bodies;
         std::unordered_map<Entity, Vector<ForceCommand>> _commands;
         std::unordered_map<Entity, String> _diagnostics;
@@ -209,7 +210,12 @@ namespace Ailu::ECS
             Vector3f _angular_velocity = Vector3f(0);
         };
         std::unordered_map<Entity, CreationFailure> _creation_failures;
-        struct Subscription { Entity _entity; Physics3DContactHandler _handler; };
+        struct Subscription
+        {
+            Entity _entity;
+            Physics3DContactHandler _handler;
+            bool _all_entities = false;
+        };
         std::map<uint64_t, Subscription> _subscriptions;
         uint64_t _next_subscription = 1;
         uint64_t _dispatch_generation = 1;
@@ -256,6 +262,7 @@ namespace Ailu::ECS
         if (_runtime != &runtime || _scene_root != scene_root || _scene != scene)
         {
             _impl->_creation_failures.clear();
+            _impl->_observation_registry = nullptr;
         }
         _runtime = &runtime;
         _scene_root = scene_root;
@@ -272,6 +279,7 @@ namespace Ailu::ECS
     void Physics3DSystem::Synchronize(Register &r, float fixed_delta_time)
     {
         if (!_runtime) return;
+        _impl->_observation_registry = &r;
         std::unordered_map<Entity, Physics3DBodyDesc> desired;
         for (Entity entity : _entities)
         {
@@ -532,6 +540,47 @@ namespace Ailu::ECS
         for (const auto &event : events)
         {
             if (!_simulating || generation != _impl->_dispatch_generation) break;
+            if (event._type == EPhysics3DContactType::kEnd || (valid(event._entity_a) && valid(event._entity_b)))
+            {
+                Physics3DEntityContact observed{event._world_epoch, event._type,   event._entity_a,  event._entity_b,
+                                                event._point,       event._normal, event._is_trigger};
+                if (observed._self > observed._other)
+                {
+                    std::swap(observed._self, observed._other);
+                    observed._normal = -observed._normal;
+                }
+                Vector<uint64_t> observers;
+                try
+                {
+                    for (const auto &[token, subscription]: _impl->_subscriptions)
+                    {
+                        if (subscription._all_entities)
+                        {
+                            observers.push_back(token);
+                        }
+                    }
+                    for (const auto token: observers)
+                    {
+                        if (!_simulating || generation != _impl->_dispatch_generation)
+                        {
+                            break;
+                        }
+                        const auto found = _impl->_subscriptions.find(token);
+                        if (found != _impl->_subscriptions.end())
+                        {
+                            auto handler = found->second._handler;
+                            handler(observed);
+                        }
+                    }
+                }
+                catch (const std::bad_alloc &)
+                {
+                    _impl->Report(kInvalidEntity, {EPhysics3DError::kCapacity, "contact observer allocation failed; simulation stopped"}, _diagnostic_count);
+                    _simulation_failed = true;
+                    Stop(r);
+                    return;
+                }
+            }
             for (int side = 0; side != 2; ++side)
             {
                 if (!_simulating || generation != _impl->_dispatch_generation) break;
@@ -578,7 +627,10 @@ namespace Ailu::ECS
             }
         }
         for (auto it = _impl->_subscriptions.begin(); it != _impl->_subscriptions.end();)
-            if (!r.IsAlive(it->second._entity)) it = _impl->_subscriptions.erase(it); else ++it;
+            if (!it->second._all_entities && !r.IsAlive(it->second._entity))
+                it = _impl->_subscriptions.erase(it);
+            else
+                ++it;
     }
     void Physics3DSystem::Clear(Register &r)
     {
@@ -586,6 +638,7 @@ namespace Ailu::ECS
         _impl->_subscriptions.clear(); // World rebuild invalidates tokens and releases script captures before Lua teardown.
         _impl->_bodies.clear();
         _impl->_world.Shutdown();
+        _impl->_observation_registry = nullptr;
         _simulation_failed = false;
         for (auto &transform : r.View<TransformComponent>()) transform.ResetRenderInterpolation();
     }
@@ -593,6 +646,17 @@ namespace Ailu::ECS
     {
         _impl->_creation_failures.clear();
         _impl->_commands.clear();
+        for (auto it = _impl->_subscriptions.begin(); it != _impl->_subscriptions.end();)
+        {
+            if (it->second._all_entities)
+            {
+                it = _impl->_subscriptions.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
         ++_impl->_dispatch_generation;
         _impl->_world.CancelEvents();
         _single_step = false;
@@ -733,6 +797,29 @@ namespace Ailu::ECS
         token = next;
         return {};
     }
+    Physics3DResult Physics3DSystem::ObserveContacts(Physics3DContactHandler handler, uint64_t &token)
+    {
+        token = 0;
+        if (!handler)
+        {
+            return Invalid("empty contact observer");
+        }
+        if (_impl->_next_subscription == 0 || _impl->_subscriptions.size() >= 4096)
+        {
+            return {EPhysics3DError::kCapacity, "contact subscription capacity exceeded"};
+        }
+        const auto next = _impl->_next_subscription++;
+        try
+        {
+            _impl->_subscriptions.emplace(next, Impl::Subscription{kInvalidEntity, std::move(handler), true});
+        }
+        catch (const std::bad_alloc &)
+        {
+            return {EPhysics3DError::kCapacity, "contact observer allocation failed"};
+        }
+        token = next;
+        return {};
+    }
     void Physics3DSystem::Unsubscribe(uint64_t token) { _impl->_subscriptions.erase(token); }
     bool Physics3DSystem::IsDispatching() const { return _impl->_dispatching; }
     Physics3DResult Physics3DSystem::Raycast(Register &r, const Vector3f &origin, const Vector3f &direction, float max_distance,
@@ -811,6 +898,53 @@ namespace Ailu::ECS
         }
         failure = found->second._result;
         return true;
+    }
+    uint64_t Physics3DSystem::GetWorldEpoch() const { return _impl->_world.GetEpoch(); }
+    Physics3DResult Physics3DSystem::ReadBodySnapshot(Register &r, Entity entity, Physics3DBodySnapshot &snapshot) const
+    {
+        if (_impl->_observation_registry != &r || (_scene != nullptr && &_scene->GetRegister() != &r) || !r.IsAlive(entity) ||
+            (_scene != nullptr && _scene->IsEntityPendingDelete(entity)) || !r.IsEntityEnabled(entity) || !r.IsComponentEnabled<TransformComponent>(entity) ||
+            !r.IsComponentEnabled<CCollider>(entity) || (r.HasComponent<CRigidBody>(entity) && !r.IsComponentEnabled<CRigidBody>(entity)))
+        {
+            return {EPhysics3DError::kInvalidState, "Body target is missing, pending deletion, disabled or belongs to another Scene"};
+        }
+        const auto found = _impl->_bodies.find(entity);
+        if (found == _impl->_bodies.end())
+        {
+            return {EPhysics3DError::kInvalidHandle, "Body has not been synchronized"};
+        }
+        Physics3DBodySnapshot value;
+        value._description = found->second._config;
+        auto result = _impl->_world.ReadPose(found->second._handle, value._description._pose);
+        if (result)
+        {
+            result = _impl->_world.ReadVelocity(found->second._handle, value._linear_velocity, value._angular_velocity);
+        }
+        if (result)
+        {
+            result = _impl->_world.IsSleeping(found->second._handle, value._sleeping);
+        }
+        if (result)
+        {
+            value._world_epoch = found->second._handle._world;
+            snapshot = value;
+        }
+        return result;
+    }
+    Physics3DResult Physics3DSystem::ReadRaycast(const Vector3f &origin, const Vector3f &direction, float max_distance, const Physics3DQueryFilter &filter,
+                                                 Physics3DQueryHit &hit) const
+    {
+        return _impl->_world.Raycast(origin, direction, max_distance, filter, hit);
+    }
+    Physics3DResult Physics3DSystem::ReadOverlapBox(const Physics3DPose &pose, const Vector3f &half_extents, const Physics3DQueryFilter &filter,
+                                                    std::vector<uint64_t> &entities) const
+    {
+        return _impl->_world.OverlapBox(pose, half_extents, filter, entities);
+    }
+    Physics3DResult Physics3DSystem::ReadSphereCast(const Vector3f &center, float radius, const Vector3f &direction, float max_distance,
+                                                    const Physics3DQueryFilter &filter, Physics3DQueryHit &hit) const
+    {
+        return _impl->_world.SphereCast(center, radius, direction, max_distance, filter, hit);
     }
     Physics3DResult Physics3DSystem::ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const
     {

@@ -1,0 +1,379 @@
+#include "Automation/AutomationPhysicsService.h"
+#include "Automation/AutomationReadModel.h"
+#include "Common/Undo.h"
+#include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/TimeMgr.h"
+#include "Physics/2D/Physics2DSystem.h"
+#include "Physics/3D/Physics3DSystem.h"
+#include "Scene/Scene.h"
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace Ailu;
+using namespace Ailu::ECS;
+using namespace Ailu::Editor;
+using namespace Ailu::SceneManagement;
+namespace fs = std::filesystem;
+namespace Ailu::Editor
+{
+    CommandManager *g_pCommandMgr = nullptr;
+}
+namespace
+{
+    u32 s_checks = 0;
+    constexpr float kStep = 1.0f / 60.0f;
+    void Check(bool condition, const char *message)
+    {
+        ++s_checks;
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+    void Require(const Physics3DResult &result, const char *message) { Check(bool(result), message); }
+    Entity Box(Scene &scene, const Vector3f &position, bool dynamic)
+    {
+        const auto entity = scene.AddObject("ObservedBody", Guid::Generate(), false);
+        scene.GetRegister().GetComponent<TransformComponent>(entity)->SetLocalPosition(position);
+        scene.GetRegister().AddComponent<CCollider>(entity);
+        if (dynamic)
+        {
+            auto &rigid = scene.GetRegister().AddComponent<CRigidBody>(entity);
+            rigid._mass = 2;
+            rigid._gravity_scale = 0;
+        }
+        return entity;
+    }
+    AutomationObject Selection(Scene &scene, Entity entity)
+    {
+        return {{"entity_guids", AutomationValue(AutomationArray{AutomationValue(scene.GetEntityGuid(entity).ToString())})}};
+    }
+    AutomationObject Read(Scene &scene, Entity entity)
+    {
+        const auto result = AutomationPhysicsService::Snapshot(&scene, Selection(scene, entity));
+        Check(result._success, "domain snapshot failed");
+        const auto &bodies = result._data.AsObject().at("bodies").AsArray();
+        Check(bodies.size() == 1, "explicit selector should yield one body");
+        return bodies.front().AsObject();
+    }
+    AutomationObject Ray(u32 dimension, u64 epoch)
+    {
+        return {{"dimension", AutomationValue(dimension)},
+                {"kind", AutomationValue("raycast")},
+                {"world_epoch", AutomationValue(std::to_string(epoch))},
+                {"origin", dimension == 3 ? ToAutomationValue(Vector3f(0, 0, 4)) : ToAutomationValue(Vector2f(0, 4))},
+                {"direction", dimension == 3 ? ToAutomationValue(Vector3f(0, 0, -1)) : ToAutomationValue(Vector2f(0, -1))},
+                {"max_distance", AutomationValue(10.0f)}};
+    }
+    void NumericWorld(Physics3DRuntime &runtime)
+    {
+        Physics3DWorld world;
+        Physics3DWorldDesc settings;
+        settings._gravity = Vector3f(0);
+        Require(world.Initialize(runtime, settings), "zero-gravity World initialize");
+        Physics3DBodyDesc description;
+        description._motion = EPhysics3DMotion::kDynamic;
+        description._mass = 2;
+        description._linear_damping = description._angular_damping = 0;
+        Physics3DBodyHandle body;
+        Require(world.CreateBody(description, body), "numeric body create");
+        for (u32 step = 0; step < 60; ++step)
+        {
+            Require(world.AddForce(body, Vector3f(4, 0, 0), Vector3f(0)), "4N force enqueue");
+            Require(world.Step(kStep), "numeric fixed step");
+        }
+        Vector3f velocity, angular;
+        Physics3DPose pose;
+        Require(world.ReadVelocity(body, velocity, angular), "numeric velocity read");
+        Require(world.ReadPose(body, pose), "numeric pose read");
+        Check(std::abs(velocity.x - 2.0f) < 2e-5f, "60 forces of4N on2kg must yield2m/s");
+        Check(std::abs(pose._position.x - 61.0f / 60.0f) < 2e-5f, "independent semi-implicit displacement oracle");
+        Require(world.Step(kStep), "force consumption step");
+        Require(world.ReadVelocity(body, velocity, angular), "post-consumption velocity");
+        Check(std::abs(velocity.x - 2.0f) < 2e-5f, "force must not repeat without another command");
+        std::cout << "NUMERIC force_N=4 mass_kg=2 dt=1/60 force_calls=60 steps=61 vx=" << velocity.x << '\n';
+    }
+    void Observe3D(Physics3DRuntime &runtime)
+    {
+        Scene scene("Observation3D", false);
+        scene.SetAssetGuid(Guid::Generate());
+        auto *physics = scene.EnablePhysics3D(runtime);
+        auto &registry = scene.GetRegister();
+        const auto entity = Box(scene, Vector3f(0), true);
+        const auto guid = scene.GetEntityGuid(entity);
+        const auto before = scene.EditRevision();
+        const auto worlds = runtime.GetWorldCount();
+        auto body = Read(scene, entity);
+        Check(!body.at("body_created").AsBool() && body.at("applied").IsNull(), "unsynchronized body cannot fabricate applied state");
+        Check(runtime.GetWorldCount() == worlds && scene.EditRevision() == before, "read cannot synchronize or dirty Scene");
+        auto null_snapshot = AutomationPhysicsService::Snapshot(nullptr, {});
+        Check(null_snapshot._success && !null_snapshot._data.AsObject().at("available").AsBool(), "null trusted Scene must not fallback");
+        const auto empty = AutomationPhysicsService::Snapshot(&scene, {{"entity_guids", AutomationValue(AutomationArray{})}});
+        Check(empty._success && empty._data.AsObject().at("bodies").AsArray().empty(), "empty whitelist selects none");
+        Check(!AutomationPhysicsService::Snapshot(&scene, {{"max_items", AutomationValue(u64(-1))}})._success, "u64-max limit rejected");
+        physics->Synchronize(registry);
+        body = Read(scene, entity);
+        Check(body.at("body_created").AsBool() && body.at("applied").IsObject(), "synchronized state must be available");
+        const auto epoch = physics->GetWorldEpoch();
+        Check(epoch != 0, "world epoch must be real");
+        const auto revision = scene.EditRevision();
+        const auto step = physics->GetStepCount();
+        auto query = Ray(3, epoch);
+        auto hit = AutomationPhysicsService::Query(&scene, query);
+        Check(hit._success && hit._data.AsObject().at("hits").AsArray().size() == 1, "3D ray must hit real body");
+        const auto &normal = hit._data.AsObject().at("hits").AsArray().front().AsObject().at("normal").AsArray();
+        Check(normal.size() == 3 && normal[2].AsFloat() > 0.9, "3D normal must preserve Z");
+        query["kind"] = AutomationValue("spherecast");
+        query["radius"] = AutomationValue(0.1f);
+        Check(AutomationPhysicsService::Query(&scene, query)._success, "sphere cast failed");
+        query["origin"] = ToAutomationValue(Vector3f(0));
+        hit = AutomationPhysicsService::Query(&scene, query);
+        Check(hit._success && hit._data.AsObject().at("hits").AsArray().front().AsObject().at("initial_overlap").AsBool(), "3D initial overlap contract lost");
+        query = {{"dimension", AutomationValue(3u)},
+                 {"kind", AutomationValue("overlap_box")},
+                 {"world_epoch", AutomationValue(std::to_string(epoch))},
+                 {"origin", ToAutomationValue(Vector3f(0))},
+                 {"half_extents", ToAutomationValue(Vector3f(1))}};
+        hit = AutomationPhysicsService::Query(&scene, query);
+        Check(hit._success && hit._data.AsObject().at("hits").AsArray().size() == 1, "overlap must return entity identity");
+        Check(scene.EditRevision() == revision && physics->GetStepCount() == step, "runtime queries must not advance or dirty Scene");
+        query = Ray(3, epoch);
+        query["direction"] = ToAutomationValue(Vector3f(0));
+        Check(!AutomationPhysicsService::Query(&scene, query)._success, "zero direction rejected");
+        query["direction"] = ToAutomationValue(Vector3f(std::numeric_limits<float>::infinity(), 0, 0));
+        Check(!AutomationPhysicsService::Query(&scene, query)._success, "nonfinite query rejected");
+        query = Ray(3, epoch);
+        query["layer_mask"] = AutomationValue(0u);
+        hit = AutomationPhysicsService::Query(&scene, query);
+        Check(hit._success && hit._data.AsObject().at("hits").AsArray().empty(), "wrong layer mask must give real empty hits");
+        AutomationObject assertion{{"kind", AutomationValue("query_hit")}, {"expected", AutomationValue(true)}, {"query", AutomationValue(query)}};
+        auto checked = AutomationPhysicsService::Assert(&scene, assertion);
+        Check(checked._success && !checked._data.AsObject().at("passed").AsBool(), "bad layer assertion must fail");
+        query["layer_mask"] = AutomationValue(~0u);
+        assertion["query"] = AutomationValue(query);
+        checked = AutomationPhysicsService::Assert(&scene, assertion);
+        Check(checked._success && checked._data.AsObject().at("passed").AsBool(), "repair same layer query must pass");
+        physics->SetSimulating(true);
+        for (u32 index = 0; index < 60; ++index)
+        {
+            Require(physics->AddForce(registry, entity, Vector3f(4, 0, 0)), "Scene queued force");
+            physics->Update(registry, kStep);
+        }
+        Physics3DBodySnapshot state;
+        Require(physics->ReadBodySnapshot(registry, entity, state), "native snapshot must read actual state");
+        double expected_velocity = 0, expected_position = 0;
+        for (u32 index = 0; index < 60; ++index)
+        {
+            expected_velocity = (expected_velocity + 2.0 / 60) * (1 - 0.05 / 60);
+            expected_position += expected_velocity / 60;
+        }
+        Check(std::abs(state._linear_velocity.x - expected_velocity) < 2e-5, "Scene default damping independent recurrence");
+        Check(std::abs(state._description._pose._position.x - expected_position) < 2e-5 && physics->GetStepCount() == 60,
+              "Scene fixed-step count and position oracle");
+        registry.SetComponentEnabled<CCollider>(entity, false);
+        const auto disabled = Read(scene, entity);
+        Check(disabled.at("applied").IsNull() && disabled.at("availability").AsString() == "disabled", "disabled target must not expose default state");
+        registry.SetComponentEnabled<CCollider>(entity, true);
+        scene.RemoveObject(entity);
+        Check(!physics->ReadBodySnapshot(registry, entity, state), "pending-delete identity cannot be observed as a live body");
+        scene.PrepareForRender();
+        const auto replacement = Box(scene, Vector3f(0), true);
+        Check(replacement != entity && scene.FindEntity(guid) == kInvalidEntity, "reuse must preserve full generation identity");
+        physics->Synchronize(registry);
+        Check(!physics->ReadBodySnapshot(registry, entity, state), "stale full Entity must never alias replacement");
+        physics->Clear(registry);
+        Check(physics->GetWorldEpoch() == 0, "clear invalidates world epoch");
+        physics->Synchronize(registry);
+        Check(physics->GetWorldEpoch() != epoch, "recreated world requires new epoch");
+        Check(!AutomationPhysicsService::Query(&scene, Ray(3, epoch))._success, "stale epoch query must fail");
+        const auto second = Box(scene, Vector3f(0, 0, 3), false);
+        const auto bounded = AutomationPhysicsService::Snapshot(&scene, {{"max_items", AutomationValue(1u)}});
+        Check(bounded._success && bounded._data.AsObject().at("truncated").AsBool(), "bounded snapshot must report truncation");
+        Check(second != replacement, "fixture requires distinct live entities");
+        std::cout << "PASS domain3d_read_query_identity_numeric\n";
+    }
+    class ObservationPrePhysics final : public System
+    {
+        DECLARE_SYSTEM(ObservationPrePhysics)
+    public:
+        std::function<void()> _callback;
+        void Update(Register &, float) override
+        {
+            auto callback = std::move(_callback);
+            if (callback)
+            {
+                callback();
+            }
+        }
+        ESystemPhase GetPhase() const override { return ESystemPhase::kPrePhysics; }
+        Ref<System> Clone() override { return MakeRef<ObservationPrePhysics>(); }
+    };
+    void ObserveContacts(Physics3DRuntime &runtime)
+    {
+        Scene scene("ObservationContacts", false);
+        scene.SetAssetGuid(Guid::Generate());
+        auto *physics = scene.EnablePhysics3D(runtime);
+        auto &registry = scene.GetRegister();
+        physics->SetSimulating(true);
+        const auto fixed = Box(scene, Vector3f(0), false);
+        Entity moving = kInvalidEntity;
+        Vector<Physics3DEntityContact> events;
+        u64 observer = 0, fixed_subscription = 0, moving_subscription = 0;
+        u32 directed = 0;
+        Require(physics->ObserveContacts([&](const Physics3DEntityContact &contact) { events.push_back(contact); }, observer), "observer registration");
+        Require(physics->Subscribe(registry, fixed, [&](const Physics3DEntityContact &) { ++directed; }, fixed_subscription), "old directed subscription");
+        auto *pre = registry.RegisterSystem<ObservationPrePhysics>(Signature{});
+        pre->_callback = [&]
+        {
+            moving = Box(scene, Vector3f(0, 0, 0.8f), true);
+            Require(physics->Subscribe(
+                            registry, moving, [&](const Physics3DEntityContact &) { ++directed; }, moving_subscription),
+                    "new prephysics entity directed subscription");
+        };
+        scene.FixedUpdate(kStep);
+        Check(moving != kInvalidEntity && physics->HasBody(moving) && physics->GetStepCount() == 1,
+              "actual prephysics phase creates and simulates body in same step");
+        Check(events.size() == 1 && events[0]._type == EPhysics3DContactType::kBegin, "observer sees first contact exactly once");
+        Check(directed == 2, "legacy perentity directed contacts still emit both sides");
+        Check(events[0]._self < events[0]._other && events[0]._world_epoch == physics->GetWorldEpoch(), "canonical pair and actual epoch");
+        const auto first_pose = registry.GetComponent<TransformComponent>(events[0]._self)->GetLocalPosition();
+        const auto other_pose = registry.GetComponent<TransformComponent>(events[0]._other)->GetLocalPosition();
+        Check(DotProduct(events[0]._normal, other_pose - first_pose) > 0 && std::abs(events[0]._normal.z) > 0.9f,
+              "canonical contact normal points from self to other with Z retained");
+        const auto old_epoch = events[0]._world_epoch;
+        scene.RemoveObject(moving);
+        scene.FixedUpdate(kStep);
+        bool found_end = false;
+        for (const auto &event: events)
+        {
+            if (event._type == EPhysics3DContactType::kEnd)
+            {
+                found_end = true;
+                Check((event._self == moving || event._other == moving) && event._world_epoch == old_epoch,
+                      "End retains deleted full-generation identity and epoch");
+            }
+        }
+        Check(found_end && !registry.IsAlive(moving), "deletion generates actual End without dereferencing dead body");
+        const auto replacement = Box(scene, Vector3f(0, 0, 0.8f), true);
+        Check(replacement != moving, "contact fixture needs replacement generation");
+        u64 stop_observer = 0;
+        Require(physics->ObserveContacts([&](const Physics3DEntityContact &) { physics->Stop(registry); }, stop_observer), "stop-callback observer");
+        scene.FixedUpdate(kStep);
+        Check(!physics->IsSimulating(), "callback Stop interrupts dispatch safely");
+        const auto stopped_count = events.size();
+        physics->SetSimulating(true);
+        scene.FixedUpdate(kStep);
+        Check(events.size() == stopped_count, "Stop invalidates whole-world observers before restart");
+        physics->Unsubscribe(observer);
+        physics->Unsubscribe(stop_observer);
+        physics->Unsubscribe(fixed_subscription);
+        physics->Unsubscribe(moving_subscription);
+        physics->Clear(registry);
+        physics->SetSimulating(true);
+        u64 resumed_observer = 0;
+        Require(physics->ObserveContacts([&](const Physics3DEntityContact &contact) { events.push_back(contact); }, resumed_observer), "new epoch observer");
+        scene.FixedUpdate(kStep);
+        Check(physics->GetWorldEpoch() != old_epoch, "rebuild uses distinct contact epoch");
+        for (size_t index = stopped_count; index < events.size(); ++index)
+        {
+            Check(events[index]._world_epoch != old_epoch, "rebuild cannot replay old contact epoch");
+        }
+        u64 self_token = 0;
+        u32 self_count = 0;
+        Require(physics->ObserveContacts(
+                        [&](const Physics3DEntityContact &)
+                        {
+                            ++self_count;
+                            physics->Unsubscribe(self_token);
+                        },
+                        self_token),
+                "self-unsubscribe observer");
+        scene.FixedUpdate(kStep);
+        scene.FixedUpdate(kStep);
+        Check(self_count == 1, "copied observer callback safely self-unsubscribes");
+        const auto before_clone = events.size();
+        auto clone = physics->Clone();
+        auto *clone_physics = static_cast<Physics3DSystem *>(clone.get());
+        clone_physics->Initialize(runtime, scene.SceneRoot(), &scene);
+        clone_physics->SetSimulating(true);
+        clone_physics->Update(registry, kStep);
+        Check(events.size() == before_clone, "Clone never inherits observer callbacks");
+        physics->Unsubscribe(resumed_observer);
+        std::cout << "PASS contacts_dynamic_prephysics_canonical_end_stop_epoch\n";
+    }
+    void Observe2D()
+    {
+        Scene scene("Observation2D", false);
+        scene.SetAssetGuid(Guid::Generate());
+        auto &registry = scene.GetRegister();
+        Signature signature;
+        signature.set(registry.GetComponentTypeID<TransformComponent>());
+        signature.set(registry.GetComponentTypeID<Collider2DComponent>());
+        auto *physics = registry.RegisterSystem<Physics2DSystem>(signature);
+        const auto entity = scene.AddObject("Real2D", Guid::Generate(), false);
+        auto &rigid = registry.AddComponent<RigidBody2DComponent>(entity);
+        rigid._gravity_scale = 0;
+        registry.AddComponent<Collider2DComponent>(entity)._shapes.emplace_back();
+        physics->World().CreateBody(registry, entity);
+        physics->World().SetLinearVelocity(entity, Vector2f(2, 0));
+        const auto before = scene.EditRevision();
+        const auto body = Read(scene, entity);
+        Check(body.at("dimension").AsInt() == 2 && body.at("body_created").AsBool(), "real2D dimension/body");
+        const auto &applied = body.at("applied").AsObject();
+        Check(applied.at("linear_velocity").AsArray()[0].AsFloat() == 2, "2D reads SDK velocity");
+        Check(applied.at("shapes").AsArray().size() == 1 && applied.at("shapes").AsArray()[0].AsObject().at("points").AsArray().size() == 4,
+              "2D actual box geometry must have four SDK vertices");
+        const auto hit = AutomationPhysicsService::Query(&scene, Ray(2, physics->World().GetEpoch()));
+        Check(hit._success && hit._data.AsObject().at("hits").AsArray().size() == 1, "2D runtime ray still works");
+        Check(scene.EditRevision() == before, "2D observation cannot dirty Scene");
+        const auto epoch = physics->World().GetEpoch();
+        physics->World().Shutdown();
+        physics->World().Initialize();
+        Check(epoch != physics->World().GetEpoch(), "2D World epoch must change on recreation");
+        Check(!AutomationPhysicsService::Query(&scene, Ray(2, epoch))._success, "2D stale world query rejected");
+        std::cout << "PASS domain2d_actual_state_and_compatibility\n";
+    }
+}// namespace
+int main(int argc, char **argv)
+{
+    if (argc != 2 || fs::exists(argv[1]))
+    {
+        std::cerr << "Usage: PhysicsObservationAutomationSmoke <fresh-output>\n";
+        return 2;
+    }
+    fs::create_directories(argv[1]);
+    Allocator::Init();
+    LogMgr::Init();
+    TimeMgr::Init();
+    TimeMgr::Get().Initialize();
+    int result = 0;
+    try
+    {
+        ResourceMgr resources;
+        Physics3DRuntime runtime;
+        Require(runtime.Initialize(), "runtime initialize");
+        NumericWorld(runtime);
+        Observe3D(runtime);
+        ObserveContacts(runtime);
+        Observe2D();
+        Check(runtime.GetWorldCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "World cleanup and SDK errors");
+        std::ofstream(fs::path(argv[1]) / "report.json") << "{\"checks\":" << s_checks << ",\"failures\":0}\n";
+        std::cout << "PhysicsObservationAutomationSmoke PASS checks=" << s_checks << '\n';
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "PhysicsObservationAutomationSmoke FAIL checks=" << s_checks << " message=" << error.what() << '\n';
+        result = 1;
+    }
+    TimeMgr::Shutdown();
+    Allocator::Shutdown();
+    LogMgr::Shutdown();
+    return result;
+}
