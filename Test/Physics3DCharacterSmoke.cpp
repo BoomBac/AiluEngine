@@ -1,0 +1,270 @@
+#include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Log.h"
+#include "Physics/3D/Physics3DWorld.h"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace Ailu;
+using namespace Ailu::Math;
+namespace fs = std::filesystem;
+namespace
+{
+    uint32_t s_checks = 0;
+    constexpr float kDt = 1.0f / 60;
+    void Check(bool value, const char *message)
+    {
+        ++s_checks;
+        if (!value)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+    void Require(const Physics3DResult &result, const char *message)
+    {
+        ++s_checks;
+        if (!result)
+        {
+            throw std::runtime_error(std::string(message) + ": " + result._message);
+        }
+    }
+    struct Fixture
+    {
+        Physics3DWorld _world;
+        explicit Fixture(Physics3DRuntime &runtime, uint32_t capacity = 64)
+        {
+            Physics3DWorldDesc description;
+            description._max_characters = capacity;
+            Require(_world.Initialize(runtime, description), "World initialize");
+        }
+        Physics3DBodyHandle Box(uint64_t entity, Vector3f position, Vector3f half_extents, bool sensor = false, uint8_t layer = 0, uint32_t mask = ~0u,
+                                float slope = 0)
+        {
+            Physics3DBodyDesc description;
+            description._user_data = entity;
+            description._pose._position = position;
+            description._pose._rotation = Quaternion::AngleAxis(slope, Vector3f::kForward);
+            description._half_extents = half_extents;
+            description._is_trigger = sensor;
+            description._layer = layer;
+            description._mask = mask;
+            Physics3DBodyHandle handle;
+            Require(_world.CreateBody(description, handle), "Static fixture Box");
+            return handle;
+        }
+        Physics3DCharacterHandle Character(Vector3f position = Vector3f(0), uint8_t layer = 0, float max_slope = 45)
+        {
+            Physics3DCharacterDesc description;
+            description._pose._position = position;
+            description._user_data = 100;
+            description._layer = layer;
+            description._max_slope_degrees = max_slope;
+            Physics3DCharacterHandle handle;
+            Require(_world.CreateCharacter(description, handle), "Character create");
+            return handle;
+        }
+        Physics3DCharacterSnapshot Read(Physics3DCharacterHandle handle)
+        {
+            Physics3DCharacterSnapshot snapshot;
+            Require(_world.ReadCharacterSnapshot(handle, snapshot), "Character readback");
+            return snapshot;
+        }
+        void Tick(Physics3DCharacterHandle handle, Vector3f velocity, uint32_t count = 1, bool jump = false)
+        {
+            for (uint32_t index = 0; index < count; ++index)
+            {
+                Require(_world.UpdateCharacter(handle, {velocity, jump && index == 0}, kDt), "Character native fixed step");
+                Require(_world.Step(kDt), "Ordinary World fixed step");
+            }
+        }
+        void Ground() { Box(1, {0, -0.5f, 0}, {100, 0.5f, 100}); }
+    };
+    void FlatJumpAndCeiling(Physics3DRuntime &runtime)
+    {
+        Fixture fixture(runtime);
+        fixture.Ground();
+        auto character = fixture.Character({0, 0.2f, 0});
+        fixture.Tick(character, Vector3f(0), 60);
+        auto snapshot = fixture.Read(character);
+        Check(snapshot.IsGrounded() && snapshot._support_entity == 1 && snapshot._ground_normal.y > 0.99f, "Native static support identity/normal");
+        Check(std::abs(snapshot._description._pose._position.y) < 0.04f, "Resting feet match origin, not capsule center");
+        Check(fixture._world.GetBodyCount() == 1 && fixture._world.GetCharacterCount() == 1, "No hidden/proxy body");
+        fixture.Tick(character, {2, 0, 0}, 60);
+        snapshot = fixture.Read(character);
+        Check(std::abs(snapshot._description._pose._position.x - 2) < 0.06f && snapshot.IsGrounded(), "Flat fixed horizontal velocity");
+        const auto stopped_x = snapshot._description._pose._position.x;
+        fixture.Tick(character, Vector3f(0), 30);
+        snapshot = fixture.Read(character);
+        Check(std::abs(snapshot._description._pose._position.x - stopped_x) < 0.01f && std::abs(snapshot._velocity.x) < 0.01f,
+              "Absent intent stops XZ without sticky previous input");
+        fixture.Tick(character, Vector3f(0), 20, true);
+        snapshot = fixture.Read(character);
+        Check(!snapshot.IsGrounded() && snapshot._description._pose._position.y > 0.7f, "Grounded jump rises under single gravity integration");
+        fixture.Tick(character, Vector3f(0), 100);
+        Check(fixture.Read(character).IsGrounded(), "Jump lands");
+        fixture.Box(2, {2, 2.3f, 0}, {2, 0.15f, 2});
+        float maximum_y = -100;
+        for (uint32_t step = 0; step < 90; ++step)
+        {
+            fixture.Tick(character, Vector3f(0), 1, step == 0);
+            maximum_y = std::max(maximum_y, fixture.Read(character)._description._pose._position.y);
+        }
+        Check(maximum_y > 0.1f && maximum_y < 0.4f, "Ceiling blocks capsule top at native origin height");
+        Check(fixture.Read(character).IsGrounded(), "Ceiling jump returns to ground");
+        std::cout << "PASS flat_release_jump_ceiling max_y=" << maximum_y << '\n';
+    }
+    void WallsStepsAndSlope(Physics3DRuntime &runtime)
+    {
+        {
+            Fixture fixture(runtime);
+            fixture.Ground();
+            fixture.Box(2, {2, 2, 0}, {0.1f, 2, 10});
+            auto character = fixture.Character();
+            fixture.Tick(character, {2, 0, 2}, 60);
+            const auto snapshot = fixture.Read(character);
+            Check(snapshot._description._pose._position.x < 1.65f && snapshot._description._pose._position.z > 1.8f && snapshot._blocked,
+                  "Actual wall contact blocks X and permits diagonal Z slide");
+        }
+        for (float height: {0.2f, 1.0f})
+        {
+            Fixture fixture(runtime);
+            fixture.Ground();
+            fixture.Box(2, {2, height * 0.5f, 0}, {0.5f, height * 0.5f, 3});
+            auto character = fixture.Character();
+            float highest = 0;
+            for (uint32_t step = 0; step < 120; ++step)
+            {
+                fixture.Tick(character, {2, 0, 0});
+                highest = std::max(highest, fixture.Read(character)._description._pose._position.y);
+            }
+            const auto snapshot = fixture.Read(character);
+            if (height < 0.3f)
+            {
+                Check(snapshot._description._pose._position.x > 3.8f && highest > 0.15f, "Native ExtendedUpdate walks allowed step");
+            }
+            else
+            {
+                Check(snapshot._description._pose._position.x < 1.25f && snapshot._blocked, "Step above configured height remains blocked");
+            }
+        }
+        for (float maximum_slope: {45.0f, 20.0f})
+        {
+            Fixture fixture(runtime);
+            fixture.Box(1, {0, 0, 0}, {20, 0.1f, 20}, false, 0, ~0u, 30);
+            auto character = fixture.Character({0, 0.3f, 0}, 0, maximum_slope);
+            fixture.Tick(character, Vector3f(0), 20);
+            const auto snapshot = fixture.Read(character);
+            if (maximum_slope > 30)
+            {
+                Check(snapshot.IsGrounded() && snapshot._ground_normal.y > 0.85f, "Walkable slope uses actual SDK support normal");
+                fixture.Tick(character, {2, 0, 0}, 60);
+                Check(fixture.Read(character)._description._pose._position.y > 0.8f, "Walkable slope permits uphill movement");
+            }
+            else
+            {
+                Check(!snapshot.IsGrounded() && snapshot._ground_state == EPhysics3DGroundState::kOnSteepGround,
+                      "Too-steep slope is explicitly not walkable ground");
+            }
+        }
+        std::cout << "PASS wall_slide_steps_and_slope\n";
+    }
+    void SensorsLayersAndLifetime(Physics3DRuntime &runtime)
+    {
+        Fixture fixture(runtime, 2);
+        fixture.Ground();
+        fixture.Box(2, {2, 1, 0}, {0.4f, 1, 1}, true);
+        auto character = fixture.Character(Vector3f(0), 1);
+        bool entered = false, exited = false;
+        for (uint32_t step = 0; step < 120; ++step)
+        {
+            fixture.Tick(character, {2, 0, 0});
+            const auto snapshot = fixture.Read(character);
+            const bool overlaps = std::find(snapshot._trigger_entities.begin(), snapshot._trigger_entities.end(), 2) != snapshot._trigger_entities.end();
+            Check(snapshot._contacts_available && !snapshot._contacts_truncated, "Sensor membership requires complete current native contact state");
+            entered |= overlaps;
+            exited |= entered && !overlaps;
+        }
+        Check(entered && exited && fixture.Read(character)._description._pose._position.x > 3.8f, "Native sensor overlap does not block movement");
+        std::array<uint32_t, 32> masks;
+        Require(fixture._world.ReadLayerCollisionMasks(masks), "Read runtime matrix");
+        auto invalid_masks = masks;
+        invalid_masks[1] &= ~1u;
+        Check(!fixture._world.SetLayerCollisionMasks(invalid_masks), "Asymmetric matrix refused atomically");
+        std::array<uint32_t, 32> unchanged;
+        Require(fixture._world.ReadLayerCollisionMasks(unchanged), "Matrix read after invalid edit");
+        Check(unchanged == masks, "Invalid matrix leaves old state unchanged");
+        Require(fixture._world.SetLayerCollision(0, 1, false), "Injected actual layer fault");
+        Require(fixture._world.TeleportCharacter(character, {{0, 0.2f, 0}, {}}), "Teleport for filter test");
+        Check(!fixture.Read(character)._contacts_available, "Teleport cannot report old grounded/support/contact evidence");
+        fixture.Tick(character, Vector3f(0), 60);
+        Check(fixture.Read(character)._description._pose._position.y < -1 && !fixture.Read(character).IsGrounded(), "Faulted matrix fails ground oracle");
+        Require(fixture._world.SetLayerCollisionMasks(masks), "Repair original matrix");
+        Require(fixture._world.TeleportCharacter(character, {{0, 0.2f, 0}, {}}), "Teleport for repaired replay");
+        fixture.Tick(character, Vector3f(0), 60);
+        Check(fixture.Read(character).IsGrounded(), "Same fixed replay ground oracle passes after real repair");
+        const auto second = fixture.Character({10, 0, 0});
+        Physics3DCharacterHandle sentinel{123, 456, 789};
+        Check(!fixture._world.CreateCharacter({}, sentinel) && sentinel._world == 123 && sentinel._generation == 456, "Capacity leaves output unchanged");
+        Require(fixture._world.DestroyCharacter(second), "Destroy second character");
+        Check(!fixture._world.DestroyCharacter(second), "Old character generation rejects repeated destroy");
+        const auto replacement = fixture.Character({10, 0, 0});
+        Check(second._slot == replacement._slot && second._generation != replacement._generation, "Slot reuse changes generation");
+        Physics3DCharacterSnapshot preserved;
+        preserved._world_epoch = 123;
+        Check(!fixture._world.ReadCharacterSnapshot(second, preserved) && preserved._world_epoch == 123, "Stale read preserves output");
+        Physics3DCharacterIntent invalid;
+        invalid._horizontal_velocity = {0, 1, 0};
+        Check(!fixture._world.UpdateCharacter(character, invalid, kDt), "Intent Y rejected");
+        invalid._horizontal_velocity = {7, 0, 0};
+        Check(!fixture._world.UpdateCharacter(character, invalid, kDt), "Speed above authoring limit rejected without clamping");
+        fixture._world.Shutdown();
+        Require(fixture._world.Initialize(runtime), "New World epoch");
+        Check(!fixture._world.ReadCharacterSnapshot(character, preserved), "Old World handle cannot revive");
+        Check(fixture._world.GetCharacterCount() == 0, "World shutdown releases all virtual characters");
+        Physics3DCharacterDesc bad;
+        bad._radius = std::numeric_limits<float>::quiet_NaN();
+        Check(!Physics3DWorld::ValidateCharacterDescription(bad), "Nonfinite character config rejected without SDK creation");
+        Physics3DCollisionConfig configuration;
+        Require(Physics3DWorld::ValidateCollisionConfig(configuration), "Default named configuration");
+        configuration._names[1] = configuration._names[0];
+        Check(!Physics3DWorld::ValidateCollisionConfig(configuration), "Duplicate layer name refused");
+        std::cout << "PASS sensors_layer_fault_repair_capacity_generation_epoch\n";
+    }
+}// namespace
+int main(int argc, char **argv)
+{
+    if (argc != 2 || !fs::path(argv[1]).is_absolute() || fs::exists(argv[1]))
+    {
+        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output>\n";
+        return 2;
+    }
+    fs::create_directories(argv[1]);
+    Allocator::Init();
+    LogMgr::Init();
+    int result = 0;
+    try
+    {
+        Physics3DRuntime runtime;
+        Require(runtime.Initialize(), "Runtime initialize");
+        FlatJumpAndCeiling(runtime);
+        WallsStepsAndSlope(runtime);
+        SensorsLayersAndLifetime(runtime);
+        Check(runtime.GetWorldCount() == 0, "All character Worlds released before runtime shutdown");
+        Require(runtime.Shutdown(), "Runtime shutdown");
+        Check(Physics3DRuntime::GetLiveSdkAllocationCount() == 0 && Physics3DRuntime::GetSdkErrorCount() == 0, "SDK cleanup and no native assertion");
+        std::ofstream(fs::path(argv[1]) / "report.json") << "{\"checks\":" << s_checks << ",\"failures\":0}\n";
+        std::cout << "Physics3DCharacterSmoke PASS checks=" << s_checks << '\n';
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Physics3DCharacterSmoke FAIL checks=" << s_checks << " error=" << error.what() << '\n';
+        result = 1;
+    }
+    Allocator::Shutdown();
+    LogMgr::Shutdown();
+    return result;
+}

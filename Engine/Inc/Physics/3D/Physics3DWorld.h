@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Physics/3D/Physics3DRuntime.h"
 #include <memory>
 
@@ -46,6 +47,18 @@ namespace Ailu
                                    std::vector<uint64_t> &entities) const;
         Physics3DResult SphereCast(const Math::Vector3f &center, float radius, const Math::Vector3f &direction, float max_distance,
                                    const Physics3DQueryFilter &filter, Physics3DQueryHit &hit) const;
+        // Virtual characters share this World/SDK lifetime and mutex, with no hidden rigid body or independent simulation loop.
+        // Capacity from WorldDesc: default64, maximum128; callers must reject multiple pose owners. All output values remain unchanged on failure.
+        static Physics3DResult ValidateCharacterDescription(const Physics3DCharacterDesc &description);
+        Physics3DResult CreateCharacter(const Physics3DCharacterDesc &description, Physics3DCharacterHandle &handle);
+        Physics3DResult DestroyCharacter(Physics3DCharacterHandle handle);
+        Physics3DResult UpdateCharacter(Physics3DCharacterHandle handle, const Physics3DCharacterIntent &intent, float fixed_delta_time);
+        Physics3DResult TeleportCharacter(Physics3DCharacterHandle handle, const Physics3DPose &pose, bool clear_velocity = true);
+        Physics3DResult ReadCharacterSnapshot(Physics3DCharacterHandle handle, Physics3DCharacterSnapshot &snapshot) const;
+        uint32_t GetCharacterCount() const;
+        static Physics3DResult ValidateCollisionConfig(const Physics3DCollisionConfig &configuration);
+        Physics3DResult ReadLayerCollisionMasks(std::array<uint32_t, 32> &masks) const;
+        Physics3DResult SetLayerCollisionMasks(const std::array<uint32_t, 32> &masks);  // Atomic validation/publication, symmetric only.
         Physics3DResult SetLayerCollision(uint8_t first, uint8_t second, bool enabled); // Symmetric; refreshed at next Step.
         Physics3DResult DrainEvents(std::vector<Physics3DContactEvent> &events);
         void CancelEvents(); // Teardown cancellation, never calls user code.
