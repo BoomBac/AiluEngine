@@ -121,6 +121,10 @@ namespace Ailu
             };
 
             HashMap<String, TransactionOperationBuilder> builders;
+            builders.emplace("scene.set_physics3d_collision_config", [](const AutomationObject &args) -> Scope<IEditorCommand>
+            {
+                return MakeScope<SetPhysics3DCollisionConfigCommand>(args);
+            });
             builders.emplace("scene.create_entity", [active_scene_guid](const AutomationObject &args) -> Scope<IEditorCommand>
             {
                 return MakeScope<CreateEntityCommand>(active_scene_guid(),
@@ -344,7 +348,10 @@ namespace Ailu
                 return rollback({false, validation._error._code, validation._error._message, validation._error._details});
 
             // The whole transaction counts as a single edit revision.
-            scene->SetEditRevision(start_edit + 1u);
+            if (scene->EditRevision() != start_edit)
+            {
+                scene->SetEditRevision(start_edit + 1u);
+            }
             _execution_succeeded = true;
             return {true, "", ""};
         }
@@ -367,7 +374,12 @@ namespace Ailu
             const u64 start_edit = _scene->EditRevision();
             auto result = UndoPending(context, {true, "", ""});
             if (result._success)
-                _scene->SetEditRevision(start_edit + 1u);
+            {
+                if (_scene->EditRevision() != start_edit)
+                {
+                    _scene->SetEditRevision(start_edit + 1u);
+                }
+            }
             else if (_scene->EditRevision() == start_edit && !result._details.at("undone_operation_indices").AsArray().empty())
                 _scene->MarkEdited();
             return result;

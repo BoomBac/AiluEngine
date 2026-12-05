@@ -1535,6 +1535,47 @@ static void GenerateLuaDeclarationIndex(const Path &output_path)
     file << "require(\"scriptinput\")\nrequire(\"scripttime\")\nrequire(\"scriptphysics2d\")\n"
             "require(\"scriptrigidbody2d\")\nrequire(\"scriptspriterenderer\")\n"
             "require(\"scriptanimator\")\nrequire(\"scriptaudiosource\")\nrequire(\"scriptaudio\")\n\n";
+    // physics3d is manually bound in ScriptPhysics3D.cpp rather than reflected as an ASCRIPT type.
+    file << R"(---@class Physics3DBody
+local Physics3DBody = {}
+---@return boolean
+function Physics3DBody:is_valid() end
+
+---@class Physics3DCharacter
+local Physics3DCharacter = {}
+---@return boolean
+function Physics3DCharacter:is_valid() end
+
+---@class Physics3DCharacterState
+---@field position Vec3
+---@field rotation Quaternion
+---@field velocity Vec3
+---@field ground_normal Vec3? Available only with complete current contacts.
+---@field grounded boolean? Nil cannot prove grounded or absence.
+---@field blocked boolean? Available only with complete current contacts.
+---@field contacts_available boolean
+---@field contacts_truncated boolean
+---@field support Physics3DBody? Validate the returned reference before use.
+---@field triggers Physics3DBody[]? Current sensor membership, not a historical event stream.
+
+physics3d = physics3d or {}
+---@param entity ScriptEntity
+---@return Physics3DCharacter
+function physics3d.character(entity) end
+---@param character Physics3DCharacter
+---@param horizontal_velocity Vec3 World XZ metres per second; y must be zero.
+---@param jump boolean Consumed once at the next actual fixed step.
+function physics3d.move_character(character, horizontal_velocity, jump) end
+---@param character Physics3DCharacter
+---@param position Vec3 World origin in metres.
+---@param rotation Quaternion Normalized Y-up yaw rotation.
+---@param clear_velocity boolean
+function physics3d.teleport_character(character, position, rotation, clear_velocity) end
+---@param character Physics3DCharacter
+---@return Physics3DCharacterState
+function physics3d.character_state(character) end
+
+)";
     file << "---@class AiluScript\n---@field entity ScriptEntity\n---@field scene ScriptScene\nlocal AiluScript = {}\n\n";
     file << "function AiluScript:on_create() end\n\nfunction AiluScript:on_enable() end\n\n";
     file << "---@param dt number\nfunction AiluScript:on_fixed_update(dt) end\n\n---@param dt number\n"
@@ -1554,7 +1595,7 @@ static void GenerateLuaWorkspaceConfig(const Path &output_path)
     file << "{\n";
     file << "    \"runtime.version\": \"Lua 5.4\",\n";
     file << "    \"workspace.library\": [\".ailu/lua\"],\n";
-    file << "    \"diagnostics.globals\": [\"engine\", \"input\", \"time\", \"physics2d\", \"camera\", \"audio\"]\n";
+    file << "    \"diagnostics.globals\": [\"engine\", \"input\", \"time\", \"physics2d\", \"physics3d\", \"camera\", \"audio\"]\n";
     file << "}\n";
 }
 

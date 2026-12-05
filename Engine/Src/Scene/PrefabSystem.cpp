@@ -7,11 +7,27 @@
 #include "Physics/2D/Physics2DComponents.h"
 #include "Scene/Component.h"
 #include "Scene/EntitySerializer.h"
+#include <cmath>
 
 namespace Ailu::SceneManagement
 {
     namespace
     {
+        bool HasIdentitySceneRoot(const Scene &scene)
+        {
+            const auto *transform = scene.GetRegister().GetComponent<ECS::TransformComponent>(scene.SceneRoot());
+            if (!transform)
+            {
+                return false;
+            }
+            const auto &position = transform->GetLocalPosition();
+            const auto &rotation = transform->GetLocalRotation();
+            const double norm = double(rotation.x) * rotation.x + double(rotation.y) * rotation.y +
+                                double(rotation.z) * rotation.z + double(rotation.w) * rotation.w;
+            return SqrMagnitude(position) < 1.0e-12f && std::isfinite(norm) && std::abs(norm - 1.0) <= 1.0e-5 &&
+                   std::abs(rotation.w) / std::sqrt(norm) > 1.0 - 1.0e-12 && transform->GetLocalScale() == Vector3f(1);
+        }
+
         // Only persistent physics fields participate in Prefab overrides; preserve live velocity/force on refresh.
         template<typename T, typename Predicate>
         bool CopyPhysicsProperties(T &target, const T &source, Predicate copy)
@@ -28,6 +44,19 @@ namespace Ailu::SceneManagement
                 field("_gravity_scale", &T::_gravity_scale);
                 field("_allow_sleeping", &T::_allow_sleeping);
                 field("_continuous", &T::_continuous);
+            }
+            else if constexpr (std::is_same_v<T, ECS::CCharacterController3D>)
+            {
+                field("_radius", &T::_radius);
+                field("_cylinder_half_height", &T::_cylinder_half_height);
+                field("_center", &T::_center);
+                field("_step_height", &T::_step_height);
+                field("_max_slope_degrees", &T::_max_slope_degrees);
+                field("_gravity", &T::_gravity);
+                field("_max_speed", &T::_max_speed);
+                field("_jump_speed", &T::_jump_speed);
+                field("_layer", &T::_layer);
+                field("_mask", &T::_mask);
             }
             else
             {
@@ -57,6 +86,10 @@ namespace Ailu::SceneManagement
             if (component_name == ECS::DDGIVolumeComponent::StaticTypeName()) return entity_doc._has_ddgi_volume_component;
             if (component_name == ECS::SurfelGIComponent::StaticTypeName()) return entity_doc._has_surfel_gi_component;
             if (component_name == ECS::EnvironmentComponent::StaticTypeName()) return entity_doc._has_environment_component;
+            if (component_name == ECS::CCharacterController3D::StaticTypeName())
+            {
+                return entity_doc._has_character_controller_3d_component;
+            }
             if (component_name == ECS::CRigidBody::StaticTypeName()) return entity_doc._has_rigidbody_component;
             if (component_name == ECS::CCollider::StaticTypeName()) return entity_doc._has_collider_component;
             if (component_name == ECS::RigidBody2DComponent::StaticTypeName()) return entity_doc._has_rigidbody_2d_component;
@@ -121,6 +154,101 @@ namespace Ailu::SceneManagement
         bool IsSameOverride(const PrefabOverride &override, const Guid &prefab_entity, StringView component, StringView property)
         {
             return override._prefab_entity == prefab_entity && override._component == component && override._property == property;
+        }
+
+        void SetDocumentComponentEnabled(SceneEntityDocument &document, StringView name, bool enabled)
+        {
+            std::erase_if(document._disabled_components, [name](const String &item) { return item == name; });
+            if (!enabled)
+            {
+                document._disabled_components.emplace_back(name);
+            }
+        }
+
+        // Project only persistent fields using the same copy/override policy as Refresh/Revert, before any live mutation.
+        template<typename CopyProperty, typename CopyWhole>
+        bool ValidateCharacterPrefabCandidate(Scene &scene, ECS::Entity entity, const SceneEntityDocument &incoming,
+                                              bool allow_add, CopyProperty copy_property, CopyWhole copy_whole)
+        {
+            auto &registry = scene.GetRegister();
+            if (!incoming._has_character_controller_3d_component && !registry.HasComponent<ECS::CCharacterController3D>(entity))
+            {
+                return true;
+            }
+            auto candidate = EntitySerializer::BuildEntityDocument(scene, entity);
+            const auto merge = [&]<typename T, typename Document>(bool incoming_has, const Document &source_document,
+                                                                  bool &has, Document &target_document, StringView wire_name)
+            {
+                if (!incoming_has || (!allow_add && !has))
+                {
+                    return true;
+                }
+                const T *current = registry.GetComponent<T>(entity);
+                T value = current ? *current : T{};
+                T source;
+                if (!source_document.ApplyTo(source))
+                {
+                    return false;
+                }
+                CopyPhysicsProperties(value, source, [&](StringView property) { return copy_property(T::StaticTypeName(), property); });
+                has = true;
+                target_document.CaptureFrom(value);
+                if (copy_property(T::StaticTypeName(), "_enabled"))
+                {
+                    SetDocumentComponentEnabled(candidate, wire_name, !IsComponentDisabled(incoming, wire_name));
+                }
+                return true;
+            };
+            if (!merge.template operator()<ECS::CCharacterController3D>(incoming._has_character_controller_3d_component,
+                    incoming._character_controller_3d_component, candidate._has_character_controller_3d_component,
+                    candidate._character_controller_3d_component, "CCharacterController3D") ||
+                !merge.template operator()<ECS::CRigidBody>(incoming._has_rigidbody_component, incoming._rigidbody_component,
+                    candidate._has_rigidbody_component, candidate._rigidbody_component, "CRigidBody") ||
+                !merge.template operator()<ECS::CCollider>(incoming._has_collider_component, incoming._collider_component,
+                    candidate._has_collider_component, candidate._collider_component, "CCollider"))
+            {
+                return false;
+            }
+            // Generic refresh copies whole 2D components unless overridden; its missing-component path always adds them.
+            if (allow_add && incoming._has_rigidbody_2d_component &&
+                (!candidate._has_rigidbody_2d_component || copy_whole(ECS::RigidBody2DComponent::StaticTypeName())))
+            {
+                candidate._has_rigidbody_2d_component = true;
+                candidate._rigidbody_2d_component = incoming._rigidbody_2d_component;
+                SetDocumentComponentEnabled(candidate, "RigidBody2DComponent", !IsComponentDisabled(incoming, "RigidBody2DComponent"));
+            }
+            if (allow_add && incoming._has_collider_2d_component &&
+                (!candidate._has_collider_2d_component || copy_whole(ECS::Collider2DComponent::StaticTypeName())))
+            {
+                candidate._has_collider_2d_component = true;
+                candidate._collider_2d_component = incoming._collider_2d_component;
+                SetDocumentComponentEnabled(candidate, "Collider2DComponent", !IsComponentDisabled(incoming, "Collider2DComponent"));
+            }
+            if (incoming._has_transform_component)
+            {
+                constexpr auto type = ECS::TransformComponent::StaticTypeName();
+                if (allow_add && copy_whole(type))
+                {
+                    candidate._has_transform_component = true;
+                    SetDocumentComponentEnabled(candidate, "TransformComponent", !IsComponentDisabled(incoming, "TransformComponent"));
+                }
+                if (copy_property(type, "_local_transform._position"))
+                {
+                    candidate._transform_component._position = incoming._transform_component._position;
+                }
+                if (copy_property(type, "_local_transform._rotation"))
+                {
+                    candidate._transform_component._rotation = incoming._transform_component._rotation;
+                }
+                if (copy_property(type, "_local_transform._scale"))
+                {
+                    candidate._transform_component._scale = incoming._transform_component._scale;
+                }
+            }
+            const auto *hierarchy = registry.GetComponent<ECS::CHierarchy>(entity);
+            const bool supported_parent = !hierarchy || hierarchy->_parent == ECS::kInvalidEntity ||
+                                          (hierarchy->_parent == scene.SceneRoot() && HasIdentitySceneRoot(scene));
+            return ValidateScenePhysics3DDocument(candidate, supported_parent, scene.IsEntityEnabled(entity));
         }
     }
 
@@ -193,8 +321,10 @@ namespace Ailu::SceneManagement
         if (prefab._root.IsEmpty() || prefab._entities.empty())
             return result;
 
-        for (const auto &prefab_entity : prefab._entities)
-            if (!ValidateScenePhysics3DDocument(prefab_entity._entity)) return {};
+        if (!ValidatePrefabPhysics3DHierarchy(prefab, HasIdentitySceneRoot(scene), scene.IsEntityEnabled(scene.SceneRoot())))
+        {
+            return {};
+        }
         auto &registry = scene.GetRegister();
         HashMap<Guid, ECS::Entity, GuidHasher> entity_map;
         entity_map.reserve(prefab._entities.size());
@@ -391,6 +521,12 @@ namespace Ailu::SceneManagement
                 registry.SetComponentEnabled<ECS::EnvironmentComponent>(entity,
                                                                          !is_component_disabled(entity_doc, "EnvironmentComponent"));
             }
+            if (entity_doc._has_character_controller_3d_component)
+            {
+                auto &component = registry.AddComponent<ECS::CCharacterController3D>(entity);
+                entity_doc._character_controller_3d_component.ApplyTo(component);
+                registry.SetComponentEnabled<ECS::CCharacterController3D>(entity, !IsComponentDisabled(entity_doc, "CCharacterController3D"));
+            }
             if (entity_doc._has_rigidbody_component)
             {
                 auto &component = registry.AddComponent<ECS::CRigidBody>(entity);
@@ -546,8 +682,32 @@ namespace Ailu::SceneManagement
             return false;
 
         const SceneEntityDocument &entity_doc = prefab_entity->_entity;
+        if (!ValidateCharacterPrefabCandidate(scene, entity, entity_doc, false,
+            [component, property](StringView type, StringView field)
+            {
+                return component == type && (property == field ||
+                    (type == ECS::TransformComponent::StaticTypeName() && property == "_local_transform"));
+            }, [](StringView) { return false; }))
+        {
+            return false;
+        }
         bool reverted = false;
-        if (component == ECS::CRigidBody::StaticTypeName() && entity_doc._has_rigidbody_component)
+        if (component == ECS::CCharacterController3D::StaticTypeName() && entity_doc._has_character_controller_3d_component)
+        {
+            auto *target = scene.GetRegister().GetComponent<ECS::CCharacterController3D>(entity);
+            ECS::CCharacterController3D source;
+            if (target == nullptr || !entity_doc._character_controller_3d_component.ApplyTo(source))
+            {
+                return false;
+            }
+            reverted = CopyPhysicsProperties(*target, source, [&](StringView name) { return name == property; });
+            if (property == "_enabled")
+            {
+                scene.GetRegister().SetComponentEnabled<ECS::CCharacterController3D>(entity, !IsComponentDisabled(entity_doc, "CCharacterController3D"));
+                reverted = true;
+            }
+        }
+        else if (component == ECS::CRigidBody::StaticTypeName() && entity_doc._has_rigidbody_component)
         {
             auto *target = scene.GetRegister().GetComponent<ECS::CRigidBody>(entity);
             ECS::CRigidBody source;
@@ -723,8 +883,40 @@ namespace Ailu::SceneManagement
         if (!instance->_prefab_asset.IsEmpty() && !prefab_asset_guid.IsEmpty() && instance->_prefab_asset != prefab_asset_guid)
             return false;
 
-        for (const auto &prefab_entity : prefab._entities)
-            if (!ValidateScenePhysics3DDocument(prefab_entity._entity)) return false;
+        const auto *root_hierarchy = scene.GetRegister().GetComponent<ECS::CHierarchy>(root_entity);
+        const bool supported_root = !root_hierarchy || root_hierarchy->_parent == ECS::kInvalidEntity ||
+                                    (root_hierarchy->_parent == scene.SceneRoot() && HasIdentitySceneRoot(scene));
+        if (!ValidatePrefabPhysics3DHierarchy(prefab, supported_root, scene.IsEntityEnabled(root_entity)))
+        {
+            return false;
+        }
+        // Reject an invalid merged instance before spawning/removing temporary entities or changing overrides.
+        for (const auto &row : prefab._entities)
+        {
+            const ECS::Entity entity = FindInstanceEntity(scene, root_entity, row._guid);
+            if (entity == ECS::kInvalidEntity)
+            {
+                continue;
+            }
+            const auto overridden = [&](StringView component, StringView property)
+            {
+                return std::any_of(instance->_overrides.begin(), instance->_overrides.end(), [&](const PrefabOverride &item)
+                    { return IsSameOverride(item, row._guid, component, property); });
+            };
+            if (!ValidateCharacterPrefabCandidate(scene, entity, row._entity, true,
+                [&](StringView component, StringView property)
+                {
+                    return !overridden(component, property) &&
+                        (component != ECS::TransformComponent::StaticTypeName() || !overridden(component, "_local_transform"));
+                }, [&](StringView component)
+                {
+                    return std::none_of(instance->_overrides.begin(), instance->_overrides.end(), [&](const PrefabOverride &item)
+                        { return item._prefab_entity == row._guid && item._component == component; });
+                }))
+            {
+                return false;
+            }
+        }
         bool refreshed = false;
         std::unordered_set<Guid, GuidHasher> existing_prefab_entities;
         Vector<ECS::Entity> pending{root_entity};
@@ -822,6 +1014,7 @@ namespace Ailu::SceneManagement
                 for (ECS::ComponentTypeId type_id : scene.GetRegister().GetEntityComponentTypes(temporary_result._root))
                 {
                     if (type_id == persistent_id_type || type_id == hierarchy_type || type_id == tag_type ||
+                        type_id == ECS::CCharacterController3D::StaticComponentTypeId() ||
                         type_id == ECS::CRigidBody::StaticComponentTypeId() || type_id == ECS::CCollider::StaticComponentTypeId())
                         continue;
                     const StringView component_name = ECS::GetComponentStableName(type_id);
@@ -1060,6 +1253,22 @@ namespace Ailu::SceneManagement
                 registry.SetComponentEnabled<ECS::SpriteRendererComponent>(entity,
                                                                            !IsComponentDisabled(entity_doc, "SpriteRendererComponent"));
                 refreshed = true;
+            }
+            if (entity_doc._has_character_controller_3d_component)
+            {
+                ECS::CCharacterController3D source;
+                entity_doc._character_controller_3d_component.ApplyTo(source); // Prevalidated before any refresh mutations.
+                auto *target = registry.GetComponent<ECS::CCharacterController3D>(entity);
+                if (target == nullptr)
+                {
+                    target = &registry.AddComponent<ECS::CCharacterController3D>(entity);
+                }
+                refreshed |= CopyPhysicsProperties(*target, source,
+                    [&](StringView name) { return !has_override(ECS::CCharacterController3D::StaticTypeName(), name); });
+                if (!has_override(ECS::CCharacterController3D::StaticTypeName(), "_enabled"))
+                {
+                    registry.SetComponentEnabled<ECS::CCharacterController3D>(entity, !IsComponentDisabled(entity_doc, "CCharacterController3D"));
+                }
             }
             if (entity_doc._has_rigidbody_component)
             {

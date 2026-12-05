@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Physics/3D/Physics3DTypes.h"
+#include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Scene/Component.h"
 
 namespace Ailu
@@ -27,6 +27,8 @@ namespace Ailu
         // A candidate permits validation before adding/replacing components. Output is published only on success.
         static Physics3DResult Describe(ECS::Register &registry, ECS::Entity entity, ECS::Entity scene_root, Physics3DBodyDesc &description,
                                         Physics3DConfigurationDiagnostic &diagnostic, const Physics3DAuthoringConfiguration *candidate = nullptr);
+        static Physics3DResult DescribeCharacter(ECS::Register &registry, ECS::Entity entity, ECS::Entity scene_root, Physics3DCharacterDesc &description,
+                                                 Physics3DConfigurationDiagnostic &diagnostic, const ECS::CCharacterController3D *candidate = nullptr);
         // Local metres; longest axis when axis=-1. Capsule cylinder covers the full axial bounds (conservative, not optimal).
         // Does not apply Transform scale. Keeps material/layer/trigger values in collider; failure leaves it unchanged.
         static Physics3DResult FitCollider(const Vector3f &minimum, const Vector3f &maximum, ECS::EColliderType shape, float padding, int axis,

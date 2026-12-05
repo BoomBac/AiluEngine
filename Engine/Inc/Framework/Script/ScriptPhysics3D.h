@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Framework/Core/CoreMinimal.h"
-#include "Physics/3D/Physics3DTypes.h"
+#include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Scene/Entity.h"
 #include <memory>
 
@@ -17,6 +17,14 @@ namespace Ailu
         ECS::Entity _entity = ECS::kInvalidEntity;
         bool IsValid() const;
         static ScriptPhysics3DBody FromEntity(const ScriptEntity &entity);
+    };
+
+    struct AILU_API ScriptPhysics3DCharacter
+    {
+        std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene;
+        ECS::Entity _entity = ECS::kInvalidEntity;
+        bool IsValid() const;
+        static ScriptPhysics3DCharacter FromEntity(const ScriptEntity &entity);
     };
 
     struct AILU_API ScriptPhysics3DHit

@@ -560,7 +560,7 @@ namespace Ailu
                 assertions.AddField("step_index", "Required for typed domain predicates: exact completed step.", EAutomationValueType::kInteger);
                 assertions.AddField("scene_revision", "Required for typed domain predicates: actual runtime Scene edit revision.",
                                     EAutomationValueType::kInteger);
-                assertions.AddField("units", "Required for physics near / animation_time: m/s, m, s or unitless.", EAutomationValueType::kString);
+                assertions.AddField("units", "Required for physics near, character position/velocity or animation_time: m/s, m, s or unitless.", EAutomationValueType::kString);
                 registry.Register("gameplay.assert", std::move(desc), [this](EditorAutomationContext &context,
                                                                               const AutomationObject &arguments)
                 {
@@ -1123,12 +1123,37 @@ namespace Ailu
             {
                 predicate.erase(key);
             }
-            if (type == "physics_body_created" || type == "physics_velocity_near" || type == "physics_pose_near" || type == "physics_query_hit")
+            if (type == "physics_body_created" || type == "physics_velocity_near" || type == "physics_pose_near" || type == "physics_query_hit" ||
+                type == "physics_character_state")
             {
                 // kind is derived exclusively from the registered predicate name, never supplied by the caller.
                 if (predicate.find("kind") != predicate.end())
                 {
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "kind must not be supplied to a physics assertion");
+                }
+                if (type == "physics_character_state")
+                {
+                    const auto field = predicate.find("field");
+                    if (field == predicate.end() || !field->second.IsString())
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "physics_character_state requires field");
+                    }
+                    const String name = field->second.AsString();
+                    const bool numeric = name == "position" || name == "velocity";
+                    const auto units = predicate.find("units");
+                    if (numeric)
+                    {
+                        const char *expected = name == "position" ? "m" : "m/s";
+                        if (units == predicate.end() || !units->second.IsString() || units->second.AsString() != expected)
+                        {
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String("units must be ") + expected);
+                        }
+                        predicate.erase(units);
+                    }
+                    else if (units != predicate.end())
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "units are only valid for character position/velocity");
+                    }
                 }
                 if (type == "physics_velocity_near" || type == "physics_pose_near")
                 {

@@ -9,6 +9,7 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Physics/3D/Physics3DSystem.h"
+#include "Physics/3D/Physics3DWorld.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Physics/2D/Physics2DSystem.h"
 #include "Scene/RenderSystem.h"
@@ -52,6 +53,10 @@ namespace Ailu::SceneManagement
                 usage.AddString(value._component);
                 usage.AddString(value._property);
             }
+        }
+        for (const auto &name : _physics3d_collision_config._names)
+        {
+            usage.AddString(name);
         }
         if (const auto *manager = _register.GetComponentMgr<ECS::TagComponent>())
             for (const auto &component : manager->View())
@@ -138,6 +143,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::CLightProbeGroup>();
         _register.RegisterComponent<ECS::DDGIVolumeComponent>();
         _register.RegisterComponent<ECS::SurfelGIComponent>();
+        _register.RegisterComponent<ECS::CCharacterController3D>();
         _register.RegisterComponent<ECS::CRigidBody>();
         _register.RegisterComponent<ECS::CCollider>();
         _register.RegisterComponent<ECS::RigidBody2DComponent>();
@@ -171,7 +177,6 @@ namespace Ailu::SceneManagement
         _register.RegisterSystem<ECS::LightingSystem>(ls_sig);
         ECS::Signature phy_sig;
         phy_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
-        phy_sig.set(_register.GetComponentTypeID<ECS::CCollider>(), true);
         _register.RegisterSystem<ECS::Physics3DSystem>(phy_sig);
         ECS::Signature phy_2d_sig;
         phy_2d_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
@@ -1059,6 +1064,44 @@ namespace Ailu::SceneManagement
     {
     }
 
+    bool Scene::SetPhysics3DCollisionConfig(const Physics3DCollisionConfig &configuration, String &error)
+    {
+        const auto validation = Physics3DWorld::ValidateCollisionConfig(configuration);
+        if (!validation)
+        {
+            error = validation._message;
+            return false;
+        }
+        if (configuration._names == _physics3d_collision_config._names && configuration._masks == _physics3d_collision_config._masks)
+        {
+            error.clear();
+            return true;
+        }
+        try
+        {
+            auto staged = configuration;
+            if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>())
+            {
+                const auto result = physics->SetAuthoredCollisionConfig(staged);
+                if (!result)
+                {
+                    error = result._message;
+                    return false;
+                }
+            }
+            using std::swap;
+            swap(_physics3d_collision_config, staged);
+        }
+        catch (const std::bad_alloc &)
+        {
+            error = "Scene collision configuration allocation failed";
+            return false;
+        }
+        MarkEdited();
+        error.clear();
+        return true;
+    }
+
     ECS::Physics3DSystem *Scene::EnablePhysics3D(Physics3DRuntime &runtime)
     {
         if (!_register.GetSystem<ECS::TransformSystem>())
@@ -1072,7 +1115,8 @@ namespace Ailu::SceneManagement
         {
             ECS::Signature signature;
             signature.set(_register.GetComponentTypeID<ECS::TransformComponent>());
-            signature.set(_register.GetComponentTypeID<ECS::CCollider>());
+            // The existing Physics3DSystem owns either ordinary bodies or virtual characters.
+            // Its native synchronization filters the actual component candidates.
             physics = _register.RegisterSystem<ECS::Physics3DSystem>(signature);
             for (ECS::Entity entity : _register.EntityView<ECS::TransformComponent>()) _register.EntitySignatureChanged(entity);
         }

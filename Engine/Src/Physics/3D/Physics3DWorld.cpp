@@ -1,23 +1,24 @@
-#include "Physics3DInternal.h"
 #include "Physics/3D/Physics3DWorld.h"
+#include "Physics3DInternal.h"
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/RayCast.h>
-#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
-#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <algorithm>
 #include <array>
-#include <map>
-#include <set>
 #include <atomic>
 #include <limits>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace Ailu
@@ -261,8 +262,55 @@ namespace Ailu
             }
         };
 
+        struct CharacterSlot
+        {
+            std::unique_ptr<JPH::CharacterVirtual> _character;
+            Physics3DCharacterDesc _config;
+            Vector3f _last_intent = Vector3f(0);
+            uint64_t _generation = 1;
+            uint64_t _updates = 0;
+            bool _contacts_current = false;
+            bool _failed = false;
+        };
+        uint32_t _character_capacity = 64;
+        std::vector<CharacterSlot> _characters;// Lazily allocated on first character; bounded slots, no SDK handles in ECS.
+        void InvalidateCharacterContacts()
+        {
+            for (auto &slot: _characters)
+            {
+                slot._contacts_current = false;
+            }
+        }
+        CharacterSlot *FindCharacter(Physics3DCharacterHandle handle)
+        {
+            if (handle._world != _token || handle._slot >= _characters.size())
+            {
+                return nullptr;
+            }
+            auto &slot = _characters[handle._slot];
+            return slot._character && slot._generation == handle._generation ? &slot : nullptr;
+        }
+        struct CharacterFilter final : JPH::BodyFilter
+        {
+            const Impl &_owner;
+            const Physics3DCharacterDesc &_config;
+            CharacterFilter(const Impl &owner, const Physics3DCharacterDesc &config) : _owner(owner), _config(config) {}
+            bool ShouldCollideLocked(const JPH::Body &body) const override
+            {
+                for (const auto &slot: _owner._slots)
+                {
+                    if (slot._id == body.GetID())
+                    {
+                        return (_config._mask & (1u << slot._layer)) && (slot._mask & (1u << _config._layer)) &&
+                               (_owner._pairs._matrix[_config._layer] & (1u << slot._layer));
+                    }
+                }
+                return false;
+            }
+        };
         ~Impl()
         {
+            _characters.clear();// CharacterVirtual borrows PhysicsSystem; release it before any World/SDK owner.
             if (_world)
             {
                 auto &bodies = _world->GetBodyInterface();
@@ -314,6 +362,10 @@ namespace Ailu
         if (!Bounded(desc._gravity, 1.0e4f) || desc._max_bodies == 0 || desc._max_bodies > 65536 ||
             desc._max_body_pairs == 0 || desc._max_body_pairs > 1048576 || desc._max_contact_constraints == 0 || desc._max_contact_constraints > 1048576)
             return Error(EPhysics3DError::kInvalidArgument, "Invalid world gravity/capacity (bodies 1..65536, pairs/contacts 1..1048576)");
+        if (desc._max_characters == 0 || desc._max_characters > 128)
+        {
+            return Error(EPhysics3DError::kInvalidArgument, "Character capacity requires1..128");
+        }
         auto state = runtime._impl;
         std::unique_lock lock(state->_mutex, std::try_to_lock);
         if (!lock.owns_lock()) return Error(EPhysics3DError::kBusy, "Physics3D runtime is busy");
@@ -323,6 +375,7 @@ namespace Ailu
             auto candidate = std::make_unique<Impl>();
             candidate->_runtime = state;
             candidate->_slots.resize(desc._max_bodies);
+            candidate->_character_capacity = desc._max_characters;
             candidate->_token = sNextWorld.fetch_add(1);
             if (candidate->_token == 0) return Error(EPhysics3DError::kCapacity, "Physics3D world identity exhausted");
             candidate->_world = std::make_unique<JPH::PhysicsSystem>();
@@ -452,6 +505,7 @@ namespace Ailu
             slot._mask = desc._mask;
             slot._is_trigger = desc._is_trigger;
             ++_impl->_body_count;
+            _impl->InvalidateCharacterContacts();
             handle = {_impl->_token, slot._generation, slot_index};
             return {};
         }
@@ -479,6 +533,7 @@ namespace Ailu
         slot->_id = JPH::BodyID();
         ++slot->_generation; // Wrapped slots retire instead of aliasing an old handle.
         --_impl->_body_count;
+        _impl->InvalidateCharacterContacts();
         if (was_static) _impl->ActivateAffectedBodies(old_bounds);
         return {};
     }
@@ -497,6 +552,7 @@ namespace Ailu
         Physics3DTestCheckpoint(4);
 #endif
         const auto errors = _impl->_world->Update(fixed_delta_time, 1, state._scratch.get(), state._jobs.get());
+        _impl->InvalidateCharacterContacts();
         result = _impl->FinishContacts();
         if (!result) return result;
         if (errors != JPH::EPhysicsUpdateError::None || state._scratch->_fallback_count != 0)
@@ -539,7 +595,8 @@ namespace Ailu
         }
         _impl->_world->GetBodyInterface().SetPositionAndRotation(slot->_id, ToSdk(pose._position), rotation,
                                                                 activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-        ++slot->_pose_revision; // A non-waking teleport must not retain a sleeping contact at the old pose.
+        ++slot->_pose_revision;
+        _impl->InvalidateCharacterContacts();// A non-waking teleport must not retain a sleeping contact at the old pose.
         if (wake_neighbors)
         {
             JPH::AABox new_bounds;
@@ -659,6 +716,413 @@ namespace Ailu
         _impl->_world->GetBodyInterface().ActivateBody(slot->_id);
         return {};
     }
+    Physics3DResult Physics3DWorld::ValidateCharacterDescription(const Physics3DCharacterDesc &description)
+    {
+        const auto &rotation = description._pose._rotation;
+        const double norm = std::sqrt(double(rotation.x) * rotation.x + double(rotation.y) * rotation.y + double(rotation.z) * rotation.z +
+                                      double(rotation.w) * rotation.w);
+        if (!Bounded(description._pose._position, 1e6f) || !std::isfinite(norm) || norm == 0 || std::abs(rotation.x / norm) > 1e-6 ||
+            std::abs(rotation.z / norm) > 1e-6)
+        {
+            return Error(EPhysics3DError::kInvalidArgument, "Character requires finite bounded origin and Y-up yaw rotation");
+        }
+        if (!Bounded(description._center, 10000) || !InRange(description._radius, 0.001f, 100) || !InRange(description._cylinder_half_height, 0, 100) ||
+            !InRange(description._step_height, 0, 2) || !InRange(description._max_slope_degrees, 1, 89) || !InRange(description._gravity, 0, 1000) ||
+            !InRange(description._max_speed, 0, 50) || !InRange(description._jump_speed, 0, 50) || description._layer > 31)
+        {
+            return Error(EPhysics3DError::kInvalidArgument, "Invalid character dimensions, movement limits, gravity, slope or layer");
+        }
+        return {};
+    }
+    Physics3DResult Physics3DWorld::CreateCharacter(const Physics3DCharacterDesc &description, Physics3DCharacterHandle &handle)
+    {
+        auto result = ValidateCharacterDescription(description);
+        if (!result)
+        {
+            return result;
+        }
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        result = _impl->Lock(lock);
+        if (!result)
+        {
+            return result;
+        }
+        try
+        {
+            if (_impl->_characters.empty())
+            {
+                _impl->_characters.resize(_impl->_character_capacity);
+            }
+            for (uint32_t index = 0; index < _impl->_characters.size(); ++index)
+            {
+                auto &slot = _impl->_characters[index];
+                if (slot._character || slot._generation == UINT64_MAX)
+                {
+                    continue;
+                }
+                Physics3DBodyDesc shape_description;
+                shape_description._shape = EPhysics3DShape::kCapsule;
+                shape_description._radius = description._radius;
+                shape_description._cylinder_half_height = description._cylinder_half_height;
+                shape_description._center = description._center;
+                JPH::RefConst<JPH::Shape> shape;
+                result = MakeShape(shape_description, shape);
+                if (!result)
+                {
+                    return result;
+                }
+                JPH::CharacterVirtualSettings settings;
+                settings.mShape = shape;
+                settings.mUp = JPH::Vec3::sAxisY();
+                settings.mMaxSlopeAngle = JPH::DegreesToRadians(description._max_slope_degrees);
+                settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -(description._center.y - description._cylinder_half_height));
+                settings.mMaxStrength = 0;// No promise of dynamic pushing; no inner/proxy body or second pose owner.
+                settings.mMaxNumHits = 128;
+                JPH::Quat rotation;
+                ToSdk(description._pose, rotation);
+                auto candidate = std::make_unique<JPH::CharacterVirtual>(&settings, ToSdk(description._pose._position), rotation, description._user_data,
+                                                                         _impl->_world.get());
+                const Impl::CharacterFilter filter(*_impl, description);
+                auto &scratch = *_impl->_runtime->_scratch;
+                scratch._fallback_count = 0;
+                const auto errors_before = Physics3DRuntime::GetSdkErrorCount();
+                candidate->RefreshContacts({}, {}, filter, {}, scratch);
+                if (candidate->GetMaxHitsExceeded() || scratch._fallback_count != 0)
+                {
+                    return Error(EPhysics3DError::kCapacity, "Character initial contacts exceeded bounded capacity");
+                }
+                if (Physics3DRuntime::GetSdkErrorCount() != errors_before)
+                {
+                    return Error(EPhysics3DError::kSdk, "SDK reported an error creating character contacts");
+                }
+                slot._config = description;
+                slot._last_intent = Vector3f(0);
+                slot._updates = 0;
+                slot._contacts_current = true;
+                slot._failed = false;
+                slot._character = std::move(candidate);
+                handle = {_impl->_token, slot._generation, index};
+                return {};
+            }
+            return Error(EPhysics3DError::kCapacity, "Configured character capacity exhausted");
+        }
+        catch (const std::bad_alloc &)
+        {
+            return Error(EPhysics3DError::kCapacity, "Character allocation failed");
+        }
+    }
+    Physics3DResult Physics3DWorld::DestroyCharacter(Physics3DCharacterHandle handle)
+    {
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        auto result = _impl->Lock(lock, false);
+        if (!result)
+        {
+            return result;
+        }
+        auto *slot = _impl->FindCharacter(handle);
+        if (!slot)
+        {
+            return Error(EPhysics3DError::kInvalidHandle, "Character handle is stale or belongs to another World");
+        }
+        slot->_character.reset();
+        ++slot->_generation;// UINT64_MAX retires the slot before generation can wrap.
+        slot->_last_intent = Vector3f(0);
+        slot->_updates = 0;
+        return {};
+    }
+    Physics3DResult Physics3DWorld::UpdateCharacter(Physics3DCharacterHandle handle, const Physics3DCharacterIntent &intent, float fixed_delta_time)
+    {
+        if (!InRange(fixed_delta_time, 1e-6f, 1) || !Finite(intent._horizontal_velocity) || intent._horizontal_velocity.y != 0)
+        {
+            return Error(EPhysics3DError::kInvalidArgument, "Character intent requires finite world XZ velocity and dt0.000001..1");
+        }
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        auto result = _impl->Lock(lock);
+        if (!result)
+        {
+            return result;
+        }
+        auto *slot = _impl->FindCharacter(handle);
+        if (!slot)
+        {
+            return Error(EPhysics3DError::kInvalidHandle, "Character handle is stale or belongs to another World");
+        }
+        if (slot->_failed)
+        {
+            return Error(EPhysics3DError::kInvalidState, "Character update previously failed; destroy/recreate before continuing");
+        }
+        const auto &desired = intent._horizontal_velocity;
+        if (double(desired.x) * desired.x + double(desired.z) * desired.z > double(slot->_config._max_speed) * slot->_config._max_speed)
+        {
+            return Error(EPhysics3DError::kInvalidArgument, "Character desired speed exceeds configured max_speed");
+        }
+        try
+        {
+            slot->_contacts_current = false;
+            auto &character = *slot->_character;
+            const Impl::CharacterFilter filter(*_impl, slot->_config);
+            auto &scratch = *_impl->_runtime->_scratch;
+            scratch._fallback_count = 0;
+            const auto errors_before = Physics3DRuntime::GetSdkErrorCount();
+            character.RefreshContacts({}, {}, filter, {}, scratch);
+            if (character.GetMaxHitsExceeded() || scratch._fallback_count != 0)
+            {
+                slot->_failed = true;
+                return Error(EPhysics3DError::kCapacity, "Character contact refresh exceeded capacity before movement");
+            }
+            float vertical = character.GetLinearVelocity().GetY();
+            if (character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && vertical < 0.1f)
+            {
+                vertical = intent._jump ? slot->_config._jump_speed : 0.0f;
+            }
+            vertical -= slot->_config._gravity * fixed_delta_time;
+            character.SetLinearVelocity(JPH::Vec3(desired.x, vertical, desired.z));
+            JPH::CharacterVirtual::ExtendedUpdateSettings settings;
+            settings.mWalkStairsStepUp = JPH::Vec3(0, slot->_config._step_height, 0);
+            settings.mStickToFloorStepDown = JPH::Vec3(0, -slot->_config._step_height, 0);
+            character.ExtendedUpdate(fixed_delta_time, JPH::Vec3(0, -slot->_config._gravity, 0), settings, {}, {}, filter, {}, scratch);
+            slot->_last_intent = desired;
+            ++slot->_updates;
+            if (character.GetMaxHitsExceeded() || scratch._fallback_count != 0)
+            {
+                slot->_failed = true;
+                return Error(EPhysics3DError::kCapacity, "Character advanced with contact/scratch overflow; do not replay this dt");
+            }
+            if (Physics3DRuntime::GetSdkErrorCount() != errors_before)
+            {
+                slot->_failed = true;
+                return Error(EPhysics3DError::kSdk, "SDK reported an error while character may have advanced");
+            }
+            slot->_contacts_current = true;
+            return {};
+        }
+        catch (const std::bad_alloc &)
+        {
+            slot->_failed = true;
+            return Error(EPhysics3DError::kCapacity, "Character allocation failed; state may have advanced");
+        }
+    }
+    Physics3DResult Physics3DWorld::TeleportCharacter(Physics3DCharacterHandle handle, const Physics3DPose &pose, bool clear_velocity)
+    {
+        JPH::Quat rotation;
+        if (!ValidPose(pose, rotation) || std::abs(rotation.GetX()) > 1e-6f || std::abs(rotation.GetZ()) > 1e-6f)
+        {
+            return Error(EPhysics3DError::kInvalidArgument, "Character teleport requires finite bounded Y-up pose");
+        }
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        auto result = _impl->Lock(lock);
+        if (!result)
+        {
+            return result;
+        }
+        auto *slot = _impl->FindCharacter(handle);
+        if (!slot)
+        {
+            return Error(EPhysics3DError::kInvalidHandle, "Character handle is stale or belongs to another World");
+        }
+        slot->_character->SetPosition(ToSdk(pose._position));
+        slot->_character->SetRotation(rotation);
+        if (clear_velocity)
+        {
+            slot->_character->SetLinearVelocity(JPH::Vec3::sZero());
+        }
+        slot->_last_intent = Vector3f(0);
+        slot->_contacts_current = false;
+        return {};// Contacts refresh at the next explicit update; readback must not report the old support in the meantime.
+    }
+    Physics3DResult Physics3DWorld::ReadCharacterSnapshot(Physics3DCharacterHandle handle, Physics3DCharacterSnapshot &snapshot) const
+    {
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        auto result = _impl->Lock(lock, false);
+        if (!result)
+        {
+            return result;
+        }
+        const auto *slot = _impl->FindCharacter(handle);
+        if (!slot)
+        {
+            return Error(EPhysics3DError::kInvalidHandle, "Character handle is stale or belongs to another World");
+        }
+        try
+        {
+            const auto &character = *slot->_character;
+            Physics3DCharacterSnapshot value;
+            value._description = slot->_config;
+            value._description._pose._position = FromSdk(character.GetPosition());
+            const auto rotation = character.GetRotation();
+            value._description._pose._rotation = Math::Quaternion(rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW());
+            value._velocity = FromSdk(character.GetLinearVelocity());
+            value._world_epoch = _impl->_token;
+            value._updates = slot->_updates;
+            value._contacts_available = slot->_contacts_current && !slot->_failed;
+            value._contacts_truncated = character.GetMaxHitsExceeded() || slot->_failed;
+            switch (character.GetGroundState())
+            {
+                case JPH::CharacterBase::EGroundState::OnGround:
+                    value._ground_state = EPhysics3DGroundState::kOnGround;
+                    break;
+                case JPH::CharacterBase::EGroundState::OnSteepGround:
+                    value._ground_state = EPhysics3DGroundState::kOnSteepGround;
+                    break;
+                case JPH::CharacterBase::EGroundState::NotSupported:
+                    value._ground_state = EPhysics3DGroundState::kNotSupported;
+                    break;
+                case JPH::CharacterBase::EGroundState::InAir:
+                    break;
+            }
+            if (value._ground_state != EPhysics3DGroundState::kInAir)
+            {
+                value._ground_normal = FromSdk(character.GetGroundNormal());
+                if (const auto *support = _impl->FindId(character.GetGroundBodyID()))
+                {
+                    value._support_entity = support->_entity;
+                }
+                else
+                {
+                    value._contacts_available = false;
+                }
+            }
+            for (const auto &contact: character.GetActiveContacts())
+            {
+                const auto *other = _impl->FindId(contact.mBodyB);
+                if (!other)
+                {
+                    value._contacts_available = false;
+                    continue;
+                }
+                if (contact.mIsSensorB && contact.mDistance <= 0.001f)
+                {
+                    if (value._trigger_entities.size() == 128)
+                    {
+                        value._contacts_truncated = true;
+                    }
+                    else
+                    {
+                        value._trigger_entities.push_back(other->_entity);
+                    }
+                }
+                else if (contact.mHadCollision && !contact.mWasDiscarded && !contact.mIsSensorB)
+                {
+                    const auto normal = FromSdk(contact.mContactNormal);
+                    value._blocked |= normal.x * slot->_last_intent.x + normal.z * slot->_last_intent.z < -0.001f;
+                }
+            }
+            std::sort(value._trigger_entities.begin(), value._trigger_entities.end());
+            value._trigger_entities.erase(std::unique(value._trigger_entities.begin(), value._trigger_entities.end()), value._trigger_entities.end());
+            snapshot = std::move(value);
+            return {};
+        }
+        catch (const std::bad_alloc &)
+        {
+            return Error(EPhysics3DError::kCapacity, "Character snapshot allocation failed");
+        }
+    }
+    uint32_t Physics3DWorld::GetCharacterCount() const
+    {
+        if (!_impl)
+        {
+            return 0;
+        }
+        std::lock_guard lock(_impl->_runtime->_mutex);
+        return static_cast<uint32_t>(
+                std::count_if(_impl->_characters.begin(), _impl->_characters.end(), [](const auto &slot) { return bool(slot._character); }));
+    }
+    Physics3DResult Physics3DWorld::ValidateCollisionConfig(const Physics3DCollisionConfig &configuration)
+    {
+        for (uint32_t first = 0; first < 32; ++first)
+        {
+            const auto &name = configuration._names[first];
+            if (name.empty() || name.size() > 64 ||
+                std::any_of(name.begin(), name.end(), [](unsigned char value) { return value < 32 || value == 127; }))
+            {
+                return Error(EPhysics3DError::kInvalidArgument, "Layer names require unique nonempty names of at most64 bytes without control characters");
+            }
+            for (uint32_t second = first + 1; second < 32; ++second)
+            {
+                if (name == configuration._names[second])
+                {
+                    return Error(EPhysics3DError::kInvalidArgument, "Layer names must be unique");
+                }
+                if (((configuration._masks[first] >> second) & 1u) != ((configuration._masks[second] >> first) & 1u))
+                {
+                    return Error(EPhysics3DError::kInvalidArgument, "Layer collision matrix must be symmetric");
+                }
+            }
+        }
+        return {};
+    }
+    Physics3DResult Physics3DWorld::ReadLayerCollisionMasks(std::array<uint32_t, 32> &masks) const
+    {
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        const auto result = _impl->Lock(lock, false);
+        if (result)
+        {
+            masks = _impl->_pairs._matrix;
+        }
+        return result;
+    }
+    Physics3DResult Physics3DWorld::SetLayerCollisionMasks(const std::array<uint32_t, 32> &masks)
+    {
+        for (uint32_t first = 0; first < 32; ++first)
+        {
+            for (uint32_t second = first + 1; second < 32; ++second)
+            {
+                if (((masks[first] >> second) & 1u) != ((masks[second] >> first) & 1u))
+                {
+                    return Error(EPhysics3DError::kInvalidArgument, "Layer collision matrix must be symmetric");
+                }
+            }
+        }
+        if (!_impl)
+        {
+            return Error(EPhysics3DError::kInvalidState, "World is not initialized");
+        }
+        std::unique_lock<std::mutex> lock;
+        auto result = _impl->Lock(lock);
+        if (!result || masks == _impl->_pairs._matrix)
+        {
+            return result;
+        }
+        _impl->_pairs._matrix = masks;
+        _impl->InvalidateCharacterContacts();
+        auto &bodies = _impl->_world->GetBodyInterface();
+        for (const auto &slot: _impl->_slots)
+        {
+            if (!slot._id.IsInvalid())
+            {
+                bodies.InvalidateContactCache(slot._id);
+                if (slot._motion != EPhysics3DMotion::kStatic)
+                {
+                    bodies.ActivateBody(slot._id);
+                }
+            }
+        }
+        return {};
+    }
     Physics3DResult Physics3DWorld::SetLayerCollision(uint8_t first, uint8_t second, bool enabled)
     {
         if (first > 31 || second > 31) return Error(EPhysics3DError::kInvalidArgument, "Layer indices require 0..31");
@@ -671,6 +1135,7 @@ namespace Ailu
         else { _impl->_pairs._matrix[first] &= ~(1u << second); _impl->_pairs._matrix[second] &= ~(1u << first); }
         if (old != _impl->_pairs._matrix[first])
         {
+            _impl->InvalidateCharacterContacts();
             auto &bodies = _impl->_world->GetBodyInterface();
             for (const auto &slot : _impl->_slots)
             {

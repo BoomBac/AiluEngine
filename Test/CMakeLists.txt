@@ -2093,3 +2093,22 @@ foreach(target IN ITEMS AnimationRuntimeSmoke AnimationRuntimeAutomationSmoke)
         VERBATIM)
     add_dependencies(ailu_test_targets ${target})
 endforeach()
+
+# AI Native Physics M3: pure native/Lua fixtures and existing real authoring adapter closure.
+foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+endforeach()
+add_executable(PhysicsCharacterAutomationSmoke EXCLUDE_FROM_ALL PhysicsCharacterAutomationSmoke.cpp ${physics_observation_sources})
+foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke PhysicsCharacterAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()

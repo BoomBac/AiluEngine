@@ -106,5 +106,6 @@ namespace Ailu
         uint32_t _max_bodies = 1024;
         uint32_t _max_body_pairs = 1024;
         uint32_t _max_contact_constraints = 1024;
+        uint32_t _max_characters = 64;// Separate virtual capacity, 1..128; no hidden body allocation.
     };
 }

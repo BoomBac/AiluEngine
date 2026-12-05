@@ -41,6 +41,15 @@ namespace Ailu::ECS
         bool HasSimulationFailed() const { return _simulation_failed; }
         void SetPaused(bool paused) { _paused = paused; }
         void RequestSingleStep() { if (_paused) _single_step = true; }
+        // Queued once-per-fixed-step input. No implicit character creation/synchronization; full entity/config validation on enqueue and consume.
+        Physics3DResult SetCharacterIntent(Register &r, Entity entity, const Physics3DCharacterIntent &intent);
+        Physics3DResult TeleportCharacter(Register &r, Entity entity, const Physics3DPose &pose, bool clear_velocity = true);
+        Physics3DResult ReadCharacterSnapshot(Register &r, Entity entity, Physics3DCharacterSnapshot &snapshot) const;
+        bool HasCharacter(Entity entity) const;
+        uint32_t GetCharacterCount() const;
+        Physics3DResult SetAuthoredCollisionConfig(const Physics3DCollisionConfig &configuration);// Queues only actual authored changes.
+        const Physics3DCollisionConfig &GetAuthoredCollisionConfig() const;
+        Physics3DResult ReadLayerCollisionMasks(std::array<uint32_t, 32> &masks) const;
         Physics3DResult Teleport(Register &r, Entity entity, const Physics3DPose &pose, bool clear_velocity = false);
         Physics3DResult AddForce(Register &r, Entity entity, const Math::Vector3f &force, const Math::Vector3f &torque = Math::Vector3f(0));
         Physics3DResult AddForceAtPosition(Register &r, Entity entity, const Math::Vector3f &force, const Math::Vector3f &position);
