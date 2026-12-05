@@ -30,6 +30,169 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         return true;
     }
 
+    inline void RunMaterialBindingChecks(const Assets &assets)
+    {
+        const String type(ECS::CSkeletonMesh::StaticTypeName());
+        const auto *adapter = AutomationAdapterRegistry::Get().Resolve(type);
+        Check(adapter != nullptr, "material slots resolve the existing public skeletal component adapter");
+        auto &resources = ResourceMgr::Get();
+        const Guid original_guid = Guid::Generate();
+        const Guid target_guid = Guid::Generate();
+        auto original_material = MakeRef<Render::Material>();
+        auto target_material = MakeRef<Render::Material>();
+        const String original_uri = "project://Runtime/OriginalMaterialMetadata.alasset";
+        auto original_asset = MakeScope<Asset>(original_guid, Render::Material::StaticType(), original_uri);
+        original_asset->_p_obj = original_material;
+        Check(resources.RegisterAsset(std::move(original_asset), false) != nullptr, "register original owning typed Material metadata");
+        auto target_asset = MakeScope<Asset>(target_guid, Render::Material::StaticType(), "project://Runtime/TargetMaterialMetadata.alasset");
+        target_asset->_p_obj = target_material;
+        Check(resources.RegisterAsset(std::move(target_asset), false) != nullptr, "register target owning typed Material metadata");
+        const auto target_handle = resources.GetOrCreateAssetHandle<Render::Material>(target_guid);
+        Check(resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady && target_handle.Resolve().get() == target_material.get(),
+              "CPU metadata has an exact ready Material identity, without a shader or GPU draw claim");
+        Check(resources.Load<Render::Material>(target_guid) == nullptr && target_handle.Resolve().get() == target_material.get(),
+              "ordinary CPU Material Load still refuses graphics and leaves its published metadata Ref unchanged");
+        auto scene = MakeRef<SceneManagement::Scene>("MaterialBindingScene", false);
+        Asset *scene_asset = resources.CreateAsset("project://Runtime/MaterialBindingScene.almap", scene, false);
+        Check(scene_asset != nullptr, "material commands own a registered native Scene asset");
+        scene->SetAssetGuid(scene_asset->GetGuid());
+        const auto entity = scene->AddObject("MaterialActor");
+        auto &registry = scene->GetRegister();
+        ECS::CSkeletonMesh original;
+        original._p_mesh = MakeRef<Render::SkeletonMesh>("MaterialBindingMeshMetadata");
+        original._mesh_guid = Guid::Generate();
+        original._p_mats = {original_material, MakeRef<Render::Material>(), nullptr};
+        original._material_guids = {original_guid, Guid::EmptyGuid()};
+        original._transformed_aabbs = {AABB(Vector3f(-2.0f), Vector3f(3.0f))};
+        original._motion_vector_type = ECS::EMotionVectorType::kForceZero;
+        registry.AddComponent<ECS::CSkeletonMesh>(entity) = original;
+        const auto mesh = [&]() -> ECS::CSkeletonMesh & { return *registry.GetComponent<ECS::CSkeletonMesh>(entity); };
+        const Value target_values(AutomationArray{Value(target_guid.ToString()), Value("")});
+        const Vector<Value> invalid_values{
+            Value{}, Value(true), Value(target_guid.ToString()),
+            Value(AutomationArray{Value(target_guid.ToString()), Value(assets._sprites[0u].ToString())}),
+            Value(AutomationArray{Value(target_guid.ToString()), Value(Guid::Generate().ToString())}),
+            Value(AutomationArray{Value(target_guid.ToString()), Value("malformed")}),
+            Value(AutomationArray{Value(target_guid.ToString()), Value{}}),
+            Value(AutomationArray{Value(target_guid.ToString()), Value(1)}),
+            Value(AutomationArray{Value(target_guid.ToString()), Value(true)}), Value(AutomationArray(65u, Value("")))};
+        for (const auto &invalid : invalid_values)
+        {
+            Check(!adapter->WriteProperty(type, &mesh(), "_material_guids", invalid)._success && Same(mesh(), original),
+                  "invalid array or later Material slot rejects with both vectors and the complete component unchanged");
+        }
+        Check(!adapter->WriteProperty(type, nullptr, "_material_guids", target_values)._success, "null component rejects Material slot writes");
+        Check(adapter->WriteProperty(type, &mesh(), "_material_guids", target_values)._success, "public Material write stages every slot before commit");
+        auto assigned = original;
+        assigned._p_mats = {target_material, nullptr};
+        assigned._material_guids = {target_guid, Guid::EmptyGuid()};
+        Check(Same(mesh(), assigned), "Material binding preserves mesh, bounds and motion and records an explicit empty slot");
+        const auto read = adapter->ReadProperty(type, &mesh(), "_material_guids");
+        Check(read._success && read._data.IsArray() && read._data.AsArray().size() == 2u &&
+              read._data.AsArray()[0u].AsString() == target_guid.ToString() && read._data.AsArray()[1u].AsString().empty(),
+              "public Material reader returns the persistent GUID array including its empty string slot");
+        Check(adapter->WriteProperty(type, &mesh(), "_material_guids", Value(AutomationArray{}))._success &&
+              mesh()._p_mats.empty() && mesh()._material_guids.empty(), "empty Material array explicitly clears both vectors");
+        Check(adapter->WriteProperty(type, &mesh(), "_material_guids", Value(AutomationArray(64u, Value(target_guid.ToString()))))._success &&
+              mesh()._p_mats.size() == 64u && mesh()._material_guids.size() == 64u &&
+              std::all_of(mesh()._p_mats.begin(), mesh()._p_mats.end(), [&](const auto &value) { return value == target_material; }),
+              "the exact64-slot boundary accepts explicit repeated typed Material identities");
+        mesh() = original;
+        const auto original_read = adapter->ReadProperty(type, &mesh(), "_material_guids");
+        Check(original_read._success && original_read._data.AsArray().size() == 2u && mesh()._p_mats.size() == 3u,
+              "Material read does not normalize differently sized retained Ref and persistent GUID vectors");
+        AutomationTargetRef target;
+        target._kind = EAutomationTargetKind::kComponent;
+        target._scene_guid = scene->AssetGuid();
+        target._entity_guid = scene->GetEntityGuid(entity);
+        target._component_type = type;
+        EditorCommandContext context;
+        context._scene = scene.get();
+        auto empty_guids = original;
+        empty_guids._material_guids.clear();
+        mesh() = empty_guids;
+        SetPropertyCommand empty_guid(target, "_material_guids", target_values);
+        Check(empty_guid.Execute(context)._success && Same(mesh(), assigned) && empty_guid.Undo(context)._success && Same(mesh(), empty_guids),
+              "Material Undo restores nonnull old Refs even when its entire original GUID vector was empty");
+        auto replacement = MakeRef<Render::Material>();
+        auto replacement_asset = MakeScope<Asset>(original_guid, Render::Material::StaticType(), original_uri);
+        replacement_asset->_p_obj = replacement;
+        Check(resources.RegisterAsset(std::move(replacement_asset), true) != nullptr &&
+              resources.GetOrCreateAssetHandle<Render::Material>(original_guid).Resolve().get() == replacement.get(),
+              "same-GUID Material publication replaces the current object while a consumer retains its original Ref");
+        mesh() = original;
+        SetPropertyCommand retained(target, "_material_guids", target_values);
+        Check(retained.Execute(context)._success && retained.Undo(context)._success && Same(mesh(), original) && mesh()._p_mats[0u] != replacement,
+              "Material Undo restores old Refs and exact mismatched vector lengths without reloading the current publication");
+        const auto edit_before = scene->EditRevision();
+        const auto asset_before = scene_asset->GetRevision();
+        const auto saved_before = scene_asset->GetSavedRevision();
+        const auto dirty_before = scene_asset->IsDirty();
+        const auto material_revision = resources.GetAsset(original_guid)->GetRevision();
+        const auto material_saved = resources.GetAsset(original_guid)->GetSavedRevision();
+        const auto material_dirty = resources.GetAsset(original_guid)->IsDirty();
+        const auto target_revision = resources.GetAsset(target_guid)->GetRevision();
+        const auto target_saved = resources.GetAsset(target_guid)->GetSavedRevision();
+        const auto target_dirty = resources.GetAsset(target_guid)->IsDirty();
+        AutomationTransaction transaction;
+        transaction._operations.push_back({"materials", {}, {}});
+        transaction._operations.push_back({"reject", {}, {}});
+        HashMap<String, TransactionOperationBuilder> builders;
+        builders.emplace("materials", [target, target_values](const AutomationObject &) -> Scope<IEditorCommand>
+            { return MakeScope<SetPropertyCommand>(target, "_material_guids", target_values); });
+        builders.emplace("reject", [target, wrong = assets._sprites[0u]](const AutomationObject &) -> Scope<IEditorCommand>
+            { return MakeScope<SetPropertyCommand>(target, "_material_guids", Value(AutomationArray{Value(wrong.ToString())})); });
+        TransactionCommand failed(std::move(transaction), std::move(builders));
+        const auto rolled_back = failed.Execute(context);
+        Check(!rolled_back._success && rolled_back._details.contains("state_restored") && rolled_back._details.at("state_restored").AsBool() &&
+              rolled_back._details.at("rollback_failures").AsArray().empty() && Same(mesh(), original) && scene->EditRevision() == edit_before &&
+              scene_asset->GetRevision() == asset_before && scene_asset->GetSavedRevision() == saved_before && scene_asset->IsDirty() == dirty_before &&
+              resources.GetAsset(original_guid)->GetRevision() == material_revision &&
+              resources.GetAsset(original_guid)->GetSavedRevision() == material_saved && resources.GetAsset(original_guid)->IsDirty() == material_dirty &&
+              resources.GetAsset(target_guid)->GetRevision() == target_revision && resources.GetAsset(target_guid)->GetSavedRevision() == target_saved &&
+              resources.GetAsset(target_guid)->IsDirty() == target_dirty,
+              "mid-transaction Material failure restores full component, Scene/source revisions, saved state and dirty flags exactly");
+        registry.SetComponentEnabled<ECS::CSkeletonMesh>(entity, false);
+        RemoveComponentCommand removed(scene->AssetGuid(), target._entity_guid, type);
+        Check(removed.Execute(context)._success && removed.Undo(context)._success && Same(mesh(), original) &&
+              !registry.IsComponentEnabled<ECS::CSkeletonMesh>(entity), "existing Remove Undo restores all Material vectors and the full disabled component");
+        registry.SetComponentEnabled<ECS::CSkeletonMesh>(entity, true);
+        SetPropertyCommand changed(target, "_material_guids", target_values);
+        Check(changed.Execute(context)._success, "Material identity case first performs an actual vector change");
+        scene->RemoveObject(entity);
+        Check(!changed.Undo(context)._success && Same(mesh(), assigned), "pending deletion rejects stale Material Undo without changing assigned vectors");
+        scene->PrepareForRender();
+        const auto next_entity = scene->AddObject("MaterialGenerationReplacement", target._entity_guid);
+        registry.AddComponent<ECS::CSkeletonMesh>(next_entity) = assigned;
+        Check(next_entity != entity && !changed.Undo(context)._success &&
+              Same(*registry.GetComponent<ECS::CSkeletonMesh>(next_entity), assigned), "Material Undo rejects a replacement full Entity with the same GUID");
+        RemoveComponentCommand removed_generation(scene->AssetGuid(), target._entity_guid, type);
+        Check(removed_generation.Execute(context)._success, "Material Remove identity case captures the full owning component");
+        scene->RemoveObject(next_entity);
+        scene->PrepareForRender();
+        const auto last_entity = scene->AddObject("MaterialThirdGeneration", target._entity_guid);
+        Check(last_entity != next_entity && !removed_generation.Undo(context)._success && !registry.HasComponent<ECS::CSkeletonMesh>(last_entity),
+              "Material Remove Undo refuses a new generation sharing the same entity GUID");
+        registry.AddComponent<ECS::CSkeletonMesh>(last_entity) = original;
+        SetPropertyCommand scene_change(target, "_material_guids", target_values);
+        Check(scene_change.Execute(context)._success, "Material Scene-instance case executes before its owner is replaced");
+        RemoveComponentCommand remove_scene(scene->AssetGuid(), target._entity_guid, type);
+        Check(remove_scene.Execute(context)._success, "Material Scene-instance Remove captures the complete component");
+        auto other_scene = MakeRef<SceneManagement::Scene>("MaterialSceneReplacement", false);
+        other_scene->SetAssetGuid(scene->AssetGuid());
+        const auto other_entity = other_scene->AddObject("MaterialSameGuidActor", target._entity_guid);
+        auto other_asset = MakeScope<Asset>(scene->AssetGuid(), SceneManagement::Scene::StaticType(), scene_asset->_asset_path);
+        other_asset->_p_obj = other_scene;
+        Check(resources.RegisterAsset(std::move(other_asset), true) != nullptr, "same persistent Scene GUID can identify a different actual lifetime");
+        EditorCommandContext other_context;
+        other_context._scene = other_scene.get();
+        Check(!remove_scene.Undo(other_context)._success && !other_scene->GetRegister().HasComponent<ECS::CSkeletonMesh>(other_entity),
+              "Material Remove Undo refuses the replacement Scene without adding its old component");
+        other_scene->GetRegister().AddComponent<ECS::CSkeletonMesh>(other_entity) = assigned;
+        Check(!scene_change.Undo(other_context)._success && Same(*other_scene->GetRegister().GetComponent<ECS::CSkeletonMesh>(other_entity), assigned),
+              "Material vector Undo refuses a different Scene lifetime even when Scene and entity GUIDs match");
+    }
+
     inline void RunBindingChecks(const Assets &assets)
     {
         const String type(ECS::CSkeletonMesh::StaticTypeName());
@@ -229,5 +392,6 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
               bounds_component._transformed_aabbs[1u]._min == Vector3f(7.0f, 8.0f, 9.0f) &&
               bounds_component._transformed_aabbs[1u]._max == Vector3f(9.0f, 10.0f, 11.0f),
               "actual PrepareForRender synchronizes bounds after a real public mesh replacement without GPU Apply");
+        RunMaterialBindingChecks(assets);
     }
 }

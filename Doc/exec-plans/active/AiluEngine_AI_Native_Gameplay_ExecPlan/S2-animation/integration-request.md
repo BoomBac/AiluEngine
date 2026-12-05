@@ -769,3 +769,15 @@ BeginCpuFrame/Submit/Wait/getter, checks sourceVB identity preserved, and assign
 Service refuses sampledcapture without actualskinoutput, so no silentbindpose fallback. Viewport explicitDrawIndexed uses nativeoutputVB + originalindices/material
 and the same existingglobalper-object CB contract; ordinarynonanimated previews retaindefaultDrawMesh. No CommandBuffer/Renderer/Mesh mutation.
 Camera RecalculateMatrix is after finalType/Size/Outputsettings. Newanimated3D diversity and unchangedSprite>=2% will validate actualGPUafter onebatch.
+
+
+### S4-M2 material slots / Integration-directed domain follow-up
+
+Public CSkeletonMesh descriptor adds _material_guids array,0..64 canonical typed Material GUID strings; []clears bothvectors, ""explicitnullslot.
+PersistentGUID reader doesnot infer/padRefs. Stage allcandidates usingready-published/currentAsset identity or normaltypedLoad with finalidentity check,
+then commit _p_mats/_material_guids together, touchingno mesh/bounds/motion. No CPU specialcase, rendererfallback or implicitAddMaterial action.
+Integration explicitly owns SetPropertyCommand h/cpp owningvectorpair snapshot+directUndo, reusing weakactualScene/fullEntity/pendingdelete guards;
+restoreoriginalvectorlengths/emptyGUID+nonnulloldRefs withoutreload. ExistingRemove fullCSkeletonMesh snapshot remains valid.
+Existingadapterfixture source tests metadata-only readyMaterial binding/CPUgraphicsLoadrejection, invalidlater-slotatomicity/64vs65/read/null/clear,
+retainedoldRef aftersameGUIDnewobject, exactfailedtransaction component+Scene/material revisions/saved/dirty, Remove andidentityreplacementnegatives.
+All newcompile/runtime/visibility outcomes NOT_RUN. Source-only owner checkpoint requested; shared paths/CMake/presets/otherowners untouched.
