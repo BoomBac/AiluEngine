@@ -7,13 +7,17 @@ No cold reopen, M1 authoring regression, Cook or Player gate is claimed.
 import argparse
 import base64
 import copy
+import ctypes
+from ctypes import wintypes
 import hashlib
 import io
 import json
+import msvcrt
 import os
 import queue
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import time
 import threading
@@ -467,6 +471,75 @@ def PreviewLifecycle(rpc, identity, report, output, artifact_root):
         SaveJson(output / 'report.json', report)
 
 
+def PersistentBudgetRead(rpc, capture_id, preview_id, maximum, output):
+    # RpcClient.Call opens one connection per call. This sequence deliberately owns exactly one OS pipe handle for both requests.
+    evidence = dict(open_count=0, closed_between_requests=False, requests=[])
+    evidence_path = output / 'persistent-pipe.json'
+    deadline = time.monotonic() + 30.0
+    try:
+        while True:
+            try:
+                pipe = open(rpc.session['pipe_name'], 'r+b', buffering=0)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+        evidence['open_count'] = 1
+        with pipe:
+            os_handle = msvcrt.get_osfhandle(pipe.fileno())
+            handle = wintypes.HANDLE(os_handle)
+            evidence['same_os_pipe_handle'] = os_handle  # Test trace only; never a public runtime selector.
+            def Request(request_id, method, arguments):
+                request = dict(request_id=request_id, method=method, arguments=arguments, context=dict(caller=rpc.caller + 'PersistentBudget'))
+                record = dict(os_pipe_handle=os_handle, request_id=request_id, request=request)
+                evidence['requests'].append(record)
+                SaveJson(evidence_path, evidence)
+                payload = json.dumps(request).encode('utf-8')
+                framed = struct.pack('<I', len(payload)) + payload
+                assert pipe.write(framed) == len(framed), 'Partial request write; no replay'
+                read_deadline = time.monotonic() + 30.0
+                def Read(size):
+                    blob = bytearray()
+                    while len(blob) < size:
+                        available = wintypes.DWORD()
+                        if not rpc.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(available), None):
+                            raise ctypes.WinError(ctypes.get_last_error())
+                        if available.value:
+                            part = pipe.read(min(size - len(blob), available.value))
+                            if not part:
+                                raise RuntimeError('Persistent Automation pipe disconnected')
+                            blob.extend(part)
+                        elif time.monotonic() >= read_deadline:
+                            raise TimeoutError('Persistent pipe timed out after send; request is not retried: ' + method)
+                        else:
+                            time.sleep(0.01)
+                    return bytes(blob)
+                length = struct.unpack('<I', Read(4))[0]
+                assert 0 < length <= 16 * 1024 * 1024, length
+                response = json.loads(Read(length))
+                assert response['request_id'] == request_id, response
+                record.update(response_bytes=length, response=response)
+                SaveJson(evidence_path, evidence)
+                return response
+            rejected = Request(900000001, 'ui.preview_capture_read', dict(capture_id=capture_id, max_bytes=maximum))
+            assert rejected['success'] is False and rejected['error']['code'] == 'artifact_too_large', rejected
+            inspected = Request(900000002, 'ui.preview_inspect', dict(preview_id=preview_id))
+            assert inspected['success'] is True, inspected
+            alive = inspected['data']
+            assert alive['preview_id'] == preview_id and alive['source_current'], alive
+            evidence['same_connection_continued_after_rejection'] = True
+        evidence['closed_after_sequence'] = True
+        return rejected, alive, dict(evidence=str(evidence_path), open_count=1, same_os_pipe_handle=os_handle,
+                                    request_ids=[900000001, 900000002], closed_between_requests=False,
+                                    same_connection_continued_after_rejection=True)
+    except Exception:
+        evidence['error'] = traceback.format_exc()
+        raise
+    finally:
+        SaveJson(evidence_path, evidence)
+
+
 def CaptureReadBudget(rpc, identity, report, output, artifact_root):
     from PIL import Image
     limit = 16 * 1024 * 1024  # Existing AutomationPipeServer payload limit, independent of the caller's raw-file max_bytes.
@@ -515,16 +588,15 @@ def CaptureReadBudget(rpc, identity, report, output, artifact_root):
                                            size=list(dimensions), raw_bytes=raw_bytes, base64_bytes=encoded_bytes, raw_max_bytes=limit,
                                            method='lossless RGBA PNG compress_level=0; identical decoded pixels; response reader fixture only')
         SaveJson(output / 'report.json', report)
-        rejected = rpc.Call('ui.preview_capture_read', dict(capture_id=captured['capture_id'], max_bytes=limit), expect_success=False)
+        rejected, alive, persistent = PersistentBudgetRead(rpc, captured['capture_id'], preview_id, limit, output)
         assert rejected['error']['code'] == 'artifact_too_large', rejected
         details = rejected['error']['details']
         assert details['file_bytes'] == raw_bytes and details['encoded_bytes'] == encoded_bytes
         assert details['metadata_bytes'] > 0 and details['response_limit_bytes'] == limit, details
         assert details['encoded_bytes'] + details['metadata_bytes'] > details['response_limit_bytes']
         result['over_budget_rejection'] = rejected
-        alive = rpc.Call('ui.preview_inspect', dict(preview_id=preview_id))
         assert alive['preview_id'] == preview_id and alive['source_current'], alive
-        result['same_client_after_rejection'] = dict(preview_id=alive['preview_id'], source_current=alive['source_current'])
+        result['same_pipe_after_rejection'] = persistent
         SaveJson(output / 'report.json', report)
     finally:
         path.write_bytes(original)
@@ -544,7 +616,7 @@ def CaptureReadBudget(rpc, identity, report, output, artifact_root):
         alive = rpc.Call('ui.preview_inspect', dict(preview_id=preview_id))
         assert alive['source_current']
         result['small_native_png'] = dict(capture=captured, exact_raw_max_bytes=exact_bytes, sha256=Fingerprint(path),
-                                         exact_read_success=True, max_bytes_one_rejection=tiny, same_client_after_rejection=True)
+                                         exact_read_success=True, max_bytes_one_rejection=tiny, subsequent_client_call_succeeded=True)
         result['result'] = 'PASS'
         SaveJson(output / 'report.json', report)
         return result
