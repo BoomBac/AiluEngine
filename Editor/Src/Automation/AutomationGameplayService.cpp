@@ -1,7 +1,8 @@
 #include "Automation/AutomationGameplayService.h"
 
-#include "Automation/GameplayProbeSystem.h"
+#include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationReadModel.h"
+#include "Automation/GameplayProbeSystem.h"
 #include "Automation/ViewCaptureService.h"
 #include "Common/EditorLogService.h"
 #include "EditorApp.h"
@@ -15,6 +16,9 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <initializer_list>
+#include <limits>
+#include <set>
 
 namespace Ailu
 {
@@ -117,6 +121,208 @@ namespace Ailu
                 return true;
             }
 
+            bool PhysicsFields(const AutomationObject &arguments, std::initializer_list<StringView> allowed)
+            {
+                for (const auto &[key, value]: arguments)
+                {
+                    if (std::find(allowed.begin(), allowed.end(), key) == allowed.end())
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            bool PhysicsUnsigned(const AutomationValue &value, u64 minimum, u64 maximum)
+            {
+                return value.IsInt() && value.AsFloat() >= 0.0 && value.AsUInt() >= minimum && value.AsUInt() <= maximum;
+            }
+
+            bool PhysicsGuid(const AutomationValue &value)
+            {
+                if (!value.IsString())
+                {
+                    return false;
+                }
+                const String text = value.AsString();
+                if (text.size() != 36u)
+                {
+                    return false;
+                }
+                bool nonzero = false;
+                for (size_t index = 0; index < text.size(); ++index)
+                {
+                    const char ch = text[index];
+                    if (index == 8u || index == 13u || index == 18u || index == 23u)
+                    {
+                        if (ch != '-')
+                        {
+                            return false;
+                        }
+                    }
+                    else if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        nonzero = nonzero || ch != '0';
+                    }
+                }
+                // Guid currently stores text verbatim; require lowercase/nonzero structure before its validity/round-trip check.
+                const Guid guid(text);
+                return nonzero && guid.IsValid() && guid.ToString() == text;
+            }
+
+            AutomationResult ReadPhysicsDomains(const AutomationObject &arguments, const char *key, bool &physics)
+            {
+                physics = false;
+                const auto it = arguments.find(key);
+                if (it == arguments.end())
+                {
+                    return AutomationResult::Ok();
+                }
+                if (!it->second.IsArray() || it->second.AsArray().size() > 128u)
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String(key) + " must be a bounded domain array");
+                }
+                for (const auto &domain: it->second.AsArray())
+                {
+                    if (!domain.IsString())
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String(key) + " must contain strings");
+                    }
+                    if (domain.AsString() != "physics")
+                    {
+                        return AutomationResult::Fail("unsupported_domain", "unsupported domain: " + domain.AsString());
+                    }
+                    if (physics)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "duplicate physics domain");
+                    }
+                    physics = true;
+                }
+                return AutomationResult::Ok();
+            }
+
+            SceneManagement::Scene *PhysicsRuntimeScene(const GameplayRunSession &session)
+            {
+                const auto *runtime_scene = session.RuntimeScene();
+                auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                // Synchronous owner-thread borrow; never fall back to an unrelated authored Scene.
+                return session.HasActiveRun() && runtime_scene != nullptr && active_scene == runtime_scene ? active_scene : nullptr;
+            }
+
+            AutomationResult PhysicsIdentity(const GameplayRunSession &session, const AutomationObject &arguments, bool query, SceneManagement::Scene *&scene)
+            {
+                if (session.IsStepInProgress())
+                {
+                    return AutomationResult::Fail("not_ready", "domain observation requires the completed gameplay step");
+                }
+                scene = PhysicsRuntimeScene(session);
+                if (scene == nullptr)
+                {
+                    return AutomationResult::Fail(AutomationErrors::kGameplayNotRunning, "the exact active runtime Scene is unavailable");
+                }
+                const char *step_key = query ? "expected_step" : "step_index";
+                const char *revision_key = query ? "expected_scene_revision" : "scene_revision";
+                const auto run = arguments.find("run_id"), instance = arguments.find("run_instance"), guid = arguments.find("scene_guid");
+                const auto step = arguments.find(step_key), revision = arguments.find(revision_key);
+                if (instance == arguments.end() || !PhysicsGuid(instance->second) || run == arguments.end() || !run->second.IsString() ||
+                    run->second.AsString().empty() || guid == arguments.end() ||
+                    !PhysicsGuid(guid->second) || step == arguments.end() || !PhysicsUnsigned(step->second, 0u, std::numeric_limits<u64>::max()) ||
+                    revision == arguments.end() || !PhysicsUnsigned(revision->second, 0u, std::numeric_limits<u64>::max()))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "physics requires run_id, run_instance, scene_guid and exact integer step/revision");
+                }
+                if (instance->second.AsString() != session.Status()._run_instance || run->second.AsString() != session.Status()._run_id ||
+                    guid->second.AsString() != scene->AssetGuid().ToString() ||
+                    step->second.AsUInt() != session.CurrentStep())
+                {
+                    return AutomationResult::Fail("stale_gameplay_identity", "run, runtime Scene or fixed step does not match");
+                }
+                if (revision->second.AsUInt() != scene->EditRevision())
+                {
+                    return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "runtime Scene revision does not match");
+                }
+                return AutomationResult::Ok();
+            }
+
+            AutomationResult PhysicsContactTargets(const GameplayRunSession &session, SceneManagement::Scene *scene, u32 dimension, u64 epoch,
+                                                   const String &entity, const String &other)
+            {
+                AutomationArray selectors;
+                for (const auto &guid: {entity, other})
+                {
+                    if (guid.empty())
+                    {
+                        continue;
+                    }
+                    // A value event proves historical participation even after the body is removed. Check each filter independently.
+                    const bool observed = std::any_of(session.Events().begin(), session.Events().end(),
+                                                      [&](const auto &event)
+                                                      {
+                                                          return event._physics_event.has_value() && event._physics_event->_dimension == dimension &&
+                                                                 event._physics_event->_world_epoch == epoch &&
+                                                                 (event._entity_guid == guid || event._other_entity_guid == guid);
+                                                      });
+                    if (observed)
+                    {
+                        const auto current = scene->FindEntity(Guid(guid));
+                        for (const auto &event : session.Events())
+                        {
+                            if (!event._physics_event || event._physics_event->_dimension != dimension ||
+                                event._physics_event->_world_epoch != epoch)
+                            {
+                                continue;
+                            }
+                            const auto &physics = *event._physics_event;
+                            if (scene->IsValidEntity(current) &&
+                                ((event._entity_guid == guid && physics._entity != current) ||
+                                 (event._other_entity_guid == guid && physics._other_entity != current)))
+                            {
+                                return AutomationResult::Fail("stale_gameplay_identity", "contact GUID belongs to another Entity generation");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        selectors.emplace_back(guid);
+                    }
+                }
+                if (selectors.empty())
+                {
+                    return AutomationResult::Ok();
+                }
+                const auto snapshot = AutomationPhysicsService::Snapshot(scene, {{"entity_guids", AutomationValue(selectors)}});
+                if (!snapshot._success)
+                {
+                    return snapshot;
+                }
+                const auto &domain = snapshot._data.AsObject();
+                for (const auto &selector: selectors)
+                {
+                    bool ready = false;
+                    for (const auto &entry: domain.at("bodies").AsArray())
+                    {
+                        const auto &body = entry.AsObject();
+                        if (body.at("entity_guid") == selector && body.at("dimension").AsUInt() == dimension)
+                        {
+                            ready = body.at("body_created").AsBool() && body.at("availability").AsString() == "available";
+                            break;
+                        }
+                    }
+                    if (!ready || !domain.at("available").AsBool() || domain.at("truncated").AsBool())
+                    {
+                        auto result = AutomationResult::Fail("not_ready", "contact filter target has no available body in the requested dimension");
+                        result._error._details = {{"entity_guid", selector}, {"dimension", AutomationValue(dimension)}, {"snapshot", snapshot._data}};
+                        return result;
+                    }
+                }
+                return AutomationResult::Ok();
+            }
+
         }// namespace
 
         AutomationGameplayService::AutomationGameplayService(GameplayRunSession &session, ViewCaptureService *view_capture)
@@ -152,6 +358,8 @@ namespace Ailu
                 actions._fields.back()._enum_values = {"button", "axis1d", "axis2d", "axis3d"};
                 desc._input_schema.AddParam("render_policy", "Metadata only: normal.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("artifact_policy", "Metadata only: none.", EAutomationValueType::kString);
+                desc._input_schema.AddParam("observe_domains", "Explicit event observation domains; only physics is supported.", EAutomationValueType::kString,
+                                            false, true);
                 registry.Register("gameplay.start", std::move(desc), [this](EditorAutomationContext &context, const AutomationObject &arguments)
                 {
                     return HandleStart(context, arguments);
@@ -229,17 +437,48 @@ namespace Ailu
                                             EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("entity_guids", "Optional entity GUID whitelist.", EAutomationValueType::kGuid, false, true);
                 desc._input_schema.AddParam("max_events", "Maximum events (default 64, max 128).", EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("domains", "Optional domain payloads; only physics is supported.", EAutomationValueType::kString, false, true);
+                desc._input_schema.AddParam("max_items", "Per-domain items (default 64, range 1 to 128).", EAutomationValueType::kInteger);
                 registry.Register("gameplay.snapshot", std::move(desc), [this](EditorAutomationContext &context,
                                                                                 const AutomationObject &arguments)
                 {
                     return HandleSnapshot(context, arguments);
                 });
             }
+
+            {
+                AutomationMethodDesc desc;
+                desc._name = "physics.query";
+                desc._description = "Read a bounded physics query from the exact active gameplay Scene without synchronization or stepping.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("run_id", "Exact active run identity.", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("run_instance", "Opaque current Start identity from status.", EAutomationValueType::kGuid, true);
+                desc._input_schema.AddParam("scene_guid", "Exact runtime Scene asset identity.", EAutomationValueType::kGuid, true);
+                desc._input_schema.AddParam("expected_step", "Exact current fixed step.", EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("expected_scene_revision", "Exact current runtime Scene revision.", EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("dimension", "Physics dimension 2 or 3.", EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("kind", "raycast, overlap_box, spherecast (3D) or circlecast (2D).", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("world_epoch", "Exact world epoch string from applied physics state.", EAutomationValueType::kString, true);
+                for (const char *key: {"origin", "direction", "half_extents", "rotation"})
+                {
+                    desc._input_schema.AddParam(key, "Dimension-specific finite query geometry.", EAutomationValueType::kAny);
+                }
+                for (const char *key: {"max_distance", "radius"})
+                {
+                    desc._input_schema.AddParam(key, "Positive finite query distance in meters.", EAutomationValueType::kFloat);
+                }
+                desc._input_schema.AddParam("layer_mask", "Exact uint32 layer mask.", EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("include_triggers", "Include trigger shapes.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("exclude_entity_guid", "Optional excluded entity (3D only).", EAutomationValueType::kGuid);
+                desc._input_schema.AddParam("max_items", "Maximum results (default 64, range 1 to 128).", EAutomationValueType::kInteger);
+                registry.Register("physics.query", std::move(desc), [this](EditorAutomationContext &context, const AutomationObject &arguments)
+                                  { return HandlePhysicsQuery(context, arguments); });
+            }
             {
                 AutomationMethodDesc desc;
                 desc._name = "gameplay.assert";
-                desc._description =
-                    "Evaluate assertions: entity_exists, position_near, value_within, event_occurred, scene_error_count.";
+                desc._description = "Evaluate legacy assertions and physics_body_created/velocity_near/pose_near/query_hit/contact_count/contact_occurred. "
+                                    "Physics predicates require run_id, scene_guid, step_index and scene_revision; numeric predicates also require units.";
                 desc._permission = EAutomationPermission::kReadOnly;
                 AutomationParamDesc &assertions = desc._input_schema.AddParam("assertions", "Assertion objects.", EAutomationValueType::kObject, true, true);
                 assertions.AddField("type", "Assertion type.", EAutomationValueType::kString, true);
@@ -452,13 +691,15 @@ namespace Ailu
             const GameplayRunStatus &status = _session.Status();
             AutomationObject result;
             result.emplace("run_id", AutomationValue(status._run_id));
+            result.emplace("run_instance", AutomationValue(status._run_instance));
             result.emplace("state", AutomationValue(StateText(status._state)));
             result.emplace("active", AutomationValue(_session.HasActiveRun()));
             result.emplace("step_index", AutomationValue(status._step_index));
             result.emplace("steps_completed", AutomationValue(status._step_index));
             result.emplace("target_steps", AutomationValue(status._target_steps));
             result.emplace("scene_guid", AutomationValue(status._scene_guid));
-            result.emplace("scene_revision", AutomationValue(status._scene_revision));
+            const auto *runtime_scene = _session.RuntimeScene();
+            result.emplace("scene_revision", AutomationValue(runtime_scene != nullptr ? runtime_scene->EditRevision() : status._scene_revision));
             result.emplace("fixed_delta_time", AutomationValue(static_cast<f64>(status._fixed_delta_time)));
             result.emplace("seed", AutomationValue(status._seed));
             result.emplace("play_mode", AutomationValue(Application::Get()._is_playing_mode));
@@ -472,9 +713,18 @@ namespace Ailu
 
         AutomationResult AutomationGameplayService::HandleStart(EditorAutomationContext &, const AutomationObject &arguments)
         {
+            if (_session.IsStepInProgress())
+            {
+                return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "cannot start a run during a gameplay step");
+            }
             if (_session.HasActiveRun())
                 return AutomationResult::Fail(AutomationErrors::kGameplayBusy, "a gameplay run is already active");
             GameplayRunConfig config;
+            const auto observation = ReadPhysicsDomains(arguments, "observe_domains", config._observe_physics_events);
+            if (!observation._success)
+            {
+                return observation;
+            }
             config._fixed_delta_time = static_cast<f32>(ReadFloatMember(arguments, "fixed_delta_time", 1.0f / 60.0f));
             config._max_steps = static_cast<u32>(ReadIntMember(arguments, "max_steps", 36000u));
             const auto seed = arguments.find("seed");
@@ -578,6 +828,58 @@ namespace Ailu
 
         AutomationResult AutomationGameplayService::HandleSnapshot(EditorAutomationContext &, const AutomationObject &arguments)
         {
+            bool include_physics = false;
+            const bool include_domains = arguments.find("domains") != arguments.end();
+            const auto selection = ReadPhysicsDomains(arguments, "domains", include_physics);
+            if (!selection._success)
+            {
+                return selection;
+            }
+            AutomationObject domain_arguments;
+            if (const auto it = arguments.find("max_items"); it != arguments.end() && !PhysicsUnsigned(it->second, 1u, 128u))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "max_items must be integer 1 to 128");
+            }
+            if (include_domains)
+            {
+                if (_session.IsStepInProgress())
+                {
+                    return AutomationResult::Fail("not_ready", "domain snapshots require the completed gameplay step");
+                }
+                if (!PhysicsFields(arguments, {"domains", "max_items", "max_entities", "max_events", "entity_guids"}))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unknown domain snapshot argument");
+                }
+                for (const char *key: {"max_items", "max_entities", "max_events"})
+                {
+                    const auto it = arguments.find(key);
+                    if (it != arguments.end() && !PhysicsUnsigned(it->second, 1u, 128u))
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String(key) + " must be integer 1 to 128");
+                    }
+                }
+                if (const auto it = arguments.find("max_items"); it != arguments.end())
+                {
+                    domain_arguments.emplace("max_items", it->second);
+                }
+                if (const auto it = arguments.find("entity_guids"); it != arguments.end())
+                {
+                    if (!it->second.IsArray() || it->second.AsArray().size() > 128u)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guids must be a bounded GUID array");
+                    }
+                    std::set<String> selected;
+                    for (const auto &guid: it->second.AsArray())
+                    {
+                        if (!PhysicsGuid(guid) || !selected.insert(guid.AsString()).second)
+                        {
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guids must contain unique GUIDs");
+                        }
+                    }
+                    // Keep absent versus [] for the domain; legacy top-level entities/hash retain their existing empty-vector behavior.
+                    domain_arguments.emplace("entity_guids", it->second);
+                }
+            }
             u32 max_entities = 64u;
             if (const auto it = arguments.find("max_entities"); it != arguments.end() && it->second.IsInt())
                 max_entities = static_cast<u32>(std::clamp<i64>(it->second.AsInt(), 1, 128));
@@ -598,6 +900,26 @@ namespace Ailu
             result.emplace("status", BuildStatus());
             result.emplace("state_hash", AutomationValue(snapshot._state_hash));
             result.emplace("events_truncated", AutomationValue(snapshot._events_truncated));
+            if (include_domains)
+            {
+                AutomationObject domains;
+                if (include_physics)
+                {
+                    auto *runtime_scene = PhysicsRuntimeScene(_session);
+                    if (runtime_scene == nullptr)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kGameplayNotRunning, "the exact active runtime Scene is unavailable");
+                    }
+                    auto physics = AutomationPhysicsService::Snapshot(runtime_scene, domain_arguments);
+                    if (!physics._success)
+                    {
+                        return physics;
+                    }
+                    domains.emplace("physics", std::move(physics._data));
+                }
+                result.emplace("schema_version", AutomationValue(1u));
+                result.emplace("domains", AutomationValue(std::move(domains)));
+            }
             AutomationArray entities;
             for (const GameplayEntitySnapshot &entity : snapshot._entities)
             {
@@ -636,10 +958,182 @@ namespace Ailu
                     AutomationValue(static_cast<f64>(event._normal.x)),
                     AutomationValue(static_cast<f64>(event._normal.y))}));
                 entry.emplace("payload", AutomationValue(event._payload));
+                if (include_physics && event._physics_event.has_value())
+                {
+                    const auto &physics = *event._physics_event;
+                    AutomationObject data{{"dimension", AutomationValue(physics._dimension)},
+                                          {"phase", AutomationValue(physics._phase)},
+                                          {"world_epoch", AutomationValue(std::to_string(physics._world_epoch))},
+                                          {"is_trigger", AutomationValue(physics._is_trigger)}};
+                    entry.emplace("domain", AutomationValue("physics"));
+                    entry.emplace("sequence", AutomationValue(std::to_string(event._sequence)));
+                    entry.emplace("dimension", AutomationValue(physics._dimension));
+                    entry.emplace("schema_version", AutomationValue(1u));
+                    if (physics._dimension == 3u)
+                    {
+                        entry.emplace("normal3", ToAutomationValue(physics._normal3));
+                        data.emplace("normal3", ToAutomationValue(physics._normal3));
+                    }
+                    entry.emplace("data", AutomationValue(std::move(data)));
+                }
                 events.emplace_back(AutomationValue(std::move(entry)));
             }
             result.emplace("events", AutomationValue(std::move(events)));
             return AutomationResult::Ok(AutomationValue(std::move(result)));
+        }
+
+
+        AutomationResult AutomationGameplayService::HandlePhysicsQuery(EditorAutomationContext &, const AutomationObject &arguments)
+        {
+            SceneManagement::Scene *scene = nullptr;
+            const auto identity = PhysicsIdentity(_session, arguments, true, scene);
+            if (!identity._success)
+            {
+                return identity;
+            }
+            AutomationObject query = arguments;
+            for (const char *key: {"run_id", "run_instance", "scene_guid", "expected_step", "expected_scene_revision"})
+            {
+                query.erase(key);
+            }
+            return AutomationPhysicsService::Query(scene, query);
+        }
+
+        AutomationResult AutomationGameplayService::AssertPhysics(const AutomationObject &assertion)
+        {
+            SceneManagement::Scene *scene = nullptr;
+            const auto identity = PhysicsIdentity(_session, assertion, false, scene);
+            if (!identity._success)
+            {
+                return identity;
+            }
+            const String type = assertion.at("type").AsString();
+            AutomationObject predicate = assertion;
+            for (const char *key: {"type", "run_id", "run_instance", "scene_guid", "step_index", "scene_revision"})
+            {
+                predicate.erase(key);
+            }
+            if (type == "physics_body_created" || type == "physics_velocity_near" || type == "physics_pose_near" || type == "physics_query_hit")
+            {
+                // kind is derived exclusively from the registered predicate name, never supplied by the caller.
+                if (predicate.find("kind") != predicate.end())
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "kind must not be supplied to a physics assertion");
+                }
+                if (type == "physics_velocity_near" || type == "physics_pose_near")
+                {
+                    const char *units = type == "physics_velocity_near" ? "m/s" : "m";
+                    const auto it = predicate.find("units");
+                    if (it == predicate.end() || !it->second.IsString() || it->second.AsString() != units)
+                    {
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String("units must be ") + units);
+                    }
+                    predicate.erase(it);
+                }
+                predicate.emplace("kind", AutomationValue(type.substr(8u)));
+                return AutomationPhysicsService::Assert(scene, predicate);
+            }
+            if (type != "physics_contact_count" && type != "physics_contact_occurred")
+            {
+                return AutomationResult::Fail("unsupported_assertion", "unsupported physics assertion type");
+            }
+            if (!PhysicsFields(predicate, {"dimension", "phase", "from_step", "to_step", "entity_guid", "other_entity_guid", "is_trigger", "expected"}))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unknown physics contact assertion field");
+            }
+            const auto dim = predicate.find("dimension"), phase_it = predicate.find("phase"), from = predicate.find("from_step");
+            const auto to = predicate.find("to_step"), expected = predicate.find("expected");
+            if (dim == predicate.end() || !PhysicsUnsigned(dim->second, 2u, 3u) || phase_it == predicate.end() || !phase_it->second.IsString() ||
+                from == predicate.end() || !PhysicsUnsigned(from->second, 0u, _session.CurrentStep()) || to == predicate.end() ||
+                !PhysicsUnsigned(to->second, 0u, _session.CurrentStep()) || from->second.AsUInt() > to->second.AsUInt() || expected == predicate.end())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                              "contact assertion requires dimension, phase, inclusive step range and expected");
+            }
+            const u32 dimension = static_cast<u32>(dim->second.AsUInt());
+            const String phase = phase_it->second.AsString();
+            if (phase != "begin" && phase != "end" && phase != "stay")
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "phase must be begin, end or stay");
+            }
+            if (dimension == 2u && phase == "stay")
+            {
+                return AutomationResult::Fail("unsupported_phase", "2D contact stay is unsupported");
+            }
+            const bool count = type == "physics_contact_count";
+            if ((count && !PhysicsUnsigned(expected->second, 0u, 128u)) || (!count && !expected->second.IsBool()))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "expected must be integer 0 to 128 for count or bool for occurred");
+            }
+            String entity, other;
+            for (const char *key: {"entity_guid", "other_entity_guid"})
+            {
+                const auto it = predicate.find(key);
+                if (it == predicate.end())
+                {
+                    continue;
+                }
+                if (!PhysicsGuid(it->second))
+                {
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, String(key) + " must be a GUID");
+                }
+                (StringView(key) == "entity_guid" ? entity : other) = it->second.AsString();
+            }
+            if (!entity.empty() && entity == other)
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "contact pair must contain distinct entities");
+            }
+            const auto trigger = predicate.find("is_trigger");
+            if (trigger != predicate.end() && !trigger->second.IsBool())
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "is_trigger must be bool");
+            }
+            const auto trace = _session.ReadPhysicsTraceStatus(dimension);
+            if (!_session.IsPhysicsObservationEnabled() || !trace._complete || _session.EventsTruncated())
+            {
+                const String reason = !_session.IsPhysicsObservationEnabled() ? "not_ready" : _session.EventsTruncated() ? "truncated" : trace._reason;
+                auto result = AutomationResult::Fail("physics_trace_incomplete", "contact trace cannot prove this assertion: " + reason);
+                result._error._details = {{"reason", AutomationValue(reason)},
+                                          {"dimension", AutomationValue(dimension)},
+                                          {"world_epoch", AutomationValue(std::to_string(trace._world_epoch))},
+                                          {"complete", AutomationValue(false)}};
+                return result;
+            }
+            const auto targets = PhysicsContactTargets(_session, scene, dimension, trace._world_epoch, entity, other);
+            if (!targets._success)
+            {
+                return targets;
+            }
+            u32 actual_count = 0u;
+            for (const auto &event: _session.Events())
+            {
+                if (!event._physics_event.has_value() || event._physics_event->_dimension != dimension)
+                {
+                    continue;
+                }
+                const auto &physics = *event._physics_event;
+                if (physics._world_epoch != trace._world_epoch)
+                {
+                    return AutomationResult::Fail("physics_trace_incomplete", "contact trace contains another world epoch");
+                }
+                if (physics._phase != phase || event._step < from->second.AsUInt() || event._step > to->second.AsUInt() ||
+                    (trigger != predicate.end() && physics._is_trigger != trigger->second.AsBool()))
+                {
+                    continue;
+                }
+                const auto matches = [&](const String &first, const String &second)
+                { return (entity.empty() || first == entity) && (other.empty() || second == other); };
+                if (matches(event._entity_guid, event._other_entity_guid) || matches(event._other_entity_guid, event._entity_guid))
+                {
+                    ++actual_count;
+                }
+            }
+            const AutomationValue actual = count ? AutomationValue(actual_count) : AutomationValue(actual_count != 0u);
+            const bool passed = count ? actual_count == expected->second.AsUInt() : (actual_count != 0u) == expected->second.AsBool();
+            return AutomationResult::Ok(AutomationValue(AutomationObject{{"passed", AutomationValue(passed)},
+                                                                         {"actual", actual},
+                                                                         {"expected", expected->second},
+                                                                         {"diagnostics", AutomationValue(AutomationArray{})}}));
         }
 
         AutomationResult AutomationGameplayService::HandleAssert(EditorAutomationContext &, const AutomationObject &arguments)
@@ -647,6 +1141,17 @@ namespace Ailu
             const auto assertions_it = arguments.find("assertions");
             if (assertions_it == arguments.end() || !assertions_it->second.IsArray() || assertions_it->second.AsArray().empty())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "assertions array is required");
+            const bool has_physics = std::any_of(assertions_it->second.AsArray().begin(), assertions_it->second.AsArray().end(),
+                                                 [](const auto &value)
+                                                 {
+                                                     const auto &object = value.AsObject();
+                                                     const auto type = object.find("type");
+                                                     return type != object.end() && type->second.IsString() && type->second.AsString().starts_with("physics_");
+                                                 });
+            if (has_physics && (assertions_it->second.AsArray().size() > 128u || !PhysicsFields(arguments, {"assertions"})))
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "physics assertions require at most 128 items and no extra batch fields");
+            }
             SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
             AutomationArray failures;
             u32 total = 0u;
@@ -682,7 +1187,22 @@ namespace Ailu
                 const AutomationObject &assertion = assertion_value.AsObject();
                 const auto type_it = assertion.find("type");
                 const String type = type_it != assertion.end() ? type_it->second.AsString() : String{};
-                if (type == "entity_exists")
+                if (type.starts_with("physics_"))
+                {
+                    const auto assertion_result = AssertPhysics(assertion);
+                    const auto &data = assertion_result._data.AsObject();
+                    const auto passed = data.find("passed");
+                    if (!assertion_result._success || passed == data.end() || !passed->second.IsBool() || !passed->second.AsBool())
+                    {
+                        AutomationObject failure{{"index", AutomationValue(index)}, {"type", AutomationValue(type)}};
+                        failure.emplace("code", AutomationValue(assertion_result._success ? "physics_assertion_failed" : assertion_result._error._code));
+                        failure.emplace("message",
+                                        AutomationValue(assertion_result._success ? "physics assertion did not pass" : assertion_result._error._message));
+                        failure.emplace("details", assertion_result._success ? assertion_result._data : AutomationValue(assertion_result._error._details));
+                        failures.emplace_back(std::move(failure));
+                    }
+                }
+                else if (type == "entity_exists")
                 {
                     Guid guid;
                     String error;
@@ -733,7 +1253,11 @@ namespace Ailu
                     bool known = true;
                     if (field == "steps_completed") actual = static_cast<f64>(_session.Status()._step_index);
                     else if (field == "target_steps") actual = static_cast<f64>(_session.Status()._target_steps);
-                    else if (field == "scene_revision") actual = static_cast<f64>(_session.Status()._scene_revision);
+                    else if (field == "scene_revision")
+                    {
+                        const auto *runtime_scene = _session.RuntimeScene();
+                        actual = static_cast<f64>(runtime_scene != nullptr ? runtime_scene->EditRevision() : _session.Status()._scene_revision);
+                    }
                     else if (field == "seed") actual = static_cast<f64>(_session.Status()._seed);
                     else if (field == "event_count") actual = static_cast<f64>(_session.Events().size());
                     else if (field == "state_hash")
@@ -821,6 +1345,7 @@ namespace Ailu
                 (String(key) == "width" ? options._width : options._height) = static_cast<u32>(it->second.AsInt());
             }
             options._run_id = _session.Status()._run_id;
+            options._run_instance = _session.Status()._run_instance;
             options._gameplay_step = _session.CurrentStep();
             AutomationResult result = _view_capture->Request(options);
             if (result._success && result._data.IsObject())

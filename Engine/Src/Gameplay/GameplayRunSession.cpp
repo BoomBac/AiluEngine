@@ -3,9 +3,11 @@
 
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Math/Guid.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Input/InputSystem.h"
 #include "Physics/2D/Physics2DSystem.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 
@@ -20,6 +22,7 @@ namespace Ailu
     {
         constexpr u32 kMaxInputCommands = 1024u;
         constexpr u32 kMaxEvents = 128u;
+        constexpr size_t kMaxPhysicsIdentityCache = 256u;
 
         const char *ContactTypeToString(EPhysicsContact2DType type)
         {
@@ -80,10 +83,28 @@ namespace Ailu
             String ignored;
             Stop(true, ignored);
         }
+        DetachRunEvents();
+    }
+
+    const SceneManagement::Scene *GameplayRunSession::RuntimeScene() const
+    {
+        const auto lifetime = _scene_lifetime.lock();
+        if (!HasActiveRun() || _runtime_scene == nullptr || lifetime == nullptr || lifetime->_scene != _runtime_scene ||
+            SceneManagement::SceneMgr::Get().ActiveScene() != _runtime_scene || !SceneManagement::SceneMgr::Get().IsPlaying() ||
+            _runtime_scene->ID() != _runtime_scene_id || _runtime_scene->AssetGuid().ToString() != _status._scene_guid)
+        {
+            return nullptr;
+        }
+        return _runtime_scene;
     }
 
     bool GameplayRunSession::Start(const GameplayRunConfig &config, String &error)
     {
+        if (_step_in_progress)
+        {
+            error = "cannot start a gameplay run while the previous step is in progress";
+            return false;
+        }
         if (HasActiveRun())
         {
             error = "a gameplay run is already active";
@@ -123,6 +144,7 @@ namespace Ailu
 
         _status = {};
         _status._run_id = _config._run_id;
+        _status._run_instance = Guid::Generate().ToString();
         _status._fixed_delta_time = _config._fixed_delta_time;
         _status._seed = _config._seed;
         _status._scene_guid = source_scene->AssetGuid().ToString();
@@ -130,10 +152,17 @@ namespace Ailu
         _input_commands.clear();
         _events.clear();
         _events_truncated = false;
+        _next_event_sequence = 1u;
+        _callback_lifetime = std::make_shared<u8>(0u);
+        const std::weak_ptr<u8> weak_run = _callback_lifetime;
         if (ScriptSystem *scripts = ScriptSystem::TryGet())
         {
-            scripts->SetGameplayEventSink([this](StringView type, StringView entity_guid, StringView payload)
+            scripts->SetGameplayEventSink([this, weak_run](StringView type, StringView entity_guid, StringView payload)
             {
+                if (weak_run.expired())
+                {
+                    return;
+                }
                 RecordEvent(String(type), String(entity_guid), {}, Vector3f::kZero, Vector2f::kZero, String(payload));
             });
         }
@@ -149,7 +178,7 @@ namespace Ailu
 
         SceneManagement::SceneMgr::Get().EnterPlayMode();
         SceneManagement::Scene *runtime_scene = SceneManagement::SceneMgr::Get().ActiveScene();
-        if (runtime_scene == nullptr)
+        if (runtime_scene == nullptr || runtime_scene == source_scene || !SceneManagement::SceneMgr::Get().IsPlaying())
         {
             error = "failed to enter play mode";
             _status._state = EGameplayRunState::kFailed;
@@ -158,15 +187,34 @@ namespace Ailu
             ResetRuntimeState(true, false);
             return false;
         }
+        _runtime_scene = runtime_scene;
+        _scene_lifetime = runtime_scene->LifetimeReference();
+        _runtime_scene_id = runtime_scene->ID();
+        if (RuntimeScene() == nullptr)
+        {
+            error = "runtime scene identity does not match the started run";
+            return Fail("scene_identity_mismatch", error);
+        }
         _status._scene_revision = runtime_scene->EditRevision();
         if (ECS::Physics2DSystem *physics = runtime_scene->GetRegister().GetSystem<ECS::Physics2DSystem>())
         {
-            _physics_world = &physics->World();
-            _contact_handle = _physics_world->_OnContact.Subscribe([this](const PhysicsContact2D &contact)
+            _contact_events = physics->World()._OnContact;
+            _contact_handle = _contact_events.Subscribe([this, weak_run](const PhysicsContact2D &contact)
             {
-                SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-                if (scene == nullptr)
+                if (weak_run.expired())
+                {
                     return;
+                }
+                const SceneManagement::Scene *scene = RuntimeScene();
+                if (scene == nullptr)
+                {
+                    return;
+                }
+                if (_config._observe_physics_events)
+                {
+                    RecordPhysics2D(contact);
+                    return;
+                }
                 RecordEvent(ContactTypeToString(contact._type),
                             EntityGuidString(scene, contact._entity_a),
                             EntityGuidString(scene, contact._entity_b),
@@ -176,6 +224,7 @@ namespace Ailu
                                         static_cast<u32>(contact._object_type_b)));
             });
         }
+        AttachPhysicsObservation();
         RecordEvent("run_start", {}, {}, Vector3f::kZero);
         LOG_INFO("[Gameplay] run started: id={} scene={} fixed_dt={} max_steps={}", _status._run_id,
                  _status._scene_guid, _status._fixed_delta_time, _config._max_steps);
@@ -283,6 +332,19 @@ namespace Ailu
 
     void GameplayRunSession::Tick()
     {
+        if (_step_in_progress)
+        {
+            return;
+        }
+        if (HasActiveRun() && RuntimeScene() == nullptr)
+        {
+            Fail("scene_identity_mismatch", "the runtime scene for this run is no longer active");
+            return;
+        }
+        if (HasActiveRun())
+        {
+            RefreshPhysicsObservation();
+        }
         if (_status._state != EGameplayRunState::kRunning || _status._step_index >= _status._target_steps)
         {
             return;
@@ -292,7 +354,35 @@ namespace Ailu
         {
             Application &application = Application::Get();
             InputSystem &input_system = application.GetInputSystem();
+            _step_in_progress = true;
+            struct StepGuard
+            {
+                bool &_active;
+                ~StepGuard() { _active = false; }
+            } step_guard{_step_in_progress};
             u32 steps_this_tick = 0u;
+            const auto scene_is_current = [this]()
+            {
+                if (RuntimeScene() != nullptr)
+                {
+                    return true;
+                }
+                return Fail("scene_identity_mismatch", "the runtime scene changed during the gameplay step");
+            };
+            // Match automatic scene scheduling: drain script reloads before advancing this manual batch.
+            const String run_instance = _status._run_instance;
+            if (!application.IsCpuOnly())
+            {
+                ScriptSystem::Get().Tick(_config._fixed_delta_time);
+            }
+            if (!HasActiveRun() || _status._run_instance != run_instance)
+            {
+                return;
+            }
+            if (!scene_is_current())
+            {
+                return;
+            }
             while (_status._state == EGameplayRunState::kRunning && _status._step_index < _status._target_steps &&
                    steps_this_tick < _config._steps_per_tick)
             {
@@ -304,15 +394,27 @@ namespace Ailu
                 ++_status._step_index;
                 ApplyInputsForStep(_status._step_index);
                 input_system.Update(_config._fixed_delta_time);
-                SceneManagement::SceneMgr::Get().FixedUpdate(_config._fixed_delta_time);
-                SceneManagement::SceneMgr::Get().Update(_config._fixed_delta_time);
-                SceneManagement::SceneMgr::Get().LateUpdate(_config._fixed_delta_time, 0.0f);
-                if (SceneManagement::SceneMgr::Get().ActiveScene() == nullptr)
+                if (!scene_is_current())
                 {
-                    Fail("scene_not_open", "active scene disappeared during gameplay run");
                     return;
                 }
-                _status._scene_revision = SceneManagement::SceneMgr::Get().ActiveScene()->EditRevision();
+                SceneManagement::SceneMgr::Get().FixedUpdate(_config._fixed_delta_time);
+                RefreshPhysicsObservation();
+                if (!scene_is_current())
+                {
+                    return;
+                }
+                SceneManagement::SceneMgr::Get().Update(_config._fixed_delta_time);
+                if (!scene_is_current())
+                {
+                    return;
+                }
+                SceneManagement::SceneMgr::Get().LateUpdate(_config._fixed_delta_time, 0.0f);
+                if (!scene_is_current())
+                {
+                    return;
+                }
+                _status._scene_revision = _runtime_scene->EditRevision();
                 ++steps_this_tick;
             }
         }
@@ -347,10 +449,10 @@ namespace Ailu
             error = "no gameplay run is active";
             return false;
         }
-        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        const SceneManagement::Scene *scene = RuntimeScene();
         if (scene == nullptr)
         {
-            error = "no active scene";
+            error = "the runtime scene for this run is no longer active";
             return false;
         }
         out = {};
@@ -369,9 +471,11 @@ namespace Ailu
     void GameplayRunSession::CaptureEntities(GameplayRunSnapshot &out, u32 max_entities,
                                              const Vector<String> &entity_guids) const
     {
-        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-        if (scene == nullptr)
+        if (RuntimeScene() == nullptr)
+        {
             return;
+        }
+        SceneManagement::Scene *scene = _runtime_scene;
         const u32 limit = std::clamp(max_entities == 0u ? 64u : max_entities, 1u, 128u);
         ECS::Register &registry = scene->GetRegister();
         ECS::Physics2DSystem *physics = registry.GetSystem<ECS::Physics2DSystem>();
@@ -454,40 +558,381 @@ namespace Ailu
     void GameplayRunSession::RecordEvent(String type, String entity_guid, String other_entity_guid,
                                          const Vector3f &position, const Vector2f &normal, String payload)
     {
+        GameplayEvent event;
+        event._type = std::move(type);
+        event._entity_guid = std::move(entity_guid);
+        event._other_entity_guid = std::move(other_entity_guid);
+        event._position = position;
+        event._normal = normal;
+        event._payload = std::move(payload);
+        event._domain = "gameplay";
+        AppendEvent(std::move(event));
+    }
+
+    void GameplayRunSession::AppendEvent(GameplayEvent event)
+    {
         if (!HasActiveRun())
+        {
             return;
+        }
+        event._sequence = _next_event_sequence++;
+        event._step = _status._step_index;
         if (_events.size() >= kMaxEvents)
         {
             _events_truncated = true;
             return;
         }
-        GameplayEvent event;
-        event._type = std::move(type);
-        event._entity_guid = std::move(entity_guid);
-        event._other_entity_guid = std::move(other_entity_guid);
-        event._step = _status._step_index;
-        event._position = position;
-        event._normal = normal;
-        event._payload = std::move(payload);
         _events.emplace_back(std::move(event));
+    }
+
+    std::shared_ptr<ECS::System> GameplayRunSession::PhysicsOwner(u32 dimension) const
+    {
+        const auto lifetime = _scene_lifetime.lock();
+        if (lifetime == nullptr || _runtime_scene == nullptr || lifetime->_scene != _runtime_scene ||
+            _runtime_scene->ID() != _runtime_scene_id || _runtime_scene->AssetGuid().ToString() != _status._scene_guid)
+        {
+            return {};
+        }
+        const auto owner = dimension == 2u ? _physics_2d_owner.lock() : dimension == 3u ? _physics_3d_owner.lock() : nullptr;
+        ECS::System *current = dimension == 2u ? static_cast<ECS::System *>(_runtime_scene->GetRegister().GetSystem<ECS::Physics2DSystem>()) :
+            dimension == 3u ? static_cast<ECS::System *>(_runtime_scene->GetRegister().GetSystem<ECS::Physics3DSystem>()) : nullptr;
+        return owner != nullptr && owner.get() == current ? owner : nullptr;
+    }
+
+    void GameplayRunSession::AttachPhysicsObservation()
+    {
+        _physics_2d_owner.reset();
+        _physics_3d_owner.reset();
+        _physics_observer_token = _physics_2d_epoch = _physics_3d_epoch = _physics_2d_loss_baseline = 0u;
+        _physics_2d_incomplete.clear();
+        _physics_3d_incomplete.clear();
+        _physics_entity_guids.clear();
+        _physics_identity_cache_exhausted = false;
+        if (!_config._observe_physics_events || RuntimeScene() == nullptr)
+        {
+            return;
+        }
+        auto &registry = _runtime_scene->GetRegister();
+        const auto *physics_2d = registry.GetSystem<ECS::Physics2DSystem>();
+        const auto *physics_3d = registry.GetSystem<ECS::Physics3DSystem>();
+        // Bind existing shared System ownership once; never scan entities or synchronize a World for observation.
+        for (const auto &owner : registry.SystemView())
+        {
+            if (owner.get() == physics_2d)
+            {
+                _physics_2d_owner = owner;
+            }
+            if (owner.get() == physics_3d)
+            {
+                _physics_3d_owner = owner;
+            }
+        }
+        if (const auto owner = PhysicsOwner(2u))
+        {
+            auto &world = static_cast<ECS::Physics2DSystem *>(owner.get())->World();
+            _physics_2d_loss_baseline = world.GetEpoch() != 0u ? world.GetEventLossCount() : 0u;
+        }
+        if (const auto owner = PhysicsOwner(3u))
+        {
+            auto *physics = static_cast<ECS::Physics3DSystem *>(owner.get());
+            const std::weak_ptr<u8> weak_run = _callback_lifetime;
+            const auto observed = physics->ObserveContacts([this, weak_run](const Physics3DEntityContact &contact)
+            {
+                if (!weak_run.expired())
+                {
+                    RecordPhysics3D(contact);
+                }
+            }, _physics_observer_token);
+            if (!observed)
+            {
+                _physics_3d_incomplete = observed._error == EPhysics3DError::kCapacity ? "truncated" : "observer_unavailable";
+            }
+        }
+        RefreshPhysicsObservation();
+    }
+
+    void GameplayRunSession::RefreshPhysicsObservation()
+    {
+        if (!IsPhysicsObservationEnabled() || RuntimeScene() == nullptr)
+        {
+            return;
+        }
+        if (const auto owner = PhysicsOwner(2u))
+        {
+            auto &world = static_cast<ECS::Physics2DSystem *>(owner.get())->World();
+            const u64 epoch = world.GetEpoch();
+            if (epoch != 0u && world.GetEventLossCount() != _physics_2d_loss_baseline && _physics_2d_incomplete.empty())
+            {
+                _physics_2d_incomplete = "native_event_loss";
+            }
+            if (_physics_2d_epoch == 0u)
+            {
+                _physics_2d_epoch = epoch;
+            }
+            else if (epoch != _physics_2d_epoch && _physics_2d_incomplete.empty())
+            {
+                _physics_2d_incomplete = "world_epoch_changed";
+            }
+        }
+        if (const auto owner = PhysicsOwner(3u))
+        {
+            auto *physics = static_cast<ECS::Physics3DSystem *>(owner.get());
+            const u64 epoch = physics->GetWorldEpoch();
+            if (physics->HasSimulationFailed())
+            {
+                _physics_3d_incomplete = "native_failure";
+            }
+            else if (_physics_observer_token != 0u && !physics->IsContactObserverActive(_physics_observer_token))
+            {
+                _physics_3d_incomplete = "observer_lost";
+            }
+            else if (_physics_3d_epoch == 0u)
+            {
+                _physics_3d_epoch = epoch;
+            }
+            else if (epoch != _physics_3d_epoch && _physics_3d_incomplete.empty())
+            {
+                _physics_3d_incomplete = "world_epoch_changed";
+            }
+        }
+    }
+
+    GameplayPhysicsTraceStatus GameplayRunSession::ReadPhysicsTraceStatus(u32 dimension) const
+    {
+        GameplayPhysicsTraceStatus status;
+        status._reason = "not_ready";
+        if (dimension != 2u && dimension != 3u)
+        {
+            status._reason = "unsupported_dimension";
+            return status;
+        }
+        if (!IsPhysicsObservationEnabled() || RuntimeScene() == nullptr || _step_in_progress)
+        {
+            return status;
+        }
+        const auto owner = PhysicsOwner(dimension);
+        if (owner == nullptr)
+        {
+            status._reason = "system_unavailable";
+            return status;
+        }
+        const String &incomplete = dimension == 2u ? _physics_2d_incomplete : _physics_3d_incomplete;
+        const u64 bound_epoch = dimension == 2u ? _physics_2d_epoch : _physics_3d_epoch;
+        status._world_epoch = dimension == 2u ? static_cast<ECS::Physics2DSystem *>(owner.get())->World().GetEpoch() :
+            static_cast<ECS::Physics3DSystem *>(owner.get())->GetWorldEpoch();
+        if (dimension == 3u)
+        {
+            const auto *physics = static_cast<ECS::Physics3DSystem *>(owner.get());
+            if (physics->HasSimulationFailed())
+            {
+                status._reason = "native_failure";
+                return status;
+            }
+            if (physics->IsDispatching())
+            {
+                return status; // Counts are not complete in the middle of native event dispatch.
+            }
+            if (!incomplete.empty())
+            {
+                status._reason = incomplete;
+                return status;
+            }
+            if (_physics_observer_token == 0u || !physics->IsContactObserverActive(_physics_observer_token))
+            {
+                status._reason = "observer_lost";
+                return status;
+            }
+            if (!physics->IsSimulating())
+            {
+                return status;
+            }
+        }
+        if (!incomplete.empty())
+        {
+            status._reason = incomplete;
+            return status;
+        }
+        if (bound_epoch == 0u || status._world_epoch == 0u)
+        {
+            return status;
+        }
+        if (status._world_epoch != bound_epoch)
+        {
+            status._reason = "world_epoch_changed";
+            return status;
+        }
+        if (_events_truncated || _physics_identity_cache_exhausted)
+        {
+            status._reason = "truncated";
+            return status;
+        }
+        if (dimension == 2u && static_cast<ECS::Physics2DSystem *>(owner.get())->World().GetEventLossCount() != _physics_2d_loss_baseline)
+        {
+            status._reason = "native_event_loss";
+            return status;
+        }
+        status._complete = true;
+        status._reason.clear();
+        return status;
+    }
+
+    bool GameplayRunSession::ResolvePhysicsGuid(u64 entity, String &guid)
+    {
+        const auto *scene = RuntimeScene();
+        if (scene == nullptr || entity == ECS::kInvalidEntity)
+        {
+            return false;
+        }
+        const auto found = _physics_entity_guids.find(entity);
+        if (scene->IsValidEntity(entity))
+        {
+            const Guid *current = scene->FindEntityGuid(entity);
+            if (current == nullptr || !current->IsValid())
+            {
+                return false;
+            }
+            guid = current->ToString();
+            if (found != _physics_entity_guids.end())
+            {
+                return found->second == guid;
+            }
+            if (_physics_entity_guids.size() >= kMaxPhysicsIdentityCache)
+            {
+                _physics_identity_cache_exhausted = true;
+                return false;
+            }
+            for (const auto &[cached_entity, cached_guid] : _physics_entity_guids)
+            {
+                if (cached_entity != entity && cached_guid == guid)
+                {
+                    return false; // A reused GUID cannot borrow a different full Entity's earlier events.
+                }
+            }
+            _physics_entity_guids.emplace(entity, guid);
+            return true;
+        }
+        if (found == _physics_entity_guids.end())
+        {
+            return false;
+        }
+        guid = found->second;
+        return true;
+    }
+
+    void GameplayRunSession::RecordPhysics2D(const PhysicsContact2D &contact)
+    {
+        const auto owner = PhysicsOwner(2u);
+        const u64 epoch = owner != nullptr ? static_cast<ECS::Physics2DSystem *>(owner.get())->World().GetEpoch() : 0u;
+        if (RuntimeScene() == nullptr || epoch == 0u || (_physics_2d_epoch != 0u && epoch != _physics_2d_epoch))
+        {
+            _physics_2d_incomplete = "world_epoch_changed";
+            ++_next_event_sequence;
+            return;
+        }
+        _physics_2d_epoch = epoch;
+        if (_events.size() >= kMaxEvents)
+        {
+            _events_truncated = true;
+            ++_next_event_sequence;
+            return;
+        }
+        GameplayEvent event;
+        if (!ResolvePhysicsGuid(contact._entity_a, event._entity_guid) || !ResolvePhysicsGuid(contact._entity_b, event._other_entity_guid))
+        {
+            _physics_2d_incomplete = "identity_unavailable";
+            ++_next_event_sequence;
+            return;
+        }
+        const bool ended = contact._type == EPhysicsContact2DType::kCollisionEnd || contact._type == EPhysicsContact2DType::kTriggerEnd;
+        const bool trigger = contact._type == EPhysicsContact2DType::kTriggerBegin || contact._type == EPhysicsContact2DType::kTriggerEnd;
+        event._type = ContactTypeToString(contact._type);
+        event._domain = "physics";
+        event._position = Vector3f(contact._point.x, contact._point.y, 0.0f);
+        event._normal = contact._normal;
+        event._payload = std::format("object_types={},{}", static_cast<u32>(contact._object_type_a), static_cast<u32>(contact._object_type_b));
+        event._physics_event = GameplayPhysicsEventData{2u, ended ? "end" : "begin", epoch, trigger,
+                                                       Vector3f(contact._normal.x, contact._normal.y, 0.0f),
+                                                       contact._entity_a, contact._entity_b};
+        AppendEvent(std::move(event));
+    }
+
+    void GameplayRunSession::RecordPhysics3D(const Physics3DEntityContact &contact)
+    {
+        const auto owner = PhysicsOwner(3u);
+        const u64 epoch = owner != nullptr ? static_cast<ECS::Physics3DSystem *>(owner.get())->GetWorldEpoch() : 0u;
+        if (RuntimeScene() == nullptr || epoch == 0u || contact._world_epoch != epoch || (_physics_3d_epoch != 0u && epoch != _physics_3d_epoch))
+        {
+            _physics_3d_incomplete = "world_epoch_changed";
+            ++_next_event_sequence;
+            return;
+        }
+        _physics_3d_epoch = epoch;
+        if (_events.size() >= kMaxEvents)
+        {
+            _events_truncated = true;
+            ++_next_event_sequence;
+            return;
+        }
+        GameplayEvent event;
+        if (contact._self > contact._other || !ResolvePhysicsGuid(contact._self, event._entity_guid) ||
+            !ResolvePhysicsGuid(contact._other, event._other_entity_guid))
+        {
+            _physics_3d_incomplete = "identity_unavailable";
+            ++_next_event_sequence;
+            return;
+        }
+        const char *phase = contact._type == EPhysics3DContactType::kBegin ? "begin" : contact._type == EPhysics3DContactType::kStay ? "stay" : "end";
+        event._type = std::format("{}_{}", contact._is_trigger ? "trigger" : "collision", phase);
+        event._domain = "physics";
+        event._position = contact._point;
+        event._physics_event = GameplayPhysicsEventData{3u, phase, epoch, contact._is_trigger, contact._normal, contact._self, contact._other};
+        AppendEvent(std::move(event));
+    }
+
+    void GameplayRunSession::DetachRunEvents()
+    {
+        const bool had_callbacks = _callback_lifetime != nullptr;
+        _callback_lifetime.reset();
+        if (_physics_observer_token != 0u)
+        {
+            if (const auto owner = PhysicsOwner(3u))
+            {
+                static_cast<ECS::Physics3DSystem *>(owner.get())->Unsubscribe(_physics_observer_token);
+            }
+        }
+        _physics_observer_token = 0u;
+        _physics_3d_owner.reset();
+        _physics_2d_owner.reset();
+        _physics_entity_guids.clear();
+        _contact_events.Unsubscribe(_contact_handle);
+        _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
+        _contact_events = {};
+        if (had_callbacks)
+        {
+            if (ScriptSystem *scripts = ScriptSystem::TryGet())
+            {
+                scripts->SetGameplayEventSink({});
+            }
+        }
     }
 
     void GameplayRunSession::ResetRuntimeState(bool restore_application, bool cancel)
     {
         (void) cancel;
-        if (ScriptSystem *scripts = ScriptSystem::TryGet())
-            scripts->SetGameplayEventSink({});
+        DetachRunEvents();
         InputSystem *input_system = Application::Instance() != nullptr ? Application::Get().GetInputSystemPtr() : nullptr;
         if (input_system != nullptr)
             input_system->ClearActionOverrides();
-        if (_physics_world != nullptr && _contact_handle != Delegate<const PhysicsContact2D &>::kInvalidHandle)
+        const auto lifetime = _scene_lifetime.lock();
+        if (lifetime != nullptr && lifetime->_scene == _runtime_scene && _runtime_scene != nullptr &&
+            _runtime_scene->ID() == _runtime_scene_id && SceneManagement::SceneMgr::Get().ActiveScene() == _runtime_scene &&
+            SceneManagement::SceneMgr::Get().IsPlaying())
         {
-            _physics_world->_OnContact.Unsubscribe(_contact_handle);
-            _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
-            _physics_world = nullptr;
-        }
-        if (SceneManagement::SceneMgr::Get().IsPlaying())
             SceneManagement::SceneMgr::Get().ExitPlayMode();
+        }
+        _runtime_scene = nullptr;
+        _runtime_scene_id = 0u;
+        _scene_lifetime.reset();
         if (restore_application && _application_state_saved && Application::Instance() != nullptr)
         {
             Application &application = Application::Get();

@@ -40,6 +40,7 @@ namespace Ailu
                 u32 _width = 0u;
                 u32 _height = 0u;
                 String _run_id;
+                String _run_instance;
                 u64 _gameplay_step = 0u;
             };
 
@@ -80,6 +81,7 @@ namespace Ailu
                 u64 _scene_revision = 0u;
                 String _scene_guid;
                 String _run_id;
+                String _run_instance;
                 u64 _gameplay_step = 0u;
                 Vector3f _camera_position = Vector3f::kZero;
                 Vector3f _camera_forward = Vector3f::kForward;

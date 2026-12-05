@@ -35,6 +35,8 @@ namespace Ailu
             AutomationResult HandleInput(EditorAutomationContext &context, const AutomationObject &arguments);
             AutomationResult HandleStatus(EditorAutomationContext &context, const AutomationObject &arguments) const;
             AutomationResult HandleSnapshot(EditorAutomationContext &context, const AutomationObject &arguments);
+            AutomationResult HandlePhysicsQuery(EditorAutomationContext &context, const AutomationObject &arguments);
+            AutomationResult AssertPhysics(const AutomationObject &assertion);
             AutomationResult HandleAssert(EditorAutomationContext &context, const AutomationObject &arguments);
             AutomationResult HandleCapture(EditorAutomationContext &context, const AutomationObject &arguments);
             AutomationResult HandleStop(EditorAutomationContext &context, const AutomationObject &arguments);
