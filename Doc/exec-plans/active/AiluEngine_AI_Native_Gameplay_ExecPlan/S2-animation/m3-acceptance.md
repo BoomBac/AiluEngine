@@ -6,7 +6,7 @@ Owner validation COMPLETE; formal Integration M3 gate PENDING. No more implement
 Compiled source3b6d832e61516addc986ad47afa62a9df6c18a50; subsequent acceptance/handoff changes are documentation only.
 Render fix1c9ab51c supplies private CPU skin cache generations/completed VB consumption and final Sprite camera projection recalculation.
 Scene bounds origin430d9c86 is applied-x as a988ca01; fixture3b6d832e exercises actual PrepareForRender synchronization.
-Current final-owner-freeze-02.json includes corrected current progress entry and doc hashes.
+Current final-owner-freeze-01.json + final-docs-addendum-01.json includes corrected current progress entry and doc hashes.
 Final Editor796f129a/Engine0853ebef/Adapter hashes and all raw receipts are frozen separately; managed presets remain unchanged/unstaged.
 
 Evidence root `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-animation/m3/local-20261205-01/`.
