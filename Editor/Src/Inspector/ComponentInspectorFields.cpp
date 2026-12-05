@@ -448,6 +448,7 @@ namespace Ailu::Editor
         COMPONENT_FIELDS(PostprocessVolumeComponent, PostprocessFields)
         COMPONENT_FIELDS(CRigidBody, BuildRigidBody3DInspectorFields)
         COMPONENT_FIELDS(CCollider, BuildCollider3DInspectorFields)
+        COMPONENT_FIELDS(CCharacterController3D, BuildCharacterController3DInspectorFields)
         COMPONENT_FIELDS(TagComponent, TagFields)
         COMPONENT_FIELDS(CLightProbe, LightProbeFields)
         COMPONENT_FIELDS(CLightProbeGroup, ProbeGroupFields)

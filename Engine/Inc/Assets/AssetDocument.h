@@ -14,6 +14,7 @@
 #include "Objects/SerializeSpecializations.h"
 #include "AssetCommon.h"
 #include "Physics/2D/Physics2DComponents.h"
+#include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Render/PostprocessSettings.h"
 #include "Render/StaticDiffuseProbeData.h"
 #include "Scene/Component.h"
@@ -1074,6 +1075,38 @@ namespace Ailu
     };
 
     ASTRUCT()
+    struct AILU_API SceneCharacterController3DComponentDocument
+    {
+        GENERATED_BODY()
+
+        void CaptureFrom(const ECS::CCharacterController3D &component);
+        Physics3DResult ApplyTo(ECS::CCharacterController3D &component) const;
+
+        APROPERTY()
+        u32 _character_schema_version = 1u;
+        APROPERTY()
+        f32 _radius = 0.3f;
+        APROPERTY()
+        f32 _cylinder_half_height = 0.6f;
+        APROPERTY()
+        Vector3f _center = Vector3f(0.0f, 0.9f, 0.0f);
+        APROPERTY()
+        f32 _step_height = 0.3f;
+        APROPERTY()
+        f32 _max_slope_degrees = 45.0f;
+        APROPERTY()
+        f32 _gravity = 9.81f;
+        APROPERTY()
+        f32 _max_speed = 6.0f;
+        APROPERTY()
+        f32 _jump_speed = 5.0f;
+        APROPERTY()
+        u32 _layer = 0u;
+        APROPERTY()
+        u32 _mask = 0xffffffffu;
+    };
+
+    ASTRUCT()
     struct AILU_API SceneRigidBodyComponentDocument
     {
         GENERATED_BODY()
@@ -1313,6 +1346,8 @@ namespace Ailu
         inline static const String kSurfelGIComponent = "_surfel_gi_component";
         inline static const String kHasEnvironmentComponent = "_has_environment_component";
         inline static const String kEnvironmentComponent = "_environment_component";
+        inline static const String kHasCharacterController3DComponent = "_has_character_controller_3d_component";
+        inline static const String kCharacterController3DComponent = "_character_controller_3d_component";
         inline static const String kHasRigidbodyComponent = "_has_rigidbody_component";
         inline static const String kRigidbodyComponent = "_rigidbody_component";
         inline static const String kHasColliderComponent = "_has_collider_component";
@@ -1368,6 +1403,11 @@ namespace Ailu
                     &_surfel_gi_component, ar, &kSurfelGIComponent);
             if (_has_environment_component)
                 SerializerWrapper<SceneEnvironmentComponentDocument>::Serialize(&_environment_component, ar, &kEnvironmentComponent);
+            if (_has_character_controller_3d_component)
+            {
+                SerializerWrapper<SceneCharacterController3DComponentDocument>::Serialize(
+                    &_character_controller_3d_component, ar, &kCharacterController3DComponent);
+            }
             if (_has_rigidbody_component)
                 SerializerWrapper<SceneRigidBodyComponentDocument>::Serialize(&_rigidbody_component, ar, &kRigidbodyComponent);
             if (_has_collider_component)
@@ -1447,6 +1487,8 @@ namespace Ailu
             deserialize_component(_has_surfel_gi_component, _surfel_gi_component,
                                   kHasSurfelGIComponent, kSurfelGIComponent);
             deserialize_component(_has_environment_component, _environment_component, kHasEnvironmentComponent, kEnvironmentComponent);
+            deserialize_component(_has_character_controller_3d_component, _character_controller_3d_component,
+                                  kHasCharacterController3DComponent, kCharacterController3DComponent);
             deserialize_component(_has_rigidbody_component, _rigidbody_component, kHasRigidbodyComponent, kRigidbodyComponent);
             deserialize_component(_has_collider_component, _collider_component, kHasColliderComponent, kColliderComponent);
             deserialize_component(_has_rigidbody_2d_component, _rigidbody_2d_component, kHasRigidBody2DComponent,
@@ -1515,6 +1557,10 @@ namespace Ailu
         bool _has_environment_component = false;
         APROPERTY()
         SceneEnvironmentComponentDocument _environment_component;
+        APROPERTY()
+        bool _has_character_controller_3d_component = false;
+        APROPERTY()
+        SceneCharacterController3DComponentDocument _character_controller_3d_component;
         APROPERTY()
         bool _has_rigidbody_component = false;
         APROPERTY()
@@ -1598,6 +1644,73 @@ namespace Ailu
         Vector<GraphCommentData> _comments;
     };
 
+    ASTRUCT()
+    struct AILU_API ScenePhysics3DCollisionDocument
+    {
+        GENERATED_BODY()
+
+        ScenePhysics3DCollisionDocument()
+        {
+            const Physics3DCollisionConfig defaults;
+            CaptureFrom(defaults);
+        }
+        void CaptureFrom(const Physics3DCollisionConfig &configuration);
+        Physics3DResult ApplyTo(Physics3DCollisionConfig &configuration) const;
+        void Serialize(FArchive &ar)
+        {
+            const String schema = "_schema_version", names = "_names", masks = "_masks";
+            SerializerWrapper<u32>::Serialize(&_schema_version, ar, &schema);
+            SerializerWrapper<Vector<String>>::Serialize(&_names, ar, &names);
+            SerializerWrapper<Vector<u32>>::Serialize(&_masks, ar, &masks);
+        }
+        void Deserialize(FArchive &ar)
+        {
+            auto *structured = dynamic_cast<FStructedArchive *>(&ar);
+            if (!structured || !structured->HasField("_schema_version") || !structured->HasField("_names") || !structured->HasField("_masks"))
+            {
+                throw std::runtime_error("Scene Physics3D collision configuration requires schema, names and masks");
+            }
+            const String schema = "_schema_version";
+            SerializerWrapper<u32>::Deserialize(&_schema_version, ar, &schema);
+            const auto read_layers = [&]<typename T>(Vector<T> &values, const String &name)
+            {
+                structured->BeginObject(name);
+                FStructedArchive::EStructedDataType type{};
+                const auto count = structured->BeginArray(type);
+                if (count != 32u)
+                {
+                    throw std::runtime_error("Scene Physics3D collision configuration requires exactly 32 " + name);
+                }
+                values.resize(32u);
+                for (u32 index = 0u; index < 32u; ++index)
+                {
+                    if (auto *json = dynamic_cast<JsonArchive *>(&ar))
+                    {
+                        json->BeginArrayElement(index);
+                        SerializerWrapper<T>::Deserialize(&values[index], ar);
+                        json->EndArrayElement();
+                    }
+                    else
+                    {
+                        const String item_name = std::to_string(index);
+                        SerializerWrapper<T>::Deserialize(&values[index], ar, &item_name);
+                    }
+                }
+                structured->EndArray();
+                structured->EndObject();
+            };
+            read_layers(_names, "_names");
+            read_layers(_masks, "_masks");
+        }
+
+        APROPERTY()
+        u32 _schema_version = 1u;
+        APROPERTY()
+        Vector<String> _names;
+        APROPERTY()
+        Vector<u32> _masks;
+    };
+
     ACLASS()
     class AILU_API SceneAssetDocument : public Object
     {
@@ -1612,12 +1725,14 @@ namespace Ailu
         inline static const String kEntities = "_entities";
         inline static const String kGameUIAssetGuid = "_game_ui_asset_guid";
         inline static const String kPrefabInstances = "_prefab_instances";
+        inline static const String kPhysics3DCollision = "_physics3d_collision";
 
         void Serialize(FArchive &ar)
         {
             SerializerWrapper<AssetDocumentHeader>::Serialize(&_header, ar, &kHeader);
             SerializerWrapper<u32>::Serialize(&_scene_format_version, ar, &kSceneFormatVersion);
             SerializerWrapper<Vector<SceneEntityDocument>>::Serialize(&_entities, ar, &kEntities);
+            SerializerWrapper<ScenePhysics3DCollisionDocument>::Serialize(&_physics3d_collision, ar, &kPhysics3DCollision);
             SerializerWrapper<String>::Serialize(&_game_ui_asset_guid, ar, &kGameUIAssetGuid);
             SerializerWrapper<Vector<SceneManagement::PrefabInstance>>::Serialize(&_prefab_instances, ar, &kPrefabInstances);
         }
@@ -1631,6 +1746,11 @@ namespace Ailu
             if (json_ar == nullptr || json_ar->HasField(kSceneFormatVersion))
                 SerializerWrapper<u32>::Deserialize(&_scene_format_version, ar, &kSceneFormatVersion);
             SerializerWrapper<Vector<SceneEntityDocument>>::Deserialize(&_entities, ar, &kEntities);
+            // Optional local schema; old scenes retain default names/all collision bits.
+            if (json_ar == nullptr || json_ar->HasField(kPhysics3DCollision))
+            {
+                SerializerWrapper<ScenePhysics3DCollisionDocument>::Deserialize(&_physics3d_collision, ar, &kPhysics3DCollision);
+            }
             if (json_ar == nullptr || json_ar->HasField(kGameUIAssetGuid))
                 SerializerWrapper<String>::Deserialize(&_game_ui_asset_guid, ar, &kGameUIAssetGuid);
             if (json_ar == nullptr || json_ar->HasField(kPrefabInstances))
@@ -1644,12 +1764,18 @@ namespace Ailu
         APROPERTY()
         Vector<SceneEntityDocument> _entities;
         APROPERTY()
+        ScenePhysics3DCollisionDocument _physics3d_collision;
+        APROPERTY()
         String _game_ui_asset_guid;
         APROPERTY()
         Vector<SceneManagement::PrefabInstance> _prefab_instances;
     };
     // Validate before creating any entities; failed loads leave the input document and source file intact.
-    AILU_API bool ValidateScenePhysics3DDocument(const SceneEntityDocument &document);
+    AILU_API bool ValidateScenePhysics3DDocument(const SceneEntityDocument &document, bool supported_character_parent = true,
+                                              bool entity_enabled_in_hierarchy = true);
+    AILU_API bool ValidateScenePhysics3DHierarchy(const SceneAssetDocument &document);
+    class PrefabAssetDocument;
+    AILU_API bool ValidatePrefabPhysics3DHierarchy(const PrefabAssetDocument &document, bool supported_root = true, bool root_enabled = true);
 }
 
 #endif// !__ASSET_DOCUMENT_H__

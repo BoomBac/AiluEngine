@@ -10,6 +10,23 @@ namespace Ailu
 {
     namespace Editor
     {
+        // Scene-authored layer names/matrix: one value, one Undo unit, original Scene lifetime.
+        class SetPhysics3DCollisionConfigCommand final : public IEditorCommand
+        {
+        public:
+            explicit SetPhysics3DCollisionConfigCommand(AutomationObject arguments) : _arguments(std::move(arguments)) {}
+            EditorCommandResult Validate(EditorCommandContext &context) override;
+            EditorCommandResult Execute(EditorCommandContext &context) override;
+            EditorCommandResult Undo(EditorCommandContext &context) override;
+            StringView Name() const override { return "SetPhysics3DCollisionConfig"; }
+
+        private:
+            AutomationObject _arguments;
+            Physics3DCollisionConfig _proposed;
+            std::optional<Physics3DCollisionConfig> _before;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
+        };
+
         // Add a component to an entity by stable type name; undo removes it.
         class AddComponentCommand final : public IEditorCommand
         {
@@ -44,6 +61,10 @@ namespace Ailu
             String _component_type;
             std::optional<ECS::CRigidBody> _rigid_body;
             std::optional<ECS::CCollider> _collider;
+            std::optional<ECS::CSkeletonMesh> _skeleton_mesh;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _mesh_scene_lifetime;
+            ECS::Entity _mesh_entity = ECS::kInvalidEntity;
+            std::optional<ECS::CCharacterController3D> _character;
             bool _enabled = true;
         };
 

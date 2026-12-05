@@ -298,6 +298,12 @@ namespace Ailu::SceneManagement
             document._enable_ibl = environment->_enable_ibl;
             mark_disabled.template operator()<ECS::EnvironmentComponent>("EnvironmentComponent");
         }
+        if (const auto *character = registry.GetComponent<ECS::CCharacterController3D>(entity); character != nullptr)
+        {
+            entity_doc._has_character_controller_3d_component = true;
+            entity_doc._character_controller_3d_component.CaptureFrom(*character);
+            mark_disabled.template operator()<ECS::CCharacterController3D>("CCharacterController3D");
+        }
         if (const auto *rigidbody = registry.GetComponent<ECS::CRigidBody>(entity); rigidbody != nullptr)
         {
             entity_doc._has_rigidbody_component = true;
@@ -404,6 +410,7 @@ namespace Ailu::SceneManagement
             ECS::DDGIVolumeComponent::StaticComponentTypeId(),
             ECS::SurfelGIComponent::StaticComponentTypeId(),
             ECS::EnvironmentComponent::StaticComponentTypeId(),
+            ECS::CCharacterController3D::StaticComponentTypeId(),
             ECS::CRigidBody::StaticComponentTypeId(),
             ECS::CCollider::StaticComponentTypeId(),
             ECS::RigidBody2DComponent::StaticComponentTypeId(),
@@ -448,7 +455,13 @@ namespace Ailu::SceneManagement
             PrefabEntityDocument prefab_entity;
             prefab_entity._guid = prefab_guids.at(entity);
             prefab_entity._entity = BuildEntityDocument(scene, entity);
-            if (!ValidateScenePhysics3DDocument(prefab_entity._entity)) return false;
+            const auto *physics_parent = scene.GetRegister().GetComponent<ECS::CHierarchy>(entity);
+            const bool supported_parent = !physics_parent || physics_parent->_parent == ECS::kInvalidEntity ||
+                                          physics_parent->_parent == scene.SceneRoot();
+            if (!ValidateScenePhysics3DDocument(prefab_entity._entity, supported_parent, scene.IsEntityEnabled(entity)))
+            {
+                return false;
+            }
             prefab_entity._entity._entity_guid = prefab_entity._guid;
             // A Prefab definition owns row identities; it is not itself a Scene instance of its source Prefab.
             prefab_entity._entity._tag_component._prefab_entity = Guid::EmptyGuid();
@@ -470,7 +483,7 @@ namespace Ailu::SceneManagement
             }
             prefab._entities.emplace_back(std::move(prefab_entity));
         }
-        return true;
+        return ValidatePrefabPhysics3DHierarchy(prefab);
     }
 
     void EntitySerializer::CopyComponents(Scene &scene, ECS::Entity source, ECS::Entity target)

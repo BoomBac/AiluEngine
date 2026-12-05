@@ -11,6 +11,8 @@
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
 #include "Automation/AutomationVfxPreviewService.h"
+#include "Automation/AutomationAnimationPreviewService.h"
+#include "Automation/AutomationCommand.h"
 #include "Automation/AutomationEditorService.h"
 #include "Automation/AutomationGameplayService.h"
 #include "Automation/AutomationPipeServer.h"
@@ -757,6 +759,7 @@ namespace Ailu
                 _console_registry = MakeScope<ConsoleCommandRegistry>();
 
             _vfx_preview_service = MakeScope<AutomationVfxPreviewService>();
+            _animation_preview_service = MakeScope<AutomationAnimationPreviewService>();
             _view_capture_service = MakeScope<ViewCaptureService>();
             _view_capture_tick_handle = _before_update.Subscribe([this]
             {
@@ -764,6 +767,10 @@ namespace Ailu
                     _view_capture_service->Tick();
                 if (_vfx_preview_service)
                     _vfx_preview_service->Tick();
+                if (_animation_preview_service)
+                {
+                    _animation_preview_service->Tick();
+                }
             });
             _view_capture_render_handle = _before_render.Subscribe([this]
             {
@@ -771,6 +778,10 @@ namespace Ailu
                     _view_capture_service->BeforeRender();
                 if (_vfx_preview_service)
                     _vfx_preview_service->BeforeRender();
+                if (_animation_preview_service)
+                {
+                    _animation_preview_service->BeforeRender();
+                }
             });
 
             _automation_service = MakeScope<EditorAutomationService>();
@@ -807,6 +818,7 @@ namespace Ailu
                                                    return _vfx_preview_service->InspectRuntime(context, arguments);
                                                });
                 _vfx_preview_service->Register(_automation_service->Registry());
+                _animation_preview_service->Register(_automation_service->Registry());
                 AutomationWriteService::Register(_automation_service->Registry());
                 AutomationDestructiveService::Register(_automation_service->Registry());
                 AutomationCaptureService::Register(_automation_service->Registry(), *_view_capture_service);
@@ -963,6 +975,11 @@ namespace Ailu
             }
             if (_gameplay_session)
                 _gameplay_session.reset();
+            if (_animation_preview_service)
+            {
+                _animation_preview_service->Shutdown();
+                _animation_preview_service.reset();
+            }
             if (_vfx_preview_service)
             {
                 _vfx_preview_service->Shutdown();
@@ -976,6 +993,8 @@ namespace Ailu
             if (_automation_service)
             {
                 _automation_service->Finalize();
+                // Owning Undo snapshots must release project resources before ResourceMgr/graphics teardown.
+                EditorCommandManager::Get().Clear();
                 _automation_service.reset();
             }
             AssetPreviewGenerator::Shutdown();

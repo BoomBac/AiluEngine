@@ -63,6 +63,7 @@ namespace Ailu
             registry.RegisterCustom<ECS::CRigidBody, MultiComponentEditor>("Rigid Body", "Physics", 300);
 
             registry.RegisterCustom<ECS::CCollider, MultiComponentEditor>("Collider", "Physics", 310);
+            registry.RegisterCustom<ECS::CCharacterController3D, MultiComponentEditor>("Character Controller 3D", "Physics", 315);
             registry.RegisterCustom<ECS::RigidBody2DComponent, RigidBody2DComponentEditor>("Rigid Body 2D", "Physics", 320);
             registry.RegisterCustom<ECS::Collider2DComponent, Collider2DComponentEditor>("Collider 2D", "Physics", 330);
 
