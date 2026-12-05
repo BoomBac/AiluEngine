@@ -266,7 +266,8 @@ namespace Ailu
             if (_skeleton_mesh)
             {
                 const auto lifetime = _mesh_scene_lifetime.lock();
-                if (!lifetime || lifetime->_scene != scene || entity != _mesh_entity || scene->IsEntityPendingDelete(entity))
+                if (!lifetime || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid || entity != _mesh_entity ||
+                    scene->IsEntityPendingDelete(entity))
                 {
                     return {false, AutomationErrors::kSceneRevisionConflict, "the original skeletal Mesh entity no longer exists"};
                 }

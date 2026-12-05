@@ -264,7 +264,8 @@ namespace Ailu
             {
                 const auto resolved = ResolveTarget(context, _target);
                 const auto lifetime = _mesh_scene_lifetime.lock();
-                if (!resolved._scene || !lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity ||
+                if (!resolved._scene || !lifetime || lifetime->_scene != resolved._scene || resolved._scene->AssetGuid() != _target._scene_guid ||
+                    resolved._entity != _mesh_entity ||
                     !resolved._instance || resolved._stable_type != ECS::CSkeletonMesh::StaticTypeName() ||
                     resolved._scene->IsEntityPendingDelete(resolved._entity))
                 {
