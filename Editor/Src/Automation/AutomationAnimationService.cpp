@@ -666,7 +666,7 @@ namespace Ailu::Editor
                 Body data = result._data.AsObject();
                 data.emplace("scene_guid", Value(scene->AssetGuid().ToString()));
                 data.emplace("scene_revision", Value(scene->EditRevision()));
-                return AutomationResult::Ok(std::move(data));
+                return AutomationResult::Ok(Value(std::move(data)));
             }
             Fields(arguments, {"asset_guid", "asset_path"});
             return InspectAsset(*FindAsset(arguments));
@@ -1172,7 +1172,7 @@ namespace Ailu::Editor
             out.emplace("animators", Value(std::move(animators)));
             out.emplace("diagnostics", Value(std::move(diagnostics)));
             out.emplace("truncated", Value(truncated));
-            return AutomationResult::Ok(std::move(out));
+            return AutomationResult::Ok(Value(std::move(out)));
         }
         catch (const InvalidInput &input)
         {
@@ -1197,7 +1197,7 @@ namespace Ailu::Editor
             Body result{{"type", Value(type)}, {"entity_guid", Value(guid.ToString())}, {"passed", Value(false)},
                 {"actual", Value(RuntimeValue(snapshot, guid))}, {"message", Value(snapshot._reason)}};
             if (!snapshot._available || snapshot._stale_asset || snapshot._truncated || scene->IsEntityPendingDelete(snapshot._entity))
-                return AutomationResult::Ok(std::move(result));
+                return AutomationResult::Ok(Value(std::move(result)));
             bool passed = false;
             const auto tolerance = [&]()
             {
@@ -1288,7 +1288,7 @@ namespace Ailu::Editor
             result["passed"] = Value(passed);
             result["expected"] = Value(CopyValue(Value(arguments)));
             result["message"] = Value(passed ? "" : "Animation predicate did not match the complete current runtime values.");
-            return AutomationResult::Ok(std::move(result));
+            return AutomationResult::Ok(Value(std::move(result)));
         }
         catch (const InvalidInput &input)
         {

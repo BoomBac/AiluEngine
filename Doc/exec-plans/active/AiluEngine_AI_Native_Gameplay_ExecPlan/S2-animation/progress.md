@@ -188,3 +188,12 @@ explicit invalid-command diagnostic loss, and evaluated BlendSpace identity/revi
 New native/adapter negatives preserve actual control behavior and require real rebind/complete evaluation to repair assertions.
 Common run_instance and canonical string event_id contract are recorded in m2-runtime-api.md; MCP runner prepares repeated caller-ID rejection.
 No shared source changed, no M2 build/test/Editor launched locally, and M3 remains unloaded. Approved shared SHA and coordinated CPU window remain pending.
+
+
+## M2 first Integration compile / historical FAIL
+
+Integration combination dfbd395c: Check/Configure PASS and Engine Debug linked; Editor stopped on four C2664 at
+AutomationAnimationService.cpp669/1175/1200/1291 (AutomationObject cannot implicitly convert to explicit AutomationValue).
+Minimal domain correction wraps all four map return values explicitly; public AutomationValue semantics and assertions unchanged.
+Preserved evidence: integration-shared/m2-shared-20261205-01/build.stdout.log and build.json,137s/exit1.
+Remaining targets and runtime tests were not reached. Integration owns necessary incremental build; no local duplicate compile/Editor.
