@@ -808,6 +808,7 @@ int wmain(int argc, wchar_t **argv)
     Application::SetEngineConfigPath(argv[2]);
     GameUIScalingSmokeApp app;
     ApplicationInitContext init;
+    init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
     init._project_file_path = argv[1];
     init._enable_audio = false;
     ApplicationDesc desc;
