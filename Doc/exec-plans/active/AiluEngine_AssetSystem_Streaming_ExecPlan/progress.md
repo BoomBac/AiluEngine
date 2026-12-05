@@ -3,8 +3,9 @@
 ## Current Milestone
 
 **M5 — PASS (2026-12-05); STOPPED AT M5, NO PUSH / NO M6.** M0–M4 remain accepted.
-Resumed HEAD `4f91456a`; M4 code `7d07a01c2eb259f96b2a9900bdd0c4e93cf8d017` is an ancestor; only Markdown committed afterward.
-Expanded-permission git status confirms only initial local CMakePresets.json dirty and CMakeUserPresets.json untracked; no source drift.
+M5 code checkpoint `1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8`; acceptance identity docs `4cf05b645844d05bc9f76b8eb52d226cbb92a8b2`; later commits may be Markdown only.
+Historical restoration: resumed HEAD4f91456a had accepted M4 code7d07a01c as ancestor and only Markdown after M4 at that time.
+Latest read-only status/hash recheck confirms only the initial local CMakePresets.json dirty and CMakeUserPresets.json untracked; no accepted M5 source/binary drift.
 Those environment files and existing junctions remain preserved/excluded. No reset/checkout/push.
 M5 scope/order/independent AC: m5-scene-asset.md. M6+ remains USER HOLD/unread/unimplemented.
 New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/.
@@ -404,3 +405,12 @@ No further intermediate compile; all prior07 and failed evidence stays untouched
 - All five M5 criteria checked in m5-scene-asset.md; consolidated report m5-validation.md and new M5 F-root final-native-acceptance.json/code-checkpoint.json.
 - Only original CMakePresets.json/CMakeUserPresets.json isolation changes remain dirty/untracked and preserved. All failures/GBV warnings/timeout/coverage limits retained.
 - Later identity-record commit is Markdown only. No additional compilation/native run needed. STOPPED AT M5; no push or M6 reading/implementation.
+
+### M5 accepted handoff / future-chat prompts — 2026-12-05
+
+- Added handoff-m5-accepted-2026-12-05.md and replaced current resume-prompts.md with M5 context-only and user-send-only M6 authorization templates.
+  Old M4 handoff/Git history retained; README now points to M5. Template generation is not execution authorization.
+- Read-only recheck:2147 source/42 binary/29 driver-input hashes match; aggregate/checks hashes match delivery-checkpoint.json and3332 prior checks PASS.
+  Accepted aggregate observed HEAD4cf05b64/hash a7e7715f263b448461d15538c433ca4ee6807f895bd0b4d2e6465ebc6546c283 stays untouched.
+- This is documentation only, no source edits/build/native/finalizer rewrite/M6+ stage-file reading or push. Code checkpoint1b8c3c80 remains unchanged.
+  Original two local isolation presets stay preserved. STOP AT M5 remains in force.

@@ -7,7 +7,7 @@
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
 当前状态：**M5 独立验收 PASS，已保存本地 checkpoint；STOP AT M5**；当前实现/证据/限制见 [M5 报告](m5-validation.md)、m5-scene-asset.md 和 progress.md。
-M2 代码 checkpoint b57273c2、M3 代码31b5ffaa 保留；M3 交接仅为历史；历史恢复入口为 [M4 已验收交接](handoff-m4-accepted-2026-12-05.md)，可复制提示词见 [resume-prompts.md](resume-prompts.md)。生成提示词不授权后续阶段。
+当前恢复入口为 [M5 已验收交接](handoff-m5-accepted-2026-12-05.md)，可复制提示词见 [resume-prompts.md](resume-prompts.md)。M2/M3/M4 checkpoint和旧交接保留为历史。生成提示词不授权后续阶段。
 M5 本地代码 checkpoint：`1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8`；身份与证据见 progress.md / M5 报告。M4 代码7d07a01c保留为历史基线。已停止，未推送；M6+ 未授权，不得读取/实施。
 
 ## Purpose
