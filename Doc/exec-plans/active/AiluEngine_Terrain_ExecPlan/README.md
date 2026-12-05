@@ -126,6 +126,8 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 ## Current Milestone
 
+交接入口：[HANDOFF.md](HANDOFF.md)；可复制续接指令：[RESUME_PROMPT.md](RESUME_PROMPT.md)。
+
 以 [progress.md](progress.md) 为唯一状态来源。当前 M2；[m1-validation.md](m1-validation.md) 与 [m2-validation.md](m2-validation.md) 分别记录证据。
 没有阶段验收证据时不得标记完成；本轮 M2 通过后停止，M3 需要新的用户指令。
 

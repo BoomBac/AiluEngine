@@ -5,6 +5,7 @@
 ## Current Milestone
 
 - **M2 — Terrain Rendering & Physics**：**PASS / STOP**。2026-12-05完成本阶段验收；不进入M3。
+- M2源码检查点：`dbd8130930e87b7ce971f1eee41a56a5da22db0b`；交接与续接指令见[HANDOFF.md](HANDOFF.md)、[RESUME_PROMPT.md](RESUME_PROMPT.md)。
 - M1接受代码检查点：`b75e6844255aa9ec9e32dc47fcca3fbb9276faa6`；初始仅两个本地隔离preset dirty/untracked，无生产源码漂移。
 - M2证据/构建/二进制：`F:/AiluEngine/TestArtifacts/Terrain/M2/20261205-01/`，原M1证据与封存二进制不覆盖。
 - 当前基准：`codex/asset-system-streaming@4f91456a` 加其最新 M5 未提交源码的冻结快照，Terrain 分支本地基线提交
@@ -30,7 +31,7 @@
 ### Current work checklist
 
 - [x] 核对M1 checkpoint、ownership、实际源码入口和独立M2构建输出。
-- [x] CPU LOD、raster、Physics分工接口冻结；LOD/Physics与fixture源码已就绪，未声明native通过。
+- [x] CPU LOD、raster、Physics分工接口冻结；源码、fixture与实测验收结果见m2-validation。
 - [x] 完成统一编译前收敛与静态review，批量Debug编译。
 - [x] 实际CPU/Jolt、GPU数值/GBV、Editor拾取/多视图/连续capture、严格包与Player验收。
 - [x] 逐条签收M2-A1至A8，更新architecture/diff/来源封存与检查点，然后STOP M2。
