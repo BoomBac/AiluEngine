@@ -2,9 +2,9 @@
 
 ## Current Milestone
 
-**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; Physics/UI M3 PASS and frozen. Animation M3 is correcting actual native render findings; no repeated feature expansion.
-S0/all M1/all M2 PASS. Physics M3 PASS at eb21824d; Animation M3 VALIDATING / NOT_PASS; UI M3 PASS at2dfd41a3.
-Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. Animation owner M3 gate remains NOT_PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
+**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; all three domains M3 PASS and frozen. Next is formal branch integration; no repeated domain feature expansion.
+S0/all M1/all M2 PASS. Physics M3 PASS at eb21824d; Animation M3 PASS at7ada9483 / compiled3b6d832e; UI M3 PASS at2dfd41a3.
+Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. All independent owner M3 gates now PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
 Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4 formal integration/Cook/Player/E2E NOT_STARTED.
 
 ## Progress / Gates
@@ -15,7 +15,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
 | Physics M2/M3 | M2 **PASS** / M3 **PASS approved_shared_commit** | deliveryeb21824d/compiled0d8; shared332177d7; Native3049/134/25 and actualnewpublic/cold240 PASS; S1-M3 final audit |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 **PASS** / M3 VALIDATING / NOT_PASS | shared d81412ed + d9edc70f applied; own Trim86/Adapter140 PASS in original context; own bounds build/Adapter149 PASS; actual06 fresh695 + cold321 mainchecks PASS; actual Cook output-root setup pending |
+| Animation M2/M3 | M2 **PASS** / M3 **PASS approved_shared_commit** | delivery7ada9483/compiled3b6d; shared d814+d9ed+430; Adapter149, actualfresh/cold,55PNG/publicroots/Cook17nodes PASS; S2-M3 final audit |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
@@ -398,3 +398,15 @@ original>=4Clip predicate. Existing public build.profile_roots.get/set is the re
 offline Config fixture setup is separately labeled and cannot substitute for public authoring. Owner will prove actual public removal/
 addition/readback of only those roots, preserve all source Assets/Scene bytes, then exact configured-project Cook (no unrelated rebuild
 or repeat of fresh/cold/preview). Animation M3 remains NOT_PASS until actual Cook and final freeze review; S4 NOT_STARTED.
+
+
+## All domain milestones accepted / formal integration next
+
+S2 M3 finalPASS approved_shared_commit at7ada9483/compiled3b6d; R/s2-m3-final-review-20261205-01/receipt.json and S2-M3 final section
+close remaining gate after independent source/shared/binary/rawMCP/nativePNG/publicroots/actualCook review. S1 M3 PASS eb21824d
+(latest gate docs4f389d3c), UI M3 PASS2dfd41a3(latest gate docs51f03193). All owners hold source; only their final statusdocs may advance.
+S4 is READY / NOT_STARTED: load m4-integration, recheck exact branch states/resource locks, preserve root/private dirty snapshots,
+review and formally merge each accepted branch/shared approval; validate the actual integrated commit through existing isolated
+integration-shared build environment. Private composition alone is not formal integration. Only S4-M1 PASS permits m5 joint E2E.
+Preservation: R/formal-integration-preservation-20261205-01 contains raw29root and10private dirty files, patches/index/head before
+formal operations. Managed presets and all historicalFAIL/binary contexts remain protected. No reset/stash/clean/push/setup.

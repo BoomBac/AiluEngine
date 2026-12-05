@@ -650,6 +650,13 @@ are removed and GPU completion joined before owner shutdown. It creates no globa
 sampling uses private native Controller state/evaluation, explicit typed parameters/state and no transitions/Lua/live Animator.
 Three-dimensional output uses native AnimationClipPreview skinning/render targets; Sprite output uses a dedicated owned Scene/camera
 submitted to the existing RenderPipeline capture path. Neither swaps the active Scene or camera.
+AnimationClipPreview owns its private SkinningSystem. Each sample begins a local CPU cache generation without replacing the active
+runtime skinning owner, submits/waits the native skin calculation and obtains only current-generation completed output for the exact
+mesh/entity. The viewport borrows that output for existing indexed draws and clears it before mesh/cache teardown; missing output
+cannot silently become a successful bind-pose sample. Sprite preview recalculates the camera matrix after final projection settings.
+Scene::UpdateBounds synchronizes each skeletal component's derived bounds-vector size from its current Mesh before indexed writes.
+This derived frame cache is separate from the public owning Ref/GUID binding and its exact Undo snapshot; normal mesh changes/reloads
+are synchronized at the same existing frame boundary.
 
 Requests require exact project/asset identities and source edit/published revisions, pin every used Clip/Controller/Blend/Skeleton/
 Mesh/Sprite/Texture identity/revision/dirty state, and reject drift before render, completion or read. One active job,8 samples,
