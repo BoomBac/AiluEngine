@@ -68,8 +68,14 @@ int WINAPI WinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE hInstPrev, _In_ PSTR
     {
         if (argument_count != 1)
         {
-            if (argument_count == 4 && std::wstring(arguments[1]) == L"--run-probe")
+            const bool hidden_probe = argument_count == 6 && std::wstring(arguments[4]) == L"--graphics" &&
+                                      std::wstring(arguments[5]) == L"hidden-compat";
+            if ((argument_count == 4 || hidden_probe) && std::wstring(arguments[1]) == L"--run-probe")
             {
+                if (hidden_probe)
+                {
+                    app.SetLaunchGraphicsMode(Ailu::EApplicationGraphicsMode::kHiddenCompat);
+                }
                 run_probe = std::make_unique<Ailu::PlayerRunProbe>(app, Ailu::PathUtils::ToUtf8(Ailu::Path(arguments[2])), Ailu::Path(arguments[3]));
             }
             else if (argument_count == 3 && std::wstring(arguments[1]) == L"--physics-validation")
@@ -81,7 +87,8 @@ int WINAPI WinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE hInstPrev, _In_ PSTR
             else
             {
                 if (argument_count != 5 || std::wstring(arguments[1]) != L"--e2e-capture")
-                    throw std::invalid_argument("Player expects --run-probe run_id fresh_output_directory, --e2e-capture warmup samples output.csv, "
+                    throw std::invalid_argument("Player expects --run-probe run_id fresh_output_directory [--graphics hidden-compat], "
+                                                "--e2e-capture warmup samples output.csv, "
                                                 "or --physics-validation output_directory");
                 auto parse_count = [](const wchar_t *text)
                 {

@@ -90,7 +90,11 @@ def CleanEnvironment():
 
 
 class PlayerDeliveryRun:
-    def __init__(self, package, output, verify_tool, expected_scene=None, unavailable_source_roots=(), timeouts=None, desktop_modules=()):
+    def __init__(self, package, output, verify_tool, expected_scene=None, unavailable_source_roots=(), timeouts=None, desktop_modules=(),
+                 graphics_mode='windowed'):
+        if graphics_mode not in ('windowed', 'hidden-compat'):
+            raise ValueError('Unsupported Player probe graphics mode')
+        self.graphics_mode = graphics_mode
         self.package = Path(package).absolute()
         self.output = Path(output).absolute()
         self.verify_tool = Path(verify_tool).absolute()
@@ -222,8 +226,11 @@ class PlayerDeliveryRun:
         self._CheckUnavailableSources()
         self._streams = [(self.cwd / 'stdout.log').open('wb'), (self.cwd / 'stderr.log').open('wb')]
         command = [str(self.executable), '--run-probe', self.run_id, str(self.probe_directory)]
+        if self.graphics_mode == 'hidden-compat':
+            command += ['--graphics', 'hidden-compat']
         self._start_ns = time.time_ns()
-        self.process = subprocess.Popen(command, cwd=self.cwd, env=CleanEnvironment(), stdout=self._streams[0], stderr=self._streams[1])
+        self.process = subprocess.Popen(command, cwd=self.cwd, env=CleanEnvironment(), stdout=self._streams[0], stderr=self._streams[1],
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
         self.record['runtime'] = {'status': 'running', 'pid': self.pid, 'command': command, 'started_unix_ns': self._start_ns}
         SaveJson(self.output / 'result.json', self.record)
         return self.process

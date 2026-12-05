@@ -168,3 +168,12 @@ physics.inspect_layers/preview_layers/apply_layers distinguish authored names/ma
 existing editor.apply_transaction operation scene.set_physics3d_collision_config with scene_guid,names,masks and top-level expected
 Scene revision. Normal undo/redo/no-op/lifetime checks apply; reads never create or synchronize a World. Native/adapter/Script CPU
 fixtures are separate from actual public Editor replay and save/new-process reload evidence; private combination is not formal integration.
+
+
+### Background packaged Player probe
+
+`Player --run-probe <run_id> <fresh_output> --graphics hidden-compat` explicitly requests the existing hidden window/swapchain mode
+for the ordinary packaged Player. The original four-argument probe keeps windowed mode. The entry point passes this choice to
+Application initialization; probe code does not disable render jobs, skinning, input or change the gameplay clock.
+`PlayerDeliverySmoke.PlayerRun(..., graphics_mode="hidden-compat")` selects it and launches without a console window.
+The probe remains entry-point-owned diagnostics; game actions use native window input/game UI, never Editor/MCP APIs inside Player.

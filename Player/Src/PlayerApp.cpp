@@ -110,6 +110,7 @@ namespace Ailu
         };
         _launch_config_path = GetWorkingPath() + L"player.json";
         ApplicationInitContext init_ctx;
+        init_ctx._graphics_mode = _launch_graphics_mode;
         init_ctx._runtime_mode = EApplicationRuntimeMode::kPackagedPlayer;
         Build::PackageManifest runtime_manifest;
         if (!LoadLaunchConfig(init_ctx, runtime_manifest))

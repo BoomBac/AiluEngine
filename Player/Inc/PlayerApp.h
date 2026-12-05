@@ -12,6 +12,7 @@ namespace Ailu
         int Initialize() final;
         void Finalize() final;
         void SetRunProbe(PlayerRunProbe *probe, const Path &user_data_root);
+        void SetLaunchGraphicsMode(EApplicationGraphicsMode mode) { _launch_graphics_mode = mode; }
         const String &StartupSceneUri() const { return _startup_scene_path; }
 
     private:
@@ -28,6 +29,7 @@ namespace Ailu
         u32 _window_width = 1600u;
         u32 _window_height = 900u;
         bool _development_mode = false;
+        EApplicationGraphicsMode _launch_graphics_mode = EApplicationGraphicsMode::kWindowed;
         PlayerRunProbe *_run_probe = nullptr;
         Path _probe_user_data_root;
         bool _log_initialized = false;
