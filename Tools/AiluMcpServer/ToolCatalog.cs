@@ -110,7 +110,8 @@ public static class ToolCatalog
             "object" => "object",
             _ => "string", // string / guid / enum / null
         };
-        var schema = new JsonObject { ["type"] = jsonType };
+        // kAny is validated by the native reader; an unconstrained JSON schema must not advertise it as a string.
+        var schema = automationType == "any" ? new JsonObject() : new JsonObject { ["type"] = jsonType };
 
         if (param["enum_values"]?.AsArray() is { Count: > 0 } enumValues)
         {

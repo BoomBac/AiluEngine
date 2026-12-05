@@ -305,3 +305,8 @@ SetPropertyCommand retains the original owning material refs and GUIDs, includin
 Undo restores those arrays directly instead of loading newer objects by GUID. The existing actual Scene weak lifetime/fullEntity/pending-delete
 checks apply to both mesh and material writes. Remove-component Undo retains the whole original component. Project shutdown clears command
 history before resource teardown so these refs cannot outlive their intended editor context.
+
+
+MCP preserves native schema-only Any as an unconstrained JSON schema instead of declaring string. Concrete property/query readers still
+validate values. physics.query advertises origin/direction/half_extents as arrays of dimension components; overlap-box rotation remains
+2D finite radians or a 3D unit xyzw quaternion. This metadata does not synchronize, advance or weaken runtime identity/contact validation.

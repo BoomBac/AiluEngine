@@ -544,10 +544,12 @@ namespace Ailu
                 desc._input_schema.AddParam("dimension", "Physics dimension 2 or 3.", EAutomationValueType::kInteger, true);
                 desc._input_schema.AddParam("kind", "raycast, overlap_box, spherecast (3D) or circlecast (2D).", EAutomationValueType::kString, true);
                 desc._input_schema.AddParam("world_epoch", "Exact world epoch string from applied physics state.", EAutomationValueType::kString, true);
-                for (const char *key: {"origin", "direction", "half_extents", "rotation"})
+                for (const char *key: {"origin", "direction", "half_extents"})
                 {
-                    desc._input_schema.AddParam(key, "Dimension-specific finite query geometry.", EAutomationValueType::kAny);
+                    desc._input_schema.AddParam(key, "Finite numeric array with exactly dimension components.", EAutomationValueType::kArray);
                 }
+                desc._input_schema.AddParam("rotation", "Overlap-box rotation: finite radians number in 2D; unit xyzw quaternion array in 3D.",
+                                            EAutomationValueType::kAny);
                 for (const char *key: {"max_distance", "radius"})
                 {
                     desc._input_schema.AddParam(key, "Positive finite query distance in meters.", EAutomationValueType::kFloat);
