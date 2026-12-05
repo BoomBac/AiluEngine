@@ -47,12 +47,12 @@ def RunObservationChecks(request, run, manifest):
 
     def Guards(snapshot):
         status = snapshot["status"]
-        return {"run_id": status["run_id"], "scene_guid": status["scene_guid"],
+        return {"run_id": status["run_id"], "run_instance": status["run_instance"], "scene_guid": status["scene_guid"],
             "expected_step": status["step_index"], "expected_scene_revision": status["scene_revision"]}
 
     def Assertion(snapshot, fields):
         status = snapshot["status"]
-        return {"run_id": status["run_id"], "scene_guid": status["scene_guid"], "step_index": status["step_index"],
+        return {"run_id": status["run_id"], "run_instance": status["run_instance"], "scene_guid": status["scene_guid"], "step_index": status["step_index"],
             "scene_revision": status["scene_revision"]} | fields
 
     def Start(steps, observe=False):
@@ -113,6 +113,8 @@ end
 return fixture
 """
         script = Call("asset.create", {"kind": "script", "asset_path": "project://Scripts/S1M2Force_" + run.name + ".alasset", "source": script_source})
+        script_state = Call("asset.inspect", {"asset_guid": script["asset_guid"]})
+        Call("asset.save", {"asset_guid": script["asset_guid"], "expected_revision": script_state["revision"]})
         operations = []
         for key, position, dynamic in [("force", [100, 100, 100], True), ("fixed", [200, 0, 0], False), ("moving", [200, 0, .8], True)]:
             entity = "$" + key
@@ -158,6 +160,11 @@ return fixture
         checked = Call("gameplay.assert", {"assertions": [Assertion(good, {"type": "physics_query_hit", "query": query, "expected": True})]})
         assert checked["passed"], checked
         Call("physics.query", Guards(good) | query | {"run_id": bad["status"]["run_id"]}, failure=True)
+        assert good["status"]["run_instance"] != bad["status"]["run_instance"], "new run requires unique instance token"
+        Call("physics.query", Guards(good) | query | {"run_instance": bad["status"]["run_instance"]}, failure=True)
+        stale_assertion = Assertion(good, {"type": "physics_body_created", "dimension": 3, "entity_guid": force_guid, "expected": True})
+        stale_assertion["run_instance"] = bad["status"]["run_instance"]
+        assert not Call("gameplay.assert", {"assertions": [stale_assertion]})["passed"], "stale run instance predicate must fail"
         report["checks"].append("repair real layer through transaction; same replay and query assertion PASS; stale run rejected")
         Call("gameplay.stop")
         contact = Start(1, observe=True)
