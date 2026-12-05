@@ -285,3 +285,12 @@ UI finalgate doc-only51f03193 reported, accepted runtime/product2dfd41a3 unchang
 ## S1 M3 independent application release
 
 Origin 332177d77ef36a285bbb004f2fe1446dfd0a78f3 parent 6d560377818441fc0f59e5a13e45fde81a367290; exact receipt R/s1-m3-shared-release-20261205-01/receipt.json. Private Native2668/Adapter129/CharacterScript23 and necessary targets passed in recorded distinct binary contexts. Two fixture runtime FAILs and initial compiler FAIL retained. Independent normal AHT output and scoped S1 build closure delivered; no opposite-domain M3 requirement. Owner standalone build/public/cold-process evidence pending; M3 NOT_PASS. S2 current source c7b63446 frozen for next private source review/build; UI stays M3 PASS/frozen; S4 NOT_STARTED.
+
+
+## S2 M3 first-batch preparation and Mesh Undo finding
+
+Private Animation source c7b63446 composed at be6f4ffc, not built. Domain Mesh descriptor/fixture followup is pending before first batch;
+Integration shared typed Undo sources are privately staged through bd48799f (no native execution). Four shared paths retain actual Mesh
+Ref/GUID and full component on Remove, with original weak Scene/Scene GUID/full Entity checks. No general descriptor framework added.
+R/s2-m3-mesh-command-20261205-01 preserves baseline/provenance; R/s2-m3-shared-release-20261205-01 has preliminary independent variants,
+not released. S1 owns sole CPU window for own standalone batch; Integration prepares source without compiling concurrently. UI frozen PASS.
