@@ -11,6 +11,9 @@ namespace Ailu
     class AILU_API Physics3D final
     {
     public:
+        static Physics3DResult SetCharacterIntent(SceneManagement::Scene &scene, ECS::Entity entity, const Physics3DCharacterIntent &intent);
+        static Physics3DResult TeleportCharacter(SceneManagement::Scene &scene, ECS::Entity entity, const Physics3DPose &pose, bool clear_velocity = true);
+        static Physics3DResult ReadCharacterSnapshot(SceneManagement::Scene &scene, ECS::Entity entity, Physics3DCharacterSnapshot &snapshot);
         static Physics3DResult AddForce(SceneManagement::Scene &scene, ECS::Entity entity, const Math::Vector3f &force);
         static Physics3DResult AddForceAtPosition(SceneManagement::Scene &scene, ECS::Entity entity, const Math::Vector3f &force,
                                                  const Math::Vector3f &world_position);

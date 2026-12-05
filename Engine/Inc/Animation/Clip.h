@@ -118,6 +118,8 @@ namespace Ailu
 	public:
         static void AddClip(const String &name, Ref<AnimationClip> clip);
         static void AddClip(Ref<AnimationClip> clip);
+        // Release cached owning references after asset work is drained and before the allocator shuts down.
+        static void Clear();
 		static Ref<AnimationClip> GetClip(const String& name);
 		static auto Begin() { return s_clips.begin(); }
 		static auto End() { return s_clips.end(); }

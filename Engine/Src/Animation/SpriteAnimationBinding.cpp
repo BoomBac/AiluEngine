@@ -27,6 +27,11 @@ namespace Ailu
 
     void SpriteAnimationBinding::Evaluate(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer)
     {
+        EvaluateBinding(evaluation, renderer);
+    }
+
+    bool SpriteAnimationBinding::EvaluateBinding(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer)
+    {
         const ClipBinding *clip_binding = nullptr;
         const AnimationSample *dominant_sample = nullptr;
         f32 dominant_weight = 0.0f;
@@ -43,7 +48,7 @@ namespace Ailu
             dominant_weight = sample._weight;
         }
         if (clip_binding == nullptr || dominant_sample == nullptr)
-            return;
+            return false;
 
         const AnimationClip &clip = *clip_binding->_clip;
         const f32 sample_time = dominant_sample->_normalized_time ? dominant_sample->_time * clip.Duration() :
@@ -54,7 +59,9 @@ namespace Ailu
             {
                 renderer._sprite = sprite;
                 renderer._sprite_guid = sprite_id;
+                return true;
             }
+        return false;
     }
 
     void SpriteAnimationBinding::Clear()

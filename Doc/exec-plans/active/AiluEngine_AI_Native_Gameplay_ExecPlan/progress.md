@@ -2,10 +2,10 @@
 
 ## Current Milestone
 
-**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; all three domains M3 PASS and frozen. Next is formal branch integration; no repeated domain feature expansion.
+**Integration ACTIVE, 2026-12-05 HKT.** Successor owns shared work; all three domains M3 PASS and frozen. S4-M1 formal source merges are underway; no repeated domain feature expansion.
 S0/all M1/all M2 PASS. Physics M3 PASS at eb21824d; Animation M3 PASS at7ada9483 / compiled3b6d832e; UI M3 PASS at2dfd41a3.
-Root shared source remains dirty and unbuilt there; S1 independent M3 shared application is approved below after scoped private validation. All independent owner M3 gates now PASS. Original seven shared dirty paths/newSession fixture and all owner managed/dirty state remain preserved.
-Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4 formal integration/Cook/Player/E2E NOT_STARTED.
+Root shared candidates are preserved in source-only checkpoint28cb4a10 and remain unbuilt in combined form. All independent owner M3 gates now PASS. Original seven shared dirty paths/newSession fixture are preserved byte-for-byte in artifacts and source checkpoint; all owner managed/dirty state remains preserved.
+Historical STOP handoff and earlier gate rows below are superseded by this current section and final review entries. S4-M1 INTEGRATING / NOT_PASS; S4-M2 joint Cook/Player/E2E NOT_STARTED.
 
 ## Progress / Gates
 
@@ -19,7 +19,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
-| S4 integration/Cook/Player/E2E | NOT_STARTED | 各领域后续门禁完成后逐分支处理，不能把private组合或approved_glue称S4集成 |
+| S4 integration/Cook/Player/E2E | S4-M1 **INTEGRATING / NOT_PASS**; S4-M2 NOT_STARTED | formal shared source checkpoint28cb4a10; preserved private source baseline9bb2281b; accepted owner branches reviewed next, combined build/runtime pending |
 
 ## Current coordination / Next Step
 
@@ -410,3 +410,14 @@ review and formally merge each accepted branch/shared approval; validate the act
 integration-shared build environment. Private composition alone is not formal integration. Only S4-M1 PASS permits m5 joint E2E.
 Preservation: R/formal-integration-preservation-20261205-01 contains raw29root and10private dirty files, patches/index/head before
 formal operations. Managed presets and all historicalFAIL/binary contexts remain protected. No reset/stash/clean/push/setup.
+
+
+### S4-M1 source integration started
+
+Inputs/commits/paths: R/s4-m1-source-review-20261205-01. Original29root dirty files committed as28cb4a10, private8approved Widget-graph/normalAHT
+files as9bb2281b; original raw bytes and patches remain R/formal-integration-preservation-20261205-01. Managed presets never staged.
+Private source-history preparation is merged first, then accepted S1/S2/UI branch commits and exact UI glue union. Private binaries
+remain old context and are not integrated evidence. This ancestry permits the existing private task branch to fast-forward to the
+actual formal Integration commit for wrapper build/MCP without setup, manifest/preset changes or reset. See integration-reviews/S4-M1.md.
+User's explicit batch-then-build instruction governs: keep each source merge boundary, then one necessary final full build-debug plus
+combined direct/adjacent regression targets. No per-branch standalone binary PASS is claimed. Only S4-M1 PASS permits loading m5.

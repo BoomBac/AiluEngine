@@ -5,12 +5,14 @@
 #include "Render/Gizmo.h"
 #include "Scene/Component.h"
 
+#include <atomic>
 #include <box2d/box2d.h>
 
 namespace Ailu
 {
     namespace
     {
+        std::atomic<u64> s_next_observation_epoch{1};
         b2BodyType ToBox2DBodyType(ECS::EBody2DType type)
         {
             switch (type)
@@ -88,6 +90,8 @@ namespace Ailu
         }
 
         b2WorldId _world_id = b2_nullWorldId;
+        u64 _observation_epoch = 0;
+        u64 _event_loss_count = 0;
         std::unordered_map<ECS::Entity, BodyRuntime> _bodies;
         Vector<PhysicsContact2D> _pending_events;
         Array<u32, 32> _layer_collision_masks = [] {
@@ -115,6 +119,8 @@ namespace Ailu
         b2WorldDef world_def = b2DefaultWorldDef();
         world_def.gravity = b2Vec2{0.0f, -9.8f};
         _impl->_world_id = b2CreateWorld(&world_def);
+        _impl->_observation_epoch = s_next_observation_epoch.fetch_add(1, std::memory_order_relaxed);
+        _impl->_event_loss_count = 0;
         b2World_SetCustomFilterCallback(_impl->_world_id, &Impl::CustomFilter, nullptr);
         b2World_SetPreSolveCallback(_impl->_world_id, &Impl::PreSolve, nullptr);
     }
@@ -127,6 +133,7 @@ namespace Ailu
         _impl->_bodies.clear();
         b2DestroyWorld(_impl->_world_id);
         _impl->_world_id = b2_nullWorldId;
+        _impl->_event_loss_count = 0;
     }
 
     void Physics2DWorld::Sync(ECS::Register &r, const std::set<ECS::Entity> &entities)
@@ -637,11 +644,17 @@ namespace Ailu
         auto append_event = [this](b2ShapeId shape_a, b2ShapeId shape_b, EPhysicsContact2DType type,
                                    b2ContactId contact_id = b2_nullContactId, bool sensor_event = false) {
             if (!b2Shape_IsValid(shape_a) || !b2Shape_IsValid(shape_b))
+            {
+                ++_impl->_event_loss_count;
                 return;
+            }
             const auto *data_a = static_cast<const Impl::ShapeRuntime *>(b2Shape_GetUserData(shape_a));
             const auto *data_b = static_cast<const Impl::ShapeRuntime *>(b2Shape_GetUserData(shape_b));
             if (data_a == nullptr || data_b == nullptr)
+            {
+                ++_impl->_event_loss_count;
                 return;
+            }
 
             const ECS::ECollisionResponse2D response = ECS::ResolveCollisionResponse(
                 data_a->_collision_profile.GetResponse(data_b->_collision_profile._object_type),
@@ -812,6 +825,85 @@ namespace Ailu
         }
     }
 
+    u64 Physics2DWorld::GetEpoch() const { return IsInitialized() ? _impl->_observation_epoch : 0; }
+    u64 Physics2DWorld::GetEventLossCount() const { return IsInitialized() ? _impl->_event_loss_count : 0; }
+    bool Physics2DWorld::ReadBodySnapshot(ECS::Entity entity, Physics2DBodySnapshot &snapshot, u32 max_shapes) const
+    {
+        if (!IsValidBody(entity))
+        {
+            return false;
+        }
+        const auto &body = _impl->_bodies.at(entity);
+        Physics2DBodySnapshot value;
+        const auto position = b2Body_GetPosition(body._body_id);
+        const auto velocity = b2Body_GetLinearVelocity(body._body_id);
+        const auto type = b2Body_GetType(body._body_id);
+        value._motion = type == b2_dynamicBody     ? ECS::EBody2DType::kDynamic
+                        : type == b2_kinematicBody ? ECS::EBody2DType::kKinematic
+                                                   : ECS::EBody2DType::kStatic;
+        value._position = Vector2f(position.x, position.y);
+        value._rotation = b2Rot_GetAngle(b2Body_GetRotation(body._body_id));
+        value._linear_velocity = Vector2f(velocity.x, velocity.y);
+        value._angular_velocity = b2Body_GetAngularVelocity(body._body_id);
+        value._sleeping = !b2Body_IsAwake(body._body_id);
+        value._world_epoch = GetEpoch();
+        max_shapes = std::clamp(max_shapes, 1u, 128u);
+        for (const auto id: body._shape_ids)
+        {
+            if (value._shapes.size() == max_shapes)
+            {
+                value._shapes_truncated = true;
+                break;
+            }
+            if (!b2Shape_IsValid(id))
+            {
+                return false;
+            }
+            Physics2DShapeSnapshot shape;
+            const auto *data = static_cast<const Impl::ShapeRuntime *>(b2Shape_GetUserData(id));
+            if (data == nullptr)
+            {
+                return false;
+            }
+            shape._layer = data->_layer;
+            shape._mask = static_cast<u32>(b2Shape_GetFilter(id).maskBits);
+            shape._is_trigger = b2Shape_IsSensor(id);
+            const auto type = b2Shape_GetType(id);
+            if (type == b2_circleShape)
+            {
+                const auto circle = b2Shape_GetCircle(id);
+                shape._shape = "circle";
+                shape._center = Vector2f(circle.center.x, circle.center.y);
+                shape._radius = circle.radius;
+            }
+            else if (type == b2_capsuleShape)
+            {
+                const auto capsule = b2Shape_GetCapsule(id);
+                shape._shape = "capsule";
+                shape._points = {Vector2f(capsule.center1.x, capsule.center1.y), Vector2f(capsule.center2.x, capsule.center2.y)};
+                shape._center = (shape._points[0] + shape._points[1]) * 0.5f;
+                shape._radius = capsule.radius;
+            }
+            else if (type == b2_polygonShape)
+            {
+                const auto polygon = b2Shape_GetPolygon(id);
+                shape._shape = "polygon";
+                shape._center = Vector2f(polygon.centroid.x, polygon.centroid.y);
+                shape._radius = polygon.radius;
+                for (int index = 0; index < polygon.count; ++index)
+                {
+                    shape._points.emplace_back(polygon.vertices[index].x, polygon.vertices[index].y);
+                }
+            }
+            else
+            {
+                return false;
+            }
+            value._shapes.emplace_back(std::move(shape));
+        }
+        snapshot = std::move(value);
+        return true;
+    }
     bool Physics2DWorld::IsInitialized() const
     {
         return _impl != nullptr && b2World_IsValid(_impl->_world_id);

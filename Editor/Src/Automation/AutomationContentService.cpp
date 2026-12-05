@@ -1,6 +1,7 @@
 #include "Framework/Core/FnvHash.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationAnimationService.h"
 
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
@@ -2019,14 +2020,19 @@ return script
                 desc._name = "asset.create";
                 desc._description =
                     "Create a project asset document from structured data: script (with optional Lua source), "
-                    "sprite (texture reference), material, prefab, imported texture, input action, WidgetAsset or VfxAsset. "
+                    "sprite (texture reference), material, prefab, imported texture, input action, WidgetAsset, VfxAsset, "
+                    "AnimationClip, AnimationControllerAsset or BlendSpaceAsset. "
                     "Never overwrites existing assets; identical Widget requests reuse their stable GUID.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("asset_path", "Target project:// asset path (.alasset; scripts may use .lua).",
                                             EAutomationValueType::kString, true);
                 AutomationParamDesc &kind_param = desc._input_schema.AddParam(
-                    "kind", "script, sprite, material, prefab, texture, input_action, widget or vfx.", EAutomationValueType::kEnum, true);
-                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx"};
+                    "kind", "script, sprite, material, prefab, texture, input_action, widget, vfx, animation_clip, animation_controller or blend_space.",
+                    EAutomationValueType::kEnum, true);
+                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx",
+                                           "animation_clip", "animation_controller", "blend_space"};
+                desc._input_schema.AddParam("animation", "Animation body: sprite sequence, named controller or existing blend samples.",
+                                            EAutomationValueType::kObject);
                 desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; no asset Header or runtime state.", EAutomationValueType::kObject);
                 desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
                                             EAutomationValueType::kObject);
@@ -2107,6 +2113,8 @@ return script
 
             const String kind = kind_it->second.AsString();
             if (kind == "vfx") return AutomationVfxService::Create(context, arguments);
+            if (kind == "animation_clip" || kind == "animation_controller" || kind == "blend_space")
+                return AutomationAnimationService::Create(context, arguments);
             const String name = UriStem(path_it->second.AsString());
             String error;
 
@@ -2516,7 +2524,8 @@ return script
             }
 
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                          "kind must be script, sprite, material, prefab, texture, input_action, widget or vfx");
+                                          "kind must be script, sprite, material, prefab, texture, input_action, widget, vfx, "
+                                          "animation_clip, animation_controller or blend_space");
         }
 
         AutomationResult AutomationContentService::HandleWriteScript(EditorAutomationContext &,

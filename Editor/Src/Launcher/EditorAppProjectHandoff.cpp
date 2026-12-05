@@ -10,6 +10,8 @@
 #include "Automation/AgentDockService.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationAnimationService.h"
+#include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "Automation/AutomationCommand.h"
@@ -812,6 +814,7 @@ namespace Ailu
                 AutomationSceneService::Register(_automation_service->Registry());
                 AutomationAssetService::Register(_automation_service->Registry());
                 AutomationContentService::Register(_automation_service->Registry());
+                AutomationAnimationService::Register(_automation_service->Registry());
                 AutomationVfxService::Register(_automation_service->Registry(),
                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
                                                {
@@ -820,6 +823,7 @@ namespace Ailu
                 _vfx_preview_service->Register(_automation_service->Registry());
                 _animation_preview_service->Register(_automation_service->Registry());
                 AutomationWriteService::Register(_automation_service->Registry());
+                AutomationPhysicsService::Register(_automation_service->Registry());
                 AutomationDestructiveService::Register(_automation_service->Registry());
                 AutomationCaptureService::Register(_automation_service->Registry(), *_view_capture_service);
                 RegisterEditorAutomationMethods(_automation_service->Registry(), _view_capture_service.get());

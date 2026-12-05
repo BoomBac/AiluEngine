@@ -190,8 +190,9 @@ namespace Ailu
     }
     void AnimationClip::AddEvent(AnimationEvent event)
     {
-        const auto it = std::lower_bound(_events.begin(), _events.end(), event._time,
-                                         [](const AnimationEvent &item, f32 time) { return item._time < time; });
+        // Preserve equal-time input order so normal document/artifact reloads do not reverse events.
+        const auto it = std::upper_bound(_events.begin(), _events.end(), event._time,
+                                         [](f32 time, const AnimationEvent &item) { return time < item._time; });
         _events.insert(it, std::move(event));
     }
 
@@ -242,6 +243,10 @@ namespace Ailu
     void AnimationClipLibrary::AddClip(Ref<AnimationClip> clip)
     {
         s_clips.insert(std::make_pair(clip->Name(), clip));
+    }
+    void AnimationClipLibrary::Clear()
+    {
+        s_clips.clear();
     }
     Ref<AnimationClip> AnimationClipLibrary::GetClip(const String &name)
     {

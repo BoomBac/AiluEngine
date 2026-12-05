@@ -1,5 +1,5 @@
 {
     "runtime.version": "Lua 5.4",
     "workspace.library": [".ailu/lua"],
-    "diagnostics.globals": ["engine", "input", "time", "physics2d", "camera", "audio"]
+    "diagnostics.globals": ["engine", "input", "time", "physics2d", "physics3d", "camera", "audio"]
 }

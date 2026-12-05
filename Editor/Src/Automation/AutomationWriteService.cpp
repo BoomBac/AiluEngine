@@ -1,6 +1,7 @@
 #include "Automation/AutomationWriteService.h"
 
 #include "Automation/AutomationCommand.h"
+#include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationSceneCommands.h"
 #include "Automation/AutomationTransaction.h"
@@ -22,6 +23,16 @@ namespace Ailu
         namespace
         {
             using namespace SceneManagement;
+
+            AutomationResult ExecuteValidatedSceneMutation(const char *operation, const AutomationObject &arguments)
+            {
+                AutomationTransaction transaction;
+                AutomationTransactionOperation item;
+                item._operation = operation;
+                item._arguments = arguments;
+                transaction._operations.push_back(std::move(item));
+                return ExecuteManaged(MakeScope<TransactionCommand>(std::move(transaction), BuildDefaultTransactionBuilders()));
+            }
 
             Guid ActiveSceneGuid()
             {
@@ -326,7 +337,7 @@ namespace Ailu
             {
                 AutomationMethodDesc desc;
                 desc._name = "editor.apply_transaction";
-                desc._description = "Apply a transaction atomically as a single undo unit.";
+                desc._description = "Apply a transaction as a single undo unit; report incomplete rollback with structured recovery details.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
                 AutomationParamDesc &operations = desc._input_schema.AddParam(
@@ -363,6 +374,8 @@ namespace Ailu
                                                   "scene edit revision changed since the request was prepared");
             }
 
+            if (AutomationPhysicsService::AffectsPhysics(target._component_type))
+                return ExecuteValidatedSceneMutation("scene.set_property", arguments);
             return ExecuteManaged(MakeScope<SetPropertyCommand>(target, path_it->second.AsString(), value_it->second));
         }
 
@@ -404,6 +417,8 @@ namespace Ailu
             if (guid_it == arguments.end() || type_it == arguments.end())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guid and component_type are required");
 
+            if (AutomationPhysicsService::AffectsPhysics(type_it->second.AsString()))
+                return ExecuteValidatedSceneMutation("scene.add_component", arguments);
             const Guid scene_guid = SceneMgr::Get().ActiveScene() != nullptr ? SceneMgr::Get().ActiveScene()->AssetGuid() : Guid{};
             return ExecuteManaged(MakeScope<AddComponentCommand>(scene_guid, Guid(guid_it->second.AsString()), type_it->second.AsString()));
         }
@@ -415,6 +430,8 @@ namespace Ailu
             if (guid_it == arguments.end() || type_it == arguments.end())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guid and component_type are required");
 
+            if (AutomationPhysicsService::AffectsPhysics(type_it->second.AsString()))
+                return ExecuteValidatedSceneMutation("scene.remove_component", arguments);
             const Guid scene_guid = SceneMgr::Get().ActiveScene() != nullptr ? SceneMgr::Get().ActiveScene()->AssetGuid() : Guid{};
             return ExecuteManaged(MakeScope<RemoveComponentCommand>(scene_guid, Guid(guid_it->second.AsString()), type_it->second.AsString()));
         }
@@ -558,8 +575,7 @@ namespace Ailu
             const auto guid_it = arguments.find("entity_guid");
             if (guid_it == arguments.end())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "entity_guid is required");
-            const String parent_string = ReadStringMember(arguments, "new_parent_guid");
-            return ExecuteManaged(MakeScope<ReparentEntityCommand>(ActiveSceneGuid(), Guid(guid_it->second.AsString()), Guid(parent_string)));
+            return ExecuteValidatedSceneMutation("scene.reparent_entity", arguments);
         }
 
         AutomationResult AutomationWriteService::HandlePreviewTransaction(EditorAutomationContext &, const AutomationObject &arguments)

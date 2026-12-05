@@ -4,9 +4,12 @@
 #define __ANIMATION_EVENT_H__
 
 #include "Framework/Core/Containers/Vector.h"
+#include "Framework/Core/ReflectionMacros.h"
 #include "Scene/Entity.h"
+#include "Framework/Math/Guid.h"
 
 #include <span>
+#include "generated/AnimationEvent.gen.h"
 
 namespace Ailu
 {
@@ -15,6 +18,7 @@ namespace Ailu
         return Hash::Fnv1a32(name);
     }
 
+    AENUM()
     enum class EAnimationEventKind : u8
     {
         kGameplay,
@@ -33,6 +37,12 @@ namespace Ailu
         ECS::Entity _entity = ECS::kInvalidEntity;
         u32 _event_id = 0u;
         EAnimationEventKind _kind = EAnimationEventKind::kCosmetic;
+        // Optional observed provenance; event names are not stored by the existing Clip format.
+        Guid _clip = Guid::EmptyGuid();
+        String _state;
+        f32 _key_seconds = 0.0f;
+        f32 _sample_seconds = 0.0f;
+        bool _provenance_available = false;
     };
 
     class AILU_API AnimationEventQueue

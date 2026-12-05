@@ -1920,10 +1920,11 @@ add_executable(VfxSimulationSmoke EXCLUDE_FROM_ALL VfxSimulationSmoke.cpp)
 ailu_configure_test_target(VfxSimulationSmoke)
 add_executable(VfxAuthoringSmoke EXCLUDE_FROM_ALL VfxAuthoringSmoke.cpp)
 foreach(source IN ITEMS
-    Automation/AutomationVfxService Automation/AutomationContentService Automation/AutomationAssetService
+    Automation/AutomationVfxService Automation/AutomationAnimationService Automation/AutomationContentService Automation/AutomationAssetService
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
+    Automation/AutomationPhysicsService
     Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields
     Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
     Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
@@ -1965,6 +1966,23 @@ add_executable(VfxRuntimeAutomationSmoke EXCLUDE_FROM_ALL VfxRuntimeAutomationSm
 get_target_property(vfx_authoring_sources VfxAuthoringSmoke SOURCES)
 list(FILTER vfx_authoring_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
 target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
+
+# S2 M1 authoring acceptance: explicit fresh manifest.tests directories are required.
+add_executable(AnimationAuthoringSmoke EXCLUDE_FROM_ALL AnimationAuthoringSmoke.cpp)
+add_executable(AnimationAutomationSmoke EXCLUDE_FROM_ALL AnimationAutomationSmoke.cpp ${vfx_authoring_sources})
+foreach(target IN ITEMS AnimationAuthoringSmoke AnimationAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
 
 # Shared transaction recovery acceptance; uses the existing real authoring/registry source closure.
 add_executable(TransactionRecoverySmoke EXCLUDE_FROM_ALL TransactionRecoverySmoke.cpp ${vfx_authoring_sources})
@@ -2021,6 +2039,28 @@ add_custom_target(vfx_m2_acceptance_targets DEPENDS ${vfx_m2_build_targets})
 # M3 adds native Editor RPC coverage and extends CPU/Scene regression cases; retain every accepted M1/M2 build target.
 add_custom_target(vfx_m3_acceptance_targets DEPENDS vfx_m2_acceptance_targets)
 
+# S1 native physics authoring Automation acceptance; CPU-only, explicit shared-integration gate.
+add_executable(Physics3DAuthoringAutomationSmoke EXCLUDE_FROM_ALL Physics3DAuthoringAutomationSmoke.cpp)
+foreach(source IN ITEMS
+    Automation/AutomationPhysicsService Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes
+    Automation/AutomationJson Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
+    Automation/AutomationTransaction Automation/AutomationSceneCommands Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor
+    Inspector/ComponentInspectorFields Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
+    Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
+    target_sources(Physics3DAuthoringAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
+endforeach()
+ailu_configure_test_target(Physics3DAuthoringAutomationSmoke)
+add_custom_command(TARGET Physics3DAuthoringAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:Physics3DAuthoringAutomationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:Physics3DAuthoringAutomationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets Physics3DAuthoringAutomationSmoke)
+
 # AI Native Physics M2 observation; reuse the exact existing Physics authoring support sources.
 get_target_property(physics_observation_sources Physics3DAuthoringAutomationSmoke SOURCES)
 list(FILTER physics_observation_sources EXCLUDE REGEX "(^|/)Physics3DAuthoringAutomationSmoke[.]cpp$")
@@ -2054,12 +2094,35 @@ foreach(target IN ITEMS AnimationRuntimeSmoke AnimationRuntimeAutomationSmoke)
     add_dependencies(ailu_test_targets ${target})
 endforeach()
 
-# AI Native Gameplay M3 pure CPU fixtures; each independent release includes only its own domain target.
-foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke AnimationClipTrimSmoke)
+# AI Native Physics M3: pure native/Lua fixtures and existing real authoring adapter closure.
+foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke)
     add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
 endforeach()
 add_executable(PhysicsCharacterAutomationSmoke EXCLUDE_FROM_ALL PhysicsCharacterAutomationSmoke.cpp ${physics_observation_sources})
-foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke PhysicsCharacterAutomationSmoke AnimationClipTrimSmoke)
+foreach(target IN ITEMS Physics3DCharacterSmoke Physics3DCharacterScriptSmoke PhysicsCharacterAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+
+# AI Native Animation M3: Engine-only trim and existing real Automation preview closure.
+add_executable(AnimationClipTrimSmoke EXCLUDE_FROM_ALL AnimationClipTrimSmoke.cpp)
+add_executable(AnimationPreviewAutomationSmoke EXCLUDE_FROM_ALL AnimationPreviewAutomationSmoke.cpp ${vfx_authoring_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Animation/AnimationPreviewSample.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationAnimationPreviewService.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Animation/AnimationClipPreview.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Animation/AssetPreviewViewport3D.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Render/AssetPreviewMaterial.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/CameraControllers.cpp")
+foreach(target IN ITEMS AnimationClipTrimSmoke AnimationPreviewAutomationSmoke)
     ailu_configure_test_target(${target})
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"

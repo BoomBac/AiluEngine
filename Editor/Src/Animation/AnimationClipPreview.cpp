@@ -111,8 +111,10 @@ namespace Ailu::Editor
 
     void AnimationClipPreview::SetClip(AnimationClip *clip)
     {
-        if (_clip == clip && _blend_space == nullptr)
+        if (_clip == clip && _blend_space == nullptr && !_has_external_evaluation)
             return;
+        _has_external_evaluation = false;
+        _external_clips.clear();
         _clip = clip;
         _blend_space = nullptr;
         _blend_space_clips.clear();
@@ -131,6 +133,8 @@ namespace Ailu::Editor
 
     void AnimationClipPreview::SetBlendSpace(BlendSpaceAsset *blend_space, Vector2f input)
     {
+        _has_external_evaluation = false;
+        _external_clips.clear();
         _clip = nullptr;
         _blend_space = blend_space;
         _blend_space_input = input;
@@ -312,8 +316,33 @@ namespace Ailu::Editor
         return joint_index != Joint::kInvalidJointIndex;
     }
 
+    void AnimationClipPreview::SetEvaluation(const AnimationEvaluation &evaluation, std::span<const AnimationPreviewClip> clips, f32 actual_seconds)
+    {
+        _has_external_evaluation = true;
+        _external_evaluation = evaluation;
+        _external_clips.assign(clips.begin(), clips.end());
+        _clip = nullptr;
+        _blend_space = nullptr;
+        _root_motion_trajectory.clear();
+        _current_time = actual_seconds;
+        if (HasResolvedSkeleton())
+        {
+            const auto &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+            for (const auto &snapshot : _external_clips)
+            {
+                if (snapshot._clip != nullptr)
+                    _binding.Resolve(snapshot._guid, snapshot._clip, skeleton);
+            }
+        }
+        EvaluatePose();
+        UpdateSkinning();
+        RenderPreview();
+    }
+
     void AnimationClipPreview::SetTime(f32 time)
     {
+        if (_has_external_evaluation)
+            return;
         _current_time = time;
         if (_clip != nullptr && _clip->Duration() > 0.0f)
         {
@@ -405,7 +434,16 @@ namespace Ailu::Editor
         }
         _pose = _preview_mesh->GetSkeletonAsset()->GetSkeleton().GetBindPose();
 
-        if (_clip != nullptr)
+        if (_has_external_evaluation)
+        {
+            const auto &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+            for (const auto &snapshot : _external_clips)
+            {
+                if (snapshot._clip != nullptr)
+                    _binding.Resolve(snapshot._guid, snapshot._clip, skeleton);
+            }
+        }
+        else if (_clip != nullptr)
         {
             _binding.Resolve(*_clip, _preview_mesh->GetSkeletonAsset()->GetSkeleton());
         }
@@ -567,7 +605,9 @@ namespace Ailu::Editor
             return;
         }
         const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
-        if (_blend_space != nullptr)
+        if (_has_external_evaluation)
+            _binding.Evaluate(_external_evaluation, skeleton, _pose);
+        else if (_blend_space != nullptr)
         {
             if (_blend_space_clips.empty())
                 ResolveBlendSpaceBindings();

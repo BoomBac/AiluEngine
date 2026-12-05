@@ -24,6 +24,7 @@ namespace Ailu
         void Resolve(const Guid &clip_id, Ref<const AnimationClip> clip);
         const AnimationClip *FindClip(const Guid &clip_id) const;
         void Evaluate(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer);
+        bool EvaluateBinding(const AnimationEvaluation &evaluation, ECS::SpriteRendererComponent &renderer);
         void Clear();
 
     private:

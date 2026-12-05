@@ -115,6 +115,19 @@ namespace Ailu::Editor
                 if (!system) return String("World unavailable");
                 const auto reason = system->GetDiagnostic(entity);
                 if (!reason.empty()) return WrapPhysicsDiagnostic(reason);
+                if (scene.GetRegister().HasComponent<ECS::CCharacterController3D>(entity))
+                {
+                    Physics3DCharacterSnapshot snapshot;
+                    if (!system->ReadCharacterSnapshot(scene.GetRegister(), entity, snapshot))
+                    {
+                        return String("Character pending sync");
+                    }
+                    if (!snapshot._contacts_available || snapshot._contacts_truncated)
+                    {
+                        return String("Character contacts unavailable");
+                    }
+                    return String(snapshot.IsGrounded() ? "Character grounded" : "Character airborne or steep");
+                }
                 if (system->HasBody(entity)) return String("Body synchronized");
                 return String("No body: add/enable Collider;\npending fixed sync");
             };
@@ -129,6 +142,10 @@ namespace Ailu::Editor
             PersistPhysicsField(field, String(ECS::CRigidBody::StaticTypeName()), {"_enabled"});
         else if (type == ECS::CCollider::StaticComponentTypeId())
             PersistPhysicsField(field, String(ECS::CCollider::StaticTypeName()), {"_enabled"});
+        else if (type == ECS::CCharacterController3D::StaticComponentTypeId())
+        {
+            PersistPhysicsField(field, String(ECS::CCharacterController3D::StaticTypeName()), {"_enabled"});
+        }
     }
 
     void BuildRigidBody3DInspectorFields(const ComponentEditorContext &, Vector<InspectorField> &fields)
@@ -153,6 +170,81 @@ namespace Ailu::Editor
             fields.push_back(MakeReadOnlyInspectorField<T>(std::format("_angular_velocity[{}]", axis), std::format("Angular {} (rad/s)", "XYZ"[axis]),
                 [axis](T &c) { return c._angular_velocity[axis]; }));
             fields.back()._persistent = false;
+        }
+        AddPhysicsDiagnostic(fields);
+    }
+
+    void BuildCharacterController3DInspectorFields(const ComponentEditorContext &, Vector<InspectorField> &fields)
+    {
+        using T = ECS::CCharacterController3D;
+        fields.push_back(PhysicsField<T>("_radius", "Radius (m)", [](T &c) { return c._radius; }, [](T &c, f32 value) { c._radius = value; }));
+        PhysicsRange(fields.back(), .001, 100);
+        fields.push_back(PhysicsField<T>(
+                "_cylinder_half_height", "Cylinder Half Height (m)", [](T &c) { return c._cylinder_half_height; },
+                [](T &c, f32 value) { c._cylinder_half_height = value; }));
+        PhysicsRange(fields.back(), 0, 100);
+        for (u32 axis = 0; axis < 3; ++axis)
+        {
+            fields.push_back(PhysicsField<T>(
+                    std::format("_center[{}]", axis), std::format("Center {} (m)", "XYZ"[axis]), [axis](T &c) { return c._center[axis]; },
+                    [axis](T &c, f32 value) { c._center[axis] = value; }, "_center"));
+            PhysicsRange(fields.back(), -10000, 10000);
+        }
+        fields.push_back(
+                PhysicsField<T>("_step_height", "Step Height (m)", [](T &c) { return c._step_height; }, [](T &c, f32 value) { c._step_height = value; }));
+        PhysicsRange(fields.back(), 0, 2);
+        fields.push_back(PhysicsField<T>(
+                "_max_slope_degrees", "Max Slope (degrees)", [](T &c) { return c._max_slope_degrees; }, [](T &c, f32 value) { c._max_slope_degrees = value; }));
+        PhysicsRange(fields.back(), 1, 89);
+        fields.push_back(PhysicsField<T>("_gravity", "Gravity (m/s2)", [](T &c) { return c._gravity; }, [](T &c, f32 value) { c._gravity = value; }));
+        PhysicsRange(fields.back(), 0, 1000);
+        fields.push_back(PhysicsField<T>("_max_speed", "Max Speed (m/s)", [](T &c) { return c._max_speed; }, [](T &c, f32 value) { c._max_speed = value; }));
+        PhysicsRange(fields.back(), 0, 50);
+        fields.push_back(
+                PhysicsField<T>("_jump_speed", "Jump Speed (m/s)", [](T &c) { return c._jump_speed; }, [](T &c, f32 value) { c._jump_speed = value; }));
+        PhysicsRange(fields.back(), 0, 50);
+        fields.push_back(PhysicsField<T>("_layer", "Layer (0-31)", [](T &c) { return c._layer; }, [](T &c, u32 value) { c._layer = value; }));
+        PhysicsRange(fields.back(), 0, 31);
+        fields.push_back(PhysicsField<T>("_mask", "Mask (decimal)", [](T &c) { return c._mask; }, [](T &c, u32 value) { c._mask = value; }));
+        PhysicsRange(fields.back(), 0, 4294967295.0);
+        for (const bool grounded: {true, false})
+        {
+            InspectorField field;
+            field._key = grounded ? "character_grounded" : "character_blocked";
+            field._label = grounded ? "Grounded" : "Blocked";
+            field._read_only = true;
+            field._persistent = false;
+            field._read = [grounded](InspectorScene &scene, ECS::Entity entity) -> std::optional<InspectorValue>
+            {
+                const auto *system = scene.GetRegister().GetSystem<ECS::Physics3DSystem>();
+                Physics3DCharacterSnapshot snapshot;
+                if (!system || !system->ReadCharacterSnapshot(scene.GetRegister(), entity, snapshot) || !snapshot._contacts_available ||
+                    snapshot._contacts_truncated)
+                {
+                    return std::nullopt;
+                }
+                return grounded ? snapshot.IsGrounded() : snapshot._blocked;
+            };
+            fields.push_back(std::move(field));
+        }
+        for (u32 axis = 0; axis < 3; ++axis)
+        {
+            InspectorField field;
+            field._key = std::format("character_velocity[{}]", axis);
+            field._label = std::format("Velocity {} (m/s)", "XYZ"[axis]);
+            field._read_only = true;
+            field._persistent = false;
+            field._read = [axis](InspectorScene &scene, ECS::Entity entity) -> std::optional<InspectorValue>
+            {
+                const auto *system = scene.GetRegister().GetSystem<ECS::Physics3DSystem>();
+                Physics3DCharacterSnapshot snapshot;
+                if (!system || !system->ReadCharacterSnapshot(scene.GetRegister(), entity, snapshot))
+                {
+                    return std::nullopt;
+                }
+                return snapshot._velocity[axis];
+            };
+            fields.push_back(std::move(field));
         }
         AddPhysicsDiagnostic(fields);
     }

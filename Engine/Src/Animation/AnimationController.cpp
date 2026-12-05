@@ -14,8 +14,19 @@ namespace Ailu
 
     void AnimationController::Update(AnimationInstance &instance, f32 delta_time) const
     {
+        Update(instance, delta_time, nullptr);
+    }
+
+    void AnimationController::Update(AnimationInstance &instance, f32 delta_time, AnimationControllerObservation *observation) const
+    {
+        if (observation != nullptr)
+            *observation = {};
         if (_asset == nullptr || !_asset->States().size() || !instance._initialized)
+        {
+            if (observation != nullptr)
+                observation->_reason = "not_initialized";
             return;
+        }
 
         if (instance._current_state == kInvalidAnimationState)
             instance._current_state = _asset->EntryState();
@@ -26,6 +37,8 @@ namespace Ailu
         instance._state_time += dt;
         if (instance._in_transition)
         {
+            if (observation != nullptr)
+                observation->_reason = "transition_in_progress";
             instance._next_state_time += dt;
             instance._transition_time += dt;
             if (instance._transition_time >= instance._transition_duration)
@@ -46,12 +59,12 @@ namespace Ailu
         const auto &state = _asset->States()[instance._current_state];
         for (u16 transition_index : _asset->AnyStateTransitions())
         {
-            if (TryStartTransition(instance, transition_index))
+            if (TryStartTransition(instance, transition_index, observation))
                 return;
         }
         for (u16 transition_index : state._transitions)
         {
-            if (TryStartTransition(instance, transition_index))
+            if (TryStartTransition(instance, transition_index, observation))
                 return;
         }
     }
@@ -80,25 +93,39 @@ namespace Ailu
         return evaluation;
     }
 
-    bool AnimationController::CheckTransition(const AnimationInstance &instance,
-                                               const AnimationTransition &transition) const
+    bool AnimationController::CheckTransition(const AnimationInstance &instance, const AnimationTransition &transition,
+                                               AnimationTransitionObservation *observation, u32 *condition_budget) const
     {
+        const auto reject = [&](const char *reason)
+        {
+            if (observation != nullptr)
+                observation->_reason = reason;
+            return false;
+        };
         if (transition._from_state != kInvalidAnimationState && transition._from_state != instance._current_state)
-            return false;
+            return reject("source_state_mismatch");
         if (transition._to_state == kInvalidAnimationState || transition._to_state >= _asset->States().size())
-            return false;
+            return reject("invalid_target_state");
         if (transition._has_exit_time)
         {
             if (instance._current_motion_duration <= 0.0f)
-                return false;
-            const f32 normalized_time = instance._state_time / instance._current_motion_duration;
-            if (normalized_time < transition._exit_time)
-                return false;
+                return reject("motion_duration_unavailable");
+            if (instance._state_time / instance._current_motion_duration < transition._exit_time)
+                return reject("waiting_exit_time");
         }
         for (const auto &condition : transition._conditions)
         {
-            if (!CheckCondition(instance, condition))
-                return false;
+            const bool matched = CheckCondition(instance, condition);
+            if (observation != nullptr && condition_budget != nullptr && *condition_budget < 128u)
+            {
+                const StringView raw_name = condition._parameter_index < _asset->Parameters().size() ?
+                    StringView(_asset->Parameters()[condition._parameter_index]._name) : StringView{};
+                const String name = raw_name.size() <= 256u ? String(raw_name) : String{};
+                observation->_conditions.push_back({condition._parameter_index, name, matched});
+                ++*condition_budget;
+            }
+            if (!matched)
+                return reject("condition_not_met");
         }
         return true;
     }
@@ -156,13 +183,55 @@ namespace Ailu
         }
     }
 
-    bool AnimationController::TryStartTransition(AnimationInstance &instance, u16 transition_index) const
+    bool AnimationController::TryStartTransition(AnimationInstance &instance, u16 transition_index, AnimationControllerObservation *observation) const
     {
         if (transition_index >= _asset->Transitions().size())
             return false;
         const auto &transition = _asset->Transitions()[transition_index];
-        if (!CheckTransition(instance, transition))
+        AnimationTransitionObservation *entry = nullptr;
+        if (observation != nullptr)
+        {
+            if (observation->_transitions.size() < 128u)
+            {
+                observation->_transitions.emplace_back();
+                entry = &observation->_transitions.back();
+                entry->_transition = transition_index;
+                entry->_from = transition._from_state;
+                entry->_to = transition._to_state;
+                entry->_any_state = transition._from_state == kInvalidAnimationState;
+                if (transition._from_state < _asset->States().size())
+                {
+                    const auto &name = _asset->States()[transition._from_state]._name;
+                    entry->_from_name = name.size() <= 256u ? name : String{};
+                }
+                if (transition._to_state < _asset->States().size())
+                {
+                    const auto &name = _asset->States()[transition._to_state]._name;
+                    entry->_to_name = name.size() <= 256u ? name : String{};
+                }
+                observation->_truncated = observation->_truncated || transition._conditions.size() > 128u;
+            }
+            else
+                observation->_truncated = true;
+        }
+        const bool matched = CheckTransition(instance, transition, entry, observation != nullptr ? &observation->_condition_count : nullptr);
+        if (observation != nullptr)
+        {
+            observation->_truncated = observation->_truncated || observation->_condition_count >= 128u ||
+                (transition._from_state < _asset->States().size() && _asset->States()[transition._from_state]._name.size() > 256u) ||
+                (transition._to_state < _asset->States().size() && _asset->States()[transition._to_state]._name.size() > 256u);
+            for (const auto &condition : transition._conditions)
+                observation->_truncated = observation->_truncated || (condition._parameter_index < _asset->Parameters().size() &&
+                    _asset->Parameters()[condition._parameter_index]._name.size() > 256u);
+        }
+        if (!matched)
             return false;
+        if (entry != nullptr)
+        {
+            entry->_selected = true;
+            entry->_reason = "selected_by_runtime_priority";
+            observation->_later_candidates_not_evaluated = true;
+        }
 
         ConsumeTriggers(instance, transition);
         instance._next_state = transition._to_state;

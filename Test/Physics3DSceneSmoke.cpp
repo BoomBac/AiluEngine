@@ -5,6 +5,7 @@
 #include "Physics/2D/Physics2DComponents.h"
 #include "Physics/2D/Physics2DWorld.h"
 #include "Physics/3D/Physics3DSystem.h"
+#include "Physics/3D/Physics3DAuthoring.h"
 #include "Scene/Scene.h"
 #include <algorithm>
 #include <array>
@@ -994,6 +995,119 @@ namespace
         std::cout << "METRIC scale-invalid rejections=" << rejection_checks << " repair=PASS diagnostic_dedup=PASS\n";
     }
 
+    void Authoring(Physics3DRuntime &runtime)
+    {
+        Scene scene("Authoring", false);
+        auto &r = scene.GetRegister();
+        const Entity entity = scene.AddObject("OffCenterMesh", Guid::Generate(), false);
+        TransformOf(scene, entity).SetLocalScale(Vector3f(2, 3, 4));
+        const Vector3f minimum(-3, -1, 2), maximum(1, 5, 4);
+        const auto revision = scene.EditRevision();
+        Physics3DAuthoringConfiguration candidate;
+        candidate._collider._layer = 7;
+        candidate._collider._friction = 0.8f;
+        Physics3DConfigurationDiagnostic diagnostic;
+        Physics3DBodyDesc proposed;
+        for (auto shape : {EColliderType::kBox, EColliderType::kSphere, EColliderType::kCapsule})
+        {
+            Require(Physics3DAuthoring::FitCollider(minimum, maximum, shape, 0.1f, -1, candidate._collider), "Fit local bounds");
+            Check(candidate._collider._center == Vector3f(-1, 2, 3), "Fit center must use local bounds");
+            Check(candidate._collider._layer == 7 && candidate._collider._friction == 0.8f, "Fit changed unrelated configuration");
+            // Independent corner oracle: point-to-axis-segment distance for the conservative capsule.
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                Vector3f point;
+                for (int component = 0; component < 3; ++component)
+                    point[component] = ((corner & (1 << component)) ? maximum[component] : minimum[component]) - candidate._collider._center[component];
+                if (shape == EColliderType::kBox)
+                {
+                    for (int component = 0; component < 3; ++component)
+                        Check(std::abs(point[component]) <= candidate._collider._param[component], "Box lost a bounds corner");
+                }
+                else
+                {
+                    if (shape == EColliderType::kCapsule)
+                    {
+                        const int axis = int(candidate._collider._param.z);
+                        point[axis] -= std::clamp(point[axis], -candidate._collider._param.y * 0.5f, candidate._collider._param.y * 0.5f);
+                    }
+                    Check(Distance(point, Vector3f(0)) <= candidate._collider._param.x + kTolerance, "Round fit lost a bounds corner");
+                }
+            }
+            Require(Physics3DAuthoring::Describe(r, entity, scene.SceneRoot(), proposed, diagnostic, &candidate), "Describe fit candidate");
+            Check(proposed._center == Vector3f(-2, 6, 12), "Fit center was scaled twice");
+            if (shape == EColliderType::kBox)
+                Check(Distance(proposed._half_extents, Vector3f(4.2f, 9.3f, 4.4f)) < kTolerance, "Box applied scale mismatch");
+            if (shape == EColliderType::kSphere)
+                Check(std::abs(proposed._radius - std::sqrt(2.1f * 2.1f + 3.1f * 3.1f + 1.1f * 1.1f) * 4) < kTolerance,
+                      "Sphere applied scale mismatch");
+            if (shape == EColliderType::kCapsule)
+            {
+                Check(candidate._collider._param.y == 6.2f && candidate._collider._param.z == 1, "Capsule axis/segment mismatch");
+                const float radius = std::sqrt(2.1f * 2.1f + 1.1f * 1.1f);
+                Check(std::abs(proposed._radius - radius * 4) < kTolerance, "Capsule radial scale mismatch");
+                Check(std::abs(proposed._cylinder_half_height - ((3.1f + radius) * 3 - radius * 4)) < kTolerance,
+                      "Capsule cylinder scale mismatch");
+            }
+            Check(!r.HasComponent<CCollider>(entity) && scene.EditRevision() == revision && runtime.GetWorldCount() == 0,
+                  "Preview mutated ECS/revision or allocated a World");
+            r.AddComponent<CCollider>(entity) = candidate._collider;
+            scene.EnablePhysics3D(runtime);
+            PhysicsOf(scene).Synchronize(r);
+            Physics3DBodyDesc applied;
+            Require(PhysicsOf(scene).ReadBodyDescription(entity, applied), "Read actual applied fit");
+            Check(applied._center == proposed._center && applied._half_extents == proposed._half_extents && applied._radius == proposed._radius &&
+                  applied._cylinder_half_height == proposed._cylinder_half_height, "Preview differs from actual native applied geometry");
+            PhysicsOf(scene).Clear(r);
+            r.RemoveComponent<CCollider>(entity);
+        }
+        const auto original = candidate._collider;
+        for (float invalid : {-1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+        {
+            Check(!Physics3DAuthoring::FitCollider(minimum, maximum, EColliderType::kBox, invalid, -1, candidate._collider), "Invalid padding accepted");
+            Check(candidate._collider._param == original._param && candidate._collider._center == original._center, "Failed fit modified configuration");
+        }
+        Check(!Physics3DAuthoring::FitCollider(maximum, minimum, EColliderType::kBox, 0, -1, candidate._collider), "Inverted bounds accepted");
+        Check(!Physics3DAuthoring::FitCollider(minimum, minimum, EColliderType::kBox, 0, -1, candidate._collider), "Empty bounds accepted");
+        Check(!Physics3DAuthoring::FitCollider(Vector3f(0), Vector3f(1e30f), EColliderType::kSphere, 0, -1, candidate._collider), "Overflow bounds accepted");
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            Require(Physics3DAuthoring::FitCollider(minimum, maximum, EColliderType::kCapsule, 0, axis, candidate._collider), "Explicit capsule axis");
+            Check(candidate._collider._param.z == axis, "Explicit capsule axis ignored");
+        }
+        Require(Physics3DAuthoring::FitCollider(Vector3f(0), Vector3f(1, 0, 1), EColliderType::kBox, 0, -1, candidate._collider), "Flat bounds");
+        Check(candidate._collider._param.y == 0.0001f, "Flat bounds minimum dimension mismatch");
+        const auto reject = [&](const char *code)
+        {
+            proposed._mass = 123;
+            Check(!Physics3DAuthoring::Describe(r, entity, scene.SceneRoot(), proposed, diagnostic, &candidate), "Invalid candidate accepted");
+            Check(diagnostic._code == code && !diagnostic._suggestion.empty(), "Structured diagnostic mismatch: " + diagnostic._code);
+            Check(proposed._mass == 123 && !PhysicsOf(scene).HasBody(entity), "Failed preview published partial output/body");
+        };
+        TransformOf(scene, entity).SetLocalScale(Vector3f(-1, 1, 1));
+        reject("invalid_scale");
+        TransformOf(scene, entity).SetLocalScale(Vector3f(1));
+        r.AddComponent<Collider2DComponent>(entity);
+        reject("dimension_conflict");
+        r.RemoveComponent<Collider2DComponent>(entity);
+        r.AddComponent<CCollider>(entity);
+        r.SetComponentEnabled<CCollider>(entity, false);
+        reject("disabled");
+        r.SetComponentEnabled<CCollider>(entity, true);
+        const auto parent = scene.AddObject("Parent", Guid::Generate(), false);
+        Require(Physics3DResult{scene.Reparent(entity, parent, false) ? EPhysics3DError::kNone : EPhysics3DError::kInvalidState, ""}, "Parent test setup");
+        reject("unsupported_parent");
+        scene.Detach(entity, false);
+        candidate._has_rigidbody = true;
+        candidate._rigidbody._mass = 0;
+        candidate._rigidbody._motion = EPhysics3DMotion::kDynamic;
+        reject("invalid_body_description");
+        candidate._rigidbody._motion = EPhysics3DMotion::kStatic;
+        Require(Physics3DAuthoring::Describe(r, entity, scene.SceneRoot(), proposed, diagnostic, &candidate), "Final cross-field Static+zero mass");
+        Check(diagnostic._code.empty(), "Successful describe retained a previous diagnostic");
+        std::cout << "METRIC authoring local_corner_oracle=PASS native_applied=PASS preview_no_world=PASS structured_diagnostics=PASS\n";
+    }
+
     void Physics2DRegression()
     {
         Scene scene("Physics2DRegression", false);
@@ -1024,9 +1138,11 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf << std::setprecision(9);
     const String selected = argc > 1 ? argv[1] : "all";
     if (selected != "all" && selected != "lifecycle" && selected != "entity-reuse" && selected != "fixed-step" &&
-        selected != "mode-restore" && selected != "invalid-transform" && selected != "physics2d" && selected != "edit-preview" && selected != "scale")
+        selected != "mode-restore" && selected != "invalid-transform" && selected != "physics2d" && selected != "edit-preview" &&
+        selected != "scale" && selected != "authoring")
     {
-        std::cerr << "Usage: Physics3DSceneSmoke [all|lifecycle|entity-reuse|fixed-step|mode-restore|invalid-transform|physics2d|edit-preview|scale]\n";
+        std::cerr << "Usage: Physics3DSceneSmoke [all|lifecycle|entity-reuse|fixed-step|mode-restore|invalid-transform|"
+                     "physics2d|edit-preview|scale|authoring]\n";
         return 2;
     }
     // The runner selects an F:/AiluEngine/TestArtifacts task directory as its working directory before LogMgr creates its log.
@@ -1055,6 +1171,7 @@ int main(int argc, char **argv)
         run("mode-restore", [&] { ModeRestore(runtime); });
         run("invalid-transform", [&] { InvalidTransform(runtime); });
         run("physics2d", Physics2DRegression);
+        run("authoring", [&] { Authoring(runtime); });
         run("edit-preview", [&] { EditPreview(runtime); });
         run("scale", [&] { ScaleGeometry(runtime); ScaleDynamics(runtime); ScaleInvalid(runtime); });
         Require(runtime.Shutdown(), "Physics runtime Shutdown");

@@ -3,6 +3,7 @@
 #include "Assets/Asset.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Automation/AutomationSceneCommands.h"
+#include "Automation/AutomationPhysicsService.h"
 #include "Scene/Scene.h"
 
 #include <format>
@@ -341,6 +342,10 @@ namespace Ailu
                 _executed.emplace_back(std::move(command));
                 _pending_undo.push_back(true);
             }
+
+            const auto validation = AutomationPhysicsService::ValidateTransaction(*scene, _transaction, _temp_results);
+            if (!validation._success)
+                return rollback({false, validation._error._code, validation._error._message, validation._error._details});
 
             // The whole transaction counts as a single edit revision.
             if (scene->EditRevision() != start_edit)

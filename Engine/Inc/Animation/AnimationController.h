@@ -4,6 +4,7 @@
 
 #include "Animation/AnimationEvaluation.h"
 #include "Animation/AnimationInstance.h"
+#include "Animation/AnimationRuntimeSnapshot.h"
 #include "Framework/Core/Containers/Map.h"
 
 namespace Ailu
@@ -23,12 +24,14 @@ namespace Ailu
         void ClearBlendSpaces() { _blend_spaces.clear(); }
 
         void Update(AnimationInstance &instance, f32 delta_time) const;
+        void Update(AnimationInstance &instance, f32 delta_time, AnimationControllerObservation *observation) const;
         AnimationEvaluation Evaluate(const AnimationInstance &instance) const;
 
     private:
-        bool CheckTransition(const AnimationInstance &instance, const AnimationTransition &transition) const;
+        bool CheckTransition(const AnimationInstance &instance, const AnimationTransition &transition,
+                             AnimationTransitionObservation *observation = nullptr, u32 *condition_budget = nullptr) const;
         bool CheckCondition(const AnimationInstance &instance, const AnimationCondition &condition) const;
-        bool TryStartTransition(AnimationInstance &instance, u16 transition_index) const;
+        bool TryStartTransition(AnimationInstance &instance, u16 transition_index, AnimationControllerObservation *observation) const;
         void ConsumeTriggers(AnimationInstance &instance, const AnimationTransition &transition) const;
         void AddStateSample(const AnimationInstance &instance, u16 state_index, f32 weight, f32 state_time,
                             f32 previous_state_time, f32 motion_duration, AnimationEvaluation &evaluation) const;

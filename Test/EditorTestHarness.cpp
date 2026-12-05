@@ -5,6 +5,10 @@
 #include "GpuMemoryAllocatorBaselineProbe.h"
 #include "Physics3DDeliveryRun.h"
 #include "VfxPreviewLifecycleSmoke.h"
+#include "AnimationEditorLifecycleSmoke.h"
+#include "Framework/Common/Log.h"
+
+#include <exception>
 
 namespace Ailu::Editor
 {
@@ -18,6 +22,10 @@ namespace Ailu::Editor
         bool _e2e_passed = true;
         bool _physics_passed = true;
         bool _vfx_preview_lifecycle_passed = true;
+        EditorApp *_app = nullptr;
+        Delegate<>::Handle _animation_editor_handle = Delegate<>::kInvalidHandle;
+        bool _animation_editor_finished = false;
+        bool _animation_editor_passed = false;
     };
 
     EditorTestHarness::EditorTestHarness(EditorApp &app, Options options) : _impl(std::make_unique<Impl>())
@@ -28,6 +36,29 @@ namespace Ailu::Editor
         if (config._vfx_preview_lifecycle_output)
             _impl->_vfx_preview_lifecycle =
                 std::make_unique<Tests::VfxPreviewLifecycleSmoke::ApplicationRun>(app, *config._vfx_preview_lifecycle_output);
+        if (config._animation_editor_lifecycle_output)
+        {
+            _impl->_app = &app;
+            _impl->_animation_editor_handle = app._after_update.Subscribe([this, &app]
+            {
+                if (_impl->_animation_editor_finished)
+                    return;
+                _impl->_animation_editor_finished = true;
+                // The fixture changes editor-owned snapshots, never advances Scene/render itself.
+                app.WaitForPendingRenderFrame();
+                try
+                {
+                    _impl->_animation_editor_passed =
+                        Tests::AnimationEditorLifecycleSmoke::Run(app, *_impl->_options._animation_editor_lifecycle_output,
+                                                                 *_impl->_options._animation_editor_project);
+                }
+                catch (const std::exception &error)
+                {
+                    LOG_ERROR("Animation editor lifecycle fixture failed: {}", error.what());
+                }
+                app.RequestExit();
+            });
+        }
         if (!config._e2e_output) return;
         if (!config._background) Tests::E2eFrameCapture::AwaitForeground(app, config._e2e_output->parent_path() / "ready.json");
         auto &controller = app.GetSceneCameraController();
@@ -51,11 +82,20 @@ namespace Ailu::Editor
             }, std::move(render_cpu_config), config._background);
     }
 
-    EditorTestHarness::~EditorTestHarness() = default;
+    EditorTestHarness::~EditorTestHarness()
+    {
+        if (_impl->_app != nullptr && _impl->_animation_editor_handle != Delegate<>::kInvalidHandle)
+            _impl->_app->_after_update.Unsubscribe(_impl->_animation_editor_handle);
+    }
 
     void EditorTestHarness::FinishCapture()
     {
         const auto &config = _impl->_options;
+        if (_impl->_app != nullptr && _impl->_animation_editor_handle != Delegate<>::kInvalidHandle)
+        {
+            _impl->_app->_after_update.Unsubscribe(_impl->_animation_editor_handle);
+            _impl->_animation_editor_handle = Delegate<>::kInvalidHandle;
+        }
         _impl->_physics_passed = !config._physics_output ||
             (_impl->_physics->Passed() && Tests::E2eFrameCapture::CaptureScene(*config._physics_output / "final-frame"));
         _impl->_physics.reset();
@@ -89,6 +129,8 @@ namespace Ailu::Editor
             std::ofstream(*_impl->_options._physics_output / "lifecycle.json") << "{\"natural_exit\":true,\"sdk_allocations\":" << allocations
                 << ",\"sdk_errors\":" << errors << ",\"passed\":" << (_impl->_physics_passed ? "true" : "false") << "}\n";
         }
-        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed;
+        const bool animation_passed = !_impl->_options._animation_editor_lifecycle_output ||
+            (_impl->_animation_editor_finished && _impl->_animation_editor_passed);
+        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed && animation_passed;
     }
 }
