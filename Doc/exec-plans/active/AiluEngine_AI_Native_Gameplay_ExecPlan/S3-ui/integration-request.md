@@ -265,3 +265,14 @@ Shared ViewCapture already distinguishes application/render frame from layout_fr
 No shared-call signatures, serialization fields or Renderer/RHI were changed. Integration owns the eventual long-term architecture documentation:
 record stable layout-version tokens, independently current prepared/render/readback frames, and explicit persistent ui.inspect owner outside-run.
 Run Snapshot(null) remains not_ready; it does not broaden into persistent/global selection.
+
+### S3-IR-006 · actual RuntimeScene revision projection
+
+APPROVED by Integration3dc989183eab46281b650881d3207f2a3168f3a9, exact committed approved-glue/S3-IR-006.patch.
+SHA256 d6e473a1efe5b837c225acae064e205039cda955a0888ebc36156306ea66376d; applied once after exact before hash validation.
+Only shared Editor/Src/Automation/AutomationGameplayService.cpp; raw a42fd6d549886558fc29a29532f48da4ff01379d496f8c04e75c25170cc5c73b
+becomes d5aabc5969af66d75ff2f4b376d17720ca2ce0638cc9eb15a077b8084f137aa6. Existing19paths, now8patches. Excluded from domain commit.
+BuildStatus/snapshot and generic value_within(scene_revision) use valid actual RuntimeScene revision, historical status remains when inactive.
+Domain AssertOne independently checks actual Scene revision. Same-step real public Lua callback/public snapshot/assert regression PASS in
+manifest.tests/m2-review-public-20261205-01/report.json, native revision/DownScene/capture regressions PASS32; necessary Editor/smoke Debug PASS.
+Provenance approved-glue/S3-IR-006-provenance.json. This closes owner validation of IR006; final independent review remains Integration-owned.

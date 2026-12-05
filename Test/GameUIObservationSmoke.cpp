@@ -257,7 +257,8 @@ namespace
     {
         const auto &status = session.Status();
         return {{"type", AutomationValue(type)}, {"run_id", AutomationValue(status._run_id)}, {"scene_guid", AutomationValue(status._scene_guid)},
-            {"scene_revision", AutomationValue(status._scene_revision)}, {"step_index", AutomationValue(status._step_index)},
+            {"scene_revision", AutomationValue(session.RuntimeScene() != nullptr ? session.RuntimeScene()->EditRevision() : status._scene_revision)},
+            {"step_index", AutomationValue(status._step_index)},
             {"widget_handle", AutomationValue(AutomationObject{{"index", AutomationValue(handle._index)},
                 {"generation", AutomationValue(handle._generation)}})}};
     }
@@ -265,10 +266,11 @@ namespace
 
 int main(int argc, char **argv)
 {
-    if (argc != 2)
+    if ((argc != 2 && argc != 3) || (argc == 3 && String(argv[2]) != "--review-regressions-only"))
     {
         return 2;
     }
+    const bool review_regressions_only = argc == 3;
     const auto root = fs::absolute(argv[1]);
     if (!root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") || fs::exists(root))
     {
@@ -325,7 +327,10 @@ int main(int argc, char **argv)
         automation.Initialize();
         AutomationUIService::Register(automation.Registry(), &session);
         Render::Camera::sCurrent = Render::Camera::sMain = &camera;
-        CheckPreview(automation, *created._asset);
+        if (!review_regressions_only)
+        {
+            CheckPreview(automation, *created._asset);
+        }
         GameplayRunConfig config;
         config._run_id = "ui-observation-native";
         config._scene_guid = scene->AssetGuid().ToString();
@@ -336,85 +341,97 @@ int main(int argc, char **argv)
         auto *service = UI::GameUIService::Get();
         const auto hud = service->GetSceneHudHandle();
         Check(hud.IsValid(), "actual runtime Scene HUD is instantiated");
-        UI::GameUIObservationRequest query;
-        query._scene = session.RuntimeScene();
-        query._has_widget_whitelist = true;
-        query._widget_handles = {hud};
-        const auto before_layout = service->Inspect(query);
-        Check(!before_layout._widgets[0]._tree._layout._ready, "a completed gameplay start does not manufacture UI layout readiness");
-        for (u32 index = 0u; index < 3u; ++index)
-        {
-            app.Frame();
-        }
-        auto observed = service->Inspect(query);
-        Check(observed._available && observed._widgets.size() == 1u && observed._widgets[0]._tree._layout._ready,
-              "natural Application frames complete real UI layout");
-        const auto stable_stamp = observed._widgets[0]._tree._layout;
-        app.Frame();
-        const auto repeated_stamp = service->GetWidget(hud)->CompletedLayout();
-        Check(repeated_stamp._ready && repeated_stamp._revision == stable_stamp._revision &&
-            repeated_stamp._frame_index == stable_stamp._frame_index,
-            "unchanged natural frames preserve the exact layout version token");
-        Check(observed._widgets[0]._has_origin_revision && observed._widgets[0]._origin_asset_revision == created._asset->GetRevision(),
-              "runtime metadata retains origin asset publication identity");
         const auto action = service->FindElementHandleByName(hud, "ActionButton");
-        const auto label = service->FindElementHandleByName(hud, "StatusLabel");
-        Check(action.IsValid() && label.IsValid(), "real runtime elements keep authored GUIDs");
-        const auto handle_value = [](UI::GameUIHandle handle)
+        if (!review_regressions_only)
         {
-            return AutomationValue(AutomationObject{{"index", AutomationValue(handle._index)}, {"generation", AutomationValue(handle._generation)}});
-        };
-        const auto persistent = service->CreateWidget(authored, UI::EGameUIOwnership::kPersistent, UI::EGameUILayer::kHud);
-        Check(persistent.IsValid(), "explicit persistent owner fixture creates an independent instance");
-        const auto persistent_inspect = Invoke(automation, "ui.inspect", {{"owner", AutomationValue("persistent")},
-            {"widget_handle", handle_value(persistent)}});
-        Check(persistent_inspect._success && persistent_inspect._data.AsObject().at("widgets").AsArray().size() == 1u &&
-            persistent_inspect._data.AsObject().at("widgets").AsArray()[0].AsObject().at("ownership").AsString() == "persistent",
-            "explicit persistent public inspection resolves the actual owner");
-        Check(!Invoke(automation, "ui.inspect", {{"owner", AutomationValue("scene")}, {"widget_handle", handle_value(persistent)}})._success &&
-            !Invoke(automation, "ui.inspect", {{"owner", AutomationValue("persistent")}, {"widget_handle", handle_value(hud)}})._success,
-            "scene and persistent selectors never broaden across owner boundaries");
-        Check(!Invoke(automation, "ui.inspect", {{"owner", AutomationValue("any")}})._success,
-              "unsupported UI inspection owner is rejected");
-        EditorAutomationContext snapshot_context;
-        const auto null_snapshot = AutomationUIService::Snapshot(snapshot_context, {}, nullptr);
-        Check(null_snapshot._success && !null_snapshot._data.AsObject().at("available").AsBool(),
-              "trusted Snapshot null Scene never falls back to persistent global observation");
-        for (const AutomationObject invalid : {
-            AutomationObject{{"max_items", AutomationValue(0u)}}, AutomationObject{{"max_items", AutomationValue(129u)}},
-            AutomationObject{{"max_elements", AutomationValue(1025u)}},
-            AutomationObject{{"widget_handles", AutomationValue(AutomationArray{handle_value(hud), handle_value(hud)})}},
-            AutomationObject{{"widget_handles", AutomationValue(AutomationArray{AutomationValue(AutomationObject{{"index", AutomationValue(0u)}})})}},
-            AutomationObject{{"widget_handles", AutomationValue(AutomationArray(129u, handle_value(hud)))}}})
-        {
-            Check(!AutomationUIService::Snapshot(snapshot_context, invalid, session.RuntimeScene())._success,
-                  "malformed/duplicate/oversized selectors fail instead of broadening the native snapshot");
-        }
-        const auto empty_snapshot = AutomationUIService::Snapshot(snapshot_context,
-            {{"widget_handles", AutomationValue(AutomationArray{})}}, session.RuntimeScene());
-        Check(empty_snapshot._success && empty_snapshot._data.AsObject().at("widgets").AsArray().empty(),
-              "empty full-handle whitelist selects no Widgets");
-        Check(service->DestroyWidget(persistent), "persistent owner fixture explicitly releases its instance");
-        const auto peer = service->CreateWidget(authored, UI::EGameUIOwnership::kScene, UI::EGameUILayer::kHud);
-        Check(peer.IsValid() && peer != hud, "a second instance is an independent full-generation identity");
-        Check(service->SetText(peer, label._element, "PeerOnly") && authored->Root()->FindChildByGuid(label._element)->As<UI::Text>()->GetText() == "Ready",
-              "runtime edits preserve source and the other instance");
-        query._widget_handles = {peer};
-        const auto peer_pending = service->Inspect(query);
-        Check(!peer_pending._widgets[0]._tree._layout._ready &&
-            std::any_of(peer_pending._widgets[0]._tree._elements.begin(), peer_pending._widgets[0]._tree._elements.end(),
-                [](const auto &element) { return element._text == "PeerOnly" && !element._geometry_available; }),
-            "pending real runtime layout exposes current semantics with no stale rect");
-        Check(service->DestroyWidget(peer), "real peer destroy succeeds");
-        Check(service->Inspect(query)._reason == "invalid_handle", "destroyed full-generation selector rejects explicitly");
-        const auto replacement = service->CreateWidget(authored);
-        Check(replacement._index == peer._index && replacement._generation != peer._generation && service->GetWidget(peer) == nullptr,
-              "slot reuse never redirects the old generation");
-        service->DestroyWidget(replacement);
-        query._widget_handles = {hud};
-        for (u32 index = 0u; index < 2u; ++index)
-        {
+            UI::GameUIObservationRequest query;
+            query._scene = session.RuntimeScene();
+            query._has_widget_whitelist = true;
+            query._widget_handles = {hud};
+            const auto before_layout = service->Inspect(query);
+            Check(!before_layout._widgets[0]._tree._layout._ready, "a completed gameplay start does not manufacture UI layout readiness");
+            for (u32 index = 0u; index < 3u; ++index)
+            {
+                app.Frame();
+            }
+            auto observed = service->Inspect(query);
+            Check(observed._available && observed._widgets.size() == 1u && observed._widgets[0]._tree._layout._ready,
+                  "natural Application frames complete real UI layout");
+            const auto stable_stamp = observed._widgets[0]._tree._layout;
             app.Frame();
+            const auto repeated_stamp = service->GetWidget(hud)->CompletedLayout();
+            Check(repeated_stamp._ready && repeated_stamp._revision == stable_stamp._revision &&
+                repeated_stamp._frame_index == stable_stamp._frame_index,
+                "unchanged natural frames preserve the exact layout version token");
+            Check(observed._widgets[0]._has_origin_revision && observed._widgets[0]._origin_asset_revision == created._asset->GetRevision(),
+                  "runtime metadata retains origin asset publication identity");
+            const auto label = service->FindElementHandleByName(hud, "StatusLabel");
+            Check(action.IsValid() && label.IsValid(), "real runtime elements keep authored GUIDs");
+            const auto handle_value = [](UI::GameUIHandle handle)
+            {
+                return AutomationValue(AutomationObject{{"index", AutomationValue(handle._index)}, {"generation", AutomationValue(handle._generation)}});
+            };
+            const auto persistent = service->CreateWidget(authored, UI::EGameUIOwnership::kPersistent, UI::EGameUILayer::kHud);
+            Check(persistent.IsValid(), "explicit persistent owner fixture creates an independent instance");
+            const auto persistent_inspect = Invoke(automation, "ui.inspect", {{"owner", AutomationValue("persistent")},
+                {"widget_handle", handle_value(persistent)}});
+            Check(persistent_inspect._success && persistent_inspect._data.AsObject().at("widgets").AsArray().size() == 1u &&
+                persistent_inspect._data.AsObject().at("widgets").AsArray()[0].AsObject().at("ownership").AsString() == "persistent",
+                "explicit persistent public inspection resolves the actual owner");
+            Check(!Invoke(automation, "ui.inspect", {{"owner", AutomationValue("scene")}, {"widget_handle", handle_value(persistent)}})._success &&
+                !Invoke(automation, "ui.inspect", {{"owner", AutomationValue("persistent")}, {"widget_handle", handle_value(hud)}})._success,
+                "scene and persistent selectors never broaden across owner boundaries");
+            Check(!Invoke(automation, "ui.inspect", {{"owner", AutomationValue("any")}})._success,
+                  "unsupported UI inspection owner is rejected");
+            EditorAutomationContext snapshot_context;
+            const auto null_snapshot = AutomationUIService::Snapshot(snapshot_context, {}, nullptr);
+            Check(null_snapshot._success && !null_snapshot._data.AsObject().at("available").AsBool(),
+                  "trusted Snapshot null Scene never falls back to persistent global observation");
+            for (const AutomationObject invalid : {
+                AutomationObject{{"max_items", AutomationValue(0u)}}, AutomationObject{{"max_items", AutomationValue(129u)}},
+                AutomationObject{{"max_elements", AutomationValue(1025u)}},
+                AutomationObject{{"widget_handles", AutomationValue(AutomationArray{handle_value(hud), handle_value(hud)})}},
+                AutomationObject{{"widget_handles", AutomationValue(AutomationArray{AutomationValue(AutomationObject{{"index", AutomationValue(0u)}})})}},
+                AutomationObject{{"widget_handles", AutomationValue(AutomationArray(129u, handle_value(hud)))}}})
+            {
+                Check(!AutomationUIService::Snapshot(snapshot_context, invalid, session.RuntimeScene())._success,
+                      "malformed/duplicate/oversized selectors fail instead of broadening the native snapshot");
+            }
+            const auto empty_snapshot = AutomationUIService::Snapshot(snapshot_context,
+                {{"widget_handles", AutomationValue(AutomationArray{})}}, session.RuntimeScene());
+            Check(empty_snapshot._success && empty_snapshot._data.AsObject().at("widgets").AsArray().empty(),
+                  "empty full-handle whitelist selects no Widgets");
+            Check(service->DestroyWidget(persistent), "persistent owner fixture explicitly releases its instance");
+            const auto peer = service->CreateWidget(authored, UI::EGameUIOwnership::kScene, UI::EGameUILayer::kHud);
+            Check(peer.IsValid() && peer != hud, "a second instance is an independent full-generation identity");
+            Check(service->SetText(peer, label._element, "PeerOnly") && authored->Root()->FindChildByGuid(label._element)->As<UI::Text>()->GetText() == "Ready",
+                  "runtime edits preserve source and the other instance");
+            query._widget_handles = {peer};
+            const auto peer_pending = service->Inspect(query);
+            Check(!peer_pending._widgets[0]._tree._layout._ready &&
+                std::any_of(peer_pending._widgets[0]._tree._elements.begin(), peer_pending._widgets[0]._tree._elements.end(),
+                    [](const auto &element) { return element._text == "PeerOnly" && !element._geometry_available; }),
+                "pending real runtime layout exposes current semantics with no stale rect");
+            Check(service->DestroyWidget(peer), "real peer destroy succeeds");
+            Check(service->Inspect(query)._reason == "invalid_handle", "destroyed full-generation selector rejects explicitly");
+            const auto replacement = service->CreateWidget(authored);
+            Check(replacement._index == peer._index && replacement._generation != peer._generation && service->GetWidget(peer) == nullptr,
+                  "slot reuse never redirects the old generation");
+            service->DestroyWidget(replacement);
+            query._widget_handles = {hud};
+            for (u32 index = 0u; index < 2u; ++index)
+            {
+                app.Frame();
+            }
+        }
+        else
+        {
+            for (u32 index = 0u; index < 3u; ++index)
+            {
+                app.Frame();
+            }
+            Check(action.IsValid() && service->GetWidget(hud)->CompletedLayout()._ready,
+                  "review regression setup completes the actual HUD layout before routed input");
         }
         const auto script_path = root / "project/Assets/Scripts/ObservationProbe.lua";
         fs::create_directories(script_path.parent_path());
@@ -444,7 +461,19 @@ return Probe
         session.Tick();
         auto clicks = service->GetButtonClickView(action);
         u32 callback_count = 0u;
-        const auto click_token = clicks.Subscribe([&]() { ++callback_count; });
+        bool callback_edited_scene = false;
+        auto pre_click_identity = Assertion(session, hud, "ui_widget_visible");
+        pre_click_identity.emplace("visible", AutomationValue(true));
+        const u64 pre_click_revision = runtime_scene->EditRevision(), pre_click_step = session.CurrentStep();
+        const auto click_token = clicks.Subscribe([&]()
+        {
+            ++callback_count;
+            if (!callback_edited_scene)
+            {
+                runtime_scene->AddObject("NativeUICallbackRevisionProbe");
+                callback_edited_scene = true;
+            }
+        });
         UI::GameUIInteractionRequest input;
         input._target = action;
         input._action = "pointer_click";
@@ -453,135 +482,157 @@ return Probe
         Check(click._applied && click._clicked && callback_count == 1u &&
             ScriptSystem::Get().GetGlobalInt("ui_observation_lua_clicks", -1) == 1 && UI::UIManager::Get()->_capture_target == nullptr,
               "semantic click traverses actual hit-test/down/up/capture and invokes its native channel once");
-        Check(std::any_of(session.Events().begin(), session.Events().end(), [&](const auto &event)
-            { return event._domain == "ui" && event._ui_event.has_value() && event._ui_event->_source._widget == hud; }),
-            "opt-in run observes actual native UI events in its single event queue");
-        auto assertion = Assertion(session, hud, "ui_event_occurred");
-        assertion.emplace("element_guid", AutomationValue(action._element.ToString()));
-        assertion.emplace("event_type", AutomationValue("click"));
-        assertion.emplace("after_sequence", AutomationValue(0u));
-        assertion.emplace("receipt_id", AutomationValue(std::to_string(click._receipt_id)));
+        EditorAutomationContext revision_context;
+        Check(callback_edited_scene && runtime_scene->EditRevision() > pre_click_revision && session.CurrentStep() == pre_click_step,
+              "real Button callback creates an entity and changes the Scene revision without advancing a fixed step");
+        const auto stale_scene_assertion = AutomationUIService::AssertOne(revision_context, pre_click_identity, session);
+        Check(!stale_scene_assertion._success && stale_scene_assertion._error._code == "run_identity_conflict",
+              "UI assertion rejects a Scene revision invalidated synchronously by its real click callback");
+        GameplayRunSnapshot after_click_snapshot;
+        Check(session.Snapshot(after_click_snapshot, 8u, {}, 8u, error) &&
+            after_click_snapshot._status._scene_revision == runtime_scene->EditRevision() &&
+            after_click_snapshot._status._step_index == pre_click_step,
+            "native snapshot reports actual current runtime Scene revision at the unchanged fixed step");
+        auto current_scene_assertion = pre_click_identity;
+        current_scene_assertion["scene_revision"] = AutomationValue(after_click_snapshot._status._scene_revision);
+        const auto current_scene_asserted = AutomationUIService::AssertOne(revision_context, current_scene_assertion, session);
+        Check(current_scene_asserted._success && current_scene_asserted._data.AsObject().at("passed").AsBool(),
+              "UI assertion accepts the actual post-callback snapshot Scene revision");
         EditorAutomationContext context;
-        const auto event_asserted = AutomationUIService::AssertOne(context, assertion, session);
-        Check(event_asserted._success && event_asserted._data.AsObject().at("passed").AsBool(), "actual receipt/handle/GUID event assertion succeeds");
-        auto stale_assertion = assertion;
-        stale_assertion["step_index"] = AutomationValue(session.CurrentStep() + 1u);
-        Check(!AutomationUIService::AssertOne(context, stale_assertion, session)._success, "stale assertion step identity rejects");
-        service->FindElement(hud, action._element)->SetInteractiveEnabled(false);
-        input._expected_layout_revision = service->GetWidget(hud)->CompletedLayout()._revision;
-        const auto disabled = service->Interact(input);
-        Check(!disabled._applied && callback_count == 1u && ScriptSystem::Get().GetGlobalInt("ui_observation_lua_clicks", -1) == 1,
-              "disabled actual Button does not receive a fabricated click");
-        service->FindElement(hud, action._element)->SetInteractiveEnabled(true);
-        const auto popup = service->CreateWidget(authored, UI::EGameUIOwnership::kScene, UI::EGameUILayer::kPopup);
-        for (u32 index = 0u; index < 2u; ++index)
+        if (!review_regressions_only)
         {
-            app.Frame();
+            Check(std::any_of(session.Events().begin(), session.Events().end(), [&](const auto &event)
+                { return event._domain == "ui" && event._ui_event.has_value() && event._ui_event->_source._widget == hud; }),
+                "opt-in run observes actual native UI events in its single event queue");
+            auto assertion = Assertion(session, hud, "ui_event_occurred");
+            assertion.emplace("element_guid", AutomationValue(action._element.ToString()));
+            assertion.emplace("event_type", AutomationValue("click"));
+            assertion.emplace("after_sequence", AutomationValue(0u));
+            assertion.emplace("receipt_id", AutomationValue(std::to_string(click._receipt_id)));
+            const auto event_asserted = AutomationUIService::AssertOne(context, assertion, session);
+            Check(event_asserted._success && event_asserted._data.AsObject().at("passed").AsBool(), "actual receipt/handle/GUID event assertion succeeds");
+            auto stale_assertion = assertion;
+            stale_assertion["step_index"] = AutomationValue(session.CurrentStep() + 1u);
+            Check(!AutomationUIService::AssertOne(context, stale_assertion, session)._success, "stale assertion step identity rejects");
+            service->FindElement(hud, action._element)->SetInteractiveEnabled(false);
+            input._expected_layout_revision = service->GetWidget(hud)->CompletedLayout()._revision;
+            const auto disabled = service->Interact(input);
+            Check(!disabled._applied && callback_count == 1u && ScriptSystem::Get().GetGlobalInt("ui_observation_lua_clicks", -1) == 1,
+                  "disabled actual Button does not receive a fabricated click");
+            service->FindElement(hud, action._element)->SetInteractiveEnabled(true);
+            const auto popup = service->CreateWidget(authored, UI::EGameUIOwnership::kScene, UI::EGameUILayer::kPopup);
+            for (u32 index = 0u; index < 2u; ++index)
+            {
+                app.Frame();
+            }
+            input._expected_layout_revision = service->GetWidget(hud)->CompletedLayout()._revision;
+            Check(service->IsGameplayInputBlocked() && !service->Interact(input)._applied && callback_count == 1u &&
+                ScriptSystem::Get().GetGlobalInt("ui_observation_lua_clicks", -1) == 1,
+                  "top popup blocks gameplay and prevents clicking the covered HUD Button");
+            const auto popup_action = service->FindElementHandleByName(popup, "ActionButton");
+            Check(service->FocusElement(popup, popup_action._element), "semantic focus is labeled and uses the native focus scope");
+            Check(service->HandleKeyPressed(EKey::kTAB, app.GetWindowPtr()), "keyboard path navigates through the actual UI key router");
+            Check(service->GetFocusedGameElement() == service->FindElementByName(popup, "SecondButton"), "keyboard navigation changes actual focus");
+            auto &inputs = app.GetInputSystem();
+            auto *gamepad = dynamic_cast<GamepadDevice *>(inputs.FindDeviceByType(EInputDeviceType::kGamepad));
+            Check(gamepad != nullptr, "actual registered gamepad device supports deterministic simulation");
+            const bool polling = inputs.IsDevicePollingEnabled();
+            inputs.SetDevicePollingEnabled(true);
+            gamepad->SetSimulatedEnabled(true);
+            gamepad->SetSimulatedButton(EGamepadControl::kDpadLeft, true);
+            inputs.Update(1.0f / 60.0f);
+            service->TickNavigation(1.0f / 60.0f);
+            Check(service->GetFocusedGameElement() == service->FindElement(popup, popup_action._element),
+                  "simulated gamepad uses device poll/action map/native navigation rather than direct delegate input");
+            gamepad->ClearSimulatedState();
+            gamepad->SetSimulatedEnabled(false);
+            inputs.SetDevicePollingEnabled(polling);
+            auto cancel = service->GetWidgetCancelView(popup);
+            const auto cancel_token = cancel.Subscribe([service, popup]() { service->DestroyWidget(popup); });
+            Check(service->CancelActive() && !service->IsGameplayInputBlocked(), "native cancel destroys popup and restores gameplay routing");
+            cancel.Unsubscribe(cancel_token);
+            UI::UIEvent empty{};
+            empty._type = UI::UIEvent::EType::kMouseDown;
+            empty._key_code = EKey::kLBUTTON;
+            empty._mouse_position = {318.0f, 178.0f};
+            Check(!service->HandleMouseEvent(empty, app.GetWindowPtr(), false, nullptr), "nonblocking HUD empty area passes through input route");
+            Check(service->FocusElement(hud, action._element), "actual native focus selects the HUD scope for submit events");
+            u32 submitted = 0u;
+            for (u32 index = 0u; index < 140u; ++index)
+            {
+                submitted += service->SubmitFocused() ? 1u : 0u;
+            }
+            Check(submitted == 140u && session.EventsTruncated() && session.Events().size() == 128u,
+                  "140 real native submissions retain earliest128 and report drop-new loss");
+            const u64 first_sequence = session.Events().front()._sequence, last_sequence = session.Events().back()._sequence;
+            Check(std::is_sorted(session.Events().begin(), session.Events().end(), [](const auto &first, const auto &second)
+                { return first._sequence < second._sequence; }), "retained native event sequences are monotonic");
+            Check(service->SubmitFocused() && session.Events().front()._sequence == first_sequence && session.Events().back()._sequence == last_sequence,
+                  "later real UI emission does not overwrite the earliest bounded queue");
+            Check(!AutomationUIService::AssertOne(context, assertion, session)._success, "UI event assertion rejects a truncated observation queue");
         }
-        input._expected_layout_revision = service->GetWidget(hud)->CompletedLayout()._revision;
-        Check(service->IsGameplayInputBlocked() && !service->Interact(input)._applied && callback_count == 1u &&
-            ScriptSystem::Get().GetGlobalInt("ui_observation_lua_clicks", -1) == 1,
-              "top popup blocks gameplay and prevents clicking the covered HUD Button");
-        const auto popup_action = service->FindElementHandleByName(popup, "ActionButton");
-        Check(service->FocusElement(popup, popup_action._element), "semantic focus is labeled and uses the native focus scope");
-        Check(service->HandleKeyPressed(EKey::kTAB, app.GetWindowPtr()), "keyboard path navigates through the actual UI key router");
-        Check(service->GetFocusedGameElement() == service->FindElementByName(popup, "SecondButton"), "keyboard navigation changes actual focus");
-        auto &inputs = app.GetInputSystem();
-        auto *gamepad = dynamic_cast<GamepadDevice *>(inputs.FindDeviceByType(EInputDeviceType::kGamepad));
-        Check(gamepad != nullptr, "actual registered gamepad device supports deterministic simulation");
-        const bool polling = inputs.IsDevicePollingEnabled();
-        inputs.SetDevicePollingEnabled(true);
-        gamepad->SetSimulatedEnabled(true);
-        gamepad->SetSimulatedButton(EGamepadControl::kDpadLeft, true);
-        inputs.Update(1.0f / 60.0f);
-        service->TickNavigation(1.0f / 60.0f);
-        Check(service->GetFocusedGameElement() == service->FindElement(popup, popup_action._element),
-              "simulated gamepad uses device poll/action map/native navigation rather than direct delegate input");
-        gamepad->ClearSimulatedState();
-        gamepad->SetSimulatedEnabled(false);
-        inputs.SetDevicePollingEnabled(polling);
-        auto cancel = service->GetWidgetCancelView(popup);
-        const auto cancel_token = cancel.Subscribe([service, popup]() { service->DestroyWidget(popup); });
-        Check(service->CancelActive() && !service->IsGameplayInputBlocked(), "native cancel destroys popup and restores gameplay routing");
-        cancel.Unsubscribe(cancel_token);
-        UI::UIEvent empty{};
-        empty._type = UI::UIEvent::EType::kMouseDown;
-        empty._key_code = EKey::kLBUTTON;
-        empty._mouse_position = {318.0f, 178.0f};
-        Check(!service->HandleMouseEvent(empty, app.GetWindowPtr(), false, nullptr), "nonblocking HUD empty area passes through input route");
-        Check(service->FocusElement(hud, action._element), "actual native focus selects the HUD scope for submit events");
-        u32 submitted = 0u;
-        for (u32 index = 0u; index < 140u; ++index)
-        {
-            submitted += service->SubmitFocused() ? 1u : 0u;
-        }
-        Check(submitted == 140u && session.EventsTruncated() && session.Events().size() == 128u,
-              "140 real native submissions retain earliest128 and report drop-new loss");
-        const u64 first_sequence = session.Events().front()._sequence, last_sequence = session.Events().back()._sequence;
-        Check(std::is_sorted(session.Events().begin(), session.Events().end(), [](const auto &first, const auto &second)
-            { return first._sequence < second._sequence; }), "retained native event sequences are monotonic");
-        Check(service->SubmitFocused() && session.Events().front()._sequence == first_sequence && session.Events().back()._sequence == last_sequence,
-              "later real UI emission does not overwrite the earliest bounded queue");
-        Check(!AutomationUIService::AssertOne(context, assertion, session)._success, "UI event assertion rejects a truncated observation queue");
         clicks.Unsubscribe(click_token);
         const auto runtime_lifetime = session.RuntimeScene()->LifetimeReference();
         Check(session.Stop(false, error) && !session.IsUIObservationEnabled(), "normal stop releases its UI event observer");
         service->Tick();
         Check(runtime_lifetime.expired() || runtime_lifetime.lock()->_scene == nullptr, "run actually destroys the old Scene owner");
         Check(service->GetWidget(hud) == nullptr && session.RuntimeScene() == nullptr, "stop invalidates old UI/Scene identities");
-        bool stop_during_dispatch = true, earlier_ran = false;
-        auto event_view = service->GetObservationEventView();
-        const auto earlier = event_view.Subscribe([&](const UI::GameUIObservationEvent &)
+        if (!review_regressions_only)
         {
-            if (stop_during_dispatch)
+            bool stop_during_dispatch = true, earlier_ran = false;
+            auto event_view = service->GetObservationEventView();
+            const auto earlier = event_view.Subscribe([&](const UI::GameUIObservationEvent &)
             {
-                stop_during_dispatch = false;
-                earlier_ran = true;
-                Check(session.Stop(true, error), "earlier real native UI event listener stops its run during copied dispatch");
+                if (stop_during_dispatch)
+                {
+                    stop_during_dispatch = false;
+                    earlier_ran = true;
+                    Check(session.Stop(true, error), "earlier real native UI event listener stops its run during copied dispatch");
+                }
+            });
+            config._run_id = "ui-copied-observer";
+            Check(session.Start(config, error), "fresh observed run installs its callback after the earlier real listener");
+            Render::Camera::sCurrent = Render::Camera::sMain = &camera;
+            for (u32 index = 0u; index < 2u; ++index)
+            {
+                app.Frame();
             }
-        });
-        config._run_id = "ui-copied-observer";
-        Check(session.Start(config, error), "fresh observed run installs its callback after the earlier real listener");
-        Render::Camera::sCurrent = Render::Camera::sMain = &camera;
-        for (u32 index = 0u; index < 2u; ++index)
-        {
-            app.Frame();
+            const auto copied_hud = service->GetSceneHudHandle();
+            const auto copied_button = service->FindElementHandleByName(copied_hud, "ActionButton");
+            Check(service->FocusElement(copied_hud, copied_button._element) && service->SubmitFocused(),
+                  "real submit exercises copied native observation dispatch");
+            Check(earlier_ran && !session.HasActiveRun() && !session.IsUIObservationEnabled() &&
+                std::none_of(session.Events().begin(), session.Events().end(), [](const auto &event) { return event._domain == "ui"; }),
+                "invalidated per-run weak token prevents the copied callback from recording after stop");
+            event_view.Unsubscribe(earlier);
+            service->Tick();
+            config._run_id = "ui-default-legacy";
+            config._observe_ui_events = false;
+            Check(session.Start(config, error), "default run does not opt into UI observation");
+            Render::Camera::sCurrent = Render::Camera::sMain = &camera;
+            for (u32 index = 0u; index < 2u; ++index)
+            {
+                app.Frame();
+            }
+            const auto legacy_hud = service->GetSceneHudHandle();
+            const auto legacy_button = service->FindElementHandleByName(legacy_hud, "ActionButton");
+            auto legacy_clicks = service->GetButtonClickView(legacy_button);
+            u32 legacy_calls = 0u;
+            const auto legacy_token = legacy_clicks.Subscribe([&]() { ++legacy_calls; });
+            const size_t event_count = session.Events().size();
+            Check(service->FocusElement(legacy_hud, legacy_button._element) && service->SubmitFocused() && legacy_calls == 1u,
+                  "unobserved default run still routes genuine native button input");
+            Check(!session.IsUIObservationEnabled() && session.Events().size() == event_count,
+                  "default run UI actions do not consume or change the legacy event queue");
+            auto unavailable_event = Assertion(session, legacy_hud, "ui_event_occurred");
+            unavailable_event.emplace("element_guid", AutomationValue(legacy_button._element.ToString()));
+            unavailable_event.emplace("event_type", AutomationValue("click"));
+            unavailable_event.emplace("after_sequence", AutomationValue(0u));
+            const auto not_observed = AutomationUIService::AssertOne(context, unavailable_event, session);
+            Check(!not_observed._success && not_observed._error._code == "not_ready", "event assertions never silently enable or backfill UI observation");
+            legacy_clicks.Unsubscribe(legacy_token);
+            Check(session.Stop(false, error), "default run stops and restores original owner state");
         }
-        const auto copied_hud = service->GetSceneHudHandle();
-        const auto copied_button = service->FindElementHandleByName(copied_hud, "ActionButton");
-        Check(service->FocusElement(copied_hud, copied_button._element) && service->SubmitFocused(),
-              "real submit exercises copied native observation dispatch");
-        Check(earlier_ran && !session.HasActiveRun() && !session.IsUIObservationEnabled() &&
-            std::none_of(session.Events().begin(), session.Events().end(), [](const auto &event) { return event._domain == "ui"; }),
-            "invalidated per-run weak token prevents the copied callback from recording after stop");
-        event_view.Unsubscribe(earlier);
-        service->Tick();
-        config._run_id = "ui-default-legacy";
-        config._observe_ui_events = false;
-        Check(session.Start(config, error), "default run does not opt into UI observation");
-        Render::Camera::sCurrent = Render::Camera::sMain = &camera;
-        for (u32 index = 0u; index < 2u; ++index)
-        {
-            app.Frame();
-        }
-        const auto legacy_hud = service->GetSceneHudHandle();
-        const auto legacy_button = service->FindElementHandleByName(legacy_hud, "ActionButton");
-        auto legacy_clicks = service->GetButtonClickView(legacy_button);
-        u32 legacy_calls = 0u;
-        const auto legacy_token = legacy_clicks.Subscribe([&]() { ++legacy_calls; });
-        const size_t event_count = session.Events().size();
-        Check(service->FocusElement(legacy_hud, legacy_button._element) && service->SubmitFocused() && legacy_calls == 1u,
-              "unobserved default run still routes genuine native button input");
-        Check(!session.IsUIObservationEnabled() && session.Events().size() == event_count,
-              "default run UI actions do not consume or change the legacy event queue");
-        auto unavailable_event = Assertion(session, legacy_hud, "ui_event_occurred");
-        unavailable_event.emplace("element_guid", AutomationValue(legacy_button._element.ToString()));
-        unavailable_event.emplace("event_type", AutomationValue("click"));
-        unavailable_event.emplace("after_sequence", AutomationValue(0u));
-        const auto not_observed = AutomationUIService::AssertOne(context, unavailable_event, session);
-        Check(!not_observed._success && not_observed._error._code == "not_ready", "event assertions never silently enable or backfill UI observation");
-        legacy_clicks.Unsubscribe(legacy_token);
-        Check(session.Stop(false, error), "default run stops and restores original owner state");
         app._is_playing_mode = true;
         service->Tick();
         const auto reload_hud = service->GetSceneHudHandle();
@@ -598,12 +649,109 @@ return Probe
         Asset *other_asset = resources.CreateAsset("project://Scenes/ObservationOther.almap", other_scene);
         Check(other_asset != nullptr, "scene-switch fixture creates its own registered Scene");
         other_scene->SetAssetGuid(other_asset->GetGuid());
-        Check(resources.SaveAsset(other_asset) && SceneMgr::Get().OpenScene("project://Scenes/ObservationOther.almap").get() == other_scene.get(),
-              "actual Scene handler switches the active owner");
+        Check(resources.SaveAsset(other_asset), "scene-switch fixture persists through the normal Scene handler");
+        Render::Camera::sCurrent = Render::Camera::sMain = &camera;
+        for (u32 index = 0u; index < 2u; ++index)
+        {
+            app.Frame();
+        }
+        const auto switch_button = service->FindElementHandleByName(reloaded_hud, "ActionButton");
+        auto *switch_target = service->FindElement(reloaded_hud, switch_button._element);
+        Check(switch_target != nullptr && service->GetWidget(reloaded_hud)->CompletedLayout()._ready,
+              "scene-switch regression begins with an actual completed-layout HUD Button");
+        u32 switched_up_count = 0u, switched_click_count = 0u, switched_new_click_count = 0u;
+        bool switched_in_down = false, old_alive_in_down = false;
+        auto switch_up = switch_target->OnMouseUp();
+        auto switch_clicks = service->GetButtonClickView(switch_button);
+        const auto switch_up_token = switch_up.Subscribe([&](UI::UIEvent &) { ++switched_up_count; });
+        const auto switch_click_token = switch_clicks.Subscribe([&]() { ++switched_click_count; });
+        UI::GameUIHandle switched_new_widget;
+        Delegate<>::EventView switched_new_clicks;
+        Delegate<>::Handle switched_new_click_token = 0u;
+        auto switch_down = switch_target->OnMouseDown();
+        const auto switch_down_token = switch_down.Subscribe([&](UI::UIEvent &)
+        {
+            switched_in_down = SceneMgr::Get().OpenScene("project://Scenes/ObservationOther.almap").get() == other_scene.get();
+            old_alive_in_down = service->GetWidget(reloaded_hud) != nullptr;
+            switched_new_widget = service->CreateWidget("project://UI/Observation.alasset", UI::EGameUIOwnership::kScene, UI::EGameUILayer::kHud);
+            const auto new_button = service->FindElementHandleByName(switched_new_widget, "ActionButton");
+            switched_new_clicks = service->GetButtonClickView(new_button);
+            switched_new_click_token = switched_new_clicks.Subscribe([&]() { ++switched_new_click_count; });
+        });
+        UI::GameUIInteractionRequest switch_input;
+        switch_input._target = switch_button;
+        switch_input._action = "pointer_click";
+        switch_input._expected_layout_revision = service->GetWidget(reloaded_hud)->CompletedLayout()._revision;
+        const auto switched_receipt = service->Interact(switch_input);
+        Check(switched_in_down && old_alive_in_down && service->GetWidget(reloaded_hud) != nullptr && switched_new_widget.IsValid(),
+              "real OnMouseDown switches Scene synchronously while old Widget remains alive before the next service Tick");
+        Check(!switched_receipt._clicked && switched_up_count == 0u && switched_click_count == 0u && switched_new_click_count == 0u,
+              "semantic pointer click never sends release/click to the stale HUD or redirects to a new Scene Widget");
+        Check(UI::UIManager::Get()->_capture_target == nullptr,
+              "aborted cross-Scene semantic click releases its old target mouse capture");
+        switch_down.Unsubscribe(switch_down_token);
+        switch_up.Unsubscribe(switch_up_token);
+        switch_clicks.Unsubscribe(switch_click_token);
+        switched_new_clicks.Unsubscribe(switched_new_click_token);
         service->Tick();
         stale_query._scene = other_scene.get();
         stale_query._widget_handles = {reloaded_hud};
         Check(service->Inspect(stale_query)._reason == "invalid_handle", "actual Scene switch retires the old Scene-owned Widget selector");
+        Check(SceneMgr::Get().OpenScene("project://Scenes/Observation.almap").get() == scene.get(),
+              "replacement-capture fixture returns to its actual authored Scene");
+        service->Tick();
+        Render::Camera::sCurrent = Render::Camera::sMain = &camera;
+        for (u32 index = 0u; index < 2u; ++index)
+        {
+            app.Frame();
+        }
+        const auto capture_hud = service->GetSceneHudHandle();
+        const auto capture_button = service->FindElementHandleByName(capture_hud, "ActionButton");
+        auto *capture_target = service->FindElement(capture_hud, capture_button._element);
+        Check(capture_target != nullptr && service->GetWidget(capture_hud)->CompletedLayout()._ready,
+              "replacement-capture regression starts from a fresh naturally laid-out HUD");
+        u32 capture_old_up = 0u, capture_old_click = 0u, capture_new_up = 0u, capture_new_click = 0u;
+        bool capture_scene_switched = false, capture_old_alive = false;
+        auto capture_up = capture_target->OnMouseUp();
+        auto capture_clicks = service->GetButtonClickView(capture_button);
+        const auto capture_up_token = capture_up.Subscribe([&](UI::UIEvent &) { ++capture_old_up; });
+        const auto capture_click_token = capture_clicks.Subscribe([&]() { ++capture_old_click; });
+        UI::UIElement *replacement_capture = nullptr;
+        UI::ElementEvent::EventView replacement_up;
+        UI::ElementEvent::Handle replacement_up_token = 0u;
+        Delegate<>::EventView replacement_clicks;
+        Delegate<>::Handle replacement_click_token = 0u;
+        auto capture_down = capture_target->OnMouseDown();
+        const auto capture_down_token = capture_down.Subscribe([&](UI::UIEvent &)
+        {
+            capture_scene_switched = SceneMgr::Get().OpenScene("project://Scenes/ObservationOther.almap").get() == other_scene.get();
+            capture_old_alive = service->GetWidget(capture_hud) != nullptr;
+            const auto new_widget = service->CreateWidget("project://UI/Observation.alasset", UI::EGameUIOwnership::kScene, UI::EGameUILayer::kHud);
+            const auto new_button = service->FindElementHandleByName(new_widget, "ActionButton");
+            replacement_capture = service->FindElement(new_widget, new_button._element);
+            if (replacement_capture != nullptr)
+            {
+                replacement_up = replacement_capture->OnMouseUp();
+                replacement_up_token = replacement_up.Subscribe([&](UI::UIEvent &) { ++capture_new_up; });
+            }
+            replacement_clicks = service->GetButtonClickView(new_button);
+            replacement_click_token = replacement_clicks.Subscribe([&]() { ++capture_new_click; });
+            UI::UIManager::Get()->_capture_target = replacement_capture;
+        });
+        switch_input._target = capture_button;
+        switch_input._expected_layout_revision = service->GetWidget(capture_hud)->CompletedLayout()._revision;
+        const auto capture_receipt = service->Interact(switch_input);
+        Check(capture_scene_switched && capture_old_alive && replacement_capture != nullptr &&
+            UI::UIManager::Get()->_capture_target == replacement_capture,
+            "cross-Scene down callback replacement capture survives both Widget dispatch and semantic abort cleanup");
+        Check(!capture_receipt._clicked && capture_old_up == 0u && capture_old_click == 0u && capture_new_up == 0u && capture_new_click == 0u,
+              "aborted semantic click sends no release or click to either old or replacement capture owner");
+        UI::UIManager::Get()->ClearMouseCapture();
+        capture_down.Unsubscribe(capture_down_token);
+        capture_up.Unsubscribe(capture_up_token);
+        capture_clicks.Unsubscribe(capture_click_token);
+        replacement_up.Unsubscribe(replacement_up_token);
+        replacement_clicks.Unsubscribe(replacement_click_token);
         app._is_playing_mode = false;
         service->Tick();
         Check(SceneMgr::Get().OpenScene("project://Scenes/Observation.almap").get() == scene.get(),
@@ -628,7 +776,9 @@ return Probe
     app.Finalize();
     LogMgr::Shutdown();
     std::ofstream report(root / "report.json");
-    report << "{\"passed\":" << (failure.empty() ? "true" : "false") << ",\"checks\":" << s_checks << ",\"failure\":"
+    report << "{\"passed\":" << (failure.empty() ? "true" : "false")
+           << ",\"review_regressions_only\":" << (review_regressions_only ? "true" : "false")
+           << ",\"checks\":" << s_checks << ",\"failure\":"
            << AutomationValue(failure).Dump() << ",\"visual_acceptance\":\"NOT_RUN\"}\n";
     std::cout << "GameUIObservationSmoke " << (failure.empty() ? "PASS" : "FAIL") << " (" << s_checks << " checks)" << std::endl;
     return failure.empty() ? 0 : 1;

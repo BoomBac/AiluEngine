@@ -574,10 +574,14 @@ namespace Ailu
                     e._mouse_position = local_mouse_pos;
                     e._mouse_delta = local_mouse_delta;
                     e._target = target;
+                    UIElement *capture_before_dispatch = UIManager::Get()->_capture_target;
                     event._is_handled = DispatchEvent(e);
-                    //LOG_INFO("Event stop at widget: {},event: {}", _name, e.ToString());
-                    if (!was_owned || (target != nullptr && target->GetOwningWidget() == this))
-                        UIManager::Get()->_capture_target = target;// 记录捕获目标
+                    // A callback can establish capture for another target/Scene. Do not replace that capture with the old hit.
+                    if (UIManager::Get()->_capture_target == capture_before_dispatch &&
+                        (!was_owned || (target != nullptr && target->GetOwningWidget() == this)))
+                    {
+                        UIManager::Get()->_capture_target = target;
+                    }
                 }
                 // 鼠标释放
                 else if (event._type == UIEvent::EType::kMouseUp)

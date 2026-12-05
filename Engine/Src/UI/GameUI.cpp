@@ -2553,21 +2553,45 @@ namespace Ailu::UI
                 result._reason = probe_unknown ? "not_ready" : "hit_test_unreachable";
                 return result;
             }
+            const u64 active_scene_id = active_scene != nullptr ? active_scene->ID() : 0u;
+            const auto ownership = instance->_ownership;
+            const auto *owner_scene = instance->_scene;
+            const u64 owner_scene_id = instance->_scene_instance_id;
+            UIElement *expected_capture = FindElement(result._hit._widget, result._hit._element);
+            Window *input_window = _view._window;
+            const bool from_editor_host = _view._editor_host_widget != nullptr;
             UIEvent down{};
             down._type = UIEvent::EType::kMouseDown;
             down._mouse_position = result._window_point;
             down._key_code = EKey::kLBUTTON;
-            result._consumed = HandleMouseEvent(down, _view._window, _view._editor_host_widget != nullptr, nullptr);
-            // User handlers may destroy/reload the widget or switch scenes during down. Never redirect up to a reused slot.
-            if (Find(request._target._widget) != nullptr && FindElement(request._target._widget, request._target._element) != nullptr)
+            result._consumed = HandleMouseEvent(down, input_window, from_editor_host, nullptr);
+            // Revalidate values after callbacks: the old slot can still be alive until the next scene synchronization Tick.
+            const Instance *current = Find(request._target._widget);
+            const auto *current_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            auto *manager = UIManager::Get();
+            UIElement *capture = manager != nullptr ? manager->_capture_target : nullptr;
+            const bool scene_matches = current_scene == active_scene && (current_scene == nullptr || current_scene->ID() == active_scene_id);
+            const bool target_matches = current != nullptr && current->_widget == guard && current->_ownership == ownership &&
+                current->_scene == owner_scene && current->_scene_instance_id == owner_scene_id &&
+                FindElement(request._target._widget, request._target._element) == target;
+            const bool capture_matches = capture != nullptr && capture == expected_capture && IsElementInWidgetTree(capture, guard.get());
+            if (!scene_matches || !target_matches || !capture_matches || _view._window != input_window)
             {
-                UIEvent up{};
-                up._type = UIEvent::EType::kMouseUp;
-                up._mouse_position = result._window_point;
-                up._key_code = EKey::kLBUTTON;
-                UIElement *capture = UIManager::Get() != nullptr ? UIManager::Get()->_capture_target : nullptr;
-                result._consumed = HandleMouseEvent(up, _view._window, _view._editor_host_widget != nullptr, capture) || result._consumed;
+                // Do not clear capture established for a different target/Scene by the callback.
+                if (manager != nullptr && capture_matches)
+                {
+                    capture->SetPressed(false);
+                    manager->ClearMouseCapture();
+                }
+                result._reason = !scene_matches ? "wrong_scene" : !target_matches ? "invalid_handle" : "mouse_capture_changed";
+                result._blocking = IsGameplayInputBlocked();
+                return result;
             }
+            UIEvent up{};
+            up._type = UIEvent::EType::kMouseUp;
+            up._mouse_position = result._window_point;
+            up._key_code = EKey::kLBUTTON;
+            result._consumed = HandleMouseEvent(up, input_window, from_editor_host, capture) || result._consumed;
             result._applied = result._consumed;
         }
         else if (request._action == "focus")

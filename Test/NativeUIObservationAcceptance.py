@@ -8,6 +8,7 @@ import argparse
 import base64
 import copy
 import hashlib
+import io
 import json
 import os
 import queue
@@ -466,6 +467,195 @@ def PreviewLifecycle(rpc, identity, report, output, artifact_root):
         SaveJson(output / 'report.json', report)
 
 
+def CaptureReadBudget(rpc, identity, report, output, artifact_root):
+    from PIL import Image
+    limit = 16 * 1024 * 1024  # Existing AutomationPipeServer payload limit, independent of the caller's raw-file max_bytes.
+    result = dict(result='FAIL', scope='CaptureRead file response boundary; lossless fixture re-encoding is not native writer or visual acceptance')
+    report['capture_read_budget'] = result
+    def CaptureAt(width, height):
+        preview = rpc.Call('ui.preview', dict(asset_guid=identity['asset_guid'],
+                                            profile=dict(width=width, height=height, scale_mode='letterbox', dpi=1.0)))
+        preview_id = preview['preview_id']
+        try:
+            ready = ReadyPreview(rpc, preview_id)
+            request = rpc.Call('ui.preview_capture', dict(preview_id=preview_id, expected_asset_revision=ready['asset_revision'],
+                                                        expected_layout_revision=ready['layout']['layout_revision'], max_elements=1024))
+            def Completed():
+                capture = rpc.Call('ui.preview_capture_status', dict(capture_id=request['capture_id']))
+                assert capture['state'] not in ('cancelled', 'failed'), capture
+                return capture if capture['state'] == 'completed' else None
+            completed = Wait(Completed, 'budget fixture native capture', 60)
+            assert len(completed['files']) == 1, completed
+            path = Path(completed['files'][0]).resolve()
+            assert path.is_relative_to(artifact_root.resolve()) and path.is_file(), path
+            return preview_id, completed, path
+        except Exception:
+            rpc.Call('ui.preview_close', dict(preview_id=preview_id))
+            raise
+    preview_id, captured, path = CaptureAt(2048, 1664)
+    original = path.read_bytes()
+    original_sha = hashlib.sha256(original).hexdigest()
+    archived = output / 'budget-native-writer-original.png'  # Outside capture directory: retain its one-PNG file contract.
+    archived.write_bytes(original)
+    try:
+        with Image.open(io.BytesIO(original)) as image:
+            rgba = image.convert('RGBA')
+            dimensions = rgba.size
+            pixels_sha = hashlib.sha256(rgba.tobytes()).hexdigest()
+            rgba.save(path, format='PNG', compress_level=0)  # Controlled lossless file-read boundary data; never claimed as writer output.
+        with Image.open(path) as encoded:
+            assert encoded.size == dimensions == (2048, 1664)
+            fixture_pixels_sha = hashlib.sha256(encoded.convert('RGBA').tobytes()).hexdigest()
+        assert fixture_pixels_sha == pixels_sha
+        raw_bytes = path.stat().st_size
+        encoded_bytes = 4 * ((raw_bytes + 2) // 3)
+        assert raw_bytes < limit < encoded_bytes, (raw_bytes, encoded_bytes, limit)
+        result['large_file_fixture'] = dict(capture=captured, native_writer_original=str(archived), native_writer_sha256=original_sha,
+                                           reencoded_sha256=Fingerprint(path), rgba_sha256=pixels_sha, reencoded_rgba_sha256=fixture_pixels_sha,
+                                           size=list(dimensions), raw_bytes=raw_bytes, base64_bytes=encoded_bytes, raw_max_bytes=limit,
+                                           method='lossless RGBA PNG compress_level=0; identical decoded pixels; response reader fixture only')
+        SaveJson(output / 'report.json', report)
+        rejected = rpc.Call('ui.preview_capture_read', dict(capture_id=captured['capture_id'], max_bytes=limit), expect_success=False)
+        assert rejected['error']['code'] == 'artifact_too_large', rejected
+        details = rejected['error']['details']
+        assert details['file_bytes'] == raw_bytes and details['encoded_bytes'] == encoded_bytes
+        assert details['metadata_bytes'] > 0 and details['response_limit_bytes'] == limit, details
+        assert details['encoded_bytes'] + details['metadata_bytes'] > details['response_limit_bytes']
+        result['over_budget_rejection'] = rejected
+        alive = rpc.Call('ui.preview_inspect', dict(preview_id=preview_id))
+        assert alive['preview_id'] == preview_id and alive['source_current'], alive
+        result['same_client_after_rejection'] = dict(preview_id=alive['preview_id'], source_current=alive['source_current'])
+        SaveJson(output / 'report.json', report)
+    finally:
+        path.write_bytes(original)
+        assert Fingerprint(path) == original_sha == Fingerprint(archived), 'Restore original native writer bytes after the reader fixture'
+        result['original_writer_restored'] = True
+        rpc.Call('ui.preview_close', dict(preview_id=preview_id))
+        SaveJson(output / 'report.json', report)
+    preview_id, captured, path = CaptureAt(320, 180)
+    try:
+        exact_bytes = path.stat().st_size
+        assert 1 < exact_bytes < limit
+        read = rpc.Call('ui.preview_capture_read', dict(capture_id=captured['capture_id'], max_bytes=exact_bytes))
+        returned = base64.b64decode(read['image_base64'], validate=True)
+        assert len(returned) == exact_bytes and hashlib.sha256(returned).hexdigest() == Fingerprint(path)
+        tiny = rpc.Call('ui.preview_capture_read', dict(capture_id=captured['capture_id'], max_bytes=1), expect_success=False)
+        assert tiny['error']['code'] == 'artifact_too_large', tiny
+        alive = rpc.Call('ui.preview_inspect', dict(preview_id=preview_id))
+        assert alive['source_current']
+        result['small_native_png'] = dict(capture=captured, exact_raw_max_bytes=exact_bytes, sha256=Fingerprint(path),
+                                         exact_read_success=True, max_bytes_one_rejection=tiny, same_client_after_rejection=True)
+        result['result'] = 'PASS'
+        SaveJson(output / 'report.json', report)
+        return result
+    finally:
+        rpc.Call('ui.preview_close', dict(preview_id=preview_id))
+        SaveJson(output / 'report.json', report)
+
+
+def ReviewRevision(rpc, identity, report, output):
+    result = dict(result='FAIL', scope='IR006 public revision projection after a real routed Lua click callback; no fixed-step advancement during click')
+    report['review_revision'] = result
+    state = rpc.Call('editor.get_state')
+    scene_guid = state['scene_guid']
+    prefix = 'S3Revision' + uuid.uuid4().hex[:10]
+    camera_name, actor_name, created_name, ready_type = [prefix + suffix for suffix in ('Camera', 'Actor', 'Created', 'Ready')]
+    source = ('local Probe = {}\nfunction Probe:on_create()\n'
+              '    self.hud = ui.get_scene_hud()\n'
+              '    self.button = self.hud:find_button("ActionButton")\n'
+              '    self.button:on_click(function()\n'
+              '        ScriptScene.current_scene():create_entity(' + json.dumps(created_name) + ')\n'
+              '    end)\n'
+              '    gameplay.emit_event(' + json.dumps(ready_type) + ', "bound")\n'
+              'end\nreturn Probe\n')
+    script_uri = 'project://Scripts/' + prefix + '.alasset'
+    result['script'] = rpc.Call('asset.create', dict(kind='script', asset_path=script_uri, source=source))
+    result['lua_binding'] = 'ScriptScene.current_scene/create_entity verified in Engine/Inc/Framework/Script/generated/ScriptScene.gen.cpp'
+    undo_count = 0
+    started = False
+    try:
+        rpc.Call('scene.create_entity', dict(name=camera_name))
+        undo_count += 1
+        cameras = rpc.Call('scene.query_entities', dict(name=camera_name, name_match='exact', limit=2))
+        assert len(cameras['items']) == 1 and not cameras['has_more'], cameras
+        camera_guid = cameras['items'][0]['entity_guid']
+        rpc.Call('scene.add_component', dict(entity_guid=camera_guid, component_type='Ailu.ECS.CCamera'))
+        undo_count += 1
+        rpc.Call('scene.set_property', dict(target=dict(kind='component', scene_guid=scene_guid, entity_guid=camera_guid,
+                                                      component_type='Ailu.ECS.TagComponent'), property_path='_tag', value='MainCamera'))
+        undo_count += 1
+        state = rpc.Call('editor.get_state')
+        assigned = rpc.Call('scene.set_hud', dict(scene_guid=scene_guid, expected_scene_revision=state['scene_edit_revision'],
+                                                widget_asset_guid=identity['asset_guid']))
+        undo_count += int(assigned['changed'])
+        recipe = dict(id=prefix, version=1, asset_refs=[dict(id='callback_script', path=script_uri)],
+                      entities=[dict(id='callback_actor', name=actor_name,
+                                     components={'Ailu.ECS.ScriptComponent': {'_script_asset': '$callback_script'}})])
+        applied = rpc.Call('game.recipe.apply', dict(recipe=recipe))
+        assert applied['valid'], applied
+        undo_count += 1
+        result['recipe'] = applied
+        actors = rpc.Call('scene.query_entities', dict(name=actor_name, name_match='exact', limit=2))
+        assert len(actors['items']) == 1 and not actors['has_more'], actors
+        rpc.Call('gameplay.start', dict(scene_guid=scene_guid, run_id=prefix, observe_domains=['ui']))
+        started = True
+        rpc.Call('editor.activate_panel', dict(type_name='Ailu::Editor::GameView'))
+        rpc.Call('gameplay.step', dict(steps=1))  # Allow the ordinary ScriptComponent lifecycle to bind before freezing the click step.
+        def Bound():
+            snapshot = ReadyRuntime(rpc, require_input=True)
+            assert not snapshot['status'].get('error_code'), snapshot['status']
+            ready = any(event['type'] == ready_type for event in snapshot['events'])
+            return snapshot if snapshot['status']['step_index'] == 1 and ready else None
+        before = Wait(Bound, 'ordinary Lua on_create callback registration', 45)
+        widget = next(item for item in before['domains']['ui']['widgets'] if item['asset_guid'] == identity['asset_guid'])
+        button = Element(widget, 'ActionButton')
+        old_assertion = Assertion(before, widget, 'ui_widget_visible', visible=True)
+        CheckedAssert(rpc, old_assertion)
+        before_status = rpc.Call('gameplay.status')
+        assert before_status['scene_revision'] == before['status']['scene_revision'] and before_status['step_index'] == 1
+        result.update(before=before, before_status=before_status, old_assertion=old_assertion)
+        SaveJson(output / 'report.json', report)
+        interaction = rpc.Call('ui.interact', dict(widget_handle=widget['handle'], element_guid=button['guid'], action='pointer_click',
+                                                  expected_layout_revision=widget['layout']['layout_revision'], run_id=prefix))
+        assert interaction['applied'] and interaction['clicked'], interaction
+        assert interaction['execution'].startswith('synchronous_owner_input_route'), interaction
+        after_status = rpc.Call('gameplay.status')
+        after = ReadyRuntime(rpc, widget['handle'], require_input=True)
+        new_widget = after['domains']['ui']['widgets'][0]
+        assert after_status['step_index'] == after['status']['step_index'] == before_status['step_index']
+        assert after_status['scene_revision'] == after['status']['scene_revision'] > before_status['scene_revision']
+        created = rpc.Call('scene.query_entities', dict(name=created_name, name_match='exact', limit=2))
+        assert len(created['items']) == 1 and not created['has_more'], created
+        old_result = rpc.Call('gameplay.assert', dict(assertions=[old_assertion]))
+        assert old_result['passed'] is False and len(old_result['failures']) == 1, old_result
+        assert old_result['failures'][0]['code'] == 'run_identity_conflict', old_result
+        new_assertion = Assertion(after, new_widget, 'ui_widget_visible', visible=True)
+        new_result = CheckedAssert(rpc, new_assertion)
+        event_result = CheckedAssert(rpc, Assertion(after, new_widget, 'ui_event_occurred', element_guid=button['guid'],
+                                                   event_type='click', after_sequence=0, receipt_id=interaction['receipt_id']))
+        generic_new = dict(type='value_within', field='scene_revision', value=after_status['scene_revision'], tolerance=0)
+        generic_old = dict(type='value_within', field='scene_revision', value=before_status['scene_revision'], tolerance=0)
+        generic_new_result = CheckedAssert(rpc, generic_new)
+        generic_old_result = rpc.Call('gameplay.assert', dict(assertions=[generic_old]))
+        assert generic_old_result['passed'] is False and len(generic_old_result['failures']) == 1, generic_old_result
+        result.update(interaction=interaction, after_status=after_status, after=after, created_entity=created,
+                      old_token_rejected=old_result, new_token_assertion=new_assertion, new_token_passed=new_result,
+                      actual_ui_event_asserted=event_result, generic_new_passed=generic_new_result, generic_old_failed=generic_old_result,
+                      step_unchanged=True, result='PASS')
+        SaveJson(output / 'report.json', report)
+        return result
+    finally:
+        if started:
+            rpc.Call('gameplay.stop')
+        for _ in range(undo_count):
+            rpc.Call('editor.undo')
+        for name in (camera_name, actor_name, created_name):
+            remaining = rpc.Call('scene.query_entities', dict(name=name, name_match='exact', limit=2))
+            assert not remaining['items'] and not remaining['has_more'], remaining
+        result['scene_fixture_restored'] = True
+        SaveJson(output / 'report.json', report)
+
+
 def ValidateBinaryTransition(path, previous, manifest, editor):
     root = Path(manifest['tests']).resolve()
     path = path.resolve()
@@ -551,7 +741,12 @@ def Main():
     parser.add_argument('--reuse-evidence', type=Path)
     parser.add_argument('--binary-transition', type=Path)
     parser.add_argument('--preview-lifecycle-only', action='store_true')
+    parser.add_argument('--capture-read-budget-only', action='store_true')
+    parser.add_argument('--review-revision-only', action='store_true')
     args = parser.parse_args()
+    assert not (args.preview_lifecycle_only and (args.capture_read_budget_only or args.review_revision_only)), 'Lifecycle mode is separate'
+    assert not args.review_revision_only or not args.reuse_evidence, 'Revision review creates its own fixture; no binary evidence reuse'
+    assert not args.capture_read_budget_only or not args.reuse_evidence, 'Budget-only creates its own fixture; no binary evidence reuse'
     assert not args.binary_transition or args.reuse_evidence, '--binary-transition requires --reuse-evidence'
     assert not args.preview_lifecycle_only or (args.reuse_evidence and args.binary_transition), 'Lifecycle-only requires reuse evidence and transition proof'
     manifest = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
@@ -592,7 +787,7 @@ def Main():
             names = {item['name'] for item in methods['methods']}
             assert {'ui.inspect', 'ui.validate_layout', 'ui.interact', 'ui.preview', 'ui.preview_capture',
                     'ui.preview_capture_status', 'ui.preview_capture_read', 'ui.preview_close'} <= names
-            if not args.preview_lifecycle_only:
+            if not (args.preview_lifecycle_only or args.capture_read_budget_only or args.review_revision_only):
                 native = NativeInput(process.pid, report)
             original_theme = rpc.Call('editor.theme')['preset']
             if args.reuse_evidence:
@@ -601,6 +796,9 @@ def Main():
                 chrome = rpc.Call('editor.chrome')
                 assert not any(item['name'].startswith('Widget Editor - ') for item in chrome['widgets']), 'Close leftover task fixture editor first'
                 SaveJson(output / 'report.json', report)
+            elif args.capture_read_budget_only or args.review_revision_only:
+                identity = Fixture(rpc, 'S3ReadBudget' + uuid.uuid4().hex[:8])
+                report['identity'] = identity
             else:
                 identity = Fixture(rpc, 'S3M2' + uuid.uuid4().hex[:8])
                 report['identity'] = identity
@@ -619,10 +817,16 @@ def Main():
                     SaveJson(output / 'report.json', report)
                 report['editor_theme_captures'] = theme_captures
                 CloseOwnWidgetEditor(rpc, native, identity, report, output)
-            if args.preview_lifecycle_only:
+            if args.capture_read_budget_only:
+                report['scope'] = 'S3 M2 focused CaptureRead response budget correctness; approved_glue'
+                report['capture_read_budget'] = CaptureReadBudget(rpc, identity, report, output, Path(manifest['tests']))
+            if args.review_revision_only:
+                report['scope'] = 'S3 M2 focused review correctness: CaptureRead budget and/or IR006 real Lua callback Scene revision; approved_glue'
+                report['review_revision'] = ReviewRevision(rpc, identity, report, output)
+            elif args.preview_lifecycle_only:
                 report['scope'] = 'S3 M2 isolated async preview pending cancel/retire/surface reuse; approved_glue'
                 report['preview_lifecycle'] = PreviewLifecycle(rpc, identity, report, output, Path(manifest['tests']))
-            else:
+            elif not args.capture_read_budget_only:
                 report['preview_boundaries'] = PreviewBoundaries(rpc, identity)
                 SaveJson(output / 'report.json', report)
                 RuntimeAcceptance(rpc, native, identity, report, output)

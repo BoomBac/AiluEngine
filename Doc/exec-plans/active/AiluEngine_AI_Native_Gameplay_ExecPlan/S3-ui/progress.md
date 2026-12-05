@@ -3,7 +3,7 @@
 ## Current Milestone
 
 M1 · PASS after Integration final review of 270b7c5ad4889ab08f78b4e9bcef2dc6243b1797, `validation_context=approved_glue`.
-Current milestone: M2 · domain validation PASS (2026-12-05), validation_context=approved_glue; freezing for Integration independent review. M3 NOT_STARTED and not loaded.
+Current milestone: M2 · NEEDS_CHANGE after Integration review of f296738c (2026-12-05); three narrow repairs prepared, validation pending. M3 NOT_STARTED and not loaded.
 S0 release parent is `8d2c21e76ddc79e884db0fac4dba8d3e88bbd0e2`; final M1 domain commit270b7c5a is accepted. M2 work remains uncommitted.
 Integration shared implementation/clean-head acceptance is separate; this does not claim S4 Cook/Player PASS.
 
@@ -12,7 +12,7 @@ Integration shared implementation/clean-head acceptance is separate; this does n
 | Gate | State | Evidence |
 | --- | --- | --- |
 | M1 Widget authoring / Patch | PASS, Integration reviewed | Review CPU120, actual owner42, real WidgetEditor lifecycle69/exit0, final default Debug exit0; Integration re-review pending |
-| M2 Semantics / layout / input | PASS domain validation; Integration review pending | Build05, native04 PASS235, regression02, public05, preview lifecycle01 and raw visual review |
+| M2 Semantics / layout / input | NEEDS_CHANGE, review repairs validating | Prior phase receipts retained; actual revision, encoded response budget and Down/Scene ownership repairs pending |
 | M3 Reuse / lists / animation | NOT_STARTED | Requires M1/M2 PASS |
 
 ## Decision Log
@@ -253,3 +253,38 @@ Three generated UI headers changed only through normal AHT build regeneration fr
 No process/own session remains after final runs; wrapper resource ownership was released. Final freeze contains exact source/binary/glue identities.
 
 Next step: submit only explicit owned paths as an independent M2 commit and send the frozen checkpoint to Integration for review; do not advance M3 from a partial gate.
+
+## Integration review of f296738c / repair checkpoint
+
+Integration review3dc98918, integration-reviews/S3-M2-delivery.md: NEEDS_CHANGE, M3 held. All prior22owned/19shared/7binary/receipts matched.
+Three actual findings: AssertOne compared cached rather than actual RuntimeScene revision; CaptureRead raw limit omitted Base64/metadata/envelope;
+semantic pointer click could deliver Up/Click to old HUD after synchronous Down Scene switch before service Tick.
+Domain repairs compare actual EditRevision, budget complete WriteResult(maxu64) within existing16MiB transport before read/encoding and again after,
+and revalidate original full handle/Widget/Scene instance/element/capture after Down. Widget Down also preserves different capture established by callback.
+Native fixture adds real Button AddObject without a step and stale/new revision cases, actual Down OpenScene/noTick old-up/click prevention,
+and replacement Scene capture preservation. Public driver adds narrow budget and public actual revision fixtures; existing image/theme/MCP evidence is reused.
+IR006 exact approved8th patch applied once: SHA d6e473a1efe5b837c225acae064e205039cda955a0888ebc36156306ea66376d, approval3dc98918.
+Only shared AutomationGameplayService.cpp changed from approved a42fd6d5 to approved d5aabc59. The same19 shared paths remain excluded.
+Provenance manifest.tests/approved-glue/S3-IR-006-provenance.json. Native/Editor build and new regressions NOT_RUN at this source checkpoint.
+No M1 or unaffected multi-resolution/theme/input checks repeated. Next: one related Debug batch GameUIObservationSmoke and Editor, then only finding regressions.
+
+## M2 review repair validation · 2026-12-05
+
+All three findings are repaired and owner-targeted validation PASS; Integration final re-review pending, M3 still held/unloaded.
+- Build review01 failed only new fixture UIElement::ElementEvent namespace lookup; corrected to namespace UI::ElementEvent. No production change from that failure.
+- Related wrapper Debug batch review02 PASS GameUIObservationSmoke + Editor; focused-mode fixture-only build03 PASS. No default/full/M1 rebuild.
+- m2-review-native-20261205-01/report.json PASS32, review_regressions_only=true. Actual native callback AddObject changes revision without a step;
+  stale token rejected and actual snapshot token accepted. Actual Down OpenScene without Tick leaves old Widget alive, but no old/new Up/Click follows;
+  old capture is cleared, and a separate replacement capture established by the callback is preserved. Unaffected235/matrix/nav/queue behavior skipped.
+- m2-review-public-20261205-01/report.json PASS, own Editor PID35988 natural exit0, runtime/session restored. Real public Lua script callback via full
+  pointer-click route creates entity, fixed step remains1, status/snapshot revision6->7, old UI token rejected, refreshed token/event assertion accepted;
+  generic value_within(scene_revision) accepts7/rejects6 with no step/frame advancement to hide the defect. Temporary Camera/HUD/recipe restored through Undo.
+- Same public run CaptureRead budget PASS: raw13,637,796 bytes below16MiB, Base64 18,183,728 + metadata/envelope6347 >16,777,216, structured
+  artifact_too_large and same-client preview_inspect succeeded afterward. Real smallPNG succeeds at exact raw bound, max_bytes1 still rejects.
+  Large input is explicit lossless compress0 re-encoding of a NEW completed capture only, decodedRGBA hash preserved, native writer original/manifest
+  backed up unchanged and original file bytes restored. This is reader-boundary evidence, not native writer compression/render/visual acceptance.
+- Prior freeze/phase failures retained. Unaffected original multi-resolution/theme/MCP/desktop-input/associated-legacy/cancel evidence is reused with scope;
+  none of those acceptance suites was rerun for these three narrow findings. No new image/visual claim.
+
+IR006 retains the same19 shared paths and adds only the approved eighth patch; all shared bytes are checked against the seven-patch freeze except the one
+explicitly approved a42fd6d5->d5aabc59 transition. All shared hunks remain outside the domain repair commit. Final repair freeze/commit receipt follows.

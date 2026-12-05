@@ -1178,7 +1178,7 @@ namespace Ailu::Editor
         const auto *scene = session.RuntimeScene();
         const auto &status = session.Status();
         if (scene == nullptr || assertion.at("run_id").AsString() != status._run_id || assertion.at("scene_guid").AsString() != status._scene_guid ||
-            step != status._step_index || scene_revision != status._scene_revision)
+            step != status._step_index || scene_revision != scene->EditRevision())
         {
             return AutomationResult::Fail("run_identity_conflict", "UI assertion does not match the current actual run/Scene/step");
         }

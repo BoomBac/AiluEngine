@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <limits>
 
 namespace Ailu::Editor
 {
@@ -359,6 +360,22 @@ namespace Ailu::Editor
             {
                 return AutomationResult::Fail(AutomationErrors::kArtifactTooLarge, "Capture file exceeds read bound");
             }
+            // AutomationPipeServer.cpp::kMaxMessageSize is private to the transport. Keep this domain read within its existing 16 MiB payload limit.
+            constexpr u64 kMaxResponseBytes = 16u * 1024u * 1024u;
+            const u64 encoded_bytes = ((file_size + 2u) / 3u) * 4u;
+            auto result = CaptureValue(capture).AsObject();
+            result.emplace("image_available", Value(true));
+            result.emplace("mime_type", Value("image/png"));
+            result.emplace("image_base64", Value(""));
+            // Base64's alphabet requires no JSON escaping. Maximal request_id budgets the full Automation wrapper before reading or encoding PNG bytes.
+            const u64 metadata_bytes = AutomationJson::WriteResult(std::numeric_limits<u64>::max(), AutomationResult::Ok(Value(result))).size();
+            if (metadata_bytes > kMaxResponseBytes || encoded_bytes > kMaxResponseBytes - metadata_bytes)
+            {
+                AutomationError error = AutomationError::Make(AutomationErrors::kArtifactTooLarge, "Encoded capture and metadata exceed the response budget");
+                error._details = {{"file_bytes", Value(file_size)}, {"encoded_bytes", Value(encoded_bytes)},
+                    {"metadata_bytes", Value(metadata_bytes)}, {"response_limit_bytes", Value(kMaxResponseBytes)}};
+                return AutomationResult::Fail(std::move(error));
+            }
             std::ifstream input(file, std::ios::binary);
             const auto size = static_cast<size_t>(file_size);
             Vector<u8> bytes(size);
@@ -367,11 +384,13 @@ namespace Ailu::Editor
             {
                 return AutomationResult::Fail(AutomationErrors::kCommandFailed, "Cannot read completed preview PNG");
             }
-            auto result = CaptureValue(capture).AsObject();
-            result.emplace("image_available", Value(true));
-            result.emplace("mime_type", Value("image/png"));
-            result.emplace("image_base64", Value(PreviewBase64(bytes)));
-            return AutomationResult::Ok(Value(std::move(result)));
+            result["image_base64"] = Value(PreviewBase64(bytes));
+            auto completed = AutomationResult::Ok(Value(std::move(result)));
+            if (AutomationJson::WriteResult(std::numeric_limits<u64>::max(), completed).size() > kMaxResponseBytes)
+            {
+                return AutomationResult::Fail(AutomationErrors::kArtifactTooLarge, "Encoded capture exceeds the complete response budget");
+            }
+            return completed;
         }
     };
 
