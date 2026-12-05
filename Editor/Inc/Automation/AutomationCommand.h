@@ -66,6 +66,8 @@ namespace Ailu
             virtual EditorCommandResult Validate(EditorCommandContext &context) = 0;
             virtual EditorCommandResult Execute(EditorCommandContext &context) = 0;
             virtual EditorCommandResult Undo(EditorCommandContext &context) = 0;
+            // Only called while unwinding a failed Execute, before the owner returns to update/render.
+            virtual EditorCommandResult Rollback(EditorCommandContext &context) { return Undo(context); }
             virtual StringView Name() const = 0;
 
             // Commands that change a single property report it so the manager can

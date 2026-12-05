@@ -1976,7 +1976,12 @@ return script
                         command_result._error_code.empty() ? AutomationErrors::kTransactionFailed
                                                           : command_result._error_code,
                         command_result._message);
-                    result._error._details.emplace("rollback_failures", ToValueArray(rollback_failures));
+                    result._error._details = command_result._details;
+                    result._error._details.emplace("asset_rollback_failures", ToValueArray(rollback_failures));
+                    if (!rollback_failures.empty())
+                    {
+                        result._error._details["state_restored"] = AutomationValue(false);
+                    }
                     return result;
                 }
 

@@ -174,6 +174,8 @@ namespace Ailu
             if (entity == ECS::kInvalidEntity)
                 return {false, AutomationErrors::kCommandFailed, "failed to create entity"};
             _created_entity_guid = scene->GetEntityGuid(entity);
+            _created_entity = entity;
+            _scene_lifetime = scene->LifetimeReference();
             return {true, "", ""};
         }
 
@@ -189,6 +191,22 @@ namespace Ailu
                     scene->RemoveObject(entity);
             }
             return {true, "", ""};
+        }
+
+        EditorCommandResult CreateEntityCommand::Rollback(EditorCommandContext &context)
+        {
+            Scene *scene = ResolveScene(context);
+            const auto lifetime = _scene_lifetime.lock();
+            if (scene == nullptr || lifetime == nullptr || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid ||
+                scene->FindEntity(_created_entity_guid) != _created_entity)
+            {
+                return {false, AutomationErrors::kSceneRevisionConflict, "the newly created entity no longer belongs to the original Scene"};
+            }
+            if (SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating() || !scene->DiscardUnpublishedEntity(_created_entity))
+            {
+                return {false, AutomationErrors::kCommandFailed, "new entity still has children, components or pending deletion; rollback is incomplete"};
+            }
+            return {true, {}, {}};
         }
 
         bool CreateEntityCommand::GetTempResult(AutomationValue &out) const
