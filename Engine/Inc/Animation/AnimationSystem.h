@@ -92,6 +92,14 @@ namespace Ailu
                 SkeletonPose _pose;
                 Vector<Matrix4x4f> _global_pose_palette;
                 Vector<Entity> _consumers;
+                Map<Entity, Ref<const Object>> _consumer_meshes;
+            };
+
+            struct BlendSnapshot
+            {
+                Guid _guid = Guid::EmptyGuid();
+                Ref<const BlendSpaceAsset> _snapshot;
+                u64 _revision = 0u;
             };
 
             struct AnimatorRuntime
@@ -108,6 +116,10 @@ namespace Ailu
                 bool _root_motion_evaluated = false;
                 bool _root_motion_applied = false;
                 bool _sprite_bound = false;
+                Guid _sprite_guid = Guid::EmptyGuid();
+                const Render::Sprite *_sprite_snapshot = nullptr;
+                bool _command_diagnostics_truncated = false;
+                Vector<BlendSnapshot> _evaluated_blends;
                 bool _observed = false;
                 AnimationControllerObservation _observation;
                 Vector<String> _command_diagnostics;
@@ -131,6 +143,7 @@ namespace Ailu
             Map<Entity, Ref<AnimationControllerAsset>> _controller_assets;
             Map<Entity, FailedDirectClip> _failed_direct_clips;
             Map<Entity, Map<Guid, Ref<BlendSpaceAsset>>> _blend_space_assets;
+            Map<Entity, Map<Guid, u64>> _blend_space_revisions;
             Map<Entity, Vector<ParameterCommand>> _pending_commands;
             AnimationInstancePool _animation_instances;
             Scope<SkinningSystem> _skinning_system = MakeScope<SkinningSystem>();

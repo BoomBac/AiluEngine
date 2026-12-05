@@ -41,7 +41,7 @@ Wrong-type/unknown native parameter commands are observed as diagnostics without
 
 ## Domain predicates
 
-All entry points borrow the actual Scene. Shared Gameplay wrapper validates run_id/scene_guid/step_index and actual Scene revision before dispatch.
+All entry points borrow the actual Scene. Shared Gameplay wrapper validates run_id/run_instance/scene_guid/step_index and actual Scene revision before dispatch.
 
 | type | Fields / comparison |
 | --- | --- |
@@ -51,7 +51,7 @@ All entry points borrow the actual Scene. Shared Gameplay wrapper validates run_
 | animation_motion_weight | entity_guid,clip_guid,value,tolerance>=0; sum actual matching sample weights |
 | animation_time | entity_guid,field,min,max; explicit fields/units from the table above |
 | animation_binding_valid | entity_guid,value bool(defaulttrue) |
-| animation_event (shared wrapper) | entity_guid,name XOR event_id,optional clip_guid/state,min_count(default1),max_count,first_step/last_step inclusive |
+| animation_event (shared wrapper) | entity_guid,name XOR event_id,optional clip_guid/state,min_count(default1),max_count(default128),first_step(default0)/last_step(default current) inclusive |
 
 Domain Assert returns passed/type/actual/expected/message; invalid arguments return invalid_argument. No private state writes or RPC animation advance.
 animation.inspect additionally accepts entity_guid+scene_guid instead of authored asset identity; animation.validate remains authored-only.
@@ -74,3 +74,20 @@ Prepared native AnimationRuntimeSmoke and AnimationRuntimeAutomationSmoke use ac
 two replay comparison, invisible CPU Sprite/Skeleton, wrong parameter/unbound/missing faults, revision/generation/disable/unsubscribe and capacity checks.
 Actual C# MCP replay still required after shared approval: gameplay.step/snapshot/assert, actual Lua events, Stop/new-run/Scene and bounded queue loss.
 No build or runtime test has run at this checkpoint. Read current progress, this API and IR010; do not read M3 before M2 PASS.
+
+
+## IR010 source review follow-up / still NOT_RUN
+
+Shared new predicates require run_id/run_instance/scene_guid/step_index/scene_revision/entity_guid per assertion.
+run_instance is a fresh opaque Guid every Start, including repeated caller run_id; wrapper validates and strips identity before domain dispatch.
+Time units are required by shared (s or unitless) and stripped before domain Assert.
+Event event_id is a canonical decimal u32 string (no JSON integer or leading zero); name remains existing hash lookup.
+Prepared actual C# MCP runner copies identity from status and rejects an old run_instance after Stop/Start with identical four legacy fields.
+
+Domain source review found three boundaries before the first compiler batch: removed/disabled/replaced current Sprite/Skeleton consumers,
+dropped invalid-command diagnostics after128, and retained BlendSpace snapshots after same-GUID publication.
+ReadSnapshot now revalidates current component/mesh/Skeleton ownership against evaluated binding, propagates diagnostic loss into truncated,
+and compares only evaluated current/next BlendSpace snapshot identity and original bound revision against current assets.
+Native and adapter fixtures include real129-command loss, component mutation between Update and Snapshot, and true PublishEditedAsset replacement
+with unchanged Controller/Clips, old weight refusal and a newly bound runtime using the independent revised weight oracle.
+These are prepared source/static checks only; no runtime PASS is implied. Existing control behavior, reload boundary and evaluator remain unchanged.

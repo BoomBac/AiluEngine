@@ -179,3 +179,12 @@ This follow-up closes IR009 and M1. M2/M3 files have not been loaded and no impl
 - Next: finish native/API/fixtures, static review; resolve Integration IR010 signatures and approved delivery; then coordinated minimum build/tests.
 
 M2 preparation checkpoint: native DTO/System/Controller observation + runtime service adapters and two real-system fixtures are source-prepared. Domain signatures acknowledged by Integration; shared bundle/CMake/Session approval pending. No M2 compiler/native/MCP result exists yet. API units/limits/provenance in m2-runtime-api.md; M3 remains unloaded. A preparation script default-codepage read failed on the API document; corrected with explicit UTF-8, without a product run.
+
+
+## M2 IR010 review follow-up / source-only
+
+Three confirmed pre-build findings are repaired together in domain source: current Sprite/Skeleton consumer validation,
+explicit invalid-command diagnostic loss, and evaluated BlendSpace identity/revision staleness after same-GUID publication.
+New native/adapter negatives preserve actual control behavior and require real rebind/complete evaluation to repair assertions.
+Common run_instance and canonical string event_id contract are recorded in m2-runtime-api.md; MCP runner prepares repeated caller-ID rejection.
+No shared source changed, no M2 build/test/Editor launched locally, and M3 remains unloaded. Approved shared SHA and coordinated CPU window remain pending.

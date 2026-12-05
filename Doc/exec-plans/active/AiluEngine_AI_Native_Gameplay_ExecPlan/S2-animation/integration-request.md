@@ -568,3 +568,12 @@ Exact shared commit/parent/provenance, approved predicate schemas and native eve
 IR010 fixture/source clarification: two new domain targets are prepared: AnimationRuntimeSmoke (Engine only) and AnimationRuntimeAutomationSmoke using existing vfx_authoring_sources closure. Test/AnimationRuntimeFixture.h is shared only between these S2 fixtures. Schema/limits are documented in m2-runtime-api.md. Both are NOT_RUN; no CMake hunk applied locally.
 
 IR010 Integration coordination (2026-12-05): architecture/signatures acknowledged; no shared SHA yet. Per-assert identity keys are run_id/scene_guid/step_index/scene_revision. Shared wrapper requires units for animation_time (s for *_seconds, unitless for normalized/phase), validates then strips them before domain Assert. No new control RPC; use real ScriptAnimator/input. No build before exact source-only checkpoint/shared delivery.
+
+
+## M2 IR010 review follow-up / source-only
+
+Three confirmed pre-build findings are repaired together in domain source: current Sprite/Skeleton consumer validation,
+explicit invalid-command diagnostic loss, and evaluated BlendSpace identity/revision staleness after same-GUID publication.
+New native/adapter negatives preserve actual control behavior and require real rebind/complete evaluation to repair assertions.
+Common run_instance and canonical string event_id contract are recorded in m2-runtime-api.md; MCP runner prepares repeated caller-ID rejection.
+No shared source changed, no M2 build/test/Editor launched locally, and M3 remains unloaded. Approved shared SHA and coordinated CPU window remain pending.
