@@ -200,6 +200,8 @@ namespace
             auto previous = fixture.Read(character);
             bool complete = true;
             bool no_solid_contact = true;
+            bool sensor_entered = false;
+            bool sensor_exited = false;
             for (uint32_t step = 1; step <= 60; ++step)
             {
                 fixture.Tick(character, {2, 0, 0});
@@ -212,6 +214,8 @@ namespace
                      << velocity.x << ',' << velocity.y << ',' << velocity.z << ',' << static_cast<uint32_t>(current._ground_state) << ','
                      << current._support_entity << ',' << current._blocked << ',' << current._contacts_available << ',' << current._contacts_truncated << ','
                      << current._trigger_entities.size() << ',' << overlaps << ',' << current._updates << '\n';
+                sensor_entered |= overlaps;
+                sensor_exited |= sensor_entered && !overlaps;
                 complete &= current._contacts_available && !current._contacts_truncated;
                 no_solid_contact &= !current._blocked && current._support_entity == 0 && current._ground_state == EPhysics3DGroundState::kInAir;
                 previous = std::move(current);
@@ -219,22 +223,48 @@ namespace
             rows.close();
             const auto &position = previous._description._pose._position;
             const bool passed = complete && no_solid_contact && previous._updates == 60 && std::abs(position.x - 302) < 0.06f && std::abs(position.z) < 0.01f &&
-                                position.y < -3;
+                                position.y < -3 && (sensor ? sensor_entered && sensor_exited : !sensor_entered);
             if (!first_case)
             {
                 summary << ',';
             }
             summary << "{\"with_sensor\":" << (sensor ? "true" : "false") << ",\"x\":" << position.x << ",\"y\":" << position.y << ",\"z\":" << position.z
                     << ",\"complete\":" << (complete ? "true" : "false") << ",\"no_solid_contact\":" << (no_solid_contact ? "true" : "false")
+                    << ",\"sensor_entered\":" << (sensor_entered ? "true" : "false") << ",\"sensor_exited\":" << (sensor_exited ? "true" : "false")
                     << ",\"passed\":" << (passed ? "true" : "false") << '}';
             first_case = false;
             all_passed &= passed;
             std::cout << "AIR_FILTER sensor=" << sensor << " x=" << position.x << " y=" << position.y << " complete=" << complete
                       << " no_solid_contact=" << no_solid_contact << " passed=" << passed << '\n';
         }
+        {
+            Fixture fixture(runtime);
+            fixture.Box(3, {301, 1, 0}, {0.3f, 1, 1}, true, 2);
+            Physics3DCharacterDesc description;
+            description._pose._position = {301, 0.2f, 0};
+            description._gravity = 0;
+            description._layer = 1;
+            description._user_data = 100;
+            Physics3DCharacterHandle character;
+            Require(fixture._world.CreateCharacter(description, character), "Stationary zero-gravity character starts inside native sensor");
+            fixture.Tick(character, Vector3f(0));
+            const auto current = fixture.Read(character);
+            const bool overlaps = std::find(current._trigger_entities.begin(), current._trigger_entities.end(), 3) != current._trigger_entities.end();
+            const bool passed = SqrMagnitude(current._description._pose._position - description._pose._position) < 1e-12f &&
+                                SqrMagnitude(current._velocity) < 1e-12f && current._updates == 1 && current._contacts_available &&
+                                !current._contacts_truncated && overlaps && current._ground_state == EPhysics3DGroundState::kInAir &&
+                                current._support_entity == 0 && !current.IsGrounded();
+            summary << ",{\"kind\":\"stationary_zero_gravity_sensor\",\"x\":" << current._description._pose._position.x
+                    << ",\"y\":" << current._description._pose._position.y << ",\"trigger3\":" << (overlaps ? "true" : "false")
+                    << ",\"complete\":" << (current._contacts_available ? "true" : "false")
+                    << ",\"truncated\":" << (current._contacts_truncated ? "true" : "false") << ",\"support\":" << current._support_entity
+                    << ",\"grounded\":" << (current.IsGrounded() ? "true" : "false") << ",\"passed\":" << (passed ? "true" : "false") << '}';
+            std::cout << "AIR_FILTER stationary_sensor trigger=" << overlaps << " complete=" << current._contacts_available << " passed=" << passed << '\n';
+            all_passed &= passed;
+        }
         summary << "]}\n";
         summary.close();
-        Check(all_passed, "Fault matrix with or without nonblocking sensor retains60 independent2m/s horizontal advances");
+        Check(all_passed, "Sensor movement and stationary membership preserve actual nonblocking native contact semantics");
     }
     void SensorsLayersAndLifetime(Physics3DRuntime &runtime)
     {
