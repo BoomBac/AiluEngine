@@ -11,6 +11,7 @@ def RunCharacterChecks(request, run, manifest, baseline_oracle=None):
     cold = baseline_oracle is not None
     report = {"result": "RUNNING", "phase": "cold" if cold else "authoring", "checks": [], "runs": [], "computer_use": False}
     scene_file = Path(manifest["project"]) / "Assets/Scenes/Main.almap"
+    asset_directory = (Path(manifest["project"]) / "Assets").resolve()
     prior = json.loads(Path(baseline_oracle).read_text(encoding="utf-8-sig")) if cold else None
     fixture_ids = {}
     active = False
@@ -251,8 +252,8 @@ return fixture
             Call("asset.save", {"asset_guid": script["asset_guid"], "expected_revision": script_state["revision"]})
             assert script["source_path"].startswith("project://"), script
             relative_source = script["source_path"][len("project://"):]
-            source_file = (Path(manifest["project"]) / relative_source).resolve()
-            assert source_file.is_relative_to(Path(manifest["project"]).resolve()), source_file
+            source_file = (asset_directory / relative_source).resolve()
+            assert source_file.is_relative_to(asset_directory), source_file
             script_record = {"asset_guid": script["asset_guid"], "source_relative": relative_source,
                 "file_sha256": hashlib.sha256(source_file.read_bytes()).hexdigest(),
                 "submitted_source_sha256": hashlib.sha256(script_source.encode("utf-8")).hexdigest()}
@@ -277,8 +278,8 @@ return fixture
             by_name = {item["name"]: item["entity_guid"] for item in items}
             assert len(by_name) == 4, by_name
             fixture_ids = {key: by_name[prefix + key] for key in ["floor", "character", "pickup", "wall"]}
-        script_source_file = (Path(manifest["project"]) / script_record["source_relative"]).resolve()
-        assert script_source_file.is_relative_to(Path(manifest["project"]).resolve()), script_source_file
+        script_source_file = (asset_directory / script_record["source_relative"]).resolve()
+        assert script_source_file.is_relative_to(asset_directory), script_source_file
         assert hashlib.sha256(script_source_file.read_bytes()).hexdigest() == script_record["file_sha256"], "saved script source drifted"
         report["script"] = script_record
         original_guids = {item["_entity_guid"] for item in original_document["_entities"]}
@@ -297,6 +298,8 @@ return fixture
             CheckCallbacks(faulty_snapshot, 60)
             actual = Character(faulty_snapshot)
             assert actual["position"][1] < -3 and not actual["grounded"], actual
+            expected_fall_y = .2 - 9.81 * (60 * 61 / 2) / (60 * 60)
+            Assert(faulty_snapshot, "position", [302, expected_fall_y, 0], tolerance=.08, units="m")
             failed_oracle = Assert(faulty_snapshot, "grounded", True, should_pass=False)
             report["checks"].append({"actual_layer_fault": actual, "grounded_oracle_rejected": failed_oracle})
             Stop()
