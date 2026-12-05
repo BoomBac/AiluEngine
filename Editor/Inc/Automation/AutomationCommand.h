@@ -10,6 +10,8 @@
 #include "Scene/Scene.h"
 
 #include <memory>
+#include <optional>
+#include <utility>
 #include <stack>
 
 namespace Ailu
@@ -154,6 +156,9 @@ namespace Ailu
             AutomationValue _new_value;
             bool _has_old_value = false;
             bool _last_was_undo = false;
+            std::optional<std::pair<Ref<Render::SkeletonMesh>, Guid>> _mesh_before;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _mesh_scene_lifetime;
+            ECS::Entity _mesh_entity = ECS::kInvalidEntity;
         };
         AutomationResult CommandResultToAutomation(const EditorCommandResult &result);
         AutomationResult ExecuteManaged(Scope<IEditorCommand> command);
