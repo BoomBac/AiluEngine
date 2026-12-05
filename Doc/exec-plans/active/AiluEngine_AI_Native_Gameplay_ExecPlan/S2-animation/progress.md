@@ -1,6 +1,13 @@
 # Animation 路 Progress
 
-## Current Milestone
+## Current Work / Integration S4-M2 material-slot follow-up
+
+Integration explicitly resumed only the public CSkeletonMesh Material slot gap after its S4-M1 gate6f0c3ecc. Current work is SOURCE_ONLY / NOT_COMPILED / NOT_RUN.
+See [s4-material-slots-followup.md](s4-material-slots-followup.md): _material_guids0..64 staged typed Material slots, empty/null contract and strong owning Undo fixture.
+Owner changes only domain descriptor/fixture/docs; Integration owns shared command-vector Undo and formal-root validation. No local build/native is started.
+The M3 entry below is an accepted frozen baseline: its old stop/no-source-diff statements apply to that checkpoint. They do not claim this new follow-up was compiled.
+
+## Accepted M3 Milestone (frozen baseline)
 
 **M3 · PASS (approved_shared_commit), 2026-12-05. M1/M2/M3 all formally accepted.**
 Integration gate04e80bc3597fcd18ecd9e229cb3b7afe10ef88f4, synchronized bye293588f1567d3a2fffef02afcb3b9f5830cf517;
@@ -552,3 +559,12 @@ Integration04e80bc3 + e293588f formallyPASS approved_shared_commit, accepting7ad
 34source/10shared/7binary/465artifacts/55PNG/24Assets and actual public/Cook results independently matched. All earlierFAIL/contexts stayhistorical.
 Only thesefinalstatusdocs change; final-docs-addendum-02.json binds latestHEAD and no product/binary/shared drift. No new native/build/test.
 S2 M1/M2/M3 complete; owner stops expansion and waits for coordinator formal S4-M1 integration. This is not an S4/Player/joint E2E PASS.
+
+
+## S4-M2 narrow material-slot source checkpoint
+
+Integration confirmed0..64 strings, []clears2vectors, emptystring=nullRef/emptyGuid slot; readpersistentGUIDvector without inferredRef normalization.
+Domain candidate validation/commit follows existing typedMesh route, preserving all othercomponentfields. Allslots staged before either vector moves.
+New existingfixture cases are metadata-only and NOT_RUN, including exactoldRef/mismatchedlength/sameGUIDpublication/transaction/sourceRevision/fullidentity.
+Shared command snapshot is still Integration-owned and unmodified here. OriginalM3 source/bin/evidence/gate remain accepted in their own context.
+Only static160/diff checks before source-only commit; no build/native/resource ownership or S4-M2PASS claim.

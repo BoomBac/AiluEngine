@@ -5,6 +5,7 @@
 #include "BuildPipeline/RuntimeSuite.h"
 #include "Project/ProjectManager.h"
 #include "Render/Mesh.h"
+#include "Render/Material.h"
 #include "Animation/SkeletonAsset.h"
 #include <filesystem>
 #include <unordered_set>
@@ -574,6 +575,78 @@ namespace Ailu::Editor
                 auto &component = *static_cast<ECS::CSkeletonMesh *>(instance);
                 component._mesh_guid = std::move(guid);
                 component._p_mesh = std::move(candidate);
+                return true;
+            });
+            ComponentFieldDesc materials_field;
+            materials_field._path = "_material_guids";
+            materials_field._display_name = "Materials";
+            materials_field._value_type = EAutomationValueType::kArray;
+            materials_field._category = "Animation";
+            descriptor._fields.push_back(std::move(materials_field));
+            descriptor._readers.emplace("_material_guids", [](const void *instance)
+            {
+                if (instance == nullptr)
+                    return Value{};
+                Array values;
+                const auto &guids = static_cast<const ECS::CSkeletonMesh *>(instance)->_material_guids;
+                values.reserve(guids.size());
+                for (const auto &guid : guids)
+                {
+                    values.emplace_back(Value(guid.ToString()));
+                }
+                return Value(std::move(values));
+            });
+            descriptor._writers.emplace("_material_guids", [](void *instance, const Value &value)
+            {
+                constexpr size_t kMaxMaterialSlots = 64u;
+                if (instance == nullptr || !value.IsArray() || value.AsArray().size() > kMaxMaterialSlots)
+                    return false;
+                Vector<Guid> guids;
+                Vector<Ref<Render::Material>> materials;
+                guids.reserve(value.AsArray().size());
+                materials.reserve(value.AsArray().size());
+                auto &resources = ResourceMgr::Get();
+                for (const auto &item : value.AsArray())
+                {
+                    if (!item.IsString())
+                        return false;
+                    Guid guid = Guid::EmptyGuid();
+                    Ref<Render::Material> candidate;
+                    if (!item.AsString().empty())
+                    {
+                        try
+                        {
+                            guid = Identity(item);
+                        }
+                        catch (const InvalidInput &)
+                        {
+                            return false;
+                        }
+                        const Asset *asset = resources.GetAsset(guid);
+                        if (asset == nullptr || asset->_asset_type != Render::Material::StaticType())
+                            return false;
+                        const auto handle = resources.GetOrCreateAssetHandle<Render::Material>(guid);
+                        const auto published = handle.Resolve();
+                        if (resources.GetAssetRegistry().GetState(handle) == EAssetLoadState::kReady && published != nullptr)
+                        {
+                            if (published.get() != asset->_p_obj.get())
+                                return false;
+                            candidate = std::dynamic_pointer_cast<Render::Material>(asset->_p_obj);
+                        }
+                        else
+                            candidate = resources.Load<Render::Material>(guid);
+                        asset = resources.GetAsset(guid);
+                        if (candidate == nullptr || asset == nullptr || asset->_asset_type != Render::Material::StaticType() ||
+                            candidate.get() != asset->_p_obj.get() || handle.Resolve().get() != candidate.get() ||
+                            resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                            return false;
+                    }
+                    guids.push_back(std::move(guid));
+                    materials.push_back(std::move(candidate));
+                }
+                auto &component = *static_cast<ECS::CSkeletonMesh *>(instance);
+                component._p_mats = std::move(materials);
+                component._material_guids = std::move(guids);
                 return true;
             });
             registry.Register(std::move(descriptor));
