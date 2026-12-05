@@ -1,7 +1,13 @@
 #include "AnimationRuntimeFixture.h"
 #include "Automation/AutomationAnimationService.h"
+#include "Common/Undo.h"
 
 #include <limits>
+
+namespace Ailu::Editor
+{
+    CommandManager *g_pCommandMgr = nullptr;
+}
 
 namespace
 {
