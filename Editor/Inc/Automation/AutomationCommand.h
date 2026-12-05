@@ -157,6 +157,7 @@ namespace Ailu
             bool _has_old_value = false;
             bool _last_was_undo = false;
             std::optional<std::pair<Ref<Render::SkeletonMesh>, Guid>> _mesh_before;
+            std::optional<std::pair<Vector<Ref<Render::Material>>, Vector<Guid>>> _materials_before;
             std::weak_ptr<SceneManagement::SceneLifetimeReference> _mesh_scene_lifetime;
             ECS::Entity _mesh_entity = ECS::kInvalidEntity;
         };
