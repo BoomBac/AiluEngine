@@ -1536,7 +1536,8 @@ int wmain(int argc, wchar_t **argv)
         : fs::temp_directory_path() / ("AiluGameUISmoke_" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (m3_script_only && (fs::exists(artifact_root) ||
-        !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/")))
+        (!artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
+         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/"))))
     {
         return 2;
     }

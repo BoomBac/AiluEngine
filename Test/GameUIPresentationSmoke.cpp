@@ -278,7 +278,9 @@ int main(int argc, char **argv)
         return 2;
     }
     const auto root = fs::absolute(argv[1]);
-    if (!root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") || fs::exists(root))
+    if ((!root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
+         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/")) ||
+        fs::exists(root))
     {
         return 2;
     }
