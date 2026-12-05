@@ -11,7 +11,7 @@ This file is the current M2 resume entry; preserve historical M1 HANDOFF.md and 
 **M2 PASS — final Integration approval b291e269353445962fd4c930d24f7e7c82bcb498. M3 NOT_STARTED.**
 Accepted deliveryf3e0a0d06e92cbb2b9473f0b30dade62eecc7392; compiled/runtime source592d57af, publictest9755b8ad, approvedshared62feb090→local592d57af.
 All required owner evidence and independent finalreview passed. DirtyM1docs/presets retained, all resources released.
-This chat's current explicitly authorized phase M2 is complete; do not read/startM3 without the next user phase instruction.
+M2 is complete; M3 has not started. No explicit human post-PASS stop or mandatory reapproval requirement was found.
 Earlier source-only/reviewpending records below are historical; the finalPASS section supersedes them.
 
 ## Baseline / Workspace identity
@@ -154,4 +154,11 @@ shared origin62feb0900a714aef52eeaf92b8d830dc088ce906. Independent review checke
 All evidence limits and historical FAILs above remain. No binaryidentity, visual/capture/Cook/Player/S4 expansion.
 All own resources released; no new tests/build after review. This final documentation update does not change compiled/runtime context.
 M3 dependency gate is cleared, but M3 remains NOT_STARTED and its document has not been loaded in this chat.
-The current direct user authorization explicitly names M2; this delivery concludes that phase. A subsequent user phase instruction may resume M3.
+The latest direct user request names M2 and says to proceed according to plan. No explicit human post-PASS M3 stop/reapproval requirement was found; M3 is simply not started at this checkpoint.
+
+
+## Scope-source clarification — 2026-12-05 HKT
+
+Earlier wording requiring another human phase instruction after M2 PASS was the owner agent interpretation, not an explicit human stop command.
+The actual direct request authorizes M2 and says to proceed according to plan; milestone rules prohibit advancing before PASS, not after it.
+Integration is checking overall-plan authorization. Its latest request is evidence-only, so no M3 document, implementation, build or test was started in this clarification turn.

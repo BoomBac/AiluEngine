@@ -161,4 +161,11 @@ shared origin62feb0900a714aef52eeaf92b8d830dc088ce906. Independent review checke
 All evidence limits and historical FAILs above remain. No binaryidentity, visual/capture/Cook/Player/S4 expansion.
 All own resources released; no new tests/build after review. This final documentation update does not change compiled/runtime context.
 M3 dependency gate is cleared, but M3 remains NOT_STARTED and its document has not been loaded in this chat.
-The current direct user authorization explicitly names M2; this delivery concludes that phase. A subsequent user phase instruction may resume M3.
+The latest direct user request names M2 and says to proceed according to plan. No explicit human post-PASS M3 stop/reapproval requirement was found; M3 is simply not started at this checkpoint.
+
+
+## Scope-source clarification — 2026-12-05 HKT
+
+Earlier wording requiring another human phase instruction after M2 PASS was the owner agent interpretation, not an explicit human stop command.
+The actual direct request authorizes M2 and says to proceed according to plan; milestone rules prohibit advancing before PASS, not after it.
+Integration is checking overall-plan authorization. Its latest request is evidence-only, so no M3 document, implementation, build or test was started in this clarification turn.
