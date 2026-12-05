@@ -635,3 +635,34 @@ AssetEditor subscribes to publication only for AnimationClip, AnimationControlle
 Clip PreviewMesh is a build dependency in newly saved headers. BuildAssetGraph corrects historical runtime-classified Clip preview header edges only when the document has a matching PreviewMesh build-input edge. Skeleton, SpriteFrames and other consumers keep independent runtime edges; actual runtime use still requires packaging. Collection does not rewrite historical documents.
 
 AnimationEventDocument has a local compatibility reader for the historical `_kind: {}` encoding produced before the event enum had reflection. Only the empty object retains the former Cosmetic default; its original Gameplay identity cannot be recovered. Missing fields retain defaults, canonical `kCosmetic`/`kGameplay` strings read normally, and nonempty objects or unknown values fail document loading. The generic enum serializer and JSON archive remain unchanged; historical source files are not rewritten on read.
+
+
+## Native animation trim, import and isolated preview
+
+AnimationClipTrim uses the existing native sampler, source Skeleton/root-motion metadata and explicit output duration/loop intent.
+The current artifact preserves only linear values: nonlinear multi-key tracks are rejected. Minimal original bracketing keys may
+lie outside playable0..duration to preserve exact native NLerp; normalized boundary-key insertion would change the curve. Events
+use [start,end), Sprite terminal hold is explicit, and source remains unchanged on failure. Normal handler/artifact/Cook paths retain
+these guard keys and require their own numerical evidence.
+
+AutomationAnimationPreviewService belongs to EditorApp. It shares the existing before-update/before-render delegates; subscriptions
+are removed and GPU completion joined before owner shutdown. It creates no global preview manager or second Scene clock. Preview
+sampling uses private native Controller state/evaluation, explicit typed parameters/state and no transitions/Lua/live Animator.
+Three-dimensional output uses native AnimationClipPreview skinning/render targets; Sprite output uses a dedicated owned Scene/camera
+submitted to the existing RenderPipeline capture path. Neither swaps the active Scene or camera.
+
+Requests require exact project/asset identities and source edit/published revisions, pin every used Clip/Controller/Blend/Skeleton/
+Mesh/Sprite/Texture identity/revision/dirty state, and reject drift before render, completion or read. One active job,8 samples,
+8Mi total pixels,8 retained completions and8MiB reads bound work. Tokens expire before cancel/release; queued callbacks own only render
+values and a weak token. PNG hashes/request containment are rechecked at read. Capture transport alone is not visual acceptance.
+
+Public animation.trim creates a fresh project asset through the normal handler. animation.import uses a fresh dedicated project
+FBX directory, all animation stacks, no material import, clean existing assets and normal importer GUID bindings. Optional include_mesh
+defaults false; true preflights with identical LoadExternalMesh settings and rejects any nonempty material texture reference before
+normal ImportResource. It retains cache owners/source/settings hashes and returns all take/Mesh/Skeleton GUIDs for explicit selection.
+The CPU parser check is separate from the actual Editor loader/cache/GPU path. Existing multi-output import does not claim atomic rollback.
+
+Skeleton Mesh public binding uses only the typed _mesh_guid descriptor. SetPropertyCommand retains the owning Ref/GUID pair and
+restores it without reloading a new object behind the same GUID; all other component fields remain intact. Remove/Undo retains
+the complete CSkeletonMesh value/enabled state. Both validate original weak Scene lifetime, Scene GUID/full Entity and pending
+deletion before restoring. No generic snapshot registry, material authoring API or new runtime owner is introduced.

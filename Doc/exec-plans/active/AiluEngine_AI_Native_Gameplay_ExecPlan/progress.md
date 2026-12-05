@@ -15,7 +15,7 @@ Historical STOP handoff and earlier gate rows below are superseded by this curre
 | Physics M1 | **PASS approved_shared_commit** | owner89d24c21；10source/7binary-fixture核对，新增83/exit0+必要Editor/testDebug；既有463/84/13/public/cold/native按原context复用 |
 | Physics M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 finalb291e269; M3 shared332177d7/owner7c600fcc, own6targets+2668/129/23/oldLua PASS; public/cold active |
 | Animation M1 | **PASS approved_shared_commit** | owner03f6c2d6；8prod exacttree、当前Editor/Engine hash、真实Recipe97/exit0/双snapshot闭合，旧成功路径证据复用 |
-| Animation M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 final5a3285a1; M3 trim/preview current source work, IR011 pending |
+| Animation M2/M3 | M2 **PASS** / M3 IMPLEMENTING | M2 final5a3285a1; M3 shared d81412ed application approved on4ec785d0; private Trim86/Adapter140 scopedPASS; owner validation pending |
 | UI M1 | PASS approved_glue | 270b7c5a与既有120/42/69/native/cold证据 |
 | UI M2 | **PASS approved_glue，identity addendum CLOSED** | 原0db+290及新14eecf43；最终审批12e4f006，native17+MCP身份/退出证据；21shared/11patch冻结范围 |
 | UI M3 | **PASS approved_glue** | 2dfd41a3; focused native/NoLua, public08, Cook01/actualPlayer03; S3-M3.md final audit |
@@ -333,3 +333,12 @@ S2 production4ec785d0 readypublishedMesh identity fix privatelyd8adcbb6: increme
 owningUndo/fullcomponent case completion afterCPU graphics guard finding. Shared9path final independentSHA not yet released.
 UI51f03193/product2dfd41a3 frozenPASS. S1/S2 M3NOTPASS; no formal branch integration or S4 started. Original dirty/shared/generated/managed
 state and historical failures retained. CPU ownership Integration until05+freshAdapter complete; S1 source-only preparation, no parallel build.
+
+
+## S2 independent M3 application release
+
+Origin d81412ed05b454eab2d93e13b2be595862c20d61 parent 4ec785d01d458fb6910e57090f037a2cdeb82ca4; exact9shared paths/Gitblobs/provenance in R/s2-m3-shared-release-20261205-01/receipt.json.
+Private original3targetsPASS plus necessary narrowed incrementals; Trim86/actualCook and Adapter140 passed in separately frozen binary contexts.
+Ready typedMesh binding consumes exactpublishedRef before ordinaryLoad fallback; no fakeGPU/CPUguard change. Owner standalone/public
+import/preview/cold/actualGraphCook pending; M3NOTPASS. S1 current2eb10285 source-only sensor support-refresh fix approved after native
+fault-air reproduction; nextCPU assigned S1 Editor+Native/fullaffectedchar+unchanged adapter/Lua against matchingnewDLL. UI remains frozenPASS.
