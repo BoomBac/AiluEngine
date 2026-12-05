@@ -36,12 +36,116 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] 固定步 fixture：零重力/阻尼无碰撞，质量 2 kg，世界力 4 N 每固定步施加，60×1/60s 后速度约 2m/s；按 SDK 积分和误差选定独立 oracle，理论位移约 1m 不当作逐位真值。验证实际 step 及 command consumption 次数。
-- [ ] dynamic box 落地、static ground 支持、kinematic target、trigger enter/exit、layer/mask 过滤、raycast/overlap/spherecast（按支持范围）；真实 3D 法线含 Z 分量的 case，证实没有丢维度。
-- [ ] disabled/delete/reuse entity、切场景/Stop/重复运行、事件截断、未同步读取、非法查询均有测试；旧 handle/旧 epoch 不误命中，2D 正常响应兼容。
-- [ ] 有意错误 Layer/Mask 或不支持 collider，断言失败并报告具体原因，修复后同一 replay PASS；不能通过改阈值或隐藏事件使测试通过。
-- [ ] 运行 3D、2D、Script、GameplayRunSession/Automation 相关 smoke，至少一次真实隔离 Editor/MCP `gameplay.*` 回放，保存 receipts；build-debug PASS。
+- [x] 固定步 fixture：零重力/阻尼无碰撞，质量 2 kg，世界力 4 N 每固定步施加，60×1/60s 后速度约 2m/s；按 SDK 积分和误差选定独立 oracle，理论位移约 1m 不当作逐位真值。验证实际 step 及 command consumption 次数。
+- [x] dynamic box 落地、static ground 支持、kinematic target、trigger enter/exit、layer/mask 过滤、raycast/overlap/spherecast（按支持范围）；真实 3D 法线含 Z 分量的 case，证实没有丢维度。
+- [x] disabled/delete/reuse entity、切场景/Stop/重复运行、事件截断、未同步读取、非法查询均有测试；旧 handle/旧 epoch 不误命中，2D 正常响应兼容。
+- [x] 有意错误 Layer/Mask 或不支持 collider，断言失败并报告具体原因，修复后同一 replay PASS；不能通过改阈值或隐藏事件使测试通过。
+- [x] 运行 3D、2D、Script、GameplayRunSession/Automation 相关 smoke，至少一次真实隔离 Editor/MCP `gameplay.*` 回放，保存 receipts；build-debug PASS。
 
 ## Outcomes / Resume Protocol
 
 交付 snapshot/event/query/assertion 领域代码和集成 glue 请求；记录真实 API/schema、边界、订阅清理证据。独立 commit 后更新 progress，M2 PASS 才进入 M3。
+
+
+## M2 source-only checkpoint · 2026-12-05
+
+Owned checkpoint89b72a0bb28677e6109e3d9fbdff2c44012714ee, parent89d24c21. NOT_COMPILED / NOT_RUN, M2 NOT PASS.
+Eleven domain source/fixture paths only. Original dirty documents and managed presets remain unstaged; no shared source or generated file edited.
+Native approved observer route: Integration S1-M2.md / approvale6cc228a; existing bounded map, canonical once-per-pair, old perentity semantics retained.
+ObserveContacts(handler,token), Unsubscribe, Stop observer invalidation/Clear/Clone; 3D snapshot SDK sleep/velocity/pose/epoch and no-sync query methods;
+2D actual SDK state/shape geometry with engine-owned epoch; AutomationPhysicsService Snapshot/Query/Assert trustedScene adapters.
+Fixture Test/PhysicsObservationAutomationSmoke.cpp takes fresh output, is CPU-only/no Application/GPU, real ResourceMgr/Runtime/Scene(false)/PrePhysics probe.
+Covers numeric force, real3D/2D applied/query state, no-sync, staleepoch/fullEntity/reuse/disabled, layerfailrepair/bounds, canonicalZ/contactEnd/delete/Stop/Clone/self-unsubscribe.
+Static formatting only changed ranges160 columns with shortif/loops disabled; diff checks PASS. No behavioral outcome asserted.
+Receipt: F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m2-checkpoint-20261205T055723Z/receipt.json.
+Integration notified to import this exact checkpoint privately and implement self-contained approved shared Session/GameplayService/CMake/architecture delta.
+Next: prepare real publicMCP replay driver while waiting for precise shared schema/delivery, then batch affected Debug/CPU verification. No M3.
+
+
+## M2 static follow-up and public replay preparation · 2026-12-05
+
+Owned follow-upa994440b7bf099f599d3a247f1016af89d98c267 (parent89b72a0) remains NOT_COMPILED/NOT_RUN.
+Snapshot explicitly marks unsupported2D authored polygon/chain instead of claiming configured, and preserves separate actual prior SDK geometry; regression added.
+Test/PhysicsObservationMcpChecks.py and own client --observation-checks prepare real input-driven Lua force/step/query/assert/layerdefect-repair/repeat-run/contact checks.
+Python parse/160-column checks passed, no live run performed. Assertions use Integration's chosen per-item run_id/scene_guid/step_index/scene_revision.
+physics.query separately uses top-level run_id/scene_guid/expected_step/expected_scene_revision plus domain world_epoch.
+The planned temporary actor workflow uses public Edit transaction and normal Undo cleanup, with independent savedScene byte preservation.
+Integration notified to import both checkpoints before its first necessary combined build. No owner build or resource lock acquired; shared implementation/SHA still pending.
+
+
+## M2 trace completeness follow-up · 2026-12-05
+
+Integration requested explicit observer-token proof and real2D event-loss visibility during shared Session review.
+Owned source-only8caba3b29cfe276b80bdf0f0131d825857a68aad (parenta994440b) adds IsContactObserverActive(token)const and GetEventLossCount()const.
+Stop/restart within same3D world cannot silently lose the observer. 2D invalidshape/missinguserdata actual dropped-event paths increment epoch-local counter;
+Initialize/Shutdown reset baseline; no event storage/scan or old payload/dispatch change.
+Fixture proves normal sensor Begin/no-loss, actual destroyedshape End loss, newepoch reset and sameworld observerStop invalidation.
+Missinguserdata branch is source-checked only: Physics2DWorld privately owns SDKuserdata and exposes no legitimate external corruption API.
+No production fault hook or SDKhandle exposure was added to manufacture branch coverage; Integration informed of this distinction.
+All three owned checkpoints remain NOT_COMPILED/NOT_RUN. PublicPython cleanup now writes an oracle even on cleanup failure (parse only).
+CurrentHEAD8caba3b2; originaldirtydocs/presets/index preserved. Integration must issue exact self-contained shared SHA before owner batch validation.
+
+
+## M2 pre-build static closeout · 2026-12-05
+
+CurrentownedHEADc935d579da411c95567572415af1bdf306619c1b (parent8caba3b2), NOT_COMPILED/NOT_RUN.
+Removed new unused helper, reject meaningless cross-kind query fields, added refusal oracle. Native/shared API signatures remain stable.
+Publicdriver numericassertions now require shared units m/s or m; query_hit dimension stays inside query; each assertion carries actual run/scene/step/revision.
+Launcher optional milestone=m2 only changes output prefix; defaultM1 unchanged. Python cleanup always retains oracle, uses standardUndo/save and savedScene hash check.
+Integration accepts missinguserdata branch source-only review because no legal external route exists; actual destroyedshape-loss path has the runtime oracle prepared.
+Original dirtydocs/presets preserved. Await precise shared commit and resource coordination; no standalone intermediate build while shared candidates are incomplete.
+
+
+## M2 final pre-build fixture / run identity contract · 2026-12-05
+
+CurrentownedHEAD99518cca58cdc67c2235d8c11533321e543922d1 (test-only parentc935d579); production/API unchanged, NOT_COMPILED/NOT_RUN.
+Before first batch, CPUfixture now includes mandatory real Dynamic-on-Static landing, SDK sleep then awake-at-rest, Kinematic target pose and trigger traversal Begin/End.
+Shared candidate source review found caller run_id reuse could alias stale predicates; Integration selected additive unique status.run_instance, preserving old run_id values.
+New physics.query and each new assertion copy actual run_instance and retain existing run/scene/step/revision guards; helper APIs unchanged after shared strip.
+Reentrant new-domain snapshot/query/assert during an active step was also raised to Integration for explicit safe-point guard and actual PrePhysics callback regression.
+Publicdriver mirrors run_instance/units contract and saves only its newly created script asset with inspected revision, then standardUndo/save restores Scene bytes.
+All checks remain source/static only; await exact approved shared source and one batched validation. M2 NOT PASS, M3 NOT_STARTED.
+
+
+## M2 independent review repairs before first build · 2026-12-05
+
+CurrentownedHEADadcc4203ed544c4af1a4b50cf18b43fc1ddfdf10; parentb6558086, parent99518cca. Still NOT_COMPILED/NOT_RUN.
+Integration confirmed Near could match retained old SDK state despite unsupported/configured=false. b6558086 requires current configured+available;
+existing unsupported2D fixture now has velocity_near and pose_near negative oracles. Public gameplay.input aligned to existing {type,value} input envelope.
+Integration also found ordinary whole-world observer exceptions escaped after draining events. adcc4203 matches existing perentity Impl.Report isolation,
+continues later observers/perentity, and preserves bad_alloc capacity Stop path. Realcontact firstthrow/laternormal/legacylistener+diagnostic oracle added.
+Format/diff/static checks only PASS; no behavior claim. Integration notified to import both before its first combined build. API signatures unchanged.
+No shared source/glue applied yet; first compilation awaits completed self-contained shared approval and coordinated CPU window. M2 NOT PASS/M3 held.
+
+
+## Current M2 resume entry · 2026-12-05
+
+[M2-RESUME.md](M2-RESUME.md) now holds current HEADb6f341139e7a5b5865c89ebedddbfd0431c8fc97, dirty/provenance, actual external compile failure and exact next work.
+The coordinator's temporary global-stop notice was explicitly rescinded by the user: only Integration stops; S1 continues its earlier authorized M2.
+The disabled3D/enabled2D compatibility repair is now implemented source-only, with a positive actual2D body/velocity oracle; all owner M2 build/runtime remains NOT_RUN.
+No approved M2 shared SHA exists/applied. Await a next/resumed Integration owner for shared delivery; do not self-edit Session/CMake or treat private dfbd as approved.
+M1 PASS, M2 IN_PROGRESS / NOT PASS, M3 NOT_STARTED. All original dirty documents/presets remain preserved; no own process/resource is held.
+
+
+## M2 owner validation freeze — 2026-12-05 HKT
+
+**M2 REVIEW_PENDING / NOT PASS; M3 NOT_STARTED.** Test checkpoint9755b8adef91f6306ab85b997f83877935fc1e41.
+Approved shared62feb0900a714aef52eeaf92b8d830dc088ce906, parentb6f34113, applied -x as592d57af7dc1a6141e81f0b7b5a0ad29d32fde54.
+Exact9sharedblobs/normalized hashes/patch SHA verified;9preexistingdirtyfile bytes preserved. No temporaryglue/newAnimationUIdependency.
+Successor Integration01a24516-f763-7c92-af0b-d8528084f452 owns finalgate; it reviewed private evidence separately from this owner validation.
+Own wrapperCheck PASS; one build-debug batch Editor/PhysicsObservationAutomationSmoke/GameplayPhysicsObservationSmoke/Physics3DScriptSmoke PASS/exit0.
+Fresh domain379/0/exit0; realLua queries/control/contact begin1/stay129/end1/unload/weakScene smoke exit0; hiddenSession88/7cases naturalexit0.
+Unique ownEditor PID39500 publicprimary PASS: two60step4N/2kg Lua runs, independent0.05damping expectedv1.9499897967653237,
+actual1.9499894380569458; actualLayer31 failure→normaltransactionrepair→same replayPASS; staleidentity/step/epoch; singlecontact normal3Z/count.
+SameEditor focused public PASS: realStop/Start equalcaller/Scene/step1/revision16,instancesdifferent; freshquery/body pass,onlyoldinstance rejects.
+[]none preserveslegacyentities/hash;maxitems1truncated/0invalid;actual121steps/128events makescount0 failphysics_trace_incomplete(reason=truncated).
+First focused driver incorrectly JSON-parsed the expected plain-text MCP error; retainedparserFAIL; test-only parsingfix and focusedrerun PASS.
+All3C#MCP processes naturalexit0/no force. Editor naturalexit0/session archived/absent. OriginalMain.almap hash unchanged:
+87b6414a73381784a7a11da3fa785bb90e5d5cfdf3d673bf3d2b6af0c8c8618f. NormalUndo/save removed fixture actors; focusedrun made no authoredmutations.
+All own CPU/GPU/Desktop resources released. Compiled/runtime source592d57af; subsequent9755b8ad is only2Python test/driver paths, no rebuild.
+Exactfreeze F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m2-approved-shared-20261205T074532Z/final-review-freeze.json; publicoracles/rawreceipts/lifecycles/retainedparserFAIL F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-physics/m2-live-20261205T0754522133.
+Engine SHA256df2119d1aa9e97203e524b34d4fff2b0bc4ba60502ea58501970e878c58fe4a6;
+Editor SHA2569c2863240d28318316067410437f7f5ee538a35d3ad8bb9535bccba93842a8c0.
+This is scoped newM2 Debug/native/MCP evidence; historical0f SOURCE_EQUIVALENT_NOT_BINARY_IDENTICAL is not reused forM2.
+No repeatdefaultDebug/463/84/13/M1visual/capture/Cook/Player/S4claim. Missing2Duserdata branch is explicitly source-reviewed NOT_RUN;
+actualdestroyedshape-loss runtime oracle passed. FinalIntegrationgate required; do not startM3.
