@@ -736,3 +736,10 @@ actual failed transaction restores full component and edit/asset/saved revisions
 pending delete, entity GUID reuse/new full generation and Scene GUID reuse/new actual Scene reject stale Undo without changing the replacement.
 CPU mesh fixtures are explicitly metadata-only and do not claim renderability/capture. Actual public Recipe/MCP and cold binding still required.
 Shared patch has not been copied/applied here. All new cases NOT_RUN until exact approved shared delivery/provenance and first necessary wrapper/build-debug batch.
+
+
+IR011 binding candidate refinement after private CPU02: normal CPU-only ResourceMgr::Load rejects all Mesh types before the existing loaded cache.
+Writer now first consumes the existing ready AssetHandle<SkeletonMesh> snapshot, requiring exact current Asset._p_obj identity; if not ready, ordinary typed Load.
+Both paths require final exact type, Asset object and ready registry snapshot identity before assigning Ref+GUID. No CPU special case/global Load change.
+Earlier phrase "uses normal Load" remains the fallback contract; published ready assets need no reload. CPU metadata fixture makes this distinction explicit.
+Retained-old-Ref Undo and complete transaction/Remove assertions remain unchanged; actual Editor import/Recipe/cold Load is still required, NOT_RUN.

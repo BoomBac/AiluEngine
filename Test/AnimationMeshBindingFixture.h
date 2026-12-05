@@ -47,6 +47,12 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         // Empty geometry supplies only registered type/reference metadata. No renderability or image acceptance is claimed by this CPU fixture.
         const Guid original_guid = Save("BindingOriginalMetadata", original_mesh);
         const Guid target_guid = Save("BindingTargetMetadata", target_mesh);
+        auto &resources = ResourceMgr::Get();
+        const auto target_handle = resources.GetOrCreateAssetHandle<Render::SkeletonMesh>(target_guid);
+        Check(resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady && target_handle.Resolve().get() == target_mesh.get() &&
+              resources.GetAsset(target_guid)->_p_obj.get() == target_mesh.get(), "metadata fixture has an exact ready published owning mesh identity");
+        Check(resources.Load<Render::SkeletonMesh>(target_guid) == nullptr && target_handle.Resolve().get() == target_mesh.get(),
+              "ordinary CPU-only mesh Load remains graphics-unavailable and does not replace the published metadata Ref");
         auto scene = MakeRef<SceneManagement::Scene>("BindingScene", false);
         Asset *scene_asset = ResourceMgr::Get().CreateAsset("project://Runtime/BindingScene.almap", scene, false);
         Check(scene_asset != nullptr, "native binding Scene is registered as a real asset");
@@ -69,7 +75,7 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
                   "wrong-type/unknown/malformed/null/boolean mesh assignment leaves the complete component untouched");
         }
         Check(adapter->WriteProperty(type, &mesh(), "_mesh_guid", Value(target_guid.ToString()))._success &&
-              mesh()._p_mesh == target_mesh && mesh()._mesh_guid == target_guid, "valid public typed GUID loads and commits the actual SkeletonMesh Ref");
+              mesh()._p_mesh == target_mesh && mesh()._mesh_guid == target_guid, "valid public typed GUID commits the exact ready published SkeletonMesh Ref");
         auto assigned = original;
         assigned._p_mesh = target_mesh;
         assigned._mesh_guid = target_guid;

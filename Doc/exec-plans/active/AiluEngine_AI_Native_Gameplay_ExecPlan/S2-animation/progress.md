@@ -378,3 +378,13 @@ Pre-rerun static oracle review found the still-unreached Trim root-motion expect
 Integration approved test-only correction to the actual local-delta contract: expected distance(.85-.15)/2=.35, plus independent x/z from inverse-start NLerp yaw and y0.
 Quaternion vector rotation convention was checked in Quaternion.h76 (cross-product sign); existing source-range delta/rotation equality and every5time pose/scale2/guard
 and tolerance assertion are retained. No sampler/RootMotion production change; no claim that original0.7 passed. Merge this into the same2fixture incremental batch.
+
+
+M3 private75a456f0 increment04: only2fixture targets compile/link PASS32.61s. Fresh direct-20261205-02 Trim86 PASS/exit0 includes actual Cook/guard/localRootMotion.
+Preview CPU passed native sampling/artifact/public trim/parser/int32/closed-owner/invalid binding cases, then FAIL at valid typed Mesh assignment; Undo not reached.
+Cause confirmed ResourceMgr1847..1864: CPU-only Mesh Load rejects graphics before its existing-loaded cache check. No ResourceMgr/graphics guard change.
+Domain writer now consumes an existing ready typed published Ref only when it matches current Asset object identity; otherwise normal typed Load is retained,
+with final type/current Asset/ready published identity validation before changing the component pair. No CPU-specific branch, new GPU resource or owning Undo change.
+Fixture explicitly checks published identity and unchanged ordinary CPU Load rejection, then retains all exact Ref/full-component/rollback/identity assertions.
+CPU metadata-only binding is not actual handler/GPU loading evidence; real public Editor import/Recipe/cold-load must still cover normal native loading and binding.
+Original direct02 failure and all earlier logs remain. New source NOT_BUILT/NOT_RUN; owner no native/resources. Trim86 is unaffected and will be reused.
