@@ -247,3 +247,8 @@ Real hidden Session PASS88/7cases naturalexit0 atba6748b0, no render/capture/MCP
 ### S1/S2 independent shared source released
 
 S1 shared62feb0900a714aef52eeaf92b8d830dc088ce906(parentb6f34113), S2 shared07155439a872e1e42fcd7f4ed25ba46d50991a45(parent0c9faa0f) APPROVED_FOR_APPLICATION_AND_VALIDATION, shared-commit route only. Exact9/8paths/provenance/retention refs/remaining owner checks in S1-M2.md/S2-M2.md. Private bdab0639 final common correction build PASS; actual hidden Session fresh88/7cases exit0 PASS. Standalone variants NOT_BUILT/NOT_RUN; S1/S2 M2 still NOT_PASS and M3 HELD. UI IR010 application reported exact post hash; owner new build/public runtime and domain Cook/Player pending. S4 NOT_STARTED.
+
+
+### Owner application / UI preliminary review
+
+S1 origin62feb090 applied-x as592d57af7dc1a6141e81f0b7b5a0ad29d32fde54, S2 origin07155439 applied-x as2ec266560bb29ce227c44862aa3949c8959d588c. Owners independently verified exact tree/blobs, preserved dirty/index/presets. S1 has current CPU build window; S2 waits for that batch to finish. UI own IR010 Editor+package_player increment07 PASS; public04 hotreload crossed, later distinct-click timing failed under existing400ms doubleclick policy, original FAIL/naturalexit0/restoration retained. Independent S3 source/native/glue-hash preliminary review recorded in S3-M3.md; M3 NOT_PASS pending fresh public/Cook/actualPlayer. No S4 or formal integration.
