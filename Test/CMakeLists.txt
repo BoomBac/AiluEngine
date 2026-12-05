@@ -400,6 +400,18 @@ endif()
 add_executable(GpuWorkloadBenchmark EXCLUDE_FROM_ALL GpuWorkloadBenchmark.cpp)
 add_executable(Physics3DSceneSmoke EXCLUDE_FROM_ALL Physics3DSceneSmoke.cpp)
 ailu_configure_test_target(Physics3DSceneSmoke)
+# Session boundary coverage; requires an explicit fresh artifact path and a wrapper GPU lock.
+add_executable(GameplayPhysicsObservationSmoke EXCLUDE_FROM_ALL GameplayPhysicsObservationSmoke.cpp)
+ailu_configure_test_target(GameplayPhysicsObservationSmoke)
+set_target_properties(GameplayPhysicsObservationSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET GameplayPhysicsObservationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameplayPhysicsObservationSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll"
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GameplayPhysicsObservationSmoke>"
+    VERBATIM)
 add_executable(Physics3DSerializationSmoke EXCLUDE_FROM_ALL Physics3DSerializationSmoke.cpp)
 ailu_configure_test_target(Physics3DSerializationSmoke)
 add_executable(Physics3DDeliverySmoke EXCLUDE_FROM_ALL Physics3DDeliverySmoke.cpp)
@@ -2048,3 +2060,36 @@ add_custom_command(TARGET Physics3DAuthoringAutomationSmoke POST_BUILD
         -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
     VERBATIM)
 add_dependencies(ailu_test_targets Physics3DAuthoringAutomationSmoke)
+
+# AI Native Physics M2 observation; reuse the exact existing Physics authoring support sources.
+get_target_property(physics_observation_sources Physics3DAuthoringAutomationSmoke SOURCES)
+list(FILTER physics_observation_sources EXCLUDE REGEX "(^|/)Physics3DAuthoringAutomationSmoke[.]cpp$")
+add_executable(PhysicsObservationAutomationSmoke EXCLUDE_FROM_ALL PhysicsObservationAutomationSmoke.cpp ${physics_observation_sources})
+ailu_configure_test_target(PhysicsObservationAutomationSmoke)
+add_custom_command(TARGET PhysicsObservationAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PhysicsObservationAutomationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:PhysicsObservationAutomationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets PhysicsObservationAutomationSmoke)
+
+# AI Native Animation M2 CPU evaluation and real Automation adapter coverage.
+add_executable(AnimationRuntimeSmoke EXCLUDE_FROM_ALL AnimationRuntimeSmoke.cpp)
+add_executable(AnimationRuntimeAutomationSmoke EXCLUDE_FROM_ALL AnimationRuntimeAutomationSmoke.cpp ${vfx_authoring_sources})
+foreach(target IN ITEMS AnimationRuntimeSmoke AnimationRuntimeAutomationSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()

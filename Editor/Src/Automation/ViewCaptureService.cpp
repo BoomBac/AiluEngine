@@ -207,6 +207,7 @@ namespace Ailu
             job._requested_width = options._width;
             job._requested_height = options._height;
             job._run_id = options._run_id;
+            job._run_instance = options._run_instance;
             job._gameplay_step = options._gameplay_step;
             job._request_frame = Application::Get().GetFrameCount();
 
@@ -589,6 +590,7 @@ namespace Ailu
             result.emplace("scene_guid", AutomationValue(job._scene_guid));
             result.emplace("scene_revision", AutomationValue(job._scene_revision));
             result.emplace("run_id", AutomationValue(job._run_id));
+            result.emplace("run_instance", AutomationValue(job._run_instance));
             result.emplace("gameplay_step", AutomationValue(job._gameplay_step));
             result.emplace("camera_position", AutomationValue(AutomationArray{
                 AutomationValue(static_cast<f64>(job._camera_position.x)),
