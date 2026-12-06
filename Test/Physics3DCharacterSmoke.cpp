@@ -214,7 +214,7 @@ namespace
             bool complete = true;
             for (uint32_t step = 1; step <= 150; ++step)
             {
-                const Vector3f intent = step <= 60 ? Vector3f(0) : (step <= 90 ? Vector3f(0, 0, 2) : Vector3f(speed, 0, 0));
+                const Vector3f intent = step <= 30 ? Vector3f(0) : (step <= 90 ? Vector3f(0, 0, 2) : Vector3f(speed, 0, 0));
                 fixture.Tick(character, intent);
                 const auto current = fixture.Read(character);
                 const auto &position = current._description._pose._position;

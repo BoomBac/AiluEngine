@@ -33,17 +33,34 @@ hypothesis, not yet a demonstrated causal trace for the reported plateau. Do not
 Exact actual boxes: floor center(0,-.5,0)/half(10,.5,8), low step(1.5,.1,2)/half(.5,.1,.6), wall(4,1.5,0)/half(.25,1.5,3),
 trigger layer2(0,.9,-2.5)/half(.5,.9,.5), trigger layer3(1,.5,0)/half(.5,.5,.5). Character layer1/maskall, r.3/half.5/centerY.8,
 step.3/slope45/gravity9.81/maxspeed2/jump5. Start feetY.2 is an explicit settling setup; the actual comparison is checked at settled step90 x0/y0/z2.
-Both cases run60zero intent +30Z2 +60X, with X1m/s primary and X2m/s control. Every native update writes position/delta/velocity/ground state/normal/support/
+Both cases run30zero intent +60Z2 +60X, with X1m/s primary and X2m/s control. Every native update writes position/delta/velocity/ground state/normal/support/
 blocked/contact completeness/truncation/trigger count/update count. Both CSVs and summary are closed before the aggregate strong assertion.
 Primary final x1±.08/y.2±.08/z2±.08 and actual LowStep support/grounded/fullproof; control final x2 with the same tolerances and support proof.
 No alternate stepping loop/solver or adjusted SDK parameters. Source-only: there are no new runtime CSVs or results yet.
 
 ## Narrow production proposal and next checkpoint
 
-First compile/run only this focused mode in the next approved necessary batch to establish the native red and speed control. If reproduced, preserve
-Jolt's completed stair-transition support across ordinary steps; refresh only for actual structural/filter/pose changes and genuine sensor-contaminated
-support, keeping the existing solid-only preparation when needed and the full filter for real ExtendedUpdate/trigger evidence. Contact-proof invalidation
-and support refresh are different: World::Step559 invalidates proof every step, so reusing `_contacts_current` as a refresh-needed flag cannot fix this.
-Exact minimal guard/state change is pending the red trace; no production implementation is claimed. Do not simply remove solid refresh and regress the
-previous sensor-side clipping/jump-support defect. Retain air-filter moving/stationary sensor, steep-slope/high-step and changed-filter proof guards.
-If native reproduction does not match, stop and compare the real System/Scene bridge before any production change. All validation remains NOT_RUN.
+The existing public FAIL is the red evidence; no intermediate test-only build is requested. Once Integration approves the exact production candidate,
+combine the necessary build with S2 and run the focused native comparator plus directly affected regressions before the original public oracle.
+
+Proposed owned-only World.cpp change (not implemented/approved here):
+1. Add CharacterSlot::_support_refresh_pending independently of `_contacts_current`. Initial creation already performs a successful solid-only refresh;
+   reset pending=false there, including reused slots. Failed native refresh keeps the existing failure latch/capacity/error path.
+2. Existing actual body create/destroy/SetPose and changed collision-filter invalidation marks both proof stale and pending=true. Character teleport sets
+   both. Ordinary World::Step only makes proof stale; it must not turn on support pending or discard the previous completed SDK stair support.
+3. Pre-update refresh only when pending OR genuine sensor-contaminated SDK support: ground BodyID maps to an actual sensor, or state is neither OnGround
+   nor InAir and an existing native active contact is sensor. Use the already bounded native contacts; no second event store or physics stepping loop.
+   Otherwise retain the SDK completed support state. After successful solid-only refresh clear pending; keep the existing full-filter ExtendedUpdate.
+   The sensor branch is essential: structural-only pending would reintroduce the older airborne sensor-side clipping at the next steep cancellation.
+   A real solid stair OnGround is preserved even with unrelated sensor contacts. Do not force OnGround, mutate contacts, synthesize velocity or alter SDK.
+4. Actual ExtendedUpdate still controls native end contacts/proof, pose/velocity and trigger membership. Readers remain passive and identity guarded.
+
+Existing World::Step559 invalidates proof every step, so `_contacts_current` cannot be reused as this flag. Guards and exact minimal implementation await
+Integration's static approval. Retain moving sensor/no-sensor and stationary gravity0/zeroXZ air proof, steep-slope/high-step, actual geometry/filter/teleport
+invalidation regressions. If the combined native result does not reproduce/resolve this failure, stop and compare the System/Scene bridge before further
+production changes. No new production or runtime result is claimed; all new validation is NOT_RUN.
+
+## Preparation correction
+
+49351dea was NOT_COMPILED/NOT_RUN and mistakenly encoded60idle+30Z2, which would end the approach atz1. The source-only followup corrects it to the
+actual30idle+60Z2+60X timing, retaining the strong step90 x0/y0/z2 prerequisite. That earlier preparation is not a valid reproduction or runtime FAIL.
