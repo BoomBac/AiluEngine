@@ -85,6 +85,14 @@ Managed native inventory exposes allocation/range identity separately from heap 
 empty caches and native versions absent from logical inventory. Aggregate diagnostics and on-demand free-range layouts are available through existing
 memory.stats/snapshot/inventory and pool overview rows. DXGI usage/budget remains independent. See [GPU memory allocation](gpu-memory-allocation.md).
 
+## Mipmap shader asset lookup
+
+RenderDefaults loads the existing mipmap ComputeShader asset on the asset owner and installs its typed `AssetHandle<ComputeShader>` in GraphicsContext.
+Texture2D/CubeMap/RenderTexture mipmap recording obtains an exact Shader Ref through `GraphicsContext::MipmapShader`; Texture3D prepares its references from
+`MipmapShaderHandle`. DX12 constructors/upload workers do not resolve a shader URI through Catalog or create asset slots. The retained handle is nonowning;
+RenderDefaults clears it before ResourceMgr/Registry and graphics teardown. Handle lookup/CPU resource creation/upload submission/GPU completion remain
+separate events governed by the existing context/queue/fence protocol.
+
 ## Public header isolation and maintenance
 
 Debug-only native acceptance can set `AILU_D3D12_VALIDATION_REPORT` to an absolute report file and `AILU_D3D12_GBV=1`

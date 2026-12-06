@@ -2,7 +2,7 @@
 #ifndef __ASSET_BROWSER_CONTENT_H__
 #define __ASSET_BROWSER_CONTENT_H__
 
-#include "Assets/AssetCommon.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -17,7 +17,6 @@ namespace Ailu
 {
     namespace fs = std::filesystem;
 
-    class Asset;
     class Type;
     namespace Render { class Texture2D; }
     namespace Editor
@@ -41,7 +40,7 @@ namespace Ailu
             EType _type = EType::kAsset;
             String _display_name;
             fs::path _sys_path;
-            Asset *_asset = nullptr;
+            AssetRecord _record;
             Guid _sub_asset_guid = Guid::EmptyGuid();
             const Type *_sub_asset_type = nullptr;
         };
@@ -58,7 +57,7 @@ namespace Ailu
         public:
             Vector<AssetBrowserEntry> Query(const fs::path &directory, const String &search_text) const;
 
-            Vector<AssetBrowserEntry> GetSubAssets(const Asset *owner) const;
+            Vector<AssetBrowserEntry> GetSubAssets(const AssetRecord &owner) const;
 
             Vector<AssetBrowserRootDesc> GetRoots() const;
 
@@ -70,7 +69,7 @@ namespace Ailu
 
             String GetAssetDirectory(const fs::path &path) const;
 
-            Vector<Asset *> CollectAssetsUnderDirectory(const String &directory_asset_path) const;
+            Vector<Guid> CollectAssetsUnderDirectory(const String &directory_asset_path) const;
         };
 
         class DirectoryTreeDataSource final : public UI::ITreeViewDataSource

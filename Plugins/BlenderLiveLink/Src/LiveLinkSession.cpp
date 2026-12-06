@@ -1,6 +1,6 @@
 #include "LiveLinkSession.h"
 #include "LiveLinkProtocol.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include <stdexcept>
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
@@ -663,8 +663,7 @@ namespace Ailu
         if (!resources.GetAssetGuid(mesh.get()).IsEmpty())
             return true;
         // Published meshes may be shared by objects which diverge later; never overwrite their durable source.
-        auto* asset = resources.CreateAsset(AssetPath("Meshes", Guid::Generate().ToString()), mesh);
-        return asset && resources.SaveAsset(asset);
+        return static_cast<bool>(resources.Authoring().CreateAndSave(AssetPath("Meshes", Guid::Generate().ToString()), mesh));
     }
 
     void LiveLinkSession::PublishMesh(const std::string& guid, ECS::Entity entity, const Ref<Render::Mesh>& mesh,
@@ -715,18 +714,22 @@ namespace Ailu
         if (!document.IsObject() || !ReadString(document, "material_guid", material_guid))
             return false;
         if (!IsSourceGuid(material_guid)) return false;
-        auto iter = _materials.find(material_guid);
+        const auto iter = _materials.find(material_guid);
+        Ref<Render::Material> material;
         if (iter == _materials.end())
         {
             std::string material_name;
             ReadString(document, "name", material_name);
             if (material_name.empty())
                 material_name = "BlenderLiveLink_" + material_guid;
-            auto material = Render::Material::CreateStandard(material_name);
+            material = Render::Material::CreateStandard(material_name);
             if (!material)
                 return false;
-            iter = _materials.emplace(material_guid, std::move(material)).first;
         }
+        else
+            material = iter->second->CreateInstance();
+        if (!material)
+            return false;
         const auto read_float = [&document](const char* key, f32& output)
         {
             const auto field = document.FindMember(key);
@@ -751,33 +754,33 @@ namespace Ailu
         f32 alpha_cutoff = 0.5f;
         read_float("alpha_cutoff", alpha_cutoff);
         const bool thin_glass = transmission > 0.f;
-        iter->second->SurfaceType((alpha_blend || thin_glass) ? Render::ESurfaceType::kTransparent
+        material->SurfaceType((alpha_blend || thin_glass) ? Render::ESurfaceType::kTransparent
             : (alpha_test ? Render::ESurfaceType::kAlphaTest : Render::ESurfaceType::kOpaque));
         if (alpha_blend || thin_glass)
-            iter->second->EnableKeyword("LINEAR_ALPHA");
+            material->EnableKeyword("LINEAR_ALPHA");
         else
-            iter->second->DisableKeyword("LINEAR_ALPHA");
+            material->DisableKeyword("LINEAR_ALPHA");
         const auto emission_factor_field = document.FindMember("emission_texture_factor");
         if (emission_factor_field != document.MemberEnd() && emission_factor_field->value.IsBool()
             && emission_factor_field->value.GetBool())
-            iter->second->EnableKeyword("EMISSION_TEXTURE_FACTOR");
+            material->EnableKeyword("EMISSION_TEXTURE_FACTOR");
         else
-            iter->second->DisableKeyword("EMISSION_TEXTURE_FACTOR");
-        iter->second->SetFloat("_AlphaCulloff", std::clamp(alpha_cutoff, 0.f, 1.f));
-        iter->second->SetCullMode(double_sided ? Render::ECullMode::kNone : Render::ECullMode::kBack);
-        iter->second->SetFloat("_RoughnessValue", std::clamp(roughness, 0.f, 1.f));
-        iter->second->SetFloat("_MetallicValue", std::clamp(metallic, 0.f, 1.f));
-        iter->second->SetFloat("_Transmission", std::clamp(transmission, 0.f, 1.f));
-        iter->second->SetFloat("_IOR", std::max(ior, 1.f));
+            material->DisableKeyword("EMISSION_TEXTURE_FACTOR");
+        material->SetFloat("_AlphaCulloff", std::clamp(alpha_cutoff, 0.f, 1.f));
+        material->SetCullMode(double_sided ? Render::ECullMode::kNone : Render::ECullMode::kBack);
+        material->SetFloat("_RoughnessValue", std::clamp(roughness, 0.f, 1.f));
+        material->SetFloat("_MetallicValue", std::clamp(metallic, 0.f, 1.f));
+        material->SetFloat("_Transmission", std::clamp(transmission, 0.f, 1.f));
+        material->SetFloat("_IOR", std::max(ior, 1.f));
         f32 specular_level = 0.5f;
         read_float("specular_ior_level", specular_level);
         const bool has_source_specular = document.HasMember("specular_ior_level");
         const f32 safe_ior = std::max(ior, 1.0f);
         const f32 source_f0 = std::clamp(2.0f * specular_level *
             std::pow((safe_ior - 1.0f) / (safe_ior + 1.0f), 2.0f), 0.0f, 1.0f);
-        iter->second->SetInt("_UseSourceDielectric", has_source_specular ? 1 : 0);
+        material->SetInt("_UseSourceDielectric", has_source_specular ? 1 : 0);
         if (has_source_specular)
-            iter->second->SetVector("_SpecularValue", Vector4f(source_f0, source_f0, source_f0, 1.0f));
+            material->SetVector("_SpecularValue", Vector4f(source_f0, source_f0, source_f0, 1.0f));
         Vector4f base_color(0.8f, 0.8f, 0.8f, 1.f);
         const auto color = document.FindMember("base_color");
         if (color != document.MemberEnd() && color->value.IsArray() && color->value.Size() == 4u)
@@ -789,7 +792,7 @@ namespace Ailu
                 base_color.data[index] = color->value[index].GetFloat();
             }
         }
-        iter->second->SetVector("_AlbedoValue", base_color);
+        material->SetVector("_AlbedoValue", base_color);
         Vector4f emission(0.f, 0.f, 0.f, 0.f);
         const auto emission_field = document.FindMember("emission");
         if (emission_field != document.MemberEnd() && emission_field->value.IsArray()
@@ -803,7 +806,7 @@ namespace Ailu
             }
             emission.w = 1.f;
         }
-        iter->second->SetVector("_EmissionValue", emission);
+        material->SetVector("_EmissionValue", emission);
         std::string normal_mode;
         ReadString(document, "normal_mode", normal_mode);
         const bool object_box_height = normal_mode == "OBJECT_BOX_HEIGHT";
@@ -816,10 +819,10 @@ namespace Ailu
         read_float("normal_box_blend", normal_box_blend);
         if (!std::isfinite(normal_strength) || !std::isfinite(normal_distance) || !std::isfinite(normal_box_blend))
             return false;
-        iter->second->SetVector("_NormalHeightParameters", Vector4f(std::clamp(normal_strength, -1.f, 1.f),
+        material->SetVector("_NormalHeightParameters", Vector4f(std::clamp(normal_strength, -1.f, 1.f),
             std::max(normal_distance, 0.f), std::clamp(normal_box_blend, 0.f, 1.f),
             object_box_height ? (height_provides_color ? 2.f : 1.f) : 0.f));
-        auto load_texture = [this, &document, &material_guid, &iter, object_box_height](const char* field_name,
+        auto load_texture = [this, &document, &material_guid, &material, object_box_height](const char* field_name,
             Render::ETextureUsage usage)
         {
             const auto field = document.FindMember(field_name);
@@ -828,14 +831,14 @@ namespace Ailu
             const std::string path(field->value.GetString(), field->value.GetStringLength());
             if (path.empty())
             {
-                iter->second->SetTexture(usage, nullptr);
+                material->SetTexture(usage, nullptr);
                 return;
             }
             Path native_path;
             if (!TryNativePath(path, native_path))
             {
                 LOG_ERROR("[BlenderLiveLink] Texture path is not valid UTF-8: {}", path);
-                iter->second->SetTexture(usage, nullptr);
+                material->SetTexture(usage, nullptr);
                 return;
             }
             native_path = native_path.lexically_normal();
@@ -859,7 +862,7 @@ namespace Ailu
             if (!PathUtils::TryPathToUtf8(native_path, normalized_path))
             {
                 LOG_ERROR("[BlenderLiveLink] Texture path cannot be represented as UTF-8: {}", path);
-                iter->second->SetTexture(usage, nullptr);
+                material->SetTexture(usage, nullptr);
                 return;
             }
             std::error_code file_error;
@@ -888,7 +891,7 @@ namespace Ailu
                         std::chrono::steady_clock::now() - load_start).count();
                     LOG_ERROR(L"[BlenderLiveLink] Texture import exception: {} ({} bytes, {:.3f} ms): {}",
                         native_path.wstring(), has_file_size ? file_size : 0ull, load_us / 1000.0, ToWChar(exception.what()));
-                    iter->second->SetTexture(usage, nullptr);
+                    material->SetTexture(usage, nullptr);
                     return;
                 }
                 const auto load_us = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -899,7 +902,7 @@ namespace Ailu
                 if (!loaded)
                 {
                     LOG_WARNING(L"[BlenderLiveLink] Texture unavailable; importing material without it: {}", native_path.wstring());
-                    iter->second->SetTexture(usage, nullptr);
+                    material->SetTexture(usage, nullptr);
                     return;
                 }
                 if (usage == Render::ETextureUsage::kNormal && object_box_height)
@@ -917,14 +920,12 @@ namespace Ailu
                 const auto source_system_path = resources.GetResSysPath(source_path);
                 std::filesystem::create_directories(Path(source_system_path).parent_path());
                 std::filesystem::copy_file(native_path, Path(source_system_path), std::filesystem::copy_options::overwrite_existing);
-                auto* asset = resources.CreateAsset(texture_path, loaded);
-                if (!asset) throw std::runtime_error("Live Link texture registration failed");
-                asset->_external_asset_path = source_path;
-                resources.SetImportSetting(texture_path, settings);
-                if (!resources.SaveAsset(asset)) throw std::runtime_error("Live Link texture persistence failed");
+                const auto saved = resources.Authoring().CreateAndSave(texture_path, loaded, true, source_path, &settings);
+                if (!saved)
+                    throw std::runtime_error("Live Link texture persistence failed");
                 texture = _textures.emplace(cache_key, std::move(loaded)).first;
             }
-            iter->second->SetTexture(usage, texture->second.get());
+            material->SetTexture(usage, texture->second.get());
         };
         load_texture("base_color_path", Render::ETextureUsage::kAlbedo);
         load_texture("normal_path", Render::ETextureUsage::kNormal);
@@ -935,11 +936,10 @@ namespace Ailu
         const auto material_path = AssetPath("Materials", material_guid);
         const auto material_system_path = resources.GetResSysPath(material_path);
         std::filesystem::create_directories(Path(material_system_path).parent_path());
-        auto* material_asset = resources.GetLinkedAsset(iter->second.get());
-        if (!material_asset) material_asset = resources.CreateAsset(material_path, iter->second);
-        if (!material_asset) return false;
-        material_asset->MarkDirty();
-        if (!resources.SaveAsset(material_asset)) return false;
+        const auto saved = resources.Authoring().CreateAndSave(material_path, material, true);
+        if (!saved)
+            return false;
+        _materials.insert_or_assign(material_guid, material);
         for (const auto& [object_guid, guids] : _entity_material_guids)
         {
             if (std::find(guids.begin(), guids.end(), material_guid) == guids.end())
@@ -1098,15 +1098,11 @@ namespace Ailu
             const auto system_path = resources.GetResSysPath(source_path);
             std::filesystem::create_directories(Path(system_path).parent_path());
             std::filesystem::copy_file(native_path, Path(system_path), std::filesystem::copy_options::overwrite_existing);
-            auto *asset = resources.CreateAsset(asset_path, loaded);
-            if (asset == nullptr)
-                throw std::runtime_error("Live Link World texture registration failed");
-            asset->_external_asset_path = source_path;
-            resources.SetImportSetting(asset_path, settings);
-            if (!resources.SaveAsset(asset))
+            const auto saved = resources.Authoring().CreateAndSave(asset_path, loaded, true, source_path, &settings);
+            if (!saved)
                 throw std::runtime_error("Live Link World texture persistence failed");
             _textures[key] = loaded;
-            return asset->GetGuid();
+            return saved._guid;
         };
         const Guid lighting = import_world_texture(lighting_path, "Lighting");
         const Guid background = import_world_texture(background_path, "Background");

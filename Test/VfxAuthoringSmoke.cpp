@@ -1,4 +1,6 @@
-#include "Assets/Asset.h"
+#include "Framework/Common/ThreadPool.h"
+#include "Input/InputActionAsset.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/ScriptAsset.h"
 #include "Automation/AutomationAssetService.h"
@@ -125,6 +127,7 @@ int main(int argc, char **argv)
             ResourceMgr::Shutdown();
         }
         if (scene_started) SceneManagement::SceneMgr::Shutdown();
+        Core::ThreadPool::Shutdown();
         if (jobs_started) JobSystem::Shutdown();
         if (time_started)
         {
@@ -149,6 +152,7 @@ int main(int argc, char **argv)
         log_started = true;
         TimeMgr::Init();
         Enum::InitTypeInfo();
+        Core::ThreadPool::Init(4u, "AssetSmokeBackground");
         JobSystem::Init(2u);
         jobs_started = true;
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initialization failed");
@@ -186,9 +190,9 @@ int main(int argc, char **argv)
         const String body =
                 R"json({"seed":7,"emitters":[{"name":"RegistrySmoke","backend":"cpu","space":"local","capacity":64,"duration":2,"loop":false,"emission":{"rate":0,"bursts":[]},"initialize":{"shape":{"type":"point"},"lifetime":2,"speed":1,"size":[1,1]},"update":{"gravity":[0,0,0],"drag":0},"renderers":[{"type":"billboard","blend":"alpha","sort":"back_to_front"}]},{"name":"RegistrySmokeSecond","backend":"cpu","space":"local","capacity":32,"duration":1,"emission":{"rate":0},"renderers":[{"type":"billboard"}]}]})json";
         Require(AutomationJson::Read(body, body_value) && body_value.IsObject(), "VFX fixture JSON did not parse");
-        Asset *material_fixture = ResourceMgr::Get().CreateAsset("project://Vfx/CpuMaterial.alasset", MakeRef<Render::Material>(nullptr, "CpuMaterial"));
-        Require(material_fixture != nullptr, "could not register CPU-only material reference fixture");
-        const String material_guid = material_fixture->GetGuid().ToString();
+        const auto material_fixture = ResourceMgr::Get().Authoring().Create("project://Vfx/CpuMaterial.alasset", MakeRef<Render::Material>(nullptr, "CpuMaterial"));
+        Require(material_fixture._success, "could not register CPU-only material reference fixture");
+        const String material_guid = material_fixture._guid.ToString();
         auto &first_emitter = body_value.Object().at("emitters").Array()[0].Object();
         first_emitter.at("renderers").Array()[0].Object().emplace("material_guid", AutomationValue(material_guid));
         first_emitter.at("update").Object().emplace("size_over_lifetime", ParseJson(R"json([{"t":0,"value":0.25},{"t":1,"value":1.5}])json"));
@@ -220,7 +224,7 @@ int main(int argc, char **argv)
         unknown_create.emplace("vfx", ParseJson(body));
         unknown_create.emplace("source_path", AutomationValue("project://outside.lua"));
         AutomationResult rejected_top_level = Invoke(automation, "asset.create", std::move(unknown_create), all);
-        Require(!rejected_top_level._success && ResourceMgr::Get().GetAsset("project://Vfx/UnknownTopLevel.alasset") == nullptr,
+        Require(!rejected_top_level._success && !ResourceMgr::Get().Database().Find("project://Vfx/UnknownTopLevel.alasset"),
                 "asset.create accepted an unrelated top-level source_path");
         AutomationResult readonly_save =
                 Invoke(automation, "asset.save", {{"asset_guid", AutomationValue(guid.ToString())}, {"expected_revision", AutomationValue(initial_revision)}},
@@ -246,8 +250,8 @@ int main(int argc, char **argv)
                         !rejected_backend._error._details.at("diagnostics").AsArray().empty() &&
                         rejected_backend._error._details.at("diagnostics").AsArray()[0].AsObject().contains("path"),
                 "unsupported backend did not return path-addressed diagnostics");
-        Asset *wrong_type_asset = ResourceMgr::Get().CreateAsset("project://Vfx/WrongType.alasset", MakeRef<ScriptAsset>("NotMaterial"));
-        Require(wrong_type_asset != nullptr, "could not register wrong-type reference fixture");
+        const auto wrong_type_asset = ResourceMgr::Get().Authoring().Create("project://Vfx/WrongType.alasset", MakeRef<InputActionAsset>("NotMaterial"));
+        Require(wrong_type_asset._success, "could not register wrong-type reference fixture");
         AutomationValue wrong_reference;
         Require(AutomationJson::Read(body, wrong_reference), "fixture reparse failed");
         wrong_reference.Object()
@@ -257,10 +261,10 @@ int main(int argc, char **argv)
                 .at("renderers")
                 .Array()[0]
                 .Object()
-                .emplace("material_guid", AutomationValue(wrong_type_asset->GetGuid().ToString()));
+                .emplace("material_guid", AutomationValue(wrong_type_asset._guid.ToString()));
         AutomationResult rejected_type = Invoke(automation, "vfx.validate", {{"vfx", wrong_reference}}, read_only);
         Require(!rejected_type._success && rejected_type._error._code == "asset_reference_invalid", "renderer accepted a registered asset of the wrong type");
-        Require(AutomationVfxService::Inspect(ResourceMgr::Get().GetAsset(guid))._success, "VFX inspection helper failed");
+        Require(AutomationVfxService::Inspect(guid)._success, "VFX inspection helper failed");
 
         AutomationResult denied =
                 Invoke(automation, "vfx.patch", PatchArgs(guid, initial_revision, initial_snapshot, emitter_id, 60.0f, false, renderer_id), read_only);
@@ -277,7 +281,7 @@ int main(int argc, char **argv)
         Require(!rejected_negative._success, "negative expected_revision was accepted");
         Require(!atomic_failure._success && EditorCommandManager::Get().UndoCount() == command_count, "invalid second patch operation was not atomic");
 
-        auto target_handle = ResourceMgr::Get().GetOrCreateAssetHandle<VfxAsset>(guid);
+        auto target_handle = ResourceMgr::Get().GetAssetHandle<VfxAsset>(guid);
         Ref<const VfxAsset> old_snapshot = target_handle.Resolve();
         Require(old_snapshot != nullptr, "published VFX snapshot is unavailable");
         const String original_snapshot = EncodeVfxEffect(old_snapshot->GetDescription());
@@ -329,9 +333,8 @@ int main(int argc, char **argv)
                 Invoke(automation, "asset.save",
                        {{"asset_guid", AutomationValue(guid.ToString())}, {"expected_revision", AutomationValue(ReadUInt(latest, "revision"))}}, all);
         Require(saved._success, "asset.save did not persist the VFX asset");
-        Asset *asset = ResourceMgr::Get().GetAsset(guid);
-        Require(asset != nullptr && ResourceMgr::Get().ReloadAsset(asset), "VFX asset reload failed");
-        AutomationResult reloaded = AutomationVfxService::Inspect(ResourceMgr::Get().GetAsset(guid));
+        Require(ResourceMgr::Get().Database().Find(guid) && ResourceMgr::Get().ReloadAsset(guid), "VFX asset reload failed");
+        AutomationResult reloaded = AutomationVfxService::Inspect(guid);
         Require(reloaded._success && AutomationJson::Write(reloaded._data.AsObject().at("vfx")) == saved_canonical_body,
                 "canonical multi-emitter VFX body, stable IDs, or renderer data changed after save/reload");
         const auto &reloaded_emitter = reloaded._data.AsObject().at("vfx").AsObject().at("emitters").AsArray()[0].AsObject();
@@ -344,11 +347,11 @@ int main(int argc, char **argv)
         Require(!stale_after_reload._success, "pre-reload snapshot token was accepted after external reload");
         auto ApplyOperation = [&](AutomationObject operation)
         {
-            const Asset *current = ResourceMgr::Get().GetAsset(guid);
-            const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<VfxAsset>(guid);
+            const auto current = ResourceMgr::Get().Authoring().EditState(guid);
+            const auto handle = ResourceMgr::Get().GetAssetHandle<VfxAsset>(guid);
             AutomationResult result = Invoke(automation, "vfx.patch",
                                              {{"asset_guid", AutomationValue(guid.ToString())},
-                                              {"expected_revision", AutomationValue(current->GetRevision())},
+                                              {"expected_revision", AutomationValue(current._revision)},
                                               {"expected_snapshot_revision", AutomationValue(handle.GetRevision())},
                                               {"operations", AutomationValue(AutomationArray{AutomationValue(std::move(operation))})}},
                                              all);
@@ -404,7 +407,7 @@ int main(int argc, char **argv)
         AutomationObject collector_header = collector_document.at("_header").AsObject();
         collector_header["_dependencies"] = AutomationValue(AutomationArray{});
         collector_document["_header"] = AutomationValue(std::move(collector_header));
-        VfxEffectDesc collector_description = ResourceMgr::Get().GetAsset(guid)->As<VfxAsset>()->GetDescription();
+        VfxEffectDesc collector_description = ResourceMgr::Get().GetRef<VfxAsset>(guid).get()->GetDescription();
         const Guid material_dependency = Guid::Generate(), texture_dependency = Guid::Generate();
         collector_description._emitters[0]._renderers[0]._material_guid = material_dependency;
         collector_description._emitters[0]._renderers[0]._texture_guid = texture_dependency;
@@ -440,21 +443,24 @@ int main(int argc, char **argv)
         Require(observer_created._success, "publication observer fixture could not be created");
         const auto observer_state = observer_created._data.AsObject();
         const Guid observer_guid = ReadGuid(observer_state);
-        const auto observer_handle = ResourceMgr::Get().GetOrCreateAssetHandle<VfxAsset>(observer_guid);
+        const auto observer_handle = ResourceMgr::Get().GetAssetHandle<VfxAsset>(observer_guid);
         const String observer_emitter = observer_state.at("vfx").AsObject().at("emitters").AsArray()[0].AsObject().at("id").AsString();
         const u64 removal_listener = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener(
                 [observer_handle, observer_guid](const AssetPublishedEvent &event)
                 {
                     if (event._asset._index == observer_handle._index && event._asset._slot_generation == observer_handle._slot_generation)
-                        if (Asset *removed = ResourceMgr::Get().GetAsset(observer_guid)) ResourceMgr::Get().UnRegisterAsset(removed);
+                        ResourceMgr::Get().Unregister(observer_guid);
                 });
         const size_t before_observer_patch = EditorCommandManager::Get().UndoCount();
         AutomationResult observer_patch = Invoke(
                 automation, "vfx.patch",
                 PatchArgs(observer_guid, ReadUInt(observer_state, "revision"), ReadUInt(observer_state, "snapshot_revision"), observer_emitter, 3.0f), all);
         ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(removal_listener);
-        Require(observer_patch._success && observer_patch._data.AsObject().at("asset_removed_after_publication").AsBool(),
-                "publication callback invalidated a borrowed asset metadata pointer");
+        Require(observer_patch._success && ResourceMgr::Get().Database().Find(observer_guid),
+                "publication completes before listener-requested mutations run");
+        ResourceMgr::Get().Tick(0.0f);
+        Require(!ResourceMgr::Get().Database().Find(observer_guid) && !observer_handle.IsValid(),
+                "listener-requested removal is applied at the next owner queue boundary");
         Require(!EditorCommandManager::Get().Undo()._success && EditorCommandManager::Get().UndoCount() == before_observer_patch + 1u,
                 "a rejected undo after observer removal must retain its history entry");
         old_snapshot.reset();

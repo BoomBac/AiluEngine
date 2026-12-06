@@ -1,9 +1,10 @@
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/AnimationEvaluation.h"
 #include "AnimationImportedClipSmoke.h"
+#include "AssetHandlerFixture.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Clip.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/PrefabAsset.h"
@@ -20,11 +21,16 @@
 #include "Automation/AutomationWriteService.h"
 #include "Common/Undo.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Project/ProjectManager.h"
 #include "Render/2D/Sprite.h"
+#include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Mesh.h"
@@ -37,6 +43,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cerrno>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -188,7 +195,8 @@ namespace
         const auto inspected = Inspect(service, uri);
         const auto result = Invoke(service, "asset.save", {{"asset_path", Value(uri)}, {"expected_revision", inspected.at("revision")}},
                                    AutomationPermissionSet::All());
-        Require(result._success && !ResourceMgr::Get().GetAsset(uri)->IsDirty(), "public asset.save persists and clears dirty state for " + uri);
+        Require(result._success &&
+            !ResourceMgr::Get().Authoring().EditState(ResourceMgr::Get().Database().Find(uri)->_guid).IsDirty(), "public asset.save persists and clears dirty state for " + uri);
     }
 
     void RejectCreate(EditorAutomationService &service, const fs::path &root, Body arguments, StringView label,
@@ -198,7 +206,7 @@ namespace
         const auto count = ResourceMgr::Get().AssetNum();
         const String uri = arguments.at("asset_path").AsString();
         const auto result = Invoke(service, "asset.create", std::move(arguments), policy);
-        Require(!result._success && ResourceMgr::Get().GetAsset(uri) == nullptr && ResourceMgr::Get().AssetNum() == count &&
+        Require(!result._success && !ResourceMgr::Get().Database().Find(uri) && ResourceMgr::Get().AssetNum() == count &&
                     Snapshot(root / "project") == before, String(label) + " rejects with no document, database or registered asset residue");
     }
 
@@ -241,22 +249,38 @@ namespace
         texture_description._width = texture_description._height = 1u;
         texture_description._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
         texture_description._mip_num = 1u;
-        const auto texture = resources.CreateAndSaveAsset("project://Sprites/Sheet.alasset", MakeRef<Render::Texture2D>(texture_description));
-        Require(texture._success && texture._asset != nullptr, "CPU ResourceMgr persists real Texture asset metadata");
-        texture._asset->_external_asset_path = "Sheet.bmp";
-        texture._asset->MarkModified();
-        Require(resources.SaveAsset(texture._asset), "existing Texture handler saves the valid fixture source path");
+        const auto texture = resources.Authoring().CreateAndSave("project://Sprites/Sheet.alasset",
+            MakeRef<Render::Texture2D>(texture_description), false, "Sheet.bmp");
+        Require(texture._success && !texture._guid.IsEmpty(), "CPU ResourceMgr persists real Texture asset metadata");
+        Require(resources.Database().Find(texture._guid)->_source_reference == "Sheet.bmp",
+                "existing Texture handler saves the valid fixture source path");
         Vector<String> sprites;
         for (u32 index = 0u; index < 3u; ++index)
         {
             auto sprite = MakeRef<Render::Sprite>("Frame" + std::to_string(index));
-            sprite->_texture.SetGuid(texture._asset->GetGuid());
+            sprite->SetTexture(texture._guid, resources.GetRef<Render::Texture2D>(texture._guid));
             const String uri = "project://Sprites/Frame" + std::to_string(index) + ".alasset";
-            const auto result = resources.CreateAndSaveAsset(uri, sprite);
-            Require(result._success && result._asset != nullptr, "existing Sprite handler persists a real frame asset");
-            sprites.emplace_back(result._asset->GetGuid().ToString());
-            const auto handle = resources.GetOrCreateAssetHandle<Ailu::Object>(result._asset->GetGuid());
-            Require(!resources.GetAssetRegistry().GetDependencies(handle).empty(), "Sprite publication installs Texture dependency metadata");
+            const auto result = resources.Authoring().CreateAndSave(uri, sprite);
+            Require(result._success && !result._guid.IsEmpty(), "existing Sprite handler persists a real frame asset");
+            sprites.emplace_back(result._guid.ToString());
+            const auto handle = resources.GetAssetHandle<Ailu::Object>(result._guid);
+            const auto texture_dependency = [&](const AssetDependency &dependency)
+            {
+                return dependency._guid == texture._guid && dependency._type == EAssetDependencyType::kRuntime;
+            };
+            const auto catalog_dependencies = resources.Database().GetDependencies(result._guid);
+            const auto published_dependencies = resources.GetAssetRegistry().GetDependencies(handle);
+            Require(sprite->TextureGuid() == texture._guid && sprite->Texture() == resources.GetRef<Render::Texture2D>(texture._guid) &&
+                        std::any_of(catalog_dependencies._dependencies.begin(), catalog_dependencies._dependencies.end(), texture_dependency) &&
+                        std::any_of(published_dependencies.begin(), published_dependencies.end(), texture_dependency),
+                    "Sprite publication retains the actual Texture identity and matching Catalog/Registry runtime dependency metadata");
+            JsonArchive archive;
+            Require(archive.LoadFromString(Read(ResourceMgr::GetResSysPath(uri))), "published Sprite document independently parses");
+            SpriteAssetDocument persisted;
+            archive >> persisted;
+            Require(persisted._texture == texture._guid &&
+                        std::any_of(persisted._header._dependencies.begin(), persisted._header._dependencies.end(), texture_dependency),
+                    "persisted Sprite GUID field and runtime dependency header agree on the real Texture identity");
         }
         return sprites;
     }
@@ -265,26 +289,28 @@ namespace
     {
         auto &resources = ResourceMgr::Get();
         // An empty real SkeletonMesh supplies registered preview metadata only. This does not claim renderability, import validity or Cook acceptance.
-        const auto preview = resources.CreateAndSaveAsset("project://Animation/PreviewHeaderMetadata.alasset",
+        const auto preview = resources.Authoring().CreateAndSave("project://Animation/PreviewHeaderMetadata.alasset",
                                                         MakeRef<Render::SkeletonMesh>("PreviewHeaderMetadata"));
-        Require(preview._success && preview._asset != nullptr && preview._asset->_asset_type == Render::SkeletonMesh::StaticType(),
+        Require(preview._success && !preview._guid.IsEmpty() && resources.Database().Find(preview._guid)->_type == Render::SkeletonMesh::StaticType(),
                 "CPU handler persists real SkeletonMesh preview identity metadata for header classification only");
-        const Guid preview_guid = preview._asset->GetGuid();
+        const Guid preview_guid = preview._guid;
         const String uri = "project://Animation/PreviewDependency.alasset";
         Create(service, "animation_clip", uri, ClipBody(sprites));
-        Asset *asset = resources.GetAsset(uri);
-        auto *clip = asset != nullptr ? asset->As<AnimationClip>() : nullptr;
+        const auto asset = resources.Database().Find(uri);
+        const auto clip_edit = asset ? resources.Authoring().BeginEdit(asset->_guid) : nullptr;
+        const auto clip = clip_edit ? std::dynamic_pointer_cast<AnimationClip>(clip_edit->_working) : nullptr;
         Require(clip != nullptr && !preview_guid.IsEmpty(), "dedicated Sprite Clip and nonempty registered preview identity exist");
-        const Guid clip_guid = asset->GetGuid();
+        const Guid clip_guid = asset->_guid;
         clip->PreviewMeshGuid(preview_guid);
-        asset->MarkModified();
+        String error;
+        Require(resources.Authoring().PublishEdit(*clip_edit, error), "publish the explicit authored Clip preview metadata edit");
         for (u32 save_index = 0u; save_index < 2u; ++save_index)
         {
             Save(service, uri);
             const Path path = ResourceMgr::GetResSysPath(uri);
             AssetDocumentHeader header;
             Require(LoadAssetDocumentHeader(path.wstring(), header) && header._guid == clip_guid.ToString() &&
-                        header._asset_type == AnimationClip::StaticType()->FullName(), "independent saved Clip header retains its original GUID and type");
+                        header._asset_type == AssetTypeName(AnimationClip::StaticType()), "independent saved Clip header retains its original GUID and type");
             JsonArchive archive;
             Require(archive.LoadFromString(Read(path)), "independent full Clip document parses after handler save");
             AnimationClipAssetDocument document;
@@ -333,7 +359,7 @@ namespace
         const Vector<Vector2f> near_points = {{-13.0f, 0.0f}, {-12.0f, -5.0f}, {-12.0f, 5.0f}, {-5.0f, -12.0f}, {-5.0f, 12.0f}};
         const auto add = [&](Vector2f position, size_t clip_index)
         {
-            samples.emplace_back(Value(Body{{"clip", Value(resources.GetAsset(clips[clip_index])->GetGuid().ToString())},
+            samples.emplace_back(Value(Body{{"clip", Value(resources.Database().Find(clips[clip_index])->_guid.ToString())},
                                             {"position", Value(Array{Value(position.x), Value(position.y)})}}));
         };
         for (size_t index = 0u; index < near_points.size(); ++index)
@@ -345,35 +371,35 @@ namespace
         Create(service, "blend_space", uri, Value(body));
         auto inspected = Inspect(service, uri);
         Require(inspected.at("animation").AsObject().at("samples") == Value(samples), "public Blend creation preserves equal-X input order");
-        const Value original_evaluation = BlendPriorityEvaluation(*resources.GetAsset(uri)->As<BlendSpaceAsset>());
+        const Value original_evaluation = BlendPriorityEvaluation(*resources.GetRef<BlendSpaceAsset>(uri));
         const auto &chosen = original_evaluation.AsArray();
-        Require(chosen[0].AsObject().at("clip").AsString() == resources.GetAsset(clips[0])->GetGuid().ToString() &&
-                    chosen[1].AsObject().at("clip").AsString() == resources.GetAsset(clips[1])->GetGuid().ToString() &&
-                    chosen[2].AsObject().at("clip").AsString() == resources.GetAsset(clips[2])->GetGuid().ToString() &&
-                    chosen[3].AsObject().at("clip").AsString() == resources.GetAsset(clips[1])->GetGuid().ToString(),
+        Require(chosen[0].AsObject().at("clip").AsString() == resources.Database().Find(clips[0])->_guid.ToString() &&
+                    chosen[1].AsObject().at("clip").AsString() == resources.Database().Find(clips[1])->_guid.ToString() &&
+                    chosen[2].AsObject().at("clip").AsString() == resources.Database().Find(clips[2])->_guid.ToString() &&
+                    chosen[3].AsObject().at("clip").AsString() == resources.Database().Find(clips[1])->_guid.ToString(),
                 "five exact radius13 points independently pin the fourth winning Clip before patch");
-        samples.back().Object()["clip"] = Value(resources.GetAsset(clips[0])->GetGuid().ToString());
+        samples.back().Object()["clip"] = Value(resources.Database().Find(clips[0])->_guid.ToString());
         const auto patched = Invoke(service, "animation.patch", PatchArgs(inspected,
             {Value(Body{{"op", Value("replace_sample")}, {"position", Value(Array{Value(10.0f), Value(139.0f)})},
                         {"sample", samples.back()}})}), AutomationPermissionSet::All());
         Require(patched._success, "public Blend patch changes only a farther sample outside the selected four");
         inspected = Inspect(service, uri);
         Require(inspected.at("animation").AsObject().at("samples") == Value(samples) &&
-                    BlendPriorityEvaluation(*resources.GetAsset(uri)->As<BlendSpaceAsset>()) == original_evaluation,
+                    BlendPriorityEvaluation(*resources.GetRef<BlendSpaceAsset>(uri)) == original_evaluation,
                 "far-sample patch retains every other equal-X priority and real selected weights");
         Save(service, uri);
         const Value animation = inspected.at("animation");
-        Require(resources.ReloadAsset(resources.GetAsset(uri)) && Inspect(service, uri).at("animation") == animation &&
-                    BlendPriorityEvaluation(*resources.GetAsset(uri)->As<BlendSpaceAsset>()) == original_evaluation,
+        Require(resources.ReloadAsset(resources.Database().Find(uri)->_guid) && Inspect(service, uri).at("animation") == animation &&
+                    BlendPriorityEvaluation(*resources.GetRef<BlendSpaceAsset>(uri)) == original_evaluation,
                 "normal handler reload preserves ordered Blend samples and real evaluation");
 
-        const auto *source = resources.GetAsset(uri)->As<BlendSpaceAsset>();
+        const auto source = resources.GetRef<BlendSpaceAsset>(uri);
         auto legacy = MakeRef<BlendSpaceAsset>("BlendPriorityLegacy");
         legacy->Is2D(true);
         legacy->XRange(source->XRange());
         legacy->YRange(source->YRange());
         legacy->Samples() = source->Samples();
-        const auto saved = resources.CreateAndSaveAsset(legacy_uri, legacy);
+        const auto saved = resources.Authoring().CreateAndSave(legacy_uri, legacy);
         Require(saved._success, "legacy Blend fixture starts with a real saved handler document");
         const Path path = ResourceMgr::GetResSysPath(legacy_uri);
         BlendSpaceAssetDocument document;
@@ -389,8 +415,8 @@ namespace
         writer << document; // Normal serializer emits an existing-format interleaved-X legacy fixture; equal-X relative order is unchanged.
         const String legacy_bytes = writer.SaveToString();
         Write(path, legacy_bytes);
-        Require(resources.ReloadAsset(saved._asset) && Read(path) == legacy_bytes && Inspect(service, legacy_uri).at("animation") == animation &&
-                    BlendPriorityEvaluation(*saved._asset->As<BlendSpaceAsset>()) == original_evaluation,
+        Require(resources.ReloadAsset(saved._guid) && Read(path) == legacy_bytes && Inspect(service, legacy_uri).at("animation") == animation &&
+                    BlendPriorityEvaluation(*resources.GetRef<BlendSpaceAsset>(saved._guid)) == original_evaluation,
                 "legacy handler stable-sorts X without rewriting source or changing any equal-X sample/weight priority");
         Write(root / "blend-priority.expected.json", AutomationJson::Write(Value(Body{{"animation", animation}, {"evaluation", original_evaluation}})));
     }
@@ -401,7 +427,7 @@ namespace
         for (const String uri : {String("project://Animation/BlendPriority.alasset"), String("project://Animation/BlendPriorityLegacy.alasset")})
         {
             Require(Inspect(service, uri).at("animation") == expected.at("animation") &&
-                        BlendPriorityEvaluation(*ResourceMgr::Get().GetAsset(uri)->As<BlendSpaceAsset>()) == expected.at("evaluation"),
+                        BlendPriorityEvaluation(*ResourceMgr::Get().GetRef<BlendSpaceAsset>(uri)) == expected.at("evaluation"),
                     "independent child handler preserves complete equal-X sample order and real four-nearest evaluation: " + uri);
         }
     }
@@ -423,13 +449,14 @@ namespace
         auto &resources = ResourceMgr::Get();
         const String uri = "project://Animation/SpritePreservation.alasset";
         Create(service, "animation_clip", uri, ClipBody(sprites));
-        Asset *asset = resources.GetAsset(uri);
-        const Guid guid = asset->GetGuid();
-        auto *source = asset->As<AnimationClip>();
-        const Asset *preview = resources.GetAsset("project://Animation/PreviewHeaderMetadata.alasset");
-        Require(source != nullptr && preview != nullptr, "Sprite preservation fixture uses existing Clip and registered preview identity");
+        const auto asset = resources.Database().Find(uri);
+        const Guid guid = asset->_guid;
+        const auto source_edit = resources.Authoring().BeginEdit(asset->_guid);
+        auto source = source_edit ? std::dynamic_pointer_cast<AnimationClip>(source_edit->_working) : nullptr;
+        const auto preview = resources.Database().Find("project://Animation/PreviewHeaderMetadata.alasset");
+        Require(source != nullptr && bool(preview), "Sprite preservation fixture uses existing Clip and registered preview identity");
         source->Name("PreservedSprite");
-        source->PreviewMeshGuid(preview->GetGuid());
+        source->PreviewMeshGuid(preview->_guid);
         source->Duration(1.75f);
         source->FrameRate(8.0f);
         source->FrameDuration(0.125f);
@@ -444,9 +471,10 @@ namespace
         root_motion._translation_mode = ERootMotionTranslationMode::kXYZ;
         root_motion._rotation_mode = ERootMotionRotationMode::kFull;
         source->SetRootMotionSettings(root_motion);
-        asset->MarkModified();
+        String error;
+        Require(resources.Authoring().PublishEdit(*source_edit, error), "publish the independent Sprite preservation working copy");
         Save(service, uri);
-        source = asset->As<AnimationClip>();
+        source = resources.GetRef<AnimationClip>(asset->_guid);
         Require(source != nullptr, "saved Sprite preservation fixture retains its current Clip owner");
         auto expected = MakeRef<AnimationClip>();
         expected->CopyFrom(*source);
@@ -457,7 +485,7 @@ namespace
             expected->AddEvent(event);
         const auto assert_preserved = [&](const AnimationClip &wanted, const String &target_uri, const String &phase)
         {
-            const auto *actual = resources.GetAsset(target_uri)->As<AnimationClip>();
+            const auto actual = resources.GetRef<AnimationClip>(target_uri);
             Require(actual != nullptr && SpriteClipBytes(*actual) == SpriteClipBytes(wanted),
                     phase + " changes only its target; all official Clip metadata, frames and events match independently expected content");
             Require(actual->GetStartTime() == wanted.GetStartTime() && actual->GetEndTime() == wanted.GetEndTime(),
@@ -468,9 +496,9 @@ namespace
                      Value(Body{{"time", Value(0.125f)}, {"event_id", Value(33u)}, {"kind", Value("gameplay")}})};
         const auto event_patch = Invoke(service, "animation.patch", PatchArgs(Inspect(service, uri),
             {Value(Body{{"op", Value("set_events")}, {"events", Value(std::move(events))}})}), AutomationPermissionSet::All());
-        Require(event_patch._success && asset->GetGuid() == guid, "event-only Sprite patch succeeds without changing persistent identity");
+        Require(event_patch._success && asset->_guid == guid, "event-only Sprite patch succeeds without changing persistent identity");
         assert_preserved(*expected, uri, "event-only Sprite patch");
-        const auto &ordered = asset->As<AnimationClip>()->Events();
+        const auto &ordered = resources.GetRef<AnimationClip>(asset->_guid)->Events();
         Require(ordered.size() == 3u && ordered[0]._event_id == 32u && ordered[1]._event_id == 33u && ordered[2]._event_id == 31u &&
                     ordered[0]._kind == EAnimationEventKind::kCosmetic && ordered[1]._kind == EAnimationEventKind::kGameplay,
                 "Sprite event patch uses ascending times and stable equal-time identities/kinds");
@@ -478,14 +506,14 @@ namespace
         expected->SpriteTrack().Frames()[1]._sprite = Guid(sprites[2]);
         const auto frame_patch = Invoke(service, "animation.patch", PatchArgs(Inspect(service, uri),
             {Value(Body{{"op", Value("replace_frame")}, {"frame", Value(1u)}, {"sprite", Value(sprites[2])}})}), AutomationPermissionSet::All());
-        Require(frame_patch._success && asset->GetGuid() == guid, "replace_frame Sprite patch retains asset identity");
+        Require(frame_patch._success && asset->_guid == guid, "replace_frame Sprite patch retains asset identity");
         assert_preserved(*expected, uri, "replace_frame Sprite patch");
         Save(service, uri);
         AnimationClipAssetDocument document;
         JsonArchive archive;
         Require(archive.LoadFromString(Read(ResourceMgr::GetResSysPath(uri))), "nonuniform Sprite saved document independently parses");
         archive >> document;
-        Require(document._preview_mesh_guid == preview->GetGuid() && document._duration == 1.75f && !document._is_looping &&
+        Require(document._preview_mesh_guid == preview->_guid && document._duration == 1.75f && !document._is_looping &&
                     document._sprite_frames.size() == 3u && document._sprite_frames[1]._time == 0.3f && document._sprite_frames[2]._time == 1.1f &&
                     document._root_motion._enabled && document._root_motion._root_bone_name == root_motion._root_bone_name,
                 "saved Sprite document preserves nonuniform frame times, original duration, preview and RootMotion after local patches");
@@ -499,7 +527,7 @@ namespace
         retimed->CopyFrom(*expected);
         retimed->Name("SpriteRetime");
         const String retime_uri = "project://Animation/SpriteRetime.alasset";
-        const auto created = resources.CreateAndSaveAsset(retime_uri, retimed);
+        const auto created = resources.Authoring().CreateAndSave(retime_uri, retimed);
         Require(created._success, "retime regression uses a separate real Clip so nonuniform source remains available to cold child");
         auto retime_expected = MakeRef<AnimationClip>();
         retime_expected->CopyFrom(*retimed);
@@ -515,21 +543,21 @@ namespace
         Require(fps_patch._success, "set_fps explicitly retimes only the separate Sprite candidate");
         assert_preserved(*retime_expected, retime_uri, "explicit FPS retime");
         Save(service, retime_uri);
-        Require(resources.ReloadAsset(created._asset), "existing handler reloads explicit Sprite retime");
+        Require(resources.ReloadAsset(created._guid), "existing handler reloads explicit Sprite retime");
         assert_preserved(*retime_expected, retime_uri, "saved/reloaded FPS retime");
     }
 
     void TestSpritePreservationReopened(EditorAutomationService &service, const fs::path &root)
     {
         const String uri = "project://Animation/SpritePreservation.alasset";
-        Asset *metadata = ResourceMgr::Get().GetAsset(uri);
-        Require(metadata != nullptr && metadata->_p_obj == nullptr, "nonuniform Sprite starts as unloaded metadata in the independent child");
+        const auto metadata = ResourceMgr::Get().Database().Find(uri);
+        Require(metadata && !ResourceMgr::Get().GetRef<Object>(uri), "nonuniform Sprite starts as unloaded metadata in the independent child");
         const auto inspected = Inspect(service, uri);
-        Require(metadata->_p_obj != nullptr && inspected.at("track_kind").AsString() == "sprite" && inspected.at("valid").AsBool(),
+        Require(bool(ResourceMgr::Get().GetRef<Object>(uri)) && inspected.at("track_kind").AsString() == "sprite" && inspected.at("valid").AsBool(),
                 "public inspect independently cold-loads patched nonuniform Sprite");
         const String bytes = Read(root / "sprite-preservation.expected.bin");
         const Vector<u8> expected(bytes.begin(), bytes.end());
-        Require(SpriteClipBytes(*metadata->As<AnimationClip>()) == expected,
+        Require(SpriteClipBytes(*ResourceMgr::Get().GetRef<AnimationClip>(metadata->_guid)) == expected,
                 "cold Sprite handler retains nonuniform times, preview, RootMotion, duration, event order and kinds byte-for-byte");
     }
 
@@ -596,11 +624,11 @@ namespace
         const auto &animation = after.at("animation").AsObject();
         Require(animation.at("entry").AsString() == "Stand" && animation.at("states").AsArray().size() == 3u &&
                     animation.at("states").AsArray()[1].AsObject().at("motion").AsObject().at("asset").AsString() ==
-                        ResourceMgr::Get().GetAsset(clips[2])->GetGuid().ToString(), "rename/remove/replace_motion changes intended named content");
+                        ResourceMgr::Get().Database().Find(clips[2])->_guid.ToString(), "rename/remove/replace_motion changes intended named content");
         const auto &conditions = animation.at("transitions").AsArray()[0].AsObject().at("conditions").AsArray();
         Require(conditions[0].AsObject().at("parameter").AsString() == "Velocity" &&
                     std::abs(conditions[0].AsObject().at("value").AsFloat() - 0.3) < 0.0001, "update_transition preserves typed renamed condition");
-        const auto *controller = ResourceMgr::Get().GetAsset(uri)->As<AnimationControllerAsset>();
+        const auto controller = ResourceMgr::Get().GetRef<AnimationControllerAsset>(uri);
         Require(controller && controller->EntryState() == 0u && controller->Transitions()[0]._from_state == 0u &&
                     controller->Transitions()[0]._to_state == 1u && controller->Transitions()[0]._conditions[0]._parameter_index == 0u &&
                     controller->Transitions()[1]._conditions[0]._parameter_index == 1u, "production candidate remaps indices after named removals");
@@ -625,15 +653,16 @@ namespace
         const auto invalid_save = Invoke(service, "asset.save", {{"asset_path", Value(uri)}, {"expected_revision", initial.at("revision")}}, all);
         Require(!invalid_save._success && invalid_save._error._code == "asset_revision_conflict", "asset.save refuses stale edit revision");
         const auto current = Inspect(service, uri);
-        const auto original_object = ResourceMgr::Get().GetAsset(uri)->_p_obj;
-        const auto original_revision = ResourceMgr::Get().GetAsset(uri)->GetRevision();
+        const auto original_object = ResourceMgr::Get().GetRef<Object>(uri);
+        const auto original_revision = ResourceMgr::Get().Authoring().EditState(ResourceMgr::Get().Database().Find(uri)->_guid)._revision;
         const String original_file = Read(ResourceMgr::GetResSysPath(uri));
         const auto failed_batch = Invoke(service, "animation.patch", PatchArgs(current,
             Json(R"json([{"op":"rename_state","name":"Stand","replacement":"Discarded"},{"op":"remove_state","name":"Run"}])json").AsArray()), all);
-        Require(!failed_batch._success && ResourceMgr::Get().GetAsset(uri)->_p_obj == original_object &&
-                    ResourceMgr::Get().GetAsset(uri)->GetRevision() == original_revision && Read(ResourceMgr::GetResSysPath(uri)) == original_file,
+        Require(!failed_batch._success && ResourceMgr::Get().GetRef<Object>(uri) == original_object &&
+                    ResourceMgr::Get().Authoring().EditState(ResourceMgr::Get().Database().Find(uri)->_guid)._revision == original_revision &&
+                    Read(ResourceMgr::GetResSysPath(uri)) == original_file,
                 "late invalid operation discards full candidate without publishing/saving partial rename");
-        Require(ResourceMgr::Get().ReloadAsset(ResourceMgr::Get().GetAsset(uri)), "existing Controller handler reloads saved patch");
+        Require(ResourceMgr::Get().ReloadAsset(ResourceMgr::Get().Database().Find(uri)->_guid), "existing Controller handler reloads saved patch");
         Require(Inspect(service, uri).at("animation") == current.at("animation"), "saved/reloaded Controller has identical named structure");
     }
 
@@ -657,7 +686,7 @@ namespace
         Save(service, blend_uri);
         const auto blend = Inspect(service, blend_uri);
         const auto &samples = blend.at("animation").AsObject().at("samples").AsArray();
-        Require(samples.size() == 1u && samples[0].AsObject().at("clip").AsString() == ResourceMgr::Get().GetAsset(clips[2])->GetGuid().ToString(),
+        Require(samples.size() == 1u && samples[0].AsObject().at("clip").AsString() == ResourceMgr::Get().Database().Find(clips[2])->_guid.ToString(),
                 "BlendSpace patch keeps actual Clip reference on remaining sample");
     }
 
@@ -668,8 +697,8 @@ namespace
         ECS::AnimatorComponent animator;
         Require(WriteComponentField(&animator, type, "_controller", Value(controller_uri)) &&
                     WriteComponentField(&animator, type, "_clip", Value(clip_uri)), "Animator writers resolve both public URI bindings");
-        Require(ReadComponentField(&animator, type, "_controller").AsString() == ResourceMgr::Get().GetAsset(controller_uri)->GetGuid().ToString() &&
-                    ReadComponentField(&animator, type, "_clip").AsString() == ResourceMgr::Get().GetAsset(clip_uri)->GetGuid().ToString(),
+        Require(ReadComponentField(&animator, type, "_controller").AsString() == ResourceMgr::Get().Database().Find(controller_uri)->_guid.ToString() &&
+                    ReadComponentField(&animator, type, "_clip").AsString() == ResourceMgr::Get().Database().Find(clip_uri)->_guid.ToString(),
                 "Animator readers return persistent binding GUIDs");
         const Guid previous = animator._controller;
         Require(!WriteComponentField(&animator, type, "_controller", Value(clip_uri)) && animator._controller == previous,
@@ -699,15 +728,17 @@ namespace
             }
         } owners;
         auto &resources = ResourceMgr::Get();
-        owners._scenes.push_back(MakeRef<Scene>("AnimatorBinding", false));
-        const auto scene = owners._scenes.back();
         const String scene_uri = "project://Animation/Binding.almap";
         const String prefab_uri = "project://Animation/Binding.alprefab";
-        Require(resources.GetAsset(scene_uri) == nullptr && resources.GetAsset(prefab_uri) == nullptr,
+        Require(!resources.Database().Find(scene_uri) && !resources.Database().Find(prefab_uri),
                 "Animator persistence fixtures have fresh private asset paths");
-        const auto created = resources.CreateAndSaveAsset(scene_uri, scene);
-        Require(created._success && created._asset != nullptr, "real handler creates CPU Animator Scene asset");
-        scene->SetAssetGuid(created._asset->GetGuid());
+        auto initial_document = MakeRef<SceneAssetDocument>();
+        initial_document->Name("AnimatorBinding");
+        const auto created = resources.Authoring().CreateAndSave(scene_uri, initial_document);
+        Require(created._success && !created._guid.IsEmpty(), "real handler creates CPU Animator Scene document");
+        const auto scene = SceneMgr::Get().OpenScene(scene_uri);
+        Require(scene && scene->AssetGuid() == created._guid, "manager opens an independent editing instance from its Scene document");
+        owners._scenes.push_back(scene);
         const ECS::Entity entity = scene->AddObject("AnimatorBinding");
         scene->GetRegister().AddComponent<ECS::AnimatorComponent>(entity);
         const Guid entity_guid = scene->GetEntityGuid(entity);
@@ -723,9 +754,8 @@ namespace
         Create(service, "animation_controller", controller_uri,
                Value(Body{{"parameters", Json(R"json([{"name":"BlendX","type":"float"},{"name":"BlendY","type":"float"}])json")},
                           {"states", Value(std::move(states))}, {"entry", Value("Direct")}, {"transitions", Value(Array{})}}));
-        const Guid controller_guid = resources.GetAsset(controller_uri)->GetGuid();
-        const Guid clip_guid = resources.GetAsset(clip_uri)->GetGuid();
-        SceneMgr::Get().OpenTemporaryScene(scene);
+        const Guid controller_guid = resources.Database().Find(controller_uri)->_guid;
+        const Guid clip_guid = resources.Database().Find(clip_uri)->_guid;
         const Value target(Body{{"kind", Value("component")}, {"scene_guid", Value(scene->AssetGuid().ToString())},
                                 {"entity_guid", Value(entity_guid.ToString())},
                                 {"component_type", Value(String(ECS::AnimatorComponent::StaticTypeName()))}});
@@ -758,7 +788,8 @@ namespace
             const auto *actual = scene->GetRegister().GetComponent<ECS::AnimatorComponent>(entity);
             return Value(Body{{"controller", Value(actual->_controller.ToString())}, {"clip", Value(actual->_clip.ToString())},
                               {"speed", Value(actual->_speed)}, {"awake", Value(actual->_play_on_awake)},
-                              {"scene_revision", Value(scene->EditRevision())}, {"asset_revision", Value(created._asset->GetRevision())}});
+                              {"scene_revision", Value(scene->EditRevision())},
+                    {"asset_revision", Value(resources.Authoring().EditState(created._guid)._revision)}});
         };
         const Value before_rejection = snapshot();
         const auto wrong_type = set_property("_controller", Value(clip_uri), scene->EditRevision());
@@ -768,8 +799,10 @@ namespace
         Require(!stale._success && stale._error._code == AutomationErrors::kSceneRevisionConflict && snapshot() == before_rejection,
                 "public Animator stale Scene revision rejects atomically");
         const auto saved = Invoke(service, "asset.save", {{"asset_path", Value(scene_uri)},
-                                  {"expected_revision", Value(created._asset->GetRevision())}}, AutomationPermissionSet::All());
-        Require(saved._success && !created._asset->IsDirty(), "public asset.save persists bound Animator Scene");
+                                  {"expected_revision", Value(resources.Authoring().EditState(created._guid)._revision)}}, AutomationPermissionSet::All());
+        Require(saved._success && !resources.Authoring().EditState(created._guid).IsDirty(),
+                "public asset.save persists bound Animator Scene code=" + saved._error._code + " message=" + saved._error._message +
+                    " details=" + AutomationJson::Write(Value(saved._error._details)));
         SceneAssetDocument scene_document;
         JsonArchive scene_archive;
         Require(scene_archive.LoadFromString(Read(ResourceMgr::GetResSysPath(scene_uri))), "saved Animator Scene JSON independently parses");
@@ -789,13 +822,17 @@ namespace
         }
         Require(found_entity, "saved Scene contains a real serialized Animator component");
         AssetLoadContext load_context;
+        const auto scene_record = resources.Database().Find(created._guid);
         load_context._resource_mgr = &resources;
-        load_context._asset_path = scene_uri;
+        load_context._storage = &resources.Storage();
+        load_context._record = &*scene_record;
         load_context._system_path = ResourceMgr::GetResSysPath(scene_uri);
         SceneAssetHandler scene_handler;
-        auto reopened_asset = static_cast<IAssetHandler &>(scene_handler).Load(load_context);
-        Require(reopened_asset != nullptr && reopened_asset->As<Scene>() != nullptr, "real Scene handler reopens CPU Scene independently");
-        const auto reopened_scene = std::dynamic_pointer_cast<Scene>(reopened_asset->_p_obj);
+        auto reopened_asset = Test::LoadFixtureCandidate(scene_handler, load_context);
+        const auto reopened_document = std::dynamic_pointer_cast<SceneAssetDocument>(reopened_asset._object);
+        Require(reopened_asset && reopened_document, "real Scene handler reloads the CPU document independently: " + reopened_asset._error);
+        const auto reopened_scene = SceneMgr::InstantiateDocument(*reopened_document, false);
+        Require(reopened_scene != nullptr, "explicit shared restoration creates the independent runtime Scene");
         owners._scenes.push_back(reopened_scene);
         Require(reopened_scene.get() != scene.get() && reopened_scene->AssetGuid() == scene->AssetGuid(),
                 "reopened Scene is a different owner with the saved asset identity");
@@ -824,17 +861,18 @@ namespace
 
         const auto prefab = PrefabSystem::CreatePrefabDocument(*scene, entity);
         Require(prefab != nullptr && !prefab->_root.IsEmpty(), "real Prefab capture serializes Animator subtree");
-        const auto prefab_created = resources.CreateAndSaveAsset(prefab_uri, prefab);
-        Require(prefab_created._success && prefab_created._asset != nullptr, "real Prefab handler saves bound Animator document");
-        load_context._asset_path = prefab_uri;
+        const auto prefab_created = resources.Authoring().CreateAndSave(prefab_uri, prefab);
+        Require(prefab_created._success && !prefab_created._guid.IsEmpty(), "real Prefab handler saves bound Animator document");
+        const auto prefab_record = resources.Database().Find(prefab_created._guid);
+        load_context._record = &*prefab_record;
         load_context._system_path = ResourceMgr::GetResSysPath(prefab_uri);
         PrefabAssetHandler prefab_handler;
-        // Handler Load invokes production LoadAssetDocument, which is an internal helper, not a public test API.
-        auto reopened_prefab_asset = static_cast<IAssetHandler &>(prefab_handler).Load(load_context);
-        const auto *reopened_prefab = reopened_prefab_asset ? reopened_prefab_asset->As<PrefabAssetDocument>() : nullptr;
-        Require(reopened_prefab != nullptr && reopened_prefab != prefab.get() &&
-                    reopened_prefab->_header._guid == prefab_created._asset->GetGuid().ToString(),
-                "real Prefab handler independently loads document and preserves saved asset identity");
+        // The shared fixture runs real IO-worker Prepare, then owner Load with the resulting immutable input.
+        auto reopened_prefab_asset = Test::LoadFixtureCandidate(prefab_handler, load_context);
+        const auto reopened_prefab = std::dynamic_pointer_cast<PrefabAssetDocument>(reopened_prefab_asset._object);
+        Require(reopened_prefab != nullptr && reopened_prefab.get() != prefab.get() &&
+                    reopened_prefab->_header._guid == prefab_created._guid.ToString(),
+                "real Prefab handler independently loads document and preserves saved asset identity: " + reopened_prefab_asset._error);
         owners._scenes.push_back(MakeRef<Scene>("AnimatorPrefabInstance", false));
         const auto prefab_scene = owners._scenes.back();
         const auto instantiated = PrefabSystem::Instantiate(*prefab_scene, *reopened_prefab);
@@ -844,26 +882,26 @@ namespace
 
         // Reuse the production typed source collector, following only runtime references; this is closure evidence, not a package build.
         std::map<String, Build::BuildAssetNode> nodes;
-        Vector<Guid> pending{created._asset->GetGuid(), prefab_created._asset->GetGuid()};
+        Vector<Guid> pending{created._guid, prefab_created._guid};
         for (size_t index = 0u; index < pending.size(); ++index)
         {
             const Guid guid = pending[index];
             if (nodes.contains(guid.ToString()))
                 continue;
-            Asset *asset = resources.GetAsset(guid);
-            Require(asset != nullptr && asset->_asset_type != nullptr, "Animator source closure resolves registered identity " + guid.ToString());
+            const auto asset = resources.Database().Find(guid);
+            Require(asset && asset->_type != nullptr, "Animator source closure resolves registered identity " + guid.ToString());
             Build::BuildAssetNode node;
             node._guid = guid;
-            node._type = asset->_asset_type->FullName();
-            node._logical_path = ResourceMgr::GetResSysPath(asset->_asset_path).wstring();
+            node._type = AssetTypeName(asset->_type);
+            node._logical_path = ResourceMgr::GetResSysPath(asset->_uri).wstring();
             Vector<Build::BuildDiagnostic> diagnostics;
             Require(Build::BuildAssetGraphCollector::CollectDocumentReferences(node._logical_path, node, diagnostics),
-                    "production source collector reads Animator closure document " + asset->_asset_path);
+                    "production source collector reads Animator closure document " + asset->_uri);
             for (const auto &diagnostic : diagnostics)
                 Require(diagnostic._severity != Build::EBuildDiagnosticSeverity::kError, "Animator closure: " + diagnostic._code);
             for (const auto &reference : node._references)
             {
-                if (reference._kind == Build::EBuildReferenceKind::kRuntimeRequired)
+                if (reference._kind == EAssetReferenceKind::kRuntimeRequired)
                     pending.push_back(reference._guid);
             }
             nodes.emplace(guid.ToString(), std::move(node));
@@ -873,23 +911,23 @@ namespace
             const auto &node = nodes.at(owner.ToString());
             return std::any_of(node._references.begin(), node._references.end(), [&](const auto &reference)
             {
-                return reference._guid == target_guid && reference._kind == Build::EBuildReferenceKind::kRuntimeRequired &&
+                return reference._guid == target_guid && reference._kind == EAssetReferenceKind::kRuntimeRequired &&
                        reference._origin_field.find(origin) != String::npos;
             });
         };
-        for (const Guid &root_guid : {created._asset->GetGuid(), prefab_created._asset->GetGuid()})
+        for (const Guid &root_guid : {created._guid, prefab_created._guid})
         {
             Require(has_reference(root_guid, controller_guid, ".Animator.Controller") && has_reference(root_guid, clip_guid, ".Animator.Clip"),
                     "Scene and Prefab typed collectors retain runtime Animator controller and direct Clip edges");
         }
-        const Guid blend1_guid = resources.GetAsset(blend1_uri)->GetGuid();
-        const Guid blend2_guid = resources.GetAsset(blend2_uri)->GetGuid();
+        const Guid blend1_guid = resources.Database().Find(blend1_uri)->_guid;
+        const Guid blend2_guid = resources.Database().Find(blend2_uri)->_guid;
         Require(has_reference(controller_guid, clip_guid, "States[") && has_reference(controller_guid, blend1_guid, "States[") &&
                     has_reference(controller_guid, blend2_guid, "States["),
                 "bound Controller closure reaches direct Clip and both real BlendSpace motions");
         for (const Guid &blend_guid : {blend1_guid, blend2_guid})
         {
-            const auto inspected = Inspect(service, resources.GetAsset(blend_guid)->_asset_path);
+            const auto inspected = Inspect(service, resources.Database().Find(blend_guid)->_uri);
             const auto &samples = inspected.at("animation").AsObject().at("samples").AsArray();
             Require(!samples.empty(), "bound BlendSpace has real persisted samples");
             for (const auto &sample : samples)
@@ -900,12 +938,12 @@ namespace
             }
         }
         bool found_motion = false, found_sprite = false;
-        const Guid texture_guid = resources.GetAsset("project://Sprites/Sheet.alasset")->GetGuid();
+        const Guid texture_guid = resources.Database().Find("project://Sprites/Sheet.alasset")->_guid;
         for (const auto &[guid, node] : nodes)
         {
             for (const auto &reference : node._references)
             {
-                if (reference._kind != Build::EBuildReferenceKind::kRuntimeRequired)
+                if (reference._kind != EAssetReferenceKind::kRuntimeRequired)
                     continue;
                 if (node._guid == controller_guid && reference._origin_field.starts_with("States["))
                     found_motion = true;
@@ -919,7 +957,7 @@ namespace
         Require(found_motion && found_sprite && nodes.contains(texture_guid.ToString()),
                 "production source closure reaches Controller motion, Clip frames, Sprite and Texture from persisted Animator roots");
         Write(root / "animator-binding.json", AutomationJson::Write(Value(Body{{"scene_asset_guid", Value(scene->AssetGuid().ToString())},
-              {"entity_guid", Value(entity_guid.ToString())}, {"prefab_asset_guid", Value(prefab_created._asset->GetGuid().ToString())},
+              {"entity_guid", Value(entity_guid.ToString())}, {"prefab_asset_guid", Value(prefab_created._guid.ToString())},
               {"controller_guid", Value(controller_guid.ToString())}, {"clip_guid", Value(clip_guid.ToString())},
               {"source_closure_nodes", Value(static_cast<u64>(nodes.size()))}})));
         return controller_uri;
@@ -944,19 +982,24 @@ namespace
         {
             const auto &fields = record.AsObject();
             const String uri = fields.at("asset_path").AsString();
-            Asset *metadata = ResourceMgr::Get().GetAsset(uri);
-            Require(metadata != nullptr && metadata->_p_obj == nullptr, "child starts with unloaded registered metadata for its requested asset: " + uri);
+            const auto metadata = ResourceMgr::Get().Database().Find(uri);
+            Require(metadata && !ResourceMgr::Get().GetRef<Object>(uri), "child starts with unloaded registered metadata for its requested asset: " + uri);
             const auto inspected = Inspect(service, uri);
-            Require(ResourceMgr::Get().GetAsset(uri) == metadata && metadata->_p_obj != nullptr,
-                    "public inspect cold-loads the requested registered asset without test-side reference prewarming: " + uri);
+            Require(ResourceMgr::Get().Database().Find(uri)->_guid == metadata->_guid && bool(ResourceMgr::Get().GetRef<Object>(uri)) &&
+                        ResourceMgr::Get().GetAssetHandle<Object>(metadata->_guid).ReadState()._state == EAssetLoadState::kReady,
+                    "public inspect cold-loads the requested registered asset to actual Ready without test-side reference prewarming: " + uri);
             Require(inspected.at("asset_guid") == fields.at("asset_guid") && inspected.at("kind") == fields.at("kind") &&
                         inspected.at("animation") == fields.at("animation") && !inspected.at("dirty").AsBool() && inspected.at("valid").AsBool(),
                     "new process loads same GUID and complete authored structure through existing handlers");
         }
-        const Asset *texture = ResourceMgr::Get().GetAsset("project://Sprites/Sheet.alasset");
-        const auto sprite = ResourceMgr::Get().Load<Render::Sprite>("project://Sprites/Frame0.alasset");
-        Require(texture && texture->_asset_type == Render::Texture2D::StaticType() && sprite && sprite->_texture.GetGuid() == texture->GetGuid(),
-                "new process retains Sprite-to-Texture persistent identity without GPU creation");
+        const auto texture = ResourceMgr::Get().Database().Find("project://Sprites/Sheet.alasset");
+        const auto sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>("project://Sprites/Frame0.alasset");
+        const auto gpu_texture = texture ? ResourceMgr::Get().GetRef<Render::Texture2D>(texture->_guid) : nullptr;
+        Require(texture && texture->_type == Render::Texture2D::StaticType() && sprite && sprite->TextureGuid() == texture->_guid &&
+                    gpu_texture && sprite->Texture() == gpu_texture && gpu_texture->IsReady() && gpu_texture->CreationFence() == 0u &&
+                    gpu_texture->GetBindlessSRVIndex() >= 0 &&
+                    ResourceMgr::Get().GetAssetHandle<Object>(texture->_guid).ReadState()._state == EAssetLoadState::kReady,
+                "native child publishes the real GPU-usable Texture after its upload fence and retains the same-GUID Sprite binding");
     }
 }
 
@@ -964,9 +1007,26 @@ int main(int argc, char **argv)
 {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
-    bool allocator_started = false, log_started = false, time_started = false, jobs_started = false, scene_started = false;
+    bool allocator_started = false, log_started = false, time_started = false, jobs_started = false, scene_started = false, io_started = false;
+    std::unique_ptr<Ailu::Application> native_application;
     const auto cleanup = [&]()
     {
+        if (native_application)
+        {
+            // Application owns every runtime subsystem in the native child, including allocator, IO/jobs, graphics and ResourceMgr.
+            if (Ailu::Application::Instance() == native_application.get())
+            {
+                EditorCommandManager::Get().Clear();
+                native_application->Finalize();
+            }
+            native_application.reset();
+            if (log_started)
+            {
+                LogMgr::Shutdown();
+                log_started = false;
+            }
+            return;
+        }
         if (allocator_started)
             EditorCommandManager::Get().Clear();
         if (scene_started)
@@ -980,6 +1040,11 @@ int main(int argc, char **argv)
             ResourceMgr::Get().Drain();
             ResourceMgr::Get().ReleaseRuntimeResources();
             ResourceMgr::Shutdown();
+        }
+        if (io_started)
+        {
+            Core::ThreadPool::Shutdown();
+            io_started = false;
         }
         if (jobs_started)
         {
@@ -1041,7 +1106,9 @@ int main(int argc, char **argv)
             throw std::invalid_argument("A run directory and absolute expected-tests root are required");
         const fs::path suite_tests = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
         const fs::path allowed = fs::weakly_canonical(expected_tests);
-        const String task_name = allowed.lexically_relative(suite_tests).generic_string();
+        const auto merge_suite = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const auto selected_suite = allowed.parent_path() == merge_suite ? merge_suite : suite_tests;
+        const String task_name = allowed.lexically_relative(selected_suite).generic_string();
         const bool task_valid = !task_name.empty() && task_name.size() <= 40u && task_name.front() >= 'a' && task_name.front() <= 'z' &&
             std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
                 { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
@@ -1062,6 +1129,9 @@ int main(int argc, char **argv)
             fs::create_directories(root / "project/Assets");
             fs::create_directories(root / "project/Library");
             Write(root / "Engine/assetdb.alasset", "{\"assets\":[]}");
+            Write(root / "project/AnimationAutomation.ailuproject",
+                  R"({"_file_version":1,"_project_name":"AnimationAutomationColdReopen",
+                      "_project_guid":"7f264ab7-d91b-469d-8d5b-7b0faf2d69a3","_startup_scene":""})");
         }
         const auto log_root = reload ? root / "reload-process" : root;
         if (reload && fs::exists(log_root))
@@ -1072,35 +1142,93 @@ int main(int argc, char **argv)
         const DWORD executable_size = GetModuleFileNameW(nullptr, executable, MAX_PATH);
         if (executable_size == 0u || executable_size == MAX_PATH)
             throw std::runtime_error("Cannot resolve owned smoke executable.");
-        std::cout << "PHASE allocator initialization\n";
-        Allocator::Init();
-        allocator_started = true;
-        LogMgr::Init();
-        log_started = true;
-        std::cout << "PHASE time initialization\n";
-        TimeMgr::Init();
-        time_started = true;
-        std::cout << "PHASE enum registration\n";
-        Enum::InitTypeInfo();
-        Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initializes");
-        JobSystem::Init(2u);
-        jobs_started = true;
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
-        config._engine_root = root / "Engine";
-        config._project_root = root / "project";
-        config._project_asset_root = config._project_root / "Assets";
-        config._project_library_root = config._project_root / "Library";
-        config._project_database_path = config._project_library_root / "AssetDatabase.json";
-        config._cache_root = config._project_library_root;
-        config._mount_project = true;
-        config._mount_editor = false;
-        config._cpu_only = true;
-        config._validate_builtin_roots = true;
-        std::cout << "PHASE ResourceMgr initialization\n";
-        Require(ResourceMgr::Get().Initialize(config) == 0, "private CPU ResourceMgr initializes");
-        SceneManagement::SceneMgr::Init();
-        scene_started = true;
+        if (reload)
+        {
+            const auto project_file = root / "project/AnimationAutomation.ailuproject";
+            Require(fs::is_regular_file(project_file), "cold native child uses the parent's persisted project descriptor");
+            const auto configuration = log_root / "EngineConfig.json";
+            Write(configuration, R"({"None":0,"Default":1,"ShadowCaster":2,"All":4294967295,
+                "MaxRenderObjectPerTask":512,"isMultiThreadRender":true,"enable_graphics_job":true,"_enable_async_pso_compilation":true,
+                "_enable_d3d12_debug_layer":true,"_enable_rdc":false,"_enable_pix":false})");
+            fs::create_directories(log_root / "temp");
+            Require(_putenv_s("TEMP", (log_root / "temp").string().c_str()) == 0 &&
+                        _putenv_s("TMP", (log_root / "temp").string().c_str()) == 0 &&
+                        _putenv_s("AILU_D3D12_VALIDATION_REPORT", (log_root / "d3d12-validation.json").string().c_str()) == 0 &&
+                        _putenv_s("AILU_D3D12_GBV", "1") == 0,
+                    "native child sets independent F-drive temporary storage and the real built-in GPU validation report before device creation");
+            LogMgr::Init();
+            log_started = true;
+            Application::SetAppCachePath((log_root / "Cache").wstring());
+            Application::SetEngineConfigPath(configuration.wstring());
+            native_application = std::make_unique<Application>();
+            ApplicationInitContext init;
+            init._project_file_path = project_file.wstring();
+            init._runtime_engine_root = (fs::path(Application::GetAiluRoot()) / "Engine/Res").wstring();
+            init._enable_audio = false;
+            init._batch = true;
+            init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+            ApplicationDesc description;
+            description._window_width = description._gameview_width = 64u;
+            description._window_height = description._gameview_height = 64u;
+            Require(native_application->Initialize(description, init) == 0, "ordinary hidden-compat Application initializes the native cold child");
+            native_application->SetMultiThreadRendering(true);
+            Require(!ResourceMgr::Get().IsCpuOnly() && g_engine_config.isMultiThreadRender && g_engine_config.enable_graphics_job &&
+                        native_application->_is_multi_thread_rendering.load() && g_engine_config._enable_async_pso_compilation &&
+                        g_engine_config._enable_d3d12_debug_layer && !g_engine_config._enable_rdc && !g_engine_config._enable_pix,
+                    "native cold child retains real graphics, multithread submission, graphics jobs, asynchronous PSO and GPU validation");
+            Require(ProjectManager::Get().CurrentProject().Descriptor()._startup_scene.empty(),
+                    "the persisted native child project has no startup Scene or Editor startup action that could prewarm requested assets");
+            u32 project_asset_count = 0u, project_ready_count = 0u;
+            for (const auto &record : ResourceMgr::Get().Database().Query(AssetQuery{EAssetDomain::kProject}))
+            {
+                ++project_asset_count;
+                if (ResourceMgr::Get().GetRef<Object>(record._guid))
+                    ++project_ready_count;
+            }
+            Require(project_asset_count != 0u && project_ready_count == 0u,
+                    "normal native startup leaves every persisted project asset unloaded before any public animation inspect");
+            Write(log_root / "native-startup.json", AutomationJson::Write(Value(Body{
+                {"project_descriptor", Value(project_file.generic_string())}, {"startup_scene_empty", Value(true)},
+                {"engine_root", Value(fs::path(init._runtime_engine_root).generic_string())},
+                {"project_asset_count", Value(project_asset_count)}, {"project_ready_before", Value(project_ready_count)},
+                {"multithread_render", Value(g_engine_config.isMultiThreadRender)}, {"graphics_jobs", Value(g_engine_config.enable_graphics_job)},
+                {"async_pso", Value(g_engine_config._enable_async_pso_compilation)}, {"debug_layer", Value(g_engine_config._enable_d3d12_debug_layer)},
+                {"capture_backends_disabled", Value(!g_engine_config._enable_rdc && !g_engine_config._enable_pix)}})));
+        }
+        else
+        {
+            std::cout << "PHASE allocator initialization\n";
+            Allocator::Init();
+            allocator_started = true;
+            LogMgr::Init();
+            log_started = true;
+            std::cout << "PHASE time initialization\n";
+            TimeMgr::Init();
+            time_started = true;
+            std::cout << "PHASE enum registration\n";
+            Enum::InitTypeInfo();
+            Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initializes");
+            JobSystem::Init(2u);
+            jobs_started = true;
+            Core::ThreadPool::Init(2u, "AnimationAutomationIO");
+            io_started = true;
+            ResourceMgr::Init();
+            ResourceMgrInitConfig config;
+            config._engine_root = root / "Engine";
+            config._project_root = root / "project";
+            config._project_asset_root = config._project_root / "Assets";
+            config._project_library_root = config._project_root / "Library";
+            config._project_database_path = config._project_library_root / "AssetDatabase.json";
+            config._cache_root = config._project_library_root;
+            config._mount_project = true;
+            config._mount_editor = false;
+            config._cpu_only = true;
+            config._validate_builtin_roots = true;
+            std::cout << "PHASE ResourceMgr initialization\n";
+            Require(ResourceMgr::Get().Initialize(config) == 0, "private CPU ResourceMgr initializes");
+            SceneManagement::SceneMgr::Init();
+            scene_started = true;
+        }
         {
             EditorAutomationService service;
             service.Initialize();
@@ -1158,6 +1286,20 @@ int main(int argc, char **argv)
             service.Finalize();
         }
         cleanup();
+        if (reload)
+        {
+            // Finalize has joined CPU submission and drained GPU retirement before the built-in report is parsed.
+            const auto validation = Json(Read(log_root / "d3d12-validation.json"));
+            const auto &fields = validation.AsObject();
+            Require(fields.at("completed").AsBool() && fields.at("gbv").AsBool() && fields.at("errors").AsUInt() == 0u,
+                    "native cold child completes the real GBV report with zero errors through ordinary Application Finalize");
+            std::cout << "NATIVE_COLD_REOPEN errors=" << fields.at("errors").AsUInt() << " warnings=" << fields.at("warnings").AsUInt()
+                      << " completed=true gbv=true\n";
+            Write(log_root / "native-reload-oracle.json", AutomationJson::Write(Value(Body{
+                {"passed", Value(true)}, {"host", Value("ordinary Application hidden-compat")}, {"validation", validation},
+                {"startup", Json(Read(log_root / "native-startup.json"))}, {"gpu_texture_binding_verified", Value(true)},
+                {"application_finalized", Value(true)}, {"visual_acceptance", Value("NOT_RUN")}})));
+        }
         if (!reload)
         {
             // CRT spawn joins arguments into a command line: quote paths and duplicate trailing backslashes before the closing quote.

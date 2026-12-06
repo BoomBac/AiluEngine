@@ -88,7 +88,7 @@ namespace Ailu
             Ref<VertexBuffer> _world_vbuf = nullptr;
             Ref<VertexBuffer> _screen_vbuf = nullptr;
             Vector<Ref<VertexBuffer>> _tex_screen_vbufs;
-            Material *_line_drawer;
+            Ref<Material> _line_drawer;
             Vector<Vector3f> _world_pos;
             Vector<Vector4f> _world_color;
             Vector<Vector3f> _screen_pos;

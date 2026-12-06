@@ -1,6 +1,6 @@
 #include "Automation/AutomationTransaction.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Automation/AutomationSceneCommands.h"
 #include "Automation/AutomationPhysicsService.h"
@@ -287,28 +287,36 @@ namespace Ailu
             _scene_lifetime = scene->LifetimeReference();
             _scene_guid = scene->AssetGuid();
             const u64 start_edit = scene->EditRevision();
-            Asset *const start_asset = ResourceMgr::TryGet() != nullptr ? ResourceMgr::Get().GetLinkedAsset(scene) : nullptr;
-            const auto start_asset_id = start_asset != nullptr ? start_asset->ID() : ObjectId{};
-            const auto start_asset_revision = start_asset != nullptr ? start_asset->GetRevision() : 0u;
-            const auto start_saved_revision = start_asset != nullptr ? start_asset->GetSavedRevision() : 0u;
+            auto *const start_resources = ResourceMgr::TryGet();
+            const auto start_asset = start_resources != nullptr ? start_resources->Database().Find(scene->AssetGuid()) : std::optional<AssetRecord>{};
+            const auto start_asset_state = start_asset ? start_resources->Authoring().EditState(start_asset->_guid) : AssetEditState{};
+            const auto start_handle = start_asset ? start_resources->GetAssetHandle<Object>(start_asset->_guid) : AssetHandle<Object>{};
+            const auto start_snapshot = start_handle.Resolve();
+            const auto start_snapshot_revision = start_handle.GetRevision();
+            const bool start_unsaved_edits = scene->HasUnsavedEdits();
             const auto rollback = [&](EditorCommandResult cause)
             {
                 auto result = UndoPending(context, std::move(cause), true);
                 if (result._details.at("state_restored").AsBool())
                 {
-                    Asset *const asset = ResourceMgr::TryGet() != nullptr ? ResourceMgr::Get().GetLinkedAsset(scene) : nullptr;
-                    if (asset != start_asset || (asset != nullptr && (asset->ID() != start_asset_id || asset->GetSavedRevision() != start_saved_revision)))
+                    auto *const resources = ResourceMgr::TryGet();
+                    const auto asset = resources != nullptr ? resources->Database().Find(scene->AssetGuid()) : std::optional<AssetRecord>{};
+                    const auto handle = asset ? resources->GetAssetHandle<Object>(asset->_guid) : AssetHandle<Object>{};
+                    const bool same_asset = start_asset.has_value() == asset.has_value() && (!asset ||
+                        (asset->_guid == start_asset->_guid && asset->_uri == start_asset->_uri && asset->_type == start_asset->_type &&
+                         asset->_domain == start_asset->_domain && start_handle.IsValid() && handle._index == start_handle._index &&
+                         handle._slot_generation == start_handle._slot_generation && handle.GetRevision() == start_snapshot_revision &&
+                         handle.Resolve() == start_snapshot && resources->Authoring().EditState(asset->_guid)._saved_revision == start_asset_state._saved_revision));
+                    if (resources != start_resources || scene->AssetGuid() != _scene_guid || !same_asset)
                     {
                         result._details["state_restored"] = AutomationValue(false);
-                        result._details["revision_restore_failed"] = AutomationValue("Scene asset identity or saved revision changed during rollback");
+                        result._details["revision_restore_failed"] = AutomationValue("Scene asset identity, published version or saved revision changed during rollback");
                     }
                     else
                     {
-                        scene->SetEditRevision(start_edit);
-                        if (asset != nullptr)
-                        {
-                            asset->RestoreRevision(start_asset_revision);
-                        }
+                        if (asset)
+                            resources->Authoring().RestoreRevision(asset->_guid, start_asset_state._revision);
+                        scene->RestoreEditRevision(start_edit, start_unsaved_edits);
                     }
                 }
                 else if (scene->EditRevision() == start_edit)

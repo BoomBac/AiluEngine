@@ -30,6 +30,7 @@ namespace Ailu
     namespace Render
     {
         class RenderTexture;
+        class RenderDefaults;
     }
     using Render::RenderPipeline;
 
@@ -233,6 +234,7 @@ namespace Ailu
         [[nodiscard]] Window &GetWindow() { return *_p_window; }
         Window *GetWindowPtr() { return _p_window.get(); }
         Physics3DRuntime *GetPhysics3DRuntime() const;
+        Render::RenderDefaults *GetRenderDefaults() const;
         Render::RenderTexture *GetOffscreenTarget() const;
         bool ResizeOffscreenTarget(u32 width, u32 height);
         EApplicationGraphicsMode GetGraphicsMode() const { return _graphics_mode; }

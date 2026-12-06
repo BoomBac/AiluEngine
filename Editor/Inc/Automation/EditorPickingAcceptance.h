@@ -32,7 +32,7 @@ namespace Ailu::Editor
                                     "Shaders/hlsl/sprite_pick_buffer.alasset", "Shaders/hlsl/sprite_select_buffer.alasset",
                                     "Shaders/hlsl/editor_outline.alasset"})
             {
-                auto shader = ResourceMgr::Get().Load<Render::Shader>(path);
+                auto shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(path);
                 if (!shader)
                     return;
                 _pick_shaders.push_back(std::move(shader));

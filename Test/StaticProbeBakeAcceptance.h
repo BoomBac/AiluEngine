@@ -158,7 +158,7 @@ namespace
                     group->_bake_requested = group->_capture_bake_requested = false;
                     app._dispatcher.PumpTasks();
                     const String first_asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", scene.GetEntityGuid(source_group).ToString());
-                    first_clear_rejected = group->_baked_data.IsEmpty() && ResourceMgr::Get().GetAsset(first_asset_path) == nullptr;
+                    first_clear_rejected = group->_baked_data.IsEmpty() && !ResourceMgr::Get().Database().Find(first_asset_path);
                     passed &= first_clear_rejected;
                     group->_bake_requested = true;
                     stage = 1u;
@@ -219,11 +219,11 @@ namespace
                             // Simulate loading a persisted bake from an earlier process with a revision ahead of this run's counter.
                             auto *seed_data = baked_data(scene, source_group);
                             seed_data->_revision = kSeededRevision;
-                            auto *seed_asset = ResourceMgr::Get().GetLinkedAsset(seed_data);
-                            passed &= seed_asset != nullptr && ResourceMgr::Get().SaveAsset(seed_asset);
+                            const Guid seed_asset = ResourceMgr::Get().GetAssetGuid(seed_data);
+                            passed &= !seed_asset.IsEmpty() && ResourceMgr::Get().Authoring().Save(seed_asset);
                             baseline_revision = kSeededRevision;
                             source_asset_guid = group->_baked_data;
-                            source_handle = ResourceMgr::Get().GetOrCreateAssetHandle<StaticDiffuseProbeData>(source_asset_guid);
+                            source_handle = ResourceMgr::Get().GetAssetHandle<StaticDiffuseProbeData>(source_asset_guid);
                             handle_revision_before_failure = source_handle.GetRevision();
                             handle_publication_consistent = source_handle.Resolve().get() == seed_data && handle_revision_before_failure > 0u;
                             passed &= handle_publication_consistent;

@@ -95,8 +95,9 @@ namespace Ailu::Render
         _taa_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/taa.alasset");
         if (_taa_gen)
         {
-            _taa_kernel = _taa_gen->FindKernel("CSMain");
-            _stabilize_kernel = _taa_gen->FindKernel("CSStabilize");
+            const auto taa_gen_snapshot = _taa_gen.Get();
+            _taa_kernel = taa_gen_snapshot->FindKernel("CSMain");
+            _stabilize_kernel = taa_gen_snapshot->FindKernel("CSStabilize");
         }
     }
 
@@ -315,6 +316,7 @@ namespace Ailu::Render
              current_pre_exposure, previous_pre_exposure, exposure_mode = _current_exposure_mode]
             (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
+                const auto taa_gen_snapshot = _taa_gen.Get();
                 Texture *current_color_texture = pass_graph.Resolve<Texture>(current_color);
                 Texture *depth_texture = pass_graph.Resolve<Texture>(depth);
                 Texture *motion_texture = pass_graph.Resolve<Texture>(motion);
@@ -327,40 +329,40 @@ namespace Ailu::Render
                     previous_reactive == nullptr || current_reactive == nullptr)
                     return;
 
-                _taa_gen->SetVector("_SourceTex_TexelSize", Vector4f(1.0f / width, 1.0f / height,
+                taa_gen_snapshot->SetVector("_SourceTex_TexelSize", Vector4f(1.0f / width, 1.0f / height,
                                                                      static_cast<f32>(width), static_cast<f32>(height)));
-                _taa_gen->SetVector("_Jitter", jitter);
-                _taa_gen->SetFloat("_HistoryValid", can_reproject ? 1.0f : 0.0f);
-                _taa_gen->SetTexture(_taa_kernel, "_CurrentColor", current_color_texture);
-                _taa_gen->SetTexture(_taa_kernel, "_HistoryColor", history_color_texture);
-                _taa_gen->SetTexture(_taa_kernel, "_CurrentTarget", output);
-                _taa_gen->SetFloat("_ReactiveValid", opaque_color.IsValid() ? 1.0f : 0.0f);
-                _taa_gen->SetTexture(_taa_kernel, "_OpaqueColor", opaque_color.IsValid()
+                taa_gen_snapshot->SetVector("_Jitter", jitter);
+                taa_gen_snapshot->SetFloat("_HistoryValid", can_reproject ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_CurrentColor", current_color_texture);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_HistoryColor", history_color_texture);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_CurrentTarget", output);
+                taa_gen_snapshot->SetFloat("_ReactiveValid", opaque_color.IsValid() ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_OpaqueColor", opaque_color.IsValid()
                     ? pass_graph.Resolve<Texture>(opaque_color) : current_color_texture);
-                _taa_gen->SetTexture(_taa_kernel, "_PreviousReactive", previous_reactive);
-                _taa_gen->SetTexture(_taa_kernel, "_CurrentReactive", current_reactive);
-                _taa_gen->SetTexture(_taa_kernel, "_CameraDepthTexture", depth_texture);
-                _taa_gen->SetTexture(_taa_kernel, "_MotionVectorTexture", motion_texture);
-                _taa_gen->SetFloat("_ClampQuality", quality.x);
-                _taa_gen->SetFloat("_HistoryQuality", quality.y);
-                _taa_gen->SetFloat("_MotionQuality", quality.z);
-                _taa_gen->SetFloat("_VarianceClampScale", params.x);
-                _taa_gen->SetFloat("_Sharpness", params.y);
-                _taa_gen->SetFloat("_HistoryFactor", params.z);
-                _taa_gen->SetFloat("_CurrentPreExposureTextureValid",
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_PreviousReactive", previous_reactive);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_CurrentReactive", current_reactive);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_CameraDepthTexture", depth_texture);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_MotionVectorTexture", motion_texture);
+                taa_gen_snapshot->SetFloat("_ClampQuality", quality.x);
+                taa_gen_snapshot->SetFloat("_HistoryQuality", quality.y);
+                taa_gen_snapshot->SetFloat("_MotionQuality", quality.z);
+                taa_gen_snapshot->SetFloat("_VarianceClampScale", params.x);
+                taa_gen_snapshot->SetFloat("_Sharpness", params.y);
+                taa_gen_snapshot->SetFloat("_HistoryFactor", params.z);
+                taa_gen_snapshot->SetFloat("_CurrentPreExposureTextureValid",
                                    current_pre_exposure_texture_valid ? 1.0f : 0.0f);
-                _taa_gen->SetFloat("_PreviousPreExposureTextureValid",
+                taa_gen_snapshot->SetFloat("_PreviousPreExposureTextureValid",
                                    previous_pre_exposure_texture_valid ? 1.0f : 0.0f);
-                _taa_gen->SetFloat("_CurrentPreExposure", current_pre_exposure);
-                _taa_gen->SetFloat("_PreviousPreExposure", previous_pre_exposure);
-                _taa_gen->SetTexture(_taa_kernel, "_CurrentPreExposureEV", current_pre_exposure_texture_valid
+                taa_gen_snapshot->SetFloat("_CurrentPreExposure", current_pre_exposure);
+                taa_gen_snapshot->SetFloat("_PreviousPreExposure", previous_pre_exposure);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_CurrentPreExposureEV", current_pre_exposure_texture_valid
                     ? pass_graph.Resolve<Texture>(current_pre_exposure_ev) : current_color_texture);
-                _taa_gen->SetTexture(_taa_kernel, "_PreviousPreExposureEV", previous_pre_exposure_texture_valid
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_PreviousPreExposureEV", previous_pre_exposure_texture_valid
                     ? pass_graph.Resolve<Texture>(previous_pre_exposure_ev) : current_color_texture);
 
                 const auto [dispatch_x, dispatch_y, dispatch_z] =
-                    _taa_gen->CalculateDispatchNum(_taa_kernel, width, height, 1u);
-                cmd->Dispatch(_taa_gen.get(), _taa_kernel, dispatch_x, dispatch_y);
+                    taa_gen_snapshot->CalculateDispatchNum(_taa_kernel, width, height, 1u);
+                cmd->Dispatch(taa_gen_snapshot.get(), _taa_kernel, dispatch_x, dispatch_y);
 
                 auto state_it = _infos.find(camera_hash);
                 if (state_it == _infos.end())
@@ -409,22 +411,23 @@ namespace Ailu::Render
              reactive_read, depth, motion, can_reproject]
             (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
-                _taa_gen->SetVector("_SourceTex_TexelSize", Vector4f(1.0f / width, 1.0f / height,
+                const auto taa_gen_snapshot = _taa_gen.Get();
+                taa_gen_snapshot->SetVector("_SourceTex_TexelSize", Vector4f(1.0f / width, 1.0f / height,
                     static_cast<f32>(width), static_cast<f32>(height)));
-                _taa_gen->SetVector("_Jitter", jitter);
-                _taa_gen->SetFloat("_ReactiveValid", opaque_color.IsValid() ? 1.0f : 0.0f);
-                _taa_gen->SetFloat("_HistoryValid", can_reproject ? 1.0f : 0.0f);
-                _taa_gen->SetTexture(_stabilize_kernel, "_ResolvedColor", pass_graph.Resolve<Texture>(resolved_color));
-                _taa_gen->SetTexture(_stabilize_kernel, "_ResolvedReactive",
+                taa_gen_snapshot->SetVector("_Jitter", jitter);
+                taa_gen_snapshot->SetFloat("_ReactiveValid", opaque_color.IsValid() ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetFloat("_HistoryValid", can_reproject ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetTexture(_stabilize_kernel, "_ResolvedColor", pass_graph.Resolve<Texture>(resolved_color));
+                taa_gen_snapshot->SetTexture(_stabilize_kernel, "_ResolvedReactive",
                     pass_graph.Resolve<Texture>(resolved_reactive));
-                _taa_gen->SetTexture(_stabilize_kernel, "_PreviousReactive",
+                taa_gen_snapshot->SetTexture(_stabilize_kernel, "_PreviousReactive",
                     pass_graph.Resolve<Texture>(reactive_read));
-                _taa_gen->SetTexture(_stabilize_kernel, "_CameraDepthTexture", pass_graph.Resolve<Texture>(depth));
-                _taa_gen->SetTexture(_stabilize_kernel, "_MotionVectorTexture", pass_graph.Resolve<Texture>(motion));
-                _taa_gen->SetTexture(_stabilize_kernel, "_StableTarget", pass_graph.Resolve<Texture>(*stable_output));
+                taa_gen_snapshot->SetTexture(_stabilize_kernel, "_CameraDepthTexture", pass_graph.Resolve<Texture>(depth));
+                taa_gen_snapshot->SetTexture(_stabilize_kernel, "_MotionVectorTexture", pass_graph.Resolve<Texture>(motion));
+                taa_gen_snapshot->SetTexture(_stabilize_kernel, "_StableTarget", pass_graph.Resolve<Texture>(*stable_output));
                 const auto [dispatch_x, dispatch_y, dispatch_z] =
-                    _taa_gen->CalculateDispatchNum(_stabilize_kernel, width, height, 1u);
-                cmd->Dispatch(_taa_gen.get(), _stabilize_kernel, dispatch_x, dispatch_y);
+                    taa_gen_snapshot->CalculateDispatchNum(_stabilize_kernel, width, height, 1u);
+                cmd->Dispatch(taa_gen_snapshot.get(), _stabilize_kernel, dispatch_x, dispatch_y);
             });
         rendering_data._rg_handles._taa_color = *stable_output;
         rendering_data._rg_handles._taa_history_color = *taa_output;

@@ -1,4 +1,7 @@
 #include "Scene/Scene.h"
+#include "Assets/AssetDocument.h"
+#include "Assets/AssetReferences.h"
+#include "Objects/JsonArchive.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Animation/AnimationSystem.h"
 #include "Audio/AudioSystem.h"
@@ -45,6 +48,7 @@ namespace Ailu::SceneManagement
         usage.AddVector(_tlas_nodes);
         usage.AddEntries(_guid_to_entity);
         usage.AddVector(_prefab_instances);
+        usage.AddVector(_prepared_assets);
         for (const auto &instance : _prefab_instances)
         {
             usage.AddVector(instance._overrides);
@@ -119,8 +123,15 @@ namespace Ailu::SceneManagement
             }
             for (auto &component : registry.View<ECS::SpriteRendererComponent>())
             {
-                if (component._material != nullptr)
-                    component._material = component._material->CreateInstance();
+                const auto material = component.MaterialSnapshot();
+                if (material != nullptr)
+                {
+                    if (auto instance = material->CreateInstance())
+                    {
+                        component._material_asset.Clear();
+                        component._material = std::move(instance);
+                    }
+                }
             }
         }
     }
@@ -257,6 +268,7 @@ namespace Ailu::SceneManagement
         _triangle_count = 0u;
         _blas_node_count = 0u;
         _prefab_instances.clear();
+        _prepared_assets.clear();
         _total_renderable_count = 0u;
         _dirty = false;
     }
@@ -266,18 +278,120 @@ namespace Ailu::SceneManagement
     // =========================================================================
     void Scene::MarkDirty()
     {
+        if (_entity_mutation_active)
+        {
+            _mutation_dirty = true;
+            return;
+        }
         _dirty = true;
         _tlas_dirty = true;
-        //编辑行为（MarkEdited / TouchStructure）均汇聚于此；由 Editor 驱动时才标记所属 Asset。
-        //运行时 Scene 副本不会被注册为 Asset，GetLinkedAsset 返回 nullptr 自动规避。
-        ResourceMgr::Get().MarkAssetDirty(this);
+        // Only an explicitly owned editing instance can dirty its document. Play/independent instances never do.
+        if (_is_editing_instance && !_asset_guid.IsEmpty())
+        {
+            _has_document_edits = true;
+            ResourceMgr::Get().Authoring().MarkModified(_asset_guid);
+        }
     }
 
     void Scene::TouchStructure()
     {
+        if (_entity_mutation_active)
+        {
+            _mutation_structure = true;
+            _mutation_dirty = true;
+            return;
+        }
         ++_structure_revision;
         ++_edit_revision;
         MarkDirty();
+    }
+
+    bool Scene::BeginEntityMutation()
+    {
+        if (_entity_mutation_active || _fixed_updating)
+            return false;
+        if (Application::Instance())
+            Application::Get().WaitForPendingRenderFrame();
+        _register.WaitForSystems();
+        _mutation_old_dirty = _dirty;
+        _mutation_old_tlas_dirty = _tlas_dirty;
+        _mutation_old_edit_revision = _edit_revision;
+        _mutation_old_structure_revision = _structure_revision;
+        _mutation_dirty = _mutation_structure = false;
+        _entity_mutation_active = true;
+        return true;
+    }
+
+    void Scene::EndEntityMutation(bool commit)
+    {
+        AL_ASSERT_MSG(_entity_mutation_active, "No Scene entity mutation is active");
+        _entity_mutation_active = false;
+        _edit_revision = _mutation_old_edit_revision;
+        _structure_revision = _mutation_old_structure_revision;
+        if (!commit)
+        {
+            _dirty = _mutation_old_dirty;
+            _tlas_dirty = _mutation_old_tlas_dirty;
+            return;
+        }
+        if (_mutation_structure)
+        {
+            ++_structure_revision;
+            ++_edit_revision;
+        }
+        if (_mutation_dirty)
+            MarkDirty();
+    }
+
+    void Scene::RollbackCreatedEntities(std::span<const ECS::Entity> entities)
+    {
+        AL_ASSERT_MSG(_entity_mutation_active, "Rollback requires the entity mutation stable point");
+        // Unlink every supplied shell before destruction. Never walk/delete a preexisting parent's subtree.
+        for (const auto entity : entities)
+        {
+            if (_register.IsAlive(entity) && entity != _scene_root)
+                UnlinkFromParent(entity);
+        }
+        for (auto it = entities.rbegin(); it != entities.rend(); ++it)
+        {
+            if (!_register.IsAlive(*it) || *it == _scene_root)
+                continue;
+            _pending_delete_entities.erase(*it);
+            UnregisterEntityGuid(*it);
+            _register.Destory(*it);
+        }
+    }
+
+    void Scene::RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners)
+    {
+        if (owners.empty())
+        {
+            _prepared_assets.push_back({ECS::kInvalidEntity, std::move(assets)});
+            return;
+        }
+        for (const auto owner : owners)
+        {
+            AL_ASSERT_MSG(_register.IsAlive(owner), "Prepared resources require live Scene consumers");
+        }
+        // Complete the only throwing step before replacing any consumer ownership.
+        if (owners.size() > _prepared_assets.max_size() - _prepared_assets.size())
+            throw std::length_error("Scene prepared consumer capacity exhausted");
+        const size_t required = _prepared_assets.size() + owners.size();
+        if (required > _prepared_assets.capacity())
+        {
+            const size_t growth = _prepared_assets.capacity() <= _prepared_assets.max_size() / 2u
+                ? _prepared_assets.capacity() * 2u : _prepared_assets.max_size();
+            _prepared_assets.reserve(std::max(required, growth));
+        }
+        for (const auto owner : owners)
+        {
+            auto found = std::find_if(_prepared_assets.begin(), _prepared_assets.end(),
+                                      [owner](const PreparedAssetOwner &entry) { return entry._entity == owner; });
+            if (found != _prepared_assets.end())
+                found->_assets = assets;
+            else
+                _prepared_assets.push_back({owner, assets});
+        }
     }
 
     bool Scene::IsValidEntity(ECS::Entity entity) const
@@ -849,21 +963,29 @@ namespace Ailu::SceneManagement
 
     ECS::Entity Scene::CreateEntityInternal(String name, const Guid &requested_guid, bool attach_to_scene_root)
     {
-        ECS::Entity entity = _register.Create();
-        const Guid guid = requested_guid.IsValid() ? requested_guid : GenerateUniqueEntityGuid();
-        _register.AddComponent<ECS::PersistentIdComponent>(entity, guid);
-        if (!RegisterEntityGuid(entity, guid))
+        const ECS::Entity entity = _register.Create();
+        try
         {
-            LOG_ERROR("CreateEntityInternal: failed to register guid {} for entity {}", guid.ToString(), entity);
+            const Guid guid = requested_guid.IsValid() ? requested_guid : GenerateUniqueEntityGuid();
+            _register.AddComponent<ECS::PersistentIdComponent>(entity, guid);
+            if (!RegisterEntityGuid(entity, guid))
+                throw std::runtime_error("Scene entity GUID is already registered");
+            if (name.empty())
+                name = AcquireName();
+            _register.AddComponent<ECS::TagComponent>(entity, name);
+            _register.AddComponent<ECS::TransformComponent>(entity);
+            _register.AddComponent<ECS::CHierarchy>(entity);
+            if (attach_to_scene_root && _scene_root != ECS::kInvalidEntity)
+                LinkAsLastChild(entity, _scene_root);
+            return entity;
         }
-        if (name.empty())
-            name = AcquireName();
-        _register.AddComponent<ECS::TagComponent>(entity, name);
-        _register.AddComponent<ECS::TransformComponent>(entity);
-        _register.AddComponent<ECS::CHierarchy>(entity);
-        if (attach_to_scene_root && _scene_root != ECS::kInvalidEntity)
-            LinkAsLastChild(entity, _scene_root);
-        return entity;
+        catch (...)
+        {
+            UnlinkFromParent(entity);
+            UnregisterEntityGuid(entity);
+            _register.Destory(entity);
+            throw;
+        }
     }
 
     ECS::Entity Scene::AddObject(Ref<Mesh> mesh, Ref<Material> mat)
@@ -1028,6 +1150,9 @@ namespace Ailu::SceneManagement
             _register.Destory(actor);
         }
 
+        // Release demand only after the owning entity (including its script/component consumers) is actually destroyed.
+        std::erase_if(_prepared_assets, [this](const PreparedAssetOwner &entry)
+                      { return entry._entity != ECS::kInvalidEntity && !_register.IsAlive(entry._entity); });
         _pending_delete_entities.clear();
         TouchStructure();
     }
@@ -1051,6 +1176,9 @@ namespace Ailu::SceneManagement
             _register.Destory(entity);
         }
         _guid_to_entity.clear();
+        // Release demand only after the owning entity (including its script/component consumers) is actually destroyed.
+        std::erase_if(_prepared_assets, [this](const PreparedAssetOwner &entry)
+                      { return entry._entity != ECS::kInvalidEntity && !_register.IsAlive(entry._entity); });
         _pending_delete_entities.clear();
         TouchStructure();
     }
@@ -1648,16 +1776,10 @@ namespace Ailu::SceneManagement
         for (const auto &[path, scene] : _all_scene)
             shutdown_scene(scene.get());
         shutdown_scene(_temporary_scene.get());
-        shutdown_scene(_runtime_scene);
-        for (Scene *scene : _retired_runtime_scenes) shutdown_scene(scene);
+        shutdown_scene(_runtime_scene.get());
+        for (const auto &scene : _retired_runtime_scenes)
+            shutdown_scene(scene.get());
         for (const auto &scene : _retired_temporary_scenes) shutdown_scene(scene.get());
-
-        std::unordered_set<Scene *> raw_scenes;
-        if (_runtime_scene != nullptr)
-            raw_scenes.insert(_runtime_scene);
-        for (Scene *scene : _retired_runtime_scenes) raw_scenes.insert(scene);
-        for (Scene *scene : raw_scenes)
-            AL_DELETE(scene);
 
         _runtime_scene = nullptr;
         _retired_runtime_scenes.clear();
@@ -1667,10 +1789,15 @@ namespace Ailu::SceneManagement
         _temporary_scene.reset();
         _retired_temporary_scenes.clear();
         _all_scene.clear();
+        _scene_asset_pins.clear();
+        _scene_documents.clear();
+        _scene_document_revisions.clear();
+        _temporary_prefab_pin.Reset();
         _transform_cache.clear();
         _simulated_scene = nullptr;
         _is_playing = _is_simulating = _physics3d_paused = _physics3d_single_step = false;
         _temporary_prefab_asset_guid = Guid::EmptyGuid();
+        _temporary_prefab_pin.Reset();
         _temporary_prefab_root_entity = ECS::kInvalidEntity;
         _temporary_scene_initial_edit_revision = 0u;
         Camera::sMain = nullptr;
@@ -1725,55 +1852,330 @@ namespace Ailu::SceneManagement
         LateUpdate(delta_time, 0.0f);
     }
 
+    bool SceneMgr::PrepareAssets(const SceneAssetDocument &document, ResolvedAssetSet &assets, String &error)
+    {
+        auto &resources = ResourceMgr::Get();
+        if (!resources.Database().IsOwnerThread())
+        {
+            error = "Scene asset preparation requires the asset owner thread";
+            return false;
+        }
+        SceneAssetDocument input(document);
+        JsonArchive archive;
+        input.Serialize(archive);
+        auto extraction = ExtractAssetDocumentReferences("Scene", archive.SaveToString());
+        if (!extraction._errors.empty())
+        {
+            error = extraction._errors.front();
+            return false;
+        }
+        ResolvedAssetSet prepared;
+        struct Pending
+        {
+            Guid _authored;
+            Guid _canonical;
+            AssetLoadTicket _ticket;
+            bool _allow_unresolved;
+            String _origin;
+            AssetLoadStatus _ready;
+        };
+        Vector<Pending> pending;
+        pending.reserve(extraction._references.size());
+        prepared._bindings.reserve(extraction._references.size());
+        prepared._snapshots.reserve(extraction._references.size() * 2u);
+        struct TicketGuard
+        {
+            ResourceMgr &_resources;
+            Vector<Pending> &_pending;
+            ~TicketGuard()
+            {
+                for (const auto &entry : _pending)
+                {
+                    if (!entry._ticket)
+                        continue;
+                    if (!_resources.QueryLoad(entry._ticket).IsTerminal())
+                        _resources.CancelLoad(entry._ticket);
+                    _resources.ReleaseLoad(entry._ticket);
+                }
+            }
+        } guard{resources, pending};
+        HashMap<Guid, bool, GuidHasher> seen;
+        for (const auto &reference : extraction._references)
+        {
+            if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._guid.IsEmpty())
+                continue;
+            const auto record = resources.Database().Find(reference._guid);
+            bool compatible = reference._expected_type.empty();
+            if (record)
+            {
+                for (const Type *type = record->_type; type; type = type->BaseType())
+                {
+                    const String name = type->FullName();
+                    compatible = compatible || name == reference._expected_type || name.ends_with("::" + reference._expected_type);
+                }
+            }
+            if (!record || !compatible)
+            {
+                if (!reference._allow_unresolved)
+                {
+                    error = "Scene Required identity/type unavailable at " + reference._origin_field + ": " + reference._guid.ToString();
+                    return false;
+                }
+                continue;
+            }
+            const auto previous = seen.find(reference._guid);
+            if (previous != seen.end())
+            {
+                // A required occurrence dominates an optional/fallback occurrence of the same GUID.
+                if (!reference._allow_unresolved)
+                    for (auto &entry : pending)
+                        if (entry._authored == reference._guid)
+                            entry._allow_unresolved = false;
+                continue;
+            }
+            seen.emplace(reference._guid, true);
+            if (record->_guid != reference._guid)
+                prepared._binding_aliases.emplace(reference._guid, record->_guid);
+            const auto binding = resources.BindAssetReference(record->_guid, EAssetPinReason::kDependency);
+            if (!binding._pin)
+            {
+                error = "Scene dependency identity could not be pinned at " + reference._origin_field;
+                return false;
+            }
+            prepared._bindings.push_back(binding);
+            Pending entry{reference._guid, record->_guid, {}, reference._allow_unresolved, reference._origin_field};
+            const auto handle = resources.GetAssetHandle<Object>(record->_guid);
+            if (auto current = handle.ResolveMutableSnapshot())
+            {
+                // Resolving an already published version does no IO or GPU creation, including explicitly prepared CPU fixtures.
+                entry._ready = {EAssetRequestState::kReady, handle.GetRevision(), std::move(current), {}};
+            }
+            else
+                entry._ticket = resources.RequestLoad(record->_guid, record->_type);
+            pending.push_back(std::move(entry));
+        }
+        // All unique entity requests are queued before any owner wait. Their Required closure uses the same M3 coordinator.
+        for (const auto &entry : pending)
+        {
+            const auto status = entry._ticket ? resources.WaitLoad(entry._ticket) : entry._ready;
+            if (status._state != EAssetRequestState::kReady || !status._object)
+            {
+                if (entry._allow_unresolved)
+                {
+                    continue;
+                }
+                error = "Scene dependency failed at " + entry._origin + ": " + status._error;
+                return false;
+            }
+            prepared._snapshots.push_back({entry._authored, status._object});
+            if (entry._authored != entry._canonical)
+                prepared._snapshots.push_back({entry._canonical, status._object});
+            if (const auto mesh = std::dynamic_pointer_cast<Mesh>(status._object))
+            {
+                auto &materials = prepared._embedded_materials[entry._authored];
+                for (const auto &imported : mesh->GetCacheMaterials())
+                {
+                    if (materials.size() <= imported._slot)
+                        materials.resize(imported._slot + 1u);
+                    const String local_id = GetImportedMaterialLocalId(imported);
+                    for (const auto &child_guid : resources.Database().Children(entry._canonical))
+                    {
+                        const auto child = resources.Database().Find(child_guid);
+                        if (child && child->_sub_asset && child->_type == Material::StaticType() && child->_sub_asset->_local_id == local_id)
+                        {
+                            materials[imported._slot] = resources.GetRef<Material>(child_guid);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // Waiting for later requests can publish a reload of an earlier group. Reject mixed-version preparation before any ECS mutation.
+        for (const auto &entry : pending)
+        {
+            const auto status = entry._ticket ? resources.QueryLoad(entry._ticket) : entry._ready;
+            const auto record = resources.Database().Find(entry._authored);
+            const auto handle = resources.GetAssetHandle<Object>(entry._canonical);
+            if (!record || record->_guid != entry._canonical || !handle.IsValid())
+            {
+                error = "Scene dependency identity changed during eager preparation at " + entry._origin;
+                return false;
+            }
+            if (status._state == EAssetRequestState::kReady &&
+                (handle.GetRevision() != status._revision || handle.ResolveMutableSnapshot() != status._object))
+            {
+                error = "Scene dependency version changed during eager preparation at " + entry._origin;
+                return false;
+            }
+        }
+        for (const auto &binding : prepared._bindings)
+        {
+            if (!binding._pin.IsActive() || !binding._handle.IsValid())
+            {
+                error = "Scene dependency demand was invalidated during eager preparation";
+                return false;
+            }
+        }
+        assets = std::move(prepared);
+        return true;
+    }
+
+    Ref<Scene> SceneMgr::InstantiateDocument(const SceneAssetDocument &document, bool create_render_resources, String *error)
+    {
+        Physics3DCollisionConfig collision_configuration;
+        const auto collision_result = document._physics3d_collision.ApplyTo(collision_configuration);
+        if (!collision_result || !ValidateScenePhysics3DHierarchy(document))
+        {
+            if (error)
+                *error = !collision_result ? collision_result._message : "Invalid Scene Character hierarchy";
+            return nullptr;
+        }
+        auto prepared = MakeRef<ResolvedAssetSet>();
+        String failure;
+        if (!PrepareAssets(document, *prepared, failure))
+        {
+            if (error)
+                *error = std::move(failure);
+            return nullptr;
+        }
+        const String name = document._header._asset_name.empty() ? "Scene" : document._header._asset_name;
+        auto scene = MakeRef<Scene>(name, create_render_resources);
+        if (!scene->SetPhysics3DCollisionConfig(collision_configuration, failure))
+        {
+            if (error)
+                *error = std::move(failure);
+            return nullptr;
+        }
+        scene->SetAssetGuid(Guid(document._header._guid));
+        scene->SetGameUIAssetGuid(Guid(document._game_ui_asset_guid));
+        scene->MutablePrefabInstances() = document._prefab_instances;
+        scene->RetainAssets(prepared);
+        EntityLoadContext context;
+        context._assets = prepared.get();
+        context._allow_legacy_repair = true;
+        context._scene_format_version = document._scene_format_version;
+        Vector<ECS::Entity> entities;
+        if (!EntitySerializer::InstantiateEntities(*scene, document._entities, context, entities, error))
+            return nullptr;
+        scene->_saved_edit_revision = scene->_edit_revision;
+        return scene;
+    }
+
     Ref<Scene> SceneMgr::OpenScene(const String &scene_path)
     {
         if (_fixed_updating)
         {
             _deferred_mode_commands.push_back([this, scene_path] { OpenScene(scene_path); });
-            return nullptr; // Deferred requests have no loaded result until the fixed stack returns.
-        }
-        if (_is_playing) ExitPlayMode();
-        if (_is_simulating) ExitSimulateMode();
-        if (scene_path.empty())
-        {
-            LOG_ERROR("SceneMgr::OpenScene: scene path is empty");
             return nullptr;
         }
+        if (scene_path.empty())
+            return nullptr;
+        auto &resources = ResourceMgr::Get();
+        const String uri = ResourceMgr::NormalizeAssetPath(scene_path);
+        // Resolve and completely construct first: a failure cannot change the active scene, mode or temporary owner.
+        const auto document_ref = resources.Load<SceneAssetDocument>(uri);
+        const auto document = document_ref.Resolve();
+        if (!document)
+            return nullptr;
+        const u64 revision = document_ref.Handle().GetRevision();
+        auto existing = _all_scene.find(uri);
+        const bool changed = existing != _all_scene.end() && _scene_document_revisions[uri] != revision;
+        if (changed && existing->second->HasUnsavedEdits())
+        {
+            LOG_ERROR("Scene reopen conflicts with unsaved instance edits: {}", uri);
+            return nullptr;
+        }
+        Ref<Scene> scene = existing == _all_scene.end() || changed ? nullptr : existing->second;
+        if (!scene)
+        {
+            String error;
+            scene = InstantiateDocument(*document, !resources.IsCpuOnly(), &error);
+            if (!scene)
+            {
+                LOG_ERROR("Scene open failed {}: {}", uri, error);
+                return nullptr;
+            }
+        }
+        if (document_ref.Handle().GetRevision() != revision || document_ref.Resolve() != document)
+        {
+            LOG_ERROR("Scene document changed during eager open: {}", uri);
+            return nullptr;
+        }
+        if (_is_playing)
+            ExitPlayMode();
+        if (_is_simulating)
+            ExitSimulateMode();
         CloseTemporaryScene();
-        if (auto it = _all_scene.find(scene_path); it != _all_scene.end())
-        {
-            _p_current = it->second.get();
-            _p_current->_tlas_dirty = true;
-            MemoryDebugService::Get().RecordLifecycleMarker("scene_load", scene_path);
-            return it->second;
-        }
-        auto s = ResourceMgr::Get().Load<Scene>(scene_path);
-        _all_scene[scene_path] = s;
-        _p_current = s.get();
-        if (_p_current != nullptr)
-        {
-            _p_current->_tlas_dirty = true;
-            MemoryDebugService::Get().RecordLifecycleMarker("scene_load", scene_path);
-        }
-        return s;
-        //bool test = false;
-        //if (test)
-        //{
-        //    Ref<Scene> default_scene = MakeRef<Scene>("DefaultScene");
-        //    auto p = default_scene->AddObject("empty");
-        //    auto child1 = default_scene->AddObject(ResourceMgr::Get().GetRef<Mesh>("Meshs/src_res/plane.alasset"), ResourceMgr::Get().GetRef<Material>("Materials/StandardPBR.alasset"));
-        //    default_scene->Attach(child1, p);
-        //    {
-        //        auto &comp = default_scene->GetRegister().AddComponent<LightComponent>(default_scene->AddObject("directional_light"));
-        //        comp._type = ELightType::kDirectional;
-        //        comp._light._light_color = Colors::kWhite;
-        //    }
-        //    auto cube = default_scene->AddObject(Mesh::s_cube.lock(), ResourceMgr::Get().GetRef<Material>("Materials/StandardPBR.alasset"));
-        //    default_scene->GetRegister().GetComponent<TagComponent>(cube)->_name = "cube";
-        //    _all_scene.push_back(std::move(default_scene));
-        //    _all_scene
-        //}
+        // Existing render readers are joined by the Application scene/load stable point; retain replaced instances until recording joins.
+        if (changed && Application::Instance() && !Application::Get().IsCpuOnly() && Application::Get()._is_multi_thread_rendering.load())
+            _retired_temporary_scenes.push_back(existing->second);
+        _all_scene[uri] = scene;
+        _scene_asset_pins[uri] = resources.PinAsset(Guid(document->_header._guid));
+        _scene_documents[uri] = document;
+        _scene_document_revisions[uri] = revision;
+        scene->_is_editing_instance = true;
+        if (existing == _all_scene.end() || changed)
+            scene->_saved_edit_revision = scene->_edit_revision;
+        if ((existing == _all_scene.end() || changed) && document->_scene_format_version < SceneAssetDocument::kCurrentSceneFormatVersion)
+            scene->MarkDirty(); // Preserve the legacy explicit Save-All upgrade workflow without rewriting at load.
+        _p_current = scene.get();
+        _p_current->_tlas_dirty = true;
+        MemoryDebugService::Get().RecordLifecycleMarker("scene_load", uri);
+        return scene;
     }
+
+    bool SceneMgr::SaveScene(Scene &scene, String *error)
+    {
+        auto fail = [&](String message)
+        {
+            if (error)
+                *error = std::move(message);
+            return false;
+        };
+        if (_fixed_updating || !scene._is_editing_instance || &scene == _runtime_scene.get())
+            return fail("Scene save requires an explicitly owned editing instance at an owner stable point");
+        auto found = std::find_if(_all_scene.begin(), _all_scene.end(), [&](const auto &entry) { return entry.second.get() == &scene; });
+        if (found == _all_scene.end())
+            return fail("Scene instance is not owned by this manager");
+        if (Application::Instance())
+            Application::Get().WaitForPendingRenderFrame();
+        scene._register.WaitForSystems();
+        auto &resources = ResourceMgr::Get();
+        auto candidate = MakeRef<SceneAssetDocument>();
+        candidate->_header = _scene_documents.at(found->first)->_header;
+        String capture_error;
+        scene.EnsureValidEntityIdentities();
+        if (!EntitySerializer::BuildSceneDocument(scene, *candidate, &capture_error))
+            return fail(capture_error);
+        const u64 captured_edit_revision = scene._edit_revision;
+        AssetEditPublication publication;
+        const auto state = resources.Authoring().EditState(scene.AssetGuid());
+        if (!resources.Authoring().SaveSceneDocument(scene.AssetGuid(), candidate, state._revision,
+                                                     _scene_document_revisions.at(found->first), &publication))
+            return fail("Scene document save rejected: stale revision, invalid document or storage failure");
+        _scene_document_revisions[found->first] = publication._snapshot_revision;
+        _scene_documents[found->first] = resources.GetAssetHandle<SceneAssetDocument>(scene.AssetGuid()).Resolve();
+        scene._saved_edit_revision = captured_edit_revision;
+        scene._has_document_edits = resources.Authoring().EditState(scene.AssetGuid())._revision != publication._revision;
+        return true;
+    }
+
+    bool SceneMgr::SaveAllScenes()
+    {
+        for (const auto &[uri, scene] : _all_scene)
+        {
+            if (!scene->HasUnsavedEdits())
+                continue;
+            String error;
+            if (!SaveScene(*scene, &error))
+            {
+                LOG_ERROR("Scene save failed {}: {}", uri, error);
+                return false;
+            }
+        }
+        return true;
+    }
+
     void SceneMgr::OpenTemporaryScene(Ref<Scene> scene, const Guid &prefab_asset_guid, ECS::Entity prefab_root_entity)
     {
         if (_fixed_updating)
@@ -1792,6 +2194,7 @@ namespace Ailu::SceneManagement
         _p_current = _temporary_scene.get();
         _p_current->_tlas_dirty = true;
         _temporary_prefab_asset_guid = prefab_asset_guid;
+        _temporary_prefab_pin = ResourceMgr::Get().PinAsset(prefab_asset_guid, EAssetPinReason::kEditSession);
         _temporary_prefab_root_entity = prefab_root_entity;
         _temporary_scene_initial_edit_revision = _temporary_scene->EditRevision();
         if (Application::Instance() && !Application::Get().IsCpuOnly()) RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
@@ -1813,6 +2216,7 @@ namespace Ailu::SceneManagement
         if (Application::Instance() && !Application::Get().IsCpuOnly()) _retired_temporary_scenes.push_back(std::move(_temporary_scene));
         else _temporary_scene.reset();
         _temporary_prefab_asset_guid = Guid::EmptyGuid();
+        _temporary_prefab_pin.Reset();
         _temporary_prefab_root_entity = ECS::kInvalidEntity;
         _temporary_scene_initial_edit_revision = 0u;
         Camera::sMain = _p_current != nullptr ? _p_current->FindMainCamera() : nullptr;
@@ -1822,25 +2226,61 @@ namespace Ailu::SceneManagement
     {
         if (_fixed_updating) { _deferred_mode_commands.push_back([this] { EnterPlayMode(); }); return; }
         if (_is_playing || !_p_current) return;
-        if (_is_simulating) ExitSimulateMode();
-        if (Application::Instance() && !Application::Get().IsCpuOnly()) RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
-        if (Application::Instance()) Application::Get()._is_playing_mode = true;
+        if (Application::Instance())
+            Application::Get().WaitForPendingRenderFrame();
+        _p_current->_register.WaitForSystems();
+        // Clone the current editing snapshot, including unsaved and explicitly owned procedural/exact-version bindings.
+        // The common entity reset clears script/physics/animation runtime state without reacquiring current asset versions.
+        const bool has_render_resources = _p_current->_tlas_buffer != nullptr;
+        auto runtime_scene = MakeRef<Scene>(*_p_current);
+        runtime_scene->_is_editing_instance = false;
+        runtime_scene->_has_document_edits = false;
+        runtime_scene->_pending_scene_commands.clear();
+        runtime_scene->_lifetime_reference.reset();
+        runtime_scene->Name(_p_current->Name() + "_copy");
+        EntitySerializer::ResetRuntimeState(*runtime_scene);
+        runtime_scene->_dirty = true;
+        runtime_scene->_total_renderable_count = 0u;
+        runtime_scene->_tlas_over_capacity_warning_active = false;
+        runtime_scene->_scene_mesh_data.reset();
+        runtime_scene->_blas_buffer.reset();
+        runtime_scene->_tlas_buffer.reset();
+        runtime_scene->_tlas_nodes.clear();
+        runtime_scene->_tlas_renderables.clear();
+        runtime_scene->_bvh_nodes_range.clear();
+        runtime_scene->_mesh_bvh_node_triangle_offset.clear();
+        runtime_scene->_triangle_count = runtime_scene->_blas_node_count = 0u;
+        runtime_scene->_last_tlas_renderable_count = 0u;
+        runtime_scene->_tlas_rebuild_count = runtime_scene->_tlas_skipped_rebuild_count = 0u;
+        if (has_render_resources)
+        {
+            BufferDesc description;
+            description._is_random_write = false;
+            description._target = EGPUBufferTarget::kStructured;
+            description._element_num = RenderConstants::kMaxSoftwareRayTracingPrimitiveCount * 2u;
+            description._element_size = sizeof(LBVHNode);
+            description._size = description._element_size * description._element_num;
+            runtime_scene->_tlas_buffer = GPUBuffer::Create(description);
+            runtime_scene->_tlas_buffer->Name(runtime_scene->Name() + "_tlas_buffer");
+        }
+        InstantiateRuntimeMaterials(*runtime_scene);
+        if (_is_simulating)
+            ExitSimulateMode();
+        if (Application::Instance() && !Application::Get().IsCpuOnly())
+            RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
+        _runtime_scene = std::move(runtime_scene);
+        if (Application::Instance())
+            Application::Get()._is_playing_mode = true;
         _is_playing = true;
         _physics3d_paused = _physics3d_single_step = false;
-        _runtime_scene = AL_NEW_TAG(EMemoryTag::kScene, Scene, *_p_current);
-        auto name = _runtime_scene->Name();
-        name.append("_copy");
-        _runtime_scene->Name(name);
-        _runtime_scene->RebuildEntityGuidIndex();
-        InstantiateRuntimeMaterials(*_runtime_scene);
         _runtime_scene_src = _p_current;
         if (auto *vfx = _runtime_scene->GetRegister().GetSystem<ECS::VfxSystem>())
         {
-            vfx->BindScene(_runtime_scene);
+            vfx->BindScene(_runtime_scene.get());
             vfx->SetRuntimeScene(true);
             vfx->SetAutoDestroyAllowed(true);
         }
-        _p_current = _runtime_scene;
+        _p_current = _runtime_scene.get();
         MemoryDebugService::Get().RecordLifecycleMarker("play_start", _runtime_scene->Name());
         if (_physics3d)
         {
@@ -1859,12 +2299,13 @@ namespace Ailu::SceneManagement
         if (!_is_playing || !_runtime_scene) return;
         // The runtime scene may be retired for render-thread safety, so stop its script callbacks
         // before deferring destruction.
-        if (Application::Instance() && !Application::Get().IsCpuOnly()) ScriptSystem::Get().OnSceneDestroyed(_runtime_scene);
+        if (Application::Instance() && !Application::Get().IsCpuOnly())
+            ScriptSystem::Get().OnSceneDestroyed(_runtime_scene.get());
         if (Application::Instance() && Application::Get().GetWindowPtr()) Application::Get().GetWindow().SetRelativeMouseMode(false);
         if (auto *physics = _runtime_scene->GetRegister().GetSystem<ECS::Physics3DSystem>())
             physics->Stop(_runtime_scene->GetRegister());
         _p_current = _runtime_scene_src;
-        // Runtime copies share GPU buffers; restore the editor scene's TLAS contents on reactivation.
+        // Reactivation refreshes the editing scene's render state; runtime GPU caches have independent owners.
         if (_p_current != nullptr)
             _p_current->_tlas_dirty = true;
         _runtime_scene_src = nullptr;
@@ -1877,7 +2318,7 @@ namespace Ailu::SceneManagement
         }
         else
         {
-            AL_DELETE(_runtime_scene);
+            _runtime_scene.reset();
         }
         Camera::sMain = nullptr;
         Camera::sCurrent = Camera::sScene;
@@ -1891,7 +2332,7 @@ namespace Ailu::SceneManagement
         if (_retired_runtime_scenes.empty() && _retired_temporary_scenes.empty())
             return;
         // The caller has joined the recording frame that borrowed this scene. Native GPU owners remain fence-gated.
-        for (Scene *scene : _retired_runtime_scenes) AL_DELETE(scene);
+
         _retired_runtime_scenes.clear();
         _retired_temporary_scenes.clear();
     }

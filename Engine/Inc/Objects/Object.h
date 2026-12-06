@@ -5,6 +5,7 @@
 #include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
+#include "Assets/AssetResidency.h"
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,8 +39,14 @@ namespace Ailu
 
     private:
         const ObjectId _id;
+        // Exact-version Required dependencies; every Ref to this Object shares this lifetime.
+        Ref<AssetVersionResidency> _asset_residency;
+        // Runtime version provenance for dependency-cycle validation; clones keep a new Object identity and leave this empty.
+        Guid _asset_version_owner = Guid::EmptyGuid();
 
     protected:
+        void CopyAssetResidency(const Object &other) noexcept { _asset_residency = other._asset_residency; }
+        void MoveAssetResidency(Object &other) noexcept { _asset_residency = std::move(other._asset_residency); }
         virtual void OnPropertyChanged(const PropertyInfo &prop);
         APROPERTY()
         String _name;

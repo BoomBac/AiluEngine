@@ -1,6 +1,8 @@
+#include "Framework/Common/ThreadPool.h"
+#include "AssetHandlerFixture.h"
+#include "Assets/AssetHandlers.h"
 #include "Assets/WidgetAuthoring.h"
 
-#include "Assets/Asset.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Allocator.hpp"
@@ -189,6 +191,7 @@ int wmain(int argc, wchar_t **argv)
     TimeMgr::Init();
     Enum::InitTypeInfo();
     JobSystem::Init(2u);
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     try
     {
         const auto project = CreateProjectFromTemplate(template_root, "empty", root.wstring(), "project");
@@ -198,7 +201,7 @@ int wmain(int argc, wchar_t **argv)
         fs::create_directories(root / "project/Library");
         Write(profiles, profiles_before);
         InitializeResources(root);
-        Require(ResourceMgr::Get().SaveAssetDB(EAssetDomain::kProject), "public resource API initializes the empty project index");
+        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "public resource API initializes the empty project index");
         const String database_before_invalid_paths = Read(database);
         const u64 assets_before_invalid_paths = ResourceMgr::Get().AssetNum();
         for (const char *invalid_uri : {"project://Widgets/NUL.alasset", "project://CON/Child.alasset"})
@@ -214,11 +217,11 @@ int wmain(int argc, wchar_t **argv)
             const String uri = "project://Widgets/" + String(name) + ".alasset";
             const String body = WidgetBody(MakeNamedWidget(name));
             const auto created = Authoring::Create(uri, body);
-            Require(created._success && !created._reused && created._asset != nullptr, String("create and save ") + name);
-            const Guid guid = created._asset->GetGuid();
+            Require(created._success && !created._reused && !created._guid.IsEmpty(), String("create and save ") + name);
+            const Guid guid = created._guid;
             identities.emplace(uri, guid);
-            Require(!guid.IsEmpty() && ResourceMgr::Get().GetAsset(uri) == created._asset, String("registered stable owner ") + name);
-            auto widget = created._asset->AsRef<WidgetAsset>();
+            Require(!guid.IsEmpty() && ResourceMgr::Get().Database().Find(uri)->_guid == created._guid, String("registered stable owner ") + name);
+            auto widget = ResourceMgr::Get().GetRef<WidgetAsset>(created._guid);
             Require(widget != nullptr && Label(widget) != nullptr && Label(widget)->GetText() == name, String("authored tree ") + name);
             const auto first = widget->CreateInstance();
             const auto second = widget->CreateInstance();
@@ -226,10 +229,10 @@ int wmain(int argc, wchar_t **argv)
                     String("independent runtime instance clones ") + name);
             const String saved = Read(ResourceMgr::GetResSysPath(uri));
             const auto repeated = Authoring::Create(uri);
-            Require(repeated._success && repeated._reused && repeated._asset->GetGuid() == guid && Read(ResourceMgr::GetResSysPath(uri)) == saved,
+            Require(repeated._success && repeated._reused && repeated._guid == guid && Read(ResourceMgr::GetResSysPath(uri)) == saved,
                     String("default repeat preserves file and GUID ") + name);
             const auto repeated_body = Authoring::Create(uri, body);
-            Require(repeated_body._success && repeated_body._reused && repeated_body._asset->GetGuid() == guid &&
+            Require(repeated_body._success && repeated_body._reused && repeated_body._guid == guid &&
                     Read(ResourceMgr::GetResSysPath(uri)) == saved, String("same-content repeat preserves file and GUID ") + name);
         }
 
@@ -239,36 +242,56 @@ int wmain(int argc, wchar_t **argv)
         const auto conflict = Authoring::Create(hud_uri, WidgetBody(MakeNamedWidget("Different content")));
         Require(!conflict._success && Read(ResourceMgr::GetResSysPath(hud_uri)) == original_hud && Read(database) == original_database,
                 "same-name different content refuses overwrite and preserves database");
-        Asset *hud_asset = ResourceMgr::Get().GetAsset(hud_uri);
-        auto hud_widget = hud_asset->AsRef<WidgetAsset>();
+        const auto hud_session = ResourceMgr::Get().Authoring().BeginEdit(identities.at(hud_uri));
+        auto hud_widget = std::dynamic_pointer_cast<WidgetAsset>(hud_session->_working);
         Label(hud_widget)->SetText("HUD updated");
-        hud_asset->MarkModified();
-        Require(ResourceMgr::Get().SaveAsset(hud_asset) && hud_asset->GetGuid() == identities.at(hud_uri), "text save preserves existing asset GUID");
+
+        Require(ResourceMgr::Get().Authoring().Save(*hud_session) && hud_session->_guid == identities.at(hud_uri), "text save preserves existing asset GUID");
 
         const String legacy_uri = "project://Widgets/Existing.alasset";
         const Guid legacy_guid = Guid::Generate();
-        Asset legacy(legacy_guid, WidgetAsset::StaticType(), legacy_uri);
-        legacy._p_obj = MakeNamedWidget("Existing");
-        Require(ResourceMgr::Get().SaveAsset(&legacy), "write existing legitimate unregistered Widget through handler");
-        Require(ResourceMgr::Get().GetAsset(legacy_uri) == nullptr, "unregistered document has no database entry");
+        AssetRecord legacy;
+        legacy._guid = legacy_guid;
+        legacy._uri = legacy_uri;
+        legacy._type = WidgetAsset::StaticType();
+        AssetSaveContext legacy_save;
+        legacy_save._record = &legacy;
+        legacy_save._snapshot = MakeNamedWidget("Existing");
+        legacy_save._storage = &ResourceMgr::Get().Storage();
+        legacy_save._database = &ResourceMgr::Get().Database();
+        legacy_save._registry = &ResourceMgr::Get().GetAssetRegistry();
+        legacy_save._system_path = ResourceMgr::GetResSysPath(legacy_uri);
+        WidgetAssetHandler legacy_handler;
+        Require(Test::WriteFixtureDocument(legacy_save._system_path, static_cast<IAssetHandler &>(legacy_handler).Save(legacy_save)), "write existing legitimate unregistered Widget through handler");
+        Require(!ResourceMgr::Get().Database().Find(legacy_uri), "unregistered document has no database entry");
         const String legacy_before = Read(ResourceMgr::GetResSysPath(legacy_uri));
         const auto registered = Authoring::RegisterExisting(legacy_uri);
-        Require(registered._success && registered._asset != nullptr && registered._asset->GetGuid() == legacy_guid &&
+        Require(registered._success && !registered._guid.IsEmpty() && registered._guid == legacy_guid &&
                 Read(ResourceMgr::GetResSysPath(legacy_uri)) == legacy_before, "register existing document preserves original GUID and bytes");
         identities.emplace(legacy_uri, legacy_guid);
         const auto registered_again = Authoring::RegisterExisting(legacy_uri);
-        Require(registered_again._success && registered_again._reused && registered_again._asset->GetGuid() == legacy_guid,
+        Require(registered_again._success && registered_again._reused && registered_again._guid == legacy_guid,
                 "repeated registration reuses the existing owner");
 
         const String duplicate_uri = "project://Widgets/DuplicateGuid.alasset";
-        Asset duplicate(legacy_guid, WidgetAsset::StaticType(), duplicate_uri);
-        duplicate._p_obj = MakeNamedWidget("Duplicate");
-        Require(ResourceMgr::Get().SaveAsset(&duplicate), "write duplicate-GUID import fixture through handler");
+        AssetRecord duplicate;
+        duplicate._guid = legacy_guid;
+        duplicate._uri = duplicate_uri;
+        duplicate._type = WidgetAsset::StaticType();
+        AssetSaveContext duplicate_save;
+        duplicate_save._record = &duplicate;
+        duplicate_save._snapshot = MakeNamedWidget("Duplicate");
+        duplicate_save._storage = &ResourceMgr::Get().Storage();
+        duplicate_save._database = &ResourceMgr::Get().Database();
+        duplicate_save._registry = &ResourceMgr::Get().GetAssetRegistry();
+        duplicate_save._system_path = ResourceMgr::GetResSysPath(duplicate_uri);
+        WidgetAssetHandler duplicate_handler;
+        Require(Test::WriteFixtureDocument(duplicate_save._system_path, static_cast<IAssetHandler &>(duplicate_handler).Save(duplicate_save)), "write duplicate-GUID import fixture through handler");
         const String duplicate_before = Read(ResourceMgr::GetResSysPath(duplicate_uri));
         const String database_before_conflict = Read(database);
         const auto duplicate_result = Authoring::RegisterExisting(duplicate_uri);
-        Require(!duplicate_result._success && ResourceMgr::Get().GetAsset(duplicate_uri) == nullptr &&
-                ResourceMgr::Get().GetAsset(legacy_uri)->GetGuid() == legacy_guid && Read(database) == database_before_conflict &&
+        Require(!duplicate_result._success && !ResourceMgr::Get().Database().Find(duplicate_uri) &&
+                ResourceMgr::Get().Database().Find(legacy_uri)->_guid == legacy_guid && Read(database) == database_before_conflict &&
                 Read(ResourceMgr::GetResSysPath(duplicate_uri)) == duplicate_before, "GUID conflict preserves owner, source bytes and database");
 
         const fs::path database_backup = database.wstring() + L".backup";
@@ -276,38 +299,38 @@ int wmain(int argc, wchar_t **argv)
         fs::create_directory(database);
         const String failed_uri = "project://Widgets/Retry.alasset";
         const auto failed = Authoring::Create(failed_uri);
-        const bool no_partial_asset = !failed._success && ResourceMgr::Get().GetAsset(failed_uri) == nullptr &&
+        const bool no_partial_asset = !failed._success && !ResourceMgr::Get().Database().Find(failed_uri) &&
                                       !fs::exists(ResourceMgr::GetResSysPath(failed_uri));
         fs::remove(database);
         fs::rename(database_backup, database);
         Require(no_partial_asset, "database save failure leaves no file or registered owner");
         Require(Read(database) == database_before_conflict, "failed database commit preserves previous database bytes");
         const auto retried = Authoring::Create(failed_uri);
-        Require(retried._success && retried._asset != nullptr, "retry after database failure succeeds");
-        identities.emplace(failed_uri, retried._asset->GetGuid());
+        Require(retried._success && !retried._guid.IsEmpty(), "retry after database failure succeeds");
+        identities.emplace(failed_uri, retried._guid);
 
         const String blocked_uri = "project://Blocked/Retry.alasset";
         Write(root / "project/Assets/Blocked", "parent is deliberately a file");
         const auto blocked = Authoring::Create(blocked_uri);
-        Require(!blocked._success && ResourceMgr::Get().GetAsset(blocked_uri) == nullptr, "file save failure leaves no registered owner");
+        Require(!blocked._success && !ResourceMgr::Get().Database().Find(blocked_uri), "file save failure leaves no registered owner");
         fs::remove(root / "project/Assets/Blocked");
         const auto unblocked = Authoring::Create(blocked_uri);
-        Require(unblocked._success && unblocked._asset != nullptr, "retry after file save failure succeeds");
-        identities.emplace(blocked_uri, unblocked._asset->GetGuid());
+        Require(unblocked._success && !unblocked._guid.IsEmpty(), "retry after file save failure succeeds");
+        identities.emplace(blocked_uri, unblocked._guid);
         Require(Read(profiles) == profiles_before, "creation and registration do not modify profile additionalAssets");
         ShutdownResources();
 
         InitializeResources(root);
         for (const auto &[uri, guid] : identities)
         {
-            Asset *entry = ResourceMgr::Get().GetAsset(uri);
-            Require(entry != nullptr && entry->GetGuid() == guid, "reopen resolves original URI/GUID: " + uri);
-            auto loaded = ResourceMgr::Get().Load<WidgetAsset>(uri);
+            const auto entry = ResourceMgr::Get().Database().Find(uri);
+            Require(entry && entry->_guid == guid, "reopen resolves original URI/GUID: " + uri);
+            auto loaded = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(uri);
             Require(loaded != nullptr && loaded->CreateInstance() != nullptr, "reopen loads and instantiates: " + uri);
-            Require(ResourceMgr::Get().GuidToAssetPath(guid) == uri && ResourceMgr::Get().Load<WidgetAsset>(guid) == loaded,
+            Require(ResourceMgr::Get().GuidToAssetPath(guid) == uri && ResourceMgr::Get().LoadSnapshot<WidgetAsset>(guid) == loaded,
                     "reopen GUID load resolves the same owner: " + uri);
         }
-        auto reopened_hud = ResourceMgr::Get().Load<WidgetAsset>(hud_uri);
+        auto reopened_hud = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(hud_uri);
         Require(Label(reopened_hud) != nullptr && Label(reopened_hud)->GetText() == "HUD updated", "text edit survives resource-manager restart");
         Require(Read(profiles) == profiles_before, "reopen retains unchanged additionalAssets");
     }
@@ -325,6 +348,7 @@ int wmain(int argc, wchar_t **argv)
         }
     }
     ShutdownResources();
+    Core::ThreadPool::Shutdown();
     JobSystem::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();

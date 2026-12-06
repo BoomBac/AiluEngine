@@ -1134,7 +1134,7 @@ return script
                         fail("script_reference_missing", "persisted player has no serialized script reference");
                         break;
                     }
-                    Ref<ScriptAsset> script_asset = ResourceMgr::Get().Load<ScriptAsset>(script->_script_asset);
+                    Ref<ScriptAsset> script_asset = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script->_script_asset);
                     if (script_asset == nullptr || script_asset->SourceFile().empty())
                     {
                         fail("script_asset_missing", "persisted script asset could not be loaded");
@@ -1150,7 +1150,7 @@ return script
                         fail("script_source_missing", "persisted script source is missing or stale");
                         break;
                     }
-                    if (sprite == nullptr || sprite->_sprite_guid.IsEmpty() || sprite->_sprite == nullptr)
+                    if (sprite == nullptr || sprite->_sprite_guid.IsEmpty() || sprite->SpriteSnapshot() == nullptr)
                     {
                         fail("sprite_reference_missing", "persisted sprite reference was not resolved");
                         break;
@@ -1581,12 +1581,12 @@ return script
                     result._name = test._name;
                     bool passed = ResourceMgr::Get().IsCpuOnly() && ResourceMgr::Get().AssetNum() > 0u;
                     u64 invalid_assets = 0u;
-                    for (auto iter = ResourceMgr::Get().Begin(); iter != ResourceMgr::Get().End(); ++iter)
+                    for (const AssetRecord &record : ResourceMgr::Get().Database().Query())
                     {
-                        const Asset *asset = iter->second.get();
-                        if (asset == nullptr || !asset->GetGuid().IsValid() || asset->_asset_path.empty() ||
-                            asset->_asset_type == nullptr)
+                        if (!record._guid.IsValid() || (!record._sub_asset && record._uri.empty()) || record._type == nullptr)
+                        {
                             ++invalid_assets;
+                        }
                     }
                     passed = passed && invalid_assets == 0u;
                     result._status = passed ? "passed" : "failed";
@@ -1606,26 +1606,31 @@ return script
                     bool passed = ResourceMgr::Get().IsCpuOnly();
                     u64 scene_count = 0u;
                     String failure;
-                    for (auto iter = ResourceMgr::Get().Begin(); passed && iter != ResourceMgr::Get().End(); ++iter)
+                    for (const AssetRecord &record : ResourceMgr::Get().Database().Query())
                     {
-                        const Asset *asset = iter->second.get();
-                        if (asset == nullptr || asset->_asset_type != SceneManagement::Scene::StaticType())
+                        if (!passed)
+                        {
+                            break;
+                        }
+                        if (record._sub_asset || record._type != SceneAssetDocument::StaticType())
+                        {
                             continue;
+                        }
                         ++scene_count;
                         JsonArchive archive;
-                        archive.Load(ResourceMgr::Get().GetResSysPath(asset->_asset_path));
+                        archive.Load(ResourceMgr::Get().GetResSysPath(record._uri));
                         if (!archive.IsLoaded())
                         {
                             passed = false;
-                            failure = std::format("failed to load scene document '{}'", asset->_asset_path);
+                            failure = std::format("failed to load scene document '{}'", record._uri);
                             break;
                         }
                         SceneAssetDocument document;
                         document.Deserialize(archive);
-                        if (Guid(document._header._guid) != asset->GetGuid())
+                        if (Guid(document._header._guid) != record._guid)
                         {
                             passed = false;
-                            failure = std::format("scene document GUID mismatch for '{}'", asset->_asset_path);
+                            failure = std::format("scene document GUID mismatch for '{}'", record._uri);
                             break;
                         }
                         const bool requires_entity_guids = document._scene_format_version >=
@@ -1638,7 +1643,7 @@ return script
                             {
                                 passed = false;
                                 failure = std::format("missing or duplicate entity GUID in '{}'",
-                                    asset->_asset_path);
+                                    record._uri);
                                 break;
                             }
                         }
@@ -1651,7 +1656,7 @@ return script
                                 !entity_guids.contains(parent_guid))
                             {
                                 passed = false;
-                                failure = std::format("broken parent GUID in '{}'", asset->_asset_path);
+                                failure = std::format("broken parent GUID in '{}'", record._uri);
                                 break;
                             }
                         }
@@ -1670,7 +1675,7 @@ return script
                 {
                     TestResult result;
                     result._name = test._name;
-                    const auto shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/default_ui.alasset");
+                    const auto shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/default_ui.alasset");
                     const bool passed = ResourceMgr::Get().IsCpuOnly() && shader == nullptr &&
                         Render::g_pGfxContext == nullptr;
                     result._status = passed ? "passed" : "failed";
@@ -3236,7 +3241,7 @@ return script
                         ResourceMgr::GetResSysPath("project://Sprites/M4Blocked.alasset");
                     const bool leaked_asset = std::filesystem::exists(script_asset_path) ||
                                               std::filesystem::exists(script_source_path) ||
-                                              ResourceMgr::Get().GetAsset("project://Scripts/M4Rollback.alasset") != nullptr;
+                                              ResourceMgr::Get().Database().Find("project://Scripts/M4Rollback.alasset").has_value();
                     const bool leaked_entity =
                         FindEntityGuidByName(BatchScene(), "Rollback Player").IsValid();
                     const bool blocked_preserved = std::filesystem::is_directory(blocked_path);

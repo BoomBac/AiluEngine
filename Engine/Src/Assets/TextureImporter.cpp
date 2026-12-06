@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <mutex>
 #include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -282,6 +283,26 @@ namespace Ailu
     bool TextureImporter::Import(const WString &source_path, const TextureImportSetting &setting, TextureArtifact &out_artifact)
     {
         out_artifact = {};
+        const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE)
+            return false;
+        struct ComScope
+        {
+            bool _initialized;
+            ~ComScope()
+            {
+                if (_initialized)
+                    CoUninitialize();
+            }
+        } com_scope{SUCCEEDED(com_result)};
+        // DirectXTex's factory has a fast raw-pointer lookup; publish its one-time initialization
+        // through this gate before concurrent worker decoders enter the existing WIC path.
+        static std::once_flag s_wic_factory_initialized;
+        std::call_once(s_wic_factory_initialized, []
+        {
+            bool is_wic2 = false;
+            (void) DirectX::GetWICFactory(is_wic2);
+        });
         const String extension = su::ToLower(ToChar(std::filesystem::path(source_path).extension().wstring()));
         DirectX::ScratchImage decoded;
         const HRESULT load_result = LoadSourceImage(source_path, extension, decoded);

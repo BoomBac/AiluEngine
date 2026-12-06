@@ -110,7 +110,7 @@ namespace Ailu
             {
                 _progress.SetMessage("Importing: " + ToChar(fs::path(item._sys_path).filename().wstring()));
                 success = _import_resource ? _import_resource(item._sys_path, item._target_directory.wstring(), setting) :
-                    ResourceMgr::Get().ImportResource(item._sys_path, item._target_directory, setting) != nullptr;
+                    ResourceMgr::Get().Authoring().Import(item._sys_path, item._target_directory, setting) != nullptr;
                 if (!success) _last_error = "No resource produced: " + ToChar(fs::path(item._sys_path).filename().wstring());
             }
             catch (const std::exception &error) { _last_error = error.what(); LOG_ERROR("Asset import: {}", error.what()); }
@@ -262,7 +262,7 @@ namespace Ailu
                                                   .FillRate(1.0f);
                                               skeleton_dropdown->SetAllowNone(true);
                                               skeleton_dropdown->SetSelectedGuid(setting->_skeleton);
-                                              skeleton_dropdown->_on_object_asset_selected += [setting](Asset *, Object *, const Guid &guid)
+                                              skeleton_dropdown->_on_object_asset_selected += [setting](const Guid &guid, const Ref<Object> &)
                                               {
                                                   setting->_skeleton = guid;
                                               };

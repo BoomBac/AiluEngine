@@ -1,4 +1,6 @@
 #include "pch.h"
+#include "Render/RenderDefaults.h"
+#include "Framework/Common/EngineRuntime.h"
 
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/Allocator.hpp"
@@ -677,8 +679,8 @@ namespace Ailu::Render
         void Blit(Texture *src, RenderTexture *dst, Material *mat, u16 pass_index)
         {
             std::lock_guard lock(_mutex);
-            static const auto blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
-            mat = mat ? mat : blit_mat;
+            const auto &blit_mat = Application::Get().GetRenderDefaults()->BlitMaterial();
+            mat = mat ? mat : blit_mat.get();
             SetRenderTarget(dst);
             SetGlobalTexture("_BlitSourceTex", src);
             DrawFullScreenQuad(mat, pass_index);
@@ -686,8 +688,8 @@ namespace Ailu::Render
         void Blit(Texture *src, RenderTexture *dst, u16 src_view_index, u16 dst_view_index, Material *mat, u16 pass_index)
         {
             std::lock_guard lock(_mutex);
-            static const auto blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
-            mat = mat ? mat : blit_mat;
+            const auto &blit_mat = Application::Get().GetRenderDefaults()->BlitMaterial();
+            mat = mat ? mat : blit_mat.get();
             SetRenderTarget(dst, dst_view_index);
             SetGlobalTexture("_BlitSourceTex", src, src_view_index);
             DrawFullScreenQuad(mat, pass_index);

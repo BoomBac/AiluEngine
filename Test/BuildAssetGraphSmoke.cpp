@@ -1,7 +1,9 @@
 #include "BuildPipeline/BuildAssetGraph.h"
 
 #include "Assets/AssetDocument.h"
+#include "Scene/Scene.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Mesh.h"
 
@@ -23,6 +25,7 @@ namespace
     constexpr const char *kTextureGuid = "10000000-0000-0000-0000-000000000004";
     constexpr const char *kSpriteGuid = "10000000-0000-0000-0000-000000000006";
     constexpr const char *kBuildInputGuid = "10000000-0000-0000-0000-000000000009";
+    constexpr const char *kPreviewMeshGuid = "10000000-0000-0000-0000-000000000028";
     constexpr const char *kScriptGuid = "10000000-0000-0000-0000-00000000000a";
     constexpr const char *kSpriteAssetGuid = "10000000-0000-0000-0000-000000000010";
     constexpr const char *kClipGuid = "10000000-0000-0000-0000-000000000011";
@@ -82,13 +85,14 @@ namespace
     void WriteAssetDatabase(const fs::path &path)
     {
         WriteText(path, R"({"assets":[
-            {"guid":"10000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::Scene"},
+            {"guid":"10000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::SceneManagement::Scene"},
             {"guid":"10000000-0000-0000-0000-000000000002","path":"project://Meshes/main.almesh","type":"Ailu::Render::Mesh"},
             {"guid":"10000000-0000-0000-0000-000000000003","path":"project://Materials/main.almat","type":"Ailu::Render::Material"},
             {"guid":"10000000-0000-0000-0000-000000000004","path":"project://Textures/main.altex","type":"Ailu::Render::Texture2D"},
             {"guid":"10000000-0000-0000-0000-000000000005","path":"project://Sprites/main.alatlas","type":"Ailu::Render::SpriteAtlas"},
-            {"guid":"10000000-0000-0000-0000-000000000008","path":"project://Scenes/unused.almap","type":"Ailu::Scene"},
-            {"guid":"10000000-0000-0000-0000-000000000009","path":"project://Meshes/preview.almesh","type":"Ailu::Render::Mesh"},
+            {"guid":"10000000-0000-0000-0000-000000000008","path":"project://Scenes/unused.almap","type":"Ailu::SceneManagement::Scene"},
+            {"guid":"10000000-0000-0000-0000-000000000009","path":"project://Textures/build_input.altex","type":"Ailu::Render::Texture2D"},
+            {"guid":"10000000-0000-0000-0000-000000000028","path":"project://Meshes/preview.almesh","type":"Ailu::Render::Mesh"},
             {"guid":"10000000-0000-0000-0000-00000000000a","path":"project://Scripts/main.alasset","type":"Ailu::ScriptAsset"},
             {"guid":"10000000-0000-0000-0000-000000000010","path":"project://Sprites/main.alasset","type":"Ailu::Render::Sprite"},
             {"guid":"10000000-0000-0000-0000-000000000011","path":"project://Animations/main.alclip","type":"Ailu::AnimationClip"},
@@ -152,7 +156,7 @@ namespace
 
         SceneAssetDocument scene;
         scene._header._guid = kSceneGuid;
-        scene._header._asset_type = "Ailu::Scene";
+        scene._header._asset_type = SceneManagement::Scene::StaticType()->FullName();
         scene._header._asset_name = "main";
         SceneEntityDocument entity;
         entity._has_static_mesh_component = true;
@@ -200,8 +204,13 @@ namespace
             "_file":"main.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
             "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
 
+        WriteText(root / "Assets/Textures/build_input.altex", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000009","_asset_type":"Ailu::Render::Texture2D","_asset_name":"build_input","_dependencies":[]},
+            "_file":"build_input.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
+            "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
+
         MeshAssetDocument preview_mesh;
-        preview_mesh._header._guid = kBuildInputGuid;
+        preview_mesh._header._guid = kPreviewMeshGuid;
         preview_mesh._header._asset_type = "Ailu::Render::Mesh";
         preview_mesh._header._asset_name = "PreviewMesh";
         SaveDocument(root / "Assets/Meshes/preview.almesh", preview_mesh);
@@ -223,9 +232,9 @@ namespace
 
         WriteText(root / "Assets/Animations/main.alclip", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000011","_asset_type":"Ailu::AnimationClip","_asset_name":"main",
-                "_dependencies":[{"_guid":"10000000-0000-0000-0000-000000000009","_type":"kRuntime"},
+                "_dependencies":[{"_guid":"10000000-0000-0000-0000-000000000028","_type":"kRuntime"},
                                  {"_guid":"10000000-0000-0000-0000-000000000017","_type":"kRuntime"}]},
-            "_skeleton":"10000000-0000-0000-0000-000000000017","_preview_mesh_guid":"10000000-0000-0000-0000-000000000009",
+            "_skeleton":"10000000-0000-0000-0000-000000000017","_preview_mesh_guid":"10000000-0000-0000-0000-000000000028",
             "_sprite_frames":[{"_time":0,"_sprite":"10000000-0000-0000-0000-000000000010"}]})");
 
         WriteText(root / "Assets/Animations/main.alblend", R"({
@@ -291,7 +300,11 @@ int main(int argc, char **argv)
     const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
     const fs::path root = artifact_parent / ("BuildAssetGraphSmoke_" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path initial_directory = fs::current_path();
     fs::create_directories(root);
+    fs::current_path(root);
+    LogMgr::Init();
+    Enum::InitTypeInfo();
     CreateFixture(root);
 
     Build::BuildGraphRequest request;
@@ -305,7 +318,7 @@ int main(int argc, char **argv)
     const auto first = Build::BuildAssetGraphCollector::Collect(request);
     Require(first._success, "valid graph collection");
     Require(first._profile._shader_policy == "strict", "development profile defaults to strict shader cooking");
-    Require(first._stats._asset_count == 21u, "unused asset excluded and the typed resource matrix is retained");
+    Require(first._stats._asset_count == 22u, "unused asset excluded and the typed resource matrix is retained");
     Require(first._stats._root_count == 16u, "scene and GUID additional asset roots are accepted");
     Require(first._stats._sub_asset_count == 2u, "sprite and embedded material sub-asset owners resolved");
     const auto *widget_node = FindNode(first, kWidgetGuid);
@@ -367,9 +380,9 @@ int main(int argc, char **argv)
             "CPU-only scans do not modify source documents");
     Require(fs::exists(first._graph_path) && fs::exists(first._dependency_report_path), "reports written");
 
-    const auto has_reference = [](const Build::BuildAssetNode &node, const char *guid, const char *origin, Build::EBuildReferenceKind kind)
+    const auto has_reference = [](const Build::BuildAssetNode &node, const char *guid, const char *origin, EAssetReferenceKind kind)
     {
-        return std::any_of(node._references.begin(), node._references.end(), [&](const Build::BuildAssetReference &reference)
+        return std::any_of(node._references.begin(), node._references.end(), [&](const AssetReference &reference)
         {
             return reference._guid == Guid(guid) && reference._origin_field == origin && reference._kind == kind;
         });
@@ -382,11 +395,11 @@ int main(int argc, char **argv)
     Require(Build::BuildAssetGraphCollector::CollectDocumentReferences(clip_path.wstring(), clip_node, clip_diagnostics), "legacy Clip references");
     for (const auto *node : {FindNode(first, kClipGuid), static_cast<const Build::BuildAssetNode *>(&clip_node)})
     {
-        Require(has_reference(*node, kBuildInputGuid, "Header.Dependencies", Build::EBuildReferenceKind::kBuildInput), "legacy preview header is build input");
-        Require(!has_reference(*node, kBuildInputGuid, "Header.Dependencies", Build::EBuildReferenceKind::kRuntimeRequired), "legacy preview not runtime");
-        Require(has_reference(*node, kSkeletonGuid, "Skeleton", Build::EBuildReferenceKind::kRuntimeRequired), "Skeleton runtime edge retained");
-        Require(has_reference(*node, kSkeletonGuid, "Header.Dependencies", Build::EBuildReferenceKind::kRuntimeRequired), "unrelated runtime header retained");
-        Require(has_reference(*node, kSpriteAssetGuid, "SpriteFrames[0]", Build::EBuildReferenceKind::kRuntimeRequired), "Sprite runtime edge retained");
+        Require(has_reference(*node, kPreviewMeshGuid, "Header.Dependencies", EAssetReferenceKind::kBuildInput), "legacy preview header is build input");
+        Require(!has_reference(*node, kPreviewMeshGuid, "Header.Dependencies", EAssetReferenceKind::kRuntimeRequired), "legacy preview not runtime");
+        Require(has_reference(*node, kSkeletonGuid, "Skeleton", EAssetReferenceKind::kRuntimeRequired), "Skeleton runtime edge retained");
+        Require(has_reference(*node, kSkeletonGuid, "Header.Dependencies", EAssetReferenceKind::kRuntimeRequired), "unrelated runtime header retained");
+        Require(has_reference(*node, kSpriteAssetGuid, "SpriteFrames[0]", EAssetReferenceKind::kRuntimeRequired), "Sprite runtime edge retained");
     }
     Require(ReadText(clip_path) == clip_text && fs::last_write_time(clip_path) == clip_time, "legacy correction never rewrites Clip source");
     // A real mesh consumer must still promote the same preview-only mesh to the runtime package.
@@ -395,20 +408,20 @@ int main(int argc, char **argv)
     auto runtime_mesh_scene = scene_text;
     const auto mesh_offset = runtime_mesh_scene.find(kMeshGuid);
     Require(mesh_offset != std::string::npos, "runtime mesh fixture reference exists");
-    runtime_mesh_scene.replace(mesh_offset, std::strlen(kMeshGuid), kBuildInputGuid);
+    runtime_mesh_scene.replace(mesh_offset, std::strlen(kMeshGuid), kPreviewMeshGuid);
     WriteText(scene_path, runtime_mesh_scene);
     const auto runtime_preview = Build::BuildAssetGraphCollector::Collect(request);
-    Require(runtime_preview._success && FindNode(runtime_preview, kBuildInputGuid)->_package_required, "independent runtime consumer retains preview mesh");
+    Require(runtime_preview._success && FindNode(runtime_preview, kPreviewMeshGuid)->_package_required, "independent runtime consumer retains preview mesh");
     WriteText(scene_path, scene_text);
     // Even when a GUID has both meanings in a Clip, only the header-origin edge is reclassified.
     auto mixed_clip = clip_text;
-    const auto preview_offset = mixed_clip.find(kBuildInputGuid, mixed_clip.find("_preview_mesh_guid"));
+    const auto preview_offset = mixed_clip.find(kPreviewMeshGuid, mixed_clip.find("_preview_mesh_guid"));
     Require(preview_offset != std::string::npos, "mixed preview fixture reference exists");
-    mixed_clip.replace(preview_offset, std::strlen(kBuildInputGuid), kSkeletonGuid);
+    mixed_clip.replace(preview_offset, std::strlen(kPreviewMeshGuid), kSkeletonGuid);
     WriteText(clip_path, mixed_clip);
     Require(Build::BuildAssetGraphCollector::CollectDocumentReferences(clip_path.wstring(), clip_node, clip_diagnostics), "mixed Clip references");
-    Require(has_reference(clip_node, kSkeletonGuid, "Header.Dependencies", Build::EBuildReferenceKind::kBuildInput) &&
-            has_reference(clip_node, kSkeletonGuid, "Skeleton", Build::EBuildReferenceKind::kRuntimeRequired),
+    Require(has_reference(clip_node, kSkeletonGuid, "Header.Dependencies", EAssetReferenceKind::kBuildInput) &&
+            has_reference(clip_node, kSkeletonGuid, "Skeleton", EAssetReferenceKind::kRuntimeRequired),
             "genuine runtime edge survives header correction");
     WriteText(clip_path, clip_text);
 
@@ -453,7 +466,8 @@ int main(int argc, char **argv)
     const size_t database_end = duplicate_database.rfind(']');
     Require(database_end != std::string::npos, "duplicate database fixture boundary");
     duplicate_database.insert(database_end,
-                               ", {\"guid\":\"10000000-0000-0000-0000-000000000001\",\"path\":\"project://Scenes/duplicate.almap\",\"type\":\"Ailu::Scene\"}");
+                               ", {\"guid\":\"10000000-0000-0000-0000-000000000001\",\"path\":\"project://Scenes/duplicate.almap\","
+                               "\"type\":\"Ailu::SceneManagement::Scene\"}");
     WriteText(database_path, duplicate_database);
     const auto duplicate_guid = Build::BuildAssetGraphCollector::Collect(request);
     bool found_duplicate_guid = false;
@@ -527,6 +541,149 @@ int main(int argc, char **argv)
     Require(found_widget_origin, "missing widget texture diagnostic keeps its field origin");
 
     CreateFixture(root);
+    const char *kBrushBackground = "10000000-0000-0000-0000-00000000001e";
+    const char *kBrushFill = "10000000-0000-0000-0000-00000000001f";
+    const char *kBrushColor = "10000000-0000-0000-0000-000000000020";
+    const char *kBrushNone = "10000000-0000-0000-0000-000000000021";
+    const char *kBrushDefault = "10000000-0000-0000-0000-000000000022";
+    std::string brush_database = ReadText(root / "Library/AssetDatabase.json");
+    for (const auto &[guid, name] : {std::pair{kBrushBackground, "brush-background"}, std::pair{kBrushFill, "brush-fill"},
+                                    std::pair{kBrushColor, "brush-color"}, std::pair{kBrushNone, "brush-none"}, std::pair{kBrushDefault, "brush-default"}})
+    {
+        std::string texture = ReadText(root / "Assets/Textures/hud.altex");
+        const auto identity = texture.find(kWidgetTextureGuid);
+        Require(identity != std::string::npos, "clone independent brush texture identity");
+        texture.replace(identity, std::strlen(kWidgetTextureGuid), guid);
+        WriteText(root / "Assets/Textures" / (std::string(name) + ".altex"), texture);
+        const std::string entry = ",{\"guid\":\"" + std::string(guid) + "\",\"path\":\"project://Textures/" + name +
+            ".altex\",\"type\":\"Ailu::Render::Texture2D\"}";
+        brush_database.insert(brush_database.rfind(']'), entry);
+    }
+    WriteText(root / "Library/AssetDatabase.json", brush_database);
+    std::string brush_widget = ReadText(root / "Assets/Widgets/main.alwidget");
+    const std::string brush_nodes = ", {\"_type_name\":\"Ailu::UI::ProgressBar\",\"_name\":\"BrushProgress\","
+        "\"_background\":{\"_type\":4,\"_texture_guid\":\"" + std::string(kBrushBackground) +
+        "\"},\"_fill\":{\"_type\":\"kNineSlice\",\"_texture_guid\":\"" + kBrushFill + "\"}},"
+        "{\"_type_name\":\"Ailu::UI::ProgressBar\",\"_name\":\"InactiveProgress\","
+        "\"_background\":{\"_type\":\"kColor\",\"_texture_guid\":\"" + kBrushColor +
+        "\"},\"_fill\":{\"_type\":\"kNone\",\"_texture_guid\":\"" + kBrushNone + "\"}},"
+        "{\"_type_name\":\"Ailu::UI::ProgressBar\",\"_name\":\"DefaultProgress\","
+        "\"_background\":{\"_texture_guid\":\"" + kBrushDefault + "\"}}";
+    brush_widget.insert(brush_widget.rfind(']'), brush_nodes);
+    WriteText(root / "Assets/Widgets/main.alwidget", brush_widget);
+    const auto brush_closure = Build::BuildAssetGraphCollector::Collect(request);
+    Require(brush_closure._success && FindNode(brush_closure, kBrushBackground) && FindNode(brush_closure, kBrushFill),
+            "active ProgressBar BackdropBlur and NineSlice textures enter strict package closure through actual Widget typed fields");
+    const auto *brush_widget_node = FindNode(brush_closure, kWidgetGuid);
+    Require(brush_widget_node != nullptr, "brush closure retains the owning Widget node");
+    for (const auto &[guid, origin] : {std::pair{kBrushBackground, "Root/RootCanvas/BrushProgress._background._texture_guid"},
+                                      std::pair{kBrushFill, "Root/RootCanvas/BrushProgress._fill._texture_guid"}})
+    {
+        const auto *texture_node = FindNode(brush_closure, guid);
+        Require(texture_node && texture_node->_package_required &&
+            std::any_of(brush_widget_node->_references.begin(), brush_widget_node->_references.end(), [&](const auto &reference)
+            {
+                return reference._guid == Guid(guid) && reference._kind == EAssetReferenceKind::kRuntimeRequired &&
+                    reference._dependency_type == EAssetDependencyType::kRuntime && reference._origin_field == origin;
+            }), "active brush textures remain package-required with Required runtime references and exact field origins");
+    }
+    for (const auto &[guid, origin] : {std::pair{kBrushColor, "Root/RootCanvas/InactiveProgress._background._texture_guid"},
+                                      std::pair{kBrushNone, "Root/RootCanvas/InactiveProgress._fill._texture_guid"},
+                                      std::pair{kBrushDefault, "Root/RootCanvas/DefaultProgress._background._texture_guid"}})
+    {
+        const auto *texture_node = FindNode(brush_closure, guid);
+        Require(texture_node && texture_node->_package_required &&
+            std::any_of(brush_widget_node->_references.begin(), brush_widget_node->_references.end(), [&](const auto &reference)
+            {
+                return reference._guid == Guid(guid) && reference._kind == EAssetReferenceKind::kOptionalRuntime &&
+                    reference._dependency_type == EAssetDependencyType::kRuntime && reference._origin_field == origin;
+            }) && std::none_of(brush_widget_node->_references.begin(), brush_widget_node->_references.end(), [&](const auto &reference)
+            {
+                return reference._guid == Guid(guid) && reference._kind == EAssetReferenceKind::kRuntimeRequired;
+            }), "inactive brush textures retain package closure and exact OptionalRuntime origins without eager Required references");
+    }
+    Require(brush_widget_node && std::any_of(brush_widget_node->_references.begin(), brush_widget_node->_references.end(), [&](const auto &reference)
+        { return reference._guid == Guid(kBrushFill) && reference._origin_field == "Root/RootCanvas/BrushProgress._fill._texture_guid"; }),
+            "shared Widget extraction preserves active brush field origin in BuildGraph");
+    const auto missing_brush_position = brush_widget.find(kBrushFill);
+    Require(missing_brush_position != std::string::npos, "locate active brush-only texture fixture reference");
+    brush_widget.replace(missing_brush_position, std::strlen(kBrushFill), "10000000-0000-0000-0000-0000000000ab");
+    WriteText(root / "Assets/Widgets/main.alwidget", brush_widget);
+    const auto missing_brush = Build::BuildAssetGraphCollector::Collect(request);
+    bool active_brush_origin = false;
+    for (const auto &diagnostic : missing_brush._diagnostics)
+    {
+        if (diagnostic._code != "MISSING_GUID")
+        {
+            continue;
+        }
+        for (const auto &origin : diagnostic._reference_chain)
+        {
+            active_brush_origin |= origin.find("Root/RootCanvas/BrushProgress._fill._texture_guid") != String::npos;
+        }
+    }
+    Require(!missing_brush._success && active_brush_origin, "missing active brush dependency fails closure with its exact nested Widget field origin");
+
+    CreateFixture(root);
+    const char *kNestedSkeleton = "10000000-0000-0000-0000-000000000023";
+    const char *kTopSkeleton = "10000000-0000-0000-0000-000000000024";
+    std::string target_database = ReadText(root / "Library/AssetDatabase.json");
+    for (const auto &[guid, name] : {std::pair{kNestedSkeleton, "nested-target"}, std::pair{kTopSkeleton, "top-target"}})
+    {
+        std::string skeleton = ReadText(root / "Assets/Animations/main.alskeleton");
+        const auto identity = skeleton.find(kSkeletonGuid);
+        Require(identity != std::string::npos, "clone independent Mesh target Skeleton fixture");
+        skeleton.replace(identity, std::strlen(kSkeletonGuid), guid);
+        WriteText(root / "Assets/Animations" / (std::string(name) + ".alskeleton"), skeleton);
+        const std::string entry = ",{\"guid\":\"" + std::string(guid) + "\",\"path\":\"project://Animations/" + name +
+            ".alskeleton\",\"type\":\"Ailu::SkeletonAsset\"}";
+        target_database.insert(target_database.rfind(']'), entry);
+    }
+    WriteText(root / "Library/AssetDatabase.json", target_database);
+    MeshAssetDocument target_mesh;
+    JsonArchive target_archive;
+    target_archive.Load(root / "Assets/Meshes/main.almesh");
+    Require(target_archive.IsLoaded(), "read actual Mesh document for effective import target closure");
+    target_archive >> target_mesh;
+    target_mesh._skeleton = Guid::EmptyGuid();
+    target_mesh._import_setting._skeleton = Guid(kNestedSkeleton);
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto nested_target = Build::BuildAssetGraphCollector::Collect(request);
+    const auto *nested_mesh_node = FindNode(nested_target, kMeshGuid);
+    Require(nested_target._success && FindNode(nested_target, kNestedSkeleton) && !FindNode(nested_target, kTopSkeleton) && nested_mesh_node &&
+                std::any_of(nested_mesh_node->_references.begin(), nested_mesh_node->_references.end(), [&](const auto &reference)
+                { return reference._guid == Guid(kNestedSkeleton) && reference._origin_field == "ImportSetting.Skeleton"; }),
+            "effective nested Mesh import target enters package closure with its field origin, independent of startup roots");
+    target_mesh._skeleton = Guid(kTopSkeleton);
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto top_target = Build::BuildAssetGraphCollector::Collect(request);
+    Require(top_target._success && FindNode(top_target, kTopSkeleton) && !FindNode(top_target, kNestedSkeleton),
+            "top-level Mesh Skeleton overrides the inactive nested import target in package closure");
+    target_mesh._header._dependencies.emplace_back(Guid(kNestedSkeleton), EAssetDependencyType::kRuntime);
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto independent_header = Build::BuildAssetGraphCollector::Collect(request);
+    Require(independent_header._success && FindNode(independent_header, kTopSkeleton) && FindNode(independent_header, kNestedSkeleton),
+            "effective Mesh target selection does not erase an independently authored header dependency");
+    target_mesh._header._dependencies.clear();
+    target_mesh._skeleton = Guid::EmptyGuid();
+    target_mesh._import_setting._skeleton = Guid("10000000-0000-0000-0000-0000000000ac");
+    SaveDocument(root / "Assets/Meshes/main.almesh", target_mesh);
+    const auto missing_target = Build::BuildAssetGraphCollector::Collect(request);
+    bool nested_target_origin = false;
+    for (const auto &diagnostic : missing_target._diagnostics)
+    {
+        if (diagnostic._code != "MISSING_GUID")
+        {
+            continue;
+        }
+        for (const auto &origin : diagnostic._reference_chain)
+        {
+            nested_target_origin |= origin.find("ImportSetting.Skeleton") != String::npos;
+        }
+    }
+    Require(!missing_target._success && nested_target_origin, "missing effective Mesh import target fails package closure with nested field origin");
+
+    CreateFixture(root);
     std::string legacy_scene = ReadText(root / "Assets/Scenes/main.almap");
     const size_t embedded_reference_pos = legacy_scene.find(kEmbeddedMaterialGuid);
     Require(embedded_reference_pos != std::string::npos, "legacy manifest scene reference fixture");
@@ -595,10 +752,10 @@ int main(int argc, char **argv)
     const auto brush_graph = Build::BuildAssetGraphCollector::Collect(request);
     Require(brush_graph._success && FindNode(brush_graph, style_guid) != nullptr && FindNode(brush_graph, progress_guid) != nullptr,
             "style-only and ProgressBar-only textures independently enter the closure");
-    const auto *brush_widget = FindNode(brush_graph, kWidgetGuid);
+    const auto *persisted_brush_widget_node = FindNode(brush_graph, kWidgetGuid);
     bool style_origin = false, progress_origin = false, button_origin = false;
-    Require(brush_widget != nullptr, "brush widget is in graph");
-    for (const auto &reference : brush_widget->_references)
+    Require(persisted_brush_widget_node != nullptr, "brush widget is in graph");
+    for (const auto &reference : persisted_brush_widget_node->_references)
     {
         style_origin |= reference._guid == Guid(style_guid) && reference._origin_field == "Root/RootCanvas._style_override._background._texture_guid";
         progress_origin |= reference._guid == Guid(progress_guid) && reference._origin_field == "Root/RootCanvas/Health._fill._texture_guid";
@@ -610,9 +767,9 @@ int main(int argc, char **argv)
     Require(FindNode(brush_graph, "10000000-0000-0000-0000-0000000000ad") == nullptr,
             "unknown Button state foreground is not a serialized resource field and cannot enter the closure");
     const auto brush_bytes = ReadText(root / "Assets/Widgets/main.alwidget");
-    auto missing_brush = brush_bytes;
-    missing_brush.replace(missing_brush.find(progress_guid), std::strlen(progress_guid), "10000000-0000-0000-0000-0000000000ac");
-    WriteText(root / "Assets/Widgets/main.alwidget", missing_brush);
+    auto missing_brush_document = brush_bytes;
+    missing_brush_document.replace(missing_brush_document.find(progress_guid), std::strlen(progress_guid), "10000000-0000-0000-0000-0000000000ac");
+    WriteText(root / "Assets/Widgets/main.alwidget", missing_brush_document);
     const auto missing_brush_graph = Build::BuildAssetGraphCollector::Collect(request);
     bool missing_brush_origin = false;
     for (const auto &diagnostic : missing_brush_graph._diagnostics)
@@ -628,8 +785,12 @@ int main(int argc, char **argv)
     Require(brush_graph_again._success && brush_graph_again._graph_hash == brush_graph._graph_hash &&
             ReadText(root / "Assets/Widgets/main.alwidget") == brush_bytes, "brush closure is deterministic and read-only");
 
+    LogMgr::Shutdown();
+    fs::current_path(initial_directory);
     if (!preserve_artifacts)
+    {
         fs::remove_all(root);
+    }
     std::cout << "PASS: BuildAssetGraph CPU-only closure, diagnostics and deterministic reports\n";
     return 0;
 }

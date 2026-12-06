@@ -78,6 +78,60 @@ GPU queues
 
 如果 worker 需要修改 main-thread-owned state，优先考虑 queue/dispatcher，而不是直接加锁后修改任意对象。
 
+## Asset owner thread
+
+`AssetDatabase` restricts every query/mutation to its constructing owner thread. Runtime uses the ResourceMgr owner; CPU Build may construct a local
+Catalog/Storage on its own calling thread. Workers consume immutable record copies and prepared values, never Catalog URI/alias queries.
+`AssetStorage` owns path/DDC/manifest locations; access does not grant mutation permission on metadata or runtime payloads.
+
+`ResourceMgr` owns one concrete `AssetLoader`. Runtime `Load`/`LoadAsync`/`RequestLoad` and reload/reimport share its canonical-owner single-flight pipeline.
+Owner code alone creates requests, resolves Catalog/alias/child metadata, schedules Required dependencies, integrates candidates, commits and dispatches callbacks.
+Runtime URI discovery uses owner-only `ResolveLoadRecord`: read/validate an existing document, then install the metadata-only Catalog/Registry batch.
+It does not invoke authoring or write the asset/database, including readonly domains; unknown-URI discovery requires a stable point outside notification/shutdown.
+Worker `TaskGroup` tasks use the existing `Core::ThreadPool`, not JobSystem/render jobs or a new pool. They own copied metadata/mount paths and prepared values;
+completion is transferred through a mutex-protected queue. Workers do not call blocking Load, mutate Catalog/Registry/Scene/Editor or submit GPU creation.
+
+Discovery reads exact document bytes and extracts typed references; Script additionally reads its current source for static declarations.
+Mesh/Texture payload preparation runs as a second worker phase after Required dependencies are ready, using those same discovery bytes.
+Actual source fingerprint/read, DDC/cooked hydration and native Texture/FBX/glTF decode occur there. The FBX parser shares the existing authoring parser mutex.
+Owner integration still performs runtime constructors, skeleton remap/remapped artifact serialization, material/default binding and GPU Apply. Scene document integration creates no ECS; instance restoration is an explicit owner boundary.
+Embedded material construction receives an explicit `dependencies_prepared=true` from the loader even when its snapshot span is empty;
+this forbids recursive blocking Load. Authoring uses the explicit false/default contract and retains its owner blocking behavior.
+Unregistered embedded source textures still use owner `LoadExternalTexture`; that native fallback is part of the nonpreemptible integration cost,
+with generated texture ownership retained by the actual Material rather than a registered-current cache.
+Widget Image textures and active ProgressBar background/fill brush textures are Required before owner PostDeserialize;
+color/none/default-color brushes and unrelated style fields do not trigger preparation.
+Missing OnDemand/build GUID edges remain metadata without waiting/preloading. Script source declarations keep their stricter existing validation.
+Only the documented transient fallback edges permit unresolved snapshots; Scene mesh-material fallback must find a real embedded child for nonempty authored GUIDs.
+CPU-only graphics rejection runs for both direct requests and dependency flights before worker preparation/integration, so a CPU parent cannot bypass the guard.
+Those operations are not preemptible; the default owner soft budget is 1 ms / maximum 8 integrates, with at most 8 concurrent preparation tasks and overrun diagnostics.
+Authoring `ImportAsync` remains copied-setting synchronous authoring work/callback queued on ResourceMgr `_sync_tasks`; it is distinct from runtime `LoadAsync`.
+
+Before domain integration, Application joins previous CPU render readers. Uploaded candidates remain unpublished until their Texture/VB/IB `IsReady()` checks succeed.
+Owner `FlushPendingCommands` submits the captured upload prefix; it is not GPU completion. Async ticks poll readiness; synchronous Load waits for CPU completions
+or the resource's exact submitted `CreationFence`, never an unsubmitted current-frame fence or a per-asset full-device idle.
+Blocking Load/drain rejects callbacks/integration/tick reentry. Request generations, slot/requested/published revisions and mount epoch have separate roles;
+late cancelled/replaced/unmounted completions cannot authorize publication. Mount drains before replacing borrowed DDC inputs; project unmount cancels/drains
+before removing project storage, and shutdown stops requests/notifications before worker drain and the existing render/fence release sequence.
+
+Registry `_current` remains the sole system-level asset cache. Loader candidates/waiter results are exact temporary versions, not another current pool.
+`Ref` remains a concrete-version strong snapshot. `AssetRef` adds owner-group RAII residency demand, with standard-heap atomic controls independent of Registry lifetime.
+Only the owner creates a new identity pin or requests IO; workers may copy/release an existing pin without calling Registry. Required pins and exact snapshots follow
+concrete Object versions through cancellation/publication/reload/retirement. Owner stable-point trim observes demand and clears groups atomically outside notifications;
+it joins old CPU render readers but never equates that join, upload submission or cache eviction with GPU fence completion.
+BeginShutdown rejects new pins and inactivates controls before draining/clearing; escaped late destructors touch only their still-owned control record.
+M3 retains normal multithread rendering, Graphics Jobs and async native PSO compilation; background asset tasks do not change their ownership or disable them.
+Registry handle/group reads use a shared lifetime read gate. `CommitGroup` and metadata-only batches install their complete changes under that gate; retired
+Refs and notifications leave the gate before callbacks/destructors run. ResourceMgr stages affected Catalog nodes on the owner before Registry installation,
+restoring them if Registry rejects/fails. Load/reload/unregister defer listener-triggered calls to the owner queue. AssetEditor Create/Save/Publish/Move/Delete reject notification-time calls;
+callers can explicitly queue authoring operations through `SubmitTaskSync`. Completed-state queries are permitted; commit reentry is forbidden.
+
+`GetAssetHandle` on workers only calls noncreating `FindHandle` by prepared GUID. Owner lookup may canonicalize a Catalog alias; URI overloads remain owner-only.
+Shader factories retain the owner's exact document URI for compiler/PSO Recipe workers, including distinct documents sharing one source. RenderDefaults also
+prepares GraphicsContext's typed mipmap ComputeShader handle on the owner; DX12 upload/recording resolves that handle without consulting Catalog.
+A mutable snapshot accessor changes the C++ view, not the payload's thread/mutation contract. Consumers retain exact Refs across borrows; existing CPU joins
+and GPU fence retirement remain separate requirements.
+
 ## JobSystem
 
 `EngineRuntime::InitializeBase` owns the process JobSystem. Standalone hosts can call `JobSystem::Init(count)` before using `Get()`.
@@ -243,7 +297,7 @@ joining. Required rendering may wait for its specific pipeline. Shutdown cancels
 before releasing device/cache state; running driver compilation is not interruptible. See `rhi-dx12.md` for the
 configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
 
-Shader 实例可能在资源加载线程创建、在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
+当前 ResourceMgr handler 路径在 asset owner 线程创建 Shader，在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
 未注册的 cooked/default 临时 Shader 不参与注销。集合锁不替代完整 resource borrow、构造/销毁顺序或 Material/Scene 的 owner 契约。
 
 Shader reload requests retain Ref owners. Main's `ProcessPendingShaderUpdates` checks reload and PSO notifications, drains the CPU prefix only when
@@ -364,3 +418,14 @@ another frame or signal completion for a nonexistent frame. Registry retirement 
 Pause/restart during native Dock host changes preserves the same CPU borrow and frame-completion contract.
 Backend recording failures publish an exception through Application::NotifyRenderFailure and wake Main; WaitForRender propagates that failure.
 Starting a new worker clears the prior completion/failure state, so a previous worker's terminal notification or exception cannot satisfy the new frame.
+
+
+## Scene entity restoration stable point
+
+SceneMgr eager preparation uses ResourceMgr's existing requests/WaitLoad, not a new IO/upload path. A later dependency wait can publish an earlier group's
+reload; whole-batch revision/object checks reject that mixture before ECS mutation. The Scene document is rechecked before activation as well.
+Scene::BeginEntityMutation joins prior render recording and Scene jobs, batches Scene dirty/edit/structure updates, and allows no system update during restore.
+Failure unlinks/destroys only newly created shells, releases failed transaction ownership and restores Scene revision/dirty state; it does not flush unrelated
+pending deletions. ComponentManager creation maintains its packed arrays/lookup on allocation failure. Built-in Animator no longer allocates an empty command
+entry merely on system membership notification. No generic callback transaction framework or exhaustive allocation/scheduler guarantee is implied.
+CPU joins, owner-created resources/upload submission, GPU completion and RHI retirement retain their separate existing meanings.

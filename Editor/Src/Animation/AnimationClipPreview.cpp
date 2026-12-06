@@ -122,13 +122,14 @@ namespace Ailu::Editor
         _blend_space_duration = 0.0f;
         _binding.Clear();
         _root_motion_trajectory.clear();
-        if (HasResolvedSkeleton())
-            _pose = _preview_mesh->GetSkeletonAsset()->GetSkeleton().GetBindPose();
+        const auto skeleton_snapshot = _preview_mesh ? _preview_mesh->SkeletonSnapshot() : nullptr;
+        if (skeleton_snapshot)
+            _pose = skeleton_snapshot->GetSkeleton().GetBindPose();
         else
             _pose = SkeletonPose();
         _current_time = 0.0f;
         if (_clip != nullptr && HasResolvedSkeleton())
-            _binding.Resolve(*_clip, _preview_mesh->GetSkeletonAsset()->GetSkeleton());
+            _binding.Resolve(*_clip, skeleton_snapshot->GetSkeleton());
         BuildRootMotionTrajectory();
     }
 
@@ -144,7 +145,8 @@ namespace Ailu::Editor
         _binding.Clear();
         if (HasResolvedSkeleton())
         {
-            _pose = _preview_mesh->GetSkeletonAsset()->GetSkeleton().GetBindPose();
+            const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+            _pose = skeleton_snapshot->GetSkeleton().GetBindPose();
             ResolveBlendSpaceBindings();
         }
         else
@@ -179,7 +181,7 @@ namespace Ailu::Editor
 
     bool AnimationClipPreview::HasResolvedSkeleton() const
     {
-        return _preview_mesh != nullptr && _preview_mesh->GetSkeletonAsset().IsResolved();
+        return _preview_mesh != nullptr && _preview_mesh->SkeletonSnapshot() != nullptr;
     }
 
     bool AnimationClipPreview::SetViewportSize(Vector2f size)
@@ -232,7 +234,8 @@ namespace Ailu::Editor
     {
         if (!HasResolvedSkeleton())
             return false;
-        const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+        const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
         const SkeletonPose *pose = &_pose;
         if (_pose.Size() != skeleton.JointNum())
             pose = &skeleton.GetBindPose();
@@ -263,7 +266,8 @@ namespace Ailu::Editor
         if (!BuildJointPositions(MatrixTranslation(-center), joint_positions))
             return false;
 
-        const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+        const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
         const f32 hit_radius = std::max(Magnitude(size) * kSkeletonJointRadius * 2.5f, 0.001f);
         f32 best_screen_distance_squared = std::numeric_limits<f32>::max();
         f32 best_depth = std::numeric_limits<f32>::max();
@@ -328,7 +332,8 @@ namespace Ailu::Editor
         _current_time = actual_seconds;
         if (HasResolvedSkeleton())
         {
-            const auto &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+            const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+            const auto &skeleton = skeleton_snapshot->GetSkeleton();
             for (const auto &snapshot : _external_clips)
             {
                 if (snapshot._clip != nullptr)
@@ -425,8 +430,8 @@ namespace Ailu::Editor
         preview_mesh->SetBoneIndices(_source_mesh->GetBoneIndices());
         preview_mesh->SetBounds(_source_mesh->BoundBox());
         preview_mesh->SetMeshBindGlobalTransform(_source_mesh->GetMeshBindGlobalTransform());
-        preview_mesh->SetSkeletonAsset(_source_mesh->GetSkeletonAsset().GetGuid(),
-                                       _source_mesh->GetSkeletonAsset().Get());
+        preview_mesh->SetSkeletonAsset(_source_mesh->SkeletonGuid(),
+                                       _source_mesh->SkeletonSnapshot());
         preview_mesh->Apply();
         _preview_mesh = std::move(preview_mesh);
         _viewport.SetMesh(_preview_mesh.get());
@@ -435,11 +440,13 @@ namespace Ailu::Editor
             RenderPreview();
             return;
         }
-        _pose = _preview_mesh->GetSkeletonAsset()->GetSkeleton().GetBindPose();
+        const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        _pose = skeleton_snapshot->GetSkeleton().GetBindPose();
 
         if (_has_external_evaluation)
         {
-            const auto &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+            const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+            const auto &skeleton = skeleton_snapshot->GetSkeleton();
             for (const auto &snapshot : _external_clips)
             {
                 if (snapshot._clip != nullptr)
@@ -448,7 +455,7 @@ namespace Ailu::Editor
         }
         else if (_clip != nullptr)
         {
-            _binding.Resolve(*_clip, _preview_mesh->GetSkeletonAsset()->GetSkeleton());
+            _binding.Resolve(*_clip, skeleton_snapshot->GetSkeleton());
         }
         else if (_blend_space != nullptr)
         {
@@ -464,7 +471,8 @@ namespace Ailu::Editor
             _preview_mesh == nullptr || _clip->Duration() <= Math::kFloatEpsilon)
             return;
 
-        const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+        const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
         const RootMotionSettings &settings = _clip->GetRootMotionSettings();
         i32 root_index = -1;
         if (!settings._root_bone_name.empty())
@@ -536,7 +544,7 @@ namespace Ailu::Editor
         if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
             _trajectory_cylinder = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cylinder.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
-            _trajectory_cylinder = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cylinder.alasset");
+            _trajectory_cylinder = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cylinder.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
             return;
         if (_trajectory_material == nullptr)
@@ -567,7 +575,7 @@ namespace Ailu::Editor
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             return;
         const u32 current_index = _clip != nullptr && _clip->Duration() > Math::kFloatEpsilon ?
@@ -583,7 +591,8 @@ namespace Ailu::Editor
     {
         if (_blend_space == nullptr || !HasResolvedSkeleton())
             return;
-        const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+        const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
         _blend_space_duration = 0.0f;
         for (const auto &sample : _blend_space->Samples())
         {
@@ -591,7 +600,7 @@ namespace Ailu::Editor
                 continue;
             Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
             if (clip == nullptr)
-                clip = ResourceMgr::Get().Load<AnimationClip>(sample._clip);
+                clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
             if (clip == nullptr)
                 continue;
             _blend_space_clips.push_back(clip);
@@ -607,7 +616,8 @@ namespace Ailu::Editor
             _palette.clear();
             return;
         }
-        const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+        const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
         if (_has_external_evaluation)
             _binding.Evaluate(_external_evaluation, skeleton, _pose);
         else if (_blend_space != nullptr)
@@ -698,9 +708,9 @@ namespace Ailu::Editor
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
                 _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-                _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
+                _skeleton_sphere = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
-                _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
+                _skeleton_cone = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cone.alasset");
 
             Render::Mesh *sphere = _skeleton_sphere.get();
             Render::Mesh *cone = _skeleton_cone.get();
@@ -734,7 +744,8 @@ namespace Ailu::Editor
                     _skeleton_selected_material->SetFloat("_RoughnessValue", 0.4f);
                 }
                 Vector<Vector3f> joint_positions;
-                const Skeleton &skeleton = _preview_mesh->GetSkeletonAsset()->GetSkeleton();
+                const auto skeleton_snapshot = _preview_mesh->SkeletonSnapshot();
+        const Skeleton &skeleton = skeleton_snapshot->GetSkeleton();
                 if (!BuildJointPositions(world_matrix, joint_positions))
                     return;
                 const f32 skeleton_radius = std::max(Magnitude(extents), 0.001f) * kSkeletonJointRadius;

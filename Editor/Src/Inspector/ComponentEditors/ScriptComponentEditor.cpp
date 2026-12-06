@@ -2,7 +2,8 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Script/ScriptSystem.h"
-#include "Assets/Asset.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/ScriptAsset.h"
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
@@ -58,7 +59,7 @@ namespace Ailu
 
                 auto *dropdown = AddObjectAssetDropdownRow(parent, property._name, type, property._guid_value);
                 dropdown->Name("ScriptProperty:" + property._name);
-                dropdown->_on_object_asset_selected += [&property](Asset *, Object *, const Guid &guid)
+                dropdown->_on_object_asset_selected += [&property](const Guid &guid, const Ref<Object> &)
                 {
                     if (property._guid_value == guid) return;
                     property._guid_value = guid;
@@ -94,21 +95,21 @@ namespace Ailu
 
             auto *script_dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Script Asset", ScriptAsset::StaticType(),
                 comp->_script_asset);
-            script_dropdown->_on_object_asset_selected += [assign_script_asset](Asset *, Object *, const Guid &guid)
+            script_dropdown->_on_object_asset_selected += [assign_script_asset](const Guid &guid, const Ref<Object> &)
             {
                 assign_script_asset(guid);
             };
             DropHandler drop_handler;
             drop_handler._can_drop = [](const DragPayload &payload)
             {
-                return payload._type == EDragType::kScript && payload._data != nullptr;
+                return payload._type == EDragType::kScript && !payload._asset_guid.IsEmpty();
             };
             drop_handler._on_drop = [assign_script_asset](const DragPayload &payload, f32, f32)
             {
-                auto *asset = static_cast<Asset *>(payload._data);
-                if (asset == nullptr || asset->_asset_type != ScriptAsset::StaticType())
+                const auto asset = ResourceMgr::Get().Database().Find(payload._asset_guid);
+                if (!asset || asset->_type != ScriptAsset::StaticType())
                     return;
-                assign_script_asset(asset->GetGuid());
+                assign_script_asset(asset->_guid);
             };
             script_dropdown->SetDropHandler(std::move(drop_handler));
 

@@ -4,6 +4,7 @@
 #include "Buffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Common/CpuPayload.h"
+#include "Framework/Core/Containers/Queue.h"
 #include <shared_mutex>
 #include <mutex>
 #include "Objects/Object.h"
@@ -260,7 +261,7 @@ namespace Ailu::Render
         inline static const u16 kRenderQueueEnd = 4000;
 
     public:
-        static Ref<Shader> Create(const WString &sys_path);
+        static Ref<Shader> Create(const WString &sys_path, StringView asset_uri = {});
         static void SetGlobalTexture(const String &name, Texture *texture);
         static void SetGlobalTexture(const String &name, RTHandle handle);
         static void SetGlobalBuffer(const String &name, ConstantBuffer *buffer);
@@ -337,6 +338,11 @@ namespace Ailu::Render
         void AddMaterialRef(class Material *mat);
         void RemoveMaterialRef(class Material *mat);
         std::tuple<String &, String &> GetShaderEntry(u16 pass_index = 0)
+        {
+            AL_ASSERT(pass_index < _passes.size());
+            return std::tie(_passes[pass_index]._vert_entry, _passes[pass_index]._pixel_entry);
+        }
+        std::tuple<const String &, const String &> GetShaderEntry(u16 pass_index = 0) const
         {
             AL_ASSERT(pass_index < _passes.size());
             return std::tie(_passes[pass_index]._vert_entry, _passes[pass_index]._pixel_entry);
@@ -469,7 +475,7 @@ namespace Ailu::Render
         };
         static bool ValidatePersistentGlobalTexture(Texture *texture);
     public:
-        static Ref<ComputeShader> Create(const WString &sys_path, bool defer_compile = false);
+        static Ref<ComputeShader> Create(const WString &sys_path, bool defer_compile = false, StringView asset_uri = {});
         ComputeShader() = default;
         ComputeShader(const WString &sys_path);
         virtual ~ComputeShader() = default;

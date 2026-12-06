@@ -55,7 +55,7 @@ namespace Ailu::Editor
         {
             auto *texture = AddObjectAssetDropdownRow(context._content, "Texture", Render::Texture::StaticType(),
                                                       component->_texture, true);
-            texture->_on_object_asset_selected += [component, context](Asset *, Object *, const Guid &guid)
+            texture->_on_object_asset_selected += [component, context](const Guid &guid, const Ref<Object> &)
             {
                 component->_texture = guid;
                 context.MarkSceneDirty();

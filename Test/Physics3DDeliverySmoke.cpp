@@ -1,3 +1,4 @@
+#include "AssetHandlerFixture.h"
 #include "Physics3DDeliveryFixture.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/MeshArtifact.h"
@@ -161,6 +162,7 @@ int main(int argc, char **argv)
     LogMgr::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     ProjectManager::Init();
     int exit_code = 0;
     try
@@ -192,22 +194,35 @@ int main(int argc, char **argv)
         {
             Check(mode == "run", "Unknown mode");
             Check(ProjectManager::Get().OpenProject((project_root / "JoltDelivery.ailuproject").wstring()), "Open fixture project");
-            ResourceMgr::ConfigEngineResRoot(fs::absolute(argv[2]).wstring());
-            ResourceMgr::ConfigEditorResRoot((root / "EditorRes").wstring());
-            ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
+            ResourceMgrInitConfig resource_config;
+            resource_config._engine_root = fs::absolute(argv[2]);
+            resource_config._editor_root = root / "EditorRes";
+            resource_config._project_root = ProjectManager::Get().CurrentProject().RootDirectory();
+            resource_config._project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
+            resource_config._project_library_root = ProjectManager::Get().CurrentProject().LibraryDirectory();
+            resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+            resource_config._cache_root = resource_config._project_library_root;
+            resource_config._mount_project = true;
+            resource_config._cpu_only = true;
+            resource_config._validate_builtin_roots = false;
             ResourceMgr resources;
-            Check(resources.Initialize(true) == 0, "CPU ResourceMgr init");
+            Check(resources.Initialize(resource_config) == 0, "CPU ResourceMgr init");
             Physics3DRuntime runtime;
             Require(runtime.Initialize());
             {
                 SceneAssetHandler handler;
                 AssetLoadContext context;
                 context._resource_mgr = &resources;
-                context._asset_path = "project://Scenes/JoltDelivery.almap";
+                const auto record = Test::ReadFixtureRecord(project_root / "Assets/Scenes/JoltDelivery.almap",
+                                                            "project://Scenes/JoltDelivery.almap", SceneAssetDocument::StaticType());
+                context._record = &record;
+                context._storage = &resources.Storage();
                 context._system_path = (project_root / "Assets/Scenes/JoltDelivery.almap").wstring();
-                auto asset = static_cast<IAssetHandler &>(handler).Load(context);
-                Check(asset != nullptr, "Load shared scene asset through production SceneAssetHandler");
-                auto *scene = asset->As<SceneManagement::Scene>();
+                auto asset = Test::LoadFixtureCandidate(static_cast<IAssetHandler &>(handler), context);
+                Check(static_cast<bool>(asset), "Load shared scene asset through production SceneAssetHandler");
+                const auto document = std::dynamic_pointer_cast<SceneAssetDocument>(asset._object);
+                const auto instance = document ? SceneManagement::SceneMgr::InstantiateDocument(*document, false) : nullptr;
+                auto *scene = instance.get();
                 Check(scene != nullptr, "Scene asset type");
                 scene->EnablePhysics3D(runtime);
                 scene->SetPhysics3DSimulating(true);
@@ -226,6 +241,7 @@ int main(int argc, char **argv)
     }
     catch (const std::exception &error) { std::cerr << "FAIL " << error.what() << '\n'; exit_code = 1; }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();

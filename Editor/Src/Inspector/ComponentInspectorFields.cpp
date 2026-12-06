@@ -180,18 +180,17 @@ namespace Ailu::Editor
         {
             using T = ECS::SpriteRendererComponent;
             auto sprite = MakeInspectorField<T>("_sprite_guid", "Sprite", [](T &c)
-                { return c._sprite_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c._sprite) : c._sprite_guid; },
+                { return c._sprite_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c.SpriteSnapshot().get()) : c._sprite_guid; },
                 [](T &c, Guid guid) {
-                    auto resource = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Render::Sprite>(guid);
-                    c._sprite = resource.get(); c._sprite_guid = guid; });
+                    auto resource = guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Render::Sprite>(guid);
+                    c.SetSprite(guid, resource); });
             sprite._asset_type = Render::Sprite::StaticType();
             fields.push_back(std::move(sprite));
             auto material = MakeInspectorField<T>("_material_guid", "Material", [](T &c)
-                { return c._material_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c._material.get()) :
+                { return c._material_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c.MaterialSnapshot().get()) :
                     c._material_guid; },
                 [](T &c, Guid guid) {
-                    c._material = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Render::Material>(guid);
-                    c._material_guid = guid; });
+                    c.SetMaterial(guid, guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Render::Material>(guid)); });
             material._asset_type = Render::Material::StaticType();
             fields.push_back(std::move(material));
             FIELD("Color", _color);

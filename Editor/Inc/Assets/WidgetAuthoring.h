@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/WidgetAssetValidation.h"
 
 namespace Ailu::Editor::WidgetAuthoring
@@ -9,7 +9,7 @@ namespace Ailu::Editor::WidgetAuthoring
     {
         bool _success = false;
         bool _reused = false;
-        Asset *_asset = nullptr;
+        Guid _guid = Guid::EmptyGuid();
         String _code;
         String _message;
         Vector<WidgetValidationDiagnostic> _diagnostics;

@@ -13,7 +13,7 @@
 #include <Framework/Common/ResourceMgr.h>
 #include <Framework/Common/TimeMgr.h>
 #include <Framework/Script/ScriptSystem.h>
-#include <Assets/Asset.h>
+#include <Assets/AssetDatabase.h>
 #include <Assets/ScriptAsset.h>
 #include <Scene/Scene.h>
 #include <Physics/2D/Physics2DComponents.h>
@@ -27,6 +27,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 class ScriptSceneGuard
@@ -103,11 +104,14 @@ namespace
     ECS::ScriptComponent &AddScript(SceneManagement::Scene &scene, ECS::Entity entity, const String &path)
     {
         const Guid script_guid = Guid::Generate();
-        const String asset_path = "Runtime/script_" + script_guid.ToString() + ".alasset";
-        auto asset = MakeScope<Asset>(script_guid, ScriptAsset::StaticType(), asset_path);
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(path);
-        ResourceMgr::Get().RegisterAsset(std::move(asset));
+        AssetCommitEntry candidate;
+        candidate._guid = script_guid;
+        candidate._object = MakeRef<ScriptAsset>(path);
+        if (!ResourceMgr::Get().GetMutableAssetRegistry().CommitGroup(script_guid, {std::move(candidate)}, {},
+                                                                   EAssetUpdateReason::kInitialLoad)._success)
+        {
+            throw std::runtime_error("Generated script registration failed");
+        }
         return scene.GetRegister().AddComponent<ECS::ScriptComponent>(entity, script_guid);
     }
 } // namespace

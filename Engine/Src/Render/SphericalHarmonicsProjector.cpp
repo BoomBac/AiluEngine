@@ -36,8 +36,9 @@ namespace Ailu::Render
             return;
 
         _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/environment_sh_project.alasset");
-        _project_kernel = _shader != nullptr ? _shader->FindKernel("SHProject") : kInvalidComputeShaderKernelId;
-        _reduce_kernel = _shader != nullptr ? _shader->FindKernel("SHReduce") : kInvalidComputeShaderKernelId;
+        const auto shader_snapshot = _shader.Get();
+        _project_kernel = _shader != nullptr ? shader_snapshot->FindKernel("SHProject") : kInvalidComputeShaderKernelId;
+        _reduce_kernel = _shader != nullptr ? shader_snapshot->FindKernel("SHReduce") : kInvalidComputeShaderKernelId;
         BufferDesc partial_desc;
         partial_desc._target = EGPUBufferTarget::kStructured;
         partial_desc._element_size = sizeof(Vector4f);
@@ -69,6 +70,7 @@ namespace Ailu::Render
                       },
                       [this, cubemap, partial_handle, output_handle](RDG::RenderGraph &render_graph, CommandBuffer *cmd, const RenderPassContext &data)
                       {
+                          const auto shader_snapshot = _shader.Get();
                           auto *cubemap_texture = render_graph.Resolve<Texture>(cubemap);
                           auto *partial = render_graph.Resolve<GPUBuffer>(partial_handle);
                           auto *output = render_graph.Resolve<GPUBuffer>(output_handle);
@@ -78,18 +80,18 @@ namespace Ailu::Render
                           const u32 group_count = GetGroupCount(projection_size);
                           const u32 groups_per_axis = (projection_size + 15u) / 16u;
 
-                          _shader->SetTexture(_project_kernel, "_Cubemap", cubemap_texture);
-                          _shader->SetBuffer(_project_kernel, "_Partial", partial);
-                          _shader->SetInt("_ProjectionSize", projection_size);
+                          shader_snapshot->SetTexture(_project_kernel, "_Cubemap", cubemap_texture);
+                          shader_snapshot->SetBuffer(_project_kernel, "_Partial", partial);
+                          shader_snapshot->SetInt("_ProjectionSize", projection_size);
                           cmd->RequireState(partial, EResourceState::kUnorderedAccess);
-                          cmd->Dispatch(_shader.get(), _project_kernel, groups_per_axis, groups_per_axis, 6u);
+                          cmd->Dispatch(shader_snapshot.get(), _project_kernel, groups_per_axis, groups_per_axis, 6u);
                           cmd->RequireState(partial, EResourceState::kNonPixelShaderResource);
 
-                          _shader->SetBuffer(_reduce_kernel, "_Partial", partial);
-                          _shader->SetBuffer(_reduce_kernel, "_Output", output);
-                          _shader->SetInt("_PartialCount", group_count);
+                          shader_snapshot->SetBuffer(_reduce_kernel, "_Partial", partial);
+                          shader_snapshot->SetBuffer(_reduce_kernel, "_Output", output);
+                          shader_snapshot->SetInt("_PartialCount", group_count);
                           cmd->RequireState(output, EResourceState::kUnorderedAccess);
-                          cmd->Dispatch(_shader.get(), _reduce_kernel, 1u, 1u, 1u);
+                          cmd->Dispatch(shader_snapshot.get(), _reduce_kernel, 1u, 1u, 1u);
                           cmd->RequireState(output, EResourceState::kAllShaderResource);
                       });
         return projected;
@@ -102,17 +104,18 @@ namespace Ailu::Render
         const u32 projection_size = GetProjectionSize(cubemap);
         const u32 group_count = GetGroupCount(projection_size);
         const u32 groups_per_axis = (projection_size + 15u) / 16u;
-        _shader->SetTexture(_project_kernel, "_Cubemap", cubemap);
-        _shader->SetBuffer(_project_kernel, "_Partial", _partial.get());
-        _shader->SetInt("_ProjectionSize", projection_size);
+        const auto shader_snapshot = _shader.Get();
+        shader_snapshot->SetTexture(_project_kernel, "_Cubemap", cubemap);
+        shader_snapshot->SetBuffer(_project_kernel, "_Partial", _partial.get());
+        shader_snapshot->SetInt("_ProjectionSize", projection_size);
         cmd->RequireState(_partial.get(), EResourceState::kUnorderedAccess);
-        cmd->Dispatch(_shader.get(), _project_kernel, groups_per_axis, groups_per_axis, 6u);
+        cmd->Dispatch(shader_snapshot.get(), _project_kernel, groups_per_axis, groups_per_axis, 6u);
         cmd->RequireState(_partial.get(), EResourceState::kNonPixelShaderResource);
-        _shader->SetBuffer(_reduce_kernel, "_Partial", _partial.get());
-        _shader->SetBuffer(_reduce_kernel, "_Output", output);
-        _shader->SetInt("_PartialCount", group_count);
+        shader_snapshot->SetBuffer(_reduce_kernel, "_Partial", _partial.get());
+        shader_snapshot->SetBuffer(_reduce_kernel, "_Output", output);
+        shader_snapshot->SetInt("_PartialCount", group_count);
         cmd->RequireState(output, EResourceState::kUnorderedAccess);
-        cmd->Dispatch(_shader.get(), _reduce_kernel, 1u, 1u, 1u);
+        cmd->Dispatch(shader_snapshot.get(), _reduce_kernel, 1u, 1u, 1u);
         cmd->RequireState(output, EResourceState::kAllShaderResource);
     }
 }

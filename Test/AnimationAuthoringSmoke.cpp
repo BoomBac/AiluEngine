@@ -3,6 +3,7 @@
 #include "Animation/AnimationController.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/AssetDocument.h"
+#include "Assets/AssetRegistry.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
@@ -44,31 +45,34 @@ namespace
                            [code](const Diagnostic &item) { return item._code == code; });
     }
 
-    void TestClipLibraryRelease()
+    void TestRegisteredClipRelease()
     {
-        const String name = "AnimationAuthoringSmoke.LibraryLifetime";
-        Require(AnimationClipLibrary::Begin() == AnimationClipLibrary::End(), "isolated native fixture begins with an empty Clip library");
+        AssetRegistry registry;
+        const Guid guid = Guid::Generate();
+        const auto handle = registry.GetOrCreateHandle<AnimationClip>(guid);
+        Require(registry.QueryResident(AnimationClip::StaticType()).empty(), "isolated Registry begins without any current Clip payload");
         auto clip = MakeRef<AnimationClip>();
-        clip->Name(name);
-        clip->AddEvent({0.0f, 42u, EAnimationEventKind::kGameplay}); // Allocate a real Clip HeapVector while the allocator is alive.
+        clip->Name("AnimationAuthoringSmoke.RegistryLifetime");
+        clip->AddEvent({0.0f, 42u, EAnimationEventKind::kGameplay});
         std::weak_ptr<AnimationClip> retired = clip;
-        AnimationClipLibrary::AddClip(name, clip);
+        Require(registry.Publish(handle, clip, {}), "explicit Registry host publishes the typed Clip identity");
         clip.reset();
-        Require(!retired.expired() && AnimationClipLibrary::GetClip(name) != nullptr, "Clip library owns its registered Clip after caller release");
-        AnimationClipLibrary::Clear();
-        Require(retired.expired() && AnimationClipLibrary::GetClip(name) == nullptr && AnimationClipLibrary::Begin() == AnimationClipLibrary::End(),
-                "Clip library Clear releases its last Clip owner and HeapVector before allocator shutdown");
-        AnimationClipLibrary::Clear();
-        Require(AnimationClipLibrary::Begin() == AnimationClipLibrary::End(), "Clip library Clear is idempotent");
+        Require(!retired.expired() && handle.Resolve() != nullptr, "Registry current owns the registered Clip after caller release");
+        registry.Clear();
+        Require(retired.expired() && !handle.IsValid() && registry.QueryResident(AnimationClip::StaticType()).empty(),
+                "Registry cleanup releases its last Clip owner and HeapVector before allocator shutdown");
+        registry.Clear();
+        Require(registry.QueryResident(AnimationClip::StaticType()).empty(), "Registry owner cleanup is idempotent");
         clip = MakeRef<AnimationClip>();
-        clip->Name(name);
+        clip->Name("AnimationAuthoringSmoke.RegistryLifetime");
         clip->AddEvent({0.0f, 43u, EAnimationEventKind::kCosmetic});
         std::weak_ptr<AnimationClip> replacement = clip;
-        AnimationClipLibrary::AddClip(clip);
+        const auto replacement_handle = registry.GetOrCreateHandle<AnimationClip>(guid);
+        Require(registry.Publish(replacement_handle, clip, {}), "fresh Registry identity publishes a replacement Clip after cleanup");
         clip.reset();
-        Require(!replacement.expired() && AnimationClipLibrary::GetClip(name) != nullptr, "Clip library accepts the same name again after Clear");
-        AnimationClipLibrary::Clear();
-        Require(replacement.expired(), "re-added Clip is released by the next owner cleanup");
+        Require(!replacement.expired() && replacement_handle.Resolve() != nullptr, "Registry owns the new Clip under its fresh identity generation");
+        registry.Clear();
+        Require(replacement.expired(), "re-added Clip is released by the next explicit owner cleanup");
     }
 
     struct Fixture
@@ -660,7 +664,9 @@ int main(int argc, char **argv)
             throw std::invalid_argument("A run directory and absolute expected-tests root are required");
         const fs::path suite_tests = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
         const fs::path allowed = fs::weakly_canonical(expected_tests);
-        const String task_name = allowed.lexically_relative(suite_tests).generic_string();
+        const auto merge_suite = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const auto selected_suite = allowed.parent_path() == merge_suite ? merge_suite : suite_tests;
+        const String task_name = allowed.lexically_relative(selected_suite).generic_string();
         const bool task_valid = !task_name.empty() && task_name.size() <= 40u && task_name.front() >= 'a' && task_name.front() <= 'z' &&
             std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
                 { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
@@ -687,7 +693,7 @@ int main(int argc, char **argv)
         truncated.Error("overflow_error", "fixture", "An error beyond diagnostic storage must still fail.");
         Require(!truncated.Succeeded() && truncated._truncated && truncated._diagnostics.size() == 128u,
                 "diagnostic truncation cannot hide an error after 128 warnings");
-        TestClipLibraryRelease();
+        TestRegisteredClipRelease();
         Fixture fixture;
         Ailu::Tests::CheckAnimationEventOrdering(*std::static_pointer_cast<AnimationClip>(fixture._assets.at(fixture._clips[0])), Require);
         const auto controller = TestController(fixture);

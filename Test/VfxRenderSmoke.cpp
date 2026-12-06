@@ -1,7 +1,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "Ext/stb/stb_image_write.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
@@ -650,9 +650,9 @@ namespace
                 std::make_unique<D3DMessageProbe>(context, startup_messages, s_output_root / "D3D12StartupFlush.json", "fixture_startup_upload_flush");
         Ref<Texture2D> atlas = MakeAtlasTexture();
         GraphicsContext::Get().CreateResourceSync(atlas.get());
-        Asset *atlas_asset = ResourceMgr::Get().CreateAsset("project://Textures/VfxAtlas.altex", std::static_pointer_cast<Object>(atlas), false);
-        Require(atlas_asset != nullptr, "could not register owned flipbook atlas fixture");
-        const Guid atlas_guid = atlas_asset->GetGuid();
+        const auto atlas_asset = ResourceMgr::Get().Authoring().Create("project://Textures/VfxAtlas.altex", std::static_pointer_cast<Object>(atlas), false);
+        Require(atlas_asset._success, "could not register owned flipbook atlas fixture");
+        const Guid atlas_guid = atlas_asset._guid;
         GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
         FrameResourceManager::Get().NewFrame();

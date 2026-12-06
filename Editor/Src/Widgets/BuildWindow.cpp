@@ -445,7 +445,7 @@ namespace Ailu::Editor
             const Guid guid(asset_uri);
             if (!guid.IsEmpty())
             {
-                const AssetPath &asset_path = ResourceMgr::Get().GuidToAssetPath(guid);
+                const String &asset_path = ResourceMgr::Get().GuidToAssetPath(guid);
                 if (!asset_path.empty())
                     label = asset_uri + "  |  " + asset_path;
             }

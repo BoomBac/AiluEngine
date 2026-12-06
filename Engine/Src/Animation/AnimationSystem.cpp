@@ -2,7 +2,6 @@
 
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Application.h"
-#include "Assets/Asset.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Scene/Component.h"
@@ -208,19 +207,14 @@ namespace Ailu::ECS
             return nullptr;
 
         ResourceMgr &resource_mgr = ResourceMgr::Get();
-        AssetHandle<AnimationClip> handle = resource_mgr.GetOrCreateAssetHandle<AnimationClip>(clip_id);
+        AssetHandle<AnimationClip> handle = resource_mgr.GetAssetHandle<AnimationClip>(clip_id);
         Ref<const AnimationClip> loaded_clip = handle.Resolve();
         if (loaded_clip == nullptr)
         {
-            resource_mgr.Load<AnimationClip>(clip_id);
+            resource_mgr.LoadSnapshot<AnimationClip>(clip_id);
             loaded_clip = handle.Resolve();
         }
         return loaded_clip;
-    }
-
-    const AnimationClip *AnimationSystem::ResolveClip(const Guid &clip_id)
-    {
-        return ResolveClipSnapshot(clip_id).get();
     }
 
     void AnimationSystem::ResolveMotionAssets(Entity entity, const AnimationControllerAsset &controller_asset,
@@ -240,12 +234,11 @@ namespace Ailu::ECS
                 ResourceMgr &resource_mgr = ResourceMgr::Get();
                 Ref<BlendSpaceAsset> blend_space = resource_mgr.GetRef<BlendSpaceAsset>(asset_id);
                 if (blend_space == nullptr)
-                    blend_space = resource_mgr.Load<BlendSpaceAsset>(asset_id);
+                    blend_space = resource_mgr.LoadSnapshot<BlendSpaceAsset>(asset_id);
                 if (blend_space == nullptr)
                     continue;
                 blend_space_iter = blend_space_assets.emplace(asset_id, std::move(blend_space)).first;
-                const Asset *asset = resource_mgr.GetAsset(asset_id);
-                _blend_space_revisions[entity][asset_id] = asset != nullptr ? asset->GetRevision() : 0u;
+                _blend_space_revisions[entity][asset_id] = resource_mgr.Authoring().EditState(asset_id)._revision;
             }
 
             controller.BindBlendSpace(asset_id, blend_space_iter->second.get());
@@ -332,7 +325,7 @@ namespace Ailu::ECS
                         _failed_direct_clips.erase(failed_iter);
                     }
 
-                    const Ref<AnimationClip> clip = resource_mgr.Load<AnimationClip>(source_id);
+                    const Ref<AnimationClip> clip = resource_mgr.LoadSnapshot<AnimationClip>(source_id);
                     if (clip != nullptr)
                     {
                         auto direct_controller = MakeRef<AnimationControllerAsset>("DirectClipController");
@@ -359,7 +352,7 @@ namespace Ailu::ECS
                 }
                 else
                 {
-                    ResourceMgr::Get().Load<AnimationControllerAsset>(source_id);
+                    ResourceMgr::Get().LoadSnapshot<AnimationControllerAsset>(source_id);
                     _controller_assets[entity] = ResourceMgr::Get().GetRef<AnimationControllerAsset>(source_id);
                 }
             }
@@ -368,11 +361,9 @@ namespace Ailu::ECS
 
             if (runtime._source_snapshot == nullptr)
             {
-                if (const Asset *asset = ResourceMgr::Get().GetAsset(source_id); asset != nullptr)
-                {
-                    runtime._source_snapshot = asset->_p_obj;
-                    runtime._bound_asset_revision = asset->GetRevision();
-                }
+                const auto source_handle = ResourceMgr::Get().GetAssetHandle<Object>(source_id);
+                runtime._source_snapshot = source_handle.Resolve();
+                runtime._bound_asset_revision = ResourceMgr::Get().Authoring().EditState(source_id)._revision;
                 runtime._source = source_id;
             }
             const AnimationControllerAsset &controller_asset = *_controller_assets[entity];
@@ -432,7 +423,7 @@ namespace Ailu::ECS
                 const auto &motion = state._motion;
                 if (motion._type == EAnimationMotionType::kClip)
                 {
-                    const AnimationClip *clip = ResolveClip(motion._asset);
+                    const auto clip = ResolveClipSnapshot(motion._asset);
                     return clip != nullptr ? clip->Duration() : 0.0f;
                 }
                 const auto blend_iter = _blend_space_assets[entity].find(motion._asset);
@@ -445,7 +436,7 @@ namespace Ailu::ECS
                 f32 weight_sum = 0.0f;
                 for (const auto &sample : blend_iter->second->Samples())
                 {
-                    const AnimationClip *clip = ResolveClip(sample._clip);
+                    const auto clip = ResolveClipSnapshot(sample._clip);
                     if (clip == nullptr)
                         continue;
                     for (u8 sample_index = 0u; sample_index < evaluation._sample_count; ++sample_index)
@@ -505,8 +496,7 @@ namespace Ailu::ECS
                 {
                     const Guid &guid = runtime._evaluation._samples[sample_index]._clip;
                     runtime._evaluated_clips[sample_index] = ResolveClipSnapshot(guid);
-                    const Asset *asset = ResourceMgr::Get().GetAsset(guid);
-                    runtime._clip_revisions[sample_index] = asset != nullptr ? asset->GetRevision() : 0u;
+                    runtime._clip_revisions[sample_index] = ResourceMgr::Get().Authoring().EditState(guid)._revision;
                 }
             }
 
@@ -519,7 +509,7 @@ namespace Ailu::ECS
                 const f32 speed = state._speed * instance->_speed;
                 if (state._motion._type == EAnimationMotionType::kClip)
                 {
-                    const AnimationClip *clip = ResolveClip(state._motion._asset);
+                    const auto clip = ResolveClipSnapshot(state._motion._asset);
                     if (clip == nullptr)
                         return;
                     _event_scratch.clear();
@@ -568,7 +558,7 @@ namespace Ailu::ECS
                             break;
                         }
                     }
-                    const AnimationClip *clip = ResolveClip(current_sample._clip);
+                    const auto clip = ResolveClipSnapshot(current_sample._clip);
                     if (clip == nullptr)
                         continue;
                     _event_scratch.clear();
@@ -635,9 +625,8 @@ namespace Ailu::ECS
                             auto *component = r.GetComponent<CSkeletonMesh>(current);
                             if (r.IsComponentEnabled<CSkeletonMesh>(current) && component->_p_mesh != nullptr)
                             {
-                                const AssetRef<SkeletonAsset> &skeleton_ref = component->_p_mesh->GetSkeletonAsset();
-                                const Ref<SkeletonAsset> skeleton_asset = skeleton_ref.Get();
-                                if (skeleton_ref.IsResolved())
+                                const Ref<SkeletonAsset> skeleton_asset = component->_p_mesh->SkeletonSnapshot();
+                                if (skeleton_asset)
                                 {
                                     auto [group_iter, inserted] = runtime._skeleton_groups.try_emplace(skeleton_asset.get());
                                     group_iter->second._skeleton_asset = skeleton_asset;
@@ -651,9 +640,8 @@ namespace Ailu::ECS
                              component != nullptr && r.IsComponentEnabled<CSkeletonMesh>(current) &&
                              component->_p_mesh != nullptr)
                     {
-                        const AssetRef<SkeletonAsset> &skeleton_ref = component->_p_mesh->GetSkeletonAsset();
-                        const Ref<SkeletonAsset> skeleton_asset = skeleton_ref.Get();
-                        if (skeleton_ref.IsResolved())
+                        const Ref<SkeletonAsset> skeleton_asset = component->_p_mesh->SkeletonSnapshot();
+                        if (skeleton_asset)
                         {
                             auto [group_iter, inserted] = runtime._skeleton_groups.try_emplace(skeleton_asset.get());
                             group_iter->second._skeleton_asset = skeleton_asset;
@@ -794,7 +782,7 @@ namespace Ailu::ECS
                 }
                 runtime._sprite_bound = sprite_binding.EvaluateBinding(runtime._evaluation, *sprite_renderer);
                 runtime._sprite_guid = sprite_renderer->_sprite_guid;
-                runtime._sprite_snapshot = sprite_renderer->_sprite;
+                runtime._sprite_snapshot = sprite_renderer->SpriteSnapshot();
             }
         }
 
@@ -878,18 +866,16 @@ namespace Ailu::ECS
         if (runtime._source != out._source || runtime._evaluation_serial == 0u || runtime._evaluation_serial != _update_serial)
             return unavailable("evaluation_stale");
         out._bound_asset_revision = runtime._bound_asset_revision;
-        if (const Asset *asset = ResourceMgr::Get().GetAsset(out._source); asset != nullptr)
-        {
-            out._current_asset_revision = asset->GetRevision();
-            out._stale_asset = asset->_p_obj.get() != runtime._source_snapshot.get() || asset->GetRevision() != runtime._bound_asset_revision;
-        }
-        else
-            out._stale_asset = true;
+        const auto source_handle = ResourceMgr::Get().GetAssetHandle<Object>(out._source);
+        out._current_asset_revision = ResourceMgr::Get().Authoring().EditState(out._source)._revision;
+        out._stale_asset = source_handle.Resolve().get() != runtime._source_snapshot.get() ||
+            out._current_asset_revision != runtime._bound_asset_revision;
         for (const auto &blend : runtime._evaluated_blends)
         {
-            const Asset *asset = ResourceMgr::Get().GetAsset(blend._guid);
-            out._stale_asset = out._stale_asset || blend._snapshot == nullptr || asset == nullptr ||
-                asset->_p_obj.get() != blend._snapshot.get() || asset->GetRevision() != blend._revision;
+            const auto handle = ResourceMgr::Get().GetAssetHandle<BlendSpaceAsset>(blend._guid);
+            out._stale_asset = out._stale_asset || blend._snapshot == nullptr ||
+                handle.Resolve().get() != blend._snapshot.get() ||
+                ResourceMgr::Get().Authoring().EditState(blend._guid)._revision != blend._revision;
         }
         if (instance->_current_state >= controller.States().size())
             return unavailable("invalid_state");
@@ -997,13 +983,10 @@ namespace Ailu::ECS
                     return unavailable("invalid_runtime_numeric");
                 requires_sprite = requires_sprite || motion._sprite_track;
                 requires_skeleton = requires_skeleton || clip->Size() != 0u;
-                if (const Asset *asset = ResourceMgr::Get().GetAsset(motion._sample._clip); asset != nullptr)
-                {
-                    motion._current_asset_revision = asset->GetRevision();
-                    out._stale_asset = out._stale_asset || asset->_p_obj.get() != clip.get() || asset->GetRevision() != motion._evaluated_asset_revision;
-                }
-                else
-                    out._stale_asset = true;
+                const auto handle = ResourceMgr::Get().GetAssetHandle<AnimationClip>(motion._sample._clip);
+                motion._current_asset_revision = ResourceMgr::Get().Authoring().EditState(motion._sample._clip)._revision;
+                out._stale_asset = out._stale_asset || handle.Resolve().get() != clip.get() ||
+                    motion._current_asset_revision != motion._evaluated_asset_revision;
             }
             resolved = resolved && motion._resolved;
             out._motions.push_back(std::move(motion));
@@ -1020,8 +1003,7 @@ namespace Ailu::ECS
             AnimationBindingSnapshot binding;
             if (group._skeleton_asset != nullptr)
             {
-                if (const Asset *asset = ResourceMgr::Get().GetLinkedAsset(group._skeleton_asset.get()); asset != nullptr)
-                    binding._skeleton = asset->GetGuid();
+                binding._skeleton = ResourceMgr::Get().GetAssetRegistry().FindCurrent(group._skeleton_asset->ID())._guid;
                 binding._joint_count = group._skeleton_asset->GetSkeleton().JointNum();
             }
             for (const Entity consumer : group._consumers)
@@ -1031,7 +1013,7 @@ namespace Ailu::ECS
                 bool valid = registry.IsAlive(consumer) && registry.IsEntityEnabled(consumer) &&
                     registry.IsComponentEnabled<CSkeletonMesh>(consumer) && component != nullptr && component->_p_mesh != nullptr &&
                     saved != group._consumer_meshes.end() && component->_p_mesh.get() == saved->second.get() &&
-                    component->_p_mesh->GetSkeletonAsset().Get().get() == group._skeleton_asset.get();
+                    component->_p_mesh->SkeletonSnapshot().get() == group._skeleton_asset.get();
                 Entity ancestor = consumer;
                 u32 depth = 0u;
                 while (valid && ancestor != entity)
@@ -1066,7 +1048,7 @@ namespace Ailu::ECS
             out._sprite = sprite->_sprite_guid;
         const auto *sprite = registry.GetComponent<SpriteRendererComponent>(entity);
         out._sprite_bound = runtime._sprite_bound && sprite != nullptr && registry.IsComponentEnabled<SpriteRendererComponent>(entity) &&
-            sprite->_sprite_guid == runtime._sprite_guid && sprite->_sprite == runtime._sprite_snapshot;
+            sprite->_sprite_guid == runtime._sprite_guid && sprite->SpriteSnapshot().get() == runtime._sprite_snapshot.get();
         out._binding_valid = resolved && (!requires_sprite || out._sprite_bound) && (!requires_skeleton || skeleton_bound);
         if (!resolved)
             out._diagnostics.push_back("missing_motion");
@@ -1093,6 +1075,7 @@ namespace Ailu::ECS
             _animation_instances.Destroy(runtime->second._instance);
             _animator_runtimes.erase(runtime);
         }
+        _matrix_palettes.erase(entity);
         _controllers.erase(entity);
         _controller_assets.erase(entity);
         _controller_ids.erase(entity);
@@ -1107,7 +1090,7 @@ namespace Ailu::ECS
     {
         // Signature insertion also covers remove/re-add before another Update: no old instance or commands may survive.
         RetireAnimatorRuntime(entity);
-        _pending_commands[entity];
+        // Explicit commands create their own row; failed entity restoration must leave no empty pending-command sidecar.
     }
 
     void AnimationSystem::WaitFor() const

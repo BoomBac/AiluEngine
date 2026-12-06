@@ -1,5 +1,6 @@
 #include "Graph/GraphDocument.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "Graph/Flow/FlowGraphNodes.h"
 #include "Graph/GraphNodeRegistry.h"
 #include <algorithm>
@@ -84,21 +85,21 @@ namespace Ailu
     bool GraphSnapshotCommand::ExecuteWithSnapshots(GraphDocument &document)
     {
         _before = document.CaptureSnapshot();
-        if (document._asset_wrapper != nullptr)
+        if (document._session != nullptr)
         {
-            _before_revision = document._asset_wrapper->GetRevision();
+            _before_revision = document._session->_edit_revision;
             _has_asset_revision = true;
         }
         if (!Apply(document))
         {
             document.RestoreSnapshot(_before);
             if (_has_asset_revision)
-                document._asset_wrapper->RestoreRevision(_before_revision);
+                document.RestoreEditRevision(_before_revision);
             return false;
         }
         _after = document.CaptureSnapshot();
         if (_has_asset_revision)
-            _after_revision = document._asset_wrapper->GetRevision();
+            _after_revision = document._session->_edit_revision;
         _has_snapshot = true;
         return true;
     }
@@ -109,7 +110,7 @@ namespace Ailu
         {
             document.RestoreSnapshot(_before);
             if (_has_asset_revision)
-                document._asset_wrapper->RestoreRevision(_before_revision);
+                document.RestoreEditRevision(_before_revision);
         }
     }
 
@@ -119,7 +120,7 @@ namespace Ailu
         {
             document.RestoreSnapshot(_after);
             if (_has_asset_revision)
-                document._asset_wrapper->RestoreRevision(_after_revision);
+                document.RestoreEditRevision(_after_revision);
         }
     }
 
@@ -462,14 +463,14 @@ namespace Ailu
         Close();
     }
 
-    bool GraphDocument::Open(GraphAsset *asset, ::Ailu::Asset *asset_wrapper)
+    bool GraphDocument::Open(GraphAsset *asset, Ref<AssetEditSession> session)
     {
         Close();
         if (asset == nullptr)
             return false;
 
         _asset = asset;
-        _asset_wrapper = asset_wrapper;
+        _session = std::move(session);
         _schema = CreateGraphSchema(asset->SchemaType().empty() ? "FlowGraphSchema" : asset->SchemaType());
         _original_nodes = asset->Nodes();
         _original_links = asset->Links();
@@ -491,7 +492,7 @@ namespace Ailu
     void GraphDocument::Close()
     {
         _asset = nullptr;
-        _asset_wrapper = nullptr;
+        _session = nullptr;
         _original_nodes.clear();
         _original_links.clear();
         _original_comments.clear();
@@ -526,8 +527,8 @@ namespace Ailu
         _editing_links = _original_links;
         _editing_comments = _original_comments;
         SyncAssetFromEditing();
-        if (_asset_wrapper != nullptr)
-            _asset_wrapper->RestoreRevision(_asset_wrapper->GetSavedRevision());
+        if (_session != nullptr)
+            RestoreEditRevision(ResourceMgr::Get().Authoring().EditState(_session->_guid)._saved_revision);
         _command_stack.Clear();
         RebuildIndices();
         Validate();
@@ -1122,15 +1123,26 @@ namespace Ailu
         _asset->MutableComments() = _editing_comments;
     }
 
+    void GraphDocument::RestoreEditRevision(u64 revision)
+    {
+        if (_session)
+        {
+            _session->_edit_revision = revision;
+            ResourceMgr::Get().Authoring().RestoreRevision(_session->_guid, revision);
+        }
+    }
+
     void GraphDocument::MarkDirty()
     {
         SyncAssetFromEditing();
-        if (_asset_wrapper != nullptr && !_asset_wrapper->IsDirty())
-            _asset_wrapper->MarkModified();
+        if (_session)
+        {
+            _session->_edit_revision = ResourceMgr::Get().Authoring().MarkModified(_session->_guid);
+        }
     }
 
     bool GraphDocument::IsDirty() const
     {
-        return _asset_wrapper != nullptr && _asset_wrapper->IsDirty();
+        return _session && ResourceMgr::Get().Authoring().EditState(_session->_guid).IsDirty();
     }
 } // namespace Ailu

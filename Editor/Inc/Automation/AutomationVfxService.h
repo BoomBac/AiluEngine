@@ -1,10 +1,10 @@
 #pragma once
 
 #include "Automation/AutomationRegistry.h"
+#include "Framework/Math/Guid.h"
 
 namespace Ailu
 {
-    class Asset;
 
     namespace Editor
     {
@@ -13,7 +13,7 @@ namespace Ailu
         public:
             static void Register(EditorAutomationRegistry &registry, AutomationHandler preview_inspector = {});
             static AutomationResult Create(EditorAutomationContext &context, const AutomationObject &arguments);
-            static AutomationResult Inspect(const Asset *asset);
+            static AutomationResult Inspect(const Guid &guid);
 
         private:
             static AutomationResult HandleDescribe(EditorAutomationContext &context, const AutomationObject &arguments);

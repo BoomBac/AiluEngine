@@ -86,6 +86,7 @@ namespace Ailu::Editor
             u64 _id = 0u, _asset_revision = 0u, _snapshot_revision = 0u;
             Guid _asset_guid = Guid::EmptyGuid();
             Ref<WidgetAsset> _source;
+            AssetResidencyPin _asset_pin;
             Ref<UI::Widget> _widget;
             Ref<Render::RenderTexture> _target;
             ObjectValue _profile;
@@ -118,9 +119,12 @@ namespace Ailu::Editor
 
         bool Current(const Preview &preview) const
         {
-            Asset *asset = ResourceMgr::Get().GetAsset(preview._asset_guid);
-            return asset != nullptr && asset->_p_obj.get() == preview._source.get() && asset->GetRevision() == preview._asset_revision &&
-                ResourceMgr::Get().GetOrCreateAssetHandle<Object>(preview._asset_guid).GetRevision() == preview._snapshot_revision;
+            auto &resources = ResourceMgr::Get();
+            const auto asset = resources.Database().Find(preview._asset_guid);
+            const auto handle = resources.GetAssetHandle<WidgetAsset>(preview._asset_guid);
+            return asset && handle.Resolve().get() == preview._source.get() &&
+                resources.Authoring().EditState(preview._asset_guid)._revision == preview._asset_revision &&
+                handle.GetRevision() == preview._snapshot_revision;
         }
         Value PreviewValue(const Preview &preview, u32 max_elements) const
         {
@@ -188,20 +192,21 @@ namespace Ailu::Editor
                 {
                     return AutomationResult::Fail("not_ready", "Graphics-capable UI owner is required for rendered preview");
                 }
-                Asset *asset = nullptr;
+                std::optional<AssetRecord> asset;
                 if (arguments.contains("asset_guid") && arguments.at("asset_guid").IsString() && Guid(arguments.at("asset_guid").AsString()).IsValid())
                 {
-                    asset = ResourceMgr::Get().GetAsset(Guid(arguments.at("asset_guid").AsString()));
+                    asset = ResourceMgr::Get().Database().Find(Guid(arguments.at("asset_guid").AsString()));
                 }
                 else if (arguments.contains("asset_path") && arguments.at("asset_path").IsString())
                 {
-                    asset = ResourceMgr::Get().GetAsset(arguments.at("asset_path").AsString());
+                    asset = ResourceMgr::Get().Database().Find(arguments.at("asset_path").AsString());
                 }
-                if (asset == nullptr || asset->_asset_type != WidgetAsset::StaticType())
+                if (!asset || asset->_type != WidgetAsset::StaticType())
                 {
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Widget asset is unavailable");
                 }
-                Ref<WidgetAsset> source = ResourceMgr::Get().Load<WidgetAsset>(asset->GetGuid());
+                const auto source_ref = ResourceMgr::Get().Load<WidgetAsset>(asset->_guid);
+                Ref<WidgetAsset> source = source_ref.ResolveMutableSnapshot();
                 if (source == nullptr)
                 {
                     return AutomationResult::Fail("not_ready", "Widget source has not loaded");
@@ -214,9 +219,10 @@ namespace Ailu::Editor
                 }
                 preview._id = _next_preview++;
                 preview._source = std::move(source);
-                preview._asset_guid = asset->GetGuid();
-                preview._asset_revision = asset->GetRevision();
-                preview._snapshot_revision = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(asset->GetGuid()).GetRevision();
+                preview._asset_guid = asset->_guid;
+                preview._asset_pin = ResourceMgr::Get().PinAsset(asset->_guid);
+                preview._asset_revision = ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision;
+                preview._snapshot_revision = ResourceMgr::Get().GetAssetHandle<Object>(asset->_guid).GetRevision();
                 preview._profile = prepared._data.AsObject();
                 const auto width = static_cast<u16>(preview._profile.at("width").AsUInt());
                 const auto height = static_cast<u16>(preview._profile.at("height").AsUInt());

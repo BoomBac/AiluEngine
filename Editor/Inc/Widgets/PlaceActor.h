@@ -5,11 +5,11 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Core/String.h"
+#include "Framework/Math/Guid.h"
 #include "generated/PlaceActor.gen.h"
 
 namespace Ailu
 {
-    class Asset;
     namespace Render
     {
         class Mesh;
@@ -36,7 +36,7 @@ namespace Ailu
             String _category;
             i32 _order = 0;
             String _asset_path;
-            Asset *_asset = nullptr;
+            Guid _asset = Guid::EmptyGuid();
             Ref<Render::Mesh> _mesh = nullptr;
             bool _is_mesh = false;
         };

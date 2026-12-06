@@ -4,7 +4,6 @@
 #ifndef __MESH_H__
 #define __MESH_H__
 #include "Animation/SkeletonAsset.h"
-#include "Assets/Asset.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Geometry.h"
 #include "Framework/Core/CoreMinimal.h"
@@ -250,15 +249,21 @@ namespace Ailu
             {
                 return _mesh_current_global_inv;
             };
-            void SetSkeletonAsset(Ref<SkeletonAsset> skeleton_asset) { _skeleton_asset = std::move(skeleton_asset); }
+            void SetSkeletonAsset(Ref<SkeletonAsset> skeleton_asset) { _skeleton_asset.Clear(); _skeleton_guid = Guid::EmptyGuid(); _runtime_skeleton = std::move(skeleton_asset); }
             void SetSkeletonAsset(const Guid &guid, Ref<SkeletonAsset> skeleton_asset)
             {
+                _skeleton_guid = guid;
+                _runtime_skeleton.reset();
                 _skeleton_asset.Set(guid, std::move(skeleton_asset));
             }
             [[nodiscard]] const AssetRef<SkeletonAsset> &GetSkeletonAsset() const noexcept { return _skeleton_asset; }
+            [[nodiscard]] const Guid &SkeletonGuid() const { return _skeleton_guid; }
+            [[nodiscard]] Ref<SkeletonAsset> SkeletonSnapshot() const { return !_skeleton_guid.IsEmpty() ? _skeleton_asset.Get() : _runtime_skeleton; }
 
         private:
             AssetRef<SkeletonAsset> _skeleton_asset;
+            Guid _skeleton_guid = Guid::EmptyGuid();
+            Ref<SkeletonAsset> _runtime_skeleton;
             OwnedHeapVector<Vector4f, EMemoryTag::kResource> _bone_weights;
             OwnedHeapVector<Vector4D<u32>, EMemoryTag::kResource> _bone_indices;
             OwnedHeapVector<Vector3f, EMemoryTag::kResource> _previous_vertices;

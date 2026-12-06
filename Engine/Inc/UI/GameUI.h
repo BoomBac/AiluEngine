@@ -2,6 +2,7 @@
 #ifndef __GAME_UI_H__
 #define __GAME_UI_H__
 
+#include "Assets/AssetResidency.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -16,7 +17,6 @@
 
 namespace Ailu
 {
-    class Asset;
     class Event;
     class Window;
     class WidgetAsset;
@@ -343,6 +343,7 @@ namespace Ailu
             {
                 GameUIListHandle _handle;
                 Ref<WidgetAsset> _source;
+                AssetResidencyPin _source_pin;
                 Ref<UIElement> _prototype;
                 Guid _source_guid = Guid::EmptyGuid();
                 u64 _source_revision = 0u, _snapshot_revision = 0u;
@@ -354,7 +355,9 @@ namespace Ailu
             struct Instance
             {
                 Ref<Widget> _widget;
+                // Instantiation source is a fixed document version; the live instance also demands its registered identity.
                 Ref<WidgetAsset> _asset;
+                AssetResidencyPin _asset_pin;
                 Guid _asset_guid = Guid::EmptyGuid();
                 u64 _origin_asset_revision = 0u, _origin_snapshot_revision = 0u;
                 bool _has_origin_revision = false;
@@ -382,7 +385,7 @@ namespace Ailu
             GameUIHandle AddInstance(Ref<Widget> widget, Ref<WidgetAsset> asset, const Guid &asset_guid,
                                      SceneManagement::Scene *scene, EGameUIOwnership ownership, EGameUILayer layer);
             void EnsureAssetReloadListener();
-            void OnAssetReloaded(Asset *asset);
+            void OnAssetReloaded(const Guid &guid);
             void ReleaseInstance(u32 index);
             void BindButtonChannels(Instance &instance, UIElement *subtree = nullptr);
             void ReleaseButtonChannels(Instance &instance, UIElement *subtree = nullptr);
@@ -407,7 +410,6 @@ namespace Ailu
             Vector<u32> _sorted_indices;
             Vector<Widget *> _draw_order;
             // Channels are owned by their instance; EventViews hold weak state and expire on release.
-            HashMap<String, Ref<Render::Texture2D>> _bound_textures;
             Scope<UITheme> _default_theme;
             Ref<InputContext> _ui_blocking_context;
             Ref<InputActionMap> _ui_action_map;

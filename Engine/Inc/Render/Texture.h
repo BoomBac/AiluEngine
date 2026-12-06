@@ -28,7 +28,6 @@
 #include <span>
 #include <stdint.h>
 
-#include "Assets/Asset.h"
 #include "generated/Texture.gen.h"
 
 namespace Ailu

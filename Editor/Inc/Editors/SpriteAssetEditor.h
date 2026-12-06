@@ -137,6 +137,7 @@ namespace Ailu
             void WriteToAsset();
             void CommitLiveEdit(bool mark_dirty = true);
             void WriteAtlasToAssets();
+            void SyncAtlasCandidates();
             void Apply();
             void Revert();
             void ValidateEditingData();

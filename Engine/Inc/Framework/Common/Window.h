@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Core/String.h"
 #include "Framework/Events/Event.h"
 #include "Framework/Math/Vector.hpp"
@@ -27,6 +28,7 @@ namespace Ailu
 		u32 Width;
 		u32 Height;
 		u32 _flag;
+        Path _icon_directory;
 		WindowProps(const String& title = "Ailu Engine",
 			u32 width = 1600,
 			u32 height = 900)
@@ -87,7 +89,7 @@ namespace Ailu
 	class AILU_API WindowFactory
 	{
 	public:
-		static Scope<Window> Create(const String &title, u32 width, u32 height, u32 flags = 0u);
+		static Scope<Window> Create(const String &title, u32 width, u32 height, u32 flags = 0u, const Path &icon_directory = {});
 	};
 }
 

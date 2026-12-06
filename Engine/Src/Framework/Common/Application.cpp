@@ -60,6 +60,11 @@ namespace Ailu
 
     Application::Application() = default;
     Application::~Application() = default;
+    Render::RenderDefaults *Application::GetRenderDefaults() const
+    {
+        return _runtime ? _runtime->GetRenderDefaults() : nullptr;
+    }
+
     Physics3DRuntime *Application::GetPhysics3DRuntime() const { return _runtime ? _runtime->GetPhysics3DRuntime() : nullptr; }
 
     namespace
@@ -278,31 +283,10 @@ namespace Ailu
                 Project& project = proj_mgr.CurrentProject();
                 s_project_root_path = GetProjectRootPath();
                 LOG_INFO(L"ProjectRoot: {}", s_project_root_path);
-                ResourceMgr::ConfigProject(&project);
-                if (is_packaged_player)
-                {
-                    ResourceMgr::ConfigEngineResRoot(init_ctx._runtime_engine_root);
-                    ResourceMgr::ConfigEditorResRoot(L"");
-                    ResourceMgr::ConfigRuntimeManifest(init_ctx._runtime_manifest_path);
-                }
-                else
-                {
-                    const WString engine_res_root = init_ctx._runtime_engine_root.empty()
-                                                        ? GetAiluRoot() + L"Engine/Res/"
-                                                        : init_ctx._runtime_engine_root;
-                    ResourceMgr::ConfigEngineResRoot(engine_res_root);
-                    ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
-                }
                 LoadEngineConfig();
             }
             else
             {
-                const WString engine_res_root = init_ctx._runtime_engine_root.empty()
-                                                    ? GetAiluRoot() + L"Engine/Res/"
-                                                    : init_ctx._runtime_engine_root;
-                ResourceMgr::ConfigEngineResRoot(engine_res_root);
-                ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
-                ResourceMgr::ConfigRuntimeManifest(L"");
                 s_project_root_path.clear();
                 if (!s_engine_config_path.empty() || !s_engine_config_fallback_path.empty())
                     LoadEngineConfig();
@@ -314,12 +298,13 @@ namespace Ailu
                 _is_multi_thread_rendering.store(false);
         }
         log_initialize_stage("project_and_config");
+        const Path engine_root = init_ctx._runtime_engine_root.empty() ? Path(GetAiluRoot()) / "Engine/Res" : Path(init_ctx._runtime_engine_root);
         //LogMgr::Get().AddAppender(new ConsoleAppender());
         if (_graphics_mode != EApplicationGraphicsMode::kOffscreen && _graphics_mode != EApplicationGraphicsMode::kNone)
         {
             const String window_title = g_engine_config.isMultiThreadRender && !_ui_only_mode ? "AiluEngine -mt" : "AiluEngine";
             _p_window = std::move(WindowFactory::Create(window_title, desc._window_width, desc._window_height,
-                                                        desc._window_flags));
+                                                        desc._window_flags, engine_root / "Icons"));
             _p_window->SetEventHandler(BIND_EVENT_HANDLER(OnEvent));
             s_focus_window = _p_window.get();
         }
@@ -335,7 +320,7 @@ namespace Ailu
 #ifdef DEAR_IMGUI
         //初始化imgui gfx时要求imgui window已经初始化
         if (_p_window != nullptr && init_ctx._runtime_mode != EApplicationRuntimeMode::kPackagedPlayer && !_ui_only_mode)
-            _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer);
+            _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer, engine_root);
 #endif// DEAR_IMGUI
         _runtime = MakeScope<EngineRuntime>();
         bool runtime_initialized = false;
@@ -344,8 +329,8 @@ namespace Ailu
         else
         {
             ResourceMgrInitConfig resource_config;
-            resource_config._engine_root = ResourceMgr::EngineResRootPath();
-            resource_config._editor_root = ResourceMgr::EditorResRootPath();
+            resource_config._engine_root = engine_root;
+            resource_config._editor_root = Path(GetAiluRoot()) / "Editor/Res";
             resource_config._cache_root = GetAppCachePath();
             resource_config._cpu_only = init_ctx._graphics_mode == EApplicationGraphicsMode::kNone;
             runtime_initialized = _runtime->InitializeBase(init_ctx, _p_window.get(), desc, resource_config);
@@ -409,7 +394,7 @@ namespace Ailu
 #ifdef DEAR_IMGUI
         if (_p_window != nullptr && !IsOffscreen() && !IsCpuOnly() && _p_imgui_layer == nullptr)
         {
-            _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer);
+            _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer, ResourceMgr::EngineResRootPath());
             Render::ImGuiRenderer::Init();
             PushLayer(_p_imgui_layer);
         }

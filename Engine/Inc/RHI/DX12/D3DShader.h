@@ -20,6 +20,7 @@ namespace Ailu::RHI::DX12
     struct D3DGraphicsShaderSnapshot
     {
         Render::GraphicsShaderContentIdentity _content;
+        String _asset_uri;
         u64 _revision = 0;
         u64 _runtime_id = 0;
         ComPtr<ID3DBlob> _vertex_shader;
@@ -56,7 +57,8 @@ namespace Ailu::RHI::DX12
         };
 
     public:
-        D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr);
+        D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr,
+                  const Vector<WString> &include_search_paths = {}, String asset_uri = {});
         ~D3DShader();
         CpuPayloadUsage GetCpuPayloadUsage() const final;
         bool PreProcessShader() final;
@@ -82,6 +84,8 @@ namespace Ailu::RHI::DX12
         void GenerateInternalPSO(u16 pass_index, Render::ShaderVariantHash variant_hash, Vector<u8> *serialized_signature = nullptr);
     private:
         Vector<Render::CookedShaderVariant> *_cooked = nullptr;
+        Vector<WString> _include_search_paths;
+        const String _asset_uri;
         Vector<D3DShaderElement> _pass_elements;
         mutable std::shared_mutex _snapshot_mutex;
         Map<std::pair<u16, Render::ShaderVariantHash>, Ref<const D3DGraphicsShaderSnapshot>> _graphics_snapshots;
@@ -116,7 +120,7 @@ namespace Ailu::RHI::DX12
         };
     public:
         D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr,
-                         bool defer_compile = false);
+                         bool defer_compile = false, const Vector<WString> &include_search_paths = {}, String asset_uri = {});
         CpuPayloadUsage GetCpuPayloadUsage() const final;
         /// @brief 设置根签名，管线状态，绑定资源纹理/缓冲区等
         /// @param cmd 
@@ -143,6 +147,8 @@ namespace Ailu::RHI::DX12
 
     private:
         Vector<Render::CookedShaderVariant> *_cooked = nullptr;
+        Vector<WString> _include_search_paths;
+        const String _asset_uri;
         Vector<D3DKernelElement> _elements;
         mutable std::mutex _ele_lock;
     };

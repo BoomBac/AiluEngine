@@ -1,4 +1,4 @@
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/ScriptAsset.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
@@ -69,11 +69,12 @@ return fixture
         physics->Synchronize(scene->GetRegister());
         const auto path = output / "character_fixture.lua";
         std::ofstream(path) << Source(1);
-        const auto guid = Guid::Generate();
-        auto asset = MakeScope<Asset>(guid, ScriptAsset::StaticType(), "Runtime/character_fixture.alasset");
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(path.string());
-        resources.RegisterAsset(std::move(asset));
+        const Guid guid = Guid::Generate();
+        AssetCommitEntry candidate;
+        candidate._guid = guid;
+        candidate._object = MakeRef<ScriptAsset>(path.string());
+        Check(resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad)._success,
+              "publish explicit runtime-only Script fixture through the existing Registry path");
         auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(actor, guid);
         scripts.UpdateComponent(scene.get(), actor, component, 0);
         Check(scripts.RunString("char_move_x=2; char_jump=false"), "Set fixture movement intent");

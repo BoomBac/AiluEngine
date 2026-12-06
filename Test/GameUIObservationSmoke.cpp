@@ -14,6 +14,7 @@
 #include "Input/Devices/GamepadDevice.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
+#include "Scene/EntitySerializer.h"
 #include "Scene/Component.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -106,7 +107,7 @@ namespace
             }
         }
     }
-    void CheckProfileMatrix(EditorAutomationService &automation, Asset &asset)
+    void CheckProfileMatrix(EditorAutomationService &automation, const AssetRecord &asset)
     {
         const Vector<Vector2f> resolutions{{1920.0f, 1080.0f}, {3440.0f, 1440.0f}, {800.0f, 600.0f}, {1080.0f, 1920.0f}};
         for (const auto pixels : resolutions)
@@ -120,7 +121,7 @@ namespace
                         {"height", AutomationValue(static_cast<u32>(pixels.y))}, {"scale_mode", AutomationValue(mode)},
                         {"dpi", AutomationValue(dpi)}, {"match", AutomationValue(0.5)}};
                     Ref<UI::Widget> preview;
-                    Check(AutomationUIService::PreparePreview(*asset.As<WidgetAsset>(), profile, preview, true)._success,
+                    Check(AutomationUIService::PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid), profile, preview, true)._success,
                           "resolution/scaler/DPI profile creates an isolated native layout");
                     const auto layout = UI::InspectWidgetLayout(*preview, pixels, 128u);
                     const String scale_mode(mode);
@@ -152,7 +153,7 @@ namespace
                     }
                     if (scale_mode == "letterbox")
                     {
-                        const auto validated = Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset.GetGuid().ToString())},
+                        const auto validated = Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset._guid.ToString())},
                             {"profiles", AutomationValue(AutomationArray{AutomationValue(profile)})}});
                         Check(validated._success && validated._data.AsObject().at("valid").AsBool(),
                               "declared letterbox desktop and portrait constraint profiles remain valid");
@@ -161,17 +162,17 @@ namespace
             }
         }
     }
-    void CheckPreview(EditorAutomationService &automation, Asset &asset)
+    void CheckPreview(EditorAutomationService &automation, const AssetRecord &asset)
     {
-        const String before = SerializeWidgetAuthoringBody(*asset.As<WidgetAsset>());
+        const String before = SerializeWidgetAuthoringBody(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid));
         CheckProfileMatrix(automation, asset);
-        const u64 revision = asset.GetRevision(), history = EditorCommandManager::Get().UndoCount();
+        const u64 revision = ResourceMgr::Get().Authoring().EditState(asset._guid)._revision, history = EditorCommandManager::Get().UndoCount();
         const auto body = AutomationValue(AutomationObject{{"width", AutomationValue(800u)}, {"height", AutomationValue(600u)},
             {"scale_mode", AutomationValue("letterbox")}});
-        auto validated = Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset.GetGuid().ToString())},
+        auto validated = Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset._guid.ToString())},
             {"profiles", AutomationValue(AutomationArray{body})}});
         Check(validated._success && validated._data.AsObject().at("valid").AsBool(), "actual isolated CPU preview layout validates");
-        Check(before == SerializeWidgetAuthoringBody(*asset.As<WidgetAsset>()) && asset.GetRevision() == revision &&
+        Check(before == SerializeWidgetAuthoringBody(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid)) && ResourceMgr::Get().Authoring().EditState(asset._guid)._revision == revision &&
             EditorCommandManager::Get().UndoCount() == history, "preview preserves source tree/revision/history");
         for (const AutomationObject invalid : {
             AutomationObject{{"width", AutomationValue(0u)}, {"height", AutomationValue(600u)}},
@@ -183,14 +184,14 @@ namespace
             AutomationObject{{"width", AutomationValue(800u)}, {"height", AutomationValue(600u)}, {"extra", AutomationValue(true)}}})
         {
             Ref<UI::Widget> rejected;
-            Check(!AutomationUIService::PreparePreview(*asset.As<WidgetAsset>(), invalid, rejected, true)._success && rejected == nullptr,
+            Check(!AutomationUIService::PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid), invalid, rejected, true)._success && rejected == nullptr,
                   "invalid/capacity profile fails without publishing a partial clone");
         }
         AutomationArray excessive_profiles(17u, body);
-        Check(!Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset.GetGuid().ToString())},
+        Check(!Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset._guid.ToString())},
             {"profiles", AutomationValue(excessive_profiles)}})._success, "layout profile count rejects above its bounded capacity");
         Ref<UI::Widget> preview;
-        Check(AutomationUIService::PreparePreview(*asset.As<WidgetAsset>(), body.AsObject(), preview, true)._success,
+        Check(AutomationUIService::PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid), body.AsObject(), preview, true)._success,
               "native preview owns a separate real Widget clone");
         auto first = UI::InspectWidgetLayout(*preview, {800.0f, 600.0f}, 128u);
         Check(first._layout._ready && first._available && !first._has_window_mapping && !first._input_enabled,
@@ -348,11 +349,10 @@ function Probe:on_fixed_update(dt)
 end
 return Probe
 )LUA";
-        const Guid script_guid = Guid::Generate();
-        auto script_asset = MakeScope<Asset>(script_guid, ScriptAsset::StaticType(), "Runtime/IdentityStepProbe.lua.alasset");
-        script_asset->_domain = EAssetDomain::kRuntime;
-        script_asset->_p_obj = MakeRef<ScriptAsset>(source_path.string());
-        ResourceMgr::Get().RegisterAsset(std::move(script_asset));
+        const auto script_asset = ResourceMgr::Get().Authoring().CreateAndSave("project://Scripts/IdentityStepProbe.lua.alasset",
+            MakeRef<ScriptAsset>(source_path.string()));
+        Check(script_asset._success, "runtime probe publishes its registered Script snapshot through the normal owner path");
+        const Guid script_guid = script_asset._guid;
         const auto entity = runtime_scene->AddObject("IdentityStepProbe");
         auto &component = runtime_scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, script_guid);
         u32 probe_calls = 0u;
@@ -421,9 +421,10 @@ int main(int argc, char **argv)
     }
     const bool review_regressions_only = argc == 3 && String(argv[2]) == "--review-regressions-only";
     const bool identity_regressions_only = argc == 3 && String(argv[2]) == "--identity-regressions-only";
-    const auto root = fs::absolute(argv[1]);
+    const auto root = fs::absolute(argv[1]).lexically_normal();
     if ((!root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
-         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/")) ||
+         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/") &&
+         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/")) ||
         fs::exists(root))
     {
         return 2;
@@ -466,15 +467,17 @@ int main(int argc, char **argv)
     {
         auto &resources = ResourceMgr::Get();
         auto authored = MakeHud();
-        const auto created = resources.CreateAndSaveAsset("project://UI/Observation.alasset", authored);
+        const auto created = resources.Authoring().CreateAndSave("project://UI/Observation.alasset", authored);
         Check(created._success, "normal Widget fixture authoring");
         auto scene = MakeRef<Scene>("Observation", false);
-        Asset *scene_asset = resources.CreateAsset("project://Scenes/Observation.almap", scene);
-        Check(scene_asset != nullptr, "normal authored Scene fixture");
-        scene->SetAssetGuid(scene_asset->GetGuid());
-        scene->SetGameUIAssetGuid(created._asset->GetGuid());
-        Check(resources.SaveAsset(scene_asset) && SceneMgr::Get().OpenScene("project://Scenes/Observation.almap").get() == scene.get(),
-              "fixture opens through the actual registered Scene handler");
+        scene->SetGameUIAssetGuid(created._guid);
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        Check(EntitySerializer::BuildSceneDocument(*scene, *scene_document), "normal authored Scene document capture");
+        const auto scene_asset = resources.Authoring().CreateAndSave("project://Scenes/Observation.almap", scene_document);
+        Check(scene_asset._success, "normal authored Scene fixture");
+        scene = SceneMgr::Get().OpenScene("project://Scenes/Observation.almap");
+        Check(scene != nullptr && scene->AssetGuid() == scene_asset._guid,
+              "fixture opens a concrete instance through the actual registered Scene document handler");
         EditorAutomationService automation;
         automation.Initialize();
         AutomationUIService::Register(automation.Registry(), &session);
@@ -487,7 +490,7 @@ int main(int argc, char **argv)
         {
             if (!review_regressions_only)
             {
-                CheckPreview(automation, *created._asset);
+                CheckPreview(automation, *resources.Database().Find(created._guid));
             }
             GameplayRunConfig config;
             config._run_id = "ui-observation-native";
@@ -521,7 +524,7 @@ int main(int argc, char **argv)
                 Check(repeated_stamp._ready && repeated_stamp._revision == stable_stamp._revision &&
                     repeated_stamp._frame_index == stable_stamp._frame_index,
                     "unchanged natural frames preserve the exact layout version token");
-                Check(observed._widgets[0]._has_origin_revision && observed._widgets[0]._origin_asset_revision == created._asset->GetRevision(),
+                Check(observed._widgets[0]._has_origin_revision && observed._widgets[0]._origin_asset_revision == resources.Authoring().EditState(created._guid)._revision,
                       "runtime metadata retains origin asset publication identity");
                 const auto label = service->FindElementHandleByName(hud, "StatusLabel");
                 Check(action.IsValid() && label.IsValid(), "real runtime elements keep authored GUIDs");
@@ -606,11 +609,10 @@ int main(int argc, char **argv)
     end
     return Probe
     )LUA";
-            const Guid script_guid = Guid::Generate();
-            auto script_asset = MakeScope<Asset>(script_guid, ScriptAsset::StaticType(), "Runtime/ObservationProbe.lua.alasset");
-            script_asset->_domain = EAssetDomain::kRuntime;
-            script_asset->_p_obj = MakeRef<ScriptAsset>(script_path.string());
-            resources.RegisterAsset(std::move(script_asset));
+            const auto script_asset = resources.Authoring().CreateAndSave("project://Scripts/ObservationProbe.lua.alasset",
+                MakeRef<ScriptAsset>(script_path.string()));
+            Check(script_asset._success, "runtime probe publishes its registered Script snapshot through the normal owner path");
+            const Guid script_guid = script_asset._guid;
             auto *runtime_scene = const_cast<Scene *>(session.RuntimeScene());
             const auto entity = runtime_scene->AddObject("ObservationLuaProbe");
             auto &script_component = runtime_scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, script_guid);
@@ -796,7 +798,7 @@ int main(int argc, char **argv)
             service->Tick();
             const auto reload_hud = service->GetSceneHudHandle();
             Check(reload_hud.IsValid(), "reload fixture uses the real authored Scene HUD");
-            Check(resources.ReloadAsset(created._asset), "actual Widget handler reload publishes a replacement authored snapshot");
+            Check(resources.ReloadAsset(created._guid), "actual Widget handler reload publishes a replacement authored snapshot");
             UI::GameUIObservationRequest stale_query;
             stale_query._scene = SceneMgr::Get().ActiveScene();
             stale_query._has_widget_whitelist = true;
@@ -805,10 +807,10 @@ int main(int argc, char **argv)
             const auto reloaded_hud = service->GetSceneHudHandle();
             Check(reloaded_hud.IsValid() && reloaded_hud != reload_hud, "actual reload rebuilds the HUD with a different full identity");
             auto other_scene = MakeRef<Scene>("ObservationOther", false);
-            Asset *other_asset = resources.CreateAsset("project://Scenes/ObservationOther.almap", other_scene);
-            Check(other_asset != nullptr, "scene-switch fixture creates its own registered Scene");
-            other_scene->SetAssetGuid(other_asset->GetGuid());
-            Check(resources.SaveAsset(other_asset), "scene-switch fixture persists through the normal Scene handler");
+            auto other_document = MakeRef<SceneAssetDocument>();
+            Check(EntitySerializer::BuildSceneDocument(*other_scene, *other_document), "scene-switch captures an explicit Scene document");
+            const auto other_asset = resources.Authoring().CreateAndSave("project://Scenes/ObservationOther.almap", other_document);
+            Check(other_asset._success, "scene-switch fixture persists through the normal Scene document handler");
             Render::Camera::sCurrent = Render::Camera::sMain = &camera;
             for (u32 index = 0u; index < 2u; ++index)
             {
@@ -830,7 +832,8 @@ int main(int argc, char **argv)
             auto switch_down = switch_target->OnMouseDown();
             const auto switch_down_token = switch_down.Subscribe([&](UI::UIEvent &)
             {
-                switched_in_down = SceneMgr::Get().OpenScene("project://Scenes/ObservationOther.almap").get() == other_scene.get();
+                other_scene = SceneMgr::Get().OpenScene("project://Scenes/ObservationOther.almap");
+                switched_in_down = other_scene != nullptr && other_scene->AssetGuid() == other_asset._guid;
                 old_alive_in_down = service->GetWidget(reloaded_hud) != nullptr;
                 switched_new_widget = service->CreateWidget("project://UI/Observation.alasset", UI::EGameUIOwnership::kScene, UI::EGameUILayer::kHud);
                 const auto new_button = service->FindElementHandleByName(switched_new_widget, "ActionButton");

@@ -23,6 +23,7 @@ namespace Ailu
     namespace Render
     {
         class GraphicsContext;
+        class RenderDefaults;
         class RenderTexture;
     }
 
@@ -45,6 +46,7 @@ namespace Ailu
         bool InitializeProjectServices(const ApplicationInitContext &context);
         void ShutdownProjectServices();
         bool InitializeUIOnly();
+        Render::RenderDefaults *GetRenderDefaults() const { return _render_defaults.get(); }
         Physics3DRuntime *GetPhysics3DRuntime() const { return _physics3d.get(); }
         Render::RenderTexture *GetOffscreenTarget() const { return _offscreen_target.get(); }
         bool ResizeOffscreenTarget(u32 width, u32 height);
@@ -57,6 +59,7 @@ namespace Ailu
         Scope<Core::ThreadPool> _thread_pool;
         Scope<JobSystem> _job_system;
         Scope<ResourceSystem> _resources;
+        Scope<Render::RenderDefaults> _render_defaults;
         Scope<ScriptSystem> _scripts;
         Scope<Physics3DRuntime> _physics3d;
         Scope<SceneManagement::SceneMgr> _scenes;

@@ -131,7 +131,8 @@ namespace Ailu::Render
                 LOG_ERROR("DDGI: failed to load compute shader {}", asset_name);
                 return kInvalidComputeShaderKernelId;
             }
-            const ComputeShaderKernelId kernel = shader->FindKernel(kernel_name);
+            const auto shader_snapshot = shader.Get();
+            const ComputeShaderKernelId kernel = shader_snapshot->FindKernel(kernel_name);
             if (kernel == kInvalidComputeShaderKernelId)
                 LOG_ERROR("DDGI: kernel {} is missing from {}", kernel_name, asset_name);
             return kernel;
@@ -275,7 +276,7 @@ namespace Ailu::Render
              unified_light_data, unified_light_count]
             (RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
-                auto *shader = feature->_compute_shader.get();
+                const auto shader = feature->_compute_shader.Get();
                 auto kernel = feature->_probe_trace_kernel;
                 if (shader == nullptr || cmd == nullptr)
                     return;
@@ -318,7 +319,7 @@ namespace Ailu::Render
                                   volume._entity, dispatch._probe_count, kMaxDispatchX);
                         continue;
                     }
-                    cmd->Dispatch(shader, kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
+                    cmd->Dispatch(shader.get(), kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
                 }
             });
     }
@@ -384,7 +385,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
-                auto *shader = feature->_radiance_compute_shader.get();
+                const auto shader = feature->_radiance_compute_shader.Get();
                 const auto kernel = feature->_probe_radiance_kernel;
                 if (shader == nullptr || cmd == nullptr || kernel == kInvalidComputeShaderKernelId)
                     return;
@@ -417,7 +418,7 @@ namespace Ailu::Render
                     shader->SetBuffer(kernel, "_probe_data", dispatch._probe_data.get());
                     shader->SetTexture(kernel, "_radiance_history_texture", dispatch._radiance_history_texture.get());
                     shader->SetTexture(kernel, "_radiance_texture", dispatch._radiance_texture.get());
-                    cmd->Dispatch(shader, kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
+                    cmd->Dispatch(shader.get(), kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
                 }
             });
     }
@@ -470,7 +471,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
-                auto *shader = feature->_border_compute_shader.get();
+                const auto shader = feature->_border_compute_shader.Get();
                 const auto kernel = feature->_probe_border_kernel;
                 if (shader == nullptr || cmd == nullptr || kernel == kInvalidComputeShaderKernelId)
                     return;
@@ -489,7 +490,7 @@ namespace Ailu::Render
                     shader->SetInt("_probe_count_y", static_cast<i32>(volume._probe_count.y));
                     shader->SetInt("_probe_count_z", static_cast<i32>(volume._probe_count.z));
                     shader->SetTexture(kernel, "_radiance_texture", dispatch._radiance_texture.get());
-                    cmd->Dispatch(shader, kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
+                    cmd->Dispatch(shader.get(), kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
                 }
             });
     }
@@ -563,7 +564,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
-                auto *shader = feature->_distance_compute_shader.get();
+                const auto shader = feature->_distance_compute_shader.Get();
                 const auto kernel = feature->_probe_distance_kernel;
                 if (shader == nullptr || cmd == nullptr || kernel == kInvalidComputeShaderKernelId)
                     return;
@@ -595,7 +596,7 @@ namespace Ailu::Render
                     shader->SetBuffer(kernel, "_probe_data", dispatch._probe_data.get());
                     shader->SetTexture(kernel, "_distance_history_texture", dispatch._distance_history_texture.get());
                     shader->SetTexture(kernel, "_distance_texture", dispatch._distance_texture.get());
-                    cmd->Dispatch(shader, kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
+                    cmd->Dispatch(shader.get(), kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
                 }
             });
     }
@@ -650,7 +651,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
-                auto *shader = feature->_distance_border_compute_shader.get();
+                const auto shader = feature->_distance_border_compute_shader.Get();
                 const auto kernel = feature->_probe_distance_border_kernel;
                 if (shader == nullptr || cmd == nullptr || kernel == kInvalidComputeShaderKernelId)
                     return;
@@ -669,7 +670,7 @@ namespace Ailu::Render
                     shader->SetInt("_probe_count_y", static_cast<i32>(volume._probe_count.y));
                     shader->SetInt("_probe_count_z", static_cast<i32>(volume._probe_count.z));
                     shader->SetTexture(kernel, "_distance_texture", dispatch._distance_texture.get());
-                    cmd->Dispatch(shader, kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
+                    cmd->Dispatch(shader.get(), kernel, static_cast<u16>(dispatch._probe_count), 1u, 1u);
                 }
             });
     }
@@ -730,7 +731,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
-                auto *shader = feature->_relocation_compute_shader.get();
+                const auto shader = feature->_relocation_compute_shader.Get();
                 const auto kernel = feature->_probe_relocation_kernel;
                 if (shader == nullptr || cmd == nullptr || kernel == kInvalidComputeShaderKernelId)
                     return;
@@ -761,7 +762,7 @@ namespace Ailu::Render
                                      volume._relocation_min_frontface_distance_ratio);
                     shader->SetBuffer(kernel, "_probe_ray_data", dispatch._probe_ray_data.get());
                     shader->SetBuffer(kernel, "_probe_data", dispatch._probe_data.get());
-                    cmd->Dispatch(shader, kernel, static_cast<u16>(group_count64), 1u, 1u);
+                    cmd->Dispatch(shader.get(), kernel, static_cast<u16>(group_count64), 1u, 1u);
                 }
             });
     }
@@ -833,7 +834,8 @@ namespace Ailu::Render
 
     void DDGIDebugPass::RefreshDebugMaterial()
     {
-        Shader *current_shader = _debug_shader.get();
+        const auto debug_shader_snapshot = _debug_shader.Get();
+        Shader *current_shader = debug_shader_snapshot.get();
         if (current_shader == nullptr)
             return;
 
@@ -1033,11 +1035,12 @@ namespace Ailu::Render
         _compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/ddgi.alasset");
         if (_compute_shader != nullptr)
         {
-            _probe_trace_kernel = _compute_shader->FindKernel("ProbeTrace");
+            const auto compute_shader_snapshot = _compute_shader.Get();
+            _probe_trace_kernel = compute_shader_snapshot->FindKernel("ProbeTrace");
             if (_use_inline_ray_tracing)
-                _compute_shader->EnableKeyword("AL_RAY_QUERY_DXR_INLINE");
+                compute_shader_snapshot->EnableKeyword("AL_RAY_QUERY_DXR_INLINE");
             else
-                _compute_shader->DisableKeyword("AL_RAY_QUERY_DXR_INLINE");
+                compute_shader_snapshot->DisableKeyword("AL_RAY_QUERY_DXR_INLINE");
         }
         _radiance_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
             "Shaders/hlsl/ray_trace/ddgi_radiance.alasset");

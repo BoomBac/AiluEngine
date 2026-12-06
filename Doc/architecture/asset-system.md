@@ -2,12 +2,18 @@
 
 ## Purpose
 
-本文档描述 AiluEngine 当前 asset/resource 系统中几个容易混淆的层次。
+本文档描述 AiluEngine 当前 asset/resource 系统的所有权和接口。
+
+本文记录当前源码的所有权与接口；构建、运行和里程碑验收证据由对应 ExecPlan 维护。
 
 主要入口：
 
 - `Engine/Inc/Framework/Common/ResourceMgr.h`
-- `Engine/Inc/Assets/Asset.h`
+- `Engine/Inc/Assets/AssetEditor.h`
+- `Engine/Inc/Assets/AssetCommon.h`
+- `Engine/Inc/Assets/AssetDatabase.h`
+- `Engine/Inc/Assets/AssetStorage.h`
+- `Engine/Inc/Assets/AssetReferences.h`
 - `Engine/Inc/Assets/AssetRegistry.h`
 - `Engine/Inc/Assets/AssetDocument.h`
 - `Engine/Inc/Assets/AssetArtifact.h`
@@ -36,7 +42,7 @@ Consumers
 
 `ResourceMgr.h` 对 Scene、Font、SkeletonAsset 和 DerivedDataCache 等实现类型使用前向声明；需要完整类型或文件操作的调用端自行包含对应头。
 ImportSetting 的公开默认参数仍通过 `IParser.h` 暴露，后者依旧带入 Mesh/Texture 定义，因此该头尚不是完全轻量或 SDK-free 的资产接口。
-头依赖收敛不改变 ResourceMgr 的成员布局、注册/发布所有权或初始化/销毁顺序。
+这些头依赖约束不赋予调用者修改 Catalog、runtime 对象或图形状态的权限。
 
 ## Asset document
 
@@ -117,110 +123,196 @@ Publish
 
 消费者应优先通过稳定 handle/revision 感知对象替换，而不是长期缓存任意 raw pointer 并假设资产永远不变。
 
-`Publish` 表达“新的 runtime object 成为该资产当前版本”。
+`Publish` 表达“新的 runtime object 成为该资产当前版本”。Registry `_current` 是 registered assets 唯一的系统级当前版本强缓存；
+消费者保留的 `Ref` 是具体版本快照。Handle 默认 Resolve 返回 const 快照；显式 mutable snapshot 仅改变读视图，不授予跨线程修改权限。
+`ResolveGroup` 使用同一 lifetime/read gate 取得 owner/children 的一致快照，`CommitGroup` 在该 gate 内安装整组版本并返回待退役 Ref 与事件。
+元数据登记使用 `CommitMetadata`，保留已有 current/revision，批量新增 identity、同步依赖或注销旧 child。锁内不执行用户回调或对象析构。
+current ObjectId→GUID/revision 索引增量维护，不扫描重建全库；Unregister 立即使对应 generation 的旧 handle 失效。
+共享 Registry lifetime 在 owner 销毁后让逃逸 handle 安全失效。旧 Ref 仍保持原对象，GPU backing 继续遵守既有 RHI fence retirement。
 
 ## ResourceMgr
 
 ### CPU payload diagnostics
 
-Runtime asset owners implement `ICpuPayloadProvider` (`Framework/Common/CpuPayload.h`) as an optional secondary capability, preserving their reflected base.
-All current registered handler types support it. ResourceMgr deduplicates held Objects, queries this capability once per owner and emits generic per-type/object
-used/capacity/availability values; no asset-specific sizing dispatch or category-specific CPU DTO fields remain. New asset types enter telemetry and native
-type/object views by implementing the capability. Queries follow the owner's existing thread/lock contract and do not load or serialize assets to estimate bytes.
-Referenced assets and GPU/pool backing are excluded; known subsets carry coverage notes and unsupported data remains unavailable. Shared Widget tree nodes are
-claimed once in a capture-local CpuPayloadContext. The non-Object default Font is captured through its existing ResourceMgr owner key.
-Object rows also expose their typed runtime `_object_id` directly from `Object::ID()`, without parsing the display identity string.
-The non-Object Font row keeps invalid ObjectId (0). This identity is process-local and is independent of persistent asset GUIDs.
-Mesh material strings and standard metadata containers remain Payload-only; their bytes are not evidence of allocator Owner coverage.
-See [memory allocation](memory-allocation.md) for exact domains and exclusions. Asset/document/artifact wire formats are unchanged.
+Runtime asset owners implement `ICpuPayloadProvider` (`Framework/Common/CpuPayload.h`) as an optional secondary capability.
+ResourceMgr samples only `AssetRegistry::QueryResident` entries, temporarily retains exact Objects and deduplicates shared objects before calling the provider.
+Catalog asset/child counts and cooked-payload counts remain metadata counts; they are not loaded-object sizes. Object rows expose process-local ObjectId separately
+from persistent GUID. Captures perform no load, serialization or GPU wait. Coverage notes distinguish known subsets from unavailable measurements; referenced
+assets, allocator/Object overhead, GPU backing and driver memory are excluded. Shared Widget nodes are claimed once per capture via `CpuPayloadContext`.
+Generated defaults and the non-Object default Font belong to their concrete owners and are excluded from this registered-asset collector. A lower asset payload
+number after that ownership boundary changes is not by itself a process-memory reduction. See [memory allocation](memory-allocation.md).
 
-### Persistent registration and internal cache
+### Catalog, Storage and payload ownership
 
-`RegisterAsset` installs a metadata row, its owning loaded-object cache entry and registry snapshot in one operation. Callers do not separately register a pool object.
-Replacing an existing GUID/URI retains the `Asset*` and its Editor modification revisions, while copying object/domain/artifact/source metadata. URI/GUID conflicts
-are rejected or assigned the existing documented fresh-GUID behavior; `override=false` never replaces a registered entry. A null object represents unloaded metadata.
-`UnRegisterAsset` removes that row's cache and handle together. Shared objects may have multiple persistent aliases; reverse lookup selects a live owner, and removing
-one alias retains other aliases and their handles. `CreateAsset` uses this registration path for both new and overwritten objects. `MoveAsset` changes the URI/cache
-key under the owner lock without republishing the snapshot. Registration itself does not save a document or index.
-`UnmountProject` removes project aliases while retaining nonproject cache entries still owned by live assets, then reselects reverse owners. Removed asset,
-subasset and cache references are retained until the owner lock is released before final destruction.
+`EngineRuntime` owns the existing `ResourceSystem` / `ResourceMgr` instance. ResourceMgr owns Catalog (`AssetDatabase`), Storage, Registry and its concrete
+Engine authoring entry `AssetEditor`, plus one concrete `AssetLoader` request coordinator; it has no payload adapter or parallel global/subasset owning pool.
 
-Cache and snapshot commits are serialized by the asset mutation lock. Registry publication can defer an `AssetPublishedEvent`; ResourceMgr dispatches it after
-unlocking so observers can query/register assets. All captured observers run; direct `AssetRegistry::Publish` still propagates the first observer exception after
-dispatch. For a committed persistent registration, ResourceMgr logs observer failures and retains the coherent commit. Runtime registration retains its existing
-failure/rollback contract. Header and ScriptResourceDependencies remain the authoritative registry dependency graph; the legacy `Asset::_dependencies` display
-metadata does not implicitly replace that graph. Reload updates cache/artifact metadata before dispatching its event.
+- Catalog is the sole authority for persistent GUID/URI/type/domain/name/source metadata, child owner/local identity, aliases, dependency completeness/edges
+  and editing revisions. URI, owner children, aliases and reverse edges are derived indices. All Catalog queries and mutations require its owner thread;
+  query results are value copies and metadata queries do not materialize runtime Objects.
+- Storage owns mounts/roots, DDC, manifest/cooked-payload locations. It owns no asset identity or runtime Object. Explicit init/project-mount configuration
+  supplies these paths; `Storage()` exposes read-only access.
+- `AssetLoader` owns in-flight requests, task-owned metadata/prepared inputs, completion queues and unpublished candidates. It does not own another current-version cache.
+- `AssetLoadResult` owns an unpublished candidate Object, observed document identity/type, dependency/artifact/import-setting state and complete child candidates.
+  All 22 handlers return this result. Handlers do not publish, register or write source documents during Load.
+- `CommitCandidate` validates owner/children/aliases, expected slot/request/published versions and dependencies, stages only affected Catalog nodes and installs
+  the Registry group. Failure retains the previous metadata/current versions. Document-only registration uses the same local staging discipline and Registry
+  metadata batch, without allocating payloads. No complete Catalog copy or additional runtime owning service is introduced.
 
-The old public `RegisterResource` / `UnRegisterResource` APIs are removed. ResourceMgr's private `CacheResource` supports existing loader/bootstrap workers and
-ResourceMgr-owned builtins, including GridPlane; it is not another public registration entry. Render-owned Wireframe Shader caches and Cloud textures retain their
-own Refs. Font atlas pages retain texture Refs through their Font owner. Editor Billboard identities use `runtime://editor/billboard/*`, and Gizmo/Pick passes retain
-owning material references through recording/execution. No Engine-to-Editor C++ dependency or new global cache is introduced.
+Browser/pickers enumerate Catalog records, including unloaded assets. Loading resolves a canonical owner; child loads resolve that owner's complete published
+group. `GetAssetHandle` canonicalizes on the owner thread and otherwise performs noncreating Registry lookup; `GetRef` by GUID returns an exact version Ref.
+`GetRef` by URI reads Catalog and requires the owner. `Ref` keeps an exact version; an `AssetHandle` creates no residency demand.
+`AssetRef` holds a registered identity and an explicit RAII owner-group pin. It has no unregistered weak fallback or temporary raw pointer helper;
+`Resolve()` returns a const exact snapshot, while `Get()` / `ResolveMutableSnapshot()` explicitly acquire a mutable snapshot without granting mutation/thread permission.
+Neither resolution nor copying an existing pin performs IO. Persistent unresolved fields retain their GUID separately from valid runtime residency.
+Creator-owned procedural resources use explicit `Ref` fields, mutually exclusive with their registered source.
 
-### Transient runtime resources
+`ResourceMgr::Acquire<T>` is owner-only, obtains a canonical owner-group pin and requests the same nonblocking M3 pipeline.
+`LoadAssetRef<T>` waits through that pipeline and returns a pin on success; `Load<T>` returns an owning AssetRef and `LoadSnapshot<T>` returns an explicit exact version for audited fixed-version consumers.
+`PinAsset` only obtains registered demand, without starting IO. Alias/child identity stays on the reference while demand belongs to its Catalog owner.
+Standard-heap control records contain atomic counts by Consumer, Dependency, InFlight, EditorDirty, EditSession and ExplicitKeep.
+Copy/move/reset/destruction operate only on that independent record; unmount/unregister/shutdown inactivates it before slot reuse.
+New pin creation requires owner affinity. Worker copies/releases never access Registry or Catalog; Handle resolution versus shutdown retains the existing drain contract.
 
-`RegisterRuntimeResource("runtime://<name>", shared_object, optional_guid)` is the owning-thread entry for generated objects.
-It returns `RuntimeResourceResult` with success, GUID and a diagnostic code/message. It installs the GUID/ID and reverse-object
-lookups, transient pool entry and AssetRegistry publication together. ID, GUID and already-registered-object conflicts fail
-without replacement; publication failure removes the candidate lookup/pool/registry entries so the same identity can retry.
-These records are separate from `_asset_db`, documents, pending saves, DDC and project mounts. They are never serialized.
-The runtime URI is an identity, not a filesystem mount or a durable asset reference; do not save its GUID in authoring documents.
+### Publication and consumers
 
-`Get`/`GetRef`/`Load` by GUID, and lookup/load by exact runtime ID, resolve the object. `GetAssetGuid` and `GetAssetPath` expose
-its identity; `GetAsset` returns null because there is no asset document row. Typed GUID lookup rejects incompatible types.
-`ReleaseRuntimeResource(guid)` removes registration and immediately invalidates old handles. Reusing the ID/GUID publishes
-a new handle generation; old handles remain invalid. External shared references and already-created audio voices retain
-their own lifetime. Stop voices before deleting their source files; release registration does not implicitly stop playback.
-Runtime shutdown releases all remaining transient objects and clears the registry. Mutation follows ResourceMgr's owning
-thread contract; an active Application rejects worker-thread registration/release. Transient GUID, exact ID and object-ID
-indices share a mutex; owning `GetRef`/`Load` results copy a shared reference under that lock and can safely overlap release.
-Persistent URI loads do not scan or enter the transient pool. Transient changes do not mutate the existing persistent pool.
-The legacy `ResourceBegin`/`ResourceEnd` and `TotalNum` enumeration still describes that persistent/legacy pool; transient
-objects are accessed by their explicit identity and are not inserted into browser-style resource iterators.
-As with existing asset identities, reference-returning `GetAssetGuid`/`GetAssetPath`/`GuidToAssetPath` and raw `Get` results
-belong to the owning thread and must not be retained across registration changes/release. Publication callbacks run outside
-the asset/runtime locks. No global owner is added.
+Registry publication installs the entire owner/child group and reverse/object indices before notifications. ResourceMgr invokes one Registry group notification,
+required individual events and GUID reload listeners after commit, outside the read gate. Listener-triggered Load/reload/unregister operations defer themselves to
+an owner queue. AssetEditor Create/Save/Publish/Move/Delete reject calls during notification; a caller may explicitly enqueue authoring work through
+`SubmitTaskSync`. Callbacks may query the completed state and cannot reenter a commit. Observer exceptions do not roll back an already completed publication.
+Catalog dependency edges remain authoritative; Registry dependency links are synchronized runtime derivatives, including external records affected by aliases.
 
-For a generated AudioClip, set `_runtime_path` to an existing WAV/audio source and register the clip through this entry,
-then pass the returned GUID to `Audio::Play` with `_is_3d=true` and a position. The source file belongs to the caller; the
-registration itself performs no filesystem writes. Persistent audio with an Asset identity needs only `RegisterAsset` with its loaded object;
-metadata-only audio has no playable object and returns an invalid voice. The old pool-only/two-step registration entry points are no longer public.
+Material owns exact Shader/Texture references used by its bindings. Registry publication epoch invalidates derived bindings without raw-this registry listeners.
+Editor preview requests are keyed by GUID/published revision and retain their input snapshot only while generating/retrying a preview.
 
-Native consumption and lifetime examples are documented in [native-sdk.md](native-sdk.md).
+### Owner-coordinated load pipeline
 
-`ResourceMgr` 当前承担较多职责，包括：
+Catalog 的全部查询与修改限制在构造它的 owner 线程；跨线程只能传返回的不可变副本，mutex 不会放宽该契约。
+普通 runtime 中 owner 是主线程；独立 Build 使用在构建调用线程构造的局部 Catalog/Storage。
+`ResourceMgr` 的同步 `Load`、`LoadAsync`、`RequestLoad` 和 reload/reimport 请求使用同一个 `AssetLoader`；authoring `ImportAsync` 另见下文。
+Loader 使用现有 `TaskGroup` / `Core::ThreadPool` 执行后台准备，不创建另一套线程池或公开 Future。
 
-- asset mount/domain/path；
-- asset database；
-- create/delete/rename/move/save；
-- import/reimport；
-- reload；
-- file watcher integration；
-- sub-assets；
-- async/sync tasks；
-- runtime resource lookup/loading；
-- access to AssetRegistry。
+URI runtime 入口共用 owner-only `ResolveLoadRecord`。已知 URI 直接查 Catalog；未登记的现存文档在稳定点读取并验证 header/type，
+通过 `IndexSubAssets(..., register_owner=true)` 原子安装 Catalog/Registry metadata-only owner/children/alias 批次。
+该发现过程只读取现存文件并改变内存元数据，不调用 AssetEditor authoring、不生成 GUID、不写文档或数据库；只读 engine/editor/strict 域同样可用。
+身份/类型/子资产冲突失败保留原元数据。通知或 shutdown 中不能执行未知 URI 的新发现。
 
-这是当前事实，不代表新增资产逻辑都应该继续加入 `ResourceMgr`。
+请求先在 owner 解析 GUID/URI/alias/child，按 canonical owner GUID single-flight。`AssetLoadTicket` 的 request ID 标识等待者；
+候选 generation、Registry requested revision / slot generation、published revision 和 Storage mount epoch 分别校验。
+同组请求共享准备和 owner/children 提交；已 Ready 的普通请求直接返回具体版本快照。取消一个等待者不取消其他需求；
+全组无等待者/父依赖时，运行中的 IO 可完成，但其过期结果不发布。reload 保留 last-known-good，更新合并为下一 generation，
+同一 owner 不并行运行两个物理准备任务。首次失败保留 Failed，非阻塞 RequestLoad/LoadAsync 不自动重试；
+显式 owner blocking Load 可重试该首次失败，reload 或源变更也可解除失败。reload 失败保留旧 current/revision 并记录错误。
 
-新增功能优先问：
+Worker 先读取确切文档字节并提取 typed references；Script 还读取并静态分析当前源声明。owner 解析引用与 Required closure、
+校验类型及身份、检测 GUID/origin 循环，等待 Required 版本就绪；OnDemand 不预加载，build-only 不要求 runtime payload。
+缺失的 OnDemand/build GUID 仍保留为依赖元数据，不阻塞父对象；Script 当前源声明继续遵守既有严格身份/类型校验。
+有明确既有 fallback 的 typed 边仍为 Required，已注册目标先加载并等待；允许空 snapshot 的范围为 Sprite/Atlas Texture、
+Material Shader/Texture（保留 GUID 的 unbound 状态）、Mesh 有效 target Skeleton（缺失时 remap-skipped），
+以及带非空 mesh GUID 的 Scene StaticMesh/SkeletonMesh material 槽位。Scene 在非空 authored material GUID 无主材质时必须找到实际 embedded child；
+两者都不可得则失败，不以 null slot 或自动 default 宣称成功，原有 empty material slot 行为保留。
+Mesh target 取顶层 `_skeleton` 非空优先，否则取 `_import_setting._skeleton`；invalid geometry 或 weighted remap 失败不属于 fallback。
+`_allow_unresolved` 是非持久化加载 DTO 策略，同 GUID header 缓存边继承它；同目标混合要求以严格边为准。
+Mesh 的 embedded texture paths 若解析到已注册 Texture，也沿用既有默认绑定 fallback 并记录诊断；embedded standard Shader 边仍严格。
+Graph、Scene Mesh/Sprite asset、SpriteRenderer Material、Widget Texture 等未标记 Required 边不因此降级，也不新增视觉默认值。
+Widget 的 Image `_texture_guid` 和 ProgressBar `_background` / `_fill` 的活动 brush `_texture_guid` 属于 Required：
+这些原生控件在 PostDeserialize 绑定纹理。ProgressBar 只跳过 kNone/kColor（含省略类型的默认 kColor）；
+kTexture、kNineSlice、kBackdropBlur 都按现有绑定行为准备。其他控件的未解析 style brush 不因同名字段而预加载。
+Mesh/Texture 使用第二段 worker payload prepare，复用 discovery 的相同文档字节，在 Required 叶节点就绪后执行磁盘读取、
+DDC/cooked artifact hydration 或 native decode。TextureImporter、FBX/glTF parser 在该后台阶段运行；FBX 复用现有 native parser mutex。
+Worker 输入为任务持有的 record、mount roots、artifact path 和 prepared 值；不得访问 Catalog、发布 Registry、递归阻塞 Load 或修改 Scene/Editor。
+CPU-only 门禁同时检查直接请求和依赖 flight dispatch；Texture/Mesh/Shader/Compute/RayTracingShader/Material 等 graphics 类型
+在进入 worker prepare/integrate 前明确失败，不能由纯 CPU 父对象的 Required 边绕过。runtime 软边保留不表示 strict package 忽略缺失闭包诊断。
 
-```text
-Is this path/mount orchestration?
-Is this importer/handler logic?
-Is this registry state?
-Is this DDC/artifact logic?
-Is this editor-only workflow?
-```
+Owner integrate 使用 `AssetLoadContext` 中的 exact dependency snapshots，通过 `ResolveDependency<T>` 绑定依赖。
+`BuildEmbeddedMaterialCandidates` 通过显式 `dependencies_prepared` 区分调用契约，不能以 dependency span 为空推测 authoring。
+加载管线即使没有 dependency 条目也传 true：先查准备快照/已有 current，不递归调用阻塞 Load，embedded standard Shader 必须已准备。
+显式 authoring 调用默认 false，保留原 owner blocking load 与已拥有默认 Shader 路径；两者不创建新的全局缓存。
+Script 声明及已知类型别名 Prefab/Widget/InputAction/Script 使用 `ScriptAssetValue::IsTypeCompatible` 的既有映射与基类兼容规则；
+Scene PrefabInstances typed 边使用实际 payload 名 `PrefabAssetDocument`；`PrefabAsset` 不是等价的已知别名，不能凭相似类型字符串推断。
+Runtime wrapper/Shader/Material 构造、Mesh skeleton remap、remapped artifact 写入、embedded Material 准备及 GPU Apply 留在 owner。
+Embedded 材质引用的未注册外部纹理仍由其 owner `LoadExternalTexture` 读取/解码并创建；其生成纹理由具体 Material 持有，
+不注册假资产。该 native fallback 也可能超出单件软预算，不属于 registered Texture worker 准备覆盖范围。
+其单件工作不可抢占；每次 tick 默认最多 8 个 integrate，软预算 1 ms；后台并发默认最多 8。
+`LoadDiagnostics` 记录准备/集成/提交、过期 completion、worker payload 来源/字节及单件超预算，不代表性能改进结论。
+现有多线程渲染、Graphics Jobs、后台线程池及异步 native PSO 编译路径继续使用原 ownership/同步规则；加载管线没有通过关闭这些路径获得可用性。
 
-再选择位置。
+Texture 及 Mesh VB/IB 在 Apply 后先保持候选。现有 `FlushPendingCommands` 只完成上传前缀的 CPU recording/submission；
+Loader 等这些具体资源 `IsReady()` 后，才通过 M2 `CommitCandidate` 安装 owner/children 并通知。
+异步 tick 轮询已提交资源就绪；owner 同步 Load 在安全点 pump 同一管线，CPU 未完成时等 completion 条件变量，
+GPU 未完成时只等待资源 `CreationFence()` 指明的实际 submitted fence，不调用逐资产 `WaitForGpu`，也不等待未提交的本帧 fence。
+阻塞 pump 拒绝 integration、通知或 loader tick 重入。CPU render-reader join、上传提交与 GPU fence 完成是不同边界。
+
+Mount 在替换 DDC 前 drain 后台任务；Unmount 取消 project 请求并排空 worker 后才撤除 project 元数据/Storage，保留内置域。
+Shutdown 拒绝新请求、取消等待者及后续通知、drain CPU 准备并丢弃失效 completion，然后沿现有 runtime render/fence 顺序释放 Registry/Storage。
+文件监视事件在 owner 消费；非 resident 源变更失效依赖完整性、错误状态及 artifact，不主动加载全工程。
+M4 的 residency 与该加载管线组合：flight 持 InFlight pin；Required 规划时取得外部 owner pin，完成候选后将 pin 与 exact snapshots
+安装到具体 Object 的 `AssetVersionResidency`。非 Material 对象可共享版本 bundle；Material 按实际绑定特化，所有逃逸 Ref 保持各自 Object 的依赖 ownership；同组 child 不产生 self-pin。
+候选失败/取消释放其需求，retired V1 直到最后一个真实 snapshot 释放才解除依赖。OnDemand/build-only 不因此预加载或 pin。
+Object 常规 copy/move 和 Material 显式克隆路径保留依赖 ownership；bundle 只在成功 commit 后安装，不在失败事务中修改已发布版本。
+Material 的实际 Shader/Texture 字段持精确绑定和 binding-time pins，版本 bundle 过滤对应重复边；动态绑定前校验 canonical group 以及实际传入 snapshot 图，包含无 current ObjectId 映射的 retired 版本。版本 provenance 只在成功发布后无抛移动安装，新 Object copy/move 不复制该身份。
+Authoring 使用 typed document extraction 为实际已绑定版本准备依赖，不通过 Save 隐式加载 metadata-only 引用；runtime Required 完整性仍由 M3 验证。
+
+Worker 的 `GetAssetHandle` 只执行 Registry 非创建查询，不解析 Catalog alias。
+Shader factory 在 owner 保存准确的资产 document URI；compiler/PSO Recipe worker 消费该 immutable URI，
+不调用 `ResourceMgr::GetAssetPath`、访问 Catalog 或按共享 source 推测资产身份。
+
+### Residency trim and eviction
+
+ResourceMgr owner tick observes unused Ready owner groups. Grace defaults to10 seconds and starts at the zero-demand observation;
+new owner pin acquisition cancels the timer. `EvictUnused()` skips grace only. Configured CPU-owned capacity/GPU logical payload budgets can also skip grace;
+zero budget disables that pressure dimension. Candidates sort by observation time then GUID. Pinned, dirty, queued/loading/reloading groups remain blocked.
+Successful saves/discards release dirty demand; edit sessions have independent pins. Dirty pin bookkeeping is noexcept after commit; allocation failure is counted and Catalog IsDirty independently blocks eviction/reload/normal Unregister, so unsaved data remains protected even when reason-count tracking is incomplete. Reload rejects unsaved edits or an active edit session instead of replacing them.
+
+Registry `EvictGroup` clears owner/children current and current-object index atomically, advances published revisions and publication epoch, and leaves Catalog,
+GUID/aliases/child locators, artifact keys, dependencies and slot generations intact. `kEvicted` events reach Registry observers outside its gate;
+reload-specific GUID listeners receive successful publications only. Normal `Unregister` refuses business pins; explicit Delete/unmount invalidates them.
+An evicted handle remains valid and another Acquire uses the same loader. Exact Object snapshots and command/frame ownership retire naturally outside Registry locks.
+Trim joins prior CPU render readers, while native backing is released only by the existing RHI queue/fence retirement, never by an eviction event.
+Dependency cascades are observed on a later tick, not recursively emptied.
+
+Residency diagnostics report current groups/demand and known CPU payload capacity/GPU logical resource sizes, with unknown CPU coverage explicit.
+Weak retired-version observations count escaped concrete Objects without keeping them alive; tracking allocation failure is best-effort and counted separately.
+The separate `_rhi_*` fields reuse whole-context allocator live/retiring bytes and Registry pending/retiring resource counts; they include nonassets and are not per-asset attribution. These domains differ from allocator reserved pages, process memory and physical residency; no hard budget or leak-free guarantee follows.
+
+### Authoring filesystem transactions
+
+Rename 委托 Move；文件和目录 Move/Delete 由 Engine 资产层验证 project 可写域、路径、冲突及相关 source references。
+Move 迁移文档/适用 sidecar，原子写入需更新的序列化 source reference，更新 Catalog 并保存数据库；失败尝试恢复文档、记录和路径，
+回滚不完整明确记录错误。成功保持 GUID、registry generation/revision 和 runtime snapshot，不重建已移除的 runtime pool lookup。
+Delete 先将路径/适用 sidecar 改名暂存，保存排除待删除记录的数据库，成功后移除 Catalog/children/aliases、runtime owners 和 handle，
+再清理暂存文件及 artifacts；清理失败记录或排队重试。删除不会改写其他资产的 authored GUID 引用来掩盖缺失依赖。
+这些是进程内失败回滚事务，不承诺跨多个文件的 crash-atomic commit；验证证据由当前 ExecPlan 维护。
+
+### Authoring entry and edit sessions
+
+`ResourceMgr::Authoring()` returns its Engine-owned `AssetEditor`; Editor UI, CLI and automation share this entry without an Editor dependency in Engine.
+`Create` explicitly allocates a new persistent identity for a new path; `CreateAndSave` stages durable files before publishing. `RegisterDocument` records an
+existing document's declared GUID/type/child identities without loading its payload. Conflicts fail rather than manufacturing replacement identities.
+Handler Save receives a const exact snapshot and returns serialized bytes/dependencies plus any concrete Mesh sidecar; AssetEditor stages document, sidecar
+and database writes and restores exact prior bytes on failure. Multi-output import retains its explicit partial-output diagnostics; these operations do not
+promise crash-atomic transactions across arbitrary filesystem files.
+
+An edit session retains GUID, source snapshot, independent working candidate, child candidates and separate editing/published/generation versions. Supported
+payloads are cloned; publication clones the working candidate again so UI working pointers stay stable and never alias published current. Atlas children are
+cloned and rebound with their original GUID/local identities. GPU import-setting editors may have snapshot-only sessions and use the existing reimport path.
+`Save(session)` stages durable output before committing the candidate; failure retains old current/children/files/edit state. `Save(Guid)` saves the already
+published current. A failed save cannot undo edits that were successfully published earlier. Undo restores editing revision while published revision advances
+on each successful replacement. Editor callbacks ignore their own session's publishing notification and use GUID/session/exact snapshots, not Asset wrappers.
+
+### Non-asset resource owners
+
+Generated default textures/materials, fullscreen meshes and default Font belong to `RenderDefaults`, owned by EngineRuntime. Clouds, Editor icons/billboards,
+preview targets, Font atlas and procedural component resources retain their concrete feature/service/component owners. They are not registered under synthetic
+URIs or inserted into a replacement runtime pool. Generated audio playback passes an owned AudioClip to `Audio::Play`; voices retain their source independently.
+A procedural object that needs persistent GUID identity uses authoring Create/Save. See [runtime lifecycle](runtime-lifecycle.md) and [native SDK](native-sdk.md).
 
 ## Synchronous import result
 
-`ResourceMgr::ImportResource()` runs synchronously and returns the first runtime object for which asset creation succeeded.
-A null result means no registered output (including unsupported/missing input, an invalid destination, duplicate input, or importer failure).
-This API does not distinguish those null-result causes or expose partial sub-asset failure details. Editor batch progress uses this
-result for file-level success/failure; it does not infer success merely from returning normally. Single-file import may still stall the
-main thread; Editor queue preparation/yielding only gives drawing opportunities between files.
+`AssetEditor::Import()` runs on the owner thread and returns the first successfully created runtime object, or null for unsupported/missing/duplicate input,
+invalid destination or importer failure. It does not distinguish all null-result causes or certify complete multi-output success. `ImportAsync` copies its
+setting and queues the same synchronous authoring work/callback in ResourceMgr `_sync_tasks` on the owner; it is not the worker runtime-load pipeline. Editor batch preparation yields between files,
+not inside a single importer call.
 
 ## Asset domains and paths
 
@@ -235,17 +327,16 @@ project://
 路径转换应通过现有 ResourceMgr/path API。
 
 `ResourceMgrInitConfig` 显式指定 Engine、Editor、Project、数据库和缓存根，并控制 project/editor domain 挂载及只读状态。
-不挂载 project 时，ResourceMgr 不加入 project domain，`project://` URI 的 native resolver 返回失败；无缓存根时不会创建 DDC。
+不挂载 project 时，ResourceMgr 不加入 project domain，`project://` URI 的 native resolver 返回失败；CPU-only、只读或无缓存根时不会创建 DDC。
 `Initialize(bool)` 保留兼容语义，并从当前 ProjectManager 工程推导 project/cache 配置；独立基础宿主使用显式配置重载，不要求打开工程。
 `FileManager::SetCurPath` 只更新 FileManager 内部的相对路径基准，不改变进程 CWD。
 显式配置会验证 Engine 根及数据库、已启用的 Editor 根及数据库；DDC 目录创建异常返回初始化错误并包含 cache root，交给 EngineRuntime 回滚。
 兼容重载保留旧的缺失数据库容忍语义，以免改变已有 metadata-only fixtures。
 
-对于先以 base mode 启动、随后在同一进程挂载工程的场景，`ResourceMgr::MountProject(const ResourceMgrProjectMountConfig &)` 在保留已挂载 `engine://`、`editor://` 域的前提下追加 `kProject` 域、创建工程 DDC、加载工程 `AssetDatabase` 并清理孤立缓存；若挂载失败或工程加载回滚，`ResourceMgr::UnmountProject(fallback_cache_root)` 等待 `_task_group`、停止目录监视、仅移除 `project://` 资产/子资产/runtime resource 与 `AssetRegistry` 槽位、恢复回退缓存并保留内置域继续运行。
+对于先以 base mode 启动、随后在同一进程挂载工程的场景，`ResourceMgr::MountProject(const ResourceMgrProjectMountConfig &)` 在保留已挂载 `engine://`、`editor://` 域的前提下追加 `kProject` 域、创建工程 DDC、加载工程 `AssetDatabase` 并清理孤立缓存；若挂载失败或工程加载回滚，`ResourceMgr::UnmountProject(fallback_cache_root)` 排空 owner queue、停止目录监视、仅移除 `project://` 资产/子资产与 `AssetRegistry` 槽位、恢复回退缓存并保留内置域继续运行。
 
-`AssetPath` aliases UTF-8 `String`; `SystemPath` aliases native `Path`. ResourceMgr's URI-to-GUID
-lookup table and runtime resource pool use UTF-8 keys. Runtime pool keys also include raw runtime IDs;
-encoding those IDs does not add a URI scheme or otherwise change their identity.
+Logical URI APIs use UTF-8 `String`; `SystemPath` aliases native `Path`. Catalog derives URI-to-GUID lookup from its records; runtime current is keyed
+by Registry identity rather than a second URI owning cache.
 
 `TryNormalizeAssetUri` validates bounded UTF-8 and rejects embedded NUL, native paths and mount-root
 traversal. `TryResolveAssetUri` resolves a logical URI to native `Path`; additional separators after the
@@ -253,24 +344,19 @@ scheme cannot turn its relative suffix into an absolute native path. `GetResSysP
 also decodes absolute UTF-8 source references read from asset documents. `GetAssetUri(Path)` performs
 the reverse mount lookup; filesystem locations are not passed through the logical URI normalizer.
 
-Asset and ResourceMgr logical URI APIs use UTF-8 only. Asset constructors accept `StringView` and reject
-malformed encoding/NUL; there are no wide constructors or `AssetPathWide` adapter. Load/Get/Create/Move,
-resource pool IDs and import settings use UTF-8 directly. Raw runtime IDs retain their
-identity; asset registration uses the explicit runtime domain for such IDs. Runtime pool insertion
-validates encoding; lookup does not repeatedly encode an already UTF-8 key.
+ResourceMgr/AssetEditor logical URI APIs use UTF-8. Catalog/path validation rejects malformed encoding and embedded NUL. Load/Create/Move and import
+settings use UTF-8 directly; native filesystem calls use `Path`. No legacy Asset constructor or runtime-ID registry remains.
 
-AssetBrowser and ResourceBrowser apply their own directory, type, name and path predicates while iterating the asset database.
-Native clients migrating from `ISearchFilter` / `ResourceMgr::GetAssets` can use `GetAsset(uri)` for an exact URI lookup,
-or iterate `Begin()` to `End()` on the owning thread for a filtered scan, including through a const `ResourceMgr`.
-The former directory predicate matched the immediate parent, the path predicate compared full asset paths, and the filename predicate matched prefixes of the filename stem.
-Clients that linked the removed method must rebuild after migrating.
+AssetBrowser、ResourceBrowser、picker 和 Automation 用 `Database().Query(AssetQuery)` 返回的元数据副本过滤列表；
+query 支持 domain、type 及 URI prefix，调用者按需要排除子记录。旧 `Begin/End` metadata 枚举、`ISearchFilter/GetAssets` 已删除。
+精确 metadata 查询用 `Database().Find(guid/uri)`；runtime 对象通过 typed Handle/Load/GetRef 获取。resident 遍历使用 Registry `QueryResident` 的轻量条目，
+确需对象时才 Resolve；没有旧 Asset adapter 或 ResourceBegin/ResourceEnd pool 枚举。
 
-Asset handler contexts use UTF-8 `_asset_path` and native `Path` for `_system_path` and cooked payloads.
+Asset handler contexts borrow an immutable `_record` with UTF-8 URI and use native `Path` for `_system_path` and cooked payloads.
 Mount roots/databases, import source/destination and external loader arguments are native `Path`.
-Asset `_external_asset_path` is a UTF-8 serialized source reference (URI, source filename or absolute
-source path); resolve/decode it before filesystem access. Serialized field names, versions and GUIDs
-are unchanged. ResourceMgr `GetAssetPath` and `GuidToAssetPath` return references to stored UTF-8
-URIs (or a stable empty string), never converted temporaries.
+`AssetRecord::_source_reference` is a UTF-8 source reference (URI, source filename or absolute
+source path); resolve/decode it before filesystem access. Existing serialized source field names, versions and GUIDs
+are unchanged. ResourceMgr `GetAssetPath` and `GuidToAssetPath` return UTF-8 values; a child GUID resolves to its owner URI.
 
 FileManager has one native `Path` API family; text read/write uses UTF-8 `String` and binary operations
 retain their byte contracts. Wide-path forwarding overloads, locale-dependent wide text streams and
@@ -278,13 +364,8 @@ duplicate wide current-path caches have been removed. `PathUtils::FromUtf8/ToUtf
 throwing forms of the existing Try conversions for internal paths; use the Try forms for recoverable
 input validation. Window titles likewise use UTF-8, with UTF-16 conversion at Win32/DX12 calls.
 
-UTF-8 GetAsset first recognizes an exact registered key, including established legacy runtime keys;
-only an unregistered input goes through strict URI normalization. Strict parsing must not make a
-previously registered GUID's own canonical key unresolvable.
-
-Rename/move update URI and pool indices without unregistering the AssetRegistry slot. A path change
-therefore retains the runtime snapshot, generation, revision and dependency links. RegisterAsset
-rejects a URI already owned by another GUID rather than silently overwriting its lookup entry.
+Rename/Move update Catalog URI/source metadata without unregistering the Registry slot, retaining generation, published revision and exact current.
+A URI already owned by another GUID is rejected.
 
 不要在 subsystem 中重复拼接 engine/editor/project system paths。
 
@@ -330,7 +411,15 @@ cache raw pointer forever
 
 ## Dependencies
 
-`AssetRegistry` 存储 dependency/dependent 信息。
+Catalog 存储 dependency/dependent 元数据以及 `kUnknown/kError/kComplete` 状态；header-only/partial coverage 保持 Unknown，
+不能把空列表解释为 complete。错误保留已知依赖和诊断。`GetAssetDependencies` 对 Scene/Prefab 可读取 typed document 并补全；
+其他未实现 typed coverage 的类型继续返回 Unknown。Script source analysis 结果沿现有保存/加载路径提交。
+`CommitAssetDependencies` 先更新 Catalog，再更新 Registry runtime links；metadata reverse edges 由 Catalog 派生。
+
+`AssetReferences` 是 Scene/Prefab 唯一 typed field 提取实现，包括 header flags、HUD、Prefab、Mesh/Material、Script asset overrides 等，
+保留每个 origin 且忽略 entity/provenance GUID。Catalog 查询和 CPU Build 都调用它；Build 对重复 GUID 的不同 origin 保留诊断证据。
+Build 在显式项目 roots 下构造局部 Catalog/Storage，Register 同一记录和子资产/alias，再通过 Query/Find 求闭包；
+不依赖当前打开的 ResourceMgr，不持有平行 identity map，不加载 runtime Object 或调用 GPU。
 
 `EAssetDependencyType` 的公开/反射枚举仅为 `kRuntime`（0）、`kBuild`（1）、`kBuildAndRuntime`（2）。
 旧名称 `kHard`、`kSoft`、`kEditorOnly` 历史上全部映射为 0，不代表三种不同依赖策略。
@@ -345,17 +434,18 @@ cache raw pointer forever
 CPU-only build graph extraction also covers game UI assets:
 
 - `SceneAssetDocument._game_ui_asset_guid` is a runtime-required reference from the scene to its HUD widget asset.
-- `WidgetAsset` trees are walked as self-describing JSON. `Image._texture_guid` (and any future serialized
-  brush `_texture_guid`) becomes a runtime reference with an origin such as
-  `Root/RootCanvas/HealthBar._texture_guid`.
+- Runtime preparation and the CPU-only build collector share immutable Widget JSON extraction. `Image._texture_guid` and active ProgressBar
+  `_background._texture_guid` / `_fill._texture_guid` are Required, with origins such as `Root/RootCanvas/HealthBar._fill._texture_guid`.
+  ProgressBar color/none/default-color brushes and unrelated style brushes do not add texture preparation/package edges from those fields.
 - Per-element `UIElement._guid` is instance identity and must never be collected as an asset reference.
 - Missing referenced textures produce the existing `MISSING_GUID` diagnostic with the field-origin chain.
 
 ## Sub-assets
 
-ResourceMgr 支持 sub-asset register/unregister。
-
-任何 sub-asset identity 改动都需要检查 owner asset GUID 和 reload 后 identity 稳定性。
+Catalog 子记录以 GUID 和 `{owner_guid, local_id}` 定位，URI 为空；Children 和 aliases 是派生索引，Query 的 URI prefix 按 owner URI 匹配。
+子记录加载与 metadata 查询分离，项目域卸载或父记录注销/删除时一并清理相应 payload 或身份。
+`ExtractMeshSubAssets` / `ExtractSpriteAtlasSubAssets` 是 Catalog/Build 共用的纯 CPU 身份提取；Mesh canonical local ID、legacy slot aliases
+及 source texture build inputs 在此生成，Atlas 使用文档中既有 Sprite GUID，禁止猜测身份。任何 identity 改动都需检查 owner 和 reload 稳定性。
 
 ## Authoring-created assets
 
@@ -370,16 +460,10 @@ widget GUID and reuse the scene-owned instance. Player resource deployment exclu
 Creation preserves and validates a template's existing project settings seed through the current settings loader; only an absent seed receives
 defaults. Descriptor renaming retains the newly saved descriptor when its Windows file identity matches the source template descriptor.
 
-普通 Editor GUI/自动化资产创建统一使用 `ResourceMgr::CreateAndSaveAsset`，项目路径/可写/设备名/别名与冲突检查、候选保存、索引提交和发布由资产层组织。
-`RegisterAssetDocument` 原地登记既有文档并保留 header GUID，路径/类型/GUID 冲突在发布前拒绝；不会通过冲突自动生成另一份身份。
-WidgetAuthoring 仅保留 Widget body 构造、控件树验证与内容幂等策略，调用相同通用入口；没有自己的持久化或发布路径，也不自动添加 profile 根。
-低层 `CreateAsset` 保留内存注册/延迟保存兼容语义；普通创作入口不再依赖它来模拟持久化成功。
-
-handler 共用的 `SaveAssetDocument` 和项目索引 `SaveAssetDB` 经 `SaveAssetArchiveAtomically` 完整写入同目录临时文件，成功后替换目标。
-handler context 仍指向真实文档路径，避免改变 Mesh identity 或相对 sidecar 的解析。单文件失败保留旧字节，revision/依赖仅在成功保存后更新。
-`SaveAllUnsavedAssets` 返回 bool，失败保留队列供重试；`UnRegisterAsset` 同时移除 pending 指针和资源/子资产索引。
-单输出图片/音频导入在 metadata 就绪后复用候选提交；多输出 Mesh 等仍按原批次补齐交叉引用，再走共同保存接口并传播失败。
-这些保证不等于文档、索引、来源 sidecar、派生 artifact 或既有多输出覆盖之间的全事务。
+普通 Editor GUI/自动化创建统一调用 `ResourceMgr::Authoring().CreateAndSave`；路径/可写域/冲突检查、保存和候选发布由 Engine authoring 层组织。
+`RegisterDocument` 保留现有 header GUID，纯 metadata 登记后需显式 Load 才有 runtime payload。WidgetAuthoring 只负责 body 构造、控件树验证和内容幂等，
+不维护独立持久化或发布路径，也不自动添加 Build profile roots。`SaveAllUnsaved` 返回失败供调用方重试；`SaveAllDirty` 使用 Catalog edit state。
+单文件写入仍通过同目录临时文件/原子替换 helper；handler 的 const Save 不直接修改已发布 Object 或源文件。
 
 `AutomationContentService` 创建 ScriptAsset、Sprite、Material 和 Prefab 文档时同样调用通用创建保存入口。Batch mode 的 `ResourceMgr::Finalize`
 不会保存 asset DB，因此 authoring 路径必须显式持久化；否则新资产在重启 Editor 后只能靠路径重新发现，GUID 引用
@@ -395,8 +479,9 @@ Script defaults are declared in Lua typed variables (`Widget("project://...")`, 
 `AnalyzeScriptDeclarations` is shared by source import/load/save, the existing ScriptComponent Inspector, collection and static package verification.
 It does not execute Lua. Inspector synchronization also uses static defaults; normal runtime prototype execution retains its lifecycle.
 
-The Script handler derives Runtime edges from source and projects them into `Header.Dependencies`. Previous Build responsibilities remain intact;
-a source-removed runtime use of BuildAndRuntime becomes Build. The runtime dependency cache has no authoring setter. Save failure retains the previous cache,
+Runtime loading derives Script Runtime edges from worker-read source declarations and resolves them on the owner; handler Save projects source-derived edges into
+`Header.Dependencies`. Previous Build responsibilities remain intact;
+a source-removed runtime use of BuildAndRuntime becomes Build. Derived dependencies are committed through Catalog and Registry rather than a second ScriptAsset dependency cache. Save failure retains the previous metadata,
 registry publication and document. Load/reload publish freshly derived edges rather than overwriting them with stale Header data.
 Collect and Verify resolve current source URI/GUID/type against their own asset/manifest indexes, including actual subasset owner membership.
 Type compatibility follows the reflected base-type chain consistently in factories, persistence, collection and verification (for example Mesh accepts SkeletonMesh).
@@ -424,6 +509,9 @@ stop new async work
 → release runtime resources
 → clear registry
 ```
+
+当前 `ReleaseRuntimeResources` 在 owner 上移除 watcher/reload listeners 和待reload状态，清 Registry、Catalog、authoring import settings、Storage/cache及FBX source-import cache。
+EngineRuntime 在此之前释放 RenderDefaults 和其他具体消费者。owner queue、watcher 与外部借用须在所属 runtime drain/shutdown 顺序中停止。
 
 如果未来 plugin 可以注册 importer/handler，卸载 plugin 前还必须先移除其 registry callbacks/handlers 和 outstanding jobs。
 
@@ -571,8 +659,9 @@ Player requires explicit `manifest_v1` mode and strictly validates the manifest 
 Developer-bin staging and the source benchmark fixture also use this entry. `AiluRuntimeSuite document-manifest` records document-v1 identities and
 file hashes for these mutable source fixtures; source shader compilation remains enabled. This development manifest is not a cooked release package.
 It lends the parsed manifest and its data root to `ResourceMgr` during synchronous initialization. Runtime asset registration and
-shader artifact setup consume the same validated records without reopening the JSON. Path-based `ConfigRuntimeManifest`
-remains available for standalone hosts and retains its runtime-fast read and validation behavior.
+shader artifact setup consume the same validated records without reopening the JSON. Standalone hosts set
+`ResourceMgrInitConfig::_runtime_manifest_path`; without a borrowed parsed manifest the loader retains runtime-fast validation.
+The former static `ConfigRuntimeManifest` entry is removed; Storage owns the instance manifest path and cooked locators.
 
 Packaged Player mode does not create an ImGui layer even with an ImGui-enabled shared Engine build. Backend initialization,
 presentation and texture bookkeeping check the actual ImGui context, keeping the embedded ImGui shader compilation and
@@ -590,11 +679,11 @@ the Recipe payload or invalidate the package manifest.
 ## Physics3D component documents and numeric fidelity
 
 Scene and Prefab physics use local component schema 0/1 rather than changing the scene format. `ScenePhysics3D.cpp` implements
-shared `CaptureFrom`/`ApplyTo` conversion and preflight validation. SceneAssetHandler and Prefab instantiation reject invalid physics
+shared `CaptureFrom`/`ApplyTo` conversion and preflight validation. Shared EntitySerializer preflight for Scene and Prefab instantiation rejects invalid physics
 before entity creation, with entity/GUID diagnostics; legacy source files are never rewritten during load. Explicit Scene captures
 and Prefab saves write schema 1. Full field/default/trigger compatibility rules are documented in [physics3d.md](physics3d.md).
-`SceneAssetHandler` respects ResourceMgr's existing CPU-only mode when constructing Scene, allowing the production loader to be used
-without renderer/GPU resources; ordinary Editor/Player construction still requests render resources.
+`SceneAssetHandler` reads/writes SceneAssetDocument only. CPU-only document loading constructs no Scene, ECS, scripts, physics world or graphics resources;
+SceneMgr explicitly prepares instance dependencies and creates an independent runtime Scene at the owner opening boundary.
 
 JsonArchive's file and string writers retain RapidJSON's default round-trip floating precision. Four-decimal truncation is not used:
 small valid collider dimensions and nondefault physical parameters must survive repeated saves. Typed scalar read failures include
@@ -607,8 +696,7 @@ Older files lacking the field retain an empty GUID; no name-based membership rep
 
 ## Hygiene consolidation (2026-12-02)
 
-`ResourceMgr::GetAsset(const Guid&)` looks up the existing asset map directly. It returns a borrowed pointer on the owning thread,
-with the same lifetime as URI lookup, and does not include transient runtime registrations without an asset document.
+Metadata-only callers use owner-thread Catalog Find/Query; current payloads resolve through Registry handles and exact Ref snapshots.
 Asset handlers and ResourceMgr share the private document loader, including custom `Deserialize` and exception-to-failure behavior.
 Binary artifact scalar/string primitives are shared privately within Assets; section layout, order, versions and successful bytes are unchanged.
 Animation clip importer version is independent from texture importer version and remains 2, preserving existing animation cache keys.
@@ -635,7 +723,7 @@ ordinary authored asset import retains its existing conversion/compression polic
 
 ## Animation editor publication consumers
 
-AssetEditor subscribes to publication only for AnimationClip, AnimationControllerAsset and BlendSpaceAsset. A successful Open caches the stable handle and publication revision; publication and the following legacy reload callback share that revision check. External edits may mark an asset dirty and still require synchronous cache refresh. Other asset editors retain their existing publication policy. Repeated Open of the same Asset is idempotent. Close, failed Open and destruction release the two subscriptions; per-open weak guards also invalidate callbacks already copied for dispatch.
+AssetEditor subscribes to publication only for AnimationClip, AnimationControllerAsset and BlendSpaceAsset. A successful Open caches the stable handle and publication revision; publication and the following legacy reload callback share that revision check. External edits may mark an asset dirty and still require synchronous cache refresh. Other asset editors retain their existing publication policy. Repeated Open of the same GUID is idempotent. Editors retain an AssetEditSession with an exact source snapshot and separate writable working copy; external publication replaces that session, never edits Registry current in place. Close, failed Open and destruction release the two subscriptions; per-open weak guards also invalidate callbacks already copied for dispatch.
 
 Clip PreviewMesh is a build dependency in newly saved headers. BuildAssetGraph corrects historical runtime-classified Clip preview header edges only when the document has a matching PreviewMesh build-input edge. Skeleton, SpriteFrames and other consumers keep independent runtime edges; actual runtime use still requires packaging. Collection does not rewrite historical documents.
 
@@ -693,3 +781,40 @@ Buffers retaining immutable CPU upload versions are replaced as GPU-write target
 new GPU results. Source vertex streams and valid previous-position history remain owned independently. Compute bindings are command-local.
 If readiness is lost after output selection, existing CPU skinning initializes that same selected backing before later Draw/BuildAS vertex
 binding capture. RenderGraph callbacks mutate this cache on the application recording path; backend workers consume immutable packets.
+
+
+## Scene document and instance boundary
+
+Persistent Scene headers keep their original GUID, URI and `Scene` / `Ailu::SceneManagement::Scene` type spelling. `FindAssetType` maps those names to
+SceneAssetDocument; `AssetTypeName` writes the existing full Scene name, including database and BuildGraph metadata. No second .almap file or GUID is created.
+Registry current owns only the published SceneAssetDocument. Its loader retains dependency metadata/Build closure without scheduling or pinning entity payloads.
+Scene documents can load in CPU-only mode; resolving a document never initializes runtime Scene state. Full runtime closure remains a package requirement.
+
+SceneMgr::PrepareAssets queues unique eager entity/HUD/Prefab requests through the existing AssetLoader, then waits through that coordinator. It validates
+all expected-type occurrences and rechecks batch canonical identity, exact version and active pins before creating entities. ResolvedAssetSet owns these
+transaction snapshots/bindings and real prepared embedded-material fallbacks; it has no global lookup, cache, independent count or worker mutation authority.
+Concrete Scene instances retain their successful preparation bundles, including resources referenced only by GUID. Sprite fields copy existing prepared bindings.
+EntitySerializer borrows the set and performs preflight, shell creation, common component restore and hierarchy commit without IO or new pin acquisition.
+Prefab instance GUID remap/override workflows remain in PrefabSystem; initial component restore is shared with eager Scene and subset instantiation.
+
+SceneMgr saves only its explicit editing instance through BuildSceneDocument and AssetEditor::SaveSceneDocument, with expected Catalog edit and document
+snapshot revisions. Saving publishes a fresh document version through the existing atomic file/commit transaction. Generic Save refuses dirty Scene documents
+because Registry current may still describe the last saved file. Play/temporary instances are separate owners; document publication does not replace active ECS.
+Safe explicit reopen checks dirty instance state, fully constructs its replacement before activation, and retains old render borrows until their recording join.
+These ownership changes do not implement entity streaming or distance/budget scheduling; eager loading remains the default.
+
+Prefab instantiation retains the prepared group through actual full-generation entity consumers in Scene's existing bundle collection. All entities in a group
+share the same Ref/binding controls; this is not another demand counter/cache. Refresh prepares actual+incoming fields before mutation, restores probes by
+borrowing that set, then replaces actual surviving consumers with the effective closure. Temporary probes retain no bundle. On partial Refresh failure only
+the latest conservative union remains, not an accumulated history. Actual destruction releases the consumer; detached or unpacked survivors remain owners.
+
+### Persisted Widget brush references
+
+The shared typed extractor retains known persisted style and ProgressBar brush Texture GUID fields in package closure even when their current brush type
+is Color, None or the default. These dormant fields are OptionalRuntime with their exact field origin; active texture-using brushes remain RuntimeRequired.
+Optional package closure does not trigger Required loader scheduling or add dependency residency pins. This preserves authored values across later brush-type
+edits without eagerly loading dormant textures. Build collection and runtime loading consume the same reference metadata with their distinct policies.
+
+The public Automation asset.save command captures a Scene through the existing SceneMgr::SaveScene boundary, after its permission and expected Catalog edit
+revision checks. It requires the matching manager-owned active authored instance in Edit mode; Play, Simulate, temporary and mismatched instances are refused.
+Generic dirty Scene-document Save remains rejected, so a stale Registry document cannot replace unsaved ECS edits. Non-Scene assets retain normal authoring Save.

@@ -1300,7 +1300,7 @@ namespace Ailu
             _validation_summary.clear();
             SetPreviewMode(false);
             DestroyPreview();
-            _source_snapshot = std::dynamic_pointer_cast<WidgetAsset>(GetAsset()->_p_obj);
+            _source_snapshot = std::dynamic_pointer_cast<WidgetAsset>(GetEditSession()->_working ? GetEditSession()->_working : GetEditSession()->_snapshot);
             _asset = _source_snapshot.get();
             _publication_lifetime = MakeRef<PublicationLifetime>();
             _publication_lifetime->_owner = this;
@@ -1309,11 +1309,11 @@ namespace Ailu
             {
                 const auto observation = lifetime.lock();
                 WidgetEditor *owner = observation == nullptr ? nullptr : observation->_owner;
-                if (owner == nullptr || owner->GetAsset() == nullptr)
+                if (owner == nullptr || !owner->HasAsset())
                 {
                     return;
                 }
-                const auto handle = ResourceMgr::Get().GetOrCreateAssetHandle<Object>(owner->GetAsset()->GetGuid());
+                const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(owner->GetAssetGuid());
                 if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
                 {
                     owner->RefreshPublishedAsset();
@@ -1378,8 +1378,8 @@ namespace Ailu
                 for (const String &diagnostic : diagnostics)
                     LOG_WARNING("WidgetEditor: {}", diagnostic);
             }
-            if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                GetAsset()->MarkModified();
+            if (HasAsset())
+                MarkAssetDirty();
         }
 
         void WidgetEditor::OnAssetSaved()
@@ -1393,24 +1393,8 @@ namespace Ailu
 
         void WidgetEditor::RefreshPublishedAsset()
         {
-            if (GetAsset() == nullptr || GetAssetObject<WidgetAsset>() == _asset)
-            {
-                return;
-            }
-            // Publication replaces the asset snapshot. Keep the on-disk baseline and selected identity while rebuilding isolated editor/preview copies.
-            const auto saved_root = _saved_root;
-            const Vector2f saved_size = _saved_design_size;
-            const Guid selected_guid = _selected_guid;
-            if (OnOpen())
-            {
-                _saved_root = saved_root;
-                _saved_design_size = saved_size;
-                if (auto *selected = WorkingRoot()->FindChildByGuid(selected_guid))
-                {
-                    SetSelectedElement(selected);
-                }
-                RefreshDirtyState();
-            }
+            if (HasAsset())
+                HandleAssetReloaded(GetAssetGuid());
         }
 
         void WidgetEditor::OnAssetReloaded()
@@ -1427,22 +1411,31 @@ namespace Ailu
             _validation_summary.clear();
             if (IsDetailValueDragActive())
             {
-                if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                    GetAsset()->MarkModified();
+                if (HasAsset())
+                    MarkAssetDirty();
                 RefreshDirtyState();
                 return;
             }
             if (IsWorkingTreeSaved())
             {
                 SyncRuntimeFromWorking();
-                if (GetAsset() != nullptr && GetAsset()->IsDirty())
-                    GetAsset()->RestoreRevision(GetAsset()->GetSavedRevision());
+                if (HasAsset() && IsDirty())
+                {
+                    // Undo restored the editor tree; publish that isolated working copy before acknowledging it as saved.
+                    if (!PublishChanges())
+                    {
+                        RefreshDirtyState();
+                        return;
+                    }
+                    ResourceMgr::Get().Authoring().RestoreRevision(GetAssetGuid(), EditState()._saved_revision);
+                    GetEditSession()->_edit_revision = EditState()._saved_revision;
+                }
             }
             else
             {
                 SyncRuntimeFromWorking();
-                if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-                    GetAsset()->MarkModified();
+                if (HasAsset())
+                    MarkAssetDirty();
             }
             RefreshDirtyState();
         }

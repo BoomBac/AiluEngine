@@ -14,9 +14,10 @@ namespace Ailu::Render
         _rtxdi_compute_shader =
                 ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/RTXDI/rtxdi.alasset");
         _rtxdi_pass = MakeScope<RTXDIPass>(_rtxdi_compute_shader);
-        _rtxdi_compute_shader->SetInt("_light_sample_count", static_cast<i32>(_light_sample_count));
-        _rtxdi_compute_shader->SetInt("_brdf_sample_count", static_cast<i32>(_brdf_sample_count));
-        _rtxdi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
+        const auto rtxdi_compute_shader_snapshot = _rtxdi_compute_shader.Get();
+        rtxdi_compute_shader_snapshot->SetInt("_light_sample_count", static_cast<i32>(_light_sample_count));
+        rtxdi_compute_shader_snapshot->SetInt("_brdf_sample_count", static_cast<i32>(_brdf_sample_count));
+        rtxdi_compute_shader_snapshot->SetBool("_enable_resampling", _enable_resampling);
     }
 
     bool RTXDI::SupportsView(const ResolvedRenderViewConfig &view_config) const
@@ -37,15 +38,17 @@ namespace Ailu::Render
         {
             if (_rtxdi_compute_shader)
             {
-                _rtxdi_compute_shader->SetInt("_light_sample_count", static_cast<i32>(_light_sample_count));
-                _rtxdi_compute_shader->SetInt("_brdf_sample_count", static_cast<i32>(_brdf_sample_count));
+                const auto rtxdi_compute_shader_snapshot = _rtxdi_compute_shader.Get();
+                rtxdi_compute_shader_snapshot->SetInt("_light_sample_count", static_cast<i32>(_light_sample_count));
+                rtxdi_compute_shader_snapshot->SetInt("_brdf_sample_count", static_cast<i32>(_brdf_sample_count));
             }
         }
         else if (prop.Name() == GET_MEMBER_NAME(_enable_resampling))
         {
             if (_rtxdi_compute_shader)
             {
-                _rtxdi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
+                const auto rtxdi_compute_shader_snapshot = _rtxdi_compute_shader.Get();
+                rtxdi_compute_shader_snapshot->SetBool("_enable_resampling", _enable_resampling);
             }
         }
     }
@@ -53,19 +56,21 @@ namespace Ailu::Render
 
     RTXDIPass::RTXDIPass(const AssetRef<ComputeShader> &shader) : _compute_shader(shader), RenderPass("RTXDIPass")
     {
-        _kernel_ray_gen = _compute_shader ? _compute_shader->FindKernel("RayGen") : kInvalidComputeShaderKernelId;
+        const auto compute_shader_snapshot = _compute_shader.Get();
+        _kernel_ray_gen = _compute_shader ? compute_shader_snapshot->FindKernel("RayGen") : kInvalidComputeShaderKernelId;
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kAfterTransparent) - 5u);
         _scene_rt_proxy = MakeScope<SceneRayTracingProxy>();
 
         if (_compute_shader)
         {
-            _compute_shader->SetInts("_PickPixel", {0, 0});
-            _compute_shader->SetInt("_debug_hit_box_idx", 0);
-            _compute_shader->SetBool("_show_debug", false);
-            _compute_shader->SetBool("_enable_ris", true);
-            _compute_shader->SetBool("_enable_resampling", true);
-            _compute_shader->SetInt("_prev_surface_buffer_idx", -1);
-            _compute_shader->SetInt("_curr_surface_buffer_idx", -1);
+            const auto compute_shader_snapshot = _compute_shader.Get();
+            compute_shader_snapshot->SetInts("_PickPixel", {0, 0});
+            compute_shader_snapshot->SetInt("_debug_hit_box_idx", 0);
+            compute_shader_snapshot->SetBool("_show_debug", false);
+            compute_shader_snapshot->SetBool("_enable_ris", true);
+            compute_shader_snapshot->SetBool("_enable_resampling", true);
+            compute_shader_snapshot->SetInt("_prev_surface_buffer_idx", -1);
+            compute_shader_snapshot->SetInt("_curr_surface_buffer_idx", -1);
         }
     }
 
@@ -89,8 +94,9 @@ namespace Ailu::Render
         GPUBuffer *prev_reservoir = _use_reservoir_a ? _reservoir_b.get() : _reservoir_a.get();
         GPUBuffer *curr_reservoir = _use_reservoir_a ? _reservoir_a.get() : _reservoir_b.get();
 
-        _compute_shader->SetInt("_curr_reservoir_buffer_handle", _use_reservoir_a ? _reservoir_a->GetBindlessUAVIndex() : _reservoir_b->GetBindlessUAVIndex());
-        _compute_shader->SetInt("_prev_reservoir_buffer_handle", _use_reservoir_a ? _reservoir_b->GetBindlessUAVIndex() : _reservoir_a->GetBindlessUAVIndex());
+        const auto compute_shader_snapshot = _compute_shader.Get();
+        compute_shader_snapshot->SetInt("_curr_reservoir_buffer_handle", _use_reservoir_a ? _reservoir_a->GetBindlessUAVIndex() : _reservoir_b->GetBindlessUAVIndex());
+        compute_shader_snapshot->SetInt("_prev_reservoir_buffer_handle", _use_reservoir_a ? _reservoir_b->GetBindlessUAVIndex() : _reservoir_a->GetBindlessUAVIndex());
 
         graph.AddPass("RTXDI", RDG::PassDesc(RDG::EPassType::kCompute), [&, this](RDG::RenderGraphBuilder &builder)
         {
@@ -110,30 +116,31 @@ namespace Ailu::Render
         },
         [this, light_data](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
+            const auto compute_shader_snapshot = _compute_shader.Get();
             auto *output = graph.Resolve<Texture>(_output_handle);
             if (output == nullptr)
                 return;
 
             const u16 width = static_cast<u16>(data._view._width);
             const u16 height = static_cast<u16>(data._view._height);
-            auto [dispatch_x, dispatch_y, dispatch_z] = _compute_shader->CalculateDispatchNum(_kernel_ray_gen, width, height, 1);
+            auto [dispatch_x, dispatch_y, dispatch_z] = compute_shader_snapshot->CalculateDispatchNum(_kernel_ray_gen, width, height, 1);
 
-            _compute_shader->SetTexture(_kernel_ray_gen, "_GBuffer0",
+            compute_shader_snapshot->SetTexture(_kernel_ray_gen, "_GBuffer0",
                                         graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
-            _compute_shader->SetTexture(_kernel_ray_gen, "_GBuffer1",
+            compute_shader_snapshot->SetTexture(_kernel_ray_gen, "_GBuffer1",
                                         graph.Resolve<Texture>(data._rg_handles._gbuffers[1]));
-            _compute_shader->SetTexture(_kernel_ray_gen, "_GBuffer2",
+            compute_shader_snapshot->SetTexture(_kernel_ray_gen, "_GBuffer2",
                                         graph.Resolve<Texture>(data._rg_handles._gbuffers[2]));
-            _compute_shader->SetTexture(_kernel_ray_gen, "_GBuffer3",
+            compute_shader_snapshot->SetTexture(_kernel_ray_gen, "_GBuffer3",
                                         graph.Resolve<Texture>(data._rg_handles._gbuffers[3]));
-            _compute_shader->SetTexture(_kernel_ray_gen, "_CameraDepthTexture",
+            compute_shader_snapshot->SetTexture(_kernel_ray_gen, "_CameraDepthTexture",
                                         graph.Resolve<Texture>(data._rg_handles._depth_tex));
-            _compute_shader->SetTexture(_kernel_ray_gen, "_GI_Texture", output);
-            _compute_shader->SetBuffer(_kernel_ray_gen, "_UnifiedLights", light_data);
-            _compute_shader->SetInt("_light_count", static_cast<i32>(_scene_rt_proxy->GetUnifiedLightCount()));
-            _compute_shader->SetInts("_GI_TileOffset", {0, 0});
-            _compute_shader->SetInts("_GI_TileSize", {static_cast<i32>(data._view._width), static_cast<i32>(data._view._height)});
-            cmd->Dispatch(_compute_shader.get(), _kernel_ray_gen, dispatch_x, dispatch_y, dispatch_z);
+            compute_shader_snapshot->SetTexture(_kernel_ray_gen, "_GI_Texture", output);
+            compute_shader_snapshot->SetBuffer(_kernel_ray_gen, "_UnifiedLights", light_data);
+            compute_shader_snapshot->SetInt("_light_count", static_cast<i32>(_scene_rt_proxy->GetUnifiedLightCount()));
+            compute_shader_snapshot->SetInts("_GI_TileOffset", {0, 0});
+            compute_shader_snapshot->SetInts("_GI_TileSize", {static_cast<i32>(data._view._width), static_cast<i32>(data._view._height)});
+            cmd->Dispatch(compute_shader_snapshot.get(), _kernel_ray_gen, dispatch_x, dispatch_y, dispatch_z);
         });
 
         graph.AddPass("RTXDI Composite", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)

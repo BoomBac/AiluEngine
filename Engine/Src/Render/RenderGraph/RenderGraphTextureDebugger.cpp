@@ -1,4 +1,7 @@
 #include "pch.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Render/RenderDefaults.h"
 #include "RenderGraphTextureDebugger.h"
 
 #include "Framework/Common/ResourceMgr.h"
@@ -18,6 +21,20 @@
 
 namespace Ailu::Render
 {
+    RenderGraphTextureDebugger::RenderGraphTextureDebugger()
+    {
+        auto *resources = ResourceMgr::TryGet();
+        if (resources != nullptr)
+        {
+            const auto record = resources->Database().Find(StringView("engine://Shaders/hlsl/blit_volume.alasset"));
+            if (record)
+            {
+                resources->LoadSnapshot<Shader>(record->_guid);
+                _debug_texture_volume_plane_shader_handle = resources->GetAssetHandle<Shader>(record->_guid);
+            }
+        }
+    }
+
     namespace
     {
         void ConfigurePreviewSource(Material &material, RHI::EPixelFormat format)
@@ -358,7 +375,7 @@ namespace Ailu::Render
             return;
         }
 
-        auto *base_blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+        auto *base_blit_material = Application::Get().GetRenderDefaults()->BlitMaterial().get();
         if (base_blit_material == nullptr)
         {
             std::lock_guard lock(_debug_texture_preview_mutex);
@@ -510,15 +527,12 @@ namespace Ailu::Render
                 target._is_linear = true;
                 preview = RenderTexture::Create(target, "RenderGraphVolumePlanePreview");
             }
-            if (!_debug_texture_volume_plane_shader)
+            // Owner construction prepared the canonical handle. Recording only borrows this exact published version.
+            const auto shader = _debug_texture_volume_plane_shader_handle.ResolveMutableSnapshot();
+            if (!_debug_texture_volume_plane_material && shader)
             {
-                // The asset cache owns one shader identity across Renderer/Debugger lifetimes; shader IDs share the existing bounded PSO hash.
-                _debug_texture_volume_plane_shader = ResourceMgr::Get().GetRef<Shader>("Shaders/hlsl/blit_volume.alasset");
-                if (!_debug_texture_volume_plane_shader)
-                    _debug_texture_volume_plane_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/blit_volume.alasset");
+                _debug_texture_volume_plane_material = MakeRef<Material>(shader.get(), "Runtime/VolumePlanePreview");
             }
-            if (!_debug_texture_volume_plane_material && _debug_texture_volume_plane_shader)
-                _debug_texture_volume_plane_material = MakeRef<Material>(_debug_texture_volume_plane_shader.get(), "Runtime/VolumePlanePreview");
             auto material = _debug_texture_volume_plane_material ? _debug_texture_volume_plane_material->CreateInstance() : Ref<Material>{};
             const u16 pass = kind == EDebugTextureSampleKind::kFloat ? 0u : kind == EDebugTextureSampleKind::kUint ? 1u : 2u;
             if (!material || !material->IsReadyForDraw(pass)) { reject("3D plane shader variant is pending or unavailable"); return; }
@@ -632,7 +646,7 @@ namespace Ailu::Render
             AppendVolumePreview(graph, context, source_handle, source_desc, request_generation);
             return;
         }
-        Material *base_blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+        Material *base_blit_material = Application::Get().GetRenderDefaults()->BlitMaterial().get();
         if (base_blit_material == nullptr)
             return;
 

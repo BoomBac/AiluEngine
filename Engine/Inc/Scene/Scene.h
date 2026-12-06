@@ -20,6 +20,7 @@
 namespace Ailu
 {
     class ScriptSystem;
+    class SceneAssetDocument;
     class Physics3DRuntime;
     namespace ECS
     {
@@ -32,6 +33,7 @@ namespace Ailu
             f32 _indirect_lighting_intensity = 0.25f;
         };
         class ISceneCommand;
+        struct ResolvedAssetSet;
         struct SceneShutdownContext
         {
             ::Ailu::ScriptSystem *_scripts = nullptr;
@@ -57,6 +59,12 @@ namespace Ailu
             // Owner-thread rollback only: a newly created leaf, before any update/render can observe it.
             // Rejects extra components and pending deletion; never drains unrelated work.
             bool DiscardUnpublishedEntity(ECS::Entity entity);
+            // Owner stable point only: no systems execute until the complete group commits.
+            bool BeginEntityMutation();
+            void EndEntityMutation(bool commit);
+            void RollbackCreatedEntities(std::span<const ECS::Entity> entities);
+            void RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners = {});
+            bool HasUnsavedEdits() const { return _has_document_edits || _edit_revision != _saved_edit_revision; }
 
             // --- Hierarchy API (new) ---
             bool IsValidEntity(ECS::Entity entity) const;
@@ -81,6 +89,12 @@ namespace Ailu
             void MarkStructureChanged() { TouchStructure(); }
             // 供事务整体调整：整组只算一次 Edit Revision（方案第 21 节）。
             void SetEditRevision(u64 revision) { _edit_revision = revision; }
+            // Owner transaction rollback after identity/publication checks; render invalidation deliberately remains dirty.
+            void RestoreEditRevision(u64 revision, bool has_unsaved_edits)
+            {
+                _edit_revision = revision;
+                _has_document_edits = has_unsaved_edits;
+            }
 
             // --- Entity GUID identity API ---
             ECS::Entity FindEntity(const Guid &guid) const;
@@ -194,6 +208,22 @@ namespace Ailu
 
         private:
             bool _dirty = true;
+            bool _is_editing_instance = false;
+            bool _has_document_edits = false;
+            bool _entity_mutation_active = false;
+            bool _mutation_dirty = false;
+            bool _mutation_structure = false;
+            bool _mutation_old_dirty = false;
+            bool _mutation_old_tlas_dirty = false;
+            u64 _mutation_old_edit_revision = 0u;
+            u64 _mutation_old_structure_revision = 0u;
+            u64 _saved_edit_revision = 1u;
+            struct PreparedAssetOwner
+            {
+                ECS::Entity _entity = ECS::kInvalidEntity;
+                Ref<const ResolvedAssetSet> _assets;
+            };
+            Vector<PreparedAssetOwner> _prepared_assets;
             bool _fixed_updating = false;
             bool _lifetime_stopped = false;
             mutable std::shared_ptr<SceneLifetimeReference> _lifetime_reference;
@@ -247,6 +277,10 @@ namespace Ailu
             void MarkCurSceneDirty() { _p_current->MarkDirty(); };
             Ref<Scene> Create(String name);
             Ref<Scene> OpenScene(const String &scene_path);
+            static bool PrepareAssets(const SceneAssetDocument &document, ResolvedAssetSet &assets, String &error);
+            static Ref<Scene> InstantiateDocument(const SceneAssetDocument &document, bool create_render_resources, String *error = nullptr);
+            bool SaveScene(Scene &scene, String *error = nullptr);
+            bool SaveAllScenes();
             void OpenTemporaryScene(Ref<Scene> scene, const Guid &prefab_asset_guid = Guid::EmptyGuid(),
                                     ECS::Entity prefab_root_entity = ECS::kInvalidEntity);
             void CloseTemporaryScene();
@@ -272,12 +306,17 @@ namespace Ailu
             bool IsPlaying() const { return _is_playing; }
             bool IsSimulating() const { return _is_simulating; }
         private:
+            // Open scenes retain their editing instances and registered identities until ShutdownScenes; Play clones are not assets.
             Map<String, Ref<Scene>> _all_scene;
+            Map<String, AssetResidencyPin> _scene_asset_pins;
+            Map<String, Ref<const SceneAssetDocument>> _scene_documents;
+            Map<String, u64> _scene_document_revisions;
+            AssetResidencyPin _temporary_prefab_pin;
             u16 _scene_index = 0u;
             Scene *_p_current = nullptr;
-            Scene *_runtime_scene = nullptr;
+            Ref<Scene> _runtime_scene;
             Scene *_runtime_scene_src = nullptr;
-            Vector<Scene *> _retired_runtime_scenes;
+            Vector<Ref<Scene>> _retired_runtime_scenes;
             Ref<Scene> _temporary_scene;
             Scene *_scene_before_temporary = nullptr;
             Vector<Ref<Scene>> _retired_temporary_scenes;

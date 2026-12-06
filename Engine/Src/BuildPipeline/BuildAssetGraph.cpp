@@ -5,6 +5,8 @@
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/BlendSpace.h"
 #include "Assets/AssetDocument.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
 #include "Assets/PrefabAsset.h"
 #include "Audio/AudioClipDocument.h"
 #include "Framework/Common/FileManager.h"
@@ -45,23 +47,6 @@ namespace Ailu::Build
         constexpr u32 kBuildProfileVersion = 1u;
         constexpr u32 kBuildGraphVersion = 1u;
 
-        struct AssetRecord
-        {
-            Guid _guid = Guid::EmptyGuid();
-            EAssetDomain _domain = EAssetDomain::kProject;
-            String _type;
-            WString _logical_path;
-            WString _system_path;
-        };
-
-        struct SubAssetRecord
-        {
-            Guid _guid = Guid::EmptyGuid();
-            Guid _owner_guid = Guid::EmptyGuid();
-            String _type;
-            String _name;
-        };
-
         struct PendingAsset
         {
             Guid _guid = Guid::EmptyGuid();
@@ -69,8 +54,6 @@ namespace Ailu::Build
             Vector<String> _chain;
         };
 
-        using AssetTable = std::map<Guid, AssetRecord>;
-        using SubAssetTable = std::map<Guid, SubAssetRecord>;
 
         bool HasSuffix(const String &value, const String &suffix)
         {
@@ -89,13 +72,13 @@ namespace Ailu::Build
             return "unknown";
         }
 
-        String ReferenceKindName(EBuildReferenceKind kind)
+        String ReferenceKindName(EAssetReferenceKind kind)
         {
             switch (kind)
             {
-            case EBuildReferenceKind::kRuntimeRequired: return "runtime_required";
-            case EBuildReferenceKind::kBuildInput: return "build_input";
-            case EBuildReferenceKind::kOptionalRuntime: return "optional_runtime";
+            case EAssetReferenceKind::kRuntimeRequired: return "runtime_required";
+            case EAssetReferenceKind::kBuildInput: return "build_input";
+            case EAssetReferenceKind::kOptionalRuntime: return "optional_runtime";
             }
             return "unknown";
         }
@@ -330,8 +313,7 @@ namespace Ailu::Build
             return true;
         }
 
-        bool LoadAssetDatabase(const WString &database_path, EAssetDomain domain, const WString &asset_root,
-                               AssetTable &assets, BuildGraphResult &result)
+        bool LoadAssetDatabase(const WString &database_path, EAssetDomain domain, AssetDatabase &assets, BuildGraphResult &result)
         {
             JsonDocument document;
             if (!ReadJsonFile(database_path, document) || !document.IsObject() || !document.HasMember("assets") ||
@@ -371,17 +353,30 @@ namespace Ailu::Build
                                   "AssetDatabase entry belongs to a different asset domain");
                     continue;
                 }
-                const AssetRecord record{guid, domain, type, logical_path,
-                                         PathUtils::FormatFilePath((fs::path(asset_root) / fs::path(ToWChar(relative))).wstring())};
-                const auto existing = assets.find(guid);
-                if (existing != assets.end())
+                AssetRecord record;
+                record._guid = guid;
+                record._domain = domain;
+                record._uri = ToChar(logical_path);
+                record._name = ToChar(fs::path(logical_path).stem().wstring());
+                record._type = FindAssetType(type);
+                if (record._type == nullptr)
                 {
-                    if (existing->second._logical_path != record._logical_path || existing->second._type != record._type)
-                        AddDiagnostic(result, "DUPLICATE_GUID", EBuildDiagnosticSeverity::kError, guid, database_path, {},
-                                      "GUID is registered with different paths or types");
+                    AddDiagnostic(result, "UNSUPPORTED_TYPE", EBuildDiagnosticSeverity::kError, guid, database_path,
+                                  {record._uri}, "AssetDatabase type is not registered: " + type);
                     continue;
                 }
-                assets.emplace(guid, record);
+                const auto existing = assets.Find(guid);
+                if (existing && existing->_uri == record._uri && existing->_type == record._type)
+                {
+                    continue;
+                }
+                const AssetDatabaseResult registered = assets.Register(std::move(record));
+                if (!registered)
+                {
+                    const String code = existing ? "DUPLICATE_GUID" : "INVALID_ASSET_DB_ENTRY";
+                    AddDiagnostic(result, code, EBuildDiagnosticSeverity::kError, guid, database_path, {ToChar(logical_path)},
+                                  registered._code + ": " + registered._message);
+                }
             }
             return true;
         }
@@ -409,36 +404,45 @@ namespace Ailu::Build
         }
 
         void AddReference(BuildAssetNode &node, const Guid &guid, String origin,
-                          EBuildReferenceKind kind = EBuildReferenceKind::kRuntimeRequired)
+                          EAssetReferenceKind kind = EAssetReferenceKind::kRuntimeRequired)
         {
             if (guid.IsEmpty())
                 return;
-            node._references.push_back(BuildAssetReference{guid, Guid::EmptyGuid(), kind, std::move(origin)});
+            node._references.push_back(AssetReference{guid, Guid::EmptyGuid(), kind, std::move(origin),
+                kind == EAssetReferenceKind::kBuildInput ? EAssetDependencyType::kBuild : EAssetDependencyType::kRuntime});
         }
 
         void AddReference(BuildAssetNode &node, const String &guid, String origin,
-                          EBuildReferenceKind kind = EBuildReferenceKind::kRuntimeRequired)
+                          EAssetReferenceKind kind = EAssetReferenceKind::kRuntimeRequired)
         {
             AddReference(node, ParseGuid(guid), std::move(origin), kind);
         }
 
         void AddHeaderReferences(BuildAssetNode &node, const AssetDocumentHeader &header)
         {
+            // Scene/Prefab extraction already includes its header, preserving dependency flags without a second scan.
+            if (HasSuffix(node._type, "::Scene") || HasSuffix(node._type, "::PrefabAsset") || HasSuffix(node._type, "::PrefabAssetDocument"))
+            {
+                return;
+            }
             const bool script = HasSuffix(node._type, "::ScriptAsset");
             for (const auto &dependency : header._dependencies)
             {
                 // Script runtime edges are a cache. Latest source is authoritative, including removal of a former default.
-                if (script && dependency._type == EAssetDependencyType::kRuntime) continue;
+                if (dependency._guid.IsEmpty() || (script && dependency._type == EAssetDependencyType::kRuntime))
+                {
+                    continue;
+                }
                 const bool preview_mesh = HasSuffix(node._type, "::AnimationClip") &&
-                    std::any_of(node._references.begin(), node._references.end(), [&](const BuildAssetReference &reference)
+                    std::any_of(node._references.begin(), node._references.end(), [&](const AssetReference &reference)
                     {
                         return reference._guid == dependency._guid && reference._origin_field == "PreviewMesh" &&
-                               reference._kind == EBuildReferenceKind::kBuildInput;
+                               reference._kind == EAssetReferenceKind::kBuildInput;
                     });
-                // Correct legacy Clip headers only. Independent Skeleton/SpriteFrames/runtime consumers retain their own edges.
-                const auto kind = script || preview_mesh || dependency._type == EAssetDependencyType::kBuild
-                    ? EBuildReferenceKind::kBuildInput : EBuildReferenceKind::kRuntimeRequired;
-                AddReference(node, dependency._guid, "Header.Dependencies", kind);
+                const EAssetReferenceKind kind = script || preview_mesh || dependency._type == EAssetDependencyType::kBuild
+                    ? EAssetReferenceKind::kBuildInput : EAssetReferenceKind::kRuntimeRequired;
+                node._references.push_back({dependency._guid, Guid::EmptyGuid(), kind, "Header.Dependencies",
+                                            preview_mesh ? EAssetDependencyType::kBuild : dependency._type});
             }
         }
 
@@ -478,258 +482,28 @@ namespace Ailu::Build
             return !input.bad();
         }
 
-        void AddScriptPropertyReferences(BuildAssetNode &node, const Vector<ECS::ScriptPropertyData> &properties)
-        {
-            for (u32 index = 0u; index < properties.size(); ++index)
-            {
-                const auto &property = properties[index];
-                if (property._type == ECS::EScriptPropertyType::kAsset && !property._is_orphan && property._is_override)
-                    AddReference(node, property._guid_value, std::format("Entities[*].Script.Properties[{}]", index));
-            }
-        }
-
-        void CollectSceneEntityReferences(BuildAssetNode &node, const SceneEntityDocument &entity, u32 entity_index)
-        {
-            const String prefix = std::format("Entities[{}]", entity_index);
-            if (entity._has_script_component)
-            {
-                AddReference(node, entity._script_component._script_asset, prefix + ".Script.Asset");
-                AddScriptPropertyReferences(node, entity._script_component._properties);
-            }
-            if (entity._has_static_mesh_component)
-            {
-                AddReference(node, entity._static_mesh_component._mesh_guid, prefix + ".StaticMesh.Mesh");
-                for (u32 index = 0u; index < entity._static_mesh_component._material_guids.size(); ++index)
-                    AddReference(node, entity._static_mesh_component._material_guids[index],
-                                 std::format("{}.StaticMesh.Materials[{}]", prefix, index));
-            }
-            if (entity._has_skeleton_mesh_component)
-            {
-                AddReference(node, entity._skeleton_mesh_component._mesh_guid, prefix + ".SkeletonMesh.Mesh");
-                AddReference(node, entity._skeleton_mesh_component._anim_clip_guid, prefix + ".SkeletonMesh.AnimationClip");
-                for (u32 index = 0u; index < entity._skeleton_mesh_component._material_guids.size(); ++index)
-                    AddReference(node, entity._skeleton_mesh_component._material_guids[index],
-                                 std::format("{}.SkeletonMesh.Materials[{}]", prefix, index));
-            }
-            if (entity._has_animator_component)
-            {
-                AddReference(node, entity._animator_component._controller_guid, prefix + ".Animator.Controller");
-                AddReference(node, entity._animator_component._clip_guid, prefix + ".Animator.Clip");
-            }
-            if (entity._has_vfx_component)
-                AddReference(node, entity._vfx_component._asset_guid, prefix + ".Vfx.Asset");
-            if (entity._has_sprite_renderer_component)
-            {
-                AddReference(node, entity._sprite_renderer_component._sprite_guid, prefix + ".Sprite.Sprite");
-                AddReference(node, entity._sprite_renderer_component._material_guid, prefix + ".Sprite.Material");
-            }
-            if (entity._has_environment_component)
-            {
-                AddReference(node, entity._environment_component._texture_guid, prefix + ".Environment.Texture");
-                AddReference(node, entity._environment_component._background_texture_guid,
-                             prefix + ".Environment.BackgroundTexture");
-            }
-            if (entity._has_light_probe_group_component)
-                AddReference(node, entity._light_probe_group_component._baked_data_guid, prefix + ".LightProbeGroup.BakedData");
-        }
-
-        bool CollectSceneJsonReferences(BuildAssetNode &node, BuildGraphResult &result, const WString &system_path)
+        // Runtime preparation and package closure share typed Widget fields and their origin paths.
+        bool CollectWidgetJsonReferences(BuildAssetNode &node, BuildGraphResult &result, const WString &system_path)
         {
             JsonDocument document;
             if (!ReadJsonFile(system_path, document) || !document.IsObject())
                 return false;
-
-            auto add_guid_field = [&](const JsonValue &object, const char *field, const String &origin,
-                                      EBuildReferenceKind kind = EBuildReferenceKind::kRuntimeRequired)
+            rapidjson::StringBuffer buffer;
+            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+            document.Accept(writer);
+            auto extracted = ExtractAssetDocumentReferences(node._type, StringView(buffer.GetString(), buffer.GetSize()));
+            for (const auto &error : extracted._errors)
             {
-                if (object.IsObject() && object.HasMember(field) && object[field].IsString())
-                    AddReference(node, ParseGuid(String(object[field].GetString(), object[field].GetStringLength())),
-                                 origin, kind);
-            };
-            auto add_guid_array = [&](const JsonValue &object, const char *field, const String &origin)
-            {
-                if (!object.IsObject() || !object.HasMember(field) || !object[field].IsArray())
-                    return;
-                u32 index = 0u;
-                for (const auto &value : object[field].GetArray())
-                {
-                    if (value.IsString())
-                        AddReference(node, ParseGuid(String(value.GetString(), value.GetStringLength())),
-                                     std::format("{}[{}]", origin, index));
-                    ++index;
-                }
-            };
-
-            if (document.HasMember("_entities") && document["_entities"].IsArray())
-            {
-                u32 entity_index = 0u;
-                for (const auto &entity : document["_entities"].GetArray())
-                {
-                    if (!entity.IsObject())
-                    {
-                        ++entity_index;
-                        continue;
-                    }
-                    const String prefix = std::format("Entities[{}]", entity_index);
-                    if (entity.HasMember("_static_mesh_component") && entity["_static_mesh_component"].IsObject())
-                    {
-                        const auto &component = entity["_static_mesh_component"];
-                        add_guid_field(component, "_mesh_guid", prefix + ".StaticMesh.Mesh");
-                        add_guid_array(component, "_material_guids", prefix + ".StaticMesh.Materials");
-                    }
-                    if (entity.HasMember("_skeleton_mesh_component") && entity["_skeleton_mesh_component"].IsObject())
-                    {
-                        const auto &component = entity["_skeleton_mesh_component"];
-                        add_guid_field(component, "_mesh_guid", prefix + ".SkeletonMesh.Mesh");
-                        add_guid_field(component, "_anim_clip_guid", prefix + ".SkeletonMesh.AnimationClip");
-                        add_guid_array(component, "_material_guids", prefix + ".SkeletonMesh.Materials");
-                    }
-                    if (entity.HasMember("_animator_component") && entity["_animator_component"].IsObject())
-                    {
-                        const auto &component = entity["_animator_component"];
-                        add_guid_field(component, "_controller_guid", prefix + ".Animator.Controller");
-                        add_guid_field(component, "_clip_guid", prefix + ".Animator.Clip");
-                    }
-                    if (entity.HasMember("_sprite_renderer_component") && entity["_sprite_renderer_component"].IsObject())
-                    {
-                        const auto &component = entity["_sprite_renderer_component"];
-                        add_guid_field(component, "_sprite_guid", prefix + ".Sprite.Sprite");
-                        add_guid_field(component, "_material_guid", prefix + ".Sprite.Material");
-                    }
-                    if (entity.HasMember("_environment_component") && entity["_environment_component"].IsObject())
-                    {
-                        const auto &component = entity["_environment_component"];
-                        add_guid_field(component, "_texture_guid", prefix + ".Environment.Texture");
-                        add_guid_field(component, "_background_texture_guid", prefix + ".Environment.BackgroundTexture");
-                    }
-                    if (entity.HasMember("_light_probe_group_component") && entity["_light_probe_group_component"].IsObject())
-                        add_guid_field(entity["_light_probe_group_component"], "_baked_data_guid",
-                                       prefix + ".LightProbeGroup.BakedData");
-                    if (entity.HasMember("_script_component") && entity["_script_component"].IsObject())
-                    {
-                        const auto &component = entity["_script_component"];
-                        add_guid_field(component, "_script_asset", prefix + ".Script.Asset");
-                        if (component.HasMember("_properties") && component["_properties"].IsArray())
-                        {
-                            u32 property_index = 0u;
-                            for (const auto &property : component["_properties"].GetArray())
-                            {
-                                if (!property.IsObject() || (property.HasMember("_is_orphan") && property["_is_orphan"].IsBool() &&
-                                    property["_is_orphan"].GetBool()) || (property.HasMember("_is_override") && property["_is_override"].IsBool() &&
-                                    !property["_is_override"].GetBool())) { ++property_index; continue; }
-                                add_guid_field(property, "_guid_value",
-                                               std::format("{}.Script.Properties[{}]", prefix, property_index));
-                                ++property_index;
-                            }
-                        }
-                    }
-                    ++entity_index;
-                }
+                AddDiagnostic(result, "WIDGET_REFERENCE_INVALID", EBuildDiagnosticSeverity::kError, node._guid, system_path, {}, error);
             }
-            if (document.HasMember("_prefab_instances") && document["_prefab_instances"].IsArray())
-            {
-                u32 index = 0u;
-                for (const auto &instance : document["_prefab_instances"].GetArray())
-                {
-                    add_guid_field(instance, "_prefab_asset", std::format("PrefabInstances[{}].Prefab", index));
-                    ++index;
-                }
-            }
-            add_guid_field(document, "_game_ui_asset_guid", "GameUIAsset");
-            return true;
-        }
-
-        void CollectWidgetBrushReference(BuildAssetNode &node, const JsonValue &owner, const char *field, const String &path)
-        {
-            if (!owner.IsObject() || !owner.HasMember(field) || !owner[field].IsObject())
-            {
-                return;
-            }
-            const auto &brush = owner[field];
-            if (brush.HasMember("_texture_guid") && brush["_texture_guid"].IsString())
-            {
-                AddReference(node, ParseGuid(String(brush["_texture_guid"].GetString(), brush["_texture_guid"].GetStringLength())),
-                             path + "." + field + "._texture_guid");
-            }
-        }
-
-        void CollectWidgetStyleReferences(BuildAssetNode &node, const JsonValue &element, const String &path)
-        {
-            const String type = element.HasMember("_type_name") && element["_type_name"].IsString() ? element["_type_name"].GetString() : "";
-            if (type == "Ailu::UI::ProgressBar")
-            {
-                CollectWidgetBrushReference(node, element, "_fill", path);
-                CollectWidgetBrushReference(node, element, "_background", path);
-            }
-            if (!element.HasMember("_style_override") || !element["_style_override"].IsObject())
-            {
-                return;
-            }
-            const auto &style = element["_style_override"];
-            const String style_path = path + "._style_override";
-            // Persisted references are collected conservatively, even with an inactive override mask or nontexture brush type.
-            if (type == "Ailu::UI::Canvas" || type == "Ailu::UI::LinearBox" || type == "Ailu::UI::HorizontalBox" ||
-                type == "Ailu::UI::VerticalBox" || type == "Ailu::UI::Text" || type == "Ailu::UI::Image" || type == "Ailu::UI::Border")
-            {
-                CollectWidgetBrushReference(node, style, "_background", style_path);
-                CollectWidgetBrushReference(node, style, "_foreground", style_path);
-            }
-            else if (type == "Ailu::UI::Button")
-            {
-                for (const char *state : {"_normal", "_hovered", "_pressed", "_focused", "_disabled"})
-                {
-                    if (style.HasMember(state) && style[state].IsObject())
-                    {
-                        CollectWidgetBrushReference(node, style[state], "_background", style_path + "." + state);
-                    }
-                }
-            }
-        }
-
-        // Widget trees are self-describing JSON: every element carries _type_name, _name and _children.
-        // Only serialized resource fields are collected; the per-element _guid is identity, not a dependency.
-        void CollectWidgetElementReferences(BuildAssetNode &node, const JsonValue &element, const String &path)
-        {
-            if (!element.IsObject())
-                return;
-            if (element.HasMember("_texture_guid") && element["_texture_guid"].IsString())
-                AddReference(node, ParseGuid(String(element["_texture_guid"].GetString(),
-                                                      element["_texture_guid"].GetStringLength())),
-                             path + "._texture_guid");
-            CollectWidgetStyleReferences(node, element, path);
-            if (!element.HasMember("_children") || !element["_children"].IsArray())
-                return;
-            u32 index = 0u;
-            for (const auto &child : element["_children"].GetArray())
-            {
-                String child_path = std::format("{}/{}", path, index);
-                if (child.IsObject() && child.HasMember("_name") && child["_name"].IsString())
-                {
-                    const String child_name(child["_name"].GetString(), child["_name"].GetStringLength());
-                    if (!child_name.empty())
-                        child_path = std::format("{}/{}", path, child_name);
-                }
-                CollectWidgetElementReferences(node, child, child_path);
-                ++index;
-            }
-        }
-
-        bool CollectWidgetJsonReferences(BuildAssetNode &node, const WString &system_path)
-        {
-            JsonDocument document;
-            if (!ReadJsonFile(system_path, document) || !document.IsObject())
+            if (!extracted._errors.empty())
                 return false;
-            if (!document.HasMember("_root") || !document["_root"].IsObject())
-                return true;
-            const JsonValue &root = document["_root"];
-            String root_path = "Root";
-            if (root.HasMember("_name") && root["_name"].IsString())
+            for (auto &reference : extracted._references)
             {
-                const String root_name(root["_name"].GetString(), root["_name"].GetStringLength());
-                if (!root_name.empty())
-                    root_path += "/" + root_name;
+                // The existing build Header collector preserves its dependency flags and adds these exactly once.
+                if (reference._origin_field != "Header.Dependencies")
+                    node._references.emplace_back(std::move(reference));
             }
-            CollectWidgetElementReferences(node, root, root_path);
             return true;
         }
 
@@ -738,16 +512,19 @@ namespace Ailu::Build
             bool supported = true;
             if (HasSuffix(node._type, "::Scene"))
             {
-                if (!CollectSceneJsonReferences(node, result, system_path))
+                SceneAssetDocument document;
+                if (!LoadDocument(system_path, document))
+                {
                     return false;
+                }
+                node._references = ExtractSceneAssetReferences(document);
             }
             else if (HasSuffix(node._type, "::PrefabAsset") || HasSuffix(node._type, "::PrefabAssetDocument"))
             {
                 PrefabAssetDocument document;
                 if (!LoadDocument(system_path, document))
                     return false;
-                for (u32 index = 0u; index < document._entities.size(); ++index)
-                    CollectSceneEntityReferences(node, document._entities[index]._entity, index);
+                node._references = ExtractPrefabAssetReferences(document);
             }
             else if (HasSuffix(node._type, "::Material"))
             {
@@ -775,46 +552,39 @@ namespace Ailu::Build
                 MeshAssetDocument document;
                 if (!LoadDocument(system_path, document))
                     return false;
-                AddReference(node, document._skeleton, "Skeleton");
+                if (!document._skeleton.IsEmpty())
+                    AddReference(node, document._skeleton, "Skeleton");
+                else
+                    AddReference(node, document._import_setting._skeleton, "ImportSetting.Skeleton");
                 for (u32 index = 0u; index < document._materials.size(); ++index)
                     AddReference(node, document._materials[index], std::format("Materials[{}]", index));
-                std::set<String> embedded_material_ids;
-                for (const MeshEmbeddedMaterialDocument &document_material : document._embedded_materials)
+                const SubAssetExtraction sub_assets = ExtractMeshSubAssets(node._guid, document);
+                for (const String &error : sub_assets._errors)
                 {
-                    if (document_material._local_id.empty())
-                    {
-                        AddDiagnostic(result, "EMBEDDED_MATERIAL_MANIFEST_INVALID", EBuildDiagnosticSeverity::kError,
-                                      node._guid, system_path, {}, "Embedded material manifest contains an empty local id");
-                        continue;
-                    }
-                    if (!embedded_material_ids.emplace(document_material._local_id).second)
-                        continue;
+                    AddDiagnostic(result, "EMBEDDED_MATERIAL_MANIFEST_INVALID", EBuildDiagnosticSeverity::kError,
+                                      node._guid, system_path, {}, error);
+                }
+                for (const SubAssetMetadata &metadata : sub_assets._sub_assets)
+                {
                     BuildEmbeddedMaterial &embedded = node._embedded_materials.emplace_back();
-                    embedded._local_id = document_material._local_id;
-                    embedded._slot = document_material._slot;
-                    embedded._name = document_material._name;
-                    embedded._guid = Guid(std::format("{}:EmbeddedMaterial:{}", node._guid.ToString(), embedded._local_id));
-                    node._sub_asset_guids.emplace_back(embedded._guid);
-                    for (const auto slot : document_material._legacy_slots)
-                        node._sub_asset_guids.emplace_back(Guid(std::format("{}:EmbeddedMaterial:{}", node._guid.ToString(), slot)));
-                    if (document._material_identity_version == 0u && document_material._legacy_slots.empty())
-                        node._sub_asset_guids.emplace_back(Guid(std::format("{}:EmbeddedMaterial:{}", node._guid.ToString(),
-                                                                          document_material._slot)));
-                    for (const String &texture_path : document_material._texture_paths)
+                    embedded._local_id = metadata._local_id;
+                    embedded._slot = metadata._slot;
+                    embedded._name = metadata._name;
+                    embedded._guid = metadata._guid;
+                    node._sub_asset_guids.push_back(metadata._guid);
+                    node._sub_asset_guids.insert(node._sub_asset_guids.end(), metadata._legacy_aliases.begin(), metadata._legacy_aliases.end());
+                    for (const String &texture_path : metadata._source_inputs)
                     {
                         embedded._texture_paths.emplace_back(ToWChar(texture_path));
                         node._build_inputs.emplace_back(ToWChar(texture_path));
                     }
                 }
-                const bool has_empty_material_slot = std::any_of(document._materials.begin(), document._materials.end(),
-                                                                  [](const String &material_guid) { return material_guid.empty(); });
-                if (has_empty_material_slot && document._embedded_materials.empty())
+                if (sub_assets._missing_embedded_manifest)
                 {
                     const bool strict_manifest = result._profile._dynamic_reference_policy == "strict" ||
                                                  result._profile._configuration == "release";
                     AddDiagnostic(result, "EMBEDDED_MATERIAL_MANIFEST_MISSING",
-                                  strict_manifest ? EBuildDiagnosticSeverity::kError
-                                                  : EBuildDiagnosticSeverity::kWarning,
+                                  strict_manifest ? EBuildDiagnosticSeverity::kError : EBuildDiagnosticSeverity::kWarning,
                                   node._guid, system_path, {},
                                   "Mesh has embedded material slots but no persisted embedded material manifest");
                 }
@@ -832,20 +602,20 @@ namespace Ailu::Build
             }
             else if (HasSuffix(node._type, "::SpriteAtlas"))
             {
-                JsonDocument document;
-                if (!ReadJsonFile(system_path, document) || !document.IsObject())
-                    return false;
-                if (document.HasMember("_texture") && document["_texture"].IsString())
-                    AddReference(node, ParseGuid(String(document["_texture"].GetString(), document["_texture"].GetStringLength())),
-                                 "Texture");
-                if (document.HasMember("_sprites") && document["_sprites"].IsArray())
+                SpriteAtlasAssetDocument document;
+                if (!LoadDocument(system_path, document))
                 {
-                    for (const auto &sprite : document["_sprites"].GetArray())
-                    {
-                        if (sprite.IsObject() && sprite.HasMember("_guid") && sprite["_guid"].IsString())
-                            node._sub_asset_guids.emplace_back(ParseGuid(String(sprite["_guid"].GetString(),
-                                                                             sprite["_guid"].GetStringLength())));
-                    }
+                    return false;
+                }
+                AddReference(node, document._texture, "Texture");
+                const SubAssetExtraction sub_assets = ExtractSpriteAtlasSubAssets(node._guid, document);
+                for (const String &error : sub_assets._errors)
+                {
+                    AddDiagnostic(result, "SPRITE_ATLAS_MANIFEST_INVALID", EBuildDiagnosticSeverity::kError, node._guid, system_path, {}, error);
+                }
+                for (const SubAssetMetadata &metadata : sub_assets._sub_assets)
+                {
+                    node._sub_asset_guids.push_back(metadata._guid);
                 }
             }
             else if (HasSuffix(node._type, "::AnimationClip"))
@@ -854,14 +624,14 @@ namespace Ailu::Build
                 if (!ReadJsonFile(system_path, document) || !document.IsObject())
                     return false;
                 auto read_guid_field = [&](const char *field, const String &origin,
-                                           EBuildReferenceKind kind = EBuildReferenceKind::kRuntimeRequired)
+                                           EAssetReferenceKind kind = EAssetReferenceKind::kRuntimeRequired)
                 {
                     if (document.HasMember(field) && document[field].IsString())
                         AddReference(node, ParseGuid(String(document[field].GetString(), document[field].GetStringLength())),
                                      origin, kind);
                 };
                 read_guid_field("_skeleton", "Skeleton");
-                read_guid_field("_preview_mesh_guid", "PreviewMesh", EBuildReferenceKind::kBuildInput);
+                read_guid_field("_preview_mesh_guid", "PreviewMesh", EAssetReferenceKind::kBuildInput);
                 if (document.HasMember("_sprite_frames") && document["_sprite_frames"].IsArray())
                 {
                     u32 index = 0u;
@@ -969,7 +739,7 @@ namespace Ailu::Build
             }
             else if (HasSuffix(node._type, "::WidgetAsset") || HasSuffix(node._type, "::WidgetAssetDocument"))
             {
-                return CollectWidgetJsonReferences(node, system_path);
+                return CollectWidgetJsonReferences(node, result, system_path);
             }
             else if (HasSuffix(node._type, "::Skeleton") || HasSuffix(node._type, "::SkeletonAsset") ||
                      HasSuffix(node._type, "::InputActionAsset") ||
@@ -1197,88 +967,118 @@ namespace Ailu::Build
         if (!startup_scene_valid)
             return result;
 
-        AssetTable assets;
-        SubAssetTable sub_assets;
+        AssetDatabase assets;
+        AssetStorage storage;
         const WString engine_root = request._engine_asset_root;
+        const Path database_path = fs::path(project.LibraryDirectory()) / L"AssetDatabase.json";
+        String storage_error;
         if (!engine_root.empty())
-            LoadAssetDatabase(PathUtils::FormatFilePath((fs::path(engine_root) / L"assetdb.alasset").wstring()),
-                              EAssetDomain::kEngine, engine_root, assets, result);
-        LoadAssetDatabase(PathUtils::FormatFilePath((fs::path(project.LibraryDirectory()) / L"AssetDatabase.json").wstring()),
-                          EAssetDomain::kProject, project.AssetDirectory(), assets, result);
-
-        for (const auto &[owner_guid, record] : assets)
         {
-            if (HasSuffix(record._type, "::Mesh") || HasSuffix(record._type, "::SkeletonMesh"))
+            ResourceMgrInitConfig config;
+            config._engine_root = engine_root;
+            config._project_root = project.RootDirectory();
+            config._project_asset_root = project.AssetDirectory();
+            config._project_library_root = project.LibraryDirectory();
+            config._project_database_path = database_path;
+            config._mount_project = true;
+            config._mount_editor = false;
+            config._read_only = true;
+            config._cpu_only = true;
+            config._validate_builtin_roots = false;
+            if (!storage.Configure(config, storage_error))
             {
-                JsonDocument document;
-                if (!ReadJsonFile(record._system_path, document) || !document.IsObject() ||
-                    !document.HasMember("_embedded_materials") || !document["_embedded_materials"].IsArray())
-                    continue;
-                for (const auto &material : document["_embedded_materials"].GetArray())
+                AddDiagnostic(result, "ASSET_DB_MISSING", EBuildDiagnosticSeverity::kError, Guid::EmptyGuid(),
+                              request._project_file_path, {}, storage_error);
+                return result;
+            }
+            LoadAssetDatabase(PathUtils::FormatFilePath((fs::path(engine_root) / L"assetdb.alasset").wstring()),
+                              EAssetDomain::kEngine, assets, result);
+        }
+        else
+        {
+            ResourceMgrProjectMountConfig config;
+            config._project_root = project.RootDirectory();
+            config._project_asset_root = project.AssetDirectory();
+            config._project_library_root = project.LibraryDirectory();
+            config._project_database_path = database_path;
+            config._read_only = true;
+            if (!storage.MountProject(config, storage_error))
+            {
+                AddDiagnostic(result, "ASSET_DB_MISSING", EBuildDiagnosticSeverity::kError, Guid::EmptyGuid(),
+                              request._project_file_path, {}, storage_error);
+                return result;
+            }
+        }
+        LoadAssetDatabase(PathUtils::FormatFilePath(database_path.wstring()), EAssetDomain::kProject, assets, result);
+
+        for (const AssetRecord &record : assets.Query())
+        {
+            const Guid &owner_guid = record._guid;
+            const String type = AssetTypeName(record._type);
+            const WString system_path = storage.ResolvePath(record._uri).wstring();
+            SubAssetExtraction extracted;
+            if (HasSuffix(type, "::Mesh") || HasSuffix(type, "::SkeletonMesh"))
+            {
+                MeshAssetDocument document;
+                if (!LoadDocument(system_path, document))
                 {
-                    if (!material.IsObject() || !material.HasMember("_local_id") || !material["_local_id"].IsString())
-                        continue;
-                    const String local_id(material["_local_id"].GetString(), material["_local_id"].GetStringLength());
-                    if (local_id.empty())
-                        continue;
-                    const Guid sub_guid(std::format("{}:EmbeddedMaterial:{}", owner_guid.ToString(), local_id));
-                    const auto existing = sub_assets.find(sub_guid);
-                    if (existing != sub_assets.end() && existing->second._owner_guid != owner_guid)
-                        AddDiagnostic(result, "DUPLICATE_GUID", EBuildDiagnosticSeverity::kError, sub_guid,
-                                      record._system_path, {}, "Sub-asset GUID is owned by multiple assets");
-                    else
-                    {
-                        const String name = material.HasMember("_name") && material["_name"].IsString()
-                            ? String(material["_name"].GetString(), material["_name"].GetStringLength()) : String{};
-                        sub_assets.emplace(sub_guid, SubAssetRecord{sub_guid, owner_guid, "Material", name});
-                        Vector<u32> legacy_slots;
-                        if (material.HasMember("_legacy_slots") && material["_legacy_slots"].IsArray())
-                            for (const auto &slot : material["_legacy_slots"].GetArray())
-                                if (slot.IsUint() && slot.GetUint() <= 65535u) legacy_slots.emplace_back(slot.GetUint());
-                        const bool legacy_identity = !document.HasMember("_material_identity_version") ||
-                            !document["_material_identity_version"].IsUint() || document["_material_identity_version"].GetUint() == 0u;
-                        if (legacy_identity && legacy_slots.empty() && material.HasMember("_slot") && material["_slot"].IsUint())
-                            legacy_slots.emplace_back(material["_slot"].GetUint());
-                        for (const auto slot : legacy_slots)
-                        {
-                            const Guid alias(std::format("{}:EmbeddedMaterial:{}", owner_guid.ToString(), slot));
-                            sub_assets.emplace(alias, SubAssetRecord{alias, owner_guid, "Material", name});
-                        }
-                    }
+                    continue;
                 }
+                extracted = ExtractMeshSubAssets(owner_guid, document);
+            }
+            else if (HasSuffix(type, "::SpriteAtlas"))
+            {
+                SpriteAtlasAssetDocument document;
+                if (!LoadDocument(system_path, document))
+                {
+                    continue;
+                }
+                extracted = ExtractSpriteAtlasSubAssets(owner_guid, document);
+            }
+            else
+            {
                 continue;
             }
-            if (!HasSuffix(record._type, "::SpriteAtlas"))
-                continue;
-            JsonDocument document;
-            if (!ReadJsonFile(record._system_path, document) || !document.IsObject() ||
-                !document.HasMember("_sprites") || !document["_sprites"].IsArray())
-                continue;
-            for (const auto &sprite : document["_sprites"].GetArray())
+            // Invalid metadata is diagnosed when its owner enters the closure, as with the existing typed document checks.
+            for (const SubAssetMetadata &metadata : extracted._sub_assets)
             {
-                if (!sprite.IsObject() || !sprite.HasMember("_guid") || !sprite["_guid"].IsString())
-                    continue;
-                const Guid sub_guid(String(sprite["_guid"].GetString(), sprite["_guid"].GetStringLength()));
-                if (sub_guid.IsEmpty())
-                    continue;
-                const auto existing = sub_assets.find(sub_guid);
-                if (existing != sub_assets.end() && existing->second._owner_guid != owner_guid)
-                    AddDiagnostic(result, "DUPLICATE_GUID", EBuildDiagnosticSeverity::kError, sub_guid,
-                                  record._system_path, {}, "Sub-asset GUID is owned by multiple assets");
-                else
-                    sub_assets.emplace(sub_guid, SubAssetRecord{sub_guid, owner_guid, "Sprite", {}});
+                AssetRecord child;
+                child._guid = metadata._guid;
+                child._name = metadata._name;
+                child._type = FindAssetType(metadata._type);
+                child._domain = record._domain;
+                child._sub_asset = SubAssetLocation{owner_guid, metadata._local_id};
+                const auto existing = assets.Find(child._guid);
+                if (!existing || !existing->_sub_asset || existing->_sub_asset->_owner_guid != owner_guid ||
+                    existing->_sub_asset->_local_id != metadata._local_id || existing->_type != child._type)
+                {
+                    const AssetDatabaseResult registered = assets.Register(child);
+                    if (!registered)
+                    {
+                        AddDiagnostic(result, "DUPLICATE_GUID", EBuildDiagnosticSeverity::kError, child._guid, system_path,
+                                      {}, registered._code + ": " + registered._message);
+                        continue;
+                    }
+                }
+                for (const Guid &alias : metadata._legacy_aliases)
+                {
+                    const AssetDatabaseResult registered = assets.RegisterAlias(alias, child._guid, owner_guid, child._type);
+                    if (!registered)
+                    {
+                        AddDiagnostic(result, "DUPLICATE_GUID", EBuildDiagnosticSeverity::kError, alias, system_path,
+                                      {}, registered._code + ": " + registered._message);
+                    }
+                }
             }
         }
 
         auto find_root_guid = [&](const WString &uri, Guid &guid) -> bool
         {
-            for (const auto &[candidate_guid, record] : assets)
+            const auto record = assets.Find(StringView(ToChar(uri)));
+            if (record)
             {
-                if (record._logical_path == uri)
-                {
-                    guid = candidate_guid;
-                    return true;
-                }
+                guid = record->_guid;
+                return true;
             }
             return false;
         };
@@ -1311,12 +1111,10 @@ namespace Ailu::Build
         std::set<Guid> resolved_sub_assets;
         std::function<void(const PendingAsset &)> visit = [&](const PendingAsset &pending)
         {
-            auto sub_iter = sub_assets.find(pending._guid);
-            Guid owner_guid = pending._guid;
-            if (sub_iter != sub_assets.end())
-                owner_guid = sub_iter->second._owner_guid;
-            const auto record_iter = assets.find(owner_guid);
-            if (record_iter == assets.end())
+            const auto requested_record = assets.Find(pending._guid);
+            const Guid owner_guid = requested_record && requested_record->_sub_asset ? requested_record->_sub_asset->_owner_guid : pending._guid;
+            const auto record_copy = assets.Find(owner_guid);
+            if (!record_copy)
             {
                 AddDiagnostic(result, "MISSING_GUID", EBuildDiagnosticSeverity::kError, pending._guid, {}, pending._chain,
                               "Referenced GUID is not registered in the engine or project AssetDatabase");
@@ -1325,7 +1123,7 @@ namespace Ailu::Build
             if (active.contains(owner_guid))
             {
                 AddDiagnostic(result, "REFERENCE_CYCLE", EBuildDiagnosticSeverity::kWarning, owner_guid,
-                              record_iter->second._logical_path, pending._chain, "Reference cycle detected");
+                              ToWChar(record_copy->_uri), pending._chain, "Reference cycle detected");
                 return;
             }
             if (visited.contains(owner_guid))
@@ -1335,42 +1133,43 @@ namespace Ailu::Build
                 return;
             }
 
-            const AssetRecord &record = record_iter->second;
+            const AssetRecord &record = *record_copy;
+            const WString system_path = storage.ResolvePath(record._uri).wstring();
             AssetDocumentHeader header;
-            if (!FileManager::Exist(record._system_path))
+            if (!FileManager::Exist(system_path))
             {
                 AddDiagnostic(result, "MISSING_DOCUMENT", EBuildDiagnosticSeverity::kError, owner_guid,
-                              record._system_path, pending._chain, "Asset document file does not exist");
+                              system_path, pending._chain, "Asset document file does not exist");
                 return;
             }
-            if (!LoadAssetDocumentHeader(record._system_path, header))
+            if (!LoadAssetDocumentHeader(system_path, header))
             {
                 AddDiagnostic(result, "MISSING_DOCUMENT", EBuildDiagnosticSeverity::kError, owner_guid,
-                              record._system_path, pending._chain, "Asset document header could not be parsed");
+                              system_path, pending._chain, "Asset document header could not be parsed");
                 return;
             }
-            if (Guid(header._guid) != owner_guid || header._asset_type != record._type)
+            if (Guid(header._guid) != owner_guid || FindAssetType(header._asset_type) != record._type)
             {
                 AddDiagnostic(result, "HEADER_MISMATCH", EBuildDiagnosticSeverity::kError, owner_guid,
-                              record._system_path, pending._chain, "Asset document header does not match AssetDatabase");
+                              system_path, pending._chain, "Asset document header does not match AssetDatabase");
                 return;
             }
 
             BuildAssetNode node;
             node._guid = owner_guid;
             node._domain = record._domain;
-            node._type = record._type;
-            node._logical_path = record._logical_path;
+            node._type = AssetTypeName(record._type);
+            node._logical_path = ToWChar(record._uri);
             node._package_required = pending._package_required;
             active.emplace(owner_guid);
             const size_t first_diagnostic = result._diagnostics.size();
-            if (!CollectDocument(node, result, record._system_path))
+            if (!CollectDocument(node, result, system_path))
             {
                 for (size_t index = first_diagnostic; index < result._diagnostics.size(); ++index)
                     result._diagnostics[index]._reference_chain.insert(result._diagnostics[index]._reference_chain.begin(),
                                                                       pending._chain.begin(), pending._chain.end());
                 AddDiagnostic(result, "MISSING_DOCUMENT", EBuildDiagnosticSeverity::kError, owner_guid,
-                              record._system_path, pending._chain, "Typed asset document could not be loaded");
+                              system_path, pending._chain, "Typed asset document could not be loaded");
                 active.erase(owner_guid);
                 return;
             }
@@ -1388,21 +1187,20 @@ namespace Ailu::Build
                     target_guid = Guid::EmptyGuid();
                     find_root_guid(NormalizeUri(ToWChar(resource._reference)), target_guid);
                 }
-                const auto sub = sub_assets.find(target_guid);
-                const Guid target_owner = sub == sub_assets.end() ? target_guid : sub->second._owner_guid;
-                const auto target = assets.find(target_owner);
-                if (target == assets.end())
+                const auto target = assets.Find(target_guid);
+                if (!target)
                 {
-                    AddDiagnostic(result, "SCRIPT_RESOURCE_NOT_FOUND", EBuildDiagnosticSeverity::kError, owner_guid, record._system_path, chain,
+                    AddDiagnostic(result, "SCRIPT_RESOURCE_NOT_FOUND", EBuildDiagnosticSeverity::kError, owner_guid, system_path, chain,
                                   "Script resource " + resource._name + " at line " + std::to_string(resource._line) +
                                   " is not registered: " + resource._reference + "; repair the typed Lua property declaration.");
                     continue;
                 }
-                chain.emplace_back(ToChar(target->second._logical_path) + " (" + target_guid.ToString() + ")");
-                const String &actual_type = sub == sub_assets.end() ? target->second._type : sub->second._type;
+                const auto target_owner = target->_sub_asset ? assets.Find(target->_sub_asset->_owner_guid) : target;
+                chain.emplace_back(target_owner->_uri + " (" + target_guid.ToString() + ")");
+                const String actual_type = AssetTypeName(target->_type);
                 if (!ResourceTypeMatches(actual_type, resource._asset_type))
                 {
-                    AddDiagnostic(result, "SCRIPT_RESOURCE_TYPE_MISMATCH", EBuildDiagnosticSeverity::kError, owner_guid, record._system_path, chain,
+                    AddDiagnostic(result, "SCRIPT_RESOURCE_TYPE_MISMATCH", EBuildDiagnosticSeverity::kError, owner_guid, system_path, chain,
                                   "Typed Lua property " + resource._name + " requires " + resource._asset_type + ", actual=" + actual_type +
                                   "; repair the property default or its asset.");
                     continue;
@@ -1415,41 +1213,30 @@ namespace Ailu::Build
                     return left._guid < right._guid;
                 if (left._origin_field != right._origin_field)
                     return left._origin_field < right._origin_field;
-                return static_cast<u8>(left._kind) < static_cast<u8>(right._kind);
+                if (left._kind != right._kind)
+                {
+                    return static_cast<u8>(left._kind) < static_cast<u8>(right._kind);
+                }
+                return static_cast<u8>(left._dependency_type) < static_cast<u8>(right._dependency_type);
             });
             node._references.erase(std::unique(node._references.begin(), node._references.end(), [](const auto &left, const auto &right)
             {
-                return left._guid == right._guid && left._origin_field == right._origin_field && left._kind == right._kind;
+                return left._guid == right._guid && left._origin_field == right._origin_field && left._kind == right._kind &&
+                       left._dependency_type == right._dependency_type;
             }), node._references.end());
             std::sort(node._sub_asset_guids.begin(), node._sub_asset_guids.end());
             node._sub_asset_guids.erase(std::unique(node._sub_asset_guids.begin(), node._sub_asset_guids.end()), node._sub_asset_guids.end());
             nodes.emplace(owner_guid, node);
             node_chains.emplace(owner_guid, pending._chain);
             visited.emplace(owner_guid);
-            for (const Guid &sub_guid : node._sub_asset_guids)
-            {
-                if (sub_assets.contains(sub_guid) && sub_assets[sub_guid]._owner_guid != owner_guid)
-                    AddDiagnostic(result, "DUPLICATE_GUID", EBuildDiagnosticSeverity::kError, sub_guid,
-                                  record._system_path, pending._chain, "Sub-asset GUID is owned by multiple assets");
-                else
-                {
-                    const auto embedded = std::find_if(node._embedded_materials.begin(), node._embedded_materials.end(),
-                                                       [&sub_guid](const BuildEmbeddedMaterial &material)
-                                                       {
-                                                           return material._guid == sub_guid;
-                                                       });
-                    sub_assets.emplace(sub_guid, SubAssetRecord{sub_guid, owner_guid,
-                        embedded == node._embedded_materials.end() ? "Sprite" : "Material",
-                        embedded == node._embedded_materials.end() ? String{} : embedded->_name});
-                }
-            }
             for (auto &reference : nodes[owner_guid]._references)
             {
-                auto reference_sub = sub_assets.find(reference._guid);
+                const auto reference_record = assets.Find(reference._guid);
+                const bool is_sub_asset = reference_record && reference_record->_sub_asset.has_value();
                 Guid target_guid = reference._guid;
-                if (reference_sub != sub_assets.end())
+                if (is_sub_asset)
                 {
-                    reference._owner_guid = reference_sub->second._owner_guid;
+                    reference._owner_guid = reference_record->_sub_asset->_owner_guid;
                     target_guid = reference._owner_guid;
                     if (resolved_sub_assets.emplace(reference._guid).second)
                         ++result._stats._sub_asset_count;
@@ -1457,12 +1244,14 @@ namespace Ailu::Build
                 Vector<String> chain = pending._chain;
                 chain.emplace_back(reference._origin_field);
                 chain.emplace_back(reference._guid.ToString());
-                visit(PendingAsset{target_guid, reference._kind != EBuildReferenceKind::kBuildInput, std::move(chain)});
-                if (reference_sub != sub_assets.end() && nodes.contains(target_guid) &&
+                visit(PendingAsset{target_guid, reference._kind != EAssetReferenceKind::kBuildInput, std::move(chain)});
+                if (is_sub_asset && nodes.contains(target_guid) &&
                     std::find(nodes.at(target_guid)._sub_asset_guids.begin(), nodes.at(target_guid)._sub_asset_guids.end(), reference._guid) ==
                         nodes.at(target_guid)._sub_asset_guids.end())
-                    AddDiagnostic(result, "SUBASSET_IDENTITY_INVALID", EBuildDiagnosticSeverity::kError, reference._guid, record._system_path,
+                {
+                    AddDiagnostic(result, "SUBASSET_IDENTITY_INVALID", EBuildDiagnosticSeverity::kError, reference._guid, system_path,
                                   pending._chain, "Referenced sub-asset is absent from its real owner document: " + reference._guid.ToString());
+                }
             }
             active.erase(owner_guid);
         };
@@ -1477,7 +1266,7 @@ namespace Ailu::Build
         for (const auto &[owner_guid, node] : nodes)
         {
             if (!node._package_required || !HasSuffix(node._type, "::ScriptAsset") || node._resource_reference_mode == "closed") continue;
-            const AssetRecord &owner = assets.at(owner_guid);
+            const auto owner = assets.Find(owner_guid);
             Vector<String> chain = node_chains.at(owner_guid);
             chain.emplace_back("Script.SourceAnalysis=" + node._resource_reference_mode);
             const String owner_text = ToChar(node._logical_path) + " (" + owner_guid.ToString() + ")";
@@ -1488,7 +1277,7 @@ namespace Ailu::Build
                 chain.emplace_back(std::format("Script.Source line {}: {}", diagnostic._line, diagnostic._code));
                 detail += std::format(" line {}: {};", diagnostic._line, diagnostic._message);
             }
-            AddDiagnostic(result, "DYNAMIC_REF_NOT_DECLARED", policy_severity, owner_guid, owner._system_path, chain,
+            AddDiagnostic(result, "DYNAMIC_REF_NOT_DECLARED", policy_severity, owner_guid, storage.ResolvePath(owner->_uri).wstring(), chain,
                           "Profile " + result._profile._name + ": " + owner_text + " source analysis=dynamic;" + detail +
                           " express fixed defaults with typed literal Lua properties. additionalAssets may supplement warn-mode content, "
                           "but cannot prove this Script closed; strict/Release requires statically supported declarations.");

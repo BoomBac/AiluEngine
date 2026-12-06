@@ -12,6 +12,7 @@
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Map.h"
@@ -220,7 +221,7 @@ namespace Ailu::Render
         friend class CommandRecordingContext;
 
     public:
-        static void Init();
+        static void Init(const Path &project_library_root, bool writable);
         static void Shutdown();
         static GraphicsPipelineStateMgr &Get();
         static void BuildPSOCache();

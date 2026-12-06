@@ -41,6 +41,11 @@ namespace Ailu::Audio
         return s_device ? s_device->Play(clip, options) : AudioHandle::Invalid();
     }
 
+    AudioHandle Play(Ref<AudioClip> clip, const AudioPlayOptions &options)
+    {
+        return s_device ? s_device->Play(std::move(clip), options) : AudioHandle::Invalid();
+    }
+
     AudioHandle PostEvent(const Guid &event, const AudioPlayOptions &options)
     {
         return s_device ? s_device->PostEvent(event, options) : AudioHandle::Invalid();

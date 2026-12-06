@@ -1,7 +1,9 @@
 #pragma once
+#include "Assets/AssetRef.h"
 #ifndef __GFX_CONTEXT_H__
 #define __GFX_CONTEXT_H__
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "RHI/Types/Sampler.h"
@@ -34,9 +36,13 @@ namespace Ailu
             friend class GpuCommandWorker;
 
         public:
-            static void InitGlobalContext();
+            static void InitGlobalContext(const Path &pso_library_root, bool pso_cache_writable);
             static void FinalizeGlobalContext();
             static GraphicsContext &Get();
+            void SetMipmapShader(AssetRef<ComputeShader> shader) { _mipmap_shader = std::move(shader); }
+            AssetHandle<ComputeShader> MipmapShaderHandle() const { return _mipmap_shader.Handle(); }
+            AssetRef<ComputeShader> MipmapShaderReference() const { return _mipmap_shader; }
+            Ref<ComputeShader> MipmapShader() const;
             GraphicsContext();
             virtual ~GraphicsContext();
             virtual RHI::RHIDevice &Device() = 0;
@@ -122,6 +128,7 @@ namespace Ailu
             }
 
         protected:
+            AssetRef<ComputeShader> _mipmap_shader;
             void StartCommandWorker();
             void StopCommandWorker();
             void ShutdownCommandWorker();

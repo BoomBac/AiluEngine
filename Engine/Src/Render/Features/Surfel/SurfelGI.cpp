@@ -64,15 +64,19 @@ namespace Ailu::Render
         _tile_grid_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_tile_grid.alasset");
         _debug_coverage_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
             "Shaders/hlsl/Compute/surfel_debug_coverage.alasset");
+        const auto debug_coverage_shader_snapshot = _debug_coverage_shader.Get();
         if (_debug_coverage_shader != nullptr)
-            _debug_coverage_kernel = _debug_coverage_shader->FindKernel("SurfelDebugCoverageCS");
+            _debug_coverage_kernel = debug_coverage_shader_snapshot->FindKernel("SurfelDebugCoverageCS");
 
+        const auto debug_disk_shader_snapshot = _debug_disk_shader.Get();
         if (_debug_disk_shader != nullptr)
-            _debug_disk_material = MakeRef<Material>(_debug_disk_shader.get(), "Runtime/SurfelDebugDisk");
+            _debug_disk_material = MakeRef<Material>(debug_disk_shader_snapshot.get(), "Runtime/SurfelDebugDisk");
+        const auto coverage_debug_shader_snapshot = _coverage_debug_shader.Get();
         if (_coverage_debug_shader != nullptr)
-            _coverage_debug_material = MakeRef<Material>(_coverage_debug_shader.get(), "Runtime/SurfelCoverageDebug");
+            _coverage_debug_material = MakeRef<Material>(coverage_debug_shader_snapshot.get(), "Runtime/SurfelCoverageDebug");
+        const auto tile_grid_shader_snapshot = _tile_grid_shader.Get();
         if (_tile_grid_shader != nullptr)
-            _tile_grid_material = MakeRef<Material>(_tile_grid_shader.get(), "Runtime/SurfelTileGrid");
+            _tile_grid_material = MakeRef<Material>(tile_grid_shader_snapshot.get(), "Runtime/SurfelTileGrid");
     }
 
     SurfelGIFeature::~SurfelGIFeature()
@@ -858,7 +862,7 @@ namespace Ailu::Render
                                     _feature->_tile_grid_material != nullptr &&
                                     rendering_data._rg_handles._depth_tex.IsValid();
 
-        auto *cov_cs = _feature->_debug_coverage_shader.get();
+        const auto cov_cs = _feature->_debug_coverage_shader.Get();
         const auto cov_kernel = _feature->_debug_coverage_kernel;
         const bool cov_shader_ready = cov_cs != nullptr && cov_cs->IsKernelValid(cov_kernel) &&
             cov_cs->GetKernelVariantCompilationState(cov_kernel, cov_cs->ActiveVariant(cov_kernel)) ==
@@ -898,7 +902,7 @@ namespace Ailu::Render
                 [this, coverage_handle_ptr, point_count](RDG::RenderGraph &graph, CommandBuffer *cmd,
                                                          const RenderPassContext &data)
                 {
-                    auto *shader = _feature->_debug_coverage_shader.get();
+                    const auto shader = _feature->_debug_coverage_shader.Get();
                     const auto kernel = _feature->_debug_coverage_kernel;
                     shader->SetBuffer(kernel, "_DebugSurfelPool", _feature->_debug_source.CoverageBuffer());
                     shader->SetMatrix("_DebugCoverageInvVP", MatrixInverse(data._view._camera->GetViewProjJittered()));
@@ -914,7 +918,7 @@ namespace Ailu::Render
                     shader->SetTexture(kernel, "_DebugCoverageTexture",
                                        graph.Resolve<Texture>(*coverage_handle_ptr));
                     const auto [gx, gy, gz] = shader->CalculateDispatchNum(kernel, data._view._width, data._view._height, 1u);
-                    cmd->Dispatch(shader, kernel, gx, gy, gz);
+                    cmd->Dispatch(shader.get(), kernel, gx, gy, gz);
                 });
         }
 

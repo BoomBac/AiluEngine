@@ -50,17 +50,19 @@ namespace Ailu::Render
     LensFlarePass::LensFlarePass()
     {
         _shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/PostProcess/lens_flare.alasset");
-        if (_shader == nullptr)
+        const auto shader_snapshot = _shader.Get();
+        if (shader_snapshot == nullptr)
         {
             LOG_ERROR("LensFlarePass: failed to load shader asset 'Shaders/hlsl/PostProcess/lens_flare.alasset'");
         }
-        else if (!_shader->Compile())
+        else if (!shader_snapshot->Compile())
         {
             LOG_ERROR("LensFlarePass: failed to compile shader asset 'Shaders/hlsl/PostProcess/lens_flare.alasset'");
         }
         else
         {
-            _material = MakeRef<Material>(_shader.get(), "LensFlare");
+            const auto shader_snapshot = _shader.Get();
+            _material = MakeRef<Material>(shader_snapshot.get(), "LensFlare");
         }
 
         BufferDesc desc;

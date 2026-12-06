@@ -47,6 +47,7 @@ namespace Ailu
 			static void Init(u8 thread_num, std::string name = "GlobalThreadPool");
 			static void Shutdown();
 			static ThreadPool &Get();
+            static ThreadPool *TryGet() { return s_instance; }
 			struct Task
 			{
 				String _name;

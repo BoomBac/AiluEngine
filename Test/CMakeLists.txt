@@ -1908,12 +1908,25 @@ add_custom_command(TARGET TextureExternalDecodeSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets TextureExternalDecodeSmoke)
 
+add_executable(AssetRegistrySmoke EXCLUDE_FROM_ALL AssetRegistrySmoke.cpp)
+ailu_configure_test_target(AssetRegistrySmoke)
+add_custom_command(TARGET AssetRegistrySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetRegistrySmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetRegistrySmoke)
+
 add_executable(ResourceRegistrationSmoke EXCLUDE_FROM_ALL ResourceRegistrationSmoke.cpp)
 ailu_configure_test_target(ResourceRegistrationSmoke)
 add_custom_command(TARGET ResourceRegistrationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ResourceRegistrationSmoke>"
     VERBATIM)
 add_dependencies(ailu_test_targets ResourceRegistrationSmoke)
+add_executable(ShaderCookUriSmoke EXCLUDE_FROM_ALL ShaderCookUriSmoke.cpp)
+ailu_configure_test_target(ShaderCookUriSmoke)
+add_custom_command(TARGET ShaderCookUriSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderCookUriSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets ShaderCookUriSmoke)
 
 # VFX M1 CPU simulation and production Automation/Authoring acceptance (no graphics device).
 add_executable(VfxSimulationSmoke EXCLUDE_FROM_ALL VfxSimulationSmoke.cpp)
@@ -2202,3 +2215,60 @@ if(AILU_ENABLE_LUA_SCRIPTING AND NOT AILU_LUA_LIBRARY AND EXISTS "${AILU_LUA_SOU
     target_link_libraries(GameUIObservationSmoke PRIVATE GameUILuaFixtureSupport)
     target_link_libraries(GameUIRuntimeSmoke PRIVATE GameUILuaFixtureSupport)
 endif()
+
+# Asset-system M1 CPU metadata/extraction checks; runtime validation uses isolated task fixtures.
+foreach(target IN ITEMS AssetDatabaseSmoke AssetReferencesSmoke AssetCatalogFixtureSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+
+# Focused M2 asset acceptance compilation; native runs remain explicit and use isolated F-drive fixtures.
+set(asset_system_m2_build_targets AssetRegistrySmoke AssetDatabaseSmoke AssetReferencesSmoke AssetCatalogFixtureSmoke
+    ResourceRegistrationSmoke AssetPersistenceSmoke AssetPathSmoke AssetImportEncodingSmoke AssetMigrationSmoke
+    ScriptDeclarationSmoke ScriptDependencySmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke
+    ScriptRegression BuildAssetGraphSmoke CookPipelineSmoke ShaderCookUriSmoke WidgetAssetValidationSmoke WidgetAuthoringSmoke MemoryTelemetrySmoke)
+foreach(target IN ITEMS EngineRuntimeBaseSmoke NativeSdkConsumer)
+    if(TARGET ${target})
+        list(APPEND asset_system_m2_build_targets ${target})
+    endif()
+endforeach()
+add_custom_target(asset_system_m2_acceptance_targets DEPENDS ${asset_system_m2_build_targets})
+
+# M3 unified loader: real background prepare and owner publication, with explicit isolated native fixtures.
+add_executable(AssetLoadPipelineSmoke EXCLUDE_FROM_ALL AssetLoadPipelineSmoke.cpp)
+ailu_configure_test_target(AssetLoadPipelineSmoke)
+add_custom_command(TARGET AssetLoadPipelineSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetLoadPipelineSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetLoadPipelineSmoke)
+add_custom_target(asset_system_m3_acceptance_targets DEPENDS asset_system_m2_acceptance_targets AssetLoadPipelineSmoke)
+
+# M4 explicit residency and safe eviction: isolated native acceptance is invoked separately.
+add_executable(AssetResidencySmoke EXCLUDE_FROM_ALL AssetResidencySmoke.cpp)
+ailu_configure_test_target(AssetResidencySmoke)
+add_custom_command(TARGET AssetResidencySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetResidencySmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetResidencySmoke)
+add_custom_target(asset_system_m4_acceptance_targets DEPENDS asset_system_m3_acceptance_targets AssetResidencySmoke)
+
+# M5 document/instance separation and the shared entity restore boundary, with explicit F-drive fixtures.
+add_executable(SceneAssetSeparationSmoke EXCLUDE_FROM_ALL SceneAssetSeparationSmoke.cpp)
+ailu_configure_test_target(SceneAssetSeparationSmoke)
+add_custom_command(TARGET SceneAssetSeparationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SceneAssetSeparationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets SceneAssetSeparationSmoke)
+add_custom_target(asset_system_m5_acceptance_targets DEPENDS asset_system_m4_acceptance_targets SceneAssetSeparationSmoke
+    Physics3DSerializationSmoke Physics3DSceneSmoke Physics3DRetirementSmoke VfxSceneSmoke GameUIRuntimeSmoke)
+
+# Combined Asset/AI gameplay integration compilation. Native acceptance remains explicit in isolated task fixtures.
+add_custom_target(asset_gameplay_integration_targets DEPENDS Editor Player asset_system_m5_acceptance_targets AiluBuild PsoRecipeCacheSmoke
+    TransactionRecoverySmoke MeshPlacementAutomationSmoke Physics3DAuthoringAutomationSmoke PhysicsObservationAutomationSmoke
+    Physics3DCharacterSmoke Physics3DCharacterScriptSmoke PhysicsCharacterAutomationSmoke AnimationAuthoringSmoke AnimationAutomationSmoke
+    AnimationClipTrimSmoke AnimationPreviewAutomationSmoke AnimationRuntimeSmoke AnimationRuntimeAutomationSmoke
+    GameUIListSmoke GameUIReuseSmoke GameUIPresentationSmoke GameUIObservationSmoke NativeUIAuthoringSmoke MotionVectorGpuAcceptance)

@@ -15,6 +15,7 @@ namespace Ailu
         void Shutdown();
         void Update(f32 delta_time);
         AudioHandle Play(const Guid &clip, const AudioPlayOptions &options);
+        AudioHandle Play(Ref<AudioClip> clip, const AudioPlayOptions &options);
         AudioHandle PostEvent(const Guid &event, const AudioPlayOptions &options);
         void Stop(AudioHandle handle);
         void StopOwner(ECS::Entity owner, bool include_persistent = false);
@@ -38,6 +39,7 @@ namespace Ailu
         u32 MaxVoiceCount() const;
 
     private:
+        AudioHandle PlayClip(const Guid &guid, Ref<AudioClip> clip, const AudioPlayOptions &options);
         u32 CountEventInstances(const Guid &event, ECS::Entity owner, EAudioConcurrencyScope scope) const;
         f32 GetBusEffectiveVolume(EAudioBus bus) const;
         f32 GetVoiceEffectiveVolume(const AudioVoice &voice) const;

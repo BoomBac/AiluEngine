@@ -13,7 +13,6 @@
 
 namespace Ailu
 {
-    class Asset;
     namespace UI
     {
         class Image;
@@ -47,7 +46,7 @@ namespace Ailu
             struct SelectedEntry
             {
                 fs::path _path;
-                Asset *_asset = nullptr;
+                Guid _asset = Guid::EmptyGuid();
                 Guid _sub_asset_guid = Guid::EmptyGuid();
                 UI::UIElement *_root = nullptr;
                 UI::Text *_text = nullptr;
@@ -55,7 +54,7 @@ namespace Ailu
 
             struct AssetDragData
             {
-                Vector<Asset *> _assets;
+                Vector<Guid> _assets;
             };
 
             void HandleShortcuts();
@@ -69,15 +68,15 @@ namespace Ailu
             void UpdatePathButtons();
             void UpdateSelectedPathDisplay();
 
-            void OpenAsset(Asset *asset);
-            void ShowDeleteSelectionConfirm(Vector2f popup_pos, Asset *fallback_asset = nullptr);
+            void OpenAsset(Guid asset);
+            void ShowDeleteSelectionConfirm(Vector2f popup_pos, Guid fallback_asset = Guid::EmptyGuid());
             void ShowBlankAreaContextMenu(Vector2f popup_pos);
             void ShowFolderContextMenu(const WString &folder_sys_path, Vector2f popup_pos, UI::UIElement *item_root, UI::Text *item_text);
-            void ShowAssetContextMenu(Asset *asset, const std::filesystem::path &asset_sys_path, Vector2f popup_pos,
+            void ShowAssetContextMenu(Guid asset, const std::filesystem::path &asset_sys_path, Vector2f popup_pos,
                                       UI::UIElement *item_root, UI::Text *item_text);
             void BuildCreateAssetActions(Vector<PopupMenuAction> &actions, const std::filesystem::path &target_directory, Vector2f popup_pos);
             void BeginFolderRename(const WString &folder_sys_path, UI::UIElement *item_root, UI::Text *item_text);
-            void BeginAssetRename(Asset *asset, UI::UIElement *item_root, UI::Text *item_text);
+            void BeginAssetRename(Guid asset, UI::UIElement *item_root, UI::Text *item_text);
 
             void CreateFolderWidget(const AssetBrowserEntry &entry);
             void CreateAssetWidget(const AssetBrowserEntry &entry);
@@ -87,25 +86,25 @@ namespace Ailu
                                                                                            bool is_sub_asset = false);
 
             void SelectFolder(const fs::path &path, u32 index, UI::UIElement *root, UI::Text *text, bool preserve_modifiers);
-            void SelectAsset(Asset *asset, u32 index, UI::UIElement *root, UI::Text *text, bool preserve_modifiers);
+            void SelectAsset(Guid asset, u32 index, UI::UIElement *root, UI::Text *text, bool preserve_modifiers);
             void SelectSubAsset(const AssetBrowserEntry &entry, u32 index, UI::UIElement *root, UI::Text *text,
                                 bool preserve_modifiers);
-            void SelectEntry(const fs::path &path, Asset *asset, u32 index, UI::UIElement *root, UI::Text *text,
+            void SelectEntry(const fs::path &path, Guid asset, u32 index, UI::UIElement *root, UI::Text *text,
                              const Guid &sub_asset_guid, bool preserve_modifiers);
             void ClearSelection();
             bool IsSelected(const fs::path &path, const Guid &sub_asset_guid = Guid::EmptyGuid()) const;
-            bool IsAssetExpanded(const Asset *asset) const;
-            void ToggleAssetExpanded(Asset *asset);
+            bool IsAssetExpanded(const Guid &guid) const;
+            void ToggleAssetExpanded(const Guid &guid);
             void UpdateEntryVisual(UI::UIElement *root, bool is_hovered);
             void UpdateSelectionVisuals();
             void SetListView(bool enabled);
             void UpdateViewModeButtons();
             void SyncPrimarySelection();
-            Vector<Asset *> GetSelectedAssets() const;
-            Vector<Asset *> GetDraggedAssets(const UI::DragPayload &payload) const;
+            Vector<Guid> GetSelectedAssets() const;
+            Vector<Guid> GetDraggedAssets(const UI::DragPayload &payload) const;
             bool CanAcceptAssetDrag(const UI::DragPayload &payload) const;
             void ShowAssetTransferDialog(const UI::DragPayload &payload, const fs::path &target_directory, Vector2f popup_pos);
-            void BeginAssetDrag(Asset *asset, const String &display_name);
+            void BeginAssetDrag(Guid asset, const String &display_name);
             void CopySelectionToClipboard();
             void PasteClipboard();
 
@@ -159,13 +158,13 @@ namespace Ailu
             i32 _selection_anchor = -1;
             UI::UIElement *_selected_item_root = nullptr;
             UI::Text *_selected_item_text = nullptr;
-            Asset *_selected_asset = nullptr;
+            Guid _selected_asset = Guid::EmptyGuid();
             WString _selected_folder_path;
-            Asset *_drag_source_asset = nullptr;
+            Guid _drag_source_guid = Guid::EmptyGuid();
             bool _is_dragging = false;
             Vector2f _drag_start_pos;
             AssetDragData _asset_drag_data;
-            Vector<Asset *> _clipboard_assets;
+            Vector<Guid> _clipboard_assets;
 
             AssetBrowserContent _content;
             AssetBrowserOperations _operations;

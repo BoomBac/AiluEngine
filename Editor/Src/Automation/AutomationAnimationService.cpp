@@ -11,7 +11,7 @@
 #include <unordered_set>
 #include "Automation/AutomationJson.h"
 #include "Scene/Scene.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/AssetRegistry.h"
 #include "Automation/AutomationReadModel.h"
 #include "Framework/Common/Application.h"
@@ -133,10 +133,10 @@ namespace Ailu::Editor
             const String text = Text(value);
             if (text.starts_with("project://") || text.starts_with("engine://"))
             {
-                const Asset *asset = ResourceMgr::Get().GetAsset(text);
-                if (asset == nullptr)
+                const auto asset = ResourceMgr::Get().Database().Find(text);
+                if (!asset)
                     throw InvalidInput("asset", "Asset URI is not registered.");
-                return asset->GetGuid();
+                return asset->_guid;
             }
             if (text.size() != 36u)
                 throw InvalidInput("asset", "Expected stable asset GUID or registered URI.");
@@ -158,8 +158,8 @@ namespace Ailu::Editor
             return [](const Guid &guid) -> Ref<Ailu::Object>
             {
                 auto &resources = ResourceMgr::Get();
-                const Asset *asset = resources.GetAsset(guid);
-                return asset != nullptr && asset->_asset_type != nullptr ? resources.Load(asset->_asset_path, nullptr, asset->_asset_type) : nullptr;
+                const auto asset = resources.Database().Find(guid);
+                return asset && asset->_type != nullptr ? resources.Load(asset->_uri, nullptr, asset->_type) : nullptr;
             };
         }
 
@@ -464,35 +464,40 @@ namespace Ailu::Editor
                     {"entry", Value(description._entry)}};
         }
 
-        Asset *FindAsset(const Body &arguments)
+        AssetRecord FindAsset(const Body &arguments)
         {
             const bool by_guid = arguments.contains("asset_guid");
             if (by_guid == arguments.contains("asset_path"))
                 throw InvalidInput("asset", "Supply exactly one asset_guid or asset_path.");
             auto &resources = ResourceMgr::Get();
-            Asset *asset = by_guid ? resources.GetAsset(Identity(Required(arguments,
-                        "asset_guid"))) : resources.GetAsset(Text(Required(arguments, "asset_path")));
-            if (asset == nullptr)
+            const auto asset = by_guid ? resources.Database().Find(Identity(Required(arguments, "asset_guid"))) :
+                resources.Database().Find(Text(Required(arguments, "asset_path")));
+            if (!asset)
                 throw InvalidInput("asset", "Animation asset is not registered.");
-            if (asset->_asset_type != AnimationClip::StaticType() && asset->_asset_type != AnimationControllerAsset::StaticType() &&
-                asset->_asset_type != BlendSpaceAsset::StaticType())
+            if (asset->_type != AnimationClip::StaticType() && asset->_type != AnimationControllerAsset::StaticType() &&
+                asset->_type != BlendSpaceAsset::StaticType())
                 throw InvalidInput("asset", "Expected Clip, Controller or BlendSpace.");
-            if (resources.Load(asset->_asset_path, nullptr, asset->_asset_type) == nullptr)
+            if (resources.Load(asset->_uri, nullptr, asset->_type) == nullptr)
                 throw InvalidInput("asset", "Registered animation asset could not load through its declared handler.");
-            return asset;
+            return *asset;
         }
 
-        AutomationResult InspectAsset(Asset &asset)
+        AutomationResult InspectAsset(const AssetRecord &asset)
         {
-            const auto validation = Authoring::Validate(*asset._p_obj, Resolver());
+            auto &resources = ResourceMgr::Get();
+            const auto snapshot = resources.GetRef<Ailu::Object>(asset._guid);
+            if (!snapshot)
+                throw InvalidInput("asset", "Animation asset has no ready published snapshot.");
+            const auto validation = Authoring::Validate(*snapshot, Resolver());
+            const auto edit = resources.Authoring().EditState(asset._guid);
             String kind;
-            Body result{{"schema_version", Value(1u)}, {"source", Value("authored")}, {"asset_guid", Value(asset.GetGuid().ToString())},
-                {"asset_path", Value(asset._asset_path)}, {"revision", Value(asset.GetRevision())}, {"dirty", Value(asset.IsDirty())},
-                {"snapshot_revision", Value(ResourceMgr::Get().GetOrCreateAssetHandle<Ailu::Object>(asset.GetGuid()).GetRevision())},
+            Body result{{"schema_version", Value(1u)}, {"source", Value("authored")}, {"asset_guid", Value(asset._guid.ToString())},
+                {"asset_path", Value(asset._uri)}, {"revision", Value(edit._revision)}, {"dirty", Value(edit.IsDirty())},
+                {"snapshot_revision", Value(resources.GetAssetHandle<Ailu::Object>(asset._guid).GetRevision())},
                 {"valid", Value(validation.Succeeded())}, {"diagnostics", Diagnostics(validation)}, {"diagnostics_truncated", Value(validation._truncated)}};
-            const auto *clip = asset.As<AnimationClip>();
+            const auto clip = std::dynamic_pointer_cast<AnimationClip>(snapshot);
             if (validation.Succeeded() && (clip == nullptr || clip->Size() == 0u))
-                result.emplace("animation", Value(Description(*asset._p_obj, kind)));
+                result.emplace("animation", Value(Description(*snapshot, kind)));
             if (clip != nullptr)
             {
                 kind = "animation_clip";
@@ -503,7 +508,7 @@ namespace Ailu::Editor
                 result.emplace("events", EventValues(*clip));
             }
             else
-                kind = asset.As<AnimationControllerAsset>() != nullptr ? "animation_controller" : "blend_space";
+                kind = std::dynamic_pointer_cast<AnimationControllerAsset>(snapshot) != nullptr ? "animation_controller" : "blend_space";
             result.emplace("kind", Value(kind));
             result.emplace("runtime_refresh", Value("next_play_session"));
             return AutomationResult::Ok(Value(std::move(result)));
@@ -553,23 +558,16 @@ namespace Ailu::Editor
                         return false;
                     }
                     auto &resources = ResourceMgr::Get();
-                    const Asset *asset = resources.GetAsset(guid);
-                    if (asset == nullptr || asset->_asset_type != Render::SkeletonMesh::StaticType())
+                    const auto asset = resources.Database().Find(guid);
+                    if (!asset || asset->_type != Render::SkeletonMesh::StaticType())
                         return false;
-                    const auto handle = resources.GetOrCreateAssetHandle<Render::SkeletonMesh>(guid);
-                    const auto published = handle.Resolve();
-                    if (resources.GetAssetRegistry().GetState(handle) == EAssetLoadState::kReady && published != nullptr)
-                    {
-                        if (published.get() != asset->_p_obj.get())
-                            return false;
-                        candidate = std::dynamic_pointer_cast<Render::SkeletonMesh>(asset->_p_obj);
-                    }
-                    else
-                        candidate = resources.Load<Render::SkeletonMesh>(guid);
-                    asset = resources.GetAsset(guid);
-                    if (candidate == nullptr || asset == nullptr || asset->_asset_type != Render::SkeletonMesh::StaticType() ||
-                        candidate.get() != asset->_p_obj.get() || handle.Resolve().get() != candidate.get() ||
-                        resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                    const auto handle = resources.GetAssetHandle<Render::SkeletonMesh>(guid);
+                    candidate = handle.ResolveMutableSnapshot();
+                    if (candidate == nullptr || resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                        candidate = resources.LoadSnapshot<Render::SkeletonMesh>(guid);
+                    const auto current = resources.Database().Find(guid);
+                    if (candidate == nullptr || !current || current->_type != Render::SkeletonMesh::StaticType() ||
+                        handle.Resolve().get() != candidate.get() || resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
                         return false;
                 }
                 auto &component = *static_cast<ECS::CSkeletonMesh *>(instance);
@@ -622,23 +620,16 @@ namespace Ailu::Editor
                         {
                             return false;
                         }
-                        const Asset *asset = resources.GetAsset(guid);
-                        if (asset == nullptr || asset->_asset_type != Render::Material::StaticType())
+                        const auto asset = resources.Database().Find(guid);
+                        if (!asset || asset->_type != Render::Material::StaticType())
                             return false;
-                        const auto handle = resources.GetOrCreateAssetHandle<Render::Material>(guid);
-                        const auto published = handle.Resolve();
-                        if (resources.GetAssetRegistry().GetState(handle) == EAssetLoadState::kReady && published != nullptr)
-                        {
-                            if (published.get() != asset->_p_obj.get())
-                                return false;
-                            candidate = std::dynamic_pointer_cast<Render::Material>(asset->_p_obj);
-                        }
-                        else
-                            candidate = resources.Load<Render::Material>(guid);
-                        asset = resources.GetAsset(guid);
-                        if (candidate == nullptr || asset == nullptr || asset->_asset_type != Render::Material::StaticType() ||
-                            candidate.get() != asset->_p_obj.get() || handle.Resolve().get() != candidate.get() ||
-                            resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                        const auto handle = resources.GetAssetHandle<Render::Material>(guid);
+                        candidate = handle.ResolveMutableSnapshot();
+                        if (candidate == nullptr || resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                            candidate = resources.LoadSnapshot<Render::Material>(guid);
+                        const auto current = resources.Database().Find(guid);
+                        if (candidate == nullptr || !current || current->_type != Render::Material::StaticType() ||
+                            handle.Resolve().get() != candidate.get() || resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
                             return false;
                     }
                     guids.push_back(std::move(guid));
@@ -806,14 +797,14 @@ namespace Ailu::Editor
             String uri, error;
             Path path;
             auto &resources = ResourceMgr::Get();
-            if (!resources.ResolveWritableAssetPath(Text(Required(arguments, "asset_path")), uri, path, error) ||
+            if (!resources.Authoring().ResolveWritablePath(Text(Required(arguments, "asset_path")), uri, path, error) ||
                 !uri.starts_with("project://") || !uri.ends_with(".alasset"))
                 return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Expected writable project://*.alasset: " + error);
             candidate->Name(PathUtils::ToUtf8(path.stem()));
-            const auto created = resources.CreateAndSaveAsset(uri, candidate);
+            const auto created = resources.Authoring().CreateAndSave(uri, candidate);
             if (!created._success)
                 return AutomationResult::Fail(created._code, created._message);
-            return InspectAsset(*created._asset);
+            return InspectAsset(*resources.Database().Find(created._guid));
         }
         catch (const InvalidInput &input)
         {
@@ -861,17 +852,14 @@ namespace Ailu::Editor
                 return AutomationResult::Fail("import_source_invalid", "Cannot enumerate the dedicated source directory.");
             const String prefix = ResourceMgr::GetAssetUri(source.parent_path()) + "/";
             std::unordered_set<String> before;
-            for (auto iterator = resources.Begin(); iterator != resources.End(); ++iterator)
+            for (const auto &asset : resources.Database().Query())
             {
-                const Asset *asset = iterator->second.get();
-                if (asset == nullptr)
-                    continue;
-                // ImportResource ends with SaveAllUnsavedAssets. Reject unrelated dirty/pending assets instead of persisting their working copies.
-                if (asset->IsDirty())
+                // The importer saves its pending assets; do not persist another working copy.
+                if (resources.Authoring().EditState(asset._guid).IsDirty())
                     return AutomationResult::Fail("import_dirty_assets", "Save or discard unrelated dirty assets before using the existing import pipeline.");
-                if (asset->_asset_path.starts_with(prefix))
+                if (asset._uri.starts_with(prefix))
                     return AutomationResult::Fail("import_destination_not_fresh", "Import directory already owns registered assets.");
-                before.insert(asset->GetGuid().ToString());
+                before.insert(asset._guid.ToString());
             }
             const String source_hash = Build::RuntimeSuiteReader::Sha256File(source.wstring());
             if (source_hash.size() != 64u)
@@ -911,29 +899,27 @@ namespace Ailu::Editor
                     return AutomationResult::Fail("animation_import_source_changed", "FBX source changed during no-material mesh preflight.");
             }
             const u64 settings_hash = HashMeshImportSetting(settings);
-            const auto imported = resources.ImportResource(source, source.parent_path(), settings);
+            const auto imported = resources.Authoring().Import(source, source.parent_path(), settings);
             Array outputs, takes;
-            Vector<Asset *> created;
-            for (auto iterator = resources.Begin(); iterator != resources.End(); ++iterator)
+            Vector<AssetRecord> created;
+            for (const auto &asset : resources.Database().Query())
             {
-                Asset *asset = iterator->second.get();
-                if (asset != nullptr && !before.contains(asset->GetGuid().ToString()))
+                if (!before.contains(asset._guid.ToString()))
                     created.push_back(asset);
             }
-            std::sort(created.begin(), created.end(), [](const auto *left, const auto *right) { return left->_asset_path < right->_asset_path; });
+            std::sort(created.begin(), created.end(), [](const auto &left, const auto &right) { return left._uri < right._uri; });
             bool complete = imported != nullptr;
-            for (const Asset *asset : created)
+            for (const auto &asset : created)
             {
-                complete = complete && asset->_asset_path.starts_with(prefix) && !asset->IsDirty();
-                Body item{{"asset_guid", Value(asset->GetGuid().ToString())}, {"asset_path", Value(asset->_asset_path)},
-                    {"type", Value(asset->_asset_type == nullptr ? String{} : asset->_asset_type->FullName())},
-                    {"revision", Value(asset->GetRevision())},
-                    {"snapshot_revision", Value(resources.GetOrCreateAssetHandle<Ailu::Object>(asset->GetGuid()).GetRevision())}};
-                if (const auto mesh = asset->As<Render::SkeletonMesh>(); mesh != nullptr)
-                {
-                    item.emplace("skeleton_guid", Value(mesh->GetSkeletonAsset().GetGuid().ToString()));
-                }
-                if (const auto clip = asset->As<AnimationClip>(); clip != nullptr)
+                const auto edit = resources.Authoring().EditState(asset._guid);
+                complete = complete && asset._uri.starts_with(prefix) && !edit.IsDirty();
+                Body item{{"asset_guid", Value(asset._guid.ToString())}, {"asset_path", Value(asset._uri)},
+                    {"type", Value(asset._type == nullptr ? String{} : asset._type->FullName())},
+                    {"revision", Value(edit._revision)},
+                    {"snapshot_revision", Value(resources.GetAssetHandle<Ailu::Object>(asset._guid).GetRevision())}};
+                if (const auto mesh = resources.GetRef<Render::SkeletonMesh>(asset._guid); mesh != nullptr)
+                    item.emplace("skeleton_guid", Value(mesh->SkeletonGuid().ToString()));
+                if (const auto clip = resources.GetRef<AnimationClip>(asset._guid); clip != nullptr)
                 {
                     item.emplace("take", Value(clip->Name()));
                     item.emplace("duration_seconds", Value(clip->Duration()));
@@ -978,17 +964,17 @@ namespace Ailu::Editor
                 "target_uri", "loop", "event_rule"});
             const Guid source_guid = Identity(Required(arguments, "source_guid"));
             auto &resources = ResourceMgr::Get();
-            Asset *source_asset = resources.GetAsset(source_guid);
-            const auto source = source_asset != nullptr ? source_asset->AsRef<AnimationClip>() : nullptr;
+            const auto source = resources.GetRef<AnimationClip>(source_guid);
             if (source == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source_guid must identify a ready published AnimationClip.");
             const u64 revision = Unsigned(Required(arguments, "expected_revision"));
             const u64 snapshot = Unsigned(Required(arguments, "expected_snapshot_revision"));
-            if (source_asset->GetRevision() != revision || resources.GetOrCreateAssetHandle<Ailu::Object>(source_guid).GetRevision() != snapshot)
+            if (resources.Authoring().EditState(source_guid)._revision != revision ||
+                resources.GetAssetHandle<Ailu::Object>(source_guid).GetRevision() != snapshot)
                 return AutomationResult::Fail("asset_revision_conflict", "Source Clip edit or published revision changed.");
             String uri, error;
             Path path;
-            if (!resources.ResolveWritableAssetPath(Text(Required(arguments, "target_uri")), uri, path, error) ||
+            if (!resources.Authoring().ResolveWritablePath(Text(Required(arguments, "target_uri")), uri, path, error) ||
                 !uri.starts_with("project://") || !uri.ends_with(".alasset"))
                 return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Expected fresh writable project://*.alasset: " + error);
             Authoring::ClipTrimOptions options;
@@ -1006,10 +992,10 @@ namespace Ailu::Editor
             if (!validation.Succeeded())
                 return Failure(validation);
             candidate->Name(PathUtils::ToUtf8(path.stem()));
-            const auto created = resources.CreateAndSaveAsset(uri, candidate);
+            const auto created = resources.Authoring().CreateAndSave(uri, candidate);
             if (!created._success)
                 return AutomationResult::Fail(created._code, created._message);
-            auto inspected = InspectAsset(*created._asset);
+            auto inspected = InspectAsset(*resources.Database().Find(created._guid));
             if (!inspected._success)
                 return inspected;
             Body data = inspected._data.AsObject();
@@ -1048,7 +1034,7 @@ namespace Ailu::Editor
                 return AutomationResult::Ok(Value(std::move(data)));
             }
             Fields(arguments, {"asset_guid", "asset_path"});
-            return InspectAsset(*FindAsset(arguments));
+            return InspectAsset(FindAsset(arguments));
         }
         catch (const InvalidInput &input)
         {
@@ -1263,21 +1249,22 @@ namespace Ailu::Editor
         {
             MainThread();
             Fields(arguments, {"asset_guid", "asset_path", "expected_revision", "expected_snapshot_revision", "operations"});
-            Asset *asset = FindAsset(arguments);
+            const auto asset = FindAsset(arguments);
             const u64 expected_revision = Unsigned(Required(arguments, "expected_revision"));
             const u64 snapshot_revision = Unsigned(Required(arguments, "expected_snapshot_revision"));
             auto &resources = ResourceMgr::Get();
-            if (asset->GetRevision() != expected_revision ||
-                resources.GetOrCreateAssetHandle<Ailu::Object>(asset->GetGuid()).GetRevision() != snapshot_revision)
+            if (resources.Authoring().EditState(asset._guid)._revision != expected_revision ||
+                resources.GetAssetHandle<Ailu::Object>(asset._guid).GetRevision() != snapshot_revision)
                 return AutomationResult::Fail("asset_revision_conflict", "Editing/published revision differs from the inspected asset.");
-            if (asset->IsDirty())
+            if (resources.Authoring().EditState(asset._guid).IsDirty())
                 return AutomationResult::Fail("asset_conflict", "Save/discard the existing dirty editor asset before patching.");
             const auto &operations = Items(Required(arguments, "operations"));
             if (operations.empty() || operations.size() > 256u)
                 throw InvalidInput("operations", "Expected 1..256 patch operations.");
             Ref<Ailu::Object> candidate;
             Authoring::Result validation;
-            const auto *source_clip = asset->As<AnimationClip>();
+            const auto source = resources.GetRef<Ailu::Object>(asset._guid);
+            const auto source_clip = std::dynamic_pointer_cast<AnimationClip>(source);
             if (source_clip != nullptr)
             {
                 auto clip = MakeRef<AnimationClip>();
@@ -1333,7 +1320,7 @@ namespace Ailu::Editor
             else
             {
                 String kind;
-                Body body = Description(*asset->_p_obj, kind);
+                Body body = Description(*source, kind);
                 for (const auto &item : operations)
                 {
                     const auto &operation = Object(item);
@@ -1370,11 +1357,11 @@ namespace Ailu::Editor
             }
             if (!validation.Succeeded())
                 return Failure(validation);
-            candidate->Name(asset->_p_obj->Name());
+            candidate->Name(source->Name());
             String error;
-            if (!resources.PublishEditedAsset(asset, candidate, expected_revision, snapshot_revision, error, Dependencies(*candidate)))
+            if (!resources.Authoring().PublishEditedAsset(asset._guid, candidate, expected_revision, snapshot_revision, error, Dependencies(*candidate)))
                 return AutomationResult::Fail("asset_conflict", error);
-            return InspectAsset(*asset);
+            return InspectAsset(asset);
         }
         catch (const InvalidInput &input)
         {

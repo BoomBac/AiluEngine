@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Animation/SkinningSystem.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/Camera.h"
@@ -244,27 +244,79 @@ namespace Ailu::Tests
             return buffer.GetGpuStream(StreamIndex(buffer, semantic));
         }
 
+        void CheckOwnerLifetime()
+        {
+            struct ComputeRestore
+            {
+                bool _value;
+                ~ComputeRestore() { g_engine_config._enable_compute_skinning = _value; }
+            } restore{g_engine_config._enable_compute_skinning};
+            g_engine_config._enable_compute_skinning = false;
+            auto first = MakeScope<ECS::SkinningSystem>();
+            Require(!first->BeginFrame(), "owner-lifetime-uses-real-cpu-fallback-generation");
+            first->Submit(&_mesh, Palette(.125f, 1.f), 4u, kEntity);
+            first->WaitFor();
+            auto *first_output = ECS::SkinningSystem::ResolveVertexBuffer(&_mesh, kEntity);
+            const auto first_version = ECS::SkinningSystem::ResolveSkinVersion(&_mesh, kEntity);
+            Require(first_output != nullptr && first_version != 0u, "live-runtime-owner-publishes-real-selected-output");
+            CheckPositions(Stream(*first_output, Render::EVertexSemantic::kPosition), .125f, 1.f, "lifetime-first-owner-output");
+            {
+                ECS::SkinningSystem preview;
+                preview.BeginCpuFrame();
+                preview.Submit(&_mesh, Palette(-.5f, 1.f), 4u, kEntity);
+                preview.WaitFor();
+                auto *preview_output = preview.GetVertexBuffer(&_mesh, kEntity);
+                Require(preview_output != nullptr && preview_output != first_output, "lifetime-private-preview-owns-independent-real-output");
+                CheckPositions(Stream(*preview_output, Render::EVertexSemantic::kPosition), -.5f, 1.f, "lifetime-private-preview-output");
+            }
+            Require(ECS::SkinningSystem::ResolveVertexBuffer(&_mesh, kEntity) == first_output &&
+                        ECS::SkinningSystem::ResolveSkinVersion(&_mesh, kEntity) == first_version,
+                    "destroying-private-preview-preserves-the-live-runtime-selection");
+            auto replacement = MakeScope<ECS::SkinningSystem>();
+            Require(!replacement->BeginFrame(), "replacement-runtime-begins-a-real-cpu-fallback-generation");
+            replacement->Submit(&_mesh, Palette(-.25f, 1.f), 4u, kEntity);
+            replacement->WaitFor();
+            auto *replacement_output = ECS::SkinningSystem::ResolveVertexBuffer(&_mesh, kEntity);
+            const auto replacement_version = ECS::SkinningSystem::ResolveSkinVersion(&_mesh, kEntity);
+            Require(replacement_output != nullptr && replacement_output != first_output && replacement_version != 0u,
+                    "second-runtime-owner-selects-its-distinct-real-output-for-the-same-mesh-and-entity");
+            first.reset();
+            Require(ECS::SkinningSystem::ResolveVertexBuffer(&_mesh, kEntity) == replacement_output &&
+                        ECS::SkinningSystem::ResolveSkinVersion(&_mesh, kEntity) == replacement_version,
+                    "destroying-inactive-old-owner-cannot-clear-the-new-runtime-selection");
+            CheckPositions(Stream(*replacement_output, Render::EVertexSemantic::kPosition), -.25f, 1.f, "lifetime-replacement-owner-output");
+            replacement.reset();
+            Require(ECS::SkinningSystem::ResolveVertexBuffer(&_mesh, kEntity) == nullptr &&
+                        ECS::SkinningSystem::ResolveSkinVersion(&_mesh, kEntity) == 0u,
+                    "destroyed-active-owner-leaves-no-cache-borrow-before-the-next-runtime-tick");
+            {
+                ECS::SkinningSystem pending;
+                pending.BeginFrame();
+                pending.Submit(&_mesh, Palette(.375f, 1.f), 4u, kEntity);
+                // Deliberately omit WaitFor: owner teardown must join its real CPU jobs before cache arrays are destroyed.
+            }
+            Require(ECS::SkinningSystem::ResolveVertexBuffer(&_mesh, kEntity) == nullptr &&
+                        ECS::SkinningSystem::ResolveSkinVersion(&_mesh, kEntity) == 0u,
+                    "owner-teardown-joins-submitted-cpu-work-and-detaches-both-static-resolvers");
+        }
+
         void Initialize()
         {
             Require(_observations.is_open() && _mesh.GetVertexCount() == 4u, "tiny-fixture-output-and-known-four-vertex-source");
             auto &resources = ResourceMgr::Get();
             const String shader_uri = "Shaders/hlsl/Compute/compute_skinning.alasset";
-            auto original_shader = resources.Load<Render::ComputeShader>(shader_uri);
-            const auto *original_asset = resources.GetAsset(shader_uri);
-            Require(original_shader != nullptr && original_asset != nullptr, "normal-real-native-compute-shader-asset-loaded");
-            _original_asset = MakeScope<Asset>();
-            _original_asset->CopyFrom(*original_asset);
-            _original_asset->RestoreRevision(original_asset->GetRevision());
-            _original_asset->MarkSaved(original_asset->GetSavedRevision());
+            _original_shader = resources.LoadSnapshot<Render::ComputeShader>(shader_uri);
+            const auto original_record = resources.Database().Find(ResourceMgr::NormalizeAssetPath(shader_uri));
+            Require(_original_shader != nullptr && original_record, "normal-real-native-compute-shader-asset-loaded");
+            _shader_guid = original_record->_guid;
+            _shader_pin = resources.PinAsset(_shader_guid);
+            Require(bool(_shader_pin), "retain-original-shader-registered-demand-during-native-publication-fixture");
             _deferred_shader = Render::ComputeShader::Create(ResourceMgr::GetResSysPath("Shaders/hlsl/Compute/compute_skinning.hlsl").wstring(), true);
             const auto kernel = _deferred_shader->FindKernel("Skinning");
             Require(_deferred_shader->IsKernelValid(kernel) &&
                     _deferred_shader->GetKernelVariantState(kernel, _deferred_shader->ActiveVariant(kernel)) != Render::EShaderVariantState::kReady,
                     "actual-deferred-native-shader-has-valid-kernel-but-not-ready-variant");
-            auto candidate = MakeScope<Asset>();
-            candidate->CopyFrom(*_original_asset);
-            candidate->_p_obj = _deferred_shader;
-            Require(resources.RegisterAsset(std::move(candidate), true) != nullptr, "normal-typed-publication-of-deferred-native-shader");
+            PublishShader(_deferred_shader);
 
             Render::BufferDesc input_desc;
             input_desc._target = static_cast<Render::EGPUBufferTarget>(Render::kVertex | Render::kStructured);
@@ -282,6 +334,7 @@ namespace Ailu::Tests
             _source_vertex_buffer->SetGpuStream(_source_positions.get(), sizeof(initialized),
                                                StreamIndex(*_source_vertex_buffer, Render::EVertexSemantic::kPosition));
             _source_revision = _source_vertex_buffer->ContentRevision();
+            CheckOwnerLifetime();
             _initialized = true;
         }
 
@@ -297,10 +350,9 @@ namespace Ailu::Tests
 
         void PublishShader(const Ref<Render::ComputeShader> &shader)
         {
-            auto candidate = MakeScope<Asset>();
-            candidate->CopyFrom(*_original_asset);
-            candidate->_p_obj = shader;
-            Require(ResourceMgr::Get().RegisterAsset(std::move(candidate), true) != nullptr,
+            auto &registry = ResourceMgr::Get().GetMutableAssetRegistry();
+            const auto handle = ResourceMgr::Get().GetAssetHandle<Render::ComputeShader>(_shader_guid);
+            Require(registry.Publish(handle, shader, registry.GetArtifactKey(handle)),
                     "ordinary-typed-shader-publication-without-source-file-edits");
         }
 
@@ -418,10 +470,13 @@ namespace Ailu::Tests
         void Restore()
         {
             _owner.Clear();
-            if (_original_asset != nullptr)
+            if (_original_shader != nullptr)
             {
-                Require(ResourceMgr::Get().RegisterAsset(std::move(_original_asset), true) != nullptr,
+                PublishShader(_original_shader);
+                Require(ResourceMgr::Get().GetRef<Render::ComputeShader>(_shader_guid) == _original_shader,
                         "original-compute-shader-object-restored-without-saving-any-source-asset");
+                _original_shader.reset();
+                _shader_pin.Reset();
             }
         }
 
@@ -433,7 +488,9 @@ namespace Ailu::Tests
         Ref<Render::SkeletonMesh> _pending_mesh;
         Ref<Render::VertexBuffer> _source_vertex_buffer;
         Ref<Render::GPUBuffer> _source_positions;
-        Scope<Asset> _original_asset;
+        Ref<Render::ComputeShader> _original_shader;
+        Guid _shader_guid;
+        AssetResidencyPin _shader_pin;
         Ref<Render::ComputeShader> _deferred_shader;
         std::ofstream _observations;
         ExpectedHistory _main_history;

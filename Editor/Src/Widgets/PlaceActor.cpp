@@ -1,7 +1,7 @@
 #include "Widgets/PlaceActor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Common/EditorIconButton.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "PlaceActor/PlaceActorRegistry.h"
@@ -238,10 +238,13 @@ namespace Ailu
                 {
                     entry._mesh = ResourceMgr::Get().GetRef<Render::Mesh>(entry._asset_path);
                     if (entry._mesh == nullptr)
-                        entry._mesh = ResourceMgr::Get().Load<Render::Mesh>(entry._asset_path);
+                        entry._mesh = ResourceMgr::Get().LoadSnapshot<Render::Mesh>(entry._asset_path);
                 }
-                if (entry._asset == nullptr)
-                    entry._asset = ResourceMgr::Get().GetAsset(entry._asset_path);
+                if (entry._asset.IsEmpty())
+                {
+                    const auto record = ResourceMgr::Get().Database().Find(entry._asset_path);
+                    entry._asset = record ? record->_guid : Guid::EmptyGuid();
+                }
             }
         }
 
@@ -253,13 +256,13 @@ namespace Ailu
             if (entry._is_mesh)
             {
                 ResolveEntries();
-                if (entry._asset == nullptr)
+                if (entry._asset.IsEmpty())
                 {
                     LOG_WARNING("PlaceActor: primitive asset is not available: {}",
                                 entry._asset_path);
                     return;
                 }
-                UI::DragDropManager::Get().BeginDrag({UI::EDragType::kMesh, entry._asset}, entry._display_name);
+                UI::DragDropManager::Get().BeginDrag({UI::EDragType::kMesh, nullptr, entry._asset}, entry._display_name);
                 return;
             }
             _drag_payload._id = entry._id;

@@ -1,7 +1,8 @@
+#include "Scene/EntitySerializer.h"
+#include "AssetHandlerFixture.h"
 // M1 acceptance smoke: WidgetAsset instances owned by GameUIService render into the dedicated
 // game output surface, are isolated from each other, and are released with their scene.
 
-#include "Assets/Asset.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/ScriptAsset.h"
@@ -398,12 +399,15 @@ namespace
     {
         ScriptProbeAsset probe;
         probe._guid = Guid::Generate();
-        probe._asset_path = String("Runtime/") + file_name + ".alasset";
+        probe._asset_path.clear();
         probe._source_path = project_dir / "Assets/Scripts" / file_name;
-        auto asset = MakeScope<Asset>(probe._guid, ScriptAsset::StaticType(), probe._asset_path);
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(probe._source_path.string());
-        ResourceMgr::Get().RegisterAsset(std::move(asset));
+        auto script = MakeRef<ScriptAsset>(PathUtils::ToUtf8(probe._source_path));
+        AssetCommitEntry candidate;
+        candidate._guid = probe._guid;
+        candidate._object = std::move(script);
+        Require(ResourceMgr::Get().GetMutableAssetRegistry().CommitGroup(probe._guid, {std::move(candidate)}, {},
+                                                                       EAssetUpdateReason::kInitialLoad)._success,
+                "isolated script fixture publishes one Registry snapshot without introducing a runtime resource pool");
         return probe;
     }
 
@@ -663,11 +667,11 @@ return Probe
         auto row_button = MakeRef<UI::Button>("Row");
         row_button->Name("RowAction");
         row->SetRoot(row_button);
-        const auto host_asset = ResourceMgr::Get().CreateAndSaveAsset("project://Widgets/BorrowedResourcesHost.alasset", host);
-        const auto row_asset = ResourceMgr::Get().CreateAndSaveAsset("project://Widgets/BorrowedResourcesRow.alasset", row);
+        const auto host_asset = ResourceMgr::Get().Authoring().CreateAndSave("project://Widgets/BorrowedResourcesHost.alasset", host);
+        const auto row_asset = ResourceMgr::Get().Authoring().CreateAndSave("project://Widgets/BorrowedResourcesRow.alasset", row);
         Require(host_asset._success && row_asset._success, "borrowed-resource host and row use actual Widget asset publication");
         auto scene = MakeRef<SceneManagement::Scene>("ScriptBorrowedResources", false);
-        scene->SetGameUIAssetGuid(host_asset._asset->GetGuid());
+        scene->SetGameUIAssetGuid(host_asset._guid);
         SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene);
         Render::Camera::sCurrent = camera;
         Application::Get()._is_playing_mode = true;
@@ -880,8 +884,8 @@ return Probe
         action.SetId(0x4d340001u);
         map.AddAction(std::move(action));
         controls->AddActionMap(std::move(map));
-        const auto created = ResourceMgr::Get().CreateAndSaveAsset("project://Input/M4TypedControls.alasset", controls);
-        Require(created._success && created._asset != nullptr, "typed runtime Input asset uses common creation/save/registration");
+        const auto created = ResourceMgr::Get().Authoring().CreateAndSave("project://Input/M4TypedControls.alasset", controls);
+        Require(created._success && !created._guid.IsEmpty(), "typed runtime Input asset uses common creation/save/registration");
 
         auto scene = MakeRef<SceneManagement::Scene>("GameUI_TypedAssets");
         SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene);
@@ -891,7 +895,7 @@ return Probe
         Require(service.WidgetCount() == 0u, "typed runtime check starts with an empty scene-owned UI set");
         const ScriptProbeAsset probe = RegisterProbeScript(project_dir, "TypedAssetsProbe.lua");
         const String source = "local probe = {}\n-- @property\nprobe.page = Widget('" + String(kHudAssetPath) +
-                              "')\n-- @property\nprobe.actions = InputAction('" + created._asset->GetGuid().ToString() + R"LUA(')
+                              "')\n-- @property\nprobe.actions = InputAction('" + created._guid.ToString() + R"LUA(')
 function probe:on_create()
     self.created_widget = ui.create_widget(self.page)
     reg_typed_widget_valid = self.created_widget:is_valid()
@@ -990,12 +994,21 @@ return probe
     {
         const Path system_path = ResourceMgr::GetResSysPath(asset_path);
         std::filesystem::create_directories(std::filesystem::path(system_path).parent_path());
-        auto asset = MakeScope<Asset>(guid, WidgetAsset::StaticType(), asset_path);
-        asset->_p_obj = widget_asset;
-        AssetSaveContext save_context{&ResourceMgr::Get(), asset_path, system_path, asset.get()};
+        AssetRecord record;
+        record._guid = guid;
+        record._uri = asset_path;
+        record._type = WidgetAsset::StaticType();
+        record._name = widget_asset->Name();
+        AssetSaveContext save_context;
+        save_context._record = &record;
+        save_context._snapshot = widget_asset;
+        save_context._system_path = system_path;
+        save_context._storage = &ResourceMgr::Get().Storage();
+        save_context._database = &ResourceMgr::Get().Database();
+        save_context._registry = &ResourceMgr::Get().GetAssetRegistry();
         WidgetAssetHandler widget_handler;
         IAssetHandler &handler = widget_handler;
-        return handler.Save(save_context);
+        return Test::WriteFixtureDocument(system_path, handler.Save(save_context));
     }
 
     void CheckAuthoredStylePersistence()
@@ -1029,7 +1042,7 @@ return probe
         const auto border_guid = border->GuidValue();
         const String path = "project://Widgets/InstanceStyleProbe.alasset";
         Require(SaveWidgetAsset(asset, Guid::Generate(), path), "public local override setters save through Widget handler");
-        auto reopened = ResourceMgr::Get().Load<WidgetAsset>(path);
+        auto reopened = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(path);
         Require(reopened != nullptr, "styled asset reopens through ResourceMgr");
         auto *manager = UI::UIManager::Get();
         auto *previous_theme = manager->GetTheme();
@@ -1075,16 +1088,16 @@ return probe
             property.Serialize(&document, archive);
         Require(archive.Save(path.wstring()), "cold script sprite fixture saved");
         auto &resources = ResourceMgr::Get();
-        auto *metadata = resources.RegisterAsset(MakeScope<Asset>(guid, Render::Sprite::StaticType(), uri), false);
-        Require(metadata && !metadata->_p_obj, "script sprite starts as registered metadata only");
+        const auto metadata = resources.Authoring().RegisterDocument(uri, Render::Sprite::StaticType());
+        Require(metadata._success && !resources.GetRef<Render::Sprite>(guid), "script sprite starts as registered metadata only");
         const auto entity = scene.AddObject("ScriptSprite");
         auto &component = scene.GetRegister().AddComponent<ECS::SpriteRendererComponent>(entity);
         ScriptSpriteRenderer renderer{&scene, entity};
         renderer.SetSprite(ScriptAssetValue::FromReference("Sprite", uri));
-        Require(component._sprite && component._sprite_guid == guid && resources.GetOrCreateAssetHandle<Render::Sprite>(guid).Resolve(),
+        Require(component.SpriteSnapshot() && component._sprite_guid == guid && resources.GetAssetHandle<Render::Sprite>(guid).Resolve(),
                 "first script assignment loads and publishes a cold sprite for rendering");
         renderer.SetSprite(ScriptAssetValue::Sprite());
-        Require(!component._sprite && component._sprite_guid.IsEmpty(), "clearing script sprite removes the render reference");
+        Require(!component.SpriteSnapshot() && component._sprite_guid.IsEmpty(), "clearing script sprite removes the render reference");
     }
 
     Ref<WidgetAsset> MakePauseMenuAsset()
@@ -1119,7 +1132,7 @@ return probe
         const Guid hud_guid(kHudAssetGuidText);
         const String asset_path = kHudAssetPath;
         Require(SaveWidgetAsset(hud._asset, hud_guid, asset_path), "WidgetAsset saves to the project asset path");
-        Require(ResourceMgr::Get().Load<WidgetAsset>(asset_path) != nullptr,
+        Require(ResourceMgr::Get().LoadSnapshot<WidgetAsset>(asset_path) != nullptr,
                 "saved WidgetAsset reloads through the normal handler");
 
         auto scene_a = MakeRef<SceneManagement::Scene>("GameUI_DeclaredA");
@@ -1259,18 +1272,23 @@ return probe
     {
         const fs::path texture_dir = project_dir / "Assets/Textures";
         fs::create_directories(texture_dir);
+        fs::create_directories(project_dir / "Library");
         const fs::path source = fs::path(Application::GetAiluRoot()) / "Engine/Res/Icons/file.png";
         fs::copy_file(source, texture_dir / "HUDBox.png", fs::copy_options::overwrite_existing);
-        std::ofstream(texture_dir / "HUDBox.alasset")
-            << R"({
+        std::ofstream texture_document(texture_dir / "HUDBox.alasset");
+        texture_document << R"({
                 "_header":{"_format_version":1,"_guid":")" << kHudTextureGuidText
             << R"(","_asset_type":"Ailu::Render::Texture2D","_asset_name":"HUDBox","_dependencies":[]},
                 "_file":"HUDBox.png",
                 "_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
                 "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})";
-        std::ofstream(project_dir / "Library/AssetDatabase.json")
-            << R"({"assets":[{"guid":")" << kHudTextureGuidText << R"(","path":")"
+        texture_document.flush();
+        Require(texture_document.good(), "project HUD Texture document is written before runtime initialization");
+        std::ofstream database(project_dir / "Library/AssetDatabase.json");
+        database << R"({"assets":[{"guid":")" << kHudTextureGuidText << R"(","path":")"
             << kHudTextureAssetPath << R"(","type":"Ailu::Render::Texture2D"}]})";
+        database.flush();
+        Require(database.good(), "project HUD Texture metadata is written before runtime initialization");
     }
 
     void WriteHudControllerScript(const fs::path &project_dir)
@@ -1418,12 +1436,23 @@ return HUDController
         auto &script_component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(controller_entity);
         script_component._script_asset = Guid(kHudScriptGuidText);
 
-        auto asset = MakeScope<Asset>(Guid(kSceneAssetGuidText), SceneManagement::Scene::StaticType(), scene_path);
-        asset->_p_obj = scene;
-        AssetSaveContext save_context{&ResourceMgr::Get(), scene_path, scene_system_path, asset.get()};
+        AssetRecord record;
+        record._guid = Guid(kSceneAssetGuidText);
+        record._uri = scene_path;
+        record._type = SceneAssetDocument::StaticType();
+        record._name = scene->Name();
+        AssetSaveContext save_context;
+        save_context._record = &record;
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        Require(SceneManagement::EntitySerializer::BuildSceneDocument(*scene, *scene_document), "capture explicit HUD fixture Scene");
+        save_context._snapshot = scene_document;
+        save_context._system_path = scene_system_path;
+        save_context._storage = &ResourceMgr::Get().Storage();
+        save_context._database = &ResourceMgr::Get().Database();
+        save_context._registry = &ResourceMgr::Get().GetAssetRegistry();
         SceneAssetHandler scene_handler;
         IAssetHandler &handler = scene_handler;
-        Require(handler.Save(save_context), "editor fixture scene saves with its HUD reference and controller");
+        Require(Test::WriteFixtureDocument(scene_system_path, handler.Save(save_context)), "editor fixture scene saves with its HUD reference and controller");
 
         std::filesystem::create_directories(project_dir / "Config");
         std::ofstream(project_dir / "Config/BuildProfiles.json")
@@ -1470,14 +1499,14 @@ return HUDController
     void CheckWidgetAssetReload(UI::GameUIService &service, const HudAsset &hud, Render::Camera *camera)
     {
         const Guid hud_guid(kHudAssetGuidText);
-        Asset *hud_asset_entry = ResourceMgr::Get().GetAsset(kHudAssetPath);
-        if (hud_asset_entry == nullptr)
+        auto hud_asset_entry = ResourceMgr::Get().Database().Find(kHudAssetPath);
+        if (!hud_asset_entry)
         {
-            auto loaded = ResourceMgr::Get().Load<WidgetAsset>(kHudAssetPath);
+            auto loaded = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(kHudAssetPath);
             Require(loaded != nullptr, "MainHUD loads into ResourceMgr for reload check");
-            hud_asset_entry = ResourceMgr::Get().GetAsset(kHudAssetPath);
+            hud_asset_entry = ResourceMgr::Get().Database().Find(kHudAssetPath);
         }
-        Require(hud_asset_entry != nullptr, "MainHUD asset entry exists in ResourceMgr");
+        Require(hud_asset_entry.has_value(), "MainHUD asset entry exists in ResourceMgr");
 
         auto reload_scene = MakeRef<SceneManagement::Scene>("GameUI_ReloadCheck");
         reload_scene->SetGameUIAssetGuid(hud_guid);
@@ -1499,7 +1528,7 @@ return HUDController
         if (auto *text_el = modified._asset->Root()->FindChildByGuid(modified._text_guid)->As<UI::Text>())
             text_el->SetText("88 / 100");
         Require(SaveWidgetAsset(modified._asset, hud_guid, kHudAssetPath), "modified WidgetAsset saves for reload");
-        Require(ResourceMgr::Get().ReloadAsset(hud_asset_entry), "ResourceMgr reloads WidgetAsset");
+        Require(ResourceMgr::Get().ReloadAsset(hud_asset_entry->_guid), "ResourceMgr reloads WidgetAsset");
 
         Require(service.GetWidget(old_hud) == nullptr, "old scene HUD handle is invalidated after WidgetAsset reload");
         Require(service.GetWidget(dynamic_hud) == nullptr, "old dynamic handle is invalidated after WidgetAsset reload");
@@ -1516,7 +1545,7 @@ return HUDController
 
         // Restore original fixture asset before leaving.
         Require(SaveWidgetAsset(hud._asset, hud_guid, kHudAssetPath), "original WidgetAsset restored");
-        Require(ResourceMgr::Get().ReloadAsset(hud_asset_entry), "ResourceMgr reloads restored WidgetAsset");
+        Require(ResourceMgr::Get().ReloadAsset(hud_asset_entry->_guid), "ResourceMgr reloads restored WidgetAsset");
         auto empty_scene = MakeRef<SceneManagement::Scene>("GameUI_ReloadCheckDone");
         SceneManagement::SceneMgr::Get().OpenTemporaryScene(empty_scene);
         Render::Camera::sCurrent = camera;
@@ -1532,12 +1561,13 @@ int wmain(int argc, wchar_t **argv)
     }
     const bool m3_script_only = argc == 3;
     const fs::path artifact_root = argc >= 2
-        ? fs::absolute(fs::path(argv[1]))
+        ? fs::absolute(fs::path(argv[1])).lexically_normal()
         : fs::temp_directory_path() / ("AiluGameUISmoke_" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (m3_script_only && (fs::exists(artifact_root) ||
         (!artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
-         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/"))))
+         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/") &&
+         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/"))))
     {
         return 2;
     }
@@ -1588,6 +1618,9 @@ int wmain(int argc, wchar_t **argv)
     int result = 0;
     try
     {
+        const auto texture_record = ResourceMgr::Get().Database().Find(Guid(kHudTextureGuidText));
+        Require(texture_record && texture_record->_type == Render::Texture2D::StaticType() && texture_record->_uri == kHudTextureAssetPath,
+                "runtime Catalog contains the fixture's authored HUD Texture identity before Widget preparation");
         UI::UITheme theme = UI::UITheme::DefaultDark();
         UI::UIManager::Get()->SetTheme(&theme);
 

@@ -8,6 +8,7 @@
 #include "Framework/Common/Utils.h"
 #include "Framework/Common/SystemInfo.h"
 #include "RHI/DX12/D3DShader.h"
+#include "RHI/DX12/D3DShaderCompiler.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -265,7 +266,7 @@ namespace Ailu::Render
         "_REVERSED_Z",
 #endif
     };
-    Ref<Shader> Shader::Create(const WString &sys_path)
+    Ref<Shader> Shader::Create(const WString &sys_path, StringView asset_uri)
     {
         switch (Renderer::GetAPI())
         {
@@ -274,7 +275,8 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                auto shader = PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DShader(sys_path)));
+                auto shader = PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DShader(sys_path, nullptr,
+                    RHI::DX12::GetEngineShaderIncludePaths(ResourceMgr::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri))));
                 // Constructor-time compilation has no registry owner yet. Queue only after full construction/publication.
                 for (u16 pass_index = 0u; pass_index < shader->_variant_state.size(); ++pass_index)
                 {
@@ -1201,7 +1203,7 @@ namespace Ailu::Render
 
 #pragma region ComputeShader
     //---------------------------------------------------------------------ComputeShader-------------------------------------------------------------------
-    Ref<ComputeShader> ComputeShader::Create(const WString &sys_path, bool defer_compile)
+    Ref<ComputeShader> ComputeShader::Create(const WString &sys_path, bool defer_compile, StringView asset_uri)
     {
         switch (Renderer::GetAPI())
         {
@@ -1210,7 +1212,8 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path, nullptr, defer_compile));
+                auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path, nullptr, defer_compile,
+                    RHI::DX12::GetEngineShaderIncludePaths(ResourceMgr::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri)));
                 s_global_variant_update_map[shader->ID()] = true;
                 return PublishGpuResource(shader);
             }

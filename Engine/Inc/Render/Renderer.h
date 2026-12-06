@@ -87,6 +87,8 @@ namespace Ailu
             void EnqueuePass(RenderPass *pass);
             Vector<RenderPass *> &GetRenderPasses() { return _render_passes; };
             Vector<RenderFeature *> GetFeatures() const;
+            void SetBillboardMaterials(BillboardMaterials materials);
+            const BillboardMaterials &GetBillboardMaterials() const { return _billboard_materials; }
             RenderFeature *FindFeature(const String &id) const;
             bool IsFeatureRequested(const RenderFeature &feature) const;
             bool IsFeatureScheduled(const RenderFeature &feature) const;
@@ -190,6 +192,7 @@ namespace Ailu
             Scope<CopyColorPass> _copycolor_pass;
             Scope<PostprocessStack> _postprocess_stack;
             Scope<GizmoPass> _gizmo_pass;
+            BillboardMaterials _billboard_materials;
             Scope<WireFramePass> _wireframe_pass;
             Scope<HZBPass> _hzb_pass;
             Scope<DepthOnlyPass> _depth_only_pass;

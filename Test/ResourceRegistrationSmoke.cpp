@@ -1,289 +1,339 @@
-#include "Assets/Asset.h"
-#include "Assets/AssetRegistry.h"
+#include "Framework/Common/ThreadPool.h"
+#include "AssetHandlerFixture.h"
+#include "Animation/Clip.h"
 #include "Assets/ScriptAsset.h"
+#include "Assets/AssetHandlers.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/TimeMgr.h"
-
+#include "Render/2D/SpriteAtlas.h"
+#include "Scene/Scene.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace
 {
     using namespace Ailu;
     namespace fs = std::filesystem;
     u32 s_checks = 0u;
-
     void Require(bool condition, const char *message)
     {
         ++s_checks;
-        if (!condition) throw std::runtime_error(message);
+        if (!condition)
+            throw std::runtime_error(message);
     }
-
-    Scope<Asset> Candidate(const Guid &guid, const String &uri, Ref<ScriptAsset> object = nullptr)
+    void WriteScript(ResourceMgr &resources, const Guid &guid, const String &uri, String source = "project://source.lua")
     {
-        auto asset = MakeScope<Asset>(guid, ScriptAsset::StaticType(), uri);
-        asset->_p_obj = std::move(object);
-        return asset;
+        AssetRecord record;
+        record._guid = guid;
+        record._uri = uri;
+        record._name = "Registration fixture";
+        record._type = ScriptAsset::StaticType();
+        const auto source_path = ResourceMgr::GetResSysPath(source);
+        fs::create_directories(source_path.parent_path());
+        std::ofstream(source_path, std::ios::binary) << "return {}";
+        AssetSaveContext save;
+        save._record = &record;
+        save._snapshot = MakeRef<ScriptAsset>(source);
+        save._storage = &resources.Storage();
+        save._database = &resources.Database();
+        save._registry = &resources.GetAssetRegistry();
+        save._system_path = ResourceMgr::GetResSysPath(uri);
+        ScriptAssetHandler handler;
+        Require(Test::WriteFixtureDocument(save._system_path, static_cast<IAssetHandler &>(handler).Save(save)), "write explicit-identity fixture without publication");
     }
-
-    void CheckCopyFrom()
-    {
-        Asset source(Guid::Generate(), ScriptAsset::StaticType(), "editor://registration/copy.alasset");
-        source._domain = EAssetDomain::kEditor;
-        source._p_obj = MakeRef<ScriptAsset>("project://source.lua");
-        source._addi_info = "copy metadata";
-        source._external_asset_path = "project://source.lua";
-        source._artifact_key = {11u, 22u, 33u, 4u, 5u};
-        source._dependencies.push_back({Guid::Generate(), EAssetDependencyType::kBuildAndRuntime, nullptr});
-        Asset destination;
-        const auto editor_revision = destination.MarkModified();
-        destination.MarkSaved(editor_revision);
-        destination.CopyFrom(source);
-        Require(destination.GetGuid() == source.GetGuid() && destination._p_obj == source._p_obj &&
-                    destination._asset_path == source._asset_path && destination._asset_type == source._asset_type,
-                "CopyFrom transfers persistent identity, type and object");
-        Require(destination._domain == source._domain && destination._artifact_key == source._artifact_key &&
-                    destination._external_asset_path == source._external_asset_path && destination._addi_info == source._addi_info,
-                "CopyFrom transfers domain, artifact key and source metadata");
-        Require(destination._dependencies.size() == 1u && destination._dependencies[0]._guid == source._dependencies[0]._guid &&
-                    destination._dependencies[0]._type == EAssetDependencyType::kBuildAndRuntime,
-                "CopyFrom retains dependency metadata");
-        Require(destination.GetRevision() == editor_revision && destination.GetSavedRevision() == editor_revision && !destination.IsDirty(),
-                "CopyFrom preserves the stable destination's editor revision state");
-    }
-
     void CheckStableRegistration(ResourceMgr &resources)
     {
         const Guid guid = Guid::Generate();
         const String uri = "project://registration/stable.alasset";
-        auto &registry = resources.GetMutableAssetRegistry();
-        const auto handle = registry.GetOrCreateHandle<ScriptAsset>(guid);
-        auto *stable = resources.RegisterAsset(Candidate(guid, uri));
-        Require(stable != nullptr && resources.GetAsset(guid) == stable && resources.GetAsset(uri) == stable,
-                "unloaded metadata registers by URI and GUID");
-        Require(handle.IsValid() && !handle.Resolve() && handle.GetRevision() == 0u, "unloaded metadata does not publish a fictitious snapshot");
-        const auto saved_revision = stable->MarkModified();
-        stable->MarkSaved(saved_revision);
-        const auto editor_revision = stable->MarkModified();
-        auto first = MakeRef<ScriptAsset>("project://first.lua");
-        auto loaded = Candidate(guid, uri, first);
-        loaded->_artifact_key = {101u, 102u, 103u, 7u, 8u};
-        const AssetArtifactKey first_key = loaded->_artifact_key;
-        const Guid dependency = Guid::Generate();
-        loaded->_dependencies.push_back({dependency, EAssetDependencyType::kBuildAndRuntime, nullptr});
-        Require(resources.RegisterAsset(std::move(loaded)) == stable, "unloaded-to-loaded registration preserves Asset pointer");
-        Require(resources.GetRef<ScriptAsset>(uri) == first && resources.Get<ScriptAsset>(guid) == first.get() &&
-                    resources.Get<ScriptAsset>(first->ID()) == first.get() && handle.Resolve().get() == first.get(),
-                "cache, GUID, ObjectId and registry resolve the same first snapshot");
-        Require(handle.GetRevision() == 1u && stable->_artifact_key == first_key && registry.GetArtifactKey(handle) == first_key,
-                "first load publishes once with matching artifact metadata");
-        Require(stable->_dependencies.size() == 1u && stable->_dependencies[0]._guid == dependency &&
-                    stable->_dependencies[0]._type == EAssetDependencyType::kBuildAndRuntime,
-                "registration copies candidate runtime dependency metadata");
-        auto second = MakeRef<ScriptAsset>("project://second.lua");
-        auto replacement = Candidate(guid, uri, second);
-        replacement->_artifact_key = {201u, 202u, 203u, 9u, 10u};
-        const AssetArtifactKey second_key = replacement->_artifact_key;
-        Require(resources.RegisterAsset(std::move(replacement)) == stable, "loaded overwrite also preserves Asset pointer");
-        Require(stable->GetRevision() == editor_revision && stable->GetSavedRevision() == saved_revision && stable->IsDirty(),
-                "loaded overwrite preserves existing editor modification state");
-        Require(resources.GetAsset(uri) == stable && resources.GetAsset(guid) == stable && resources.GetRef<ScriptAsset>(uri) == second &&
-                    resources.Get<ScriptAsset>(guid) == second.get() && resources.Get<ScriptAsset>(second->ID()) == second.get() &&
-                    handle.Resolve().get() == second.get() && handle.GetRevision() == 2u,
-                "loaded overwrite atomically updates every public lookup and publishes once");
-        Require(resources.GetAssetGuid(first.get()).IsEmpty() && resources.Get<ScriptAsset>(first->ID()) == nullptr &&
+        WriteScript(resources, guid, uri);
+        const auto registered = resources.Authoring().RegisterDocument(uri, ScriptAsset::StaticType());
+        const auto handle = resources.GetAssetHandle<ScriptAsset>(guid);
+        Require(registered._success && registered._guid == guid && resources.Database().Find(uri)->_guid == guid,
+                "unloaded metadata registers with the exact persisted URI and GUID");
+        Require(handle.IsValid() && !handle.Resolve() && handle.GetRevision() == 0u, "metadata registration creates no fictitious snapshot");
+        const auto first = resources.LoadSnapshot<ScriptAsset>(guid);
+        Require(first && handle.Resolve().get() == first.get() && handle.GetRevision() == 1u && resources.GetRef<ScriptAsset>(first->ID()) == first,
+                "first load publishes one snapshot across handle and current object lookup");
+        const auto saved = resources.Authoring().MarkModified(guid);
+        const auto second = MakeRef<ScriptAsset>("project://second.lua");
+        const auto replacement = resources.Authoring().Create(uri, second);
+        Require(replacement._success && replacement._guid == guid && handle.Resolve().get() == second.get() && handle.GetRevision() == 2u,
+                "overwrite preserves identity and publishes exactly once");
+        Require(resources.Authoring().EditState(guid)._revision >= saved && first->SourceFile() == "project://source.lua",
+                "publication preserves independent edit history and retained old payload");
+        Require(resources.GetAssetGuid(first.get()).IsEmpty() && !resources.GetRef<ScriptAsset>(first->ID()) &&
                     resources.GetAssetGuid(second.get()) == guid && resources.GetAssetPath(second.get()) == uri,
-                "replaced object loses stale reverse ownership while replacement gains it");
-        Require(stable->_artifact_key == second_key && registry.GetArtifactKey(handle) == second_key && stable->_dependencies.empty(),
-                "overwrite replaces artifact and runtime dependency metadata rather than retaining stale entries");
-        resources.UnRegisterAsset(stable);
-        Require(!handle.IsValid() && !handle.Resolve() && resources.GetAsset(uri) == nullptr && resources.GetAsset(guid) == nullptr &&
-                    resources.GetRef<ScriptAsset>(uri) == nullptr && resources.GetAssetGuid(second.get()).IsEmpty(),
-                "unregister removes persistent cache, metadata, reverse ownership and handle together");
+                "replacement updates current object identity index without retaining stale current ownership");
+        // This suite explicitly invalidates identity lifetime, including dirty fixture publications and deferred listener cleanup.
+        resources.Unregister(guid, true);
+        Require(!handle.IsValid() && !handle.Resolve() && !resources.Database().Find(uri) && resources.GetAssetGuid(second.get()).IsEmpty(),
+                "unregister invalidates identity, current index and handle together");
     }
-
     void CheckCreateAndMove(ResourceMgr &resources)
     {
-        const String original_uri = "project://registration/created.alasset", moved_uri = "project://registration/moved.alasset";
-        auto first = MakeRef<ScriptAsset>("project://source.lua");
-        auto *stable = resources.CreateAsset(original_uri, first);
-        Require(stable != nullptr, "CreateAsset produces a persistent registration");
-        const Guid guid = stable->GetGuid();
-        const auto handle = resources.GetOrCreateAssetHandle<ScriptAsset>(guid);
-        Require(handle.Resolve().get() == first.get() && handle.GetRevision() == 1u, "CreateAsset new snapshot publishes exactly once");
-        auto second = MakeRef<ScriptAsset>("project://replacement.lua");
-        Require(resources.CreateAsset(original_uri, second, false) == nullptr && handle.GetRevision() == 1u &&
-                    resources.GetRef<ScriptAsset>(original_uri) == first,
-                "CreateAsset overwrite=false does not mutate a registered object");
-        Require(resources.CreateAsset(original_uri, second) == stable && stable->GetGuid() == guid && handle.GetRevision() == 2u &&
-                    handle.Resolve().get() == second.get() && resources.GetRef<ScriptAsset>(original_uri) == second,
-                "CreateAsset overwrite preserves stable identity and publishes one new revision");
-        const auto dependency = Guid::Generate();
-        auto &registry = resources.GetMutableAssetRegistry();
-        registry.SetDependencies(handle, {{dependency, EAssetDependencyType::kRuntime}});
-        Require(resources.MoveAsset(stable, moved_uri), "MoveAsset updates the URI");
-        Require(resources.GetAsset(original_uri) == nullptr && !resources.GetRef<ScriptAsset>(original_uri) &&
-                    resources.GetAsset(moved_uri) == stable && resources.GetRef<ScriptAsset>(moved_uri) == second &&
-                    resources.GetAssetPath(second.get()) == moved_uri && resources.GuidToAssetPath(guid) == moved_uri,
-                "move updates cache and reverse URI without leaving old-key aliases");
-        Require(handle.IsValid() && handle.GetRevision() == 2u && handle.Resolve().get() == second.get() &&
-                    registry.GetDependencies(handle).size() == 1u,
-                "move does not republish or invalidate the snapshot and its dependencies");
-        resources.UnRegisterAsset(stable);
-        Require(!handle.IsValid() && !resources.GetRef<ScriptAsset>(moved_uri), "created/moved asset cleans up without a stale pending save");
+        const String uri = "project://registration/created.alasset", moved = "project://registration/moved.alasset";
+        const auto first = MakeRef<ScriptAsset>("project://source.lua");
+        const auto created = resources.Authoring().CreateAndSave(uri, first);
+        Require(created._success && !created._guid.IsEmpty(), "authoring allocates explicit persistent identity");
+        const auto handle = resources.GetAssetHandle<ScriptAsset>(created._guid);
+        const auto revision = handle.GetRevision();
+        const auto denied = resources.Authoring().Create(uri, MakeRef<ScriptAsset>("project://denied.lua"), false);
+        Require(!denied._success && handle.GetRevision() == revision && handle.Resolve().get() == first.get(), "overwrite=false is nonmutating");
+        Require(resources.Authoring().Move(created._guid, moved) && !resources.Database().Find(uri) &&
+                    resources.Database().Find(moved)->_guid == created._guid && resources.GetAssetPath(first.get()) == moved,
+                "move updates the metadata and current reverse URI without old-key aliases");
+        Require(handle.IsValid() && handle.GetRevision() == revision && handle.Resolve().get() == first.get(),
+                "move preserves handle generation and exact snapshot revision");
+        resources.Unregister(created._guid, true);
+        Require(!handle.IsValid(), "moved owner unregister invalidates its old handle");
     }
-
     void CheckAliases(ResourceMgr &resources)
     {
-        auto shared = MakeRef<ScriptAsset>("project://shared.lua");
-        const Guid first_guid = Guid::Generate(), second_guid = Guid::Generate();
-        const String first_uri = "project://registration/alias-a.alasset", second_uri = "project://registration/alias-b.alasset";
-        auto *first = resources.RegisterAsset(Candidate(first_guid, first_uri, shared));
-        auto *second = resources.RegisterAsset(Candidate(second_guid, second_uri, shared));
-        Require(first != nullptr && second != nullptr && first != second, "shared object permits independent persistent GUID aliases");
-        const auto first_handle = resources.GetOrCreateAssetHandle<ScriptAsset>(first_guid);
-        const auto second_handle = resources.GetOrCreateAssetHandle<ScriptAsset>(second_guid);
-        Require(first_handle.Resolve().get() == shared.get() && second_handle.Resolve().get() == shared.get(),
-                "both alias handles resolve the same owning object");
-        const Guid reverse_guid = resources.GetAssetGuid(shared.get());
-        Require(reverse_guid == first_guid || reverse_guid == second_guid, "reverse lookup chooses a registered alias owner");
-        auto *removed = reverse_guid == first_guid ? first : second;
-        auto *survivor = reverse_guid == first_guid ? second : first;
-        const auto removed_handle = reverse_guid == first_guid ? first_handle : second_handle;
-        const auto survivor_handle = reverse_guid == first_guid ? second_handle : first_handle;
-        const String removed_uri = removed->_asset_path, survivor_uri = survivor->_asset_path;
-        const Guid survivor_guid = survivor->GetGuid();
-        resources.UnRegisterAsset(removed);
-        Require(!removed_handle.IsValid() && !resources.GetRef<ScriptAsset>(removed_uri) && survivor_handle.IsValid() &&
-                    survivor_handle.GetRevision() == 1u && survivor_handle.Resolve().get() == shared.get() &&
-                    resources.GetRef<ScriptAsset>(survivor_uri) == shared,
-                "removing one alias leaves the other cache and snapshot intact");
-        Require(resources.GetAssetGuid(shared.get()) == survivor_guid && resources.GetAssetPath(shared.get()) == survivor_uri &&
-                    resources.GetAsset(resources.GetAssetGuid(shared.get())) == survivor && resources.Get<ScriptAsset>(shared->ID()) == shared.get(),
-                "removing the reverse owner reselects the surviving alias without dangling pointers");
-        resources.UnRegisterAsset(survivor);
-        Require(!survivor_handle.IsValid() && resources.GetAssetGuid(shared.get()).IsEmpty() &&
-                    resources.Get<ScriptAsset>(shared->ID()) == nullptr && shared->SourceFile() == "project://shared.lua",
-                "last alias removal releases registration while external shared ownership remains alive");
+        const auto shared = MakeRef<ScriptAsset>("project://source.lua");
+        const auto first = resources.Authoring().Create("project://registration/alias-a.alasset", shared);
+        const auto second = resources.Authoring().Create("project://registration/alias-b.alasset", shared);
+        Require(first._success && second._success && first._guid != second._guid, "two persistent identities may reference one exact object");
+        const auto first_handle = resources.GetAssetHandle<ScriptAsset>(first._guid), second_handle = resources.GetAssetHandle<ScriptAsset>(second._guid);
+        const Guid reverse = resources.GetAssetGuid(shared.get());
+        const Guid removed = reverse, survivor = reverse == first._guid ? second._guid : first._guid;
+        resources.Unregister(removed, true);
+        Require(resources.GetAssetGuid(shared.get()) == survivor && resources.GetRef<ScriptAsset>(survivor) == shared &&
+                    resources.GetRef<ScriptAsset>(shared->ID()) == shared, "current reverse ownership reselects a surviving identity");
+        resources.Unregister(survivor, true);
+        Require(!first_handle.IsValid() && !second_handle.IsValid() && resources.GetAssetGuid(shared.get()).IsEmpty() &&
+                    shared->SourceFile() == "project://source.lua", "last unregister retires current cache while exact consumer snapshot remains valid");
     }
-
     void CheckReentrantNotification(ResourceMgr &resources)
     {
-        auto &registry = resources.GetMutableAssetRegistry();
-        const Guid outer_guid = Guid::Generate(), nested_guid = Guid::Generate();
-        const String outer_uri = "project://registration/outer.alasset", nested_uri = "project://registration/nested.alasset";
-        const auto outer_handle = registry.GetOrCreateHandle<ScriptAsset>(outer_guid);
-        auto outer_object = MakeRef<ScriptAsset>("project://outer.lua"), nested_object = MakeRef<ScriptAsset>("project://nested.lua");
+        const String uri = "project://registration/observer.alasset";
+        const auto initial = resources.Authoring().Create(uri, MakeRef<ScriptAsset>("project://source.lua"));
+        const auto handle = resources.GetAssetHandle<ScriptAsset>(initial._guid);
+        const auto next = MakeRef<ScriptAsset>("project://next.lua");
+        bool observed = false;
         u32 callbacks = 0u;
-        bool observed_commit = false;
-        Asset *nested = nullptr;
-        const auto listener = registry.AddPublishedListener([&](const AssetPublishedEvent &event)
+        const auto listener = resources.GetMutableAssetRegistry().AddPublishedListener([&](const AssetPublishedEvent &event)
         {
-            if (event._asset._index != outer_handle._index || event._asset._slot_generation != outer_handle._slot_generation) return;
+            if (event._asset._index != handle._index)
+                return;
             ++callbacks;
-            observed_commit = resources.GetAsset(outer_guid) != nullptr && resources.GetRef<ScriptAsset>(outer_uri) == outer_object &&
-                              outer_handle.Resolve().get() == outer_object.get() && outer_handle.GetRevision() == 1u;
-            nested = resources.RegisterAsset(Candidate(nested_guid, nested_uri, nested_object));
+            observed = resources.Database().Find(uri)->_guid == initial._guid && handle.Resolve().get() == next.get();
+            resources.Unregister(initial._guid, true);
         });
-        auto *outer = resources.RegisterAsset(Candidate(outer_guid, outer_uri, outer_object));
-        registry.RemovePublishedListener(listener);
-        Require(outer != nullptr && nested != nullptr && callbacks == 1u && observed_commit &&
-                    resources.GetAsset(nested_guid) == nested && resources.GetRef<ScriptAsset>(nested_uri) == nested_object,
-                "publication observes committed indices and can reenter RegisterAsset without holding the asset mutex");
-        resources.UnRegisterAsset(outer);
-        resources.UnRegisterAsset(nested);
-
-        const Guid removed_guid = Guid::Generate();
-        const String removed_uri = "project://registration/observer-removed.alasset";
-        const auto removed_handle = registry.GetOrCreateHandle<ScriptAsset>(removed_guid);
-        auto removed_object = MakeRef<ScriptAsset>("project://observer-removed.lua");
-        u32 removal_callbacks = 0u;
-        const auto removal_listener = registry.AddPublishedListener([&](const AssetPublishedEvent &event)
-        {
-            if (event._asset._index != removed_handle._index || event._asset._slot_generation != removed_handle._slot_generation) return;
-            ++removal_callbacks;
-            resources.UnRegisterAsset(resources.GetAsset(removed_guid));
-        });
-        auto *removed = resources.RegisterAsset(Candidate(removed_guid, removed_uri, removed_object));
-        registry.RemovePublishedListener(removal_listener);
-        Require(removed == nullptr && removal_callbacks == 1u && !removed_handle.IsValid() && !removed_handle.Resolve() &&
-                    resources.GetAsset(removed_guid) == nullptr && resources.GetRef<ScriptAsset>(removed_uri) == nullptr &&
-                    resources.GetAssetGuid(removed_object.get()).IsEmpty(),
-                "publication observer can unregister the committed asset without returning a dangling Asset pointer");
+        const auto changed = resources.Authoring().Create(uri, next);
+        resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
+        Require(changed._success && callbacks == 1u && observed, "notification queries observe complete state without deadlock");
+        resources.Tick(0.0f);
+        Require(!handle.IsValid() && !resources.Database().Find(initial._guid), "listener mutation is deferred through the owner queue");
     }
-
     void CheckThrowingNotifications(ResourceMgr &resources)
     {
+        const String uri = "project://registration/throw.alasset";
+        const auto initial = resources.Authoring().Create(uri, MakeRef<ScriptAsset>("project://source.lua"));
+        const auto handle = resources.GetAssetHandle<ScriptAsset>(initial._guid);
         auto &registry = resources.GetMutableAssetRegistry();
+        u32 errors = 0u, healthy = 0u;
+        const auto throwing = registry.AddPublishedListener([&](const AssetPublishedEvent &)
+        {
+            ++errors;
+            throw std::runtime_error("expected observer error");
+        });
+        const auto following = registry.AddPublishedListener([&](const AssetPublishedEvent &) { ++healthy; });
+        const auto next = MakeRef<ScriptAsset>("project://next.lua");
+        const auto result = resources.Authoring().Create(uri, next);
+        registry.RemovePublishedListener(throwing);
+        registry.RemovePublishedListener(following);
+        Require(result._success && errors == 1u && healthy == 1u && handle.Resolve().get() == next.get(),
+                "observer failures cannot roll back committed publication or skip later observers");
+        resources.Unregister(initial._guid, true);
+    }
+    void CheckCompleteMetadata(ResourceMgr &resources)
+    {
+        const String uri = "project://registration/complete.alasset";
         const Guid guid = Guid::Generate();
-        const String uri = "project://registration/observer-error.alasset";
-        const auto handle = registry.GetOrCreateHandle<ScriptAsset>(guid);
-        auto object = MakeRef<ScriptAsset>("project://observer-error.lua");
-        u32 throwing_callbacks = 0u, healthy_callbacks = 0u;
-        Vector<u64> listeners;
-        for (u32 index = 0u; index < 3u; ++index)
-            listeners.push_back(registry.AddPublishedListener([&](const AssetPublishedEvent &event)
-            {
-                if (event._asset._index != handle._index || event._asset._slot_generation != handle._slot_generation) return;
-                ++throwing_callbacks;
-                throw std::runtime_error("intentional persistent publication observer error");
-            }));
-        for (u32 index = 0u; index < 2u; ++index)
-            listeners.push_back(registry.AddPublishedListener([&](const AssetPublishedEvent &event)
-            {
-                if (event._asset._index == handle._index && event._asset._slot_generation == handle._slot_generation) ++healthy_callbacks;
-            }));
-        Asset *committed = nullptr;
-        bool registration_threw = false;
-        try { committed = resources.RegisterAsset(Candidate(guid, uri, object)); }
-        catch (...) { registration_threw = true; }
-        for (u64 listener : listeners) registry.RemovePublishedListener(listener);
-        Require(!registration_threw && committed != nullptr && resources.GetAsset(guid) == committed &&
-                    resources.GetRef<ScriptAsset>(uri) == object && resources.GetAssetGuid(object.get()) == guid &&
-                    handle.Resolve().get() == object.get() && handle.GetRevision() == 1u,
-                "observer exceptions cannot turn an already committed persistent registration into a failure");
-        Require(throwing_callbacks == 3u && healthy_callbacks == 2u, "every publication observer runs even when other observers throw");
-        resources.UnRegisterAsset(committed);
-
-        AssetRegistry standalone;
-        const auto standalone_handle = standalone.GetOrCreateHandle<ScriptAsset>(Guid::Generate());
-        bool default_publish_threw = false;
-        standalone.AddPublishedListener([](const AssetPublishedEvent &) { throw std::runtime_error("intentional direct Publish error"); });
-        try { standalone.Publish(standalone_handle, object, {}); }
-        catch (const std::runtime_error &) { default_publish_threw = true; }
-        Require(default_publish_threw && standalone_handle.Resolve().get() == object.get(),
-                "default direct Publish preserves observer error propagation after its snapshot commit");
+        WriteScript(resources, guid, uri);
+        Require(resources.Authoring().RegisterDocument(uri)._success, "register complete fixture metadata");
+        const auto handle = resources.GetAssetHandle<ScriptAsset>(guid);
+        bool complete = false;
+        const auto listener = resources.GetMutableAssetRegistry().AddPublishedListener([&](const AssetPublishedEvent &event)
+        {
+            if (event._asset._index == handle._index)
+                complete = resources.GetAssetDependencies(guid)._state == EAssetDependencyState::kComplete &&
+                           resources.GetAssetRegistry().GetDependencies(handle).empty();
+        });
+        Require(resources.LoadSnapshot<ScriptAsset>(guid) != nullptr, "complete metadata fixture loads");
+        resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
+        Require(complete, "publication sees complete authoritative dependencies and matching registry projection");
+        resources.Unregister(guid, true);
+    }
+    void CheckDeferredOwnerCallback(ResourceMgr &resources)
+    {
+        const auto object = MakeRef<ScriptAsset>("project://source.lua");
+        const auto created = resources.Authoring().Create("project://registration/deferred.alasset", object);
+        const auto owner = std::this_thread::get_id();
+        bool called = false, owner_callback = false, worker_rejected = false;
+        resources.LoadAsync<ScriptAsset>(created._guid, nullptr, [&](Ref<ScriptAsset> loaded)
+        {
+            called = loaded == object;
+            owner_callback = owner == std::this_thread::get_id();
+        });
+        Require(!called, "async callback defers until owner Tick");
+        const Guid missing = Guid::Generate();
+        AssetHandle<ScriptAsset> worker_handle, missing_handle;
+        std::thread worker([&]
+        {
+            worker_handle = resources.GetAssetHandle<ScriptAsset>(created._guid);
+            missing_handle = resources.GetAssetHandle<ScriptAsset>(missing);
+            try { resources.LoadAsync<ScriptAsset>(created._guid); }
+            catch (const std::logic_error &) { worker_rejected = true; }
+        });
+        worker.join();
+        Require(worker_rejected && worker_handle.Resolve().get() == object.get() && !missing_handle.IsValid() &&
+                    !resources.GetAssetRegistry().FindHandle(missing).IsValid(), "worker handle reads neither access Catalog nor invent identities");
+        resources.Tick(0.0f);
+        Require(called && owner_callback, "deferred loading callback executes on owner thread");
+        resources.Unregister(created._guid, true);
+    }
+    void CheckUnreadableDependencyDocument(ResourceMgr &resources)
+    {
+        const String uri = "project://registration/missing.alasset";
+        const Guid guid = Guid::Generate();
+        const auto path = ResourceMgr::GetResSysPath(uri);
+        fs::create_directories(path.parent_path());
+        std::ofstream document(path, std::ios::binary);
+        document << "{\"_header\":{\"_format_version\":1,\"_guid\":\"" << guid.ToString()
+                 << "\",\"_asset_type\":\"Ailu::SceneManagement::Scene\",\"_asset_name\":\"Missing\",\"_dependencies\":[]},\"_entities\":[]}";
+        document.close();
+        Require(resources.Authoring().RegisterDocument(uri)._success, "register document fixture");
+        fs::remove(ResourceMgr::GetResSysPath(uri));
+        const auto count = resources.HandlerLoadCount();
+        const auto dependencies = resources.GetAssetDependencies(guid);
+        Require(dependencies._state == EAssetDependencyState::kError && !dependencies._error.empty() && resources.HandlerLoadCount() == count,
+                "unreadable dependency document errors without handler side effects");
+        resources.Unregister(guid, true);
+    }
+    void CheckReloadIdentityConflict(ResourceMgr &resources)
+    {
+        const String uri = "project://registration/conflict.alasset";
+        const Guid guid = Guid::Generate();
+        WriteScript(resources, guid, uri);
+        Require(resources.Authoring().RegisterDocument(uri)._success && resources.LoadSnapshot<ScriptAsset>(guid), "load identity fixture");
+        const auto handle = resources.GetAssetHandle<ScriptAsset>(guid);
+        const auto old = handle.Resolve();
+        const auto revision = handle.GetRevision(), count = resources.HandlerLoadCount();
+        WriteScript(resources, Guid::Generate(), uri);
+        Require(!resources.ReloadAsset(guid) && handle.Resolve() == old && handle.GetRevision() == revision &&
+                    resources.HandlerLoadCount() == count && resources.Database().Find(uri)->_guid == guid,
+                "header identity conflict fails before handler work and leaves last known good untouched");
+        resources.Unregister(guid, true);
+    }
+    void CheckAtlasCommit(ResourceMgr &resources)
+    {
+        const auto atlas = MakeRef<Render::SpriteAtlas>("Atlas");
+        atlas->Sprites().push_back(MakeRef<Render::Sprite>("First"));
+        atlas->Sprites().push_back(MakeRef<Render::Sprite>("Second"));
+        const auto created = resources.Authoring().CreateAndSave("project://registration/atlas.alasset", atlas);
+        Require(created._success && resources.Database().Children(created._guid).size() == 2u, "Atlas authoring atomically publishes complete group");
+        const auto children = resources.Database().Children(created._guid);
+        const auto child = resources.GetAssetHandle<Render::Sprite>(children.front());
+        Require(resources.ReloadAsset(created._guid), "Atlas reload validates fresh candidates");
+        const auto loaded = resources.GetRef<Render::SpriteAtlas>(created._guid);
+        Require(loaded && loaded != atlas && resources.Database().Children(created._guid) == children &&
+                    !resources.GetAssetGuid(loaded->Sprites()[0].get()).IsEmpty() && resources.GetAssetGuid(atlas->Sprites()[0].get()).IsEmpty(),
+                "Atlas reload preserves child identities and replaces only current reverse indices");
+        resources.Unregister(created._guid, true);
+        Require(!child.IsValid() && !resources.Database().Find(children.front()), "owner unregister invalidates child metadata and handles together");
+    }
+    void CheckDocumentChildCollision(ResourceMgr &resources)
+    {
+        const String uri = "project://registration/collision-owner.alasset", rejected_uri = "project://registration/collision-rejected.alasset";
+        auto atlas = MakeRef<Render::SpriteAtlas>("Collision owner");
+        atlas->Sprites().push_back(MakeRef<Render::Sprite>("Stable child"));
+        const auto created = resources.Authoring().CreateAndSave(uri, atlas);
+        Require(created._success, "child collision fixture has a durable published owner group");
+        const auto children = resources.Database().Children(created._guid);
+        Require(children.size() == 1u, "child collision fixture has one canonical child");
+        const auto owner_handle = resources.GetAssetHandle<Render::SpriteAtlas>(created._guid);
+        const auto child_handle = resources.GetAssetHandle<Render::Sprite>(children.front());
+        const auto old_owner = owner_handle.Resolve();
+        const auto old_child = child_handle.Resolve();
+        const auto revision = owner_handle.GetRevision(), child_revision = child_handle.GetRevision();
+        JsonArchive input;
+        input.Load(ResourceMgr::GetResSysPath(uri));
+        Require(input.IsLoaded(), "reopen valid Atlas document for a conflicting external fixture");
+        SpriteAtlasAssetDocument conflict;
+        input >> conflict;
+        const Guid rejected_guid = Guid::Generate();
+        conflict._header._guid = rejected_guid.ToString();
+        conflict._header._asset_name = "Conflicting owner";
+        JsonArchive output;
+        for (const auto &property : conflict.GetType()->GetProperties())
+            property.Serialize(&conflict, output);
+        const Path rejected_path = ResourceMgr::GetResSysPath(rejected_uri);
+        Require(output.Save(rejected_path), "external conflict fixture preserves the old child GUID under a different owner");
+        const auto read_bytes = [](const Path &path)
+        {
+            std::ifstream input(path, std::ios::binary);
+            return String(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        };
+        const auto *mount = resources.Storage().FindMount(EAssetDomain::kProject);
+        const String database_before = read_bytes(mount->_database_path), document_before = read_bytes(rejected_path);
+        const auto count = resources.AssetNum();
+        u32 notifications = 0u;
+        const auto listener = resources.GetMutableAssetRegistry().AddPublishedListener([&](const AssetPublishedEvent &) { ++notifications; });
+        const auto rejected = resources.Authoring().RegisterDocument(rejected_uri, Render::SpriteAtlas::StaticType());
+        resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
+        Require(!rejected._success && !resources.Database().Find(rejected_guid) && !resources.Database().Find(rejected_uri) &&
+                    !resources.GetAssetRegistry().FindHandle(rejected_guid).IsValid() && resources.AssetNum() == count &&
+                    resources.Database().Children(created._guid) == children &&
+                    resources.Database().Find(children.front())->_sub_asset->_owner_guid == created._guid &&
+                    owner_handle.Resolve() == old_owner && child_handle.Resolve() == old_child && owner_handle.GetRevision() == revision &&
+                    child_handle.GetRevision() == child_revision && resources.GetAssetGuid(atlas->Sprites().front().get()) == children.front() &&
+                    read_bytes(mount->_database_path) == database_before && read_bytes(rejected_path) == document_before && notifications == 0u,
+                "late child collision restores the whole Catalog/Registry owner group and exact persisted bytes without success events");
+        resources.Unregister(created._guid, true);
     }
 
     void CheckUnmountAliases(ResourceMgr &resources)
     {
-        auto shared = MakeRef<ScriptAsset>("engine://shared.lua");
-        const Guid engine_guid = Guid::Generate(), project_guid = Guid::Generate();
-        const String engine_uri = "engine://registration/shared.alasset", project_uri = "project://registration/shared.alasset";
-        auto *engine_owner = resources.RegisterAsset(Candidate(engine_guid, engine_uri, shared));
-        auto *project_owner = resources.RegisterAsset(Candidate(project_guid, project_uri, shared));
-        Require(engine_owner != nullptr && project_owner != nullptr, "project and engine domains can hold persistent aliases to one object");
-        const auto engine_handle = resources.GetOrCreateAssetHandle<ScriptAsset>(engine_guid);
-        const auto project_handle = resources.GetOrCreateAssetHandle<ScriptAsset>(project_guid);
+        const auto shared = MakeRef<ScriptAsset>("project://source.lua");
+        const Guid engine_guid = Guid::Generate();
+        WriteScript(resources, engine_guid, "engine://registration/shared.alasset");
+        Require(resources.LoadSnapshot<ScriptAsset>("engine://registration/shared.alasset") != nullptr, "engine fixture loads through readonly runtime path");
+        AssetCommitEntry engine_candidate;
+        engine_candidate._guid = engine_guid;
+        engine_candidate._object = shared;
+        const auto engine = resources.GetMutableAssetRegistry().CommitGroup(engine_guid, {std::move(engine_candidate)}, {},
+                                                                          EAssetUpdateReason::kInitialLoad);
+        const auto project = resources.Authoring().Create("project://registration/shared.alasset", shared);
+        Require(engine._success && project._success, "create cross-domain shared current snapshots");
+        const auto engine_handle = resources.GetAssetHandle<ScriptAsset>(engine_guid), project_handle = resources.GetAssetHandle<ScriptAsset>(project._guid);
         resources.UnmountProject();
-        Require(!resources.HasMountedDomain(EAssetDomain::kProject) && resources.GetAsset(project_guid) == nullptr &&
-                    resources.GetAsset(project_uri) == nullptr && !resources.GetRef<ScriptAsset>(project_uri) &&
-                    !project_handle.IsValid() && !project_handle.Resolve(),
-                "project unmount removes its alias metadata, cache and handle together");
-        Require(resources.GetAsset(engine_guid) == engine_owner && resources.GetAsset(engine_uri) == engine_owner &&
-                    resources.GetRef<ScriptAsset>(engine_uri) == shared && resources.Get<ScriptAsset>(engine_guid) == shared.get() &&
-                    resources.Get<ScriptAsset>(shared->ID()) == shared.get() && engine_handle.IsValid() &&
-                    engine_handle.GetRevision() == 1u && engine_handle.Resolve().get() == shared.get() &&
-                    resources.GetAssetGuid(shared.get()) == engine_guid && resources.GetAssetPath(shared.get()) == engine_uri,
-                "project unmount preserves every surviving engine alias lookup, snapshot and reverse owner");
-        resources.UnRegisterAsset(engine_owner);
-        Require(!engine_handle.IsValid() && !resources.GetRef<ScriptAsset>(engine_uri) && resources.GetAssetGuid(shared.get()).IsEmpty(),
-                "surviving engine alias unregisters cleanly after project unmount");
+        Require(!project_handle.IsValid() && !resources.Database().Find(project._guid) && engine_handle.Resolve().get() == shared.get() &&
+                    resources.GetAssetGuid(shared.get()) == engine_guid, "project unmount retains engine current ownership and invalidates project identity");
+        resources.Unregister(engine_guid, true);
+    }
+    void CheckClipShutdown(ResourceMgr &resources)
+    {
+        Weak<AnimationClip> observer;
+        {
+            const auto clip = MakeRef<AnimationClip>();
+            observer = clip;
+        }
+        Require(observer.expired(), "unregistered clips retire with their actual consumer; no legacy static library remains");
+        bool ran = false;
+        resources.LoadAsync<ScriptAsset>(Guid::Generate(), nullptr, [&](Ref<ScriptAsset>) { resources.BeginShutdown(); });
+        resources.LoadAsync<ScriptAsset>(Guid::Generate(), nullptr, [&](Ref<ScriptAsset>) { ran = true; });
+        resources.Tick(0.0f);
+        Require(!ran, "shutdown callback cancels the remaining deferred queue safely");
+        resources.Drain();
+        resources.ReleaseRuntimeResources();
+        resources.ReleaseRuntimeResources();
     }
 }
 
@@ -302,6 +352,7 @@ int wmain(int argc, wchar_t **argv)
     TimeMgr::Get().Initialize();
     Enum::InitTypeInfo();
     JobSystem::Init(2u);
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     try
     {
@@ -325,13 +376,25 @@ int wmain(int argc, wchar_t **argv)
             if (!database.good()) throw std::runtime_error("Cannot write isolated engine asset database");
         }
         Require(ResourceMgr::Get().Initialize(config) == 0, "isolated CPU-only ResourceMgr initializes");
-        CheckCopyFrom();
+        for (const char *source : {"source.lua", "second.lua", "next.lua", "denied.lua"})
+        {
+            std::ofstream file(config._project_asset_root / source, std::ios::binary);
+            file << "return {}";
+            Require(file.good(), "registration fixture has a real source for handler dependency validation");
+        }
         CheckStableRegistration(ResourceMgr::Get());
         CheckCreateAndMove(ResourceMgr::Get());
         CheckAliases(ResourceMgr::Get());
         CheckReentrantNotification(ResourceMgr::Get());
         CheckThrowingNotifications(ResourceMgr::Get());
+        CheckCompleteMetadata(ResourceMgr::Get());
+        CheckDeferredOwnerCallback(ResourceMgr::Get());
+        CheckUnreadableDependencyDocument(ResourceMgr::Get());
+        CheckReloadIdentityConflict(ResourceMgr::Get());
+        CheckAtlasCommit(ResourceMgr::Get());
+        CheckDocumentChildCollision(ResourceMgr::Get());
         CheckUnmountAliases(ResourceMgr::Get());
+        CheckClipShutdown(ResourceMgr::Get());
         std::cout << "ResourceRegistrationSmoke PASS checks=" << s_checks << '\n';
     }
     catch (const std::exception &error)
@@ -346,6 +409,7 @@ int wmain(int argc, wchar_t **argv)
         ResourceMgr::Get().ReleaseRuntimeResources();
         ResourceMgr::Shutdown();
     }
+    Core::ThreadPool::Shutdown();
     JobSystem::Shutdown();
     TimeMgr::Get().Finalize();
     TimeMgr::Shutdown();

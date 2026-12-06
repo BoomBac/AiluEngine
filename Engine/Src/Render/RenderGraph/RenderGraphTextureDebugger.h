@@ -1,4 +1,5 @@
 #pragma once
+#include "Assets/AssetRegistry.h"
 
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -18,6 +19,7 @@ namespace Ailu::Render
     class RenderGraphTextureDebugger
     {
     public:
+        RenderGraphTextureDebugger();
         void SetDebugTexturePreviewRequest(u64 view_id, String resource_name,
                                            u32 pass_record_index = ~0u, String pass_name = {},
                                            u32 pass_ordinal = 0u, u32 access_index = 0u, bool is_output = false,
@@ -69,7 +71,7 @@ namespace Ailu::Render
         Ref<RenderTexture> _debug_texture_preview_texture;
         DebugTextureVolumeView _debug_texture_volume_view;
         Ref<VolumeTexturePreviewPass> _debug_texture_volume_drawer;
-        Ref<Shader> _debug_texture_volume_plane_shader;
+        AssetHandle<Shader> _debug_texture_volume_plane_shader_handle;
         Ref<Material> _debug_texture_volume_plane_material;
         String _debug_texture_preview_status;
         u64 _debug_texture_preview_source_frame = 0u;

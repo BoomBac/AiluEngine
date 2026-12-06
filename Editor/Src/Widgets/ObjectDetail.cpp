@@ -268,7 +268,7 @@ namespace Ailu
                                                          { return instance._root_entity == *root_guid; });
                             if (it != scene->PrefabInstances().end() && !it->_prefab_asset.IsEmpty())
                             {
-                                ResourceMgr::Get().Load<PrefabAssetDocument>(it->_prefab_asset);
+                                ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(it->_prefab_asset);
                                 if (Ref<PrefabAssetDocument> prefab = ResourceMgr::Get().GetRef<PrefabAssetDocument>(it->_prefab_asset))
                                 {
                                     action(*scene, _selected_entity, *prefab);
@@ -301,14 +301,17 @@ namespace Ailu
             { SceneManagement::PrefabSystem::RevertAll(scene, root, prefab); });
             add_prefab_action("Apply", [](SceneManagement::Scene &scene, ECS::Entity root, PrefabAssetDocument &prefab)
             {
-                auto *asset = ResourceMgr::Get().GetLinkedAsset(&prefab);
-                if (!asset || !g_pCommandMgr) return;
-                const auto before = CaptureAssetObject(asset);
-                if (SceneManagement::PrefabSystem::UpdatePrefabDocument(scene, root, prefab))
+                const Guid guid = ResourceMgr::Get().GetAssetGuid(&prefab);
+                auto session = ResourceMgr::Get().Authoring().BeginEdit(guid);
+                auto working = session ? std::dynamic_pointer_cast<PrefabAssetDocument>(session->_working) : nullptr;
+                if (!working || !g_pCommandMgr)
+                    return;
+                const auto before = CaptureAssetObject(session);
+                if (SceneManagement::PrefabSystem::UpdatePrefabDocument(scene, root, *working))
                 {
-                    const auto after = CaptureAssetObject(asset);
+                    const auto after = CaptureAssetObject(session);
                     if (before != after)
-                        g_pCommandMgr->ExecuteCommand(MakeScope<AssetSnapshotCommand>(asset, before, after, "Apply Prefab"));
+                        g_pCommandMgr->ExecuteCommand(MakeScope<AssetSnapshotCommand>(session, before, after, "Apply Prefab"));
                 }
             });
             _vb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);

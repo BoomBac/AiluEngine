@@ -105,7 +105,7 @@ namespace Ailu::Render
     class AILU_API Material : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
-        friend class ResourceMgr;
+        friend class ::Ailu::ResourceMgr;
         struct PassVariantInfo
         {
             String _pass_name;
@@ -140,8 +140,8 @@ namespace Ailu::Render
         };
         struct AssetSnapshot
         {
-            Ref<const Shader> _shader;
-            Map<ShaderPropertyId, Ref<const Texture>> _textures;
+            Ref<Shader> _shader;
+            Map<ShaderPropertyId, Ref<Texture>> _textures;
             u64 _shader_revision = 0u;
             Map<ShaderPropertyId, u64> _texture_revisions;
         };
@@ -184,7 +184,7 @@ namespace Ailu::Render
         u32 GetTextureSamplerIndex(ShaderPropertyId property_id) const;
         void SetSamplerOverride(ShaderPropertyId property_id, const SamplerDesc &desc);
         void ClearSamplerOverride(ShaderPropertyId property_id);
-        const Map<ShaderPropertyId, Texture *> &BoundTextures() const { return _bind_textures_by_id; }
+        const Map<ShaderPropertyId, Ref<Texture>> &BoundTextures() const { return _bind_textures_by_id; }
         const Map<ShaderPropertyId, GPUBuffer *> &BoundBuffers() const { return _bind_buffers_by_id; }
         float GetFloat(const String &name);
         float GetFloat(ShaderPropertyId property_id);
@@ -234,24 +234,36 @@ namespace Ailu::Render
         [[nodiscard]] const Guid &ShaderGuid() const { return _shader_guid; }
         void SetShaderGuid(const Guid &guid)
         {
+            if (_shader_guid != guid)
+                ValidateAssetBinding(guid);
             _shader_guid = guid;
             UpdateShaderHandle();
         }
         void SetTextureGuid(const String &name, const Guid &guid)
         {
+            const auto previous = _texture_guids.find(name);
+            if (previous == _texture_guids.end() || previous->second != guid)
+                ValidateAssetBinding(guid);
             _texture_guids[name] = guid;
             UpdateTextureHandle(ShaderPropertyRegistry::Get().Intern(name), guid);
         }
         [[nodiscard]] AssetSnapshot CaptureAssetSnapshots() const;
-        // 资产发布（初次加载/热重载）时由 AssetRegistry 监听器递增，作为“资产引用是否需要重新解析”的标志。
-        [[nodiscard]] u32 AssetReferenceVersion() const { return _asset_reference_version.load(std::memory_order_relaxed); }
+        // Local edits and the registry publication epoch invalidate resolved asset bindings.
+        [[nodiscard]] u32 AssetReferenceVersion() const
+        {
+            return _asset_reference_version.load(std::memory_order_relaxed) +
+                   static_cast<u32>(_asset_registry_lifetime ? _asset_registry_lifetime->PublicationEpoch() : 0u);
+        }
         // Draw 热路径入口：只在资产版本变化时才真正解析资产引用。
         void RefreshAssetReferences()
         {
             const u32 version = _asset_reference_version.load(std::memory_order_relaxed);
-            if (version == _resolved_asset_reference_version)
+            const u64 epoch = _asset_registry_lifetime ? _asset_registry_lifetime->PublicationEpoch() : 0u;
+            if (version == _resolved_asset_reference_version && epoch == _resolved_publication_epoch)
+            {
                 return;
-            RefreshAssetReferencesImpl(version);
+            }
+            RefreshAssetReferencesImpl(version, epoch);
         }
         [[nodiscard]] const Guid &TextureGuid(const String &name) const
         {
@@ -259,11 +271,12 @@ namespace Ailu::Render
             return iter != _texture_guids.end() ? iter->second : Guid::EmptyGuid();
         }
         [[nodiscard]] const Map<String, Guid> &TextureGuids() const { return _texture_guids; }
-        List<std::tuple<String, float>> GetAllFloatValue();
-        List<std::tuple<String, Vector4f>> GetAllVectorValue();
-        List<std::tuple<String, Vector4Int>> GetAllIntVectorValue();
-        List<std::tuple<String, u32>> GetAllUintValue();
+        List<std::tuple<String, float>> GetAllFloatValue() const;
+        List<std::tuple<String, Vector4f>> GetAllVectorValue() const;
+        List<std::tuple<String, Vector4Int>> GetAllIntVectorValue() const;
+        List<std::tuple<String, u32>> GetAllUintValue() const;
         Vector<ShaderPropertyInfo *> &GetShaderProperty() { return _prop_views; };
+        const Vector<ShaderPropertyInfo *> &GetShaderProperty() const { return _prop_views; }
         ShaderPropertyInfo *GetShaderProperty(const String &name);
         ShaderPropertyInfo *GetShaderProperty(ShaderPropertyId property_id);
         //根据材质存储的关键字和传入shader的关键字，为每个Pass构建合法的关键字序列
@@ -284,6 +297,7 @@ namespace Ailu::Render
         ShaderVariantHash GetMotionVectorVariantHash(u16 pass_index, const VertexBuffer *vertex_buffer) const;
         ShaderVariantHash GetShadowVariantHash(u16 pass_index, bool point_shadow, bool force_alpha_test) const;
         std::set<String>& SavedKeyworkds() { return _all_keywords; }
+        const std::set<String> &SavedKeyworkds() const { return _all_keywords; }
         virtual void Construct(bool first_time);
         ESurfaceType SurfaceType() const;
         void SurfaceType(ESurfaceType value);
@@ -375,15 +389,17 @@ namespace Ailu::Render
         // 只用缓存的 property -> slot 映射刷新全局资源指针，不重新做 layout 查找。
         static void ApplyGlobalBindings(BindingCacheEntry &cache, const ShaderGlobalResourceSnapshot &global_resources);
     private:
-        void UpdateShaderHandle();
-        void UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid);
+        Material(Shader *shader, String name, bool acquire_residency);
+        void ValidateAssetBinding(const Guid &guid, const Object *exact = nullptr) const;
+        void UpdateShaderHandle(bool acquire_residency = true);
+        void UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid, bool mark_changed = true);
         void UpdateBindTexture(u16 pass_index, ShaderVariantHash new_hash);
         void ResolveStandardMaterialLayout();
         void MarkTextureUsed(std::initializer_list<ETextureUsage> usages, bool used);
         void SyncPropertyValue(ShaderPropertyId property_id);
         void RebuildShaderState(bool first_time);
-        void RefreshAssetReferencesImpl(u32 version);
-        void RegisterAssetReferenceListener();
+        void RefreshAssetReferencesImpl(u32 version, u64 epoch);
+        void CaptureRegistryLifetime();
         void MarkAssetReferencesDirty() { _asset_reference_version.fetch_add(1u, std::memory_order_relaxed); }
     protected:
         void MarkPropertyDataDirty() { ++_property_data_version; ++_draw_state_version; }
@@ -410,8 +426,12 @@ namespace Ailu::Render
         Shader *_p_active_shader = nullptr;
         Guid _shader_guid = Guid::EmptyGuid();
         AssetHandle<Shader> _shader_handle;
+        AssetResidencyPin _shader_pin;
+        Guid _shader_pin_guid = Guid::EmptyGuid();
         Map<String, Guid> _texture_guids;
         Map<ShaderPropertyId, AssetHandle<Texture>> _texture_handles_by_id;
+        Map<ShaderPropertyId, AssetResidencyPin> _texture_pins;
+        Map<ShaderPropertyId, Guid> _texture_pin_guids;
         //运行时每个pass的关键字信息
         Vector<PassVariantInfo> _pass_variants;
         //跟随材质持久化的关键字
@@ -423,7 +443,7 @@ namespace Ailu::Render
         u32 _property_data_version = 1u;
         u32 _resource_binding_version = 1u;
         u32 _draw_state_version = 1u;
-        Map<ShaderPropertyId, Texture *> _bind_textures_by_id{};
+        Map<ShaderPropertyId, Ref<Texture>> _bind_textures_by_id{};
         Map<ShaderPropertyId, TextureSamplingSettings> _texture_sampling;
         Map<ShaderPropertyId, GPUBuffer *> _bind_buffers_by_id{};
         //非shader使用的变量
@@ -442,10 +462,9 @@ namespace Ailu::Render
         std::atomic<u32> _asset_reference_version{0u};
         // 已经解析进 _shader_handle / _bind_textures_by_id 的资产版本。
         u32 _resolved_asset_reference_version = static_cast<u32>(-1);
-        // AssetRegistry 发布监听器句柄，0 表示未注册（无关联资产的运行时材质）。
-        // 监听器闭包捕获 Material 的 this，移动构造/移动赋值时必须显式转移或注销，
-        // 否则发布事件会回调到已销毁的对象。
-        u64 _asset_listener_id = 0u;
+        // The shared epoch token carries no payload ownership and remains safe after registry shutdown.
+        Ref<const AssetRegistryLifetime> _asset_registry_lifetime;
+        u64 _resolved_publication_epoch = std::numeric_limits<u64>::max();
     };
 }// namespace Ailu
 

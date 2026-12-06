@@ -332,7 +332,9 @@ namespace Ailu
                             return Fail(path + "." + key, "WIDGET_PROPERTY_UNKNOWN", "Unknown or duplicate serialized field");
                         }
                         const PropertyInfo *property = FindWidgetProperty(type, key);
-                        const Type *property_type = property == nullptr ? nullptr : property->GetType();
+                        // Guid is a primitive string; ValidateWidgetDocumentJson validates element GUIDs before this field walk.
+                        const bool primitive_guid = property != nullptr && (property->TypeName() == "Guid" || property->TypeName() == "Ailu::Guid");
+                        const Type *property_type = property == nullptr || primitive_guid ? nullptr : property->GetType();
                         if (!CheckValue(member->value, prototype[member->name], property_type, path + "." + key, key, normalized_value))
                         {
                             return false;
@@ -387,8 +389,9 @@ namespace Ailu
                     if (field == "_texture_guid" && !text.empty() && text != Guid::EmptyGuid().ToString())
                     {
                         const Guid guid(text);
-                        const Asset *asset = ResourceMgr::TryGet() == nullptr || !guid.IsValid() ? nullptr : ResourceMgr::Get().GetAsset(guid);
-                        if (text.size() != 36u || guid.ToString() != text || asset == nullptr || asset->_asset_type != Render::Texture2D::StaticType())
+                        const auto *resources = ResourceMgr::TryGet();
+                        const auto asset = resources != nullptr && guid.IsValid() ? resources->Database().Find(guid) : std::nullopt;
+                        if (text.size() != 36u || guid.ToString() != text || !asset || asset->_type != Render::Texture2D::StaticType())
                         {
                             return Fail(path, "WIDGET_RESOURCE_INVALID", "Expected a registered Texture2D GUID or an explicit empty texture");
                         }

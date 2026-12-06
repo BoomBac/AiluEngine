@@ -525,6 +525,7 @@ public:                                                                 \
         struct AILU_API StaticMeshComponent
         {
             DECLARE_COMPONENT(StaticMeshComponent, "Ailu.ECS.StaticMeshComponent")
+            // Instance-selected exact version, replaced explicitly by Scene restore/editor assignment; never a Registry current mirror.
             Ref<Mesh> _p_mesh;
             Guid _mesh_guid = Guid::EmptyGuid();
             Vector<Ref<Material>> _p_mats;
@@ -536,6 +537,7 @@ public:                                                                 \
         struct AILU_API CSkeletonMesh
         {
             DECLARE_COMPONENT(CSkeletonMesh, "Ailu.ECS.CSkeletonMesh")
+            // Instance-selected exact version; animation binding and GPU geometry must use this same immutable selection.
             Ref<SkeletonMesh> _p_mesh;
             Guid _mesh_guid = Guid::EmptyGuid();
             Vector<Ref<Material>> _p_mats;
@@ -821,7 +823,14 @@ public:                                                                 \
         {
             DECLARE_COMPONENT(SpriteRendererComponent, "Ailu.ECS.SpriteRendererComponent")
 
-            Render::Sprite* _sprite = nullptr;
+            void SetSprite(const Guid &guid, Ref<Render::Sprite> sprite);
+            void SetSprite(Ref<Render::Sprite> sprite);
+            Ref<Render::Sprite> SpriteSnapshot() const;
+            void SetMaterial(const Guid &guid, Ref<Render::Material> material);
+            Ref<Render::Material> MaterialSnapshot() const;
+            // Procedural objects have an explicit creator-owned Ref; registered selections use only the asset pin.
+            Ref<Render::Sprite> _sprite;
+            AssetRef<Render::Sprite> _sprite_asset;
             Guid _sprite_guid = Guid::EmptyGuid();
             mutable Guid _sprite_handle_guid = Guid::EmptyGuid();
             mutable AssetHandle<Render::Sprite> _sprite_handle;
@@ -829,6 +838,7 @@ public:                                                                 \
             Guid _material_guid = Guid::EmptyGuid();
             mutable Guid _material_handle_guid = Guid::EmptyGuid();
             mutable AssetHandle<Render::Material> _material_handle;
+            AssetRef<Render::Material> _material_asset;
 
             Color _color = Colors::kWhite; // Runtime linear; JSON serialization stores sRGB.
 

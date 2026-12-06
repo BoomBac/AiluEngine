@@ -3,7 +3,7 @@
 #include "Editors/BlendSpaceAssetEditor.h"
 
 #include "Animation/Clip.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
@@ -668,7 +668,7 @@ namespace Ailu::Editor
         {
             _preview_clip = ResourceMgr::Get().GetRef<AnimationClip>(clip_guid);
             if (_preview_clip == nullptr)
-                _preview_clip = ResourceMgr::Get().Load<AnimationClip>(clip_guid);
+                _preview_clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(clip_guid);
         }
         if (_preview_clip != nullptr)
         {
@@ -682,7 +682,7 @@ namespace Ailu::Editor
             {
                 _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh == nullptr)
-                _preview_mesh = ResourceMgr::Get().Load<Render::SkeletonMesh>(_preview_mesh_guid);
+                _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
             }
         }
 
@@ -694,13 +694,13 @@ namespace Ailu::Editor
                     continue;
                 Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
                 if (clip == nullptr)
-                    clip = ResourceMgr::Get().Load<AnimationClip>(sample._clip);
+                    clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
                 if (clip == nullptr || clip->PreviewMeshGuid().IsEmpty())
                     continue;
                 _preview_mesh_guid = clip->PreviewMeshGuid();
                 _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh == nullptr)
-                    _preview_mesh = ResourceMgr::Get().Load<Render::SkeletonMesh>(_preview_mesh_guid);
+                    _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh != nullptr)
                     break;
             }
@@ -812,8 +812,10 @@ namespace Ailu::Editor
     {
         if (_is_refreshing_ui)
             return;
-        if (Asset *asset = GetAsset(); asset != nullptr && !asset->IsDirty())
-            asset->MarkModified();
+        if (HasAsset())
+            {
+                MarkAssetDirty();
+            }
         if (_txt_status != nullptr)
             _txt_status->SetText("Modified");
     }
@@ -865,7 +867,7 @@ namespace Ailu::Editor
                     continue;
                 Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
                 if (clip == nullptr)
-                    clip = ResourceMgr::Get().Load<AnimationClip>(sample._clip);
+                    clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
                 if (clip == nullptr)
                     continue;
                 duration_sum += clip->Duration() * sample._weight;
@@ -1009,11 +1011,9 @@ namespace Ailu::Editor
     {
         if (sample._clip.IsEmpty())
             return std::format("Sample {} (unassigned)", index + 1u);
-        for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+        if (const auto record = ResourceMgr::Get().Database().Find(sample._clip); record)
         {
-            Asset *asset = it->second.get();
-            if (asset != nullptr && asset->GetGuid() == sample._clip)
-                return asset->Name().empty() ? asset->_asset_path : asset->Name();
+            return record->_name.empty() ? record->_uri : record->_name;
         }
         return std::format("Sample {} ({})", index + 1u, sample._clip.ToString());
     }
@@ -1080,7 +1080,7 @@ namespace Ailu::Editor
         _sample_clip_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
                 .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
         _sample_clip_dropdown->SetSelectedGuid(sample._clip, false);
-        _sample_clip_dropdown->_on_object_asset_selected += [this, sample_index](Asset *, Object *, const Guid &guid)
+        _sample_clip_dropdown->_on_object_asset_selected += [this, sample_index](const Guid &guid, const Ref<Object> &)
         {
             if (_blend_space == nullptr || sample_index >= static_cast<i32>(_blend_space->Samples().size()))
                 return;

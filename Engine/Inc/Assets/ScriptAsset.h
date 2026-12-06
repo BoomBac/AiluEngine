@@ -19,24 +19,18 @@ namespace Ailu
         explicit ScriptAsset(String source_file) : _source_file(std::move(source_file)) {}
         CpuPayloadUsage GetCpuPayloadUsage() const final
         {
-            auto usage = CpuPayloadUsage::Known("Owned source-path character storage and dependency vector; source text/Lua runtime belong to other owners");
+            auto usage = CpuPayloadUsage::Known("Owned source-path character storage; dependency metadata and source text/Lua runtime belong to other owners");
             usage.AddString(_source_file);
-            usage.AddVector(_resource_dependencies);
             return usage;
         }
 
         const String &SourceFile() const { return _source_file; }
         void SourceFile(String source_file) { _source_file = std::move(source_file); }
 
-        const Vector<AssetDependency> &ResourceDependencies() const { return _resource_dependencies; }
-        bool HasDynamicResources() const { return _has_dynamic_resources; }
 
     private:
         friend class ScriptAssetHandler;
         String _source_file;
-        // Derived from source declarations; Header.Dependencies is only its persisted projection.
-        Vector<AssetDependency> _resource_dependencies;
-        bool _has_dynamic_resources = false;
     };
 }
 

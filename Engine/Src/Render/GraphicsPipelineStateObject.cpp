@@ -127,14 +127,15 @@ namespace Ailu::Render
         }
         _recipe_cache.Close();
     }
-    void GraphicsPipelineStateMgr::Init()
+    void GraphicsPipelineStateMgr::Init(const Path &project_library_root, bool writable)
     {
         if (!g_pPSOMgr)
         {
             g_pPSOMgr = AL_NEW_TAG(EMemoryTag::kRenderer, GraphicsPipelineStateMgr);
-            if (!ResourceMgr::ProjectLibraryRootPath().empty())
-                g_pPSOMgr->_recipe_cache.Initialize(ResourceMgr::ProjectLibraryRootPath() / "PSO",
-                                                    !ResourceMgr::HasRuntimeManifest());
+            if (!project_library_root.empty())
+            {
+                g_pPSOMgr->_recipe_cache.Initialize(project_library_root / "PSO", writable);
+            }
         }
     }
     void GraphicsPipelineStateMgr::Shutdown()
@@ -191,7 +192,7 @@ namespace Ailu::Render
             if (shader_ref == nullptr && !IsRecipeAssetUri(recipe._logical_shader_uri))
                 return stale("shader reference");
             if (shader_ref == nullptr)
-                shader_ref = ResourceMgr::Get().Load<Shader>(recipe._logical_shader_uri);
+                shader_ref = ResourceMgr::Get().LoadSnapshot<Shader>(recipe._logical_shader_uri);
             auto *shader = shader_ref.get();
             if (shader == nullptr)
                 return stale("shader reference");
@@ -620,7 +621,7 @@ namespace Ailu::Render
                 {
                     auto shader_ref = ResourceMgr::Get().GetRef<ComputeShader>(recipe._logical_shader_uri);
                     if (shader_ref == nullptr && IsRecipeAssetUri(recipe._logical_shader_uri))
-                        shader_ref = ResourceMgr::Get().Load<ComputeShader>(recipe._logical_shader_uri);
+                        shader_ref = ResourceMgr::Get().LoadSnapshot<ComputeShader>(recipe._logical_shader_uri);
                     auto *shader = shader_ref.get();
                     if (shader == nullptr)
                         outcome = EOutcome::kStale;

@@ -417,7 +417,7 @@ namespace Ailu::Editor
         }
         else if (auto *dropdown = dynamic_cast<UI::ObjectAssetDropdown *>(binding._dropdown))
         {
-            dropdown->_on_object_asset_selected += [write](Asset *, Object *, const Guid &guid) { write(guid, false); };
+            dropdown->_on_object_asset_selected += [write](const Guid &guid, const Ref<Object> &) { write(guid, false); };
         }
         else if (binding._dropdown)
         {

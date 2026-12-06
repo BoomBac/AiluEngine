@@ -2,7 +2,7 @@
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/AnimationClipEditor.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Common/EditorPopup.h"
 #include "Common/Undo.h"
 #include "Framework/Common/Application.h"
@@ -126,7 +126,7 @@ namespace Ailu
             _skeleton_dropdown->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
                     .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
-            _skeleton_dropdown->_on_object_asset_selected += [this](Asset *, Object *, const Guid &guid)
+            _skeleton_dropdown->_on_object_asset_selected += [this](const Guid &guid, const Ref<Object> &)
             {
                 if (guid.IsEmpty() || !MapToSkeleton(guid))
                 {
@@ -142,13 +142,13 @@ namespace Ailu
             _preview_mesh_dropdown->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
                     .Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
-            _preview_mesh_dropdown->_on_object_asset_selected += [this](Asset *, Object *object, const Guid &guid)
+            _preview_mesh_dropdown->_on_object_asset_selected += [this](const Guid &guid, const Ref<Object> &object)
             {
                 _preview_mesh_guid = guid;
                 if (_clip != nullptr)
                     _clip->PreviewMeshGuid(guid);
                 _preview_mesh.reset();
-                if (auto *mesh = dynamic_cast<Render::SkeletonMesh *>(object); mesh != nullptr)
+                if (auto *mesh = dynamic_cast<Render::SkeletonMesh *>(object.get()); mesh != nullptr)
                     _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(guid);
                 MarkDirty();
                 RefreshPreview();
@@ -266,7 +266,7 @@ namespace Ailu
 
         void AnimationClipEditor::OnAssetSaved()
         {
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
         }
 
@@ -295,13 +295,13 @@ namespace Ailu
             if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Undo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
             if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Redo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
             if (_is_previewing)
@@ -354,7 +354,7 @@ namespace Ailu
                 _animation_preview->SetShowSkeleton(false);
                 _animation_preview->SetSelectedJoint(_selected_joint);
             }
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
             return true;
         }
@@ -386,8 +386,10 @@ namespace Ailu
                 return;
             // AnimationClip is stored through AnimationClipAssetDocument and its runtime fields are
             // intentionally not reflected.  The generic object snapshot therefore cannot detect edits.
-            if (Asset *asset = GetAsset(); asset != nullptr && !asset->IsDirty())
-                asset->MarkModified();
+            if (HasAsset())
+            {
+                MarkAssetDirty();
+            }
             if (_txt_status)
                 _txt_status->SetText("Modified");
         }
@@ -431,7 +433,7 @@ namespace Ailu
                 {
                     _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
                     if (_preview_mesh == nullptr)
-                        _preview_mesh = ResourceMgr::Get().Load<Render::SkeletonMesh>(_preview_mesh_guid);
+                        _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 }
                 _animation_preview->SetMesh(_preview_mesh.get());
                 _animation_preview->RefreshRootMotionTrajectory();
@@ -449,14 +451,14 @@ namespace Ailu
             {
                 _skeleton_asset = ResourceMgr::Get().GetRef<SkeletonAsset>(_clip->SkeletonGuid());
                 if (_skeleton_asset == nullptr)
-                    _skeleton_asset = ResourceMgr::Get().Load<SkeletonAsset>(_clip->SkeletonGuid());
+                    _skeleton_asset = ResourceMgr::Get().LoadSnapshot<SkeletonAsset>(_clip->SkeletonGuid());
             }
             if (_skeleton_asset == nullptr && _clip != nullptr && _clip->SkeletonGuid().IsEmpty() &&
-                _preview_mesh != nullptr && _preview_mesh->GetSkeletonAsset().IsResolved())
+                _preview_mesh != nullptr && _preview_mesh->SkeletonSnapshot() != nullptr)
             {
-                _skeleton_asset = _preview_mesh->GetSkeletonAsset().Get();
+                _skeleton_asset = _preview_mesh->SkeletonSnapshot();
                 if (_skeleton_asset != nullptr)
-                    _clip->SkeletonGuid(_preview_mesh->GetSkeletonAsset().GetGuid());
+                    _clip->SkeletonGuid(_preview_mesh->SkeletonGuid());
             }
 
             if (_skeleton_dropdown != nullptr)
@@ -525,7 +527,7 @@ namespace Ailu
 
             Ref<SkeletonAsset> target_skeleton = ResourceMgr::Get().GetRef<SkeletonAsset>(target_guid);
             if (target_skeleton == nullptr)
-                target_skeleton = ResourceMgr::Get().Load<SkeletonAsset>(target_guid);
+                target_skeleton = ResourceMgr::Get().LoadSnapshot<SkeletonAsset>(target_guid);
             if (target_skeleton == nullptr)
             {
                 ShowSkeletonMappingError("Target skeleton is missing.");
@@ -542,7 +544,7 @@ namespace Ailu
 
             _clip->SkeletonGuid(target_guid);
             _skeleton_asset = std::move(target_skeleton);
-            if (_preview_mesh != nullptr && _preview_mesh->GetSkeletonAsset().GetGuid() != target_guid)
+            if (_preview_mesh != nullptr && _preview_mesh->SkeletonGuid() != target_guid)
             {
                 _preview_mesh.reset();
                 _preview_mesh_guid = Guid::EmptyGuid();
@@ -674,8 +676,11 @@ namespace Ailu
                         .Margin(Vector4f(0.0f, 0.0f, 0.0f, 0.0f));
                 _animation_timeline->SetClip(_clip);
                 const Skeleton *skeleton = _skeleton_asset != nullptr ? &_skeleton_asset->GetSkeleton() : nullptr;
-                if (skeleton == nullptr && _preview_mesh != nullptr && _preview_mesh->GetSkeletonAsset().IsResolved())
-                    skeleton = &_preview_mesh->GetSkeletonAsset()->GetSkeleton();
+                if (skeleton == nullptr && _preview_mesh != nullptr)
+                {
+                    _skeleton_asset = _preview_mesh->SkeletonSnapshot();
+                    skeleton = _skeleton_asset ? &_skeleton_asset->GetSkeleton() : nullptr;
+                }
                 _animation_timeline->SetSkeleton(skeleton);
                 _animation_timeline->SetCurrentTime(_preview_time);
                 _animation_timeline->_on_time_changed += [this](f32 time)
@@ -726,7 +731,7 @@ namespace Ailu
                         .FillRate(3.0f).Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
                 if (!frame._sprite.IsEmpty())
                 {
-                    auto sprite = ResourceMgr::Get().Load<Render::Sprite>(frame._sprite);
+                    auto sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(frame._sprite);
                     if (sprite != nullptr)
                         sprite_button->SetText(sprite->Name());
                     else
@@ -758,7 +763,7 @@ namespace Ailu
                 {
                     _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
                     if (_preview_mesh == nullptr)
-                        _preview_mesh = ResourceMgr::Get().Load<Render::SkeletonMesh>(_preview_mesh_guid);
+                        _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 }
                 _animation_preview->SetClip(_clip);
                 _animation_preview->SetMesh(_preview_mesh.get());
@@ -797,10 +802,11 @@ namespace Ailu
                 _preview_sprite = sprite_guid.IsEmpty() ? Ref<Render::Sprite>() :
                                                            ResourceMgr::Get().GetRef<Render::Sprite>(sprite_guid);
                 if (_preview_sprite == nullptr && !sprite_guid.IsEmpty())
-                    _preview_sprite = ResourceMgr::Get().Load<Render::Sprite>(sprite_guid);
+                    _preview_sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_guid);
             }
             const auto &sprite = _preview_sprite;
-            _preview_image->SetTexture(sprite != nullptr && sprite->_texture != nullptr ? sprite->_texture.get() : nullptr);
+            const auto texture_snapshot = sprite ? sprite->Texture() : nullptr;
+            _preview_image->SetTexture(texture_snapshot.get());
             _preview_image->_uv_rect = sprite != nullptr ? sprite->_uv_rect : Vector4f(0.0f, 0.0f, 1.0f, 1.0f);
             _preview_image->InvalidatePaint();
         }
@@ -976,16 +982,12 @@ namespace Ailu
                 RefreshTimeline();
             };
             list->AddItem(none);
-             for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-             {
-                Asset *asset = it->second.get();
-                if (asset == nullptr || asset->_asset_type != Render::Sprite::StaticType())
-                    continue;
-                auto sprite = ResourceMgr::Get().Load<Render::Sprite>(asset->_asset_path);
-                if (!sprite)
-                    continue;
-                auto item = MakeRef<UI::Text>(sprite->Name());
-                const Guid guid = asset->GetGuid();
+            AssetQuery query;
+            query._type = Render::Sprite::StaticType();
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            {
+                auto item = MakeRef<UI::Text>(record._name);
+                const Guid guid = record._guid;
                 item->OnMouseClick() += [this, frame_index, guid](UI::UIEvent &)
                 {
                     if (frame_index < Frames().size())
@@ -994,28 +996,8 @@ namespace Ailu
                     UIManager::Get()->HidePopup();
                     RefreshTimeline();
                 };
-                 list->AddItem(item);
-             }
-             for (const auto &entry : ResourceMgr::Get().GetSubAssets(Render::Sprite::StaticType()))
-             {
-                 auto sprite = ResourceMgr::Get().GetRef<Render::Sprite>(entry._guid);
-                 if (!sprite)
-                     sprite = ResourceMgr::Get().Load<Render::Sprite>(entry._guid);
-                 if (!sprite)
-                     continue;
-                 const String name = sprite->Name().empty() ? entry._name : sprite->Name();
-                 auto item = MakeRef<UI::Text>(name);
-                 const Guid guid = entry._guid;
-                 item->OnMouseClick() += [this, frame_index, guid](UI::UIEvent &)
-                 {
-                    if (frame_index < Frames().size())
-                        Frames()[frame_index]._sprite = guid;
-                     MarkDirty();
-                     UIManager::Get()->HidePopup();
-                     RefreshTimeline();
-                 };
-                 list->AddItem(item);
-             }
+                list->AddItem(item);
+            }
              const auto rect = anchor->GetArrangeRect();
             UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, list);
         }

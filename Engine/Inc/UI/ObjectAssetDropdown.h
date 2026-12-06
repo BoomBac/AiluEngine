@@ -2,11 +2,10 @@
 
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
-#include "Framework/Math/Guid.h"
+#include "Assets/AssetDatabase.h"
 
 namespace Ailu
 {
-    class Asset;
     class Object;
     class Type;
 
@@ -19,10 +18,10 @@ namespace Ailu
     {
         class AILU_API ObjectAssetDropdown final : public Dropdown
         {
-            DECLARE_DELEGATE(on_object_asset_selected, Asset *, Object *, const Guid &);
+            DECLARE_DELEGATE(on_object_asset_selected, const Guid &, const Ref<Object> &);
 
         public:
-            using AssetIconProvider = std::function<Render::Texture *(Asset *)>;
+            using AssetIconProvider = std::function<Render::Texture *(const Guid &, const Type *, const Ref<Object> &)>;
 
             explicit ObjectAssetDropdown(const Type *object_type = nullptr);
 
@@ -35,15 +34,13 @@ namespace Ailu
             void SetSelectedGuid(const Guid &guid, bool notify = false);
             void SetUnregisteredSelectionLabel(const String &label);
             const Guid &GetSelectedGuid() const { return _selected_guid; }
-            Asset *GetSelectedAsset() const;
-            Object *GetSelectedObject() const;
+            Ref<Object> GetSelectedObject() const;
             void RefreshItems();
 
         private:
             struct Entry
             {
-                Asset *_asset = nullptr;
-                Object *_object = nullptr;
+                AssetRecord _record;
                 Guid _guid = Guid::EmptyGuid();
                 String _name;
                 bool _is_missing = false;
@@ -55,7 +52,7 @@ namespace Ailu
             Ref<UIElement> BuildPopup(Vector2f anchor_size);
             void PopulateListView(ListView *list_view, const String &search_text);
             Ref<UIElement> BuildPopupItem(i32 index);
-            Render::Texture *GetPreviewTexture(Entry &entry) const;
+            Ref<Render::Texture> GetPreviewTexture(Entry &entry) const;
 
         private:
             const Type *_object_type = nullptr;

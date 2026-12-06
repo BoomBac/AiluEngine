@@ -320,7 +320,7 @@ namespace Ailu
                 .FillRate(GetInputFillRate(1));
             dropdown->SetAllowNone(allow_none);
             dropdown->SetSelectedGuid(Guid(property->Get<String>(instance)));
-            dropdown->_on_object_asset_selected += [property, instance, params](Asset *, Object *, const Guid &guid)
+            dropdown->_on_object_asset_selected += [property, instance, params](const Guid &guid, const Ref<Object> &)
             {
                 CompositeBuilder::SetPropertyValue(property, instance, guid.IsEmpty() ? String{} : guid.ToString(), params);
             };
@@ -344,7 +344,7 @@ namespace Ailu
                 .FillRate(GetInputFillRate(1));
             dropdown->SetAllowNone(allow_none);
             dropdown->SetSelectedGuid(property->Get<Guid>(instance));
-            dropdown->_on_object_asset_selected += [property, instance, params](Asset *, Object *, const Guid &guid)
+            dropdown->_on_object_asset_selected += [property, instance, params](const Guid &guid, const Ref<Object> &)
             {
                 CompositeBuilder::SetPropertyValue(property, instance, guid, params);
             };

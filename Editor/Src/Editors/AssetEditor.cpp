@@ -1,6 +1,6 @@
 #include "Editors/AssetEditor.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Common/EditorPopup.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
@@ -29,39 +29,43 @@ namespace Ailu
         {
             // Dispatchers copy callbacks. Expire their guards before unregistering, including Close during another callback.
             _asset_listener_lifetime.reset();
-            if (_asset_reload_listener_id != 0u)
-                ResourceMgr::Get().RemoveAssetReloadedListener(_asset_reload_listener_id);
-            if (_asset_published_listener_id != 0u)
-                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
+            if (auto *resources = ResourceMgr::TryGet())
+            {
+                if (_asset_reload_listener_id != 0u)
+                    resources->RemoveAssetReloadedListener(_asset_reload_listener_id);
+                if (_asset_published_listener_id != 0u)
+                    resources->GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
+            }
             _asset_reload_listener_id = 0u;
             _asset_published_listener_id = 0u;
             _publication_handle = {};
             _publication_revision = 0u;
         }
 
-        bool AssetEditor::Open(Asset *asset)
+        bool AssetEditor::Open(const Guid &guid)
         {
-            if (asset == nullptr)
-                return false;
-            if (_asset == asset)
-                return true;
-            if (_asset != nullptr)
-                Close();
-
-            _asset = asset;
-            if (!OnOpen())
+            if (guid.IsEmpty())
             {
-                Close();
+                return false;
+            }
+            if (_session && _session->_guid == guid)
+                return true;
+            Close();
+            _session = ResourceMgr::Get().Authoring().BeginEdit(guid);
+            if (!_session || !OnOpen())
+            {
+                _session.reset();
                 return false;
             }
             _asset_listener_lifetime = std::make_shared<u8>(0u);
             const std::weak_ptr<u8> lifetime = _asset_listener_lifetime;
             auto &resources = ResourceMgr::Get();
-            const String type = _asset->_asset_type != nullptr ? _asset->_asset_type->FullName() : String{};
-            // These editors cache animation snapshots. Other working-copy editors keep their existing publication policy.
+            const auto record = resources.Database().Find(guid);
+            const String type = record && record->_type != nullptr ? record->_type->FullName() : String{};
+            // Animation editors cache evaluation snapshots and follow external publications through the existing edit session boundary.
             if (type == "Ailu::AnimationClip" || type == "Ailu::AnimationControllerAsset" || type == "Ailu::BlendSpaceAsset")
             {
-                _publication_handle = resources.GetOrCreateAssetHandle<Object>(_asset->GetGuid());
+                _publication_handle = resources.GetAssetHandle<Object>(guid);
                 _publication_revision = _publication_handle.GetRevision();
                 _asset_published_listener_id = resources.GetMutableAssetRegistry().AddPublishedListener(
                     [this, lifetime](const AssetPublishedEvent &event)
@@ -69,35 +73,89 @@ namespace Ailu
                         if (lifetime.expired())
                             return;
                         if (event._asset._index == _publication_handle._index &&
-                            event._asset._slot_generation == _publication_handle._slot_generation)
-                            HandleAssetReloaded(_asset);
+                            event._asset._slot_generation == _publication_handle._slot_generation && _session)
+                        {
+                            HandleAssetReloaded(_session->_guid);
+                        }
                     });
             }
             _asset_reload_listener_id = resources.AddAssetReloadedListener(
-                [this, lifetime](Asset *reloaded_asset)
+                [this, lifetime](const Guid &reloaded_guid)
                 {
                     if (!lifetime.expired())
-                        HandleAssetReloaded(reloaded_asset);
+                        HandleAssetReloaded(reloaded_guid);
                 });
             RefreshTitle();
             RefreshEditor();
             return true;
         }
 
+        std::optional<AssetRecord> AssetEditor::GetAssetRecord() const
+        {
+            return ResourceMgr::Get().Database().Find(GetAssetGuid());
+        }
+
+        AssetEditState AssetEditor::EditState() const
+        {
+            return ResourceMgr::Get().Authoring().EditState(GetAssetGuid());
+        }
+
+        bool AssetEditor::PublishChanges()
+        {
+            if (!_session || !_session->_working)
+            {
+                return false;
+            }
+            String error;
+            _publishing_changes = true;
+            bool published = false;
+            try
+            {
+                published = ResourceMgr::Get().Authoring().PublishEdit(*_session, error);
+            }
+            catch (...)
+            {
+                _publishing_changes = false;
+                throw;
+            }
+            _publishing_changes = false;
+            if (!published)
+            {
+                LOG_ERROR("Asset editor publish failed for {}: {}", GetAssetGuid().ToString(), error);
+            }
+            return published;
+        }
+
+        void AssetEditor::MarkAssetDirty()
+        {
+            if (!_session)
+            {
+                return;
+            }
+            if (_session->_working)
+            {
+                PublishChanges();
+            }
+            else if (!IsDirty())
+            {
+                _session->_edit_revision = ResourceMgr::Get().Authoring().MarkModified(_session->_guid);
+            }
+        }
+
         void AssetEditor::Close()
         {
             RemoveAssetListeners();
-            if (_asset != nullptr)
+            if (_session)
                 OnClose();
             _editor_import_setting.emplace<std::monostate>();
-            _asset = nullptr;
+            _session.reset();
             RefreshTitle();
         }
 
         void AssetEditor::Update(f32 dt)
         {
             DockWindow::Update(dt);
-            if (_asset == nullptr)
+            if (!_session)
                 return;
 
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL) ||
@@ -146,18 +204,30 @@ namespace Ailu
 
         bool AssetEditor::IsDirty() const
         {
-            return _asset != nullptr && _asset->IsDirty();
+            return _session != nullptr && EditState().IsDirty();
         }
 
         bool AssetEditor::Save()
         {
-            if (_asset == nullptr)
+            if (!_session)
                 return false;
 
             OnBeforeSave();
             if (const ImportSetting *setting = GetEditorImportSetting())
-                ResourceMgr::Get().SetImportSetting(_asset->_asset_path, *setting);
-            if (!ResourceMgr::Get().SaveAsset(_asset))
+                ResourceMgr::Get().Authoring().SetImportSetting(GetAssetGuid(), *setting);
+            _publishing_changes = true;
+            bool saved = false;
+            try
+            {
+                saved = _session->_working ? ResourceMgr::Get().Authoring().Save(*_session) : ResourceMgr::Get().Authoring().Save(GetAssetGuid());
+            }
+            catch (...)
+            {
+                _publishing_changes = false;
+                throw;
+            }
+            _publishing_changes = false;
+            if (!saved)
                 return false;
 
             OnAssetSaved();
@@ -168,12 +238,12 @@ namespace Ailu
 
         bool AssetEditor::DiscardChanges()
         {
-            if (_asset == nullptr)
+            if (!_session)
                 return false;
-            if (!_asset->IsDirty())
+            if (!IsDirty())
                 return true;
 
-            if (!ResourceMgr::Get().ReloadAsset(_asset))
+            if (!ResourceMgr::Get().ReloadAsset(GetAssetGuid()))
                 return false;
 
             return true;
@@ -227,19 +297,29 @@ namespace Ailu
                 _editor_import_setting);
         }
 
-        void AssetEditor::HandleAssetReloaded(Asset *asset)
+        void AssetEditor::HandleAssetReloaded(const Guid &guid)
         {
-            if (asset == nullptr || asset != _asset)
+            if (!_session || guid != _session->_guid || _publishing_changes || _session->_publishing)
+            {
+                return;
+            }
+            const auto current = ResourceMgr::Get().GetAssetHandle<Object>(guid);
+            if (current.GetRevision() == _session->_snapshot_revision)
                 return;
             if (_publication_handle.IsValid())
             {
                 const u64 revision = _publication_handle.GetRevision();
                 if (revision == _publication_revision)
                     return;
-                // Reload publishes first, then emits the legacy callback. Mark before refreshing to handle reentry.
+                // Publication precedes legacy reload notification; update before invoking reentrant UI callbacks.
                 _publication_revision = revision;
             }
-
+            auto replacement = ResourceMgr::Get().Authoring().BeginEdit(guid);
+            if (!replacement)
+            {
+                return;
+            }
+            _session = std::move(replacement);
             OnAssetReloaded();
             RefreshTitle();
             RefreshEditor();
@@ -247,15 +327,18 @@ namespace Ailu
 
         void AssetEditor::RefreshTitle()
         {
-            if (_asset == nullptr)
+            if (!_session)
             {
                 SetTitle(_editor_title);
                 return;
             }
 
-            String asset_name = _asset->Name();
-            if (asset_name.empty())
-                asset_name = _asset->_asset_path;
+            const auto record = GetAssetRecord();
+            String asset_name = record ? record->_name : GetAssetGuid().ToString();
+            if (asset_name.empty() && record)
+            {
+                asset_name = record->_uri;
+            }
             SetTitle(_editor_title + " - " + asset_name + (IsDirty() ? " *" : ""));
         }
 

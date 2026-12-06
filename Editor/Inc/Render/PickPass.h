@@ -2,6 +2,7 @@
 #ifndef __PICK_PASS__
 #define __PICK_PASS__
 #include "Assets/AssetRef.h"
+#include "Render/Features/CommonPasses.h"
 #include <Render/Features/RenderFeature.h>
 #include <Render/2D/SpriteBatcher.h>
 #include <Render/2D/SpriteRenderData.h>
@@ -17,6 +18,7 @@ namespace Ailu
             PickPass();
             ~PickPass();
             void Setup(RenderTexture *pick_buf, RenderTexture *pick_buf_depth);
+            void SetBillboardMaterials(BillboardMaterials materials) { _billboard_materials = std::move(materials); }
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
@@ -26,6 +28,7 @@ namespace Ailu
             void RecordSpriteSelection(CommandBuffer *cmd, const RenderPassContext &rendering_data);
 
         private:
+            BillboardMaterials _billboard_materials;
             Scope<Material> _pick_gen;
             Scope<Material> _select_gen;
             Scope<Material> _sprite_pick_gen;

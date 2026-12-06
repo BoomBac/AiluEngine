@@ -14,7 +14,7 @@ namespace Ailu::RHI::DX12
     class D3DRayTracingShader : public Render::RayTracingShader
     {
     public:
-        D3DRayTracingShader(const WString &sys_path);
+        D3DRayTracingShader(const WString &sys_path, const Vector<WString> &include_search_paths = {});
         ~D3DRayTracingShader();
         CpuPayloadUsage GetCpuPayloadUsage() const override;
         const D3D12_DISPATCH_RAYS_DESC& GetDispatchDesc(u32 w,u32 h, u32 depth);
@@ -51,6 +51,7 @@ namespace Ailu::RHI::DX12
         bool BindResources(Render::RHICommandBuffer *cmd, const Render::DispatchBindingSnapshot &snapshot,
                            const DxrVariant &variant);
     private:
+        Vector<WString> _include_search_paths;
         HashMap<Render::ShaderVariantHash, DxrVariant> _dxr_variants;
         ComPtr<ID3DBlob> _byte_code;
         // Native compile publication updates this; memory queries never traverse a concurrently mutating variant map.

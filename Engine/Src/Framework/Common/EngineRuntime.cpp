@@ -14,6 +14,7 @@
 #include "Physics/3D/Physics3DRuntime.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Gizmo.h"
+#include "Render/RenderDefaults.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #include "Framework/Common/RenderDebugConfig.h"
@@ -51,13 +52,14 @@ namespace Ailu
         if (!_is_initialized)
         {
             ResourceMgrInitConfig resource_config;
-            resource_config._engine_root = ResourceMgr::EngineResRootPath();
-            resource_config._editor_root = ResourceMgr::EditorResRootPath();
+            resource_config._engine_root = context._runtime_engine_root.empty() ? Path(Application::GetAiluRoot()) / "Engine/Res" : Path(context._runtime_engine_root);
+            resource_config._editor_root = context._runtime_mode == EApplicationRuntimeMode::kPackagedPlayer ? Path{} : Path(Application::GetAiluRoot()) / "Editor/Res";
             resource_config._cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
             if (ProjectManager::Get().HasOpenedProject())
             {
                 if (context._runtime_mode == EApplicationRuntimeMode::kPackagedPlayer && context._require_project)
                 {
+                    resource_config._runtime_manifest_path = context._runtime_manifest_path;
                     resource_config._runtime_manifest = context._runtime_manifest;
                     resource_config._runtime_manifest_data_root = Path(context._runtime_manifest_data_root);
                 }
@@ -120,7 +122,9 @@ namespace Ailu
         const bool cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
         if (!cpu_only)
         {
-            Render::GraphicsContext::InitGlobalContext();
+            const Path pso_library_root = resource_config._mount_project ? resource_config._project_library_root : Path{};
+            const bool pso_cache_writable = !resource_config._read_only && resource_config._runtime_manifest_path.empty();
+            Render::GraphicsContext::InitGlobalContext(pso_library_root, pso_cache_writable);
             _graphics = Render::g_pGfxContext;
             if (_window != nullptr)
             {
@@ -154,6 +158,15 @@ namespace Ailu
         {
             Shutdown();
             return false;
+        }
+        if (!cpu_only)
+        {
+            _render_defaults = MakeScope<Render::RenderDefaults>();
+            if (!_render_defaults->Initialize(*_resources))
+            {
+                Shutdown();
+                return false;
+            }
         }
         log_initialize_stage("resource_system");
         MemoryDebugService::Get().RecordLifecycleMarker("engine_ready", cpu_only ? "base_cpu_only" : "base");
@@ -217,6 +230,7 @@ namespace Ailu
             if (!_ui_initialized)
             {
                 UI::UIManager::Init();
+                UI::UIManager::Get()->SetDefaultFont(_render_defaults->DefaultFont());
                 _ui_initialized = true;
             }
             UI::GameUIService::Init();
@@ -235,6 +249,10 @@ namespace Ailu
         if (!_is_initialized || _resources == nullptr || _ui_initialized)
             return _ui_initialized;
         UI::UIManager::Init();
+        if (_render_defaults)
+        {
+            UI::UIManager::Get()->SetDefaultFont(_render_defaults->DefaultFont());
+        }
         _ui_initialized = true;
         _ui_only_manager_owned = true;
         return true;
@@ -366,6 +384,7 @@ namespace Ailu
             _ui_initialized = false;
         }
 
+        _render_defaults.reset();
         if (_resources)
         {
             _resources->ReleaseRuntimeResources();

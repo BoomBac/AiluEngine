@@ -8,6 +8,7 @@
 #include "Automation/AutomationTransaction.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Render/Material.h"
+#include "Assets/AssetDocument.h"
 
 namespace Ailu::Tests::AnimationMeshBindingFixture
 {
@@ -36,26 +37,37 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         const auto *adapter = AutomationAdapterRegistry::Get().Resolve(type);
         Check(adapter != nullptr, "material slots resolve the existing public skeletal component adapter");
         auto &resources = ResourceMgr::Get();
-        const Guid original_guid = Guid::Generate();
-        const Guid target_guid = Guid::Generate();
         auto original_material = MakeRef<Render::Material>();
         auto target_material = MakeRef<Render::Material>();
         const String original_uri = "project://Runtime/OriginalMaterialMetadata.alasset";
-        auto original_asset = MakeScope<Asset>(original_guid, Render::Material::StaticType(), original_uri);
-        original_asset->_p_obj = original_material;
-        Check(resources.RegisterAsset(std::move(original_asset), false) != nullptr, "register original owning typed Material metadata");
-        auto target_asset = MakeScope<Asset>(target_guid, Render::Material::StaticType(), "project://Runtime/TargetMaterialMetadata.alasset");
-        target_asset->_p_obj = target_material;
-        Check(resources.RegisterAsset(std::move(target_asset), false) != nullptr, "register target owning typed Material metadata");
-        const auto target_handle = resources.GetOrCreateAssetHandle<Render::Material>(target_guid);
+        const auto original_asset = resources.Authoring().Create(original_uri, original_material, false);
+        Check(original_asset._success, "register original owning typed Material metadata");
+        const Guid original_guid = original_asset._guid;
+        const auto target_asset = resources.Authoring().Create("project://Runtime/TargetMaterialMetadata.alasset", target_material, false);
+        Check(target_asset._success, "register target owning typed Material metadata");
+        const Guid target_guid = target_asset._guid;
+        const auto target_handle = resources.GetAssetHandle<Render::Material>(target_guid);
         Check(resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady && target_handle.Resolve().get() == target_material.get(),
               "CPU metadata has an exact ready Material identity, without a shader or GPU draw claim");
-        Check(resources.Load<Render::Material>(target_guid) == nullptr && target_handle.Resolve().get() == target_material.get(),
-              "ordinary CPU Material Load still refuses graphics and leaves its published metadata Ref unchanged");
-        auto scene = MakeRef<SceneManagement::Scene>("MaterialBindingScene", false);
-        Asset *scene_asset = resources.CreateAsset("project://Runtime/MaterialBindingScene.almap", scene, false);
-        Check(scene_asset != nullptr, "material commands own a registered native Scene asset");
-        scene->SetAssetGuid(scene_asset->GetGuid());
+        const auto ready_diagnostics = resources.LoadDiagnostics();
+        const auto ready_handler_count = resources.HandlerLoadCount();
+        Check(resources.LoadSnapshot<Render::Material>(target_guid) == target_material && target_handle.Resolve().get() == target_material.get() &&
+                  resources.LoadDiagnostics()._prepare_count == ready_diagnostics._prepare_count && resources.HandlerLoadCount() == ready_handler_count,
+              "CPU Material Ready lookup borrows the same exact published Ref without new prepare, handler load or graphics creation");
+        const auto graphics_ticket = resources.RequestLoad(target_guid, Render::Material::StaticType());
+        const auto graphics_status = resources.WaitLoad(graphics_ticket);
+        resources.ReleaseLoad(graphics_ticket);
+        Check(graphics_status._state == EAssetRequestState::kFailed && graphics_status._error.find("CPU-only") != String::npos &&
+                  target_handle.Resolve().get() == target_material.get() && resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady &&
+                  resources.LoadDiagnostics()._prepare_count == ready_diagnostics._prepare_count && resources.HandlerLoadCount() == ready_handler_count,
+              "explicit unified Material request still rejects unavailable CPU graphics and preserves the Ready metadata version");
+        const String scene_uri = "project://Runtime/MaterialBindingScene.almap";
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        scene_document->Name("MaterialBindingScene");
+        const auto scene_asset = resources.Authoring().CreateAndSave(scene_uri, scene_document);
+        Check(scene_asset._success, "native binding Scene document has a registered persistent identity");
+        auto scene = SceneManagement::SceneMgr::Get().OpenScene(scene_uri);
+        Check(scene && scene->AssetGuid() == scene_asset._guid, "binding commands use the manager-owned editing Scene instance");
         const auto entity = scene->AddObject("MaterialActor");
         auto &registry = scene->GetRegister();
         ECS::CSkeletonMesh original;
@@ -115,25 +127,24 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         Check(empty_guid.Execute(context)._success && Same(mesh(), assigned) && empty_guid.Undo(context)._success && Same(mesh(), empty_guids),
               "Material Undo restores nonnull old Refs even when its entire original GUID vector was empty");
         auto replacement = MakeRef<Render::Material>();
-        auto replacement_asset = MakeScope<Asset>(original_guid, Render::Material::StaticType(), original_uri);
-        replacement_asset->_p_obj = replacement;
-        Check(resources.RegisterAsset(std::move(replacement_asset), true) != nullptr &&
-              resources.GetOrCreateAssetHandle<Render::Material>(original_guid).Resolve().get() == replacement.get(),
+        const auto replacement_asset = resources.Authoring().Create(original_uri, replacement, true);
+        Check(replacement_asset._success && replacement_asset._guid == original_guid &&
+              resources.GetAssetHandle<Render::Material>(original_guid).Resolve().get() == replacement.get(),
               "same-GUID Material publication replaces the current object while a consumer retains its original Ref");
         mesh() = original;
         SetPropertyCommand retained(target, "_material_guids", target_values);
         Check(retained.Execute(context)._success && retained.Undo(context)._success && Same(mesh(), original) && mesh()._p_mats[0u] != replacement,
               "Material Undo restores old Refs and exact mismatched vector lengths without reloading the current publication");
         const auto edit_before = scene->EditRevision();
-        const auto asset_before = scene_asset->GetRevision();
-        const auto saved_before = scene_asset->GetSavedRevision();
-        const auto dirty_before = scene_asset->IsDirty();
-        const auto material_revision = resources.GetAsset(original_guid)->GetRevision();
-        const auto material_saved = resources.GetAsset(original_guid)->GetSavedRevision();
-        const auto material_dirty = resources.GetAsset(original_guid)->IsDirty();
-        const auto target_revision = resources.GetAsset(target_guid)->GetRevision();
-        const auto target_saved = resources.GetAsset(target_guid)->GetSavedRevision();
-        const auto target_dirty = resources.GetAsset(target_guid)->IsDirty();
+        const auto asset_before = resources.Authoring().EditState(scene_asset._guid)._revision;
+        const auto saved_before = resources.Authoring().EditState(scene_asset._guid)._saved_revision;
+        const auto dirty_before = resources.Authoring().EditState(scene_asset._guid).IsDirty();
+        const auto material_revision = resources.Authoring().EditState(original_guid)._revision;
+        const auto material_saved = resources.Authoring().EditState(original_guid)._saved_revision;
+        const auto material_dirty = resources.Authoring().EditState(original_guid).IsDirty();
+        const auto target_revision = resources.Authoring().EditState(target_guid)._revision;
+        const auto target_saved = resources.Authoring().EditState(target_guid)._saved_revision;
+        const auto target_dirty = resources.Authoring().EditState(target_guid).IsDirty();
         AutomationTransaction transaction;
         transaction._operations.push_back({"materials", {}, {}});
         transaction._operations.push_back({"reject", {}, {}});
@@ -146,11 +157,15 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         const auto rolled_back = failed.Execute(context);
         Check(!rolled_back._success && rolled_back._details.contains("state_restored") && rolled_back._details.at("state_restored").AsBool() &&
               rolled_back._details.at("rollback_failures").AsArray().empty() && Same(mesh(), original) && scene->EditRevision() == edit_before &&
-              scene_asset->GetRevision() == asset_before && scene_asset->GetSavedRevision() == saved_before && scene_asset->IsDirty() == dirty_before &&
-              resources.GetAsset(original_guid)->GetRevision() == material_revision &&
-              resources.GetAsset(original_guid)->GetSavedRevision() == material_saved && resources.GetAsset(original_guid)->IsDirty() == material_dirty &&
-              resources.GetAsset(target_guid)->GetRevision() == target_revision && resources.GetAsset(target_guid)->GetSavedRevision() == target_saved &&
-              resources.GetAsset(target_guid)->IsDirty() == target_dirty,
+              resources.Authoring().EditState(scene_asset._guid)._revision == asset_before &&
+                resources.Authoring().EditState(scene_asset._guid)._saved_revision == saved_before &&
+                resources.Authoring().EditState(scene_asset._guid).IsDirty() == dirty_before &&
+              resources.Authoring().EditState(original_guid)._revision == material_revision &&
+              resources.Authoring().EditState(original_guid)._saved_revision == material_saved &&
+                resources.Authoring().EditState(original_guid).IsDirty() == material_dirty &&
+              resources.Authoring().EditState(target_guid)._revision == target_revision &&
+                resources.Authoring().EditState(target_guid)._saved_revision == target_saved &&
+              resources.Authoring().EditState(target_guid).IsDirty() == target_dirty,
               "mid-transaction Material failure restores full component, Scene/source revisions, saved state and dirty flags exactly");
         registry.SetComponentEnabled<ECS::CSkeletonMesh>(entity, false);
         RemoveComponentCommand removed(scene->AssetGuid(), target._entity_guid, type);
@@ -181,9 +196,8 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         auto other_scene = MakeRef<SceneManagement::Scene>("MaterialSceneReplacement", false);
         other_scene->SetAssetGuid(scene->AssetGuid());
         const auto other_entity = other_scene->AddObject("MaterialSameGuidActor", target._entity_guid);
-        auto other_asset = MakeScope<Asset>(scene->AssetGuid(), SceneManagement::Scene::StaticType(), scene_asset->_asset_path);
-        other_asset->_p_obj = other_scene;
-        Check(resources.RegisterAsset(std::move(other_asset), true) != nullptr, "same persistent Scene GUID can identify a different actual lifetime");
+        Check(resources.Database().Find(scene->AssetGuid()) && other_scene->AssetGuid() == scene->AssetGuid(),
+              "same registered Scene document GUID identifies a different actual instance lifetime");
         EditorCommandContext other_context;
         other_context._scene = other_scene.get();
         Check(!remove_scene.Undo(other_context)._success && !other_scene->GetRegister().HasComponent<ECS::CSkeletonMesh>(other_entity),
@@ -211,16 +225,29 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         const Guid original_guid = Save("BindingOriginalMetadata", original_mesh);
         const Guid target_guid = Save("BindingTargetMetadata", target_mesh);
         auto &resources = ResourceMgr::Get();
-        const auto target_handle = resources.GetOrCreateAssetHandle<Render::SkeletonMesh>(target_guid);
+        const auto target_handle = resources.GetAssetHandle<Render::SkeletonMesh>(target_guid);
         Check(resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady && target_handle.Resolve().get() == target_mesh.get() &&
-              resources.GetAsset(target_guid)->_p_obj.get() == target_mesh.get(), "metadata fixture has an exact ready published owning mesh identity");
-        Check(resources.Load<Render::SkeletonMesh>(target_guid) == nullptr && target_handle.Resolve().get() == target_mesh.get(),
-              "ordinary CPU-only mesh Load remains graphics-unavailable and does not replace the published metadata Ref");
-        auto scene = MakeRef<SceneManagement::Scene>("BindingScene", false);
-        Asset *scene_asset = ResourceMgr::Get().CreateAsset("project://Runtime/BindingScene.almap", scene, false);
-        Check(scene_asset != nullptr, "native binding Scene is registered as a real asset");
-        scene->SetAssetGuid(scene_asset->GetGuid());
-        Check(scene->AssetGuid() == scene_asset->GetGuid(), "native binding commands have an actual registered Scene identity");
+              resources.GetRef<Render::SkeletonMesh>(target_guid).get() == target_mesh.get(),
+              "metadata fixture has an exact ready published owning mesh identity");
+        const auto ready_diagnostics = resources.LoadDiagnostics();
+        const auto ready_handler_count = resources.HandlerLoadCount();
+        Check(resources.LoadSnapshot<Render::SkeletonMesh>(target_guid) == target_mesh && target_handle.Resolve().get() == target_mesh.get() &&
+                  resources.LoadDiagnostics()._prepare_count == ready_diagnostics._prepare_count && resources.HandlerLoadCount() == ready_handler_count,
+              "CPU SkeletonMesh Ready lookup borrows the same exact published Ref without new prepare, handler load or graphics creation");
+        const auto graphics_ticket = resources.RequestLoad(target_guid, Render::SkeletonMesh::StaticType());
+        const auto graphics_status = resources.WaitLoad(graphics_ticket);
+        resources.ReleaseLoad(graphics_ticket);
+        Check(graphics_status._state == EAssetRequestState::kFailed && graphics_status._error.find("CPU-only") != String::npos &&
+                  target_handle.Resolve().get() == target_mesh.get() && resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady &&
+                  resources.LoadDiagnostics()._prepare_count == ready_diagnostics._prepare_count && resources.HandlerLoadCount() == ready_handler_count,
+              "explicit unified SkeletonMesh request still rejects unavailable CPU graphics and preserves the Ready metadata version");
+        const String scene_uri = "project://Runtime/BindingScene.almap";
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        scene_document->Name("BindingScene");
+        const auto scene_asset = resources.Authoring().CreateAndSave(scene_uri, scene_document);
+        Check(scene_asset._success, "native binding Scene document has a registered persistent identity");
+        auto scene = SceneManagement::SceneMgr::Get().OpenScene(scene_uri);
+        Check(scene && scene->AssetGuid() == scene_asset._guid, "binding commands use the manager-owned editing Scene instance");
         const auto entity = scene->AddObject("BoundActor");
         auto &registry = scene->GetRegister();
         ECS::CSkeletonMesh original;
@@ -256,13 +283,12 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         SetPropertyCommand empty_guid(target, "_mesh_guid", Value(target_guid.ToString()));
         Check(empty_guid.Execute(context)._success && mesh()._p_mesh == target_mesh && empty_guid.Undo(context)._success && Same(mesh(), original),
               "Undo restores a nonnull original owning Ref even when its original GUID field was empty");
-        const String original_uri = ResourceMgr::Get().GetAsset(original_guid)->_asset_path;
-        auto replacement_asset = MakeScope<Asset>(original_guid, Render::SkeletonMesh::StaticType(), original_uri);
+        const String original_uri = resources.Database().Find(original_guid)->_uri;
         auto replacement_mesh = MakeRef<Render::SkeletonMesh>("PublishedReplacementMetadata");
         replacement_mesh->SetSkeletonAsset(assets._skeleton, assets._skeleton_object);
-        replacement_asset->_p_obj = replacement_mesh;
-        Check(ResourceMgr::Get().RegisterAsset(std::move(replacement_asset), true) != nullptr &&
-              ResourceMgr::Get().GetOrCreateAssetHandle<Render::SkeletonMesh>(original_guid).Resolve().get() == replacement_mesh.get(),
+        const auto replacement_asset = resources.Authoring().Create(original_uri, replacement_mesh, true);
+        Check(replacement_asset._success && replacement_asset._guid == original_guid &&
+              ResourceMgr::Get().GetAssetHandle<Render::SkeletonMesh>(original_guid).Resolve().get() == replacement_mesh.get(),
               "real same-GUID publication replaces the registry object independently from a retained consumer Ref");
         original._mesh_guid = original_guid;
         mesh() = original;
@@ -270,9 +296,9 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         Check(retained.Execute(context)._success && retained.Undo(context)._success && Same(mesh(), original) && mesh()._p_mesh != replacement_mesh,
               "Undo restores the exact retained old Ref rather than reloading the new object behind the same GUID");
         const u64 edit_before = scene->EditRevision();
-        const u64 asset_before = scene_asset->GetRevision();
-        const u64 saved_before = scene_asset->GetSavedRevision();
-        const bool dirty_before = scene_asset->IsDirty();
+        const u64 asset_before = resources.Authoring().EditState(scene_asset._guid)._revision;
+        const u64 saved_before = resources.Authoring().EditState(scene_asset._guid)._saved_revision;
+        const bool dirty_before = resources.Authoring().EditState(scene_asset._guid).IsDirty();
         AutomationTransaction transaction;
         transaction._operations.push_back({"bind", {}, {}});
         transaction._operations.push_back({"reject", {}, {}});
@@ -285,7 +311,9 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         const auto rolled_back = failed.Execute(context);
         Check(!rolled_back._success && rolled_back._details.contains("state_restored") && rolled_back._details.at("state_restored").AsBool() &&
               rolled_back._details.at("rollback_failures").AsArray().empty() && Same(mesh(), original) && scene->EditRevision() == edit_before &&
-              scene_asset->GetRevision() == asset_before && scene_asset->GetSavedRevision() == saved_before && scene_asset->IsDirty() == dirty_before,
+              resources.Authoring().EditState(scene_asset._guid)._revision == asset_before &&
+                resources.Authoring().EditState(scene_asset._guid)._saved_revision == saved_before &&
+                resources.Authoring().EditState(scene_asset._guid).IsDirty() == dirty_before,
               "actual mid-transaction wrong-type failure restores the exact Ref/GUID/all component values and Scene/asset revisions/dirty state");
         registry.SetComponentEnabled<ECS::CSkeletonMesh>(entity, false);
         RemoveComponentCommand removed(scene->AssetGuid(), target._entity_guid, type);
@@ -327,14 +355,11 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         RemoveComponentCommand remove_scene(scene->AssetGuid(), last_target._entity_guid, type);
         Check(remove_scene.Execute(context)._success, "Scene-instance Remove regression captures before replacing its owner");
         const Guid old_scene_guid = scene->AssetGuid();
-        const String scene_uri = scene_asset->_asset_path;
         auto other_scene = MakeRef<SceneManagement::Scene>("SameGuidSceneReplacement", false);
         other_scene->SetAssetGuid(old_scene_guid);
         const auto other_entity = other_scene->AddObject("SameGuidActor", last_target._entity_guid);
-        auto other_asset = MakeScope<Asset>(old_scene_guid, SceneManagement::Scene::StaticType(), scene_uri);
-        other_asset->_p_obj = other_scene;
-        Check(ResourceMgr::Get().RegisterAsset(std::move(other_asset), true) != nullptr && other_scene->AssetGuid() == old_scene_guid,
-              "new actual Scene instance is registered under the old persistent Scene GUID");
+        Check(resources.Database().Find(old_scene_guid) && other_scene->AssetGuid() == old_scene_guid,
+              "new actual Scene instance shares the old registered Scene document GUID");
         EditorCommandContext other_context;
         other_context._scene = other_scene.get();
         Check(!remove_scene.Undo(other_context)._success && !other_scene->GetRegister().HasComponent<ECS::CSkeletonMesh>(other_entity),

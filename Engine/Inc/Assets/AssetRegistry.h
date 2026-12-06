@@ -2,54 +2,69 @@
 
 #include "Assets/AssetArtifact.h"
 #include "Assets/AssetCommon.h"
+#include "Assets/AssetResidency.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Math/Guid.h"
 
-#include <limits>
+#include <atomic>
 #include <functional>
+#include <limits>
 #include <mutex>
+#include <span>
+#include <thread>
 
 namespace Ailu
 {
     class Object;
+    class Type;
     class AssetRegistry;
-
     inline constexpr u32 kInvalidAssetSlotIndex = std::numeric_limits<u32>::max();
 
-    enum class EAssetLoadState : u8
-    {
-        kUnloaded,
-        kLoading,
-        kReady,
-        kUpdating,
-        kFailed,
-    };
-
+    enum class EAssetLoadState : u8 { kUnloaded, kQueued, kLoading, kReady, kReloading, kFailed };
     enum class EAssetUpdateReason : u8
     {
-        kInitialLoad,
-        kSourceChanged,
-        kImportSettingChanged,
-        kDependencyChanged,
-        kManualReimport,
-        kArtifactChanged,
+        kInitialLoad, kSourceChanged, kImportSettingChanged, kDependencyChanged, kManualReimport, kArtifactChanged, kEvicted,
+    };
+
+    // Standard allocation is required: escaped handles may outlive the engine allocator and registry.
+    struct AILU_API AssetRegistryLifetime final
+    {
+        [[nodiscard]] u64 PublicationEpoch() const noexcept { return _publication_epoch.load(std::memory_order_acquire); }
+    private:
+        mutable std::mutex _read_gate;
+        AssetRegistry *_owner = nullptr;
+        std::atomic<u64> _publication_epoch{0u};
+        friend class AssetRegistry;
+        friend struct AssetHandleBase;
+    };
+
+    struct AILU_API AssetRegistryReadState
+    {
+        Guid _guid = Guid::EmptyGuid();
+        u64 _revision = 0u;
+        u64 _requested_revision = 0u;
+        u32 _slot_generation = 0u;
+        EAssetLoadState _state = EAssetLoadState::kUnloaded;
+        bool _last_update_failed = false;
+        String _last_error;
+        AssetArtifactKey _artifact_key;
     };
 
     struct AILU_API AssetHandleBase
     {
         [[nodiscard]] bool IsValid() const;
-
+        [[nodiscard]] Ref<const Object> Resolve() const;
+        // Thread-safe acquisition does not grant permission to mutate a payload on arbitrary threads.
+        [[nodiscard]] Ref<Object> ResolveMutableSnapshot() const;
+        [[nodiscard]] AssetRegistryReadState ReadState() const;
+        [[nodiscard]] u64 GetRevision() const;
         u32 _index = kInvalidAssetSlotIndex;
         u32 _slot_generation = 0u;
-
     protected:
-        const AssetRegistry *_registry = nullptr;
-
+        Weak<AssetRegistryLifetime> _lifetime;
         friend class AssetRegistry;
-        template<typename T>
-        friend class AssetHandle;
     };
 
     template<typename T>
@@ -57,117 +72,165 @@ namespace Ailu
     {
     public:
         AssetHandle() = default;
-        explicit AssetHandle(const AssetHandleBase &handle)
+        explicit AssetHandle(const AssetHandleBase &handle) : AssetHandleBase(handle) {}
+        [[nodiscard]] Ref<const T> Resolve() const { return std::dynamic_pointer_cast<const T>(AssetHandleBase::Resolve()); }
+        [[nodiscard]] Ref<T> ResolveMutableSnapshot() const
         {
-            _index = handle._index;
-            _slot_generation = handle._slot_generation;
-            _registry = handle._registry;
+            return std::dynamic_pointer_cast<T>(AssetHandleBase::ResolveMutableSnapshot());
         }
-
-        [[nodiscard]] Ref<const T> Resolve() const;
-        [[nodiscard]] u64 GetRevision() const;
     };
 
     template<typename T>
     struct SoftAssetRef
     {
         Guid _guid = Guid::EmptyGuid();
-
         [[nodiscard]] bool IsAssigned() const { return !_guid.IsEmpty(); }
     };
 
-    struct AILU_API AssetSlot
+    struct AILU_API AssetSlot : AssetRegistryReadState
+    {
+        Ref<Object> _current;
+        Vector<AssetDependency> _dependencies;
+        std::shared_ptr<AssetResidencyControl> _residency;
+    };
+    struct AILU_API AssetResolvedSnapshot
+    {
+        AssetRegistryReadState _state;
+        // Acquisition is synchronized; payload mutation still obeys its concrete type thread contract.
+        Ref<Object> _object;
+    };
+    struct AILU_API AssetResidentEntry
     {
         Guid _guid = Guid::EmptyGuid();
-        Ref<const Object> _current;
-        AssetArtifactKey _artifact_key;
+        AssetHandleBase _handle;
+        ObjectId _object_id = 0u;
+        const Type *_type = nullptr;
         u64 _revision = 0u;
-        u64 _requested_revision = 0u;
-        u32 _slot_generation = 1u;
         EAssetLoadState _state = EAssetLoadState::kUnloaded;
-        bool _last_update_failed = false;
-        String _last_error;
-        Vector<AssetDependency> _dependencies;
-        Vector<AssetDependency> _dependents;
-        mutable std::mutex _mutex;
     };
-
+    struct AILU_API AssetCurrentIdentity
+    {
+        Guid _guid = Guid::EmptyGuid();
+        u64 _revision = 0u;
+    };
     struct AILU_API AssetPublishedEvent
     {
         AssetHandleBase _asset;
+        Guid _guid = Guid::EmptyGuid();
+        EAssetLoadState _state = EAssetLoadState::kUnloaded;
         u64 _old_revision = 0u;
         u64 _new_revision = 0u;
+        u64 _batch_revision = 0u;
         EAssetUpdateReason _reason = EAssetUpdateReason::kInitialLoad;
+    };
+    struct AILU_API AssetCommitEntry
+    {
+        Guid _guid = Guid::EmptyGuid();
+        Ref<Object> _object;
+        AssetArtifactKey _artifact_key;
+        u32 _expected_slot_generation = 0u;
+        u64 _requested_revision = 0u;
+        Vector<AssetDependency> _dependencies;
+    };
+    struct AssetDependencyUpdate
+    {
+        Guid _guid = Guid::EmptyGuid();
+        Vector<AssetDependency> _dependencies;
+    };
+    struct AILU_API AssetRegistryCommitResult
+    {
+        bool _success = false;
+        String _code;
+        String _message;
+        Vector<AssetPublishedEvent> _events;
+        Vector<Ref<Object>> _retired;
+    };
+    struct AILU_API AssetRegistryOperationCounts
+    {
+        u64 _slot_updates = 0u;
+        u64 _object_index_updates = 0u;
+        u64 _dependency_edge_updates = 0u;
     };
 
     class AILU_API AssetRegistry final
     {
     public:
         using PublishedListener = std::function<void(const AssetPublishedEvent &)>;
-
+        using PublishedGroupListener = std::function<void(std::span<const AssetPublishedEvent>)>;
+        AssetRegistry();
+        ~AssetRegistry();
+        AssetRegistry(const AssetRegistry &) = delete;
+        AssetRegistry &operator=(const AssetRegistry &) = delete;
+        [[nodiscard]] AssetHandleBase RegisterIdentity(const Guid &guid);
         template<typename T>
-        AssetHandle<T> GetOrCreateHandle(const Guid &guid)
-        {
-            return MakeHandle<T>(GetOrCreateHandleBase(guid));
-        }
-
+        AssetHandle<T> GetOrCreateHandle(const Guid &guid) { return AssetHandle<T>(RegisterIdentity(guid)); }
+        [[nodiscard]] AssetHandleBase FindHandle(const Guid &guid) const;
         [[nodiscard]] bool IsValid(const AssetHandleBase &handle) const;
         [[nodiscard]] Ref<const Object> Resolve(const AssetHandleBase &handle) const;
+        [[nodiscard]] Ref<Object> ResolveMutableSnapshot(const AssetHandleBase &handle) const;
+        [[nodiscard]] AssetRegistryReadState ReadState(const AssetHandleBase &handle) const;
+        [[nodiscard]] Vector<AssetResolvedSnapshot> ResolveGroup(std::span<const AssetHandleBase> handles) const;
+        [[nodiscard]] Vector<AssetResidentEntry> QueryResident(const Type *type_filter = nullptr) const;
+        [[nodiscard]] AssetCurrentIdentity FindCurrent(ObjectId object_id) const;
+        [[nodiscard]] Ref<const AssetRegistryLifetime> GetLifetime() const { return _lifetime; }
+        [[nodiscard]] AssetRegistryOperationCounts OperationCounts() const;
+        // The facade supplies the canonical owner handle for aliases and children.
+        [[nodiscard]] AssetResidencyPin AcquirePin(const AssetHandleBase &canonical_owner, EAssetPinReason reason = EAssetPinReason::kConsumer);
+        [[nodiscard]] AssetResidencyState QueryResidency(const AssetHandleBase &canonical_owner) const;
+        [[nodiscard]] AssetRegistryCommitResult EvictGroup(std::span<const Guid> guids);
+        void BeginResidencyShutdown();
         [[nodiscard]] u64 GetRevision(const AssetHandleBase &handle) const;
         [[nodiscard]] AssetArtifactKey GetArtifactKey(const AssetHandleBase &handle) const;
         [[nodiscard]] EAssetLoadState GetState(const AssetHandleBase &handle) const;
         [[nodiscard]] u64 MarkUpdating(const AssetHandleBase &handle);
+        void MarkLoading(const AssetHandleBase &handle, u64 requested_revision);
+        void MarkLoadCancelled(const AssetHandleBase &handle, u64 requested_revision);
+        void MarkSourceChanged(const AssetHandleBase &handle);
         void MarkUpdateFailed(const AssetHandleBase &handle, String error, u64 requested_revision = 0u);
         void SetDependencies(const AssetHandleBase &handle, const Vector<AssetDependency> &dependencies);
         [[nodiscard]] Vector<AssetDependency> GetDependencies(const AssetHandleBase &handle) const;
         [[nodiscard]] Vector<AssetDependency> GetDependents(const AssetHandleBase &handle) const;
-        bool Publish(const AssetHandleBase &handle, Ref<const Object> candidate, const AssetArtifactKey &artifact_key,
+        [[nodiscard]] AssetRegistryCommitResult CommitGroup(const Guid &owner_guid, Vector<AssetCommitEntry> entries,
+                                                           std::span<const Guid> removed, EAssetUpdateReason reason,
+                                                           std::span<const AssetDependencyUpdate> dependency_updates = {});
+        [[nodiscard]] AssetRegistryCommitResult CommitMetadata(std::span<const Guid> identities,
+                                                              std::span<const AssetDependencyUpdate> dependency_updates = {},
+                                                              std::span<const Guid> removed = {});
+        bool Publish(const AssetHandleBase &handle, Ref<Object> candidate, const AssetArtifactKey &artifact_key,
                      EAssetUpdateReason reason = EAssetUpdateReason::kInitialLoad, u64 requested_revision = 0u,
                      AssetPublishedEvent *deferred_event = nullptr);
-        // A deferred event describes an already committed snapshot; notify after releasing its owner's mutation lock.
         void NotifyPublished(const AssetPublishedEvent &event);
+        void NotifyPublishedGroup(std::span<const AssetPublishedEvent> events);
+        u64 AddPublishedGroupListener(PublishedGroupListener listener);
+        void RemovePublishedGroupListener(u64 listener_id);
         u64 AddPublishedListener(PublishedListener listener);
         void RemovePublishedListener(u64 listener_id);
+        [[nodiscard]] Vector<Ref<Object>> UnregisterGroup(std::span<const Guid> guids);
         void Unregister(const Guid &guid);
         void Clear();
-
+        void Stop();
     private:
-        AssetHandleBase GetOrCreateHandleBase(const Guid &guid);
-        u32 GetOrCreateSlotIndexLocked(const Guid &guid);
-
-        template<typename T>
-        AssetHandle<T> MakeHandle(const AssetHandleBase &handle) const
-        {
-            AssetHandle<T> typed_handle;
-            typed_handle._index = handle._index;
-            typed_handle._slot_generation = handle._slot_generation;
-            typed_handle._registry = handle._registry;
-            return typed_handle;
-        }
-
-        AssetSlot *TryGetSlot(const AssetHandleBase &handle);
-        const AssetSlot *TryGetSlot(const AssetHandleBase &handle) const;
-
-        mutable std::mutex _mutex;
-        mutable std::mutex _listener_mutex;
+        void RequireOwner() const;
+        AssetHandleBase MakeHandleLocked(u32 index) const;
+        AssetSlot *TryGetSlotLocked(const AssetHandleBase &handle) const;
+        u32 RegisterIdentityLocked(const Guid &guid);
+        AssetRegistryCommitResult ApplyGroup(Vector<AssetCommitEntry> entries, std::span<const Guid> removed,
+                                             std::span<const AssetDependencyUpdate> dependency_updates, EAssetUpdateReason reason,
+                                             std::span<const Guid> identities = {});
+        Ref<AssetRegistryLifetime> _lifetime;
+        std::thread::id _owner_thread;
         Vector<Scope<AssetSlot>> _slots;
         Vector<u32> _free_slots;
         HashMap<Guid, u32, GuidHasher> _guid_to_slot;
-        Map<u64, PublishedListener> _published_listeners;
+        HashMap<ObjectId, Map<Guid, u64>> _object_to_current;
+        HashMap<Guid, HashMap<Guid, EAssetDependencyType, GuidHasher>, GuidHasher> _reverse_dependencies;
+        Map<u64, Ref<PublishedListener>> _published_listeners;
+        Map<u64, Ref<PublishedGroupListener>> _published_group_listeners;
         u64 _next_listener_id = 0u;
+        u64 _batch_revision = 0u;
+        bool _notifying = false;
+        bool _residency_stopping = false;
+        AssetRegistryOperationCounts _operation_counts;
+        friend struct AssetHandleBase;
     };
-
-    template<typename T>
-    Ref<const T> AssetHandle<T>::Resolve() const
-    {
-        if (_registry == nullptr)
-            return nullptr;
-        return std::dynamic_pointer_cast<const T>(_registry->Resolve(*this));
-    }
-
-    template<typename T>
-    u64 AssetHandle<T>::GetRevision() const
-    {
-        return _registry != nullptr ? _registry->GetRevision(*this) : 0u;
-    }
 }

@@ -1,6 +1,7 @@
 #ifndef __UI_BASIC_H__
 #define __UI_BASIC_H__
 #include "UIElement.h"
+#include "Assets/AssetResidency.h"
 #include "UI/Style/UIStyles.h"
 #include "UI/Style/UITheme.h"
 #include "Render/Font.h"
@@ -383,6 +384,7 @@ namespace Ailu
             Vector2f MeasureDesiredSize() override;
             void SetTexture(Render::Texture* tex);
             Render::Texture *GetTexture() const { return _texture; }
+            bool HasTexturePin() const { return static_cast<bool>(_texture_pin); }
             void PostDeserialize() override;
 
             // ── Style ────────────────────────────────────────────
@@ -403,6 +405,9 @@ namespace Ailu
             APROPERTY()
             String _texture_guid;
         private:
+            // Explicitly assigned version, retained through UI paint; replaced by SetTexture/PostDeserialize.
+            Ref<Render::Texture> _texture_snapshot;
+            AssetResidencyPin _texture_pin;
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;
         };

@@ -34,9 +34,9 @@ namespace Ailu
         ObjectRegister::Get().Register(this);
     }
 
-    Object::Object(const Object &other) : Object(other._name) {}
+    Object::Object(const Object &other) : Object(other._name) { _asset_residency = other._asset_residency; }
 
-    Object::Object(Object &&other) : _id(AllocateObjectId()), _name(std::move(other._name))
+    Object::Object(Object &&other) : _id(AllocateObjectId()), _asset_residency(std::move(other._asset_residency)), _name(std::move(other._name))
     {
         ObjectRegister::Get().Register(this);
     }
@@ -44,14 +44,20 @@ namespace Ailu
     Object &Object::operator=(const Object &other)
     {
         if (this != &other)
+        {
             _name = other._name;
+            _asset_residency = other._asset_residency;
+        }
         return *this;
     }
 
     Object &Object::operator=(Object &&other)
     {
         if (this != &other)
+        {
             _name = std::move(other._name);
+            _asset_residency = std::move(other._asset_residency);
+        }
         return *this;
     }
 

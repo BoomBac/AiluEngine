@@ -327,6 +327,8 @@ namespace Ailu::Render
         void CompleteCreation(u64 revision, u64 fence);
         EGpuResType GetResourceType() const {return _res_type;}
         bool IsReady();
+        // Zero means ready; max means not submitted. Only wait on a real submitted creation fence.
+        u64 CreationFence() const { return _created_fence.load(std::memory_order_acquire); }
         u64 CreateFrame() const { return _create_frame; }
         u64 LastUsedFrame() const { return _last_used_frame.load(std::memory_order_relaxed); }
         void TouchUsageFrame(u64 frame)

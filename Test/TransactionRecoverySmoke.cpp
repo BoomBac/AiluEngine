@@ -1,4 +1,4 @@
-#include "Assets/Asset.h"
+#include "Assets/AssetDocument.h"
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationContentService.h"
@@ -13,6 +13,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Scene/Scene.h"
@@ -137,7 +138,7 @@ namespace
         bool _fail = false;
         u32 _undo_calls = 0;
         bool _applied = false;
-        Asset *_save_during_undo = nullptr;
+        SceneManagement::Scene *_save_during_undo = nullptr;
     };
 
     class ProbeCommand final : public IEditorCommand
@@ -162,7 +163,8 @@ namespace
             context._scene->MarkEdited();
             if (_probe._save_during_undo != nullptr)
             {
-                _probe._save_during_undo->MarkSaved(_probe._save_during_undo->GetRevision());
+                if (!SceneManagement::SceneMgr::Get().SaveScene(*_probe._save_during_undo))
+                    return {false, "fixture_save_failure", "actual Scene save during Undo failed"};
             }
             return {true, {}, {}};
         }
@@ -186,14 +188,16 @@ namespace
 
 int main(int argc, char **argv)
 {
-    bool allocator_started = false, log_started = false, time_started = false, jobs_started = false, scenes_started = false;
+    bool allocator_started = false, log_started = false, time_started = false, jobs_started = false, workers_started = false, scenes_started = false;
     Ref<SceneManagement::Scene> scene;
     auto cleanup = [&]()
     {
         EditorCommandManager::Get().Clear();
         if (scenes_started)
         {
-            SceneManagement::SceneMgr::Get().CloseTemporaryScene();
+            SceneManagement::SceneShutdownContext shutdown;
+            shutdown._scripts = ScriptSystem::TryGet();
+            SceneManagement::SceneMgr::Get().ShutdownScenes(shutdown);
             scene.reset();
             SceneManagement::SceneMgr::Shutdown();
         }
@@ -208,6 +212,10 @@ int main(int argc, char **argv)
             ResourceMgr::Get().Drain();
             ResourceMgr::Get().ReleaseRuntimeResources();
             ResourceMgr::Shutdown();
+        }
+        if (workers_started)
+        {
+            Core::ThreadPool::Shutdown();
         }
         if (jobs_started)
         {
@@ -246,6 +254,8 @@ int main(int argc, char **argv)
         jobs_started = true;
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initialization failed");
         time_started = true;
+        Core::ThreadPool::Init(4u, "TransactionRecoveryBackground");
+        workers_started = true;
         ResourceMgr::Init();
         ResourceMgrInitConfig config;
         config._engine_root = root / "Engine";
@@ -271,16 +281,21 @@ int main(int argc, char **argv)
         AutomationPhysicsService::Register(automation.Registry());
         ComponentEditorRegistry::Get().Register<ECS::CRigidBody>("Rigid Body 3D");
         ComponentEditorRegistry::Get().Register<ECS::CCollider>("Collider 3D");
-        scene = MakeRef<SceneManagement::Scene>("TransactionRecovery", false);
-        Asset *asset = ResourceMgr::Get().CreateAsset("project://Scenes/Recovery.almap", scene);
-        Require(asset != nullptr, "Scene asset registration failed");
-        scene->SetAssetGuid(asset->GetGuid());
-        SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene);
+        auto &resources = ResourceMgr::Get();
+        auto &scene_manager = SceneManagement::SceneMgr::Get();
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        scene_document->_scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
+        const auto created_asset = resources.Authoring().CreateAndSave("project://Scenes/Recovery.almap", scene_document);
+        Require(created_asset._success, "Scene document registration failed");
+        const Guid asset_guid = created_asset._guid;
+        const auto asset_state = [&]() { return resources.Authoring().EditState(asset_guid); };
+        scene = scene_manager.OpenScene("project://Scenes/Recovery.almap");
+        Require(scene && scene->AssetGuid() == asset_guid, "normal Scene manager opens its explicit editing instance");
         const auto survivor = scene->AddObject("Survivor");
         auto &light = scene->GetRegister().AddComponent<ECS::LightComponent>(survivor);
         light._light._intensity = 7.0f;
         scene->MarkStructureChanged();
-        Require(ResourceMgr::Get().SaveAsset(asset), "actual Scene save failed");
+        Require(scene_manager.SaveScene(*scene), "actual Scene save failed");
         const fs::path scene_path = root / "project/Assets/Scenes/Recovery.almap";
         const auto disk_before = ReadBytes(scene_path);
         auto &manager = EditorCommandManager::Get();
@@ -292,8 +307,8 @@ int main(int argc, char **argv)
                 scene->MarkEdited();
             }
             const auto edit_before = scene->EditRevision();
-            const auto revision_before = asset->GetRevision();
-            const auto saved_before = asset->GetSavedRevision();
+            const auto revision_before = asset_state()._revision;
+            const auto saved_before = asset_state()._saved_revision;
             const auto guids_before = EntityGuids(*scene);
             const auto hierarchy_before = *scene->GetRegister().GetComponent<ECS::CHierarchy>(survivor);
             const auto structure_before = scene->StructureRevision();
@@ -302,11 +317,11 @@ int main(int argc, char **argv)
             Check(result._details.contains("state_restored") && result._details.at("state_restored").AsBool(), "full failure reports restored");
             Check(EntityGuids(*scene) == guids_before && scene->ValidateEntityGuidIndex(), "failed created entity is gone immediately with valid GUID index");
             Check(scene->EditRevision() == edit_before, "immediate edit revision restored");
-            Check(asset->GetRevision() == revision_before, "linked asset revision restored");
-            Check(asset->GetSavedRevision() == saved_before && asset->IsDirty() == initially_dirty, "saved revision and prior dirty state preserved");
+            Check(asset_state()._revision == revision_before, "linked asset revision restored");
+            Check(asset_state()._saved_revision == saved_before && asset_state().IsDirty() == initially_dirty, "saved revision and prior dirty state preserved");
             scene->PrepareForRender();
             Check(EntityGuids(*scene) == guids_before && scene->EditRevision() == edit_before, "deletion boundary leaves restored Scene unchanged");
-            Check(asset->GetRevision() == revision_before && asset->IsDirty() == initially_dirty, "deletion boundary does not dirty restored asset");
+            Check(asset_state()._revision == revision_before && asset_state().IsDirty() == initially_dirty, "deletion boundary does not dirty restored asset");
             Check(scene->StructureRevision() >= structure_before, "structure invalidation epoch remains monotonic");
             const auto &hierarchy_after = *scene->GetRegister().GetComponent<ECS::CHierarchy>(survivor);
             Check(hierarchy_after._parent == hierarchy_before._parent && hierarchy_after._next_sibling == hierarchy_before._next_sibling &&
@@ -320,17 +335,17 @@ int main(int argc, char **argv)
         const auto pending = scene->AddObject("UnrelatedPendingDelete");
         scene->RemoveObject(pending);
         const auto pending_edit = scene->EditRevision();
-        const auto pending_asset_revision = asset->GetRevision();
+        const auto pending_asset_revision = asset_state()._revision;
         const auto pending_failure = manager.ExecuteCommand(MakeScope<TransactionCommand>(MakeFailure(scene->AssetGuid()), BuildDefaultTransactionBuilders()));
         Check(!pending_failure._success, "negative transaction still fails with unrelated pending work");
         Check(scene->IsValidEntity(pending) && scene->IsEntityPendingDelete(pending), "rollback does not flush unrelated pending deletion");
-        Check(scene->EditRevision() == pending_edit && asset->GetRevision() == pending_asset_revision, "rollback preserves unrelated pending baseline");
+        Check(scene->EditRevision() == pending_edit && asset_state()._revision == pending_asset_revision, "rollback preserves unrelated pending baseline");
         scene->PrepareForRender();
         Check(!scene->IsValidEntity(pending) && scene->EditRevision() > pending_edit, "unrelated deletion later executes and advances edit revision");
-        Check(asset->GetRevision() > pending_asset_revision, "unrelated later deletion advances asset revision");
+        Check(asset_state()._revision > pending_asset_revision, "unrelated later deletion advances asset revision");
 
         const auto recipe_edit = scene->EditRevision();
-        const auto recipe_revision = asset->GetRevision();
+        const auto recipe_revision = asset_state()._revision;
         const auto recipe_guids = EntityGuids(*scene);
         const auto recipe_result = InvokeRecipe(automation, recipe_edit);
         Check(!recipe_result._success && recipe_result._error._code == AutomationErrors::kCommandFailed, "public Recipe reaches actual invalid Light writer");
@@ -344,14 +359,14 @@ int main(int argc, char **argv)
         scene->PrepareForRender();
         Check(EntityGuids(*scene) == recipe_guids && scene->EditRevision() == recipe_edit,
               "Recipe preserves entities and edit revision across deletion boundary");
-        Check(asset->GetRevision() == recipe_revision, "Recipe preserves linked asset revision");
+        Check(asset_state()._revision == recipe_revision, "Recipe preserves linked asset revision");
         Check(ReadBytes(scene_path) == disk_before, "Recipe preserves actual saved Scene bytes");
 
         // This registered Scene is still in the normal pending-save queue. Recipe rollback must not save it.
         scene->GetRegister().GetComponent<ECS::LightComponent>(survivor)->_light._intensity = 9.0f;
         scene->MarkEdited();
-        const auto dirty_recipe_revision = asset->GetRevision();
-        const auto dirty_recipe_saved = asset->GetSavedRevision();
+        const auto dirty_recipe_revision = asset_state()._revision;
+        const auto dirty_recipe_saved = asset_state()._saved_revision;
         const auto dirty_recipe_edit = scene->EditRevision();
         const auto dirty_recipe = InvokeRecipe(automation, dirty_recipe_edit, true);
         Check(!dirty_recipe._success && dirty_recipe._error._code == AutomationErrors::kCommandFailed,
@@ -360,26 +375,26 @@ int main(int argc, char **argv)
               "created-asset Recipe rollback reports complete restoration");
         Check(!fs::exists(root / "project/Assets/Scripts/RecoveryTransient.alasset") &&
                       !fs::exists(root / "project/Assets/Scripts/RecoveryTransient.lua") &&
-                      ResourceMgr::Get().GetAsset("project://Scripts/RecoveryTransient.alasset") == nullptr,
+                      !resources.Database().Find("project://Scripts/RecoveryTransient.alasset"),
               "Recipe removes only its newly created script document, source and registry entry");
-        Check(ReadBytes(scene_path) == disk_before && asset->IsDirty() && asset->GetSavedRevision() == dirty_recipe_saved,
+        Check(ReadBytes(scene_path) == disk_before && asset_state().IsDirty() && asset_state()._saved_revision == dirty_recipe_saved,
               "Recipe asset rollback does not save or clean the unrelated pending Scene");
         scene->PrepareForRender();
-        Check(asset->GetRevision() == dirty_recipe_revision && scene->EditRevision() == dirty_recipe_edit &&
+        Check(asset_state()._revision == dirty_recipe_revision && scene->EditRevision() == dirty_recipe_edit &&
                       scene->GetRegister().GetComponent<ECS::LightComponent>(survivor)->_light._intensity == 9.0f,
               "created-asset failure preserves prior dirty content and revisions across deletion boundary");
-        Require(ResourceMgr::Get().SaveAllUnsavedAssets(), "explicit pending-save boundary failed");
-        Check(!asset->IsDirty() && ReadBytes(scene_path) != disk_before,
+        Require(scene_manager.SaveAllScenes() && resources.Authoring().SaveAllUnsaved(), "explicit pending-save boundary failed");
+        Check(!asset_state().IsDirty() && ReadBytes(scene_path) != disk_before,
               "unrelated pending save remains queued until its explicit save boundary");
         scene->GetRegister().GetComponent<ECS::LightComponent>(survivor)->_light._intensity = 7.0f;
         scene->MarkEdited();
-        Require(ResourceMgr::Get().SaveAsset(asset), "failed to restore the fixture baseline");
+        Require(scene_manager.SaveScene(*scene), "failed to restore the fixture baseline");
         Check(ReadBytes(scene_path) == disk_before, "explicit fixture save restores initial disk baseline");
 
         const auto physics_guids = EntityGuids(*scene);
         const auto physics_edit = scene->EditRevision();
-        const auto physics_revision = asset->GetRevision();
-        const auto physics_dirty = asset->IsDirty();
+        const auto physics_revision = asset_state()._revision;
+        const auto physics_dirty = asset_state().IsDirty();
         AutomationTransaction physics;
         physics._operations.push_back({"scene.create_entity", "body", {{"name", AutomationValue("InvalidCCDTrigger")}}});
         for (const char *component : {"Ailu.ECS.CRigidBody", "Ailu.ECS.CCollider"})
@@ -417,12 +432,12 @@ int main(int argc, char **argv)
                           !diagnostic.at("suggestion").AsString().empty(), "Physics diagnostic retains code, field and suggestion");
         }
         Check(EntityGuids(*scene) == physics_guids && scene->ValidateEntityGuidIndex(), "Physics rollback preserves full persistent entity set");
-        Check(scene->EditRevision() == physics_edit && asset->GetRevision() == physics_revision && asset->IsDirty() == physics_dirty,
+        Check(scene->EditRevision() == physics_edit && asset_state()._revision == physics_revision && asset_state().IsDirty() == physics_dirty,
               "Physics rollback restores exact edit and asset state immediately");
         scene->PrepareForRender();
         Check(EntityGuids(*scene) == physics_guids && scene->EditRevision() == physics_edit,
               "Physics rollback remains restored across the real deletion boundary");
-        Check(asset->GetRevision() == physics_revision && asset->IsDirty() == physics_dirty,
+        Check(asset_state()._revision == physics_revision && asset_state().IsDirty() == physics_dirty,
               "Physics rollback does not re-dirty its linked asset after deletion boundary");
         Check(ReadBytes(scene_path) == disk_before && !manager.CanUndo() && !manager.CanRedo(),
               "Physics rejected transaction preserves saved bytes and adds no history");
@@ -499,18 +514,18 @@ int main(int argc, char **argv)
         Check(!scene->IsEntityPendingDelete(replacement) && !replacement_probe._applied,
               "successful pending child recovery never schedules the replacement entity for deletion");
         const auto replacement_edit = scene->EditRevision();
-        const auto replacement_revision = asset->GetRevision();
+        const auto replacement_revision = asset_state()._revision;
         const auto repeated_replacement_retry = manager.Undo();
         Check(!repeated_replacement_retry._success && repeated_replacement_retry._details.at("undone_operation_indices").AsArray().empty() &&
                       replacement_probe._undo_calls == 2, "replacement retry skips already recovered children");
         scene->PrepareForRender();
         Check(scene->FindEntity(reused_guid) == replacement && scene->EditRevision() == replacement_edit &&
-                      asset->GetRevision() == replacement_revision, "replacement survives the real deletion boundary with unchanged retry revisions");
+                      asset_state()._revision == replacement_revision, "replacement survives the real deletion boundary with unchanged retry revisions");
         Check(manager.CanUndo() && !manager.CanRedo(), "replacement identity conflict remains failed recovery history without Redo");
         manager.Clear();
 
         UndoProbe saved_revision_probe;
-        saved_revision_probe._save_during_undo = asset;
+        saved_revision_probe._save_during_undo = scene.get();
         auto changed_asset_builders = BuildDefaultTransactionBuilders();
         changed_asset_builders.emplace("fixture.save", [&saved_revision_probe](const AutomationObject &) -> Scope<IEditorCommand>
         {
@@ -522,12 +537,12 @@ int main(int argc, char **argv)
         const auto changed_asset_result = manager.ExecuteCommand(MakeScope<TransactionCommand>(std::move(changed_asset), std::move(changed_asset_builders)));
         Check(!changed_asset_result._success && !changed_asset_result._details.at("state_restored").AsBool() &&
                       changed_asset_result._details.contains("revision_restore_failed"), "changed asset save state cannot be silently rewound");
-        const auto revision_after_conflict = asset->GetRevision();
-        const auto saved_after_conflict = asset->GetSavedRevision();
+        const auto revision_after_conflict = asset_state()._revision;
+        const auto saved_after_conflict = asset_state()._saved_revision;
         const auto no_work_retry = manager.Undo();
         Check(!no_work_retry._success && !no_work_retry._details.at("state_restored").AsBool(),
               "empty recovery retry cannot falsely claim a changed asset was restored");
-        Check(asset->GetRevision() == revision_after_conflict && asset->GetSavedRevision() == saved_after_conflict && !manager.CanRedo(),
+        Check(asset_state()._revision == revision_after_conflict && asset_state()._saved_revision == saved_after_conflict && !manager.CanRedo(),
               "failed empty retry preserves actual asset state and never exposes Redo");
         manager.Clear();
 

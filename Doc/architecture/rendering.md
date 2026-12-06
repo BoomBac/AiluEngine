@@ -646,6 +646,16 @@ resources exist before their first dispatch. History validity, previous UV jitte
 actual primary/denoise dispatch; skipped primary work cannot commit denoise history. These are single-camera resources;
 the M7 fixture does not establish multi-camera isolation or interactive acceptance.
 
+## Asset snapshot lifetime
+
+Scene extraction retains each unique Mesh/Material exact Object once in the existing FrameResource on the caller before parallel primitive jobs.
+The frame clears that ownership only at its existing fenced reuse boundary. ECS mesh/material fields remain explicit instance versions; they change at owner
+instantiation/edit/reload boundaries. SpriteRenderer's registered identity follows current via AssetRef and resolves a local snapshot; procedural sprites/materials
+have mutually exclusive Ref owners. Shader-bearing feature/pass AssetRefs retain local exact snapshots for complete recording scopes, without per-draw pin creation.
+Material bindings own their Shader/Texture exact snapshots plus binding-time dependency pins; same identity epoch refresh reuses demand. Runtime worker transient
+bindings keep exact snapshots and never create owner pins or perform Catalog IO. Native command sidecars and RHI queue/fence retirement remain required after CPU
+Object/cache release. RenderDefaults owns explicit built-in pins; generated resources retain their concrete creator owners.
+
 ## Frame resources
 
 ### Path tracer emissive hits
@@ -1034,3 +1044,20 @@ authoring view. Defaults preserve the current scene/environment/shading policy. 
 lighting, so actual meshes still provide occlusion and soft-particle depth. The exposure override supplies `exp2(exposure_ev)` to the existing
 ToneMapping stage; it does not multiply VFX color in a separate preview shader. VFX preview uses an owned-Scene capture request through the
 same Renderer/RenderFeature/RenderGraph path, with camera, seed, exposure, AA and resolution fixed in the capture metadata.
+
+
+## Independent Scene asset instances
+
+Registered Scene assets are pure SceneAssetDocument data. SceneMgr creates each eager instance independently after preparing its resource closure; Renderer
+continues consuming normal ScenePrimitive/ViewRenderData and does not load Scene documents or inspect streaming state. Play retains the current editing
+snapshot's exact/procedural bindings but rebuilds its own Mesh/BLAS/TLAS caches rather than sharing mutable Scene GPU buffers. Clearing caches sets the new
+instance dirty so normal owner update rebuilds them. SceneMgr's Ref-owned retirement queues stay alive through RenderPipeline's previous-recording join;
+clearing CPU owners never substitutes for the existing native-resource fence retirement.
+
+### Skinning cache owner retirement
+
+SkinningSystem's active runtime selection is a borrowed pointer, not a cache owner. Its destructor detaches only its own selection and joins outstanding
+CPU skin jobs before the cache arrays are destroyed. Retiring an inactive old owner leaves a newer active owner selected; private preview CPU generations
+never replace the runtime selection. Beginning a new runtime generation first invalidates the previous selection, so a failed preparation cannot expose it.
+Scene retirement still joins the render recording reader at the existing boundary. CPU task completion is separate from GPU completion, and released native
+buffers continue through RHI fence retirement.

@@ -3,7 +3,7 @@
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
 #include "Assets/AnimationClipArtifact.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
@@ -47,8 +47,10 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
     inline fs::path CheckedRoot(const fs::path &fresh_root, const fs::path &expected_tests, Check check)
     {
         check(fresh_root.is_absolute() && expected_tests.is_absolute(), "imported Clip uses explicit absolute artifact paths");
-        const fs::path standard_tests = fs::path(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204") /
-                                        expected_tests.filename();
+        const auto merge_suite = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const bool merge_route = fs::weakly_canonical(expected_tests).parent_path() == merge_suite;
+        const fs::path standard_tests = (merge_route ? merge_suite :
+            fs::path(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204")) / expected_tests.filename();
         check(fs::is_directory(expected_tests) && fs::equivalent(expected_tests, standard_tests), "imported Clip artifacts use standard task tests root");
         const auto root = fs::canonical(fresh_root);
         const auto relative = root.lexically_relative(fs::canonical(expected_tests));
@@ -100,7 +102,11 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
         const fs::path header(__FILE__);
         check(header.is_absolute(), "imported Clip fixture __FILE__ is an absolute compiler source path");
         const auto source_root = fs::canonical(header).parent_path().parent_path();
-        const fs::path expected_worktree = fs::path(L"F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees") / expected_tests.filename();
+        const auto merge_suite = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const bool merge_route = fs::canonical(expected_tests).parent_path() == merge_suite;
+        const fs::path expected_worktree = merge_route
+            ? fs::path(L"C:/Users/BoomBac/.codex/worktrees/asset-system-main-merge/AiluEngine")
+            : fs::path(L"F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees") / expected_tests.filename();
         check(fs::equivalent(source_root, expected_worktree), "imported Clip reads only its task worktree");
         const auto source = source_root / "Engine/Res/AnimClips/Walking.fbx";
         check(fs::is_regular_file(source), "real own-tree Walking FBX exists");
@@ -136,14 +142,14 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
                   source_before._content_hash == source_after._content_hash && source_before._last_write_time == source_after._last_write_time,
               "original own-tree FBX remains byte- and timestamp-identical after private-copy SDK parse");
         auto &resources = ResourceMgr::Get();
-        check(resources.GetAsset(kSkeletonUri) == nullptr && resources.GetAsset(kClipUri) == nullptr, "imported Clip project asset identities are fresh");
-        const auto saved_skeleton = resources.CreateAndSaveAsset(kSkeletonUri, skeleton);
-        check(saved_skeleton._success && saved_skeleton._asset != nullptr, "existing Skeleton handler saves real imported joints");
-        clip->SkeletonGuid(saved_skeleton._asset->GetGuid());
-        const auto saved_clip = resources.CreateAndSaveAsset(kClipUri, clip);
-        check(saved_clip._success && saved_clip._asset != nullptr, "existing Clip handler saves real FBX tracks with stable Skeleton identity");
-        const Guid clip_guid = saved_clip._asset->GetGuid();
-        const Guid skeleton_guid = saved_skeleton._asset->GetGuid();
+        check(!resources.Database().Find(kSkeletonUri) && !resources.Database().Find(kClipUri), "imported Clip project asset identities are fresh");
+        const auto saved_skeleton = resources.Authoring().CreateAndSave(kSkeletonUri, skeleton);
+        check(saved_skeleton._success && !saved_skeleton._guid.IsEmpty(), "existing Skeleton handler saves real imported joints");
+        clip->SkeletonGuid(saved_skeleton._guid);
+        const auto saved_clip = resources.Authoring().CreateAndSave(kClipUri, clip);
+        check(saved_clip._success && !saved_clip._guid.IsEmpty(), "existing Clip handler saves real FBX tracks with stable Skeleton identity");
+        const Guid clip_guid = saved_clip._guid;
+        const Guid skeleton_guid = saved_skeleton._guid;
         const auto original_motion = MotionBytes(*clip, check);
         auto inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
         const auto validated = Invoke(service, "animation.validate", {{"asset_guid", Value(clip_guid.ToString())}}, check);
@@ -198,8 +204,8 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
                {"expected_snapshot_revision", inspected.at("snapshot_revision")},
                {"operations", Value(Array{Value(Body{{"op", Value("set_events")}, {"events", Value(std::move(events))}})})}}, check);
         inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
-        const auto *published_clip = resources.GetAsset(kClipUri)->As<AnimationClip>();
-        check(inspected.at("events") == expected_events && published_clip != nullptr && published_clip != clip.get() &&
+        const auto published_clip = resources.GetRef<AnimationClip>(kClipUri);
+        check(inspected.at("events") == expected_events && published_clip != nullptr && published_clip.get() != clip.get() &&
                   clip->Events().size() == original_events && MotionBytes(*clip, check) == original_motion &&
                   MotionBytes(*published_clip, check) == original_motion,
               "public imported Clip set_events sorts ascending with stable ties, preserves old owner and every real motion byte");
@@ -209,7 +215,7 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
         Invoke(service, "asset.save", {{"asset_path", Value(kClipUri)}, {"expected_revision", inspected.at("revision")}}, check);
         inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
         check(!inspected.at("dirty").AsBool() && inspected.at("events") == expected_events &&
-                  MotionBytes(*resources.GetAsset(kClipUri)->As<AnimationClip>(), check) == original_motion,
+                  MotionBytes(*resources.GetRef<AnimationClip>(kClipUri), check) == original_motion,
               "public save persists imported Clip events without changing motion");
         WriteBytes(root / "imported-clip.motion.bin", original_motion, check);
         const Value expected(Body{{"inspect", Value(Metadata(inspected))}, {"skeleton_guid", Value(skeleton_guid.ToString())},
@@ -230,20 +236,21 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
         const auto &fields = expected.AsObject();
         const Guid skeleton_guid(fields.at("skeleton_guid").AsString());
         auto &resources = ResourceMgr::Get();
-        Asset *clip_metadata = resources.GetAsset(kClipUri);
-        Asset *skeleton_metadata = resources.GetAsset(kSkeletonUri);
-        check(clip_metadata != nullptr && skeleton_metadata != nullptr && clip_metadata->_p_obj == nullptr && skeleton_metadata->_p_obj == nullptr,
+        const auto clip_metadata = resources.Database().Find(kClipUri);
+        const auto skeleton_metadata = resources.Database().Find(kSkeletonUri);
+        check(clip_metadata && skeleton_metadata && !resources.GetRef<AnimationClip>(kClipUri) && !resources.GetRef<SkeletonAsset>(kSkeletonUri),
               "child imported Clip and Skeleton begin as unloaded metadata after prior cold asset checks");
         const auto inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
-        check(resources.GetAsset(kClipUri) == clip_metadata && resources.GetAsset(kSkeletonUri) == skeleton_metadata &&
-                  clip_metadata->_p_obj != nullptr && skeleton_metadata->_p_obj != nullptr,
+        check(resources.Database().Find(kClipUri)->_guid == clip_metadata->_guid &&
+                  resources.Database().Find(kSkeletonUri)->_guid == skeleton_metadata->_guid &&
+                  resources.GetRef<AnimationClip>(kClipUri) && resources.GetRef<SkeletonAsset>(kSkeletonUri),
               "public inspect cold-loads real imported Clip and referenced Skeleton without test-side prewarming");
         check(Value(Metadata(inspected)) == fields.at("inspect") && inspected.at("track_kind").AsString() == "skeleton" &&
                   inspected.at("skeleton_guid").AsString() == skeleton_guid.ToString(),
               "cold imported Clip preserves GUID, real track count, timing and stably ordered event identities/kinds");
-        const auto *clip = clip_metadata->As<AnimationClip>();
-        const auto *skeleton = skeleton_metadata->As<SkeletonAsset>();
-        check(clip != nullptr && skeleton != nullptr && skeleton_metadata->GetGuid() == skeleton_guid &&
+        const auto clip = resources.GetRef<AnimationClip>(clip_metadata->_guid);
+        const auto skeleton = resources.GetRef<SkeletonAsset>(skeleton_metadata->_guid);
+        check(clip != nullptr && skeleton != nullptr && skeleton_metadata->_guid == skeleton_guid &&
                   skeleton->GetSkeleton().JointNum() == fields.at("joint_count").AsUInt() && clip->SkeletonGuid() == skeleton_guid,
               "cold Skeleton handler preserves actual imported joint count and Clip identity binding");
         const auto validated = Invoke(service, "animation.validate", {{"asset_path", Value(kClipUri)}}, check);

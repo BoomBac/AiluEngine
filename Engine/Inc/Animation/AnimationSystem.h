@@ -81,7 +81,6 @@ namespace Ailu
             void ApplyCommands(Entity entity, AnimationInstance &instance, AnimatorComponent &animator,
                                const AnimationControllerAsset &controller_asset, bool observe);
             Ref<const AnimationClip> ResolveClipSnapshot(const Guid &clip_id);
-            const AnimationClip *ResolveClip(const Guid &clip_id);
             void ResolveMotionAssets(Entity entity, const AnimationControllerAsset &controller_asset,
                                      AnimationController &controller);
 
@@ -117,7 +116,7 @@ namespace Ailu
                 bool _root_motion_applied = false;
                 bool _sprite_bound = false;
                 Guid _sprite_guid = Guid::EmptyGuid();
-                const Render::Sprite *_sprite_snapshot = nullptr;
+                Ref<const Render::Sprite> _sprite_snapshot;
                 bool _command_diagnostics_truncated = false;
                 Vector<BlendSnapshot> _evaluated_blends;
                 bool _observed = false;

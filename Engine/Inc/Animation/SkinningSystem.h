@@ -43,6 +43,11 @@ namespace Ailu::ECS
     class AILU_API SkinningSystem
     {
     public:
+        SkinningSystem() = default;
+        ~SkinningSystem();
+        SkinningSystem(const SkinningSystem &) = delete;
+        SkinningSystem &operator=(const SkinningSystem &) = delete;
+
         static constexpr u32 kDefaultVerticesPerTask = 2000u;
         static constexpr u32 kThreadsPerGroup = 64u;
         static constexpr u32 kMaxSkinningJobs = 4096u;

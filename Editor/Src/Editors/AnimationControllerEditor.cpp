@@ -3,7 +3,7 @@
 
 #include "Animation/Clip.h"
 #include "Animation/BlendSpace.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Common/Undo.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
@@ -57,14 +57,11 @@ namespace Ailu
             String MotionAssetName(const AnimationMotion &motion)
             {
                 if (motion._asset.IsEmpty())
-                    return {};
-                if (motion._type == EAnimationMotionType::kBlendSpace)
                 {
-                    auto blend_space = ResourceMgr::Get().Load<BlendSpaceAsset>(motion._asset);
-                    return blend_space != nullptr ? blend_space->Name() : String();
+                    return {};
                 }
-                auto clip = ResourceMgr::Get().Load<AnimationClip>(motion._asset);
-                return clip != nullptr ? clip->Name() : String();
+                const auto record = ResourceMgr::Get().Database().Find(motion._asset);
+                return record ? record->_name : String{};
             }
 
             String StateDisplayName(const AnimationState &state, u32 index)
@@ -209,7 +206,7 @@ namespace Ailu
 
         void AnimationControllerEditor::OnAssetSaved()
         {
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
         }
 
@@ -284,7 +281,7 @@ namespace Ailu
             if (_controller == nullptr)
                 return false;
             ReadFromAsset();
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             _selected_state = _editing_states.empty() ? -1 : 0;
             _selected_transition = _editing_transitions.empty() ? -1 : 0;
             _transition_link_map.clear();
@@ -330,18 +327,18 @@ namespace Ailu
         {
             if (_controller != nullptr)
                 WriteToAsset();
-            if (GetAsset() != nullptr)
+            if (HasAsset())
             {
-                const String snapshot = CaptureAssetObject(GetAsset());
+                const String snapshot = CaptureAssetObject(GetEditSession());
                 if (snapshot != _last_edit_snapshot)
                 {
                     const String before = _last_edit_snapshot;
                     _last_edit_snapshot = snapshot;
                     if (g_pCommandMgr != nullptr)
                         g_pCommandMgr->ExecuteCommand(std::make_unique<AssetSnapshotCommand>(
-                            GetAsset(), before, snapshot, "Animation Controller Edit"));
-                    else if (!GetAsset()->IsDirty())
-                        GetAsset()->MarkModified();
+                            GetEditSession(), before, snapshot, "Animation Controller Edit"));
+                    else
+                        MarkAssetDirty();
                 }
             }
             if (_txt_status)
@@ -1177,17 +1174,16 @@ namespace Ailu
                 RefreshAllUI();
             };
             list->AddItem(none);
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            AssetQuery query;
+            query._type = is_blend_space ? BlendSpaceAsset::StaticType() : AnimationClip::StaticType();
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
             {
-                Asset *asset = it->second.get();
-                const Type *asset_type = is_blend_space ? BlendSpaceAsset::StaticType() : AnimationClip::StaticType();
-                if (asset == nullptr || asset->_asset_type != asset_type)
+                if (record._sub_asset)
+                {
                     continue;
-                const Guid guid = asset->GetGuid();
-                AnimationMotion motion;
-                motion._type = is_blend_space ? EAnimationMotionType::kBlendSpace : EAnimationMotionType::kClip;
-                motion._asset = guid;
-                const String asset_name = MotionAssetName(motion);
+                }
+                const Guid guid = record._guid;
+                const String asset_name = record._name;
                 if (asset_name.empty())
                     continue;
                 auto item = MakeRef<UI::Text>(asset_name);

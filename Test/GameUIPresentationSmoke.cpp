@@ -150,9 +150,9 @@ namespace
         diagnostics.clear();
         Check(ValidateWidgetAuthoringJson(JsonText(omitted), L"", diagnostics) && ValidateWidgetDocumentJson(JsonText(omitted), L"", diagnostics),
               "legacy omitted typed-control fields retain native defaults without a new asset format");
-        const auto saved = ResourceMgr::Get().CreateAndSaveAsset("project://Controls/TypedControls.alasset", asset);
-        Check(saved._success && ResourceMgr::Get().ReloadAsset(saved._asset), "real handler create/save/reload for typed controls");
-        const auto reopened = ResourceMgr::Get().Load<WidgetAsset>("project://Controls/TypedControls.alasset");
+        const auto saved = ResourceMgr::Get().Authoring().CreateAndSave("project://Controls/TypedControls.alasset", asset);
+        Check(saved._success && ResourceMgr::Get().ReloadAsset(saved._guid), "real handler create/save/reload for typed controls");
+        const auto reopened = ResourceMgr::Get().LoadSnapshot<WidgetAsset>("project://Controls/TypedControls.alasset");
         auto *reopened_slider = reopened != nullptr ? dynamic_cast<UI::Slider *>(reopened->Root()->FindChildByGuid(slider_guid)) : nullptr;
         auto *reopened_check = reopened != nullptr ? dynamic_cast<UI::CheckBox *>(reopened->Root()->FindChildByGuid(check_guid)) : nullptr;
         Check(reopened != asset && reopened_slider != nullptr && reopened_check != nullptr && reopened_slider->_range == Vector2f(-10.0f, 10.0f) &&
@@ -239,7 +239,7 @@ namespace
               element.GetOpacityMultiplier() == 1.0f && element.GetScaleMultiplier() == Vector2f::kOne && element.GetTranslationOffset() == Vector2f::kZero,
               "explicit reset returns neutral runtime presentation");
         auto row = MakeRow();
-        const auto saved = ResourceMgr::Get().CreateAndSaveAsset("project://Rows/TypedRow.alasset", row);
+        const auto saved = ResourceMgr::Get().Authoring().CreateAndSave("project://Rows/TypedRow.alasset", row);
         Check(saved._success, "row uses actual project WidgetAsset publication");
         auto row_reference = ScriptAssetValue::FromReference("WidgetAsset", "project://Rows/TypedRow.alasset");
         auto list = hud.CreateList("Rows", row_reference);
@@ -277,9 +277,10 @@ int main(int argc, char **argv)
     {
         return 2;
     }
-    const auto root = fs::absolute(argv[1]);
+    const auto root = fs::absolute(argv[1]).lexically_normal();
     if ((!root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
-         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/")) ||
+         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/") &&
+         !root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/")) ||
         fs::exists(root))
     {
         return 2;

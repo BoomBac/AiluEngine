@@ -1,6 +1,6 @@
 #include "Widgets/AssetBrowserOperations.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Widgets/AssetBrowserContent.h"
 
 #include "Assets/PrefabAsset.h"
@@ -23,6 +23,7 @@
 #include "Render/Shader.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
+#include "Assets/AssetDocument.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 
@@ -135,7 +136,7 @@ namespace Ailu
                     const fs::path candidate = directory / PathUtils::FromUtf8(name + extension);
                     const String logical_path =
                             AppendChildAssetPath(asset_directory, PathUtils::ToUtf8(candidate.filename()));
-                    return !fs::exists(candidate) && ResourceMgr::Get().GetAsset(logical_path) == nullptr;
+                    return !fs::exists(candidate) && !ResourceMgr::Get().Database().Find(logical_path);
                 };
 
                 if (is_available(stem))
@@ -160,7 +161,7 @@ namespace Ailu
                 auto shader = Render::Shader::s_p_defered_standart_lit.lock();
                 if (!shader)
                 {
-                    shader = ResourceMgr::Get().Load<Render::Shader>("Shaders/hlsl/defered_standard_lit.alasset");
+                    shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>("Shaders/hlsl/defered_standard_lit.alasset");
                     Render::Shader::s_p_defered_standart_lit = shader;
                 }
                 return shader;
@@ -179,7 +180,7 @@ namespace Ailu
                 AssetBrowserContent content;
                 const String file_name = register_existing ? name : name + ".alasset";
                 const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), file_name);
-                if (!register_existing && (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path))))
+                if (!register_existing && (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path))))
                 {
                     result._code = "widget_path_conflict";
                     result._message = "Widget Asset already exists: " + asset_path;
@@ -231,9 +232,11 @@ namespace Ailu
             if (default_shader)
                 shaders.push_back(default_shader);
 
-            for (auto it = ResourceMgr::Get().ResourceBegin<Render::Shader>(); it != ResourceMgr::Get().ResourceEnd<Render::Shader>(); ++it)
+            AssetQuery query;
+            query._type = Render::Shader::StaticType();
+            for (const auto &record : ResourceMgr::Get().Database().Query(query))
             {
-                auto shader = ResourceMgr::IterToRefPtr<Render::Shader>(it);
+                auto shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(record._guid);
                 if (!shader)
                     continue;
                 const bool already_added = std::any_of(shaders.begin(), shaders.end(), [shader](const Ref<Render::Shader> &item)
@@ -326,14 +329,16 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path =
                     AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".almap"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
-            auto scene = SceneManagement::SceneMgr::Get().Create(trimmed_name);
+            auto scene = MakeRef<SceneAssetDocument>();
+            scene->Name(trimmed_name);
+            scene->_scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
             if (!scene)
                 return false;
 
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, scene)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, scene)._success;
         }
 
         bool CreateSpriteAsset(const fs::path &directory, const String &name)
@@ -345,11 +350,11 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path =
                     AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto sprite = MakeRef<Render::Sprite>(trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, sprite)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, sprite)._success;
         }
 
         bool CreateSpriteAtlasAsset(const fs::path &directory, const String &name)
@@ -361,11 +366,11 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
                                                             trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto atlas = MakeRef<Render::SpriteAtlas>(trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, atlas)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, atlas)._success;
         }
 
         bool CreateMaterialAsset(const fs::path &directory, const String &name, Render::Shader *shader)
@@ -377,7 +382,7 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path =
                     AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             if (!shader)
@@ -388,7 +393,7 @@ namespace Ailu
                 material = Render::Material::CreateStandard(trimmed_name);
             else
                 material = MakeRef<Render::Material>(shader, trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, material)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, material)._success;
         }
 
         bool CreatePrefabAsset(ECS::Entity entity, const fs::path &target_directory)
@@ -405,7 +410,7 @@ namespace Ailu
             const String file_name = prefab_name + String(".alasset");
             AssetBrowserContent content;
             const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(target_directory), file_name);
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
             {
                 LOG_WARNING("AssetBrowser: Prefab asset {} already exists.", asset_path);
                 return false;
@@ -416,7 +421,7 @@ namespace Ailu
                 return false;
 
             prefab->Name(prefab_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, prefab)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, prefab)._success;
         }
 
         bool CreateInputActionAsset(const fs::path &directory, const String &name)
@@ -428,11 +433,11 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path =
                     AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto input_asset = MakeRef<InputActionAsset>(trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, input_asset)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, input_asset)._success;
         }
 
         bool CreateAnimationClipAsset(const fs::path &directory, const String &name)
@@ -444,12 +449,12 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
                                                             trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto clip = MakeRef<AnimationClip>();
             clip->Name(trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, clip)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, clip)._success;
         }
 
         bool CreateAnimationControllerAsset(const fs::path &directory, const String &name)
@@ -461,11 +466,11 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
                                                             trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto controller = MakeRef<AnimationControllerAsset>(trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, controller)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, controller)._success;
         }
 
         bool CreateBlendSpaceAsset(const fs::path &directory, const String &name)
@@ -477,11 +482,11 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
                                                             trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto blend_space = MakeRef<BlendSpaceAsset>(trimmed_name);
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, blend_space)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, blend_space)._success;
         }
 
         bool CreateWidgetAsset(const fs::path &directory, const String &name)
@@ -519,7 +524,7 @@ namespace Ailu
             AssetBrowserContent content;
             const String asset_path =
                     AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
             auto graph = MakeRef<GraphAsset>(trimmed_name);
@@ -529,7 +534,7 @@ namespace Ailu
                 return false;
             document.AddNode("Flow.Entry", {80.0f, 120.0f});
             document.Apply();
-            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, graph)._success;
+            return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, graph)._success;
         }
 
         bool CreateScriptAsset(const fs::path &directory, const String &name)
@@ -546,13 +551,13 @@ namespace Ailu
             String normalized_uri;
             Path document_path;
             String path_error;
-            if (!ResourceMgr::Get().ResolveWritableAssetPath(asset_path, normalized_uri, document_path, path_error))
+            if (!ResourceMgr::Get().Authoring().ResolveWritablePath(asset_path, normalized_uri, document_path, path_error))
             {
                 LOG_ERROR("AssetBrowser: script target is invalid: {}: {}", asset_path, path_error);
                 return false;
             }
             const Path lua_sys_path = ResourceMgr::GetResSysPath(lua_asset_path);
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)) || fs::exists(lua_sys_path))
+            if (ResourceMgr::Get().Database().Find(asset_path).has_value() || fs::exists(ResourceMgr::GetResSysPath(asset_path)) || fs::exists(lua_sys_path))
                 return false;
 
             const String script_template = std::format(R"(---@class {} : AiluScript
@@ -594,7 +599,7 @@ return script
             }
             auto script_asset = MakeRef<ScriptAsset>(PathUtils::ToUtf8(lua_sys_path));
             script_asset->Name(trimmed_name);
-            const auto result = ResourceMgr::Get().CreateAndSaveAsset(asset_path, script_asset);
+            const auto result = ResourceMgr::Get().Authoring().CreateAndSave(asset_path, script_asset);
             if (!result._success)
             {
                 std::error_code error;
@@ -604,153 +609,31 @@ return script
             return result._success;
         }
 
-        bool AssetBrowserOperations::RenameAsset(Asset *asset, const String &new_name)
+        bool AssetBrowserOperations::RenameAsset(Guid asset, const String &new_name)
         {
-            if (asset == nullptr)
-                return false;
-
             const String name = TrimNameCopy(new_name);
-            if (name.empty())
-                return false;
-            if (PathUtils::GetFileName(asset->_asset_path) == name)
-                return true;
-
-            const String old_asset_path = asset->_asset_path;
-            const Path old_sys_path = ResourceMgr::GetResSysPath(old_asset_path);
-            const String new_asset_path = AppendChildAssetPath(ResourceMgr::GetAssetUri(old_sys_path.parent_path()),
-                                                               name + PathUtils::ToUtf8(old_sys_path.extension()));
-            const Path new_sys_path = ResourceMgr::GetResSysPath(new_asset_path);
-            if (ResourceMgr::Get().GetAsset(new_asset_path) != nullptr || fs::exists(new_sys_path))
-                return false;
-
-            std::error_code rename_error;
-            fs::rename(old_sys_path, new_sys_path, rename_error);
-            if (rename_error)
-            {
-                LOG_WARNING("AssetBrowser: rename file failed, {}", rename_error.message());
-                return false;
-            }
-            if (!ResourceMgr::Get().RenameAsset(asset, name))
-            {
-                std::error_code rollback_error;
-                fs::rename(new_sys_path, old_sys_path, rollback_error);
-                if (rollback_error)
-                    LOG_WARNING("AssetBrowser: rename rollback failed, {}", rollback_error.message());
-                return false;
-            }
-
-            if (asset->_p_obj)
-                asset->_p_obj->Name(name);
-            RewriteAssetHeaderName(new_sys_path, name);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return !asset.IsEmpty() && !name.empty() && ResourceMgr::Get().Authoring().Rename(asset, name);
         }
 
         bool AssetBrowserOperations::RenameFolder(const fs::path &folder, const String &new_name)
         {
             const String name = TrimNameCopy(new_name);
-            if (name.empty())
-                return false;
-
-            const fs::path old_path = folder;
-            if (!fs::exists(old_path) || !fs::is_directory(old_path))
-                return false;
-            if (old_path.filename().string() == name)
-                return true;
-
-            const fs::path new_path = old_path.parent_path() / PathUtils::FromUtf8(name);
-            if (fs::exists(new_path))
-                return false;
-
-            AssetBrowserContent content;
-            const String old_dir_asset_path = ResourceMgr::GetAssetUri(old_path);
-            const String new_dir_asset_path = ResourceMgr::GetAssetUri(new_path);
-            auto nested_assets = content.CollectAssetsUnderDirectory(old_dir_asset_path);
-
-            std::error_code rename_error;
-            fs::rename(old_path, new_path, rename_error);
-            if (rename_error)
+            if (name.empty() || HasInvalidFileNameChars(name))
             {
-                LOG_WARNING("AssetBrowser: rename folder failed, {}", rename_error.message());
                 return false;
             }
-
-            const String old_prefix = NormalizeLogicalDirectoryPath(old_dir_asset_path);
-            for (auto *asset: nested_assets)
-            {
-                String asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
-                if (asset_path.compare(0, old_prefix.size(), old_prefix) != 0)
-                    continue;
-                String suffix = asset_path.substr(old_prefix.size());
-                String new_asset_path = AppendChildAssetPath(new_dir_asset_path, suffix);
-                if (!ResourceMgr::Get().MoveAsset(asset, new_asset_path))
-                    LOG_WARNING("AssetBrowser: move asset {} to {} failed after folder rename.",
-                                asset->_asset_path, new_asset_path);
-            }
-
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            const fs::path destination = folder.parent_path() / PathUtils::FromUtf8(name);
+            return ResourceMgr::Get().Authoring().MoveDirectory(ResourceMgr::GetAssetUri(folder), ResourceMgr::GetAssetUri(destination));
         }
 
-        bool AssetBrowserOperations::DeleteAsset(Asset *asset)
+        bool AssetBrowserOperations::DeleteAsset(Guid asset)
         {
-            if (asset == nullptr)
-                return false;
-
-            const Path asset_sys_path = ResourceMgr::GetResSysPath(asset->_asset_path);
-            std::error_code remove_error;
-            const bool removed = fs::remove(asset_sys_path, remove_error);
-            if (remove_error)
-            {
-                LOG_WARNING("AssetBrowser: delete asset file failed, {}", remove_error.message());
-                return false;
-            }
-            if (!removed)
-            {
-                std::error_code exists_error;
-                if (fs::exists(asset_sys_path, exists_error))
-                {
-                    LOG_WARNING("AssetBrowser: delete asset file failed, file was not removed.");
-                    return false;
-                }
-                if (exists_error)
-                {
-                    LOG_WARNING("AssetBrowser: check asset file failed, {}", exists_error.message());
-                    return false;
-                }
-                LOG_INFO("AssetBrowser: asset file {} was already absent, removing stale registration.",
-                         PathUtils::ToUtf8(asset_sys_path));
-            }
-
-            ResourceMgr::Get().DeleteAsset(asset);
-            ResourceMgr::Get().Tick(0.0f);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().Authoring().Delete(asset);
         }
 
         bool AssetBrowserOperations::DeleteFolder(const fs::path &folder)
         {
-            const fs::path folder_path = folder;
-            if (!fs::exists(folder_path) || !fs::is_directory(folder_path))
-                return false;
-
-            AssetBrowserContent content;
-            const String dir_asset_path = ResourceMgr::GetAssetUri(folder_path);
-            auto assets_to_delete = content.CollectAssetsUnderDirectory(dir_asset_path);
-
-            std::error_code remove_error;
-            fs::remove_all(folder_path, remove_error);
-            if (remove_error)
-            {
-                LOG_WARNING("AssetBrowser: delete folder failed, {}", remove_error.message());
-                return false;
-            }
-
-            for (auto *asset: assets_to_delete)
-                ResourceMgr::Get().DeleteAsset(asset);
-            ResourceMgr::Get().Tick(0.0f);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().Authoring().DeleteDirectory(ResourceMgr::GetAssetUri(folder));
         }
 
         bool AssetBrowserOperations::CreateFolder(const fs::path &directory, const String &name)
@@ -767,69 +650,55 @@ return script
             return fs::exists(new_folder_path);
         }
 
-        bool AssetBrowserOperations::MoveAssets(const Vector<Asset *> &assets, const fs::path &target_directory)
+        bool AssetBrowserOperations::MoveAssets(const Vector<Guid> &assets, const fs::path &target_directory)
         {
-            if (assets.empty() || !fs::exists(target_directory) || !fs::is_directory(target_directory))
-                return false;
-
-            bool moved_any = false;
-            for (auto *asset: assets)
+            if (assets.empty() || !fs::is_directory(target_directory))
             {
-                if (asset == nullptr)
+                return false;
+            }
+            bool moved_any = false;
+            for (Guid asset : assets)
+            {
+                if (!ResourceMgr::Get().Database().Find(asset))
+                {
                     continue;
-
-                const fs::path source_path(ResourceMgr::GetResSysPath(asset->_asset_path));
-                if (!fs::exists(source_path) || !fs::is_regular_file(source_path))
-                    continue;
-                if (source_path.parent_path() == target_directory)
+                }
+                const Path source = ResourceMgr::GetResSysPath(ResourceMgr::Get().Database().Find(asset)->_uri);
+                if (source.parent_path() == target_directory)
                 {
                     moved_any = true;
                     continue;
                 }
-
-                fs::path target_path = MakeUniqueTransferPath(target_directory, source_path);
-
-                const String target_asset_path = GetAssetPathForSystemPath(target_path);
-                std::error_code rename_error;
-                fs::rename(source_path, target_path, rename_error);
-                if (rename_error)
-                {
-                    LOG_WARNING("AssetBrowser: move asset failed, {}", rename_error.message());
-                    continue;
-                }
-
-                if (!ResourceMgr::Get().MoveAsset(asset, target_asset_path))
-                {
-                    std::error_code rollback_error;
-                    fs::rename(target_path, source_path, rollback_error);
-                    if (rollback_error)
-                        LOG_WARNING("AssetBrowser: move rollback failed, {}", rollback_error.message());
-                    continue;
-                }
-                moved_any = true;
+                const Path target = MakeUniqueTransferPath(target_directory, source);
+                moved_any = ResourceMgr::Get().Authoring().Move(asset, GetAssetPathForSystemPath(target)) || moved_any;
             }
-
-            if (moved_any)
-                ResourceMgr::Get().SaveAllUnsavedAssets();
             return moved_any;
         }
 
-        bool AssetBrowserOperations::CopyAssets(const Vector<Asset *> &assets, const fs::path &target_directory)
+        bool AssetBrowserOperations::CopyAssets(const Vector<Guid> &assets, const fs::path &target_directory)
         {
             if (assets.empty() || !fs::exists(target_directory) || !fs::is_directory(target_directory))
                 return false;
 
             bool copied_any = false;
-            for (auto *asset: assets)
+            for (const Guid &asset: assets)
             {
-                if (asset == nullptr)
+                if (!ResourceMgr::Get().Database().Find(asset))
                     continue;
 
-                const fs::path source_path(ResourceMgr::GetResSysPath(asset->_asset_path));
+                const fs::path source_path(ResourceMgr::GetResSysPath(ResourceMgr::Get().Database().Find(asset)->_uri));
                 if (!fs::exists(source_path) || !fs::is_regular_file(source_path))
                     continue;
 
                 const fs::path target_path = MakeUniqueTransferPath(target_directory, source_path);
+                // Editable payload copies receive new child identities through the normal authoring Create path.
+                if (auto session = ResourceMgr::Get().Authoring().BeginEdit(asset); session && session->_working)
+                {
+                    session->_working->Name(PathUtils::ToUtf8(target_path.stem()));
+                    copied_any = ResourceMgr::Get().Authoring().CreateAndSave(
+                        GetAssetPathForSystemPath(target_path), session->_working, false)._success || copied_any;
+                    continue;
+                }
                 std::error_code copy_error;
                 fs::copy_file(source_path, target_path, fs::copy_options::none, copy_error);
                 if (copy_error)
@@ -848,7 +717,7 @@ return script
                 }
 
                 const String target_asset_path = GetAssetPathForSystemPath(target_path);
-                if (ResourceMgr::Get().Load(target_asset_path, nullptr, asset->_asset_type) == nullptr)
+                if (ResourceMgr::Get().Load(target_asset_path, nullptr, ResourceMgr::Get().Database().Find(asset)->_type) == nullptr)
                 {
                     std::error_code remove_error;
                     fs::remove(target_path, remove_error);

@@ -70,6 +70,7 @@ namespace Ailu
             : _entity_num(other._entity_num),
               _hierarchy_revision(other._hierarchy_revision),
               _entity_signatures(other._entity_signatures),
+              _disabled_components(other._disabled_components),
               _entity_generations(other._entity_generations),
               _free_indices(other._free_indices),
               _system_schedule_dirty(true),
@@ -99,6 +100,7 @@ namespace Ailu
               _entity_num(other._entity_num),
               _hierarchy_revision(other._hierarchy_revision),
               _entity_signatures(std::move(other._entity_signatures)),
+              _disabled_components(std::move(other._disabled_components)),
               _entity_generations(std::move(other._entity_generations)),
               _free_indices(std::move(other._free_indices)),
               _system_schedule_dirty(true),
@@ -134,6 +136,7 @@ namespace Ailu
                 _entity_num = other._entity_num;
                 _hierarchy_revision = other._hierarchy_revision;
                 _entity_signatures = other._entity_signatures;
+                _disabled_components = other._disabled_components;
                 _entity_generations = other._entity_generations;
                 _free_indices = other._free_indices;
                 _system_schedule_dirty = true;
@@ -154,6 +157,7 @@ namespace Ailu
                 _entity_num = other._entity_num;
                 _hierarchy_revision = other._hierarchy_revision;
                 _entity_signatures = std::move(other._entity_signatures);
+                _disabled_components = std::move(other._disabled_components);
                 _entity_generations = std::move(other._entity_generations);
                 _free_indices = std::move(other._free_indices);
                 _system_schedule_dirty = true;
@@ -174,6 +178,7 @@ namespace Ailu
                    _entity_num == other._entity_num &&
                    _hierarchy_revision == other._hierarchy_revision &&
                    _entity_signatures == other._entity_signatures &&
+                   _disabled_components == other._disabled_components &&
                    _entity_generations == other._entity_generations &&
                    _free_indices == other._free_indices &&
                    _system_schedule_dirty == other._system_schedule_dirty &&

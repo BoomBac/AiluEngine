@@ -1,13 +1,14 @@
 #pragma once
 
 #include "Animation/AnimationSystem.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
@@ -42,7 +43,9 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             throw std::invalid_argument("usage: <fresh-run> --expected-tests <task-tests>");
         const auto allowed = fs::weakly_canonical(fs::absolute(argv[3]));
         const auto suite = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
-        const auto task = allowed.lexically_relative(suite);
+        const auto merge_suite = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const auto selected_suite = allowed.parent_path() == merge_suite ? merge_suite : suite;
+        const auto task = allowed.lexically_relative(selected_suite);
         if (!fs::is_directory(allowed) || task.empty() || task.is_absolute() || std::distance(task.begin(), task.end()) != 1 || *task.begin() == "..")
             throw std::invalid_argument("expected-tests must be one existing private task root");
         const auto root = fs::weakly_canonical(fs::absolute(argv[1]));
@@ -57,7 +60,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
     struct Environment
     {
         fs::path _root;
-        bool _allocator = false, _log = false, _time = false, _jobs = false, _scenes = false;
+        bool _allocator = false, _log = false, _time = false, _jobs = false, _scenes = false, _io = false;
         explicit Environment(fs::path root) : _root(std::move(root)) {}
         void Initialize()
         {
@@ -76,6 +79,8 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             Enum::InitTypeInfo();
             JobSystem::Init(2u);
             _jobs = true;
+            Core::ThreadPool::Init(2u, "AnimationFixtureIO");
+            _io = true;
             ResourceMgr::Init();
             ResourceMgrInitConfig config;
             config._engine_root = _root / "Engine";
@@ -104,6 +109,8 @@ namespace Ailu::Tests::AnimationRuntimeFixture
                 ResourceMgr::Get().ReleaseRuntimeResources();
                 ResourceMgr::Shutdown();
             }
+            if (_io)
+                Core::ThreadPool::Shutdown();
             if (_jobs)
                 JobSystem::Shutdown();
             if (_time)
@@ -120,9 +127,9 @@ namespace Ailu::Tests::AnimationRuntimeFixture
 
     template<class T> Guid Save(StringView name, const Ref<T> &object)
     {
-        const auto saved = ResourceMgr::Get().CreateAndSaveAsset("project://Runtime/" + String(name) + ".alasset", object);
-        Check(saved._success && saved._asset != nullptr, "real handler saves runtime fixture asset");
-        return saved._asset->GetGuid();
+        const auto saved = ResourceMgr::Get().Authoring().CreateAndSave("project://Runtime/" + String(name) + ".alasset", object);
+        Check(saved._success && !saved._guid.IsEmpty(), "real handler saves runtime fixture asset");
+        return saved._guid;
     }
 
     struct Assets
@@ -141,7 +148,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             for (u32 index = 0u; index < 3u; ++index)
             {
                 auto sprite = MakeRef<Render::Sprite>("Frame" + std::to_string(index));
-                sprite->_texture.SetGuid(texture);
+                sprite->SetTexture(texture, ResourceMgr::Get().GetRef<Render::Texture2D>(texture));
                 _sprites.push_back(Save("Frame" + std::to_string(index), sprite));
             }
             const auto clip = [&](const char *name, f32 duration, bool loop, u32 event_id)
@@ -291,13 +298,13 @@ namespace Ailu::Tests::AnimationRuntimeFixture
     inline void PublishChangedBlend(const Assets &assets)
     {
         auto &resources = ResourceMgr::Get();
-        auto *asset = resources.GetAsset(assets._blend);
-        const auto handle = resources.GetOrCreateAssetHandle<BlendSpaceAsset>(assets._blend);
+        const auto edit = resources.Authoring().EditState(assets._blend);
+        const auto handle = resources.GetAssetHandle<BlendSpaceAsset>(assets._blend);
         auto candidate = MakeRef<BlendSpaceAsset>("RevisedBlend");
         candidate->AddSample({assets._idle, {0.0f, 0.0f}});
         candidate->AddSample({assets._run, {2.0f, 0.0f}});
         String error;
-        Check(resources.PublishEditedAsset(asset, candidate, asset->GetRevision(), handle.GetRevision(), error),
+        Check(resources.Authoring().PublishEditedAsset(assets._blend, candidate, edit._revision, handle.GetRevision(), error),
             "real same-GUID BlendSpace publication succeeds through the existing asset boundary");
     }
 
@@ -489,7 +496,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         Check(blend.Snapshot()._current_state == "Idle" && Near(blend.Snapshot()._parameters[0u]._float_value, 0.0f),
             "replacement generation starts a fresh actual animation instance");
         const auto source = ResourceMgr::Get().GetRef<AnimationControllerAsset>(assets._controller);
-        ResourceMgr::Get().MarkAssetDirty(source.get());
+        ResourceMgr::Get().Authoring().MarkModified(assets._controller);
         Check(!blend.Snapshot()._available && blend.Snapshot()._stale_asset, "changed source revision is explicit stale, never a passing current snapshot");
         Actor repaired(assets._controller, false);
         repaired.Tick();

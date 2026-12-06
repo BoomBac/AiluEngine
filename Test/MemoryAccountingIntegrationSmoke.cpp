@@ -3,7 +3,6 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/ResourceMgr.h"
-#include "Assets/Asset.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Mesh.h"
 #include "Render/GpuResource.h"
@@ -527,11 +526,13 @@ namespace
                 mesh->AddCacheMaterial(std::move(material));
                 const auto mesh_id = mesh->ID();
                 const String uri = "engine://__memory_accounting_integration/mesh";
-                auto mesh_asset = MakeScope<Asset>(Mesh::StaticType(), uri);
-                mesh_asset->_domain = EAssetDomain::kEngine;
-                mesh_asset->_p_obj = mesh;
-                auto *registered_mesh = ResourceMgr::Get().RegisterAsset(std::move(mesh_asset));
-                Check(registered_mesh != nullptr, "accounting Mesh fixture registers with its persistent owner");
+                const Guid registered_mesh = Guid::Generate();
+                AssetCommitEntry mesh_candidate;
+                mesh_candidate._guid = registered_mesh;
+                mesh_candidate._object = mesh;
+                Check(ResourceMgr::Get().GetMutableAssetRegistry().CommitGroup(registered_mesh, {std::move(mesh_candidate)}, {},
+                                                                            EAssetUpdateReason::kInitialLoad)._success,
+                      "accounting fixture uses the single Registry current owner");
 
                 mesh->Apply();
                 GraphicsContext::Get().EndFrame();
@@ -652,7 +653,7 @@ namespace
                 Check(service.TelemetrySnapshotCacheCount() == cache_before, "snapshot cache cleanup restores its prior bounded size");
 
                 WriteReport(out_dir, inventory, mesh_id, quick, detailed, inventory_without_objects, inventory_with_objects);
-                ResourceMgr::Get().UnRegisterAsset(registered_mesh);
+                ResourceMgr::Get().GetMutableAssetRegistry().Unregister(registered_mesh);
                 mesh.reset();
                 GraphicsContext::Get().WaitForGpu();
                 GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());

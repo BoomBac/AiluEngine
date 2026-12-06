@@ -55,11 +55,10 @@ namespace Ailu
                                                                       dominant_sample->_time;
         const Guid sprite_id = clip.SpriteTrack().Sample(sample_time, clip.Duration(), dominant_sample->_loop);
         if (!sprite_id.IsEmpty())
-            if (Render::Sprite *sprite = ResolveSprite(sprite_id); sprite != nullptr)
+            if (auto sprite = ResolveSprite(sprite_id); sprite != nullptr)
             {
-                renderer._sprite = sprite;
-                renderer._sprite_guid = sprite_id;
-                return true;
+                renderer.SetSprite(sprite_id, std::move(sprite));
+                return renderer.SpriteSnapshot() != nullptr;
             }
         return false;
     }
@@ -78,14 +77,13 @@ namespace Ailu
         return nullptr;
     }
 
-    Render::Sprite *SpriteAnimationBinding::ResolveSprite(const Guid &sprite_id)
+    Ref<Render::Sprite> SpriteAnimationBinding::ResolveSprite(const Guid &sprite_id)
     {
         for (const auto &binding : _sprites)
             if (binding._sprite_id == sprite_id)
                 return binding._sprite;
 
-        ResourceMgr::Get().Load<Render::Sprite>(sprite_id);
-        Render::Sprite *sprite = ResourceMgr::Get().Get<Render::Sprite>(sprite_id);
+        auto sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_id);
         _sprites.push_back(SpriteBinding{sprite_id, sprite});
         return sprite;
     }

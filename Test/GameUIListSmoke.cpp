@@ -53,9 +53,10 @@ int main(int argc, char **argv)
     {
         return 2;
     }
-    const auto output = fs::absolute(argv[1]);
+    const auto output = fs::absolute(argv[1]).lexically_normal();
     if ((!output.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
-         !output.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/")) ||
+         !output.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/") &&
+         !output.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/")) ||
         fs::exists(output))
     {
         return 2;
@@ -213,13 +214,13 @@ int main(int argc, char **argv)
         Check(recreated.IsValid() && recreated._generation != list._generation && !service->SetListKeys(list, {"stale"}),
               "reusing a container never revives an old list handle");
         Check(service->DestroyList(recreated), "fresh list releases its container before registered-template regression");
-        const auto registered = ResourceMgr::Get().CreateAndSaveAsset("project://UI/RegisteredRow.alasset", source);
+        const auto registered = ResourceMgr::Get().Authoring().CreateAndSave("project://UI/RegisteredRow.alasset", source);
         Check(registered._success, "registered row template persists through its real Widget handler");
         const auto registered_list = service->CreateList(widget, container->GuidValue(), source, &error);
         Check(registered_list.IsValid() && service->SetListKeys(registered_list, {"kept"}, &error),
               "registered-template list records the actual published source identity");
         const auto kept = service->FindListItem(registered_list, "kept");
-        Check(ResourceMgr::Get().ReloadAsset(registered._asset) &&
+        Check(ResourceMgr::Get().ReloadAsset(registered._guid) &&
             !service->SetListKeys(registered_list, {"kept", "new"}, &error) && error == "template_revision_conflict" &&
             service->FindListItem(registered_list, "kept") == kept,
             "actual template reload rejects revision-conflicting diff without changing existing rows");

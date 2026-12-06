@@ -1,3 +1,6 @@
+#include "Framework/Common/Application.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Render/RenderDefaults.h"
 #include "Render/AssetPreviewMaterial.h"
 
 #include "Framework/Common/Log.h"
@@ -48,7 +51,7 @@ namespace Ailu::Editor
 
     Ref<Render::Material> CreatePerObjectPreviewWireframeMaterial()
     {
-        auto source_material = ResourceMgr::Get().Get<Render::Material>("Runtime/Material/Wireframe");
+        auto source_material = Application::Get().GetRenderDefaults()->WireframeMaterial().get();
         if (source_material == nullptr)
         {
             LOG_ERROR("Wireframe material is unavailable for preview material!");

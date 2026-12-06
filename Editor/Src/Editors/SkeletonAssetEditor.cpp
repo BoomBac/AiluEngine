@@ -1,7 +1,7 @@
 #include "Editors/SkeletonAssetEditor.h"
 
 #include "Animation/SkeletonAsset.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -302,7 +302,7 @@ namespace Ailu::Editor
         if (_txt_asset_name != nullptr)
             _txt_asset_name->SetText(_skeleton_asset != nullptr ? _skeleton_asset->Name() : "-");
         if (_txt_asset_guid != nullptr)
-            _txt_asset_guid->SetText(GetAsset() != nullptr ? GetAsset()->GetGuid().ToString() : "-");
+            _txt_asset_guid->SetText(HasAsset() ? GetAssetGuid().ToString() : "-");
         if (_txt_joint_count != nullptr)
             _txt_joint_count->SetText(_skeleton_asset != nullptr ?
                                           std::format("{}", _skeleton_asset->GetSkeleton().JointNum()) : "-");
@@ -496,9 +496,9 @@ namespace Ailu::Editor
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
-            _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
+            _skeleton_cone = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cone.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()) || !AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
             return;
 

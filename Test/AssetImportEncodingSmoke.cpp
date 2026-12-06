@@ -1,4 +1,6 @@
+#include "Framework/Common/ThreadPool.h"
 #include "Assets/DerivedDataCache.h"
+#include "AssetHandlerFixture.h"
 #include "Assets/MeshArtifact.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/AssetDocument.h"
@@ -93,20 +95,31 @@ namespace
             "_name":"Grass_Wildgrass08","_source_id":40}]})";
         old_file.close();
         Require(old_file.good(), "write legacy manifest without new optional fields");
-        Asset asset(Guid(legacy._header._guid), Render::Mesh::StaticType(), uri);
-        asset._p_obj = mesh;
-        asset._external_asset_path = source_uri;
+        Require(ResolveEmbeddedMaterialIdentitiesForDocument(*mesh, document_path, error),
+                "authoring prepares legacy material identities before pure handler serialization");
+        AssetRecord asset;
+        asset._guid = Guid(legacy._header._guid);
+        asset._uri = uri;
+        asset._type = Render::Mesh::StaticType();
+        asset._domain = EAssetDomain::kProject;
+        asset._name = mesh->Name();
+        asset._source_reference = source_uri;
         MeshAssetHandler mesh_handler;
         MeshImportSetting save_setting;
         save_setting._import_flag = MeshImportSetting::kImportFlagMesh | MeshImportSetting::kImportFlagMaterial;
-        resources.SetImportSetting(uri, save_setting);
+        resources.Authoring().SetImportSetting(uri, save_setting);
         IAssetHandler &handler = mesh_handler;
         AssetSaveContext save;
-        save._resource_mgr = &resources;
-        save._asset = &asset;
-        save._asset_path = uri;
+        save._record = &asset;
+        save._snapshot = mesh;
+        save._storage = &resources.Storage();
+        save._database = &resources.Database();
+        save._registry = &resources.GetAssetRegistry();
+        save._import_setting = &save_setting;
         save._system_path = document_path.wstring();
-        Require(handler.Save(save), "real MeshAssetHandler preserves old material identity on save");
+        const auto saved_result = handler.Save(save);
+        Require(saved_result._error.empty(), saved_result._error.c_str());
+        Require(Test::WriteFixtureDocument(save._system_path, saved_result), "real MeshAssetHandler preserves old material identity on save");
         JsonArchive saved_archive;
         saved_archive.Load(document_path);
         Require(saved_archive.IsLoaded(), "reopen identity document");
@@ -174,21 +187,24 @@ namespace
 
         mesh->GetMutableCacheMaterials() = fresh;
         const String new_uri = "project://新持久材质.alasset";
-        Asset new_asset(Guid("91234567-89ab-cdef-0123-456789abcdef"), Render::Mesh::StaticType(), new_uri);
-        new_asset._p_obj = mesh;
-        new_asset._external_asset_path = source_uri;
-        save._asset = &new_asset;
-        save._asset_path = new_uri;
+        AssetRecord new_asset = asset;
+        new_asset._guid = Guid("91234567-89ab-cdef-0123-456789abcdef");
+        new_asset._uri = new_uri;
+        save._record = &new_asset;
         save._system_path = resources.GetResSysPath(new_uri);
-        resources.SetImportSetting(new_uri, save_setting);
-        Require(handler.Save(save), "save new persistent local GUID");
+        resources.Authoring().SetImportSetting(new_uri, save_setting);
+        Require(Test::WriteFixtureDocument(save._system_path, handler.Save(save)), "save new persistent local GUID");
         const Path new_document(save._system_path);
         std::ifstream initial_document(new_document, std::ios::binary);
         const String first_bytes((std::istreambuf_iterator<char>(initial_document)), std::istreambuf_iterator<char>());
         initial_document.close();
         mesh->GetMutableCacheMaterials() = {original};
-        Require(handler.Save(save) && mesh->GetCacheMaterials()[0]._local_id == fresh[0]._local_id,
-                "fresh native candidate reconciles saved local GUID");
+        Require(ResolveEmbeddedMaterialIdentitiesForDocument(*mesh, new_document, error) &&
+                    mesh->GetCacheMaterials()[0]._local_id == fresh[0]._local_id,
+                "authoring reimport reconciles the persisted local identity before serialization");
+        Require(Test::WriteFixtureDocument(save._system_path, handler.Save(save)) &&
+                    mesh->GetCacheMaterials()[0]._local_id == fresh[0]._local_id,
+                "pure handler serialization preserves the prepared snapshot identity");
         std::ifstream repeated_document(new_document, std::ios::binary);
         Require(String(std::istreambuf_iterator<char>(repeated_document), {}) == first_bytes,
                 "persistent manifest save is byte-identical after reimport");
@@ -199,7 +215,7 @@ namespace
         graph._profile._platform = "windows";
         graph._profile._configuration = "Development";
         auto &node = graph._nodes.emplace_back();
-        node._guid = new_asset.GetGuid();
+        node._guid = new_asset._guid;
         node._type = "Ailu::Render::Mesh";
         node._logical_path = ToWChar(new_uri);
         node._build_inputs.emplace_back(L"源材质_😀.fbx");
@@ -227,7 +243,8 @@ namespace
         auto conflicting = original;
         conflicting._source_id += 100u;
         mesh->GetMutableCacheMaterials() = {original, conflicting};
-        Require(!handler.Save(save), "ambiguous reimport refuses disk save");
+        Require(!ResolveEmbeddedMaterialIdentitiesForDocument(*mesh, new_document, error) && !error.empty(),
+                "ambiguous reimport refuses authoring preparation before disk save");
         std::ifstream unchanged_document(new_document, std::ios::binary);
         Require(String(std::istreambuf_iterator<char>(unchanged_document), {}) == first_bytes,
                 "failed reimport leaves saved manifest unchanged");
@@ -301,26 +318,39 @@ int main(int argc, char **argv)
     ProjectManager::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     try
     {
         Require(ProjectManager::Get().CreateProject(output.wstring(), "导入工程_日本_😀"), "create project");
-        ResourceMgr::ConfigEngineResRoot((source_root / L"Engine/Res").wstring());
-        ResourceMgr::ConfigEditorResRoot((source_root / L"Editor/Res").wstring());
-        ResourceMgr::ConfigProject(&ProjectManager::Get().CurrentProject());
+        ResourceMgrInitConfig resource_config;
+        resource_config._engine_root = source_root / L"Engine/Res";
+        resource_config._editor_root = source_root / L"Editor/Res";
+        resource_config._project_root = ProjectManager::Get().CurrentProject().RootDirectory();
+        resource_config._project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
+        resource_config._project_library_root = ProjectManager::Get().CurrentProject().LibraryDirectory();
+        resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+        resource_config._cache_root = resource_config._project_library_root;
+        resource_config._mount_project = true;
+        resource_config._cpu_only = true;
+        resource_config._validate_builtin_roots = false;
         ResourceMgr resources;
-        Require(resources.Initialize(true) == 0, "load all asset databases without GPU");
+        Require(resources.Initialize(resource_config) == 0, "load all asset databases without GPU");
         std::ofstream inventory(output / L"inventory.tsv", std::ios::binary);
         inventory << "guid\turi\ttype\tnative_path\n";
-        for (auto iterator = resources.Begin(); iterator != resources.End(); ++iterator)
+        for (const AssetRecord &record : resources.Database().Query())
         {
-            const auto &[guid, asset] = *iterator;
+            if (record._sub_asset)
+            {
+                continue;
+            }
             Path native;
-            Require(resources.GetAsset(StringView(asset->_asset_path)) == asset.get(), "every URI resolves same asset");
-            Require(resources.TryResolveAssetUri(asset->_asset_path, native), "every URI resolves native path");
+            const auto same_record = resources.Database().Find(StringView(record._uri));
+            Require(same_record && same_record->_guid == record._guid, "every URI resolves the same metadata identity");
+            Require(resources.TryResolveAssetUri(record._uri, native), "every URI resolves native path");
             String native_utf8;
             Require(PathUtils::TryPathToUtf8(native, native_utf8), "inventory native path encoding");
-            inventory << guid.ToString() << '\t' << asset->_asset_path << '\t' << asset->_asset_type->Name()
+            inventory << record._guid.ToString() << '\t' << record._uri << '\t' << record._type->Name()
                       << '\t' << native_utf8 << '\n';
         }
         inventory.close();
@@ -432,6 +462,7 @@ int main(int argc, char **argv)
         result = 1;
     }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     LogMgr::Shutdown();
     CoUninitialize();

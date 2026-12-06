@@ -1,7 +1,6 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
 #include "RHI/DX12/D3DPipelineDesc.h"
-#include "Framework/Common/ResourceMgr.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DShader.h"
@@ -159,7 +158,7 @@ namespace Ailu::RHI::DX12
         request->_shader_id = initializer._p_vertex_shader->ID();
         request->_pixel_shader_id = initializer._p_pixel_shader->ID();
         request->_shader_name = initializer._p_vertex_shader->NameSnapshot();
-        request->_shader_uri = ResourceMgr::Get().GetAssetPath(initializer._p_vertex_shader);
+        request->_shader_uri = request->_vertex->_asset_uri;
         request->_pass_name = request->_vertex->_pass_name;
         request->_shader_revision = request->_vertex->_revision;
         request->_pass_index = pass_index;

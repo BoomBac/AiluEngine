@@ -3,7 +3,7 @@
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/AnimationPreviewSample.h"
 #include "Animation/SkeletonAsset.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/AssetRegistry.h"
 #include "BuildPipeline/RuntimeSuite.h"
 #include "Framework/Common/Application.h"
@@ -155,6 +155,7 @@ namespace Ailu::Editor
         {
             Guid _guid;
             Ref<Object> _object;
+            AssetResidencyPin _pin;
             const Object *_identity = nullptr;
             u64 _edit_revision = 0u;
             u64 _published_revision = 0u;
@@ -201,13 +202,15 @@ namespace Ailu::Editor
                 }
                 Require(_dependencies.size() < kMaxDependencies, "preview_limit", "Preview dependency limit exceeded.");
                 auto &resources = ResourceMgr::Get();
-                Asset *asset = resources.GetAsset(guid);
-                const auto handle = resources.GetOrCreateAssetHandle<Object>(guid);
-                const auto snapshot = handle.Resolve();
-                Require(asset != nullptr && asset->_p_obj != nullptr && snapshot != nullptr && snapshot.get() == asset->_p_obj.get(),
+                const auto asset = resources.Database().Find(guid);
+                auto binding = resources.BindAssetReference(guid);
+                const auto snapshot = binding._handle.ResolveMutableSnapshot();
+                Require(asset && binding._pin && snapshot != nullptr,
                         "not_ready", "A preview dependency is not a ready published asset.");
-                _dependencies.push_back({guid, asset->_p_obj, snapshot.get(), asset->GetRevision(), handle.GetRevision(), asset->IsDirty()});
-                return asset->_p_obj;
+                const auto edit = resources.Authoring().EditState(asset->_guid);
+                _dependencies.push_back({guid, snapshot, std::move(binding._pin), snapshot.get(), edit._revision,
+                    binding._handle.GetRevision(), edit.IsDirty()});
+                return snapshot;
             }
 
             bool Current() const
@@ -219,10 +222,11 @@ namespace Ailu::Editor
                 for (const auto &dependency : _dependencies)
                 {
                     auto &resources = ResourceMgr::Get();
-                    const Asset *asset = resources.GetAsset(dependency._guid);
-                    const auto handle = resources.GetOrCreateAssetHandle<Object>(dependency._guid);
-                    if (asset == nullptr || asset->_p_obj.get() != dependency._identity || asset->GetRevision() != dependency._edit_revision ||
-                        asset->IsDirty() != dependency._dirty || handle.GetRevision() != dependency._published_revision ||
+                    const auto asset = resources.Database().Find(dependency._guid);
+                    const auto handle = resources.GetAssetHandle<Object>(dependency._guid);
+                    const auto edit = resources.Authoring().EditState(dependency._guid);
+                    if (!asset || !dependency._pin.IsActive() || edit._revision != dependency._edit_revision ||
+                        edit.IsDirty() != dependency._dirty || handle.GetRevision() != dependency._published_revision ||
                         handle.Resolve().get() != dependency._identity)
                         return false;
                 }
@@ -256,7 +260,10 @@ namespace Ailu::Editor
                 _scene.reset();
                 _target.reset();
                 for (auto &dependency : _dependencies)
+                {
                     dependency._object.reset();
+                    dependency._pin.Reset();
+                }
                 for (auto &frame : _frames)
                     frame._sample = {};
                 _resources_released = true;
@@ -426,8 +433,8 @@ namespace Ailu::Editor
                 Require(skeleton != nullptr, "not_ready", "Preview Skeleton asset unavailable.");
                 const Guid mesh_guid = arguments.contains("mesh_guid") ? GuidField(arguments, "mesh_guid") : first_clip->PreviewMeshGuid();
                 mesh = std::dynamic_pointer_cast<Render::SkeletonMesh>(job.Pin(mesh_guid));
-                Require(mesh != nullptr && mesh->GetSkeletonAsset().GetGuid() == skeleton_guid &&
-                        mesh->GetSkeletonAsset().get() == skeleton.get() && mesh->GetVertexBuffer() != nullptr &&
+                Require(mesh != nullptr && mesh->SkeletonGuid() == skeleton_guid &&
+                        mesh->SkeletonSnapshot().get() == skeleton.get() && mesh->GetVertexBuffer() != nullptr &&
                         mesh->SubmeshCount() > 0u && !mesh->GetIndices(0u).empty() && !mesh->BoundBox().empty(),
                         "incompatible_skeleton", "Preview mesh must be ready and bound to the exact pinned Skeleton.");
             }
@@ -475,9 +482,9 @@ namespace Ailu::Editor
                 else
                 {
                     const auto sprite = std::dynamic_pointer_cast<Render::Sprite>(job.Pin(frame._sample._sprite));
-                    Require(sprite != nullptr && !sprite->_texture.GetGuid().IsEmpty(), "not_ready", "Preview Sprite/texture identity unavailable.");
-                    const auto texture = std::dynamic_pointer_cast<Render::Texture2D>(job.Pin(sprite->_texture.GetGuid()));
-                    Require(texture != nullptr && sprite->_texture.get() == texture.get(), "not_ready", "Preview Sprite texture unavailable.");
+                    Require(sprite != nullptr && !sprite->TextureGuid().IsEmpty(), "not_ready", "Preview Sprite/texture identity unavailable.");
+                    const auto texture = std::dynamic_pointer_cast<Render::Texture2D>(job.Pin(sprite->TextureGuid()));
+                    Require(texture != nullptr && sprite->_texture.Get().get() == texture.get(), "not_ready", "Preview Sprite texture unavailable.");
                     const auto size = sprite->GetRenderSize();
                     Require(std::isfinite(size.x) && std::isfinite(size.y) && size.x > 0.0f && size.y > 0.0f,
                             "invalid_runtime_numeric", "Preview Sprite size invalid.");
@@ -538,8 +545,7 @@ namespace Ailu::Editor
             else
             {
                 auto *renderer = job._scene->GetRegister().GetComponent<ECS::SpriteRendererComponent>(job._entity);
-                renderer->_sprite_guid = frame._sample._sprite;
-                renderer->_sprite = std::dynamic_pointer_cast<Render::Sprite>(job.Pin(frame._sample._sprite)).get();
+                renderer->SetSprite(frame._sample._sprite, std::dynamic_pointer_cast<Render::Sprite>(job.Pin(frame._sample._sprite)));
                 job._scene->GetRegister().ExecutePhase(ECS::ESystemPhase::kTransform, 0.0f);
                 job._scene->PrepareForRender();
                 job._camera->MarkTemporalHistoryReset();

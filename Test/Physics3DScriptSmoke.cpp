@@ -4,7 +4,6 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Script/ScriptPhysics3D.h"
 #include "Framework/Script/ScriptSystem.h"
-#include "Assets/Asset.h"
 #include "Assets/ScriptAsset.h"
 #include "Physics/3D/Physics3D.h"
 #include "Scene/Scene.h"
@@ -72,10 +71,11 @@ end
 return fixture
 )lua";
         const auto guid = Guid::Generate();
-        auto asset = MakeScope<Asset>(guid, ScriptAsset::StaticType(), "Runtime/physics3d_fixture.alasset");
-        asset->_domain = EAssetDomain::kRuntime;
-        asset->_p_obj = MakeRef<ScriptAsset>(script_path.string());
-        resources.RegisterAsset(std::move(asset));
+        AssetCommitEntry candidate;
+        candidate._guid = guid;
+        candidate._object = MakeRef<ScriptAsset>(script_path.string());
+        Check(resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad)._success,
+              "isolated Lua fixture publishes one Registry snapshot without an unrelated runtime pool");
         auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, guid);
         scripts.FixedUpdateComponent(scene.get(), entity, component, 1.0f / 60);
         Check(scripts.GetGlobalBool("query_ok"), "Lua query/control binding");

@@ -1818,7 +1818,6 @@ namespace Ailu
                 auto file_name = ToChar(PathUtils::GetFileName(sys_path));
                 file_name.append("_").append(it->Name());
                 it->Name(file_name);
-                AnimationClipLibrary::AddClip(std::format("{}_raw", it->Name()), it);
             }
             if (!_import_setting.ShouldImportMesh())
             {

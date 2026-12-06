@@ -1,3 +1,5 @@
+#include "Render/RenderDefaults.h"
+#include "Framework/Common/EngineRuntime.h"
 #include "Render/PickPass.h"
 #include "Common/Selection.h"
 #include "Framework/Common/Application.h"
@@ -181,22 +183,27 @@ namespace Ailu
                 const auto *transform = registry.GetComponent<ECS::SpriteRendererComponent, ECS::TransformComponent>(entity_index);
                 ++entity_index;
                 if (!scene.IsEntityEnabled(entity) || !registry.IsComponentEnabled<ECS::SpriteRendererComponent>(entity) ||
-                    !transform || !sprite_renderer._visible || !sprite_renderer._sprite)
+                    !transform || !sprite_renderer._visible)
                     continue;
                 if (selected_only && std::find(Selection::SelectedEntities().begin(), Selection::SelectedEntities().end(), entity) ==
                                          Selection::SelectedEntities().end())
                     continue;
-                auto *texture = sprite_renderer._sprite->_texture.get();
+                const auto sprite_snapshot = sprite_renderer.SpriteSnapshot();
+                const auto texture_snapshot = sprite_snapshot ? sprite_snapshot->Texture() : nullptr;
+                auto *texture = texture_snapshot.get();
                 if (!texture)
                     continue;
 
                 SpriteRenderData data;
                 data._local_to_world = transform->GetWorldMatrix();
-                data._uv_rect = sprite_renderer._sprite->_uv_rect;
+                data._uv_rect = sprite_snapshot->_uv_rect;
                 data._color = sprite_renderer._color;
-                data._size = sprite_renderer._sprite->GetRenderSize();
-                data._pivot = sprite_renderer._sprite->_pivot;
+                data._size = sprite_snapshot->GetRenderSize();
+                data._pivot = sprite_snapshot->_pivot;
                 data._texture = texture;
+                data._sprite_snapshot = sprite_snapshot;
+                data._texture_snapshot = texture_snapshot;
+                data._material_snapshot = sprite_renderer.MaterialSnapshot();
                 data._sorting_layer = sprite_renderer._sorting_layer;
                 data._order_in_layer = sprite_renderer._order_in_layer;
                 data._blend_mode = sprite_renderer._blend_mode;
@@ -238,13 +245,12 @@ namespace Ailu
             // Selection and physics debug state belong to the active Editor scene. Never interpret their entity IDs in another View's scene.
             if (rendering_data._scene_data._scene == nullptr || rendering_data._scene_data._scene != SceneMgr::Get().ActiveScene())
                 return;
-            auto mat_point_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/point-light");
-            auto mat_directional_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/directional-light");
-            auto mat_spot_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/spot-light");
-            auto mat_area_light = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/area-light");
-            auto mat_camera = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/camera");
-            static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
-            auto mat_lightprobe = ResourceMgr::Get().GetRef<Material>("runtime://editor/billboard/light-probe");
+            auto mat_point_light = _billboard_materials._point_light;
+            auto mat_directional_light = _billboard_materials._directional_light;
+            auto mat_spot_light = _billboard_materials._spot_light;
+            auto mat_area_light = _billboard_materials._area_light;
+            auto mat_camera = _billboard_materials._camera;
+            auto mat_lightprobe = _billboard_materials._light_probe;
             const auto read_sprite_resources = [this](RDG::RenderGraphBuilder &builder)
             {
                 if (auto *instance_buffer = _sprite_batcher->InstanceBuffer(); instance_buffer != nullptr)
@@ -626,7 +632,8 @@ namespace Ailu
         {
             _read_pickbuf =
                     ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/pick_buffer_reader.alasset");
-            _read_pickbuf_kernel = _read_pickbuf->FindKernel("cs_main");
+            const auto read_pickbuf_snapshot = _read_pickbuf.Get();
+            _read_pickbuf_kernel = read_pickbuf_snapshot->FindKernel("cs_main");
             BufferDesc desc{};
             desc._size = 256;
             desc._is_readable = true;
@@ -646,6 +653,7 @@ namespace Ailu
         void Ailu::Render::PickFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
                                                         const ResolvedRenderViewConfig &view_config)
         {
+            _pick.SetBillboardMaterials(renderer.GetBillboardMaterials());
             if (view_config._is_scene_camera)
             {
                 if (_pick_buf == nullptr || _pick_buf->Width() != rendering_data._view._width || _pick_buf->Height() != rendering_data._view._height)
@@ -671,10 +679,11 @@ namespace Ailu
             if (IsActive())
             {
                 auto cmd = CommandBufferPool::Get("ReadbackPickBuffer");
-                _read_pickbuf->SetTexture("_PickBuffer", _pick_buf.get());
-                _read_pickbuf->SetBuffer("_PickResult", _readback_buf.get());
-                _read_pickbuf->SetVector("pixel_pos", Vector4f((f32) x, (f32) y, 0.0f, 0.0f));
-                cmd->Dispatch(_read_pickbuf.get(), _read_pickbuf_kernel, 1, 1, 1);
+                const auto read_pickbuf_snapshot = _read_pickbuf.Get();
+                read_pickbuf_snapshot->SetTexture("_PickBuffer", _pick_buf.get());
+                read_pickbuf_snapshot->SetBuffer("_PickResult", _readback_buf.get());
+                read_pickbuf_snapshot->SetVector("pixel_pos", Vector4f((f32) x, (f32) y, 0.0f, 0.0f));
+                cmd->Dispatch(read_pickbuf_snapshot.get(), _read_pickbuf_kernel, 1, 1, 1);
                 cmd->ReadbackBuffer(_readback_buf.get(), false, 4u,
                                     [on_value_get = std::move(on_value_get), scene_id = _pick_scene_id](const u8 *data, u32 size)
                                     {

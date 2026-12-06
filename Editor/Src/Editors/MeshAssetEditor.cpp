@@ -1,6 +1,6 @@
 #include "Editors/MeshAssetEditor.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -128,7 +128,7 @@ namespace Ailu::Editor
         if (_mesh == nullptr)
             return false;
         const auto *setting = dynamic_cast<const MeshImportSetting *>(
-            ResourceMgr::Get().GetImportSetting(GetAsset()->_asset_path));
+            ResourceMgr::Get().Authoring().GetImportSetting(GetAssetRecord().value()._uri));
         SetEditorImportSetting(setting != nullptr ? *setting : MeshImportSetting::Default());
         _preview.SetMesh(_mesh);
         _preview.SetShowGrid(_show_grid);
@@ -160,7 +160,7 @@ namespace Ailu::Editor
 
     void MeshAssetEditor::RefreshAssetInfo()
     {
-        if (_mesh == nullptr || GetAsset() == nullptr)
+        if (_mesh == nullptr || !HasAsset())
             return;
         u32 uv_channels = 0u;
         for (u8 channel = 0u; channel < Render::Mesh::kMaxUVChannels; ++channel)
@@ -168,9 +168,11 @@ namespace Ailu::Editor
                 ++uv_channels;
         const AABB &bounds = _mesh->BoundBox().empty() ? AABB{} : _mesh->BoundBox()[0];
         if (_txt_asset_name) _txt_asset_name->SetText(_mesh->Name());
-        if (_txt_asset_path) _txt_asset_path->SetText(GetAsset()->_asset_path);
-        if (_txt_source_path) _txt_source_path->SetText(GetAsset()->_external_asset_path);
-        if (_txt_asset_guid) _txt_asset_guid->SetText(GetAsset()->GetGuid().ToString());
+        if (_txt_asset_path)
+            _txt_asset_path->SetText(GetAssetRecord().value()._uri);
+        if (_txt_source_path)
+            _txt_source_path->SetText(GetAssetRecord().value()._source_reference);
+        if (_txt_asset_guid) _txt_asset_guid->SetText(GetAssetGuid().ToString());
         if (_txt_vertex_count) _txt_vertex_count->SetText(std::format("{}", _mesh->GetVertexCount()));
         if (_txt_triangle_count) _txt_triangle_count->SetText(std::format("{}", _mesh->GetTriangleCount()));
         if (_txt_submesh_count) _txt_submesh_count->SetText(std::format("{}", _mesh->SubmeshCount()));
@@ -209,11 +211,11 @@ namespace Ailu::Editor
 
     void MeshAssetEditor::Reimport()
     {
-        if (GetAsset() == nullptr)
+        if (!HasAsset())
             return;
         if (IsDirty() && !Save())
             return;
-        ResourceMgr::Get().ReimportAsset(GetAsset());
+        ResourceMgr::Get().ReimportAsset(GetAssetGuid());
     }
 
     void MeshAssetEditor::FocusPreview()
@@ -243,7 +245,7 @@ namespace Ailu::Editor
 
     void MeshAssetEditor::MarkDirty()
     {
-        if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-            GetAsset()->MarkModified();
+        if (HasAsset())
+            MarkAssetDirty();
     }
 }

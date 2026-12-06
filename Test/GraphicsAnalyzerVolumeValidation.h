@@ -123,10 +123,10 @@ namespace Ailu::Tests
         Application::Get().SetMultiThreadRendering(false);
         g_engine_config._enable_async_pso_compilation = false;
         CapturedTextureNativeDetail::EndFrame(false);
-        const auto volume_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/blit_volume.alasset");
+        const auto volume_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/blit_volume.alasset");
         RequirePool(volume_shader && volume_shader->Compile(EShaderCompilePolicy::kForceCompile), "Volume typed shader compilation failed");
         RequirePool(ResourceMgr::Get().GetRef<Shader>("Shaders/hlsl/blit_volume.alasset").get() == volume_shader.get() &&
-            ResourceMgr::Get().Load<Shader>("Shaders/hlsl/blit_volume.alasset").get() == volume_shader.get(),
+            ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/blit_volume.alasset").get() == volume_shader.get(),
             "The typed 3D shader asset did not reuse its registered shared shader identity");
         const auto volume_material = MakeRef<Material>(volume_shader.get(), "Volume native validation material");
         for (u16 pass : {0u, 1u, 2u}) RequirePool(volume_material->IsReadyForDraw(pass), "A typed 3D preview shader pass is not ready");

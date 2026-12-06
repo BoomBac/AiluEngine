@@ -95,8 +95,19 @@ namespace Ailu::ECS
         }
     }
 
+    SkinningSystem::~SkinningSystem()
+    {
+        // The Scene/preview owner joins render recording before retirement. This borrowed selection must not outlive its cache.
+        if (s_active_system == this)
+            s_active_system = nullptr;
+        // CPU jobs capture cache-array pointers; join them before member destruction. GPU buffers retain the existing RHI fence retirement.
+        Clear();
+    }
+
     bool SkinningSystem::BeginFrame()
     {
+        // A failed new runtime generation cannot leave a previous owner selected. A false result below still selects valid CPU fallback.
+        s_active_system = nullptr;
         Clear();
         ++_frame_index;
         _jobs.clear();
@@ -486,11 +497,14 @@ namespace Ailu::ECS
                 "Shaders/hlsl/Compute/compute_skinning.alasset");
         if (_compute_shader == nullptr)
             return false;
-        if (!_compute_shader->IsKernelValid(_kernel))
-            _kernel = _compute_shader->FindKernel("Skinning");
-        return _compute_shader->IsKernelValid(_kernel) &&
-               _compute_shader->GetKernelVariantState(_kernel, _compute_shader->ActiveVariant(_kernel)) == Render::EShaderVariantState::kReady &&
-               _compute_shader->GetKernelVariantCompilationState(_kernel, _compute_shader->ActiveVariant(_kernel)) == Render::EShaderVariantState::kReady;
+        const auto compute_shader_snapshot = _compute_shader.Get();
+        if (!compute_shader_snapshot->IsKernelValid(_kernel))
+            _kernel = compute_shader_snapshot->FindKernel("Skinning");
+        if (!compute_shader_snapshot->IsKernelValid(_kernel))
+            return false;
+        const auto variant = compute_shader_snapshot->ActiveVariant(_kernel);
+        return compute_shader_snapshot->GetKernelVariantState(_kernel, variant) == Render::EShaderVariantState::kReady &&
+               compute_shader_snapshot->GetKernelVariantCompilationState(_kernel, variant) == Render::EShaderVariantState::kReady;
     }
 
     void SkinningSystem::RecordRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderPassContext &data)
@@ -572,6 +586,7 @@ namespace Ailu::ECS
                               FallbackScheduledGpuOutputs();
                               return;
                           }
+                          const auto compute_shader_snapshot = _compute_shader.Get();
                           // The pass owns command-local overrides; it never mutates the shared ComputeShader bindings.
                           HashMap<Render::ShaderPropertyId, Render::CommandResourceBinding> resources;
                           resources[Render::ShaderPropertyRegistry::Get().Intern("_bone_palette")] =
@@ -581,7 +596,7 @@ namespace Ailu::ECS
                           cmd->SetGlobalBuffer("_bone_palette", _palette_buffer.get());
                           cmd->SetGlobalBuffer("_skinning_jobs", _job_buffer.get());
                           Render::ComputeDispatchSnapshot readiness;
-                          _compute_shader->CaptureDispatchState(_kernel, readiness, &resources);
+                          compute_shader_snapshot->CaptureDispatchState(_kernel, readiness, &resources);
                           if (!readiness._is_ready)
                           {
                               FallbackScheduledGpuOutputs();
@@ -591,10 +606,10 @@ namespace Ailu::ECS
                           const u32 max_vertices = std::max_element(_jobs.begin(), _jobs.end(),
                                                                      [](const auto &lhs, const auto &rhs)
                                                                      { return lhs._vertex_count < rhs._vertex_count; })->_vertex_count;
-                          auto [group_x, group_y, group_z] = _compute_shader->CalculateDispatchNum(
-                              _kernel, static_cast<u16>(max_vertices),
+                          auto [group_x, group_y, group_z] = compute_shader_snapshot->CalculateDispatchNum(
+                              _kernel, static_cast<u16>(std::min(max_vertices, 65535u)),
                               static_cast<u16>(_jobs.size()), 1u);
-                          cmd->Dispatch(_compute_shader.get(), _kernel, group_x, group_y, group_z);
+                          cmd->Dispatch(compute_shader_snapshot.get(), _kernel, group_x, group_y, group_z);
                           // The same sequential bindings were ready at recording; this is not GPU completion.
                           for (const SkinHandle handle : _job_handles)
                           {

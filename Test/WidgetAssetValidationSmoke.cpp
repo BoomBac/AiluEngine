@@ -1,4 +1,4 @@
-#include "Assets/Asset.h"
+#include "AssetHandlerFixture.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/WidgetAsset.h"
 #include "Assets/WidgetAssetValidation.h"
@@ -97,6 +97,7 @@ int main(int argc, char **argv)
     LogMgr::Init();
     Allocator::Init();
     Enum::InitTypeInfo();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int exit_code = 0;
     String failure;
     try
@@ -138,29 +139,41 @@ int main(int argc, char **argv)
         const auto path = root / "Widget.alasset";
         WidgetAssetHandler typed_handler;
         IAssetHandler &handler = typed_handler;
-        AssetLoadContext load{&resources, "project://Widgets/Widget.alasset", path};
+        AssetRecord record;
+        record._guid = Guid("687627e0-c18f-43ee-9efb-08dde94eaa03");
+        record._uri = "project://Widgets/Widget.alasset";
+        record._type = WidgetAsset::StaticType();
+        AssetLoadContext load;
+        load._record = &record;
+        load._resource_mgr = &resources;
+        load._storage = &resources.Storage();
+        load._system_path = path;
         Write(path, JsonText(bad_slot));
         const String bad_bytes = Read(path);
         diagnostics.clear();
         Check(!ValidateWidgetDocumentFile(path.wstring(), diagnostics), "invalid existing file rejected before import");
-        Check(!handler.Load(load) && Read(path) == bad_bytes, "handler load rejects wrong slot without asserting or rewriting");
+        Check(!Test::LoadFixtureCandidate(handler, load) && Read(path) == bad_bytes, "handler load rejects wrong slot without asserting or rewriting");
         Write(path, valid);
-        auto loaded = handler.Load(load);
-        Check(loaded != nullptr && loaded->GetGuid().ToString() == "687627e0-c18f-43ee-9efb-08dde94eaa03", "corrected file loads with stable GUID");
-        auto instance = loaded->As<WidgetAsset>()->CreateInstance();
+        auto loaded = Test::LoadFixtureCandidate(handler, load);
+        Check(loaded && loaded._document_guid.ToString() == "687627e0-c18f-43ee-9efb-08dde94eaa03", "corrected file loads with stable GUID");
+        auto instance = std::dynamic_pointer_cast<WidgetAsset>(loaded._object)->CreateInstance();
         Check(instance != nullptr && instance->Root() != nullptr && instance->Root() != widget->Root(), "corrected Widget instantiates isolated runtime tree");
 
-        Asset asset(Guid("687627e0-c18f-43ee-9efb-08dde94eaa03"), WidgetAsset::StaticType(), "project://Widgets/Widget.alasset");
-        asset._p_obj = widget;
-        AssetSaveContext save{&resources, asset._asset_path, path, &asset};
+        AssetSaveContext save;
+        save._record = &record;
+        save._snapshot = widget;
+        save._system_path = path;
+        save._storage = &resources.Storage();
+        save._database = &resources.Database();
+        save._registry = &resources.GetAssetRegistry();
         const String before_save_failure = Read(path);
         label->SetSlot(MakeRef<UI::CanvasSlot>());
         Check(!handler.Save(save) && Read(path) == before_save_failure, "invalid memory slot rejected before save and old file preserved");
         label->SetSlot(MakeRef<UI::LinearSlot>());
         label->SetText("Updated");
-        Check(handler.Save(save), "corrected memory tree saves normally");
-        loaded = handler.Load(load);
-        Check(loaded && loaded->GetGuid() == asset.GetGuid(), "text edit and save keep asset identity");
+        Check(Test::WriteFixtureDocument(path, handler.Save(save)), "corrected memory tree saves normally");
+        loaded = Test::LoadFixtureCandidate(handler, load);
+        Check(loaded && loaded._document_guid == record._guid, "text edit and save keep asset identity");
 
         auto duplicate = document();
         duplicate["_root"]["_children"][0]["_guid"].CopyFrom(duplicate["_root"]["_guid"], duplicate.GetAllocator());
@@ -200,7 +213,7 @@ int main(int argc, char **argv)
         Check(ValidateWidgetDocumentJson(JsonText(missing_leaf_children), L"project://Widgets/LegacyLeaf.alasset", diagnostics),
               "legacy omitted leaf children accepted");
         Write(path, JsonText(missing_leaf_children));
-        Check(handler.Load(load) != nullptr, "legacy omitted leaf children loads through handler");
+        Check(static_cast<bool>(Test::LoadFixtureCandidate(handler, load)), "legacy omitted leaf children loads through handler");
         auto null_root = document();
         null_root["_root"]["_has_value"].SetBool(false);
         expect_failure(null_root, "WIDGET_ROOT_INVALID");
@@ -373,10 +386,10 @@ int main(int argc, char **argv)
         Check(ValidateWidgetDocumentJson(JsonText(legacy), L"project://Widgets/Legacy.alasset", diagnostics),
               "legacy missing element GUIDs retain constructor defaults");
         Write(path, JsonText(legacy));
-        loaded = handler.Load(load);
-        Check(loaded && loaded->As<WidgetAsset>()->Root()->GuidValue().IsValid(), "legacy Widget load creates valid control identity");
-        save._asset = loaded.get();
-        Check(handler.Save(save), "legacy Widget can be saved again");
+        loaded = Test::LoadFixtureCandidate(handler, load);
+        Check(loaded && std::dynamic_pointer_cast<WidgetAsset>(loaded._object)->Root()->GuidValue().IsValid(), "legacy Widget load creates valid control identity");
+        save._snapshot = loaded._object;
+        Check(Test::WriteFixtureDocument(path, handler.Save(save)), "legacy Widget can be saved again");
         Check(ValidateWidgetDocumentFile(path.wstring(), diagnostics), "saved legacy Widget validates with persisted identity");
         diagnostics.clear();
         Check(!ValidateWidgetDocumentJson("{", path.wstring(), diagnostics) && diagnostics.front()._code == "WIDGET_DOCUMENT_INVALID",
@@ -398,6 +411,7 @@ int main(int argc, char **argv)
     for (const auto &check : s_checks) writer.String(check.c_str());
     writer.EndArray(); writer.EndObject();
     std::ofstream(root / "report.json", std::ios::binary) << buffer.GetString() << '\n';
+    Core::ThreadPool::Shutdown();
     LogMgr::Shutdown();
     std::cout << "WidgetAssetValidationSmoke " << (exit_code == 0 ? "PASS" : "FAIL") << " (" << s_checks.size() << " checks)\n";
     return exit_code;

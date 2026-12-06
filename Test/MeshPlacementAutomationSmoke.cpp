@@ -1,4 +1,5 @@
-#include "Assets/Asset.h"
+#include "Assets/AssetDocument.h"
+#include "Assets/AssetDatabase.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
@@ -13,6 +14,7 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/RenderPipeline.h"
+#include "Objects/JsonArchive.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>
@@ -71,11 +73,11 @@ namespace
         return service.Registry().Invoke(method, context, arguments);
     }
 
-    AutomationObject Arguments(const Scene &scene, const Asset &mesh)
+    AutomationObject Arguments(const Scene &scene, const AssetRecord &mesh)
     {
         return {{"scene_guid", AutomationValue(scene.AssetGuid().ToString())},
                 {"expected_scene_revision", AutomationValue(scene.EditRevision())},
-                {"mesh_guid", AutomationValue(mesh.GetGuid().ToString())}};
+                {"mesh_guid", AutomationValue(mesh._guid.ToString())}};
     }
 
     void Reject(EditorAutomationService &service, Scene &scene, AutomationObject arguments, const char *message, bool writable = true)
@@ -121,23 +123,43 @@ namespace
                 "public registry describes safe-write Edit-only mesh placement");
 
         const String first_path = "project://Scenes/PlacementA.almap", second_path = "project://Scenes/PlacementB.almap";
-        auto first = MakeRef<Scene>("PlacementA", false);
-        auto second = MakeRef<Scene>("PlacementB", false);
-        Asset *first_asset = resources.CreateAsset(first_path, first);
-        Asset *second_asset = resources.CreateAsset(second_path, second);
-        Require(first_asset != nullptr && second_asset != nullptr, "register actual project Scene owners");
-        first->SetAssetGuid(first_asset->GetGuid());
-        second->SetAssetGuid(second_asset->GetGuid());
-        Require(resources.SaveAsset(first_asset) && resources.SaveAsset(second_asset), "Scene fixtures use real normal save handlers");
-        Require(scenes.OpenScene(first_path).get() == first.get(), "normal SceneMgr OpenScene activates registered authored owner");
+        auto first_document = MakeRef<SceneAssetDocument>();
+        auto second_document = MakeRef<SceneAssetDocument>();
+        first_document->_scene_format_version = second_document->_scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
+        const auto first_created = resources.Authoring().CreateAndSave(first_path, first_document);
+        const auto second_created = resources.Authoring().CreateAndSave(second_path, second_document);
+        Require(first_created._success && second_created._success, "register actual project Scene document owners");
+        auto second = scenes.OpenScene(second_path);
+        auto first = scenes.OpenScene(first_path);
+        Require(first && second && first->AssetGuid() == first_created._guid && second->AssetGuid() == second_created._guid,
+                "Scene fixtures use real normal document save and instance open handlers");
+        Require(scenes.OpenScene(first_path).get() == first.get(), "normal SceneMgr OpenScene activates its owned authored instance");
 
         auto material = MakeRef<Render::Material>(nullptr, "PlacementFallback");
-        Asset *material_asset = resources.CreateAsset("project://Materials/PlacementFallback.alasset", material);
+        const auto material_created = resources.Authoring().Create("project://Materials/PlacementFallback.alasset", material);
         auto mesh = MakeMesh("PlacementMesh");
-        Asset *mesh_asset = resources.CreateAsset("project://Mesh/PlacementMesh.alasset", mesh);
-        auto empty_mesh = MakeRef<Render::Mesh>("PlacementUnready");
-        Asset *empty_asset = resources.CreateAsset("project://Mesh/PlacementUnready.alasset", empty_mesh);
-        Require(material_asset != nullptr && mesh_asset != nullptr && empty_asset != nullptr, "normal registration supplies real Mesh/Material metadata");
+        const auto mesh_created = resources.Authoring().Create("project://Mesh/PlacementMesh.alasset", mesh);
+        // Negative fixture: metadata is valid, but the source cannot provide renderable geometry. Authoring intentionally rejects
+        // publishing an empty Mesh, so register the existing document and exercise the ordinary failed-load placement path instead.
+        const String empty_uri = "project://Mesh/PlacementUnready.alasset";
+        MeshAssetDocument empty_document;
+        empty_document._header._guid = Guid::Generate().ToString();
+        empty_document._header._asset_type = Render::Mesh::StaticType()->FullName();
+        empty_document._header._asset_name = "PlacementUnready";
+        empty_document._file = "PlacementUnreadyMissing.almesh";
+        empty_document._material_identity_version = 1u;
+        const Path empty_path = resources.Storage().ResolvePath(empty_uri);
+        fs::create_directories(empty_path.parent_path());
+        JsonArchive empty_archive;
+        for (const auto &property : empty_document.GetType()->GetProperties())
+            property.Serialize(&empty_document, empty_archive);
+        Require(empty_archive.Save(empty_path.wstring()), "unready Mesh metadata fixture is written without a geometry source");
+        const auto empty_created = resources.Authoring().RegisterDocument(empty_uri, Render::Mesh::StaticType());
+        const auto material_asset = resources.Database().Find(material_created._guid);
+        const auto mesh_asset = resources.Database().Find(mesh_created._guid);
+        const auto empty_asset = resources.Database().Find(empty_created._guid);
+        Require(material_created._success && mesh_created._success && empty_created._success && material_asset && mesh_asset && empty_asset,
+                "normal registration supplies real Mesh/Material metadata");
         const auto old_checker = Render::Material::s_checker;
         struct CheckerGuard
         {
@@ -165,8 +187,8 @@ namespace
         reject_field("mesh_guid", AutomationValue{}, "null Mesh GUID rejects atomically");
         reject_field("mesh_guid", AutomationValue("malformed"), "malformed Mesh GUID rejects atomically");
         reject_field("mesh_guid", AutomationValue(Guid::Generate().ToString()), "unregistered Mesh GUID rejects atomically");
-        reject_field("mesh_guid", AutomationValue(material_asset->GetGuid().ToString()), "registered non-Mesh type rejects atomically");
-        reject_field("mesh_guid", AutomationValue(empty_asset->GetGuid().ToString()), "unready Mesh geometry rejects atomically");
+        reject_field("mesh_guid", AutomationValue(material_asset->_guid.ToString()), "registered non-Mesh type rejects atomically");
+        reject_field("mesh_guid", AutomationValue(empty_asset->_guid.ToString()), "unready Mesh geometry rejects atomically");
         reject_field("scene_guid", AutomationValue(second->AssetGuid().ToString()), "wrong authored Scene identity rejects atomically");
         reject_field("expected_scene_revision", AutomationValue(first->EditRevision() + 1u), "stale revision rejects atomically");
         reject_field("expected_scene_revision", AutomationValue(-1), "negative revision rejects atomically");
@@ -178,7 +200,7 @@ namespace
         reject_field("scale", Numbers({1.0, 0.0, 1.0}), "zero scale rejects atomically");
         reject_field("scale", Numbers({1.0, -1.0, 1.0}), "negative scale rejects atomically");
         auto ambiguous = Arguments(*first, *mesh_asset);
-        ambiguous.emplace("mesh_path", AutomationValue(mesh_asset->_asset_path));
+        ambiguous.emplace("mesh_path", AutomationValue(mesh_asset->_uri));
         Reject(automation, *first, ambiguous, "simultaneous GUID and URI reject atomically");
         auto missing = Arguments(*first, *mesh_asset);
         missing.erase("mesh_guid");
@@ -203,7 +225,7 @@ namespace
         const auto &data = placed._data.AsObject();
         const Guid placed_guid(data.at("entity_guid").AsString());
         const auto entity = first->FindEntity(placed_guid);
-        Require(placed_guid.IsValid() && entity != ECS::kInvalidEntity && data.at("mesh_guid").AsString() == mesh_asset->GetGuid().ToString() &&
+        Require(placed_guid.IsValid() && entity != ECS::kInvalidEntity && data.at("mesh_guid").AsString() == mesh_asset->_guid.ToString() &&
                         data.at("source").AsString() == "authored" && data.at("scene_guid").AsString() == first->AssetGuid().ToString() &&
                         data.at("scene_revision").AsUInt() == first->EditRevision(),
                 "placement response identifies actual authored entity, Mesh and revision");
@@ -223,7 +245,7 @@ namespace
 
         auto by_path = Arguments(*first, *mesh_asset);
         by_path.erase("mesh_guid");
-        by_path.emplace("mesh_path", AutomationValue(mesh_asset->_asset_path));
+        by_path.emplace("mesh_path", AutomationValue(mesh_asset->_uri));
         const auto placed_path = Invoke(automation, "scene.place_mesh", by_path);
         Require(placed_path._success, "URI placement uses the same registered Mesh");
         const Guid path_guid(placed_path._data.AsObject().at("entity_guid").AsString());
@@ -271,11 +293,22 @@ namespace
         Reject(automation, *first, Arguments(*first, *mesh_asset), "temporary scene cannot mutate the original authored scene");
         scenes.CloseTemporaryScene();
 
-        auto replacement = MakeRef<Scene>("Replacement", false);
-        Asset *replacement_asset = resources.CreateAsset(first_path, replacement);
-        Require(replacement_asset != nullptr && replacement_asset->GetGuid() == first->AssetGuid(), "normal asset replacement preserves persistent Scene GUID");
-        replacement->SetAssetGuid(replacement_asset->GetGuid());
-        const auto replacement_entity = replacement->AddObject("SameGuidDifferentOwner", path_guid);
+        Require(scenes.SaveScene(*first), "save the original explicit editing instance before a replacement reopen");
+        auto replacement_document = MakeRef<SceneAssetDocument>();
+        replacement_document->_scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
+        replacement_document->_header._guid = first->AssetGuid().ToString();
+        SceneEntityDocument replacement_row;
+        replacement_row._entity_guid = path_guid;
+        replacement_row._tag_component._name = "SameGuidDifferentOwner";
+        replacement_row._has_transform_component = true;
+        replacement_row._has_hierarchy_component = true;
+        replacement_document->_entities.push_back(std::move(replacement_row));
+        const auto replacement_asset = resources.Authoring().CreateAndSave(first_path, replacement_document, true);
+        Require(replacement_asset._success && replacement_asset._guid == first->AssetGuid(), "normal asset replacement preserves persistent Scene GUID");
+        auto replacement = scenes.OpenScene(first_path);
+        Require(replacement && replacement != first, "explicit reopen creates a new instance while the old Ref remains retained");
+        const auto replacement_entity = replacement->FindEntity(path_guid);
+        Require(replacement_entity != ECS::kInvalidEntity, "replacement instance restores the reused persistent entity identity");
         const auto replacement_revision = replacement->EditRevision();
         Require(!Invoke(automation, "editor.undo", {})._success && first->FindEntity(path_guid) == redone &&
                         replacement->FindEntity(path_guid) == replacement_entity && replacement->EditRevision() == replacement_revision,
@@ -286,8 +319,10 @@ namespace
         scenes.ShutdownScenes(shutdown);
         first.reset();
         Require(lifetime.expired() || lifetime.lock()->_scene == nullptr, "original placement owner has truly ended its lifetime");
-        scenes.OpenScene(second_path);
-        Require(!Invoke(automation, "editor.undo", {})._success && second->EditRevision() == second_revision,
+        second = scenes.OpenScene(second_path);
+        Require(second != nullptr, "reopen the distinct target after explicit Scene shutdown");
+        const auto reopened_second_revision = second->EditRevision();
+        Require(!Invoke(automation, "editor.undo", {})._success && second->EditRevision() == reopened_second_revision,
                 "expired placement owner rejects retry without changing a different active scene");
         commands.Clear();
         Selection::RemoveSlection();
@@ -316,7 +351,7 @@ namespace
         {
             throw std::invalid_argument("explicit run and absolute task manifest.tests are required");
         }
-        const fs::path suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204");
+        const fs::path suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
         const fs::path allowed = fs::weakly_canonical(expected);
         const String task = allowed.lexically_relative(suite).generic_string();
         if (task.empty() || task.front() < 'a' || task.front() > 'z' || task.size() > 40u || !fs::is_directory(allowed) ||

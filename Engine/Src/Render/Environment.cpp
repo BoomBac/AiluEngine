@@ -45,9 +45,10 @@ namespace Ailu::Render
         _runtime._debug_material = _debug_material.get();
         _lut_generator =
                 ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/atmosphere_lut_gen.alasset");
-        _transmittance_lut_kernel = _lut_generator->FindKernel("TransmittanceGen");
-        _mult_scatter_lut_kernel = _lut_generator->FindKernel("MultiScattGen");
-        _sky_lut_kernel = _lut_generator->FindKernel("SkyLightGen");
+        const auto lut_generator_snapshot = _lut_generator.Get();
+        _transmittance_lut_kernel = lut_generator_snapshot->FindKernel("TransmittanceGen");
+        _mult_scatter_lut_kernel = lut_generator_snapshot->FindKernel("MultiScattGen");
+        _sky_lut_kernel = lut_generator_snapshot->FindKernel("SkyLightGen");
         _transmittance_lut = RenderTexture::Create(_transmittance_lut_size.x, _transmittance_lut_size.y,
                                                    "_EnvironmentTransmittanceLUT", ERenderTargetFormat::kRGBAHalf, false, false, true);
         _mult_scatter_lut = RenderTexture::Create(_mult_scatter_lut_size.x, _mult_scatter_lut_size.y,
@@ -63,12 +64,12 @@ namespace Ailu::Render
             cmd->ClearRenderTarget(Colors::kBlack);
         }
         cmd->RequireState(_fallback_cubemap.get(), EResourceState::kCommon);
-        _lut_generator->SetTexture(_transmittance_lut_kernel, "_TransmittanceLUT", _transmittance_lut.get());
-        cmd->Dispatch(_lut_generator.get(), _transmittance_lut_kernel, _transmittance_lut_size.x / 16u,
+        lut_generator_snapshot->SetTexture(_transmittance_lut_kernel, "_TransmittanceLUT", _transmittance_lut.get());
+        cmd->Dispatch(lut_generator_snapshot.get(), _transmittance_lut_kernel, _transmittance_lut_size.x / 16u,
                       _transmittance_lut_size.y / 16u, 1u);
-        _lut_generator->SetTexture(_mult_scatter_lut_kernel, "_TexTransmittanceLUT", _transmittance_lut.get());
-        _lut_generator->SetTexture(_mult_scatter_lut_kernel, "_MultScatterLUT", _mult_scatter_lut.get());
-        cmd->Dispatch(_lut_generator.get(), _mult_scatter_lut_kernel, _mult_scatter_lut_size.x / 16u,
+        lut_generator_snapshot->SetTexture(_mult_scatter_lut_kernel, "_TexTransmittanceLUT", _transmittance_lut.get());
+        lut_generator_snapshot->SetTexture(_mult_scatter_lut_kernel, "_MultScatterLUT", _mult_scatter_lut.get());
+        cmd->Dispatch(lut_generator_snapshot.get(), _mult_scatter_lut_kernel, _mult_scatter_lut_size.x / 16u,
                       _mult_scatter_lut_size.y / 16u, 1u);
         cmd->RequireState(_transmittance_lut.get(), EResourceState::kCommon);
         cmd->RequireState(_mult_scatter_lut.get(), EResourceState::kCommon);
@@ -84,17 +85,17 @@ namespace Ailu::Render
         if (guid.IsEmpty())
             return nullptr;
 
-        ResourceMgr::Get().Load<Texture2D>(guid);
+        ResourceMgr::Get().LoadSnapshot<Texture2D>(guid);
         if (Ref<Texture2D> texture = ResourceMgr::Get().GetRef<Texture2D>(guid))
         {
-            revision = ResourceMgr::Get().GetOrCreateAssetHandle<Texture2D>(guid).GetRevision();
+            revision = ResourceMgr::Get().GetAssetHandle<Texture2D>(guid).GetRevision();
             return texture;
         }
 
-        ResourceMgr::Get().Load<CubeMap>(guid);
+        ResourceMgr::Get().LoadSnapshot<CubeMap>(guid);
         if (Ref<CubeMap> texture = ResourceMgr::Get().GetRef<CubeMap>(guid))
         {
-            revision = ResourceMgr::Get().GetOrCreateAssetHandle<CubeMap>(guid).GetRevision();
+            revision = ResourceMgr::Get().GetAssetHandle<CubeMap>(guid).GetRevision();
             return texture;
         }
         return nullptr;
@@ -264,14 +265,15 @@ namespace Ailu::Render
                                                                           EResourceUsage::kWriteUAV);
             }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
+                const auto lut_generator_snapshot = _lut_generator.Get();
                 auto *sky_lut = graph.Resolve<RenderTexture>(data._rg_handles._sky_view_lut);
-                _lut_generator->SetTexture(_sky_lut_kernel, "_TexTransmittanceLUT",
+                lut_generator_snapshot->SetTexture(_sky_lut_kernel, "_TexTransmittanceLUT",
                                            graph.Resolve<Texture>(data._rg_handles._environment_transmittance_lut));
-                _lut_generator->SetTexture(_sky_lut_kernel, "_TexMultScatterLUT",
+                lut_generator_snapshot->SetTexture(_sky_lut_kernel, "_TexMultScatterLUT",
                                            graph.Resolve<Texture>(data._rg_handles._environment_mult_scatter_lut));
-                _lut_generator->SetTexture(_sky_lut_kernel, "_SkyLightLUT", sky_lut);
-                _lut_generator->SetVector("_MainLightPosition", data._scene_data._mainlight_world_position);
-                cmd->Dispatch(_lut_generator.get(), _sky_lut_kernel, _sky_lut_size.x / 16u, _sky_lut_size.y / 16u, 1u);
+                lut_generator_snapshot->SetTexture(_sky_lut_kernel, "_SkyLightLUT", sky_lut);
+                lut_generator_snapshot->SetVector("_MainLightPosition", data._scene_data._mainlight_world_position);
+                cmd->Dispatch(lut_generator_snapshot.get(), _sky_lut_kernel, _sky_lut_size.x / 16u, _sky_lut_size.y / 16u, 1u);
             });
             _sky_lut_dirty = false;
         }

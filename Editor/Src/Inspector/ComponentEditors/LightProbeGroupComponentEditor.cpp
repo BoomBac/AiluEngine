@@ -46,7 +46,7 @@ namespace Ailu::Editor
         _bake_status = status_value_box->AddChild<UI::Text>(component->_baked_data.IsEmpty() ? "Not Baked" : "Baked");
         auto *asset = AddObjectAssetDropdownRow(context._content, "Baked SH",
                                                 Render::StaticDiffuseProbeData::StaticType(), component->_baked_data);
-        asset->_on_object_asset_selected += [component, editor_context](Asset *, Object *, const Guid &guid)
+        asset->_on_object_asset_selected += [component, editor_context](const Guid &guid, const Ref<Object> &)
         {
             component->_baked_data = guid;
             editor_context.MarkSceneDirty();

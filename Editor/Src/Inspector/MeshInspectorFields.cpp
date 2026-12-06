@@ -12,18 +12,56 @@ namespace Ailu::Editor
         {
             Ref<Render::Material> _material;
             InspectorValue _value;
+            Guid _guid;
         };
         struct MaterialTextureState
         {
             Ref<Render::Material> _material;
             Ref<Render::Texture> _texture;
+            Guid _guid;
         };
+
+        template<typename TWrite>
+        Ref<Render::Material> EditMaterial(const Ref<Render::Material> &snapshot, const Guid &guid, TWrite write)
+        {
+            if (!snapshot)
+                return nullptr;
+            if (guid.IsEmpty())
+            {
+                write(*snapshot);
+                return snapshot;
+            }
+            auto session = ResourceMgr::Get().Authoring().BeginEdit(guid);
+            auto working = session ? std::dynamic_pointer_cast<Render::Material>(session->_working) : nullptr;
+            if (!working)
+                return nullptr;
+            write(*working);
+            String error;
+            if (!ResourceMgr::Get().Authoring().PublishEdit(*session, error))
+            {
+                LOG_ERROR("Inspector material publication failed: {}", error);
+                return nullptr;
+            }
+            return ResourceMgr::Get().GetRef<Render::Material>(guid);
+        }
+
+        template<typename TComponent>
+        void RestoreMaterialSlot(InspectorScene &scene, ECS::Entity entity, u32 slot, const Ref<Render::Material> &material)
+        {
+            auto *component = scene.GetRegister().GetComponent<TComponent>(entity);
+            if (component && slot < component->_p_mats.size() && material)
+                component->_p_mats[slot] = material;
+        }
 
         template<typename TComponent>
         Ref<Render::Material> ResolveMaterial(InspectorScene &scene, ECS::Entity entity, u32 slot)
         {
-            const auto *component = scene.GetRegister().GetComponent<TComponent>(entity);
-            return component && slot < component->_p_mats.size() ? component->_p_mats[slot] : nullptr;
+            auto *component = scene.GetRegister().GetComponent<TComponent>(entity);
+            if (!component || slot >= component->_p_mats.size())
+                return nullptr;
+            if (slot < component->_material_guids.size() && !component->_material_guids[slot].IsEmpty())
+                component->_p_mats[slot] = ResourceMgr::Get().GetRef<Render::Material>(component->_material_guids[slot]);
+            return component->_p_mats[slot];
         }
 
         template<typename TComponent, typename TValue, typename TRead, typename TWrite>
@@ -42,22 +80,24 @@ namespace Ailu::Editor
             {
                 if (auto material = ResolveMaterial<TComponent>(scene, entity, slot))
                 {
-                    write(*material, FromInspectorValue<TValue>(value));
-                    ResourceMgr::Get().MarkAssetDirty(material.get());
+                    const Guid guid = ResourceMgr::Get().GetAssetGuid(material.get());
+                    auto updated = EditMaterial(material, guid, [&](auto &working) { write(working, FromInspectorValue<TValue>(value)); });
+                    RestoreMaterialSlot<TComponent>(scene, entity, slot, updated);
                 }
             };
             field._capture = [slot, read](InspectorScene &scene, ECS::Entity entity) -> std::any
             {
                 auto material = ResolveMaterial<TComponent>(scene, entity, slot);
                 const auto value = material ? read(*material) : std::nullopt;
-                return value ? std::any(MaterialState{material, *value}) : std::any{};
+                return value ? std::any(MaterialState{material, *value, ResourceMgr::Get().GetAssetGuid(material.get())}) : std::any{};
             };
-            field._restore = [write](InspectorScene &, ECS::Entity, const std::any &state)
+            field._restore = [write, slot](InspectorScene &scene, ECS::Entity entity, const std::any &state)
             {
                 if (const auto *value = std::any_cast<MaterialState>(&state); value && value->_material)
                 {
-                    write(*value->_material, FromInspectorValue<TValue>(value->_value));
-                    ResourceMgr::Get().MarkAssetDirty(value->_material.get());
+                    auto updated = EditMaterial(value->_material, value->_guid,
+                        [&](auto &working) { write(working, FromInspectorValue<TValue>(value->_value)); });
+                    RestoreMaterialSlot<TComponent>(scene, entity, slot, updated);
                 }
             };
             return field;
@@ -104,15 +144,7 @@ namespace Ailu::Editor
                                 m.SetFloat(id, value);
                             }
                         }));
-                    fields.back()._restore = [resolve, id](InspectorScene &, ECS::Entity, const std::any &state)
-                    {
-                        if (const auto *value = std::any_cast<MaterialState>(&state); value &&
-                            value->_material && resolve(*value->_material))
-                        {
-                            value->_material->SetFloat(id, FromInspectorValue<f32>(value->_value));
-                            ResourceMgr::Get().MarkAssetDirty(value->_material.get());
-                        }
-                    };
+
                 }
                 else if (type == Render::EShaderPropertyType::kVector)
                 {
@@ -158,7 +190,7 @@ namespace Ailu::Editor
                             if (resolve(m))
                             {
                                 auto texture = guid.IsEmpty() ? nullptr :
-                                    ResourceMgr::Get().Load<Render::Texture2D>(guid);
+                                    ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(guid);
                                 m.SetTexture(id, texture.get());
                             }
                         });
@@ -171,15 +203,16 @@ namespace Ailu::Editor
                         auto *texture = reinterpret_cast<Render::Texture *>(property->_value_ptr);
                         auto owner = texture ? std::dynamic_pointer_cast<Render::Texture>(texture->SharedFromThis())
                             : nullptr;
-                        return MaterialTextureState{material, owner};
+                        return MaterialTextureState{material, owner, ResourceMgr::Get().GetAssetGuid(material.get())};
                     };
-                    texture._restore = [resolve, id](InspectorScene &, ECS::Entity, const std::any &state)
+                    texture._restore = [resolve, id, slot](InspectorScene &scene, ECS::Entity entity, const std::any &state)
                     {
                         if (const auto *value = std::any_cast<MaterialTextureState>(&state); value &&
                             value->_material && resolve(*value->_material))
                         {
-                            value->_material->SetTexture(id, value->_texture.get());
-                            ResourceMgr::Get().MarkAssetDirty(value->_material.get());
+                            auto updated = EditMaterial(value->_material, value->_guid,
+                                [&](auto &working) { working.SetTexture(id, value->_texture.get()); });
+                            RestoreMaterialSlot<TComponent>(scene, entity, slot, updated);
                         }
                     };
                     fields.push_back(std::move(texture));
@@ -192,7 +225,7 @@ namespace Ailu::Editor
         {
             auto mesh = MakeInspectorField<TComponent>("_mesh_guid", "Mesh", [](auto &c)
                 { return c._mesh_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c._p_mesh.get()) : c._mesh_guid; },
-                [](auto &c, Guid guid) { c._p_mesh = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<TMesh>(guid);
+                [](auto &c, Guid guid) { c._p_mesh = guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<TMesh>(guid);
                     c._mesh_guid = guid; });
             mesh._asset_type = TMesh::StaticType();
             mesh._rebuild = true;
@@ -236,7 +269,7 @@ namespace Ailu::Editor
                     {
                         if (c._p_mats.size() <= slot) c._p_mats.resize(slot + 1);
                         if (c._material_guids.size() <= slot) c._material_guids.resize(slot + 1);
-                        c._p_mats[slot] = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Render::Material>(guid);
+                        c._p_mats[slot] = guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Render::Material>(guid);
                         c._material_guids[slot] = guid;
                     });
                 material._asset_type = Render::Material::StaticType();

@@ -29,7 +29,7 @@ namespace Ailu
                 resource_mgr.GetRef<AnimationControllerAsset>(animator->_controller);
             if (controller == nullptr)
             {
-                resource_mgr.Load<AnimationControllerAsset>(animator->_controller);
+                resource_mgr.LoadSnapshot<AnimationControllerAsset>(animator->_controller);
                 controller = resource_mgr.GetRef<AnimationControllerAsset>(animator->_controller);
             }
             return controller;

@@ -22,6 +22,7 @@ namespace Ailu::RHI::DX12
         bool _is_load_cache = true;
         bool _skip_entry_point = false;
         Render::EShaderCompileMode _compile_mode = Render::kRuntimeShaderCompileMode;
+        Vector<WString> _include_search_paths;
     };
 
     struct D3DShaderCompileOutput
@@ -34,6 +35,8 @@ namespace Ailu::RHI::DX12
         std::set<WString> _include_files;
     };
 
+    Vector<WString> GetEngineShaderIncludePaths(const Path &engine_root);
+
     bool ParseIncludeDependencies(const WString &source_file_path,
                                   std::set<WString> &include_files,
                                   const Vector<WString> &search_paths = {});
@@ -44,13 +47,16 @@ namespace Ailu::RHI::DX12
 
     bool CreateFromFileFXC(const D3DShaderCompileDesc &desc, D3DShaderCompileOutput &output);
 
-    bool CreateFromFileDXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
+    bool CreateFromFileDXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target,
+                           const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                            ComPtr<ID3D12ShaderReflection> &shader_reflection,
                            std::set<WString> &include_files,
-                           bool is_load_cache = true, Render::EShaderCompileMode compile_mode = Render::kRuntimeShaderCompileMode);
+                           bool is_load_cache = true, Render::EShaderCompileMode compile_mode = Render::kRuntimeShaderCompileMode,
+                           const Vector<WString> &include_search_paths = {});
 
-    bool CreateFromFileFXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
+    bool CreateFromFileFXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target,
+                           const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                            ComPtr<ID3D12ShaderReflection> &shader_reflection,
                            std::set<WString> &include_files,
-                           bool is_load_cache = true);
+                           bool is_load_cache = true, const Vector<WString> &include_search_paths = {});
 }

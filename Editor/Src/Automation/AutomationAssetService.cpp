@@ -4,11 +4,15 @@
 
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationReadModel.h"
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetDocument.h"
+#include "Scene/Scene.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 
 #include <format>
+#include <stdexcept>
 
 namespace Ailu
 {
@@ -16,19 +20,21 @@ namespace Ailu
     {
         namespace
         {
-            String AssetName(const Asset *asset)
+            String AssetName(const std::optional<AssetRecord> &asset)
             {
-                if (asset->_p_obj && !asset->_p_obj->Name().empty())
-                    return asset->_p_obj->Name();
-                const String path = asset->_asset_path;
+                if (!asset->_name.empty())
+                    return asset->_name;
+                const String path = asset->_uri;
                 const size_t pos = path.find_last_of("/\\");
                 return pos == String::npos ? path : path.substr(pos + 1);
             }
 
-            String AssetTypeName(const Asset *asset)
+            String AssetTypeName(const std::optional<AssetRecord> &asset)
             {
-                if (asset->_asset_type != nullptr)
-                    return NormalizeTypeName(asset->_asset_type->FullName());
+                if (asset->_type != nullptr)
+                {
+                    return NormalizeTypeName(asset->_type->FullName());
+                }
                 return String{};
             }
 
@@ -51,16 +57,45 @@ namespace Ailu
                     if (by_guid == by_path || !arguments.at("expected_revision").IsInt() || arguments.at("expected_revision").AsInt() < 0)
                         return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Supply one asset GUID or path and a nonnegative revision");
                     auto &resources = ResourceMgr::Get();
-                    Asset *asset = by_guid ? resources.GetAsset(Guid(arguments.at("asset_guid").AsString()))
-                                           : resources.GetAsset(arguments.at("asset_path").AsString());
-                    if (asset == nullptr || asset->_domain != EAssetDomain::kProject)
+                    auto asset = by_guid ? resources.Database().Find(Guid(arguments.at("asset_guid").AsString()))
+                                           : resources.Database().Find(arguments.at("asset_path").AsString());
+                    if (!asset || asset->_domain != EAssetDomain::kProject)
+                    {
                         return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Registered project asset not found");
-                    if (asset->GetRevision() != arguments.at("expected_revision").AsUInt())
+                    }
+                    if (ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision != arguments.at("expected_revision").AsUInt())
                         return AutomationResult::Fail("asset_revision_conflict", "Asset changed before save");
-                    if (!resources.SaveAsset(asset))
-                        return AutomationResult::Fail("asset_save_failed", "Asset could not be persisted; it remains unsaved");
+                    bool saved = false;
+                    String save_error;
+                    if (asset->_type == SceneAssetDocument::StaticType())
+                    {
+                        SceneManagement::SceneMgr *scenes = nullptr;
+                        try
+                        {
+                            scenes = &SceneManagement::SceneMgr::Get();
+                        }
+                        catch (const std::logic_error &)
+                        {
+                            return AutomationResult::Fail("asset_save_failed", "Scene save requires an active editing Scene owner");
+                        }
+                        auto *scene = scenes->ActiveScene();
+                        if (!scene || scene->AssetGuid() != asset->_guid || scenes->IsPlaying() || scenes->IsSimulating() || scenes->IsTemporaryScene())
+                        {
+                            return AutomationResult::Fail("asset_save_failed", "Open the matching authored Scene in Edit mode before saving");
+                        }
+                        saved = scenes->SaveScene(*scene, &save_error);
+                    }
+                    else
+                    {
+                        saved = resources.Authoring().Save(asset->_guid);
+                    }
+                    if (!saved)
+                    {
+                        return AutomationResult::Fail("asset_save_failed", save_error.empty() ?
+                            "Asset could not be persisted; it remains unsaved" : save_error);
+                    }
                     return AutomationResult::Ok(AutomationValue(AutomationObject{{"saved", AutomationValue(true)},
-                        {"asset_guid", AutomationValue(asset->GetGuid().ToString())}, {"revision", AutomationValue(asset->GetRevision())}}));
+                        {"asset_guid", AutomationValue(asset->_guid.ToString())}, {"revision", AutomationValue(ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision)}}));
                 });
             }
             {
@@ -96,19 +131,26 @@ namespace Ailu
             bool has_more = false;
             i64 count = 0;
 
-            for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
+            for (const AssetRecord &record : ResourceMgr::Get().Database().Query())
             {
-                const Asset *asset = it->second.get();
-                if (asset == nullptr)
+                if (record._sub_asset)
+                {
                     continue;
+                }
+                const String name = record._name.empty() ? PathUtils::GetFileName(record._uri) : record._name;
+                const String type = record._type != nullptr ? NormalizeTypeName(record._type->FullName()) : String{};
 
-                if (!name_filter.empty() && AssetName(asset).find(name_filter) == String::npos)
+                if (!name_filter.empty() && name.find(name_filter) == String::npos)
+                {
                     continue;
-                if (!type_filter.empty() && AssetTypeName(asset) != type_filter)
+                }
+                if (!type_filter.empty() && type != type_filter)
+                {
                     continue;
+                }
                 if (!path_prefix.empty())
                 {
-                    const String path = asset->_asset_path;
+                    const String path = record._uri;
                     if (path.rfind(path_prefix, 0) != 0)
                         continue;
                 }
@@ -120,10 +162,10 @@ namespace Ailu
                 }
 
                 AutomationObject item;
-                item.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
-                item.emplace("name", AutomationValue(AssetName(asset)));
-                item.emplace("type", AutomationValue(AssetTypeName(asset)));
-                item.emplace("path", AutomationValue(asset->_asset_path));
+                item.emplace("asset_guid", AutomationValue(record._guid.ToString()));
+                item.emplace("name", AutomationValue(name));
+                item.emplace("type", AutomationValue(type));
+                item.emplace("path", AutomationValue(record._uri));
                 items.emplace_back(AutomationValue(std::move(item)));
                 ++count;
             }
@@ -136,21 +178,21 @@ namespace Ailu
 
         AutomationResult AutomationAssetService::HandleInspect(EditorAutomationContext &, const AutomationObject &arguments)
         {
-            const Asset *asset = nullptr;
+            std::optional<AssetRecord> asset;
 
             if (const auto it = arguments.find("asset_guid"); it != arguments.end())
             {
                 const Guid guid(it->second.AsString());
                 if (!guid.IsValid() || guid.IsEmpty())
                     return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "asset_guid is missing or invalid");
-                asset = ResourceMgr::Get().GetAsset(guid);
-                if (asset == nullptr)
+                asset = ResourceMgr::Get().Database().Find(guid);
+                if (!asset)
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "asset not found");
             }
             else if (const auto it = arguments.find("asset_path"); it != arguments.end())
             {
-                asset = ResourceMgr::Get().GetAsset(it->second.AsString());
-                if (asset == nullptr)
+                asset = ResourceMgr::Get().Database().Find(it->second.AsString());
+                if (!asset)
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "asset not found");
             }
             else
@@ -159,15 +201,16 @@ namespace Ailu
             }
 
             AutomationObject result;
-            if (asset->As<VfxAsset>() != nullptr) return AutomationVfxService::Inspect(asset);
-            result.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
-            result.emplace("revision", AutomationValue(static_cast<u64>(asset->GetRevision())));
+            if (asset->_type == VfxAsset::StaticType()) return AutomationVfxService::Inspect(asset->_guid);
+            const auto object = ResourceMgr::Get().GetRef<Object>(asset->_guid);
+            result.emplace("asset_guid", AutomationValue(asset->_guid.ToString()));
+            result.emplace("revision", AutomationValue(static_cast<u64>(ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision)));
             result.emplace("name", AutomationValue(AssetName(asset)));
             result.emplace("type", AutomationValue(AssetTypeName(asset)));
-            result.emplace("path", AutomationValue(asset->_asset_path));
+            result.emplace("path", AutomationValue(asset->_uri));
 
             const String type_name = AssetTypeName(asset);
-            if (asset->_p_obj != nullptr)
+            if (object != nullptr)
             {
                 const IAutomationTypeAdapter *adapter = AutomationAdapterRegistry::Get().Resolve(type_name);
                 if (adapter != nullptr)
@@ -175,7 +218,7 @@ namespace Ailu
                     AutomationObject properties;
                     for (const String &path : AutomationReadablePaths(adapter, type_name))
                     {
-                        AutomationResult value = adapter->ReadProperty(type_name, asset->_p_obj.get(), path);
+                        AutomationResult value = adapter->ReadProperty(type_name, object.get(), path);
                         if (value._success)
                             properties.emplace(path, std::move(value._data));
                     }

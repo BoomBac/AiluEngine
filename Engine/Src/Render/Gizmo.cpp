@@ -1,3 +1,7 @@
+#include "pch.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Framework/Common/Application.h"
+#include "Render/RenderDefaults.h"
 #include "Render/Gizmo.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"
@@ -11,7 +15,6 @@
 #include "Render/Buffer.h"
 #include "Render/RenderingData.h"
 #include "Render/ShaderInterop.h"
-#include "pch.h"
 
 namespace Ailu::Render
 {
@@ -51,7 +54,7 @@ namespace Ailu::Render
 
         _draw_tex_items.resize(kMaxDrawTextureNum);
         s_color.a = 0.75f;
-        _line_drawer = ResourceMgr::Get().Get<Material>("Runtime/Material/Gizmo");
+        _line_drawer = Application::Get().GetRenderDefaults()->GizmoMaterial();
         _text_renderer = AL_NEW_TAG(EMemoryTag::kUi, UI::TextRenderer);
     }
     void Gizmo::Initialize()
@@ -440,7 +443,7 @@ namespace Ailu::Render
             }
             s_pInstance->_world_vbuf->SetData((u8 *) s_pInstance->_world_pos.data(), s_pInstance->_world_vertex_num * sizeof(Vector3f), 0u, 0);
             s_pInstance->_world_vbuf->SetData((u8 *) s_pInstance->_world_color.data(), s_pInstance->_world_vertex_num * sizeof(Color), 1u, 0);
-            cmd->DrawInstanced(s_pInstance->_world_vbuf.get(), nullptr, s_pInstance->_line_drawer, 0, 1);
+            cmd->DrawInstanced(s_pInstance->_world_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
             s_pInstance->_world_vertex_num = 0u;
         }
         auto submit_mesh = [&](const MeshRendererNode &r)
@@ -533,7 +536,7 @@ namespace Ailu::Render
             BuildOrthographicMatrix(proj, 0.0f, w, h,0.0f, 1.f, 200.f);
             s_screen_camera_cb._MatrixVP = view * proj;
             s_screen_camera_cb._MatrixVP_NoJitter = s_screen_camera_cb._MatrixVP;
-            cmd->DrawInstanced(s_pInstance->_screen_vbuf.get(), nullptr, s_pInstance->_line_drawer, 0, 1);
+            cmd->DrawInstanced(s_pInstance->_screen_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
             s_pInstance->_screen_vertex_num = 0u;
         }
         if (s_pInstance->_tex_screen_item_num > 0)
@@ -561,7 +564,7 @@ namespace Ailu::Render
                 buf[5] = lb;
                 s_pInstance->_tex_screen_vbufs[i]->SetData((u8 *) buf, sizeof(buf), 0u, 0);
                 s_pInstance->_line_drawer->SetTexture("_MainTex",item._tex);
-                cmd->DrawInstanced(s_pInstance->_tex_screen_vbufs[i].get(), nullptr, s_pInstance->_line_drawer, 1, 1);
+                cmd->DrawInstanced(s_pInstance->_tex_screen_vbufs[i].get(), nullptr, s_pInstance->_line_drawer.get(), 1, 1);
             }
         }
         if (s_pInstance->_text_renderer != nullptr)

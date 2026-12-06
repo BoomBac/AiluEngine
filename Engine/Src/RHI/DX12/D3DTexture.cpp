@@ -458,10 +458,10 @@ namespace Ailu::RHI::DX12
     {
         if (_mipmap_count <= 1) return;
         auto cmd = CommandBufferPool::Get("MipmapGen2D");
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = GraphicsContext::Get().MipmapShader();
         if (s_mipmap_gen == nullptr)
             return;
-        static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
+        const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         s_mipmap_gen->SetInt("SrcMipLevel", 0);
         s_mipmap_gen->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
         s_mipmap_gen->SetBool("IsSRGB", sRGB());
@@ -651,12 +651,12 @@ namespace Ailu::RHI::DX12
     {
         if (_p_mipmapgen_cs0 == nullptr)
         {
-            _p_mipmapgen_cs0 =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
-            _p_mipmapgen_cs1 =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+            // The owner acquired this demand during bootstrap; recording workers may only copy it.
+            _p_mipmapgen_cs0 = GraphicsContext::Get().MipmapShaderReference();
+            _p_mipmapgen_cs1 = _p_mipmapgen_cs0;
         }
-        _mipmap_gen_3d_kernel = _p_mipmapgen_cs0->FindKernel("MipmapGen3D");
+        const auto p_mipmapgen_cs0_snapshot = _p_mipmapgen_cs0.Get();
+        _mipmap_gen_3d_kernel = p_mipmapgen_cs0_snapshot->FindKernel("MipmapGen3D");
     }
 
     D3DTexture3D::~D3DTexture3D() = default;
@@ -797,31 +797,33 @@ namespace Ailu::RHI::DX12
         if (_mipmap_count <= 1) return;
         auto cmd = CommandBufferPool::Get("MipmapGen0");
         u16 thread_num_x, thread_num_y, thread_num_z;
-        _p_mipmapgen_cs0->GetThreadNum(_mipmap_gen_3d_kernel, thread_num_x, thread_num_y, thread_num_z);
-        _p_mipmapgen_cs0->SetInt("SrcMipLevel", 0);
-        _p_mipmapgen_cs0->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
-        _p_mipmapgen_cs0->SetInt("SrcDimension", 0);
-        _p_mipmapgen_cs0->SetBool("IsSRGB", false);
+        const auto p_mipmapgen_cs0_snapshot = _p_mipmapgen_cs0.Get();
+        p_mipmapgen_cs0_snapshot->GetThreadNum(_mipmap_gen_3d_kernel, thread_num_x, thread_num_y, thread_num_z);
+        p_mipmapgen_cs0_snapshot->SetInt("SrcMipLevel", 0);
+        p_mipmapgen_cs0_snapshot->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
+        p_mipmapgen_cs0_snapshot->SetInt("SrcDimension", 0);
+        p_mipmapgen_cs0_snapshot->SetBool("IsSRGB", false);
         auto [mip1w, mip1h, mip1d] = CalculateMipSize(_width, _height, _depth, 1);
-        _p_mipmapgen_cs0->SetVector("TexelSize", Vector4f(1.0f / (float) mip1w, 1.0f / (float) mip1h, 1.0f / (f32) mip1d, 0.0f));
-        _p_mipmapgen_cs0->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 0);
-        BindMipmapOutputs(_p_mipmapgen_cs0.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 1u,
+        p_mipmapgen_cs0_snapshot->SetVector("TexelSize", Vector4f(1.0f / (float) mip1w, 1.0f / (float) mip1h, 1.0f / (f32) mip1d, 0.0f));
+        p_mipmapgen_cs0_snapshot->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 0);
+        BindMipmapOutputs(p_mipmapgen_cs0_snapshot.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 1u,
                           std::min<u16>(_mipmap_count - 1u, 4u));
         //保证线程数和第一级输出的mipmap像素数一一对应
-        cmd->Dispatch(_p_mipmapgen_cs0.get(), _mipmap_gen_3d_kernel, mip1w / thread_num_x, mip1h / thread_num_y, mip1d / thread_num_z);
+        cmd->Dispatch(p_mipmapgen_cs0_snapshot.get(), _mipmap_gen_3d_kernel, mip1w / thread_num_x, mip1h / thread_num_y, mip1d / thread_num_z);
         cmd->UavBarrier(this);
         if (_mipmap_count > 5)
         {
             auto [mip5w, mip5h, mip5d] = CalculateMipSize(_width, _height, _depth, 5);
-            _p_mipmapgen_cs1->SetInt("SrcMipLevel", 4);
-            _p_mipmapgen_cs1->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 5, 4));
-            _p_mipmapgen_cs1->SetInt("SrcDimension", 0);
-            _p_mipmapgen_cs1->SetBool("IsSRGB", false);
-            _p_mipmapgen_cs1->SetVector("TexelSize", Vector4f(1.0f / (float) mip5w, 1.0f / (float) mip5h, 1.0f / (f32) mip5d, 0.0f));
-            _p_mipmapgen_cs1->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 4);
-            BindMipmapOutputs(_p_mipmapgen_cs1.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 5u,
+            const auto p_mipmapgen_cs1_snapshot = _p_mipmapgen_cs1.Get();
+            p_mipmapgen_cs1_snapshot->SetInt("SrcMipLevel", 4);
+            p_mipmapgen_cs1_snapshot->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 5, 4));
+            p_mipmapgen_cs1_snapshot->SetInt("SrcDimension", 0);
+            p_mipmapgen_cs1_snapshot->SetBool("IsSRGB", false);
+            p_mipmapgen_cs1_snapshot->SetVector("TexelSize", Vector4f(1.0f / (float) mip5w, 1.0f / (float) mip5h, 1.0f / (f32) mip5d, 0.0f));
+            p_mipmapgen_cs1_snapshot->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 4);
+            BindMipmapOutputs(p_mipmapgen_cs1_snapshot.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 5u,
                               std::min<u16>(_mipmap_count - 5u, 4u));
-            cmd->Dispatch(_p_mipmapgen_cs1.get(), _mipmap_gen_3d_kernel, mip5w / thread_num_x, mip5h / thread_num_y, mip5d / thread_num_z);
+            cmd->Dispatch(p_mipmapgen_cs1_snapshot.get(), _mipmap_gen_3d_kernel, mip5w / thread_num_x, mip5h / thread_num_y, mip5d / thread_num_z);
             // Kept: the dispatch binds this resource as SRV and UAV views at once, so the tracked state after
             // the dispatch is not guaranteed to still be kUnorderedAccess.  Without that guarantee the
             // transition below would be a no-op and the mip writes would stay unordered.
@@ -1026,10 +1028,10 @@ namespace Ailu::RHI::DX12
         if (cmd == nullptr)
             return;
         cmd->RequireState(this, D3DConvertUtils::ToALResState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = GraphicsContext::Get().MipmapShader();
         if (s_mipmap_gen == nullptr)
             return;
-        static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
+        const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         GenerateMipmap(cmd, 0u, std::min<u16>(_mipmap_count > 1u ? _mipmap_count - 1u : 0u, 4u));
         if (_mipmap_count > 5u)
         {
@@ -1046,10 +1048,10 @@ namespace Ailu::RHI::DX12
 
         output_mip_count = std::min<u16>(output_mip_count, 4u);
         output_mip_count = std::min<u16>(output_mip_count, _mipmap_count - source_mip - 1u);
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = GraphicsContext::Get().MipmapShader();
         if (s_mipmap_gen == nullptr)
             return;
-        static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
+        const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         for (int i = 1; i < 7; i++)
         {
             s_mipmap_gen->SetInt("SrcMipLevel", source_mip);

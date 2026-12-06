@@ -311,7 +311,7 @@ namespace
 
     void TestShaderNotificationOwnershipAndCapacity()
     {
-        GraphicsPipelineStateMgr::Init();
+        GraphicsPipelineStateMgr::Init({}, false);
         struct NotificationCleanup
         {
             ~NotificationCleanup()

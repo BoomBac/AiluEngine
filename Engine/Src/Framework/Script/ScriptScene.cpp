@@ -55,7 +55,7 @@ namespace Ailu
         if (!IsValid() || prefab._guid.IsEmpty())
             return {};
 
-        ResourceMgr::Get().Load<PrefabAssetDocument>(prefab._guid);
+        ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(prefab._guid);
         const Ref<PrefabAssetDocument> prefab_asset = ResourceMgr::Get().GetRef<PrefabAssetDocument>(prefab._guid);
         if (prefab_asset == nullptr)
             return {};

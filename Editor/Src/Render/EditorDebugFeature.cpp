@@ -153,7 +153,7 @@ namespace Ailu::Render
             Ref<StaticDiffuseProbeData> probe_data;
             if (!group._preview_cubemap && !group._baked_data.IsEmpty())
             {
-                ResourceMgr::Get().Load<StaticDiffuseProbeData>(group._baked_data);
+                ResourceMgr::Get().LoadSnapshot<StaticDiffuseProbeData>(group._baked_data);
                 probe_data = ResourceMgr::Get().GetRef<StaticDiffuseProbeData>(group._baked_data);
             }
 
@@ -168,8 +168,9 @@ namespace Ailu::Render
                 continue;
             if (_light_probe_preview_empty_material == nullptr && _light_probe_preview_shader != nullptr)
             {
+                const auto light_probe_preview_shader_snapshot = _light_probe_preview_shader.Get();
                 _light_probe_preview_empty_material = MakeRef<Material>(
-                    _light_probe_preview_shader.get(), "light_probe_preview_empty");
+                    light_probe_preview_shader_snapshot.get(), "light_probe_preview_empty");
                 _light_probe_preview_empty_material->DisableKeyword(kProbeCubemapKeyword);
                 SetProbePreviewSH(_light_probe_preview_empty_material.get(), nullptr);
             }
@@ -201,8 +202,9 @@ namespace Ailu::Render
                             {
                                 if (cubemap_preview_material_index >= _light_probe_cubemap_preview_materials.size())
                                 {
+                                    const auto light_probe_preview_shader_snapshot = _light_probe_preview_shader.Get();
                                     _light_probe_cubemap_preview_materials.emplace_back(MakeRef<Material>(
-                                        _light_probe_preview_shader.get(),
+                                        light_probe_preview_shader_snapshot.get(),
                                         std::format("light_probe_cubemap_preview_{}", cubemap_preview_material_index)));
                                     _light_probe_cubemap_preview_materials.back()->EnableKeyword(kProbeCubemapKeyword);
                                 }
@@ -221,8 +223,9 @@ namespace Ailu::Render
                             {
                                 if (probe_preview_material_index >= _light_probe_preview_materials.size())
                                 {
+                                    const auto light_probe_preview_shader_snapshot = _light_probe_preview_shader.Get();
                                     _light_probe_preview_materials.emplace_back(MakeRef<Material>(
-                                        _light_probe_preview_shader.get(),
+                                        light_probe_preview_shader_snapshot.get(),
                                         std::format("light_probe_preview_{}", probe_preview_material_index)));
                                     _light_probe_preview_materials.back()->DisableKeyword(kProbeCubemapKeyword);
                                 }
@@ -280,7 +283,8 @@ namespace Ailu::Render
                 continue;
             if (_ddgi_probe_preview_material == nullptr)
             {
-                _ddgi_probe_preview_material = MakeRef<Material>(_light_probe_preview_shader.get(), "ddgi_probe_preview");
+                const auto light_probe_preview_shader_snapshot = _light_probe_preview_shader.Get();
+                _ddgi_probe_preview_material = MakeRef<Material>(light_probe_preview_shader_snapshot.get(), "ddgi_probe_preview");
                 _ddgi_probe_preview_material->DisableKeyword(kProbeCubemapKeyword);
                 _ddgi_probe_preview_material->EnableKeyword(kDDGIProbePreviewKeyword);
             }

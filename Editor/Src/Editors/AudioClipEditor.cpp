@@ -66,7 +66,7 @@ namespace Ailu
             _clip = GetAssetObject<AudioClip>();
             if (_clip == nullptr)
                 return false;
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
             return true;
         }
@@ -79,14 +79,14 @@ namespace Ailu
 
         void AudioClipEditor::OnAssetSaved()
         {
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshStatus();
         }
 
         void AudioClipEditor::OnAssetReloaded()
         {
             _clip = GetAssetObject<AudioClip>();
-            _last_edit_snapshot = CaptureAssetObject(GetAsset());
+            _last_edit_snapshot = CaptureAssetObject(GetEditSession());
             RefreshAllUI();
         }
 
@@ -102,13 +102,13 @@ namespace Ailu
             if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Undo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
             if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
             {
                 g_pCommandMgr->Redo();
-                _last_edit_snapshot = CaptureAssetObject(GetAsset());
+                _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
 
@@ -119,15 +119,15 @@ namespace Ailu
         {
             if (!_clip)
                 return;
-            auto *linked = ResourceMgr::Get().GetLinkedAsset(_clip);
-            if (!linked)
+            const Guid linked_guid = GetAssetGuid();
+            if (linked_guid.IsEmpty())
                 return;
             StopPreview();
             AudioPlayOptions options;
             options._bus = EAudioBus::kUi;
             options._is_3d = false;
             options._streaming = _clip->_load_mode == EAudioLoadMode::kStreaming;
-            _preview_handle = Audio::Play(linked->GetGuid(), options);
+            _preview_handle = Audio::Play(linked_guid, options);
         }
 
         void AudioClipEditor::StopPreview()
@@ -161,15 +161,15 @@ namespace Ailu
             if (_txt_runtime_path)
                 _txt_runtime_path->SetText(_clip->_runtime_path.empty() ? "-" : _clip->_runtime_path);
 
-            if (auto *linked = ResourceMgr::Get().GetLinkedAsset(_clip))
+            if (const auto linked = GetAssetRecord())
             {
                 if (_txt_asset_path)
-                    _txt_asset_path->SetText(linked->_asset_path);
+                    _txt_asset_path->SetText((*linked)._uri);
                 if (_txt_asset_guid)
-                    _txt_asset_guid->SetText(linked->GetGuid().ToString());
+                    _txt_asset_guid->SetText(linked->_guid.ToString());
                 if (_txt_source_path)
-                    _txt_source_path->SetText(linked->_external_asset_path.empty() ? "-" :
-                                              linked->_external_asset_path);
+                    _txt_source_path->SetText((*linked)._source_reference.empty() ? "-" :
+                                              (*linked)._source_reference);
             }
         }
 
@@ -212,18 +212,18 @@ namespace Ailu
 
         void AudioClipEditor::MarkEdited()
         {
-            if (GetAsset() == nullptr)
+            if (!HasAsset())
                 return;
-            const String snapshot = CaptureAssetObject(GetAsset());
+            const String snapshot = CaptureAssetObject(GetEditSession());
             if (snapshot == _last_edit_snapshot)
                 return;
             const String before = _last_edit_snapshot;
             _last_edit_snapshot = snapshot;
             if (g_pCommandMgr != nullptr)
                 g_pCommandMgr->ExecuteCommand(std::make_unique<AssetSnapshotCommand>(
-                    GetAsset(), before, snapshot, "Audio Clip Edit"));
-            else if (!GetAsset()->IsDirty())
-                GetAsset()->MarkModified();
+                    GetEditSession(), before, snapshot, "Audio Clip Edit"));
+            else
+                MarkAssetDirty();
         }
 
         String AudioClipEditor::ToString(EAudioLoadMode mode)

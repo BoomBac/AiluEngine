@@ -768,7 +768,7 @@ namespace Ailu::Build
             }
             for (const auto &reference : node->_references)
             {
-                if (reference._kind != EBuildReferenceKind::kBuildInput)
+                if (reference._kind != EAssetReferenceKind::kBuildInput)
                     continue;
                 HashString(hash, reference._guid.ToString());
                 auto referenced = nodes.find(reference._guid);

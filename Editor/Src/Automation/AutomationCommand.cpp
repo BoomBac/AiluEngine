@@ -1,6 +1,6 @@
 #include "Automation/AutomationCommand.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Scene/Component.h"
 
@@ -51,11 +51,12 @@ namespace Ailu
                 }
                 case EAutomationTargetKind::kAsset:
                 {
-                    if (const Asset *asset = ResourceMgr::Get().GetAsset(target._asset_guid))
+                    resolved._asset_session = ResourceMgr::Get().Authoring().BeginEdit(target._asset_guid);
+                    if (resolved._asset_session)
                     {
-                        resolved._asset = asset;
-                        resolved._instance = asset->_p_obj.get();
-                        resolved._stable_type = asset->_asset_type != nullptr ? NormalizeTypeName(asset->_asset_type->FullName()) : String{};
+                        const auto object = resolved._asset_session->_working;
+                        resolved._instance = object.get();
+                        resolved._stable_type = object ? NormalizeTypeName(object->GetType()->FullName()) : String{};
                     }
                     break;
                 }
@@ -307,7 +308,13 @@ namespace Ailu
             const AutomationResult write = adapter->WriteProperty(resolved._stable_type, resolved._instance, _property_path, value);
             if (!write._success)
                 return {false, write._error._code, write._error._message, write._error._details};
-            if (resolved._scene != nullptr)
+            if (resolved._asset_session)
+            {
+                String error;
+                if (!ResourceMgr::Get().Authoring().PublishEdit(*resolved._asset_session, error))
+                    return {false, "asset_revision_conflict", error};
+            }
+            else if (resolved._scene != nullptr)
                 resolved._scene->MarkEdited();
             return {true, "", ""};
         }

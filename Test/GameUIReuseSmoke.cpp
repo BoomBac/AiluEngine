@@ -1,4 +1,4 @@
-#include "Assets/Asset.h"
+#include "AssetHandlerFixture.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Allocator.hpp"
@@ -87,6 +87,7 @@ int main(int argc, char **argv)
     int exit_code = 0;
     try
     {
+        Core::ThreadPool workers(2u, "GameUIReuseFixture");
         ResourceMgr resources;
         auto source = MakeRef<WidgetAsset>("ReusableControls");
         auto *source_button = source->Root()->AddChild<UI::Button>("Inventory row");
@@ -185,18 +186,29 @@ int main(int argc, char **argv)
         Check(!PrepareWidgetTemplateCopy(*source, source_button->GuidValue(), *deep_destination, deep_parent->GuidValue(), 1u, canvas_slot,
             operations, mapping, diagnostics) && !diagnostics.empty(), "copy validates the complete resulting destination depth");
         Check(deep_slot_probe != nullptr, "depth fixture retains its original leaf after rejected insertion");
-        Asset saved_asset(Guid::Generate(), WidgetAsset::StaticType(), "project://Inventory.alasset");
-        saved_asset._p_obj = styled;
+        AssetRecord saved_record;
+        saved_record._guid = Guid::Generate();
+        saved_record._type = WidgetAsset::StaticType();
+        saved_record._uri = "project://Inventory.alasset";
+        saved_record._name = styled->Name();
         WidgetAssetHandler typed_handler;
         IAssetHandler &handler = typed_handler;
-        AssetSaveContext save{&resources, saved_asset._asset_path, root / "Inventory.alasset", &saved_asset};
-        Check(handler.Save(save), "baked preset saves through the normal Widget handler");
+        AssetSaveContext save;
+        save._record = &saved_record;
+        save._snapshot = styled;
+        save._system_path = root / "Inventory.alasset";
+        save._storage = &resources.Storage();
+        save._database = &resources.Database();
+        save._registry = &resources.GetAssetRegistry();
+        Check(Test::WriteFixtureDocument(save._system_path, handler.Save(save)), "baked preset saves through the normal Widget handler");
         AssetLoadContext load;
-        load._asset_path = "project://Inventory.alasset";
+        load._record = &saved_record;
         load._system_path = save._system_path;
         load._resource_mgr = &resources;
-        auto reloaded = handler.Load(load);
-        Check(reloaded != nullptr && InspectWidgetStyle(*reloaded->As<WidgetAsset>(), label_guid, diagnostics) == inspected,
+        load._storage = &resources.Storage();
+        const auto reloaded = Test::LoadFixtureCandidate(handler, load);
+        const auto snapshot = std::dynamic_pointer_cast<WidgetAsset>(reloaded._object);
+        Check(snapshot != nullptr && InspectWidgetStyle(*snapshot, label_guid, diagnostics) == inspected,
             "baked style identity and fields survive handler save/reload");
     }
     catch (const std::exception &error)

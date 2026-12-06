@@ -1,6 +1,6 @@
 #include "Editors/MaterialAssetEditor.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -40,7 +40,6 @@ namespace Ailu::Editor
                 if (auto value = StringUtils::ParseFloat(content); value.has_value())
                 {
                     material->SetFloat(name, value.value());
-                    ResourceMgr::Get().MarkAssetDirty(material);
                     on_changed();
                 }
             };
@@ -63,7 +62,6 @@ namespace Ailu::Editor
             {
                 material->SetFloat(name, value);
                 input->SetContent(std::format("{:.3f}", value), false);
-                ResourceMgr::Get().MarkAssetDirty(material);
                 on_changed();
             };
             input->_on_content_changed += [material, name, slider, range, on_changed](String content)
@@ -73,7 +71,6 @@ namespace Ailu::Editor
                     const f32 clamped_value = std::clamp(value.value(), range.x, range.y);
                     material->SetFloat(name, clamped_value);
                     slider->SetValue(clamped_value, false);
-                    ResourceMgr::Get().MarkAssetDirty(material);
                     on_changed();
                 }
             };
@@ -173,9 +170,9 @@ namespace Ailu::Editor
         _shader_dropdown = toolbar->AddChild<UI::ObjectAssetDropdown>(Render::Shader::StaticType());
         _shader_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
             .Size({190.0f, 0.0f}).Margin({6.0f, 0.0f, 2.0f, 0.0f});
-        _shader_dropdown->_on_object_asset_selected += [this](Asset *, Object *selected, const Guid &)
+        _shader_dropdown->_on_object_asset_selected += [this](const Guid &, const Ref<Object> &selected)
         {
-            SetShader(dynamic_cast<Render::Shader *>(selected));
+            SetShader(dynamic_cast<Render::Shader *>(selected.get()));
         };
         auto *status = toolbar->AddChild<EditorText>("Material preview");
         StyleEditorText(status, true);
@@ -239,7 +236,7 @@ namespace Ailu::Editor
             return false;
         _preview_mesh_ref = Render::Mesh::s_sphere.lock();
         if (_preview_mesh_ref == nullptr)
-            _preview_mesh_ref = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _preview_mesh_ref = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
         _preview_mesh = _preview_mesh_ref.get();
         _preview.SetMesh(_preview_mesh);
         _preview.SetMaterial(_material);
@@ -332,8 +329,8 @@ namespace Ailu::Editor
 
     void MaterialAssetEditor::MarkDirty()
     {
-        if (GetAsset() != nullptr && !GetAsset()->IsDirty())
-            GetAsset()->MarkModified();
+        if (HasAsset())
+            MarkAssetDirty();
     }
 
     void MaterialAssetEditor::BuildProperty(UI::VerticalBox *panel, Render::ShaderPropertyInfo &property)
@@ -416,9 +413,9 @@ namespace Ailu::Editor
             else if (texture != nullptr)
                 dropdown->SetSelectedGuid(ResourceMgr::Get().GetAssetGuid(texture));
             const String name = property._value_name;
-            dropdown->_on_object_asset_selected += [this, name](Asset *, Object *selected, const Guid &)
+            dropdown->_on_object_asset_selected += [this, name](const Guid &, const Ref<Object> &selected)
             {
-                if (_material != nullptr) { _material->SetTexture(name, dynamic_cast<Render::Texture2D *>(selected)); MarkDirty(); RefreshPreview(); }
+                if (_material != nullptr) { _material->SetTexture(name, dynamic_cast<Render::Texture2D *>(selected.get())); MarkDirty(); RefreshPreview(); }
             };
         }
         else if (property._type == Render::EShaderPropertyType::kTexture3D)

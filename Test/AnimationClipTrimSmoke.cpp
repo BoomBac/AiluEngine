@@ -18,8 +18,7 @@ namespace
     {
         return [](const Guid &guid) -> Ref<Object>
         {
-            const auto *asset = ResourceMgr::Get().GetAsset(guid);
-            return asset != nullptr ? asset->_p_obj : nullptr;
+            return ResourceMgr::Get().GetRef<Object>(guid);
         };
     }
 
@@ -127,15 +126,15 @@ namespace
         graph._success = true;
         for (const Guid &guid : {trimmed_guid, assets._skeleton})
         {
-            const Asset *saved = ResourceMgr::Get().GetAsset(guid);
-            Check(saved != nullptr && saved->_asset_type != nullptr, "Cook closure resolves real persisted native identities");
+            const auto saved = ResourceMgr::Get().Database().Find(guid);
+            Check(saved && saved->_type != nullptr, "Cook closure resolves real persisted native identities");
             Build::BuildAssetNode node;
             node._guid = guid;
             node._domain = EAssetDomain::kProject;
-            node._type = saved->_asset_type->FullName();
-            node._logical_path = ToWChar(saved->_asset_path);
+            node._type = AssetTypeName(saved->_type);
+            node._logical_path = ToWChar(saved->_uri);
             Vector<Build::BuildDiagnostic> diagnostics;
-            Check(Build::BuildAssetGraphCollector::CollectDocumentReferences(ResourceMgr::GetResSysPath(saved->_asset_path).wstring(), node, diagnostics),
+            Check(Build::BuildAssetGraphCollector::CollectDocumentReferences(ResourceMgr::GetResSysPath(saved->_uri).wstring(), node, diagnostics),
                   "production graph extractor reads real trimmed Clip/Skeleton documents");
             if (guid == trimmed_guid)
                 Check(std::any_of(node._references.begin(), node._references.end(), [&](const auto &reference)

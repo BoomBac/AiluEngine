@@ -25,6 +25,7 @@ Application
     ├── Core::ThreadPool
     ├── JobSystem
     ├── ResourceSystem / ResourceMgr
+    ├── RenderDefaults
     ├── ScriptSystem
     ├── Physics3DRuntime
     ├── SceneMgr
@@ -223,6 +224,23 @@ BeginShutdown
 Drain
 Shutdown
 ```
+
+ResourceMgr owns Catalog (`AssetDatabase`), Storage, Registry and its concrete Engine `AssetEditor`. Registry is the sole registered-current cache;
+there are no Asset payload adapters or parallel global/subasset owning pools. Catalog owns persistent metadata/edit state; Storage owns roots/DDC/locators.
+Explicit init/project-mount configuration supplies paths. Unmount drains the owner queue/watcher and removes only project-domain Catalog/Registry identities,
+retaining Engine/Editor domains. Runtime `LoadAsync` uses the ResourceMgr-owned AssetLoader with ThreadPool immutable preparation and owner integration/publication.
+`AssetRef` pins registered canonical owner groups, while `Ref` snapshots retain concrete versions. BeginShutdown rejects new requests/pins and inactivates pin
+controls before worker drain; Scene/Editor/default owners release before Registry/graphics destruction. Late pin destructors touch only independent standard storage.
+Owner trim joins CPU render readers and clears current cache, while existing RHI fence retirement independently protects submitted native backing.
+See [asset-system.md](asset-system.md) for the current candidate/session/group-commit contracts; validation status remains in ExecPlan.
+
+In graphical base initialization, EngineRuntime creates GraphicsContext, initializes ResourceMgr metadata, then constructs and initializes its `RenderDefaults`.
+Defaults serially load the existing builtin shader/mesh assets and own generated textures/materials/fullscreen geometry/Font. Project services, Gizmo and UI
+consumers initialize afterwards; UIManager receives the default Font through its existing setter. CPU-only base initialization does not create RenderDefaults.
+Full shutdown stops/drains resources/jobs/GPU, shuts down project services (including scenes, scripts, Gizmo, GameUI, UI and audio), then releases remaining
+UIManager state. It destroys RenderDefaults before clearing ResourceMgr's Registry and before graphics teardown, so generated defaults release while their
+asset handles and graphics services still exist. JobSystem/ThreadPool and Allocator outlive these resource owners. Project unmount does not destroy defaults.
+GraphicsContext PSO-cache paths and window icon root still come from explicit startup configuration before Storage exists.
 
 这是新增长期 runtime subsystem 时优先考虑的 owner。
 
@@ -458,4 +476,14 @@ ImageCaptureService::ReleaseSession requests retirement of either file or memory
 terminal state, no in-flight readbacks and ready encoding futures. VFX capture owners copy final metadata before release; read APIs use only
 their bounded retained manifest and internally generated artifact paths. ReleaseMemorySession keeps its memory-sink-only compatibility behavior.
 
-ResourceMgr::ReleaseRuntimeResources clears AnimationClipLibrary after BeginShutdown/Drain and before runtime/cache/registry owners and the allocator are destroyed. This legacy static map owns Clip snapshots, whose HeapVectors must not survive to CRT static destruction after Allocator::Shutdown. The Clear operation is idempotent; Add/Get first-snapshot semantics remain unchanged. Standalone hosts use the same ResourceMgr shutdown path, not fixture-specific late cleanup.
+AnimationClipLibrary was removed by asset-system convergence. ResourceMgr still drains work before releasing runtime/Registry owners and allocator teardown;
+there is no legacy static Clip owning cache to clear or preserve.
+
+
+## Scene documents and runtime owners
+
+ResourceMgr/Registry own published SceneAssetDocument versions, not active ECS Scene instances. SceneMgr owns editing, Play and temporary instances and
+retains the appropriate document identity pin/snapshot for opened assets. Open prepares and validates a complete replacement before changing mode/active Scene;
+load failure preserves the previous scene and Play/Simulate state. Play clones its editing snapshot with independent runtime systems and GPU caches, and Ref
+retirement retains the previous instance through the existing render recording join. ShutdownScenes clears worlds/scripts and owned prepared resource bundles
+before Physics3DRuntime/resource/GPU teardown, including when external Scene references survive. Document reload never automatically replaces live ECS.

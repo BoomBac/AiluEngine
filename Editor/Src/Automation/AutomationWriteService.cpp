@@ -1,3 +1,4 @@
+#include "Assets/AssetDocument.h"
 #include "Automation/AutomationWriteService.h"
 
 #include "Automation/AutomationCommand.h"
@@ -87,9 +88,9 @@ namespace Ailu
                     {
                         return {false, AutomationErrors::kEditorInPlayMode, "Mesh placement requires the active authored Edit Scene"};
                     }
-                    const Asset *asset = ResourceMgr::Get().GetAsset(_scene_guid);
-                    if (_scene->AssetGuid() != _scene_guid || asset == nullptr || asset->_domain != EAssetDomain::kProject ||
-                        asset->_asset_type != Scene::StaticType() || asset->As<Scene>() != _scene)
+                    const auto asset = ResourceMgr::Get().Database().Find(_scene_guid);
+                    if (_scene->AssetGuid() != _scene_guid || !asset || asset->_domain != EAssetDomain::kProject ||
+                        asset->_type != SceneAssetDocument::StaticType())
                     {
                         return {false, AutomationErrors::kSceneNotFound, "Placement Scene is not its registered project asset instance"};
                     }
@@ -118,17 +119,14 @@ namespace Ailu
                         return {false, AutomationErrors::kEditorNotReady, "Editor selection is temporarily disabled"};
                     }
                     auto &resources = ResourceMgr::Get();
-                    Asset *asset = resources.GetAsset(_mesh_guid);
-                    if (asset == nullptr || asset->_asset_type != Render::Mesh::StaticType())
+                    const auto asset = resources.Database().Find(_mesh_guid);
+                    if (!asset || asset->_type != Render::Mesh::StaticType())
                     {
                         return {false, AutomationErrors::kInvalidType, "Mesh must be a registered static Mesh asset"};
                     }
-                    if (asset->_p_obj == nullptr)
-                    {
-                        resources.Load<Render::Mesh>(asset->_asset_path);
-                        asset = resources.GetAsset(_mesh_guid);
-                    }
-                    const auto mesh = asset != nullptr ? asset->AsRef<Render::Mesh>() : nullptr;
+                    const auto demand = resources.PinAsset(_mesh_guid);
+                    const auto ready = resources.GetRef<Render::Mesh>(_mesh_guid);
+                    const auto mesh = ready ? ready : resources.LoadSnapshot<Render::Mesh>(_mesh_guid);
                     if (mesh == nullptr || mesh->SubmeshCount() == 0 || mesh->GetVertexCount() == 0 ||
                         mesh->BoundBox().size() != static_cast<size_t>(mesh->SubmeshCount()) + 1u)
                     {
@@ -147,7 +145,28 @@ namespace Ailu
                     Vector<Ref<Render::Material>> materials;
                     for (u16 slot = 0; slot < mesh->SubmeshCount(); ++slot)
                     {
-                        auto material = resources.GetEmbeddedMaterial(mesh.get(), slot);
+                        Ref<Render::Material> material;
+                        for (const auto &imported : mesh->GetCacheMaterials())
+                        {
+                            if (imported._slot != slot)
+                                continue;
+                            if (!imported._asset_guid.IsEmpty())
+                                material = resources.GetRef<Render::Material>(imported._asset_guid);
+                            if (material)
+                                break;
+                            const String local_id = Render::GetImportedMaterialLocalId(imported);
+                            for (const auto &child_guid : resources.Database().Children(_mesh_guid))
+                            {
+                                const auto child = resources.Database().Find(child_guid);
+                                if (child && child->_sub_asset && child->_type == Render::Material::StaticType() &&
+                                    child->_sub_asset->_local_id == local_id)
+                                {
+                                    material = resources.GetRef<Render::Material>(child_guid);
+                                    break;
+                                }
+                            }
+                            break;
+                        }
                         if (material == nullptr)
                         {
                             material = Render::Material::s_checker.lock();
@@ -167,7 +186,10 @@ namespace Ailu
                     _created_entity = _scene->AddObject(_name.empty() ? mesh->Name() : _name, _entity_guid);
                     auto &registry = _scene->GetRegister();
                     auto &component = registry.AddComponent<ECS::StaticMeshComponent>(_created_entity);
+                    component._mesh_guid = _mesh_guid;
                     component._p_mesh = mesh;
+                    for (const auto &material : materials)
+                        component._material_guids.push_back(resources.GetAssetGuid(material.get()));
                     component._p_mats = std::move(materials);
                     component._transformed_aabbs.resize(mesh->SubmeshCount() + 1u);
                     registry.GetComponent<ECS::TransformComponent>(_created_entity)->SetLocalTransform(_transform);
@@ -238,8 +260,8 @@ namespace Ailu
                 {
                     return {false, AutomationErrors::kEditorInPlayMode, "Scene HUD editing requires the active authored Edit Scene"};
                 }
-                const Asset *asset = ResourceMgr::Get().GetAsset(scene->AssetGuid());
-                if (asset == nullptr || asset->_domain != EAssetDomain::kProject || asset->_asset_type != Scene::StaticType() || asset->As<Scene>() != scene)
+                const auto asset = ResourceMgr::Get().Database().Find(scene->AssetGuid());
+                if (!asset || asset->_domain != EAssetDomain::kProject || asset->_type != SceneAssetDocument::StaticType())
                 {
                     return {false, AutomationErrors::kSceneNotFound, "Active Scene is not its registered project asset instance"};
                 }
@@ -289,8 +311,8 @@ namespace Ailu
                     }
                     if (guid.IsValid())
                     {
-                        const Asset *asset = ResourceMgr::Get().GetAsset(guid);
-                        if (asset == nullptr || asset->_asset_type != WidgetAsset::StaticType())
+                        const auto asset = ResourceMgr::Get().Database().Find(guid);
+                        if (!asset || asset->_type != WidgetAsset::StaticType())
                         {
                             return {false, AutomationErrors::kAssetNotFound, "HUD must reference an existing WidgetAsset"};
                         }
@@ -351,8 +373,8 @@ namespace Ailu
                 const Guid after = clear ? Guid::EmptyGuid() : Guid(widget_it->second.AsString());
                 if (after.IsValid())
                 {
-                    const Asset *asset = ResourceMgr::Get().GetAsset(after);
-                    if (asset == nullptr || asset->_asset_type != WidgetAsset::StaticType())
+                    const auto asset = ResourceMgr::Get().Database().Find(after);
+                    if (!asset || asset->_type != WidgetAsset::StaticType())
                     {
                         return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "HUD must reference an existing WidgetAsset");
                     }
@@ -696,7 +718,7 @@ namespace Ailu
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Select exactly one mesh_guid or mesh_path");
             }
             auto &resources = ResourceMgr::Get();
-            Asset *asset = nullptr;
+            std::optional<AssetRecord> asset;
             if (mesh_guid_value != arguments.end())
             {
                 const Guid mesh_guid(mesh_guid_value->second.AsString());
@@ -704,7 +726,7 @@ namespace Ailu
                 {
                     return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "Invalid Mesh GUID");
                 }
-                asset = resources.GetAsset(mesh_guid);
+                asset = resources.Database().Find(mesh_guid);
             }
             else
             {
@@ -713,13 +735,13 @@ namespace Ailu
                 {
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Mesh path must be a registered engine:// or project:// URI");
                 }
-                asset = resources.GetAsset(path);
+                asset = resources.Database().Find(path);
             }
-            if (asset == nullptr || asset->_asset_type != Render::Mesh::StaticType())
+            if (!asset || asset->_type != Render::Mesh::StaticType())
             {
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "Select an existing registered static Mesh asset");
             }
-            const Guid mesh_guid = asset->GetGuid();
+            const Guid mesh_guid = asset->_guid;
             const Guid entity_guid = Guid::Generate();
             const auto select_value = arguments.find("select_created");
             const bool select_created = select_value == arguments.end() || select_value->second.AsBool();

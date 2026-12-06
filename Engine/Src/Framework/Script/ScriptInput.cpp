@@ -1,7 +1,6 @@
 #include "Framework/Script/ScriptInput.h"
 #include "Framework/Script/ScriptSystem.h"
 
-#include "Assets/Asset.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -72,7 +71,7 @@ namespace Ailu
     {
         auto *application = Application::Instance();
         if (application == nullptr || application->GetInputSystemPtr() == nullptr || asset_path.empty()) return false;
-        Ref<InputActionAsset> input_asset = ResourceMgr::Get().Load<InputActionAsset>(asset_path);
+        Ref<InputActionAsset> input_asset = ResourceMgr::Get().LoadSnapshot<InputActionAsset>(asset_path);
         if (!input_asset)
         {
             LOG_ERROR("Lua input: failed to load InputActionAsset '{}'", asset_path);

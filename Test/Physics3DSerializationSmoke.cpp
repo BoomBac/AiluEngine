@@ -1,3 +1,4 @@
+#include "AssetHandlerFixture.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/PrefabAsset.h"
@@ -119,26 +120,47 @@ namespace
             if (!scene.IsSceneRoot(entity)) document._entities.emplace_back(EntitySerializer::BuildEntityDocument(scene, entity));
         return document;
     }
-    Scope<Asset> LoadScene(ResourceMgr &resources, const Path &path)
+    AssetLoadResult LoadScene(ResourceMgr &resources, const Path &path)
     {
         SceneAssetHandler implementation;
         IAssetHandler &handler = implementation;
         AssetLoadContext context;
         context._resource_mgr = &resources;
-        context._asset_path = "project://physics.almap";
+        const auto record = Test::ReadFixtureRecord(path, "project://physics.almap", SceneAssetDocument::StaticType());
+        context._record = &record;
+        context._storage = &resources.Storage();
         context._system_path = path;
-        return handler.Load(context);
+        auto result = Test::LoadFixtureCandidate(handler, context);
+        if (result)
+        {
+            const auto document = std::dynamic_pointer_cast<SceneAssetDocument>(result._object);
+            result._object = document ? SceneMgr::InstantiateDocument(*document, false, &result._error) : nullptr;
+        }
+        if (!result)
+        {
+            std::cerr << "Scene fixture load failed path=" << PathUtils::ToUtf8(path) << " error=" << result._error << '\n';
+        }
+        return result;
     }
-    void SaveScene(ResourceMgr &resources, Asset &asset, const Path &path)
+    void SaveScene(ResourceMgr &resources, const AssetLoadResult &asset, const Path &path)
     {
-        SceneAssetHandler implementation;
-        IAssetHandler &handler = implementation;
+        AssetRecord record;
+        record._guid = asset._document_guid;
+        record._uri = "project://physics.almap";
+        record._type = SceneAssetDocument::StaticType();
+        record._name = asset._name;
         AssetSaveContext context;
-        context._resource_mgr = &resources;
-        context._asset = &asset;
-        context._asset_path = "project://physics.almap";
+        context._record = &record;
+        const auto scene = std::dynamic_pointer_cast<Scene>(asset._object);
+        auto document = MakeRef<SceneAssetDocument>();
+        Check(scene && EntitySerializer::BuildSceneDocument(*scene, *document), "capture explicit physics Scene instance");
+        context._snapshot = document;
+        context._storage = &resources.Storage();
+        context._database = &resources.Database();
+        context._registry = &resources.GetAssetRegistry();
         context._system_path = path;
-        Check(handler.Save(context), "production SceneAssetHandler Save");
+        SceneAssetHandler handler;
+        Check(Test::WriteFixtureDocument(path, static_cast<IAssetHandler &>(handler).Save(context)), "production SceneAssetHandler Save");
     }
     Physics3DSystem &Start(Scene &scene, Physics3DRuntime &runtime)
     {
@@ -234,7 +256,7 @@ namespace
         const auto golden = Bytes(root / "new.almap");
         auto loaded_asset = LoadScene(resources, root / "new.almap");
         Check(bool(loaded_asset), "production Scene load");
-        auto &loaded = *loaded_asset->As<Scene>();
+        auto &loaded = *std::dynamic_pointer_cast<Scene>(loaded_asset._object).get();
         const auto moved = loaded.FindEntity(source.GetEntityGuid(moving));
         Check(moved != kInvalidEntity && loaded.AssetGuid().ToString() == document._header._guid, "asset/entity GUID preserved");
         SameConfig(RigidOf(source, moving), RigidOf(loaded, moved));
@@ -244,10 +266,10 @@ namespace
         Check(!loaded.GetRegister().IsComponentEnabled<CCollider>(loaded.FindEntity(source.GetEntityGuid(component_disabled))), "component enabled state");
         Check(!loaded.GetRegister().HasComponent<CCollider>(loaded.FindEntity(source.GetEntityGuid(no_physics))), "no physics stays absent");
         Check(!loaded.GetRegister().HasComponent<CRigidBody>(loaded.FindEntity(source.GetEntityGuid(static_body))), "Collider-only stays Static");
-        SaveScene(resources, *loaded_asset, root / "saved.almap");
+        SaveScene(resources, loaded_asset, root / "saved.almap");
         auto second_asset = LoadScene(resources, root / "saved.almap");
         Check(bool(second_asset), "saved scene reload");
-        auto &second = *second_asset->As<Scene>();
+        auto &second = *std::dynamic_pointer_cast<Scene>(second_asset._object).get();
         const auto second_moving = second.FindEntity(source.GetEntityGuid(moving));
         SameConfig(RigidOf(loaded, moved), RigidOf(second, second_moving));
         SameConfig(ColliderOf(loaded, moved), ColliderOf(second, second_moving));
@@ -283,10 +305,10 @@ namespace
         {
             RigidOf(loaded, moved)._motion = motion;
             const auto path = root / (motion == EPhysics3DMotion::kStatic ? "static.almap" : "kinematic.almap");
-            SaveScene(resources, *loaded_asset, path);
+            SaveScene(resources, loaded_asset, path);
             auto motion_asset = LoadScene(resources, path);
             Check(bool(motion_asset), "explicit motion round trip");
-            auto &motion_scene = *motion_asset->As<Scene>();
+            auto &motion_scene = *std::dynamic_pointer_cast<Scene>(motion_asset._object).get();
             const auto motion_entity = motion_scene.FindEntity(source.GetEntityGuid(moving));
             SameConfig(RigidOf(loaded, moved), RigidOf(motion_scene, motion_entity));
             const auto initial = TransformOf(motion_scene, motion_entity).GetLocalPosition();
@@ -337,7 +359,7 @@ namespace
             const auto golden = Bytes(path);
             auto loaded_asset = LoadScene(resources, path);
             Check(bool(loaded_asset), "legacy geometry load");
-            auto &loaded = *loaded_asset->As<Scene>();
+            auto &loaded = *std::dynamic_pointer_cast<Scene>(loaded_asset._object).get();
             const auto moved = loaded.FindEntity(source.GetEntityGuid(entity));
             Check(!ColliderOf(loaded, moved)._is_trigger, "legacy true migrates to solid");
             RigidOf(loaded, moved)._motion = EPhysics3DMotion::kDynamic;
@@ -346,7 +368,7 @@ namespace
             const float y = TransformOf(loaded, moved).GetLocalPosition().y;
             Check(physics.GetBodyCount() == 2 && std::abs(y - support) < 0.035f, "legacy geometry must land with unchanged dimensions");
             Check(Bytes(path) == golden, "legacy source unchanged");
-            SaveScene(resources, *loaded_asset, root / ("legacy-saved-" + std::to_string(shape) + ".almap"));
+            SaveScene(resources, loaded_asset, root / ("legacy-saved-" + std::to_string(shape) + ".almap"));
             std::cout << "METRIC legacy_shape=" << shape << " rest_y=" << y << " expected_support=" << support << '\n';
         }
         Scene source("Sensor", false);
@@ -358,7 +380,7 @@ namespace
         Write(root / "sensor.almap", document);
         auto asset = LoadScene(resources, root / "sensor.almap");
         Check(bool(asset), "new sensor load");
-        auto &loaded = *asset->As<Scene>();
+        auto &loaded = *std::dynamic_pointer_cast<Scene>(asset._object).get();
         const auto entity = loaded.FindEntity(source.GetEntityGuid(moving));
         Start(loaded, runtime);
         Tick(loaded, 120);
@@ -435,24 +457,35 @@ namespace
         Check(scene.GetRegister().IsComponentEnabled<CCollider>(instance), "enabled restored");
         Check(PrefabSystem::UpdatePrefabDocument(scene, instance, *prefab), "apply via production UpdatePrefabDocument");
         Check(prefab->_root == local_guid && prefab->_entities[0]._guid == local_guid, "Apply preserves prefab local identity");
-        Asset asset(Guid(prefab->_header._guid), PrefabAssetDocument::StaticType(), StringView("project://physics.alasset"));
-        asset._p_obj = prefab;
+        AssetRecord prefab_record;
+        prefab_record._guid = Guid(prefab->_header._guid);
+        prefab_record._type = PrefabAssetDocument::StaticType();
+        prefab_record._uri = "project://physics.alasset";
+        prefab_record._name = prefab->_header._asset_name;
         PrefabAssetHandler implementation;
         IAssetHandler &handler = implementation;
         AssetSaveContext save;
-        save._resource_mgr = &resources;
-        save._asset = &asset;
-        save._asset_path = "project://physics.alasset";
-        save._system_path = root / "prefab.alasset";
-        Check(handler.Save(save), "production Prefab Save");
+        save._record = &prefab_record;
+        save._snapshot = prefab;
+        save._storage = &resources.Storage();
+        save._database = &resources.Database();
+        save._registry = &resources.GetAssetRegistry();
+        save._system_path = ResourceMgr::GetResSysPath(prefab_record._uri);
+        Check(Test::WriteFixtureDocument(save._system_path, handler.Save(save)), "production Prefab Save");
+        const auto registered_prefab = resources.Authoring().RegisterDocument(prefab_record._uri, PrefabAssetDocument::StaticType());
+        Check(registered_prefab._success && registered_prefab._guid == prefab_record._guid,
+              "register mounted persistent Prefab identity before Scene eager dependency preparation");
+        const auto published_prefab = resources.Load<PrefabAssetDocument>(prefab_record._guid);
+        Check(published_prefab.IsResolved(), "persistent Scene Prefab dependency loads through the unified pipeline");
         AssetLoadContext load;
         load._resource_mgr = &resources;
-        load._asset_path = save._asset_path;
+        load._record = &prefab_record;
+        load._storage = &resources.Storage();
         load._system_path = save._system_path;
-        auto loaded = handler.Load(load);
+        auto loaded = Test::LoadFixtureCandidate(handler, load);
         Check(bool(loaded), "production Prefab Load");
         Scene other("Other", false);
-        const auto other_entity = PrefabSystem::Instantiate(other, *loaded->As<PrefabAssetDocument>())._root;
+        const auto other_entity = PrefabSystem::Instantiate(other, *std::dynamic_pointer_cast<PrefabAssetDocument>(loaded._object).get())._root;
         Check(other_entity != kInvalidEntity, "loaded prefab instantiate");
         SameConfig(RigidOf(scene, instance), RigidOf(other, other_entity));
         SameConfig(ColliderOf(scene, instance), ColliderOf(other, other_entity));
@@ -462,12 +495,14 @@ namespace
         Check(Read<SceneTagComponentDocument>("{\"_name\":\"legacy\"}")._prefab_entity.IsEmpty(),
               "Legacy tag without Prefab identity must retain the empty default");
         Check(prefab->_entities[0]._entity._tag_component._prefab_entity.IsEmpty(), "Prefab definition must not capture source instance membership");
-        Asset scene_asset(Guid::Generate(), Scene::StaticType(), StringView("project://prefab-instance.almap"));
-        scene_asset._p_obj = scene_ref;
+        AssetLoadResult scene_asset;
+        scene_asset._document_guid = Guid::Generate();
+        scene_asset._object = scene_ref;
+        scene_asset._name = scene_ref->Name();
         SaveScene(resources, scene_asset, root / "prefab-instance.almap");
         auto loaded_scene_asset = LoadScene(resources, root / "prefab-instance.almap");
         Check(bool(loaded_scene_asset), "Load persisted Prefab instance Scene");
-        auto &loaded_scene = *loaded_scene_asset->As<Scene>();
+        auto &loaded_scene = *std::dynamic_pointer_cast<Scene>(loaded_scene_asset._object).get();
         const auto loaded_entity = loaded_scene.FindEntity(scene_guid);
         Check(loaded_entity != kInvalidEntity && loaded_scene.GetRegister().GetComponent<TagComponent>(loaded_entity)->_prefab_entity == local_guid,
               "Scene load lost independent Prefab local identity");
@@ -480,10 +515,10 @@ namespace
               RigidOf(loaded_scene, loaded_entity)._mass == 2, "Revert after actual Scene reload");
         RigidOf(loaded_scene, loaded_entity)._mass = 11;
         Check(PrefabSystem::RecordPropertyOverride(loaded_scene, loaded_entity, CRigidBody::StaticTypeName(), "_mass"), "Record persisted mass override");
-        SaveScene(resources, *loaded_scene_asset, root / "prefab-instance-override.almap");
+        SaveScene(resources, loaded_scene_asset, root / "prefab-instance-override.almap");
         auto second_scene_asset = LoadScene(resources, root / "prefab-instance-override.almap");
         Check(bool(second_scene_asset), "Reload persisted Prefab override");
-        auto &second_scene = *second_scene_asset->As<Scene>();
+        auto &second_scene = *std::dynamic_pointer_cast<Scene>(second_scene_asset._object).get();
         const auto second_entity = second_scene.FindEntity(scene_guid);
         Check(second_entity != kInvalidEntity && RigidOf(second_scene, second_entity)._mass == 11 &&
               second_scene.PrefabInstances().size() == 1 && second_scene.PrefabInstances()[0]._overrides.size() == 1,
@@ -496,23 +531,22 @@ namespace
     }
     void PrefabComponentRestoration(ResourceMgr &resources)
     {
-        const Guid first_material_guid = Guid::Generate();
-        const Guid second_material_guid = Guid::Generate();
-        const Guid skeleton_mesh_guid = Guid::Generate();
+        Guid first_material_guid = Guid::Generate();
+        Guid second_material_guid = Guid::Generate();
+        Guid skeleton_mesh_guid = Guid::Generate();
         const auto first_material = MakeRef<Render::Material>(nullptr, "First Prefab material");
         const auto second_material = MakeRef<Render::Material>(nullptr, "Second Prefab material");
         const auto mesh = MakeRef<Render::SkeletonMesh>("Prefab restoration mesh");
-        auto register_fixture = [&](const Guid &guid, const String &path, const Ref<Object> &object)
+        auto register_fixture = [&](Guid &guid, const String &path, const Ref<Object> &object)
         {
-            auto asset = MakeScope<Asset>(guid, object->GetType(), path);
-            asset->_p_obj = object;
-            Asset *registered = resources.RegisterAsset(std::move(asset));
-            Check(registered != nullptr, "register in-memory Prefab asset");
-            return registered;
+            const auto registered = resources.Authoring().Create(path, object);
+            Check(registered._success, "register in-memory Prefab asset");
+            guid = registered._guid;
+            return guid;
         };
-        Asset *first_material_asset = register_fixture(first_material_guid, "project://prefab-test/first.alasset", first_material);
-        Asset *second_material_asset = register_fixture(second_material_guid, "project://prefab-test/second.alasset", second_material);
-        Asset *mesh_asset = register_fixture(skeleton_mesh_guid, "project://prefab-test/mesh.alasset", mesh);
+        const Guid first_material_asset = register_fixture(first_material_guid, "project://prefab-test/first.alasset", first_material);
+        const Guid second_material_asset = register_fixture(second_material_guid, "project://prefab-test/second.alasset", second_material);
+        const Guid mesh_asset = register_fixture(skeleton_mesh_guid, "project://prefab-test/mesh.alasset", mesh);
 
         Scene scene("Prefab component restoration", false);
         PrefabAssetDocument prefab;
@@ -584,9 +618,9 @@ namespace
                   registry.GetComponent<CSkeletonMesh>(instance) == nullptr &&
                   registry.GetComponent<CCamera>(instance) != nullptr,
               "Prefab Refresh removes only components no longer present in document");
-        for (Asset *asset : {first_material_asset, second_material_asset, mesh_asset})
+        for (const Guid &asset : {first_material_asset, second_material_asset, mesh_asset})
         {
-            resources.UnRegisterAsset(asset);
+            resources.Unregister(asset);
         }
     }
     void Clones(Physics3DRuntime &runtime)
@@ -737,6 +771,8 @@ int main(int argc, char **argv)
     ProjectManager::Init();
     TimeMgr::Init();
     TimeMgr::Get().Initialize();
+    Enum::InitTypeInfo();
+    Core::ThreadPool::Init(4u, "AssetSmokeBackground");
     int result = 0;
     const String selected = argc > 1 ? argv[1] : "all";
     try
@@ -745,11 +781,19 @@ int main(int argc, char **argv)
         auto &project = ProjectManager::Get().CurrentProject();
         std::filesystem::create_directories(root / "Engine");
         std::filesystem::create_directories(root / "Editor");
-        ResourceMgr::ConfigEngineResRoot((root / "Engine").wstring());
-        ResourceMgr::ConfigEditorResRoot((root / "Editor").wstring());
-        ResourceMgr::ConfigProject(&project);
+        ResourceMgrInitConfig resource_config;
+        resource_config._engine_root = root / "Engine";
+        resource_config._editor_root = root / "Editor";
+        resource_config._project_root = project.RootDirectory();
+        resource_config._project_asset_root = project.AssetDirectory();
+        resource_config._project_library_root = project.LibraryDirectory();
+        resource_config._project_database_path = resource_config._project_library_root / "AssetDatabase.json";
+        resource_config._cache_root = resource_config._project_library_root;
+        resource_config._mount_project = true;
+        resource_config._cpu_only = true;
+        resource_config._validate_builtin_roots = false;
         ResourceMgr resources;
-        Check(resources.Initialize(true) == 0, "isolated CPU ResourceMgr Initialize");
+        Check(resources.Initialize(resource_config) == 0, "isolated CPU ResourceMgr Initialize");
         Physics3DRuntime runtime;
         Require(runtime.Initialize());
         auto run = [&](const char *name, const std::function<void()> &test)
@@ -781,6 +825,7 @@ int main(int argc, char **argv)
         result = 1;
     }
     ProjectManager::Shutdown();
+    Core::ThreadPool::Shutdown();
     TimeMgr::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();

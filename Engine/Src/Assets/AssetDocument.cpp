@@ -221,7 +221,7 @@ namespace Ailu
         component._p_mesh.reset();
         if (resources && !component._mesh_guid.IsEmpty())
         {
-            resources->Load<Render::SkeletonMesh>(component._mesh_guid);
+            resources->LoadSnapshot<Render::SkeletonMesh>(component._mesh_guid);
             component._p_mesh = resources->GetRef<Render::SkeletonMesh>(component._mesh_guid);
         }
         component._transformed_aabbs.resize(component._p_mesh ? component._p_mesh->SubmeshCount() + 1u : 0u);
@@ -237,11 +237,19 @@ namespace Ailu
             Ref<Render::Material> material;
             if (resources && !guid.IsEmpty())
             {
-                resources->Load<Render::Material>(guid);
+                resources->LoadSnapshot<Render::Material>(guid);
                 material = resources->GetRef<Render::Material>(guid);
             }
-            if (!material && component._p_mesh && slot <= std::numeric_limits<u16>::max())
-                material = resources->GetEmbeddedMaterial(component._p_mesh.get(), static_cast<u16>(slot));
+            if (!material && resources && component._p_mesh && slot <= std::numeric_limits<u16>::max())
+            {
+                const auto &imported = component._p_mesh->GetCacheMaterials();
+                const auto source = std::find_if(imported.begin(), imported.end(), [slot](const auto &entry) { return entry._slot == slot; });
+                if (source != imported.end())
+                {
+                    const Guid child_guid(std::format("{}:EmbeddedMaterial:{}", component._mesh_guid.ToString(), Render::GetImportedMaterialLocalId(*source)));
+                    material = resources->GetRef<Render::Material>(child_guid);
+                }
+            }
             if (!material && resources)
                 LOG_WARNING("Load material slot {} failed for mesh {}", slot, component._p_mesh ? component._p_mesh->Name() : String("null"));
             component._p_mats.emplace_back(std::move(material));

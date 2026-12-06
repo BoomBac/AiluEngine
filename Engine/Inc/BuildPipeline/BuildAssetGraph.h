@@ -1,27 +1,12 @@
 #pragma once
 
-#include "Assets/AssetCommon.h"
+#include "Assets/AssetReferences.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Script/ScriptDeclarations.h"
 
 namespace Ailu::Build
 {
-    enum class EBuildReferenceKind : u8
-    {
-        kRuntimeRequired,
-        kBuildInput,
-        kOptionalRuntime,
-    };
-
-    struct AILU_API BuildAssetReference
-    {
-        Guid _guid = Guid::EmptyGuid();
-        Guid _owner_guid = Guid::EmptyGuid();
-        EBuildReferenceKind _kind = EBuildReferenceKind::kRuntimeRequired;
-        String _origin_field;
-    };
-
     struct AILU_API BuildEmbeddedMaterial
     {
         Guid _guid = Guid::EmptyGuid();
@@ -38,7 +23,7 @@ namespace Ailu::Build
         String _type;
         WString _logical_path;
         bool _package_required = true;
-        Vector<BuildAssetReference> _references;
+        Vector<AssetReference> _references;
         Vector<WString> _build_inputs;
         Vector<Guid> _sub_asset_guids;
         Vector<BuildEmbeddedMaterial> _embedded_materials;

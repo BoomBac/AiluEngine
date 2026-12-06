@@ -3,7 +3,6 @@
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Application.h"
-#include "Assets/Asset.h"
 #include "Framework/Parser/AssetParser.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "Render/Renderer.h"

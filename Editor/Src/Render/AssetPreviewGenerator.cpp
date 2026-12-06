@@ -49,8 +49,11 @@ namespace Ailu
                 for (const auto &[property_id, texture]: material->BoundTextures())
                 {
                     (void) property_id;
-                    if (texture != nullptr && !texture->IsReady())
+                    auto *bound_texture = texture.get();
+                    if (bound_texture != nullptr && !bound_texture->IsReady())
+                    {
                         return false;
+                    }
                 }
                 return true;
             }
@@ -173,7 +176,8 @@ namespace Ailu
         }
         bool AssetPreviewGenerator::GeneratorSpriteSnapshot(u16 w, u16 h, Render::Sprite *sprite, Ref<Render::RenderTexture> &target)
         {
-            if (!sprite || !sprite->_texture)
+            const auto texture_snapshot = sprite ? sprite->Texture() : nullptr;
+            if (!sprite || !texture_snapshot)
             {
                 LOG_ERROR("Invalid sprite or sprite texture for snapshot generation.");
                 return false;
@@ -190,7 +194,7 @@ namespace Ailu
             }
 
             // 贴图/shader 变体还没就绪就先不出图，等调用方稍后重试（原因见 GeneratorMeshSnapshot）
-            if (!sprite->_texture->IsReady())
+            if (!texture_snapshot->IsReady())
                 return false;
 
             // Build sprite render data matching the runtime rendering path
@@ -200,7 +204,8 @@ namespace Ailu
             render_data._color = Colors::kWhite;
             render_data._size = sprite->GetRenderSize();
             render_data._pivot = sprite->_pivot;
-            render_data._texture = sprite->_texture.get();
+            render_data._texture = texture_snapshot.get();
+            render_data._texture_snapshot = texture_snapshot;
             render_data._material = nullptr;       // use default sprite material
             render_data._blend_mode = ESpriteBlendMode::kAlpha;
 

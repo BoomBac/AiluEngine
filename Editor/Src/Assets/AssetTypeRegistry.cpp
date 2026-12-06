@@ -2,7 +2,7 @@
 
 #include "Widgets/AssetBrowserOperations.h"
 
-#include "Assets/Asset.h"
+#include "Assets/AssetDatabase.h"
 #include "Animation/BlendSpace.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/2D/Sprite.h"
@@ -37,71 +37,46 @@ namespace Ailu
                 return result;
             }
 
-            AssetPreviewResult GenerateMeshPreview(Asset *asset, Ref<Render::RenderTexture> &target)
+            AssetPreviewResult GenerateMeshPreview(const Ref<Object> &object, Ref<Render::RenderTexture> &target)
             {
-                if (asset == nullptr)
-                    return {};
-
-                if (asset->_p_obj == nullptr)
-                {
-                    if (asset->_asset_type == Render::SkeletonMesh::StaticType())
-                        ResourceMgr::Get().Load<Render::SkeletonMesh>(asset->_asset_path);
-                    else
-                        ResourceMgr::Get().Load<Render::Mesh>(asset->_asset_path);
-                }
-
-                auto mesh = asset->As<Render::Mesh>();
-                if (mesh == nullptr)
+                auto mesh = std::dynamic_pointer_cast<Render::Mesh>(object);
+                if (!mesh)
                     return {};
 
                 const bool is_ready = AssetPreviewGenerator::GeneratorMeshSnapshot(
-                        AssetPreviewGenerator::kDynamicPreviewSize, AssetPreviewGenerator::kDynamicPreviewSize, mesh, target);
+                        AssetPreviewGenerator::kDynamicPreviewSize, AssetPreviewGenerator::kDynamicPreviewSize, mesh.get(), target);
                 return FinishPreview(target, is_ready);
             }
 
-            AssetPreviewResult GenerateSpritePreview(Asset *asset, Ref<Render::RenderTexture> &target)
+            AssetPreviewResult GenerateSpritePreview(const Ref<Object> &object, Ref<Render::RenderTexture> &target)
             {
-                if (asset == nullptr)
-                    return {};
-
-                if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<Render::Sprite>(asset->_asset_path);
-
-                auto sprite = asset->As<Render::Sprite>();
-                if (sprite == nullptr)
+                auto sprite = std::dynamic_pointer_cast<Render::Sprite>(object);
+                if (!sprite)
                     return {};
 
                 const bool is_ready = AssetPreviewGenerator::GeneratorSpriteSnapshot(
-                        AssetPreviewGenerator::kDynamicPreviewSize, AssetPreviewGenerator::kDynamicPreviewSize, sprite, target);
+                        AssetPreviewGenerator::kDynamicPreviewSize, AssetPreviewGenerator::kDynamicPreviewSize, sprite.get(), target);
                 return FinishPreview(target, is_ready);
             }
 
-            AssetPreviewResult GenerateMaterialPreview(Asset *asset, Ref<Render::RenderTexture> &target)
+            AssetPreviewResult GenerateMaterialPreview(const Ref<Object> &object, Ref<Render::RenderTexture> &target)
             {
-                if (asset == nullptr)
-                    return {};
-
-                if (asset->_p_obj == nullptr)
-                    ResourceMgr::Get().Load<Render::Material>(asset->_asset_path);
-
-                auto material = asset->As<Render::Material>();
-                if (material == nullptr)
+                auto material = std::dynamic_pointer_cast<Render::Material>(object);
+                if (!material)
                     return {};
 
                 const bool is_ready = AssetPreviewGenerator::GeneratorMaterialSnapshot(
-                        AssetPreviewGenerator::kDynamicPreviewSize, AssetPreviewGenerator::kDynamicPreviewSize, material, target);
+                        AssetPreviewGenerator::kDynamicPreviewSize, AssetPreviewGenerator::kDynamicPreviewSize, material.get(), target);
                 return FinishPreview(target, is_ready);
             }
 
-            AssetPreviewResult GetTexturePreview(Asset *asset, Ref<Render::RenderTexture> &target)
+            AssetPreviewResult GetTexturePreview(const Ref<Object> &object, Ref<Render::RenderTexture> &target)
             {
                 (void) target;
-                if (asset == nullptr)
+                auto texture = std::dynamic_pointer_cast<Render::Texture2D>(object);
+                if (!texture)
                     return {};
 
-                auto texture = asset->AsRef<Render::Texture2D>();
-                if (texture == nullptr)
-                    texture = ResourceMgr::Get().Load<Render::Texture2D>(asset->_asset_path);
                 AssetPreviewResult result;
                 // 贴图本身不需要渲染，等它上传完自己就显示了，无需重试
                 result._texture = texture == nullptr ? nullptr : std::static_pointer_cast<Render::Texture>(texture);
@@ -204,29 +179,22 @@ namespace Ailu
             return _creators;
         }
 
-        Render::Texture *AssetTypeRegistry::GetIcon(Asset *asset)
-        {
-            if (asset == nullptr || asset->_asset_type == nullptr)
-                return GetStaticIcon(nullptr);
-
-            if (_preview_providers.find(asset->_asset_type) == _preview_providers.end())
-                return GetStaticIcon(asset->_asset_type);
-
-            if (auto cache_it = _preview_cache.find(asset); cache_it != _preview_cache.end() && cache_it->second != nullptr)
-                return cache_it->second.get();
-
-            // 预览生成会同步提交命令缓冲，不能在 UI 构建（RenderPass 录制中）期间做，
-            // 否则拿到的是一张空贴图（黑图标）。这里只登记，真正的生成在 BeginFrame 里做；
-            // 生成成功后会抬高版本号，AssetBrowser 据此重建 item 换成真预览。
-            _pending_previews.try_emplace(asset, PendingPreview{nullptr, kPreviewRetryDelayFrames, nullptr, nullptr});
-            return GetStaticIcon(asset->_asset_type);
-        }
-
         Render::Texture *AssetTypeRegistry::GetIcon(const Guid &guid, const Type *type, const Ref<Object> &object)
         {
-            if (guid.IsEmpty() || type == nullptr || object == nullptr)
+            if (guid.IsEmpty() || type == nullptr)
                 return GetStaticIcon(type);
 
+            const u64 revision = ResourceMgr::Get().GetAssetHandle<Object>(guid).GetRevision();
+            if (_preview_revisions[guid] != revision)
+            {
+                if (auto it = _sub_asset_preview_cache.find(guid); it != _sub_asset_preview_cache.end())
+                {
+                    RetirePreview(it->second);
+                    _sub_asset_preview_cache.erase(it);
+                }
+                _pending_sub_previews.erase(guid);
+                _preview_revisions[guid] = revision;
+            }
             if (auto cache_it = _sub_asset_preview_cache.find(guid); cache_it != _sub_asset_preview_cache.end() &&
                 cache_it->second != nullptr)
                 return cache_it->second.get();
@@ -234,22 +202,18 @@ namespace Ailu
             if (_preview_providers.find(type) == _preview_providers.end())
                 return GetStaticIcon(type);
 
-            // 同 GetIcon(Asset*)：不在 UI 构建期间渲染，登记后先返回静态图标
+            // 不在 UI 构建期间渲染；按 GUID 和发布版本登记请求，先返回类型图标。
             if (_pending_sub_previews.find(guid) == _pending_sub_previews.end())
             {
                 PendingPreview pending;
                 pending._frames_to_wait = kPreviewRetryDelayFrames;
                 pending._object = object;
                 pending._type = type;
+                pending._revision = revision;
                 _pending_sub_previews.emplace(guid, std::move(pending));
             }
 
             return GetStaticIcon(type);
-        }
-
-        Render::Texture *AssetTypeRegistry::GetTypeIcon(Asset *asset)
-        {
-            return GetStaticIcon(asset == nullptr ? nullptr : asset->_asset_type);
         }
 
         Render::Texture *AssetTypeRegistry::GetTypeIcon(const Type *type)
@@ -273,8 +237,7 @@ namespace Ailu
 
         void AssetTypeRegistry::ClearProjectPreviews()
         {
-            _preview_cache.clear();
-            _pending_previews.clear();
+            _preview_revisions.clear();
             _pending_sub_previews.clear();
             _sub_asset_preview_cache.clear();
             for (auto &retired : _retired_previews)
@@ -283,58 +246,12 @@ namespace Ailu
             ++_preview_revision;
         }
 
-        void AssetTypeRegistry::CachePreview(Asset *asset, const Ref<Render::Texture> &preview)
-        {
-            if (asset == nullptr || preview == nullptr)
-                return;
-            auto cache_it = _preview_cache.find(asset);
-            if (cache_it != _preview_cache.end() && cache_it->second != preview)
-                RetirePreview(cache_it->second);
-            _preview_cache[asset] = preview;
-        }
-
         // 预览生成统一放在这里（每帧 UI 构建之前、RenderPass 之外）：输入资源（贴图/顶点缓冲
         // /shader 变体）是异步就绪的，没就绪就下一帧再来；生成成功的一律进缓存并抬高版本号，
         // AssetBrowser 据此重建一次 item 换上真预览（UI 永远不会拿到还没渲染过的空贴图）。
         void AssetTypeRegistry::RetryPendingPreviews()
         {
             bool any_generated = false;
-
-            for (auto it = _pending_previews.begin(); it != _pending_previews.end();)
-            {
-                Asset *asset = it->first;
-                PendingPreview &pending = it->second;
-                if (pending._frames_to_wait > 0u)
-                {
-                    --pending._frames_to_wait;
-                    ++it;
-                    continue;
-                }
-
-                auto provider_it = (asset != nullptr && asset->_asset_type != nullptr)
-                                           ? _preview_providers.find(asset->_asset_type)
-                                           : _preview_providers.end();
-                if (provider_it == _preview_providers.end())
-                {
-                    it = _pending_previews.erase(it);
-                    continue;
-                }
-
-                AssetPreviewResult result = provider_it->second(asset, pending._target);
-                if (result._texture != nullptr)
-                {
-                    CachePreview(asset, result._texture);
-                    any_generated = true;
-                    it = _pending_previews.erase(it);
-                    continue;
-                }
-                if (result._needs_retry)
-                {
-                    ++it;
-                    continue;
-                }
-                it = _pending_previews.erase(it);
-            }
 
             for (auto it = _pending_sub_previews.begin(); it != _pending_sub_previews.end();)
             {
@@ -346,6 +263,13 @@ namespace Ailu
                     continue;
                 }
 
+                if (ResourceMgr::Get().GetAssetHandle<Object>(it->first).GetRevision() != pending._revision)
+                {
+                    it = _pending_sub_previews.erase(it);
+                    continue;
+                }
+                if (!pending._object)
+                    pending._object = ResourceMgr::Get().Load(it->first.IsEmpty() ? String{} : ResourceMgr::Get().GuidToAssetPath(it->first), nullptr, pending._type);
                 const Type *type = pending._type;
                 auto provider_it = (pending._object != nullptr && type != nullptr)
                                            ? _preview_providers.find(type)
@@ -356,9 +280,7 @@ namespace Ailu
                     continue;
                 }
 
-                Asset preview_asset(type, "");
-                preview_asset._p_obj = pending._object;
-                AssetPreviewResult result = provider_it->second(&preview_asset, pending._target);
+                AssetPreviewResult result = provider_it->second(pending._object, pending._target);
                 if (result._texture != nullptr)
                 {
                     auto cache_it = _sub_asset_preview_cache.find(it->first);
@@ -397,7 +319,7 @@ namespace Ailu
                 _icon_cache[cache_type] = nullptr;
                 return nullptr;
             }
-            Ref<Render::Texture2D> icon = ResourceMgr::Get().Load<Render::Texture2D>(icon_path);
+            Ref<Render::Texture2D> icon = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(icon_path);
             _icon_cache[cache_type] = icon;
             return icon.get();
         }

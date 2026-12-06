@@ -16,7 +16,6 @@
 #include "Framework/Common/StackTrace.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Assets/ScriptAsset.h"
-#include "Assets/Asset.h"
 #include "Input/InputActionAsset.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
@@ -237,11 +236,9 @@ namespace Ailu
         {
             if (script_asset == Guid::EmptyGuid())
                 return std::nullopt;
-            const String &asset_path = ResourceMgr::Get().GuidToAssetPath(script_asset);
-            Asset *asset = asset_path.empty() ? nullptr : ResourceMgr::Get().GetAsset(asset_path);
-            if (asset != nullptr && asset->As<ScriptAsset>() != nullptr)
-                return ResolveScriptPath(asset->As<ScriptAsset>()->SourceFile());
-            Ref<ScriptAsset> loaded_asset = ResourceMgr::Get().Load<ScriptAsset>(script_asset);
+            if (const auto asset = ResourceMgr::Get().GetRef<ScriptAsset>(script_asset))
+                return ResolveScriptPath(asset->SourceFile());
+            Ref<ScriptAsset> loaded_asset = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script_asset);
             return loaded_asset == nullptr ? std::nullopt : ResolveScriptPath(loaded_asset->SourceFile());
         }
 
