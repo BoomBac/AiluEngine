@@ -7,6 +7,7 @@
 #include "Assets/WidgetAsset.h"
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/PackageManifest.h"
+#include "BuildPipeline/RuntimeSuite.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
@@ -40,6 +41,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -77,6 +79,83 @@ namespace
     {
         if (!condition)
             throw std::runtime_error(message);
+    }
+
+    bool PathWithin(const fs::path &path, const fs::path &root)
+    {
+        const WString prefix = root.generic_wstring() + L"/";
+        const WString value = path.generic_wstring();
+        return value.size() > prefix.size() && _wcsnicmp(value.c_str(), prefix.c_str(), prefix.size()) == 0;
+    }
+
+    void RequireNoReparse(const fs::path &path)
+    {
+        for (auto current = path; !current.empty();)
+        {
+            const DWORD attributes = GetFileAttributesW(current.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES)
+            {
+                const DWORD error = GetLastError();
+                Require(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND, "inspect fixture path attributes");
+            }
+            else
+            {
+                Require((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0u, "fixture paths cannot traverse reparse points");
+            }
+            const auto parent = current.parent_path();
+            if (parent == current)
+            {
+                break;
+            }
+            current = parent;
+        }
+    }
+
+    void ValidateFixturePaths(fs::path &artifact_root, fs::path &suite_root, bool verify, Build::RuntimeSuite &suite)
+    {
+        Require(artifact_root.is_absolute() && suite_root.is_absolute(), "explicit absolute output and runtime-suite paths are required");
+        artifact_root = artifact_root.lexically_normal();
+        suite_root = suite_root.lexically_normal();
+        RequireNoReparse(artifact_root);
+        RequireNoReparse(suite_root);
+        artifact_root = fs::weakly_canonical(artifact_root);
+        suite_root = fs::canonical(suite_root);
+        const fs::path task_root = L"F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204";
+        Require(PathWithin(artifact_root, task_root / "native-ui") || PathWithin(artifact_root, task_root / "integration-shared"),
+                "output must be a task-local run directory in this suite");
+        Require(_wcsicmp(artifact_root.c_str(), suite_root.c_str()) != 0 &&
+                    !PathWithin(artifact_root, suite_root) && !PathWithin(suite_root, artifact_root), "runtime suite and output cannot overlap");
+        Require(verify ? fs::is_directory(artifact_root) : !fs::exists(artifact_root), "verify requires an existing run; package requires a fresh run");
+        String error;
+        const bool loaded = Build::RuntimeSuiteReader::Load((suite_root / "RuntimeSuite.json").wstring(), suite, error);
+        Require(loaded, error.c_str());
+        RequireNoReparse(suite_root / "EngineConfig.json");
+        Require(fs::is_regular_file(suite_root / "EngineConfig.json"), "official runtime suite EngineConfig is required");
+    }
+
+    void CopyRuntimeSuite(const fs::path &source, const fs::path &destination, const Build::RuntimeSuite &expected)
+    {
+        const String config_hash = Build::RuntimeSuiteReader::Sha256File((source / "EngineConfig.json").wstring());
+        Require(!config_hash.empty(), "hash official suite EngineConfig");
+        for (const auto &file : expected._files)
+        {
+            const auto relative = fs::u8path(file._path);
+            RequireNoReparse(source / relative);
+            fs::create_directories((destination / relative).parent_path());
+            fs::copy_file(source / relative, destination / relative);
+        }
+        fs::copy_file(source / "RuntimeSuite.json", destination / "RuntimeSuite.json");
+        fs::copy_file(source / "EngineConfig.json", destination / "EngineConfig.json");
+        Build::RuntimeSuite copied, original;
+        String error;
+        const bool copied_valid = Build::RuntimeSuiteReader::Load((destination / "RuntimeSuite.json").wstring(), copied, error);
+        Require(copied_valid, error.c_str());
+        const bool original_valid = Build::RuntimeSuiteReader::Load((source / "RuntimeSuite.json").wstring(), original, error);
+        Require(original_valid, error.c_str());
+        Require(copied._suite_id == expected._suite_id && original._suite_id == expected._suite_id, "runtime suite copy keeps exact provenance");
+        Require(Build::RuntimeSuiteReader::Sha256File((source / "EngineConfig.json").wstring()) == config_hash &&
+                    Build::RuntimeSuiteReader::Sha256File((destination / "EngineConfig.json").wstring()) == config_hash,
+                "runtime suite EngineConfig copy is byte exact");
     }
 
     void WriteTextFile(const fs::path &path, const std::string &text)
@@ -287,7 +366,9 @@ function HUDController:bind_if_ready()
         return false
     end
     self:refresh()
-    self.pause_menu = ui.create_widget("project://Widgets/PauseMenu.alasset")
+    -- Deliberately dynamic legacy warn-profile fixture: additionalAssets must supply this menu.
+    local menu_path = "project://Widgets/PauseMenu.alasset"
+    self.pause_menu = ui.create_widget(menu_path)
     if self.pause_menu:is_valid() then
         self.pause_menu:set_blocking(true)
         self.pause_menu:show(false)
@@ -577,17 +658,20 @@ return HUDController
         return summary;
     }
     int RunChildStage(const wchar_t *exe_path, const wchar_t *mode_flag, const fs::path &artifact_root, bool no_image_capture,
-                      bool preserve_editor_fixture)
+                      bool preserve_editor_fixture, const fs::path &runtime_suite)
     {
         WString cmd = L"\"" + WString(exe_path) + L"\" " + mode_flag + L" \"" + artifact_root.wstring() + L"\"";
+        cmd += L" --runtime-suite \"" + runtime_suite.wstring() + L"\"";
         if (no_image_capture)
             cmd += L" --no-image-capture";
         if (preserve_editor_fixture && WString(mode_flag) == L"--package")
             cmd += L" --preserve-editor-fixture";
         STARTUPINFOW si{};
         si.cb = sizeof(si);
+        si.dwFlags |= STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
         PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
             return 1;
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD exit_code = 1;
@@ -601,7 +685,8 @@ return HUDController
 int wmain(int argc, wchar_t **argv)
 {
     WString mode = L"--all";
-    fs::path artifact_root;
+    fs::path artifact_root, runtime_suite_root;
+    Build::RuntimeSuite runtime_suite;
     bool no_image_capture = false;
     bool preserve_editor_fixture = false;
     Vector<WString> arguments;
@@ -611,30 +696,46 @@ int wmain(int argc, wchar_t **argv)
             no_image_capture = true;
         else if (WString(argv[index]) == L"--preserve-editor-fixture")
             preserve_editor_fixture = true;
+        else if (WString(argv[index]) == L"--runtime-suite")
+        {
+            if (++index >= argc || !runtime_suite_root.empty())
+            {
+                return 2;
+            }
+            runtime_suite_root = fs::path(argv[index]);
+        }
         else
             arguments.emplace_back(argv[index]);
     }
-    if (arguments.size() >= 2u && (arguments[0] == L"--package" || arguments[0] == L"--verify"))
+    if (arguments.size() == 2u && (arguments[0] == L"--package" || arguments[0] == L"--verify"))
     {
         mode = arguments[0];
-        artifact_root = fs::absolute(fs::path(arguments[1]));
+        artifact_root = fs::path(arguments[1]);
     }
-    else if (!arguments.empty())
+    else if (arguments.size() == 1u)
     {
-        artifact_root = fs::absolute(fs::path(arguments[0]));
+        artifact_root = fs::path(arguments[0]);
     }
     else
     {
-        artifact_root = fs::temp_directory_path() / ("AiluGameUIM4Acceptance_" +
-            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        return 2;
+    }
+    try
+    {
+        ValidateFixturePaths(artifact_root, runtime_suite_root, mode == L"--verify", runtime_suite);
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Invalid M4 fixture input: " << error.what() << '\n';
+        return 2;
     }
 
     if (mode == L"--all")
     {
-        const int pkg_res = RunChildStage(argv[0], L"--package", artifact_root, no_image_capture, preserve_editor_fixture);
+        const int pkg_res = RunChildStage(argv[0], L"--package", artifact_root, no_image_capture, preserve_editor_fixture, runtime_suite_root);
         if (pkg_res != 0)
             return pkg_res;
-        return RunChildStage(argv[0], L"--verify", artifact_root, no_image_capture, false);
+        return RunChildStage(argv[0], L"--verify", artifact_root, no_image_capture, false, runtime_suite_root);
     }
 
     const fs::path source_project = artifact_root / "SourceProject";
@@ -649,8 +750,6 @@ int wmain(int argc, wchar_t **argv)
 
     if (mode == L"--package")
     {
-        std::error_code ec;
-        fs::remove_all(artifact_root, ec);
         fs::create_directories(source_project);
         fs::create_directories(staging_bin);
         fs::create_directories(package_out);
@@ -689,9 +788,8 @@ int wmain(int argc, wchar_t **argv)
                 CreateSourceProjectFixture(source_project, engine_res_root);
             }
             Trace(trace_path, "source fixture created");
-            WriteTextFile(staging_bin / "Player.exe", "player-stub");
-            WriteTextFile(staging_bin / "Engine_d.dll", "engine-stub");
-            WriteTextFile(staging_bin / "EngineConfig.json", "{}\n");
+            CopyRuntimeSuite(runtime_suite_root, staging_bin, runtime_suite);
+            Trace(trace_path, "validated and copied exact official runtime suite");
 
             // 1. Negative test: PauseMenu missing from additionalAssets must omit it from manifest_v1.
             WriteBuildProfiles(source_project, false);
@@ -699,7 +797,7 @@ int wmain(int argc, wchar_t **argv)
             missing_req._project_file_path = (source_project / "GameUIM4.ailuproject").wstring();
             missing_req._profile_name = "windows_development";
             missing_req._engine_asset_root = engine_res_root.wstring();
-            missing_req._player_path = (staging_bin / "Player.exe").wstring();
+            missing_req._player_path = (staging_bin / fs::u8path(runtime_suite._player_path)).wstring();
             missing_req._engine_config_path = (staging_bin / "EngineConfig.json").wstring();
             missing_req._output_directory = package_out.wstring();
             missing_req._build_id = "missing_menu";
@@ -710,6 +808,12 @@ int wmain(int argc, wchar_t **argv)
                     std::cerr << "[PackageDiag] " << d._code << ": " << d._message << '\n';
             }
             Require(missing_pkg._success, "build without additionalAssets still builds static closure");
+            const auto dynamic_warning = [](const Build::BuildDiagnostic &diagnostic)
+            {
+                return diagnostic._code == "DYNAMIC_REF_NOT_DECLARED" && diagnostic._severity == Build::EBuildDiagnosticSeverity::kWarning;
+            };
+            Require(std::any_of(missing_pkg._diagnostics.begin(), missing_pkg._diagnostics.end(), dynamic_warning),
+                    "legacy dynamic menu fixture explicitly reports warn-policy unresolved resource");
             Build::PackageManifest missing_manifest;
             String manifest_err;
             Require(Build::PackageManifestReader::Load(missing_pkg._manifest_path,
@@ -731,6 +835,8 @@ int wmain(int argc, wchar_t **argv)
                     std::cerr << "[PackageDiag] " << d._code << ": " << d._message << '\n';
             }
             Require(cooked_pkg._success, "cooked M4 package build succeeds");
+            Require(std::any_of(cooked_pkg._diagnostics.begin(), cooked_pkg._diagnostics.end(), dynamic_warning),
+                    "additionalAssets supplements the dynamic menu but does not claim a closed script");
             const fs::path cooked_data_dir = fs::path(cooked_pkg._package_path) / "Data";
 
             Build::PackageManifest cooked_manifest;
@@ -771,7 +877,15 @@ int wmain(int argc, wchar_t **argv)
                 Trace(trace_path, "preserved source fixture in EditorSourceFixture for separate Editor image validation");
             }
             // 3. Delete SourceProject/Assets completely before booting packaged runtime!
-            fs::remove_all(source_project / "Assets");
+            const auto source_assets = source_project / "Assets";
+            RequireNoReparse(source_assets);
+            Require(fs::is_directory(source_assets) && PathWithin(fs::canonical(source_assets), artifact_root),
+                    "source Assets deletion stays inside the validated fresh run without reparse points");
+            for (const auto &entry : fs::recursive_directory_iterator(source_assets))
+            {
+                RequireNoReparse(entry.path());
+            }
+            fs::remove_all(source_assets);
             Require(!fs::exists(source_project / "Assets"), "source Assets directory deleted before packaged run");
             Trace(trace_path, "package stage complete");
         }
