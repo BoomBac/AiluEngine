@@ -1,0 +1,27 @@
+diff --git a/Jolt/Physics/Character/CharacterVirtual.cpp b/Jolt/Physics/Character/CharacterVirtual.cpp
+index 8b7644e..23643bc 100644
+--- a/Jolt/Physics/Character/CharacterVirtual.cpp
++++ b/Jolt/Physics/Character/CharacterVirtual.cpp
+@@ -1604,2 +1604,3 @@ bool CharacterVirtual::CanWalkStairs(Vec3Arg inLinearVelocity) const
+-			&& c.mSurfaceNormal.Dot(horizontal_velocity - c.mLinearVelocity) < 0.0f // Pushing into the contact
+-			&& IsSlopeTooSteep(c.mSurfaceNormal)) // Slope too steep
++			&& !c.mIsSensorB
++			&& c.mContactNormal.Dot(horizontal_velocity - c.mLinearVelocity) < 0.0f // Pushing into the contact
++			&& IsSlopeTooSteep(c.mContactNormal)) // Slope too steep
+@@ -1644,3 +1645,4 @@ bool CharacterVirtual::WalkStairs(float inDeltaTime, Vec3Arg inStepUp, Vec3Arg i
+-			&& c.mSurfaceNormal.Dot(character_velocity - c.mLinearVelocity) < 0.0f // Pushing into the contact
+-			&& IsSlopeTooSteep(c.mSurfaceNormal)) // Slope too steep
+-			steep_slope_normals.push_back(c.mSurfaceNormal);
++			&& !c.mIsSensorB
++			&& c.mContactNormal.Dot(character_velocity - c.mLinearVelocity) < 0.0f // Pushing into the contact
++			&& IsSlopeTooSteep(c.mContactNormal)) // Slope too steep
++			steep_slope_normals.push_back(c.mContactNormal);
+@@ -1857,2 +1859,3 @@ void CharacterVirtual::ExtendedUpdate(float inDeltaTime, Vec3Arg inGravity, cons
+-						&& c.mSurfaceNormal.Dot(desired_velocity - c.mLinearVelocity) < 0.0f // Pushing into the contact
+-						&& IsSlopeTooSteep(c.mSurfaceNormal)) // Slope too steep
++						&& !c.mIsSensorB
++						&& c.mContactNormal.Dot(desired_velocity - c.mLinearVelocity) < 0.0f // Pushing into the contact
++						&& IsSlopeTooSteep(c.mContactNormal)) // Slope too steep
+@@ -1861 +1864 @@ void CharacterVirtual::ExtendedUpdate(float inDeltaTime, Vec3Arg inGravity, cons
+-						Vec3 test = c.mSurfaceNormal.Dot(mUp) * mUp - c.mSurfaceNormal;
++						Vec3 test = c.mContactNormal.Dot(mUp) * mUp - c.mContactNormal;

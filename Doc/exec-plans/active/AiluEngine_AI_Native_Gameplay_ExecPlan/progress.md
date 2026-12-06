@@ -28,6 +28,12 @@ Evidence C/controlled-defects45-01/independent-audit.json and C/blind-agent-01/c
 Current PauseMenu differs from pre-defect bytes by valid blind UI repair; no false claim of complete29-byte restoration for blind6.
 S4-M2 stays NOT_PASS; Physics/full cold all-case/Cook/Player/finalbuild remain pending.
 
+SDK experiment AUTHORIZED by user explicit reply after review of R/s4-m2-sdk-stair-proposal-20261206-01/README.md.
+Readonly shared e77/source5737 remains untouched. Task-private linked SDKdfcf8237 derives4ce1944 (3stair branches actual contact normal)
+and explicit3sensor exclusions from static owner review. Root Jolt.cmake accepts only clean original or exact experimental revision, records actual
+revision on target and isolates its binarydir. Managed preset bytes stay unchanged; only task cache source override changes. Experimental provider
+is NOT_BUILT/NOT_RUN and is not a final SDK promotion. TemporaryWorld logs/diagnostic exception deferral must be removed before final builds.
+
 ## Progress / Gates
 
 | Gate | Current state | Actual checkpoint / evidence |
