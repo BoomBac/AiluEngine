@@ -411,3 +411,9 @@ Evidence for the optional provider is revision- and binary-scoped: original allo
 fixed yaw variants, nearby/moving/stationary sensors and contact-proof boundaries retain their independent oracles. This is not an upstream
 Jolt fix certification or an automatic promotion of the default provider. A consumer choosing the original provider retains its known
 sharp-Box stair-classification limitation; the optional task-private validation must not be reported as original-provider PASS.
+
+A Lua Character reference's `is_valid()` proves live Scene/Entity/component ownership, not that the World has synchronized native state.
+`character_state` propagates an unavailable observation error rather than silently synchronizing. Ordinary Player initialization can run
+script `on_create` during a zero-delta Scene Update before the first fixed Synchronize. Creation-only UI telemetry can use the entity's
+existing numeric Transform; it must not label that value grounded/contact proof. Movement and contact predicates still require real native
+synchronization/completed updates. A failed `on_create` callback is not automatically retried merely because its instance is already cached.

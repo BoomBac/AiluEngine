@@ -78,10 +78,20 @@ combat-sandbox/
 ### Validation / Acceptance Criteria (S4-M2)
 
 - [x] 固定需求和 acceptance/oracle 已锁定，资产合法；新 Agent 使用公开接口独立生成场景与真实资产，未修改引擎源码/内部格式。 证据：C/oracle-lock-v1.json、License.txt、soldier-feasibility-01、game-authoring-02及ordinary-skinning-repaired-02。此项不包含其余行为/Player门禁。
-- [ ] Physics/Animation/UI 及 Cross/Lifecycle 断言均 PASS，所有事件与 UI frame/step receipt 对应，真实 capture 视觉验收通过。
+- [x] Physics/Animation/UI 及 Cross/Lifecycle 断言均 PASS，所有事件与 UI frame/step receipt 对应，真实 capture 视觉验收通过。
 - [x] 六类缺陷各有失败证据、诊断、原始内容修复 diff、相同 oracle 下通过证据；至少一轮冷启动 Agent 自主诊断修复成功。 Scoped evidence: C/fixed-remaining-and-defects-02、controlled-defects45-01、blind-agent-01/cold-repair-01。历史诊断FAIL和每批binary context分别保留；不表示其余S4门禁PASS。
-- [ ] 独立新进程 reload 回放及隔离 Cook/Player 实际运行通过；无隐含源资产/Editor 依赖，相关旧 2D E2E 和领域 regression 通过。
-- [ ] 最终 build-debug PASS；集成报告完整列出所有必需检查实际状态、artifact paths、版本、限制，不把 NOT_RUN 或 USER_SKIPPED 作为 PASS。
+- [x] 独立新进程 reload 回放及隔离 Cook/Player 实际运行通过；无隐含源资产/Editor 依赖，相关旧 2D E2E 和领域 regression 通过。
+- [x] 最终 build-debug PASS；集成报告完整列出所有必需检查实际状态、artifact paths、版本、限制，不把 NOT_RUN 或 USER_SKIPPED 作为 PASS。
+
+### Final accepted scope · 2026-12-06
+
+**PASS_TASK_PRIVATE_PROVIDER**, evidence and limitations: [S4-M2 final report](integration-reviews/S4-M2.md) and
+[capability matrix](capability-matrix.md). User-authorized isolated Jolt dfcf is the tested provider; original/default e77 remains unchanged and is not
+certified by this result. All original numeric/geometry/velocity/height thresholds remain. Main game uses strict resource closure with shader
+compatibility; actual official hidden Player03 is separate from static Verify and the legacy cooked-UI native harness. AI image review is complete
+for the declared checkpoints; human manual/all-frame temporal/performance certification is not claimed. Reload acceptance covers initial100 only.
+Authoring02 remains historically INCOMPLETE; later public repairs, final fresh/cold and actual delivery are independently recorded, not relabeled.
+No default SDK promotion is required for or implied by this scoped experiment acceptance. The maintainer archival confirmation below remains pending.
 
 ## Outcomes / Documentation / Resume Protocol
 

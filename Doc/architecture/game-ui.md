@@ -197,6 +197,10 @@ its own normal, hover, pressed and keyboard-focus visuals. Unspecified states co
   `additionalAssets` and source `Assets/` removed), Lua `HUDController.lua` + `PauseMenu` runtime/focus/error diagnostics,
   500-iteration create/destroy, blocking open/close and scene enter/exit stress loops, and `1920x1080` `kOnDemand` vs
   every-frame performance baselines.
+  It requires an absolute `--runtime-suite` directory, validates/copies the real suite and configuration, and refuses reused/out-of-task output
+  roots. The deliberately dynamic String menu path retains the missing-additionalAssets negative; literal/typed static dependencies are collected
+  normally. Child stages use hidden startup. Performance metadata, historical image filenames and actual capture dimensions are separate facts;
+  the native packaged harness is separate from official Player execution.
 - `Test/GameUIInputScalingSmoke.cpp` covers the resolution matrix (`1280x720` to `3440x1440` and `800x600`), scaler
   presets, DPI invariance (`1.0`/`1.5`/`2.0`), Editor GameView sub-rect routing/pass-through, blocking input context
   shielding, mouse capture cancellation, keyboard navigation, UIManager popup focus restoration, and simulated
@@ -212,3 +216,14 @@ ScriptInstance tracks owned lists/tweens even on a borrowed Scene HUD. Reload/de
 Presentation fade/translate/scale uses existing UIAnimationSystem real-time clock and actual handles, cancel/restart, with no separate clock/group-opacity promise. Presentation transforms update geometry observation tokens; a stale ui.interact layout_revision rejects without applying input. Gameplay pause does not pause the UI clock.
 Manual GameplayRunSession advances drain the existing ScriptSystem queue at the guarded step safe point, then recheck active run_instance and actual Scene. Domain assertions/captures associate completed-step/run_instance with actual readback frame; layout readiness frame is a separate clock.
 Focused native/Lua/scoped NoLua and public MCP repair workflows cover these contracts. Domain Cook/official Player evidence is separate from static Verify and from joint gameplay integration; generated ScriptUI output comes from normal AHT.
+
+## Native keyboard focus in a game HUD
+
+A nonblocking Scene HUD does not automatically create a keyboard navigation scope. Game scripts can choose an initial native target with
+`hud:focus("Attack")`; `ScriptUIHud::Focus` resolves the live Widget generation and a focusable named element. Blocking menus choose their
+first navigable element. When destroying a menu, the game can explicitly return focus to its HUD opener, for example `hud:focus("Pause")`.
+Native Player Tab/Enter events then use the ordinary GameUI navigation/Submit path and real Button callbacks, without Editor/MCP APIs.
+
+Native mouse button UI events currently resolve the accurate platform cursor position, while MouseMoved carries message coordinates.
+Posting background button messages alone therefore does not prove a pointer hit at their lParam coordinates. A keyboard acceptance run
+must report keyboard Submit, not a strict pointer receipt; foreground physical-pointer behavior and semantic `ui.interact` are separate evidence.
