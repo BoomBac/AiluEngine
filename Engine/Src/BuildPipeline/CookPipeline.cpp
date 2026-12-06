@@ -332,7 +332,9 @@ namespace Ailu::Build
                 if (!LoadCookDocument(document_path, mesh_document))
                     return false;
                 MeshImportSetting setting = mesh_document._import_setting;
-                setting._import_flag |= MeshImportSetting::kImportFlagMesh;
+                // Mesh cooking consumes geometry/bind pose; serialized animation documents have their own cooker.
+                setting._import_flag = static_cast<u8>((setting._import_flag | MeshImportSetting::kImportFlagMesh) &
+                                                       ~MeshImportSetting::kImportFlagAnimation);
                 setting._mesh_name = mesh_document._inner_file_name;
                 if (!mesh_document._skeleton.IsEmpty())
                     setting._skeleton = mesh_document._skeleton;

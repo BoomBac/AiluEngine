@@ -508,6 +508,11 @@ as compatibility aliases, while the owner-local GUID is canonical for new refere
 material slots and no embedded manifest is accepted with a Development warning and rejected under strict or Release policy;
 this prevents an incomplete CPU closure from being reported as complete.
 
+Mesh Cook uses a local copy of authored import settings, enables Mesh and clears Animation before parsing FBX. Mesh parsing still builds
+the skeleton/bind pose needed by skinned geometry. Animation documents are cooked separately from serialized tracks; cooking a Mesh does
+not publish raw FBX clips into the caller's global AnimationClipLibrary or clear the caller's retained clips. Authored import settings and
+normal Editor import behavior remain unchanged.
+
 ## Packaged shader metadata and artifacts
 
 Formal package production also consumes the explicit paired runtime suite described in [build-identity](build-identity.md).

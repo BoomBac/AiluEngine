@@ -39,6 +39,16 @@ Actual strict20-node Collect PASS after public-only typedWidget declarations;6in
 OriginalDYNAMIC_REF_NOT_DECLARED and CLI default-report crash3221225477 retained; source6c540c9c keeps logger alive through final report,
 existing CLI regression plus legacy-provenance/defaultreport case PASS. No strict/warn policy relaxation.
 
+### Current final-runtime / Cook checkpoint (supersedes pending entries above)
+
+Logs-free private-SDK source751c65fa: Editor/Native/AiluBuild/package_player Debug PASS49.827s, paired suite80da9e9f;
+fresh affected CPU6720/134/25+CLI PASS. No temporary stair logging remains. Final all-five Editor/newprocess and actual Player still NOT_RUN.
+Terrain coordination is user-authorized; actual M4 owner now reports native complete/no further native launch, wrapper remains authoritative.
+Game Cook02/03 really completed28assets/308files but AiluBuild then exited C0000005; overall FAIL retained. Crash03 stack shows raw FBX
+clips retained in AnimationClipLibrary until DLL CRT teardown; no explicit Allocator::Shutdown was called. Tool1f4be56d only adds existing
+CrashHandler. Shared Cook fix now clears Animation only in local Mesh parser settings, preserving skeleton/bindpose and caller library.
+New targeted library/typed-skin oracle and actual fresh no-cache CLI Cook/natural exit remain required; no global Clear workaround.
+
 ## Progress / Gates
 
 | Gate | Current state | Actual checkpoint / evidence |
