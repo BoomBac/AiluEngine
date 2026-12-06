@@ -238,10 +238,11 @@ namespace
         summary << std::setprecision(9) << "{\"tolerance_m\":0.08,\"expected_y\":0.2,\"cases\":[";
         bool all_passed = true;
         bool first_case = true;
-        for (uint32_t case_index = 0; case_index < 3; ++case_index)
+        for (uint32_t case_index = 0; case_index < 4; ++case_index)
         {
             const float speed = case_index == 1 ? 2.0f : 1.0f;
             const bool nearby_sensor = case_index == 2;
+            const bool native_yaw = case_index == 3;
             Fixture fixture(runtime);
             fixture.Box(1, {0, -0.5f, 0}, {10, 0.5f, 8});
             fixture.Box(2, {1.5f, 0.1f, 2}, {0.5f, 0.1f, 0.6f});
@@ -267,10 +268,13 @@ namespace
             description._jump_speed = 5;
             Physics3DCharacterHandle character;
             Require(fixture._world.CreateCharacter(description, character), "Low-step actual character configuration");
-            const char *file_name = nearby_sensor ? "low-step-speed1-nearby-sensor.csv" : (speed == 1 ? "low-step-speed1.csv" : "low-step-speed2.csv");
+            const char *file_name =
+                    native_yaw ? "low-step-speed1-native-yaw.csv"
+                               : (nearby_sensor ? "low-step-speed1-nearby-sensor.csv" : (speed == 1 ? "low-step-speed1.csv" : "low-step-speed2.csv"));
             std::ofstream rows(output / file_name);
-            rows << "step,intent_x,intent_z,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,normal_x,normal_y,normal_z,support_entity,blocked,contacts_available,contacts_"
-                    "truncated,trigger_count,sensor6,updates\n";
+            rows << "step,native_yaw,intent_x,intent_z,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,"
+                    "normal_x,normal_y,normal_z,support_entity,blocked,contacts_available,contacts_truncated,"
+                    "trigger_count,sensor6,updates,rotation_x,rotation_y,rotation_z,rotation_w\n";
             rows << std::setprecision(9);
             auto previous = fixture.Read(character);
             Physics3DCharacterSnapshot approach;
@@ -279,6 +283,14 @@ namespace
             bool sensor_stair_seen = false;
             for (uint32_t step = 1; step <= 150; ++step)
             {
+                if (native_yaw && (step == 31 || step == 91))
+                {
+                    auto pose = previous._description._pose;
+                    // Same signed yaw/quaternion as Lua math.atan(-facing_x, -facing_z), preserving the current native origin.
+                    const double yaw = step == 31 ? std::atan2(-0.0, -1.0) : std::atan2(-1.0, -0.0);
+                    pose._rotation = Quaternion(0, static_cast<float>(std::sin(yaw * 0.5)), 0, static_cast<float>(std::cos(yaw * 0.5)));
+                    Require(fixture._world.TeleportCharacter(character, pose), "Actual System default clear-velocity yaw teleport at fixed31/91");
+                }
                 const Vector3f intent = step <= 30 ? Vector3f(0) : (step <= 90 ? Vector3f(0, 0, 2) : Vector3f(speed, 0, 0));
                 fixture.Tick(character, intent);
                 const auto current = fixture.Read(character);
@@ -286,11 +298,13 @@ namespace
                 const auto delta = position - previous._description._pose._position;
                 const auto &velocity = current._velocity;
                 const bool sensor_overlap = std::find(current._trigger_entities.begin(), current._trigger_entities.end(), 6) != current._trigger_entities.end();
-                rows << step << ',' << intent.x << ',' << intent.z << ',' << position.x << ',' << position.y << ',' << position.z << ',' << delta.x << ','
-                     << delta.y << ',' << delta.z << ',' << velocity.x << ',' << velocity.y << ',' << velocity.z << ','
+                rows << step << ',' << native_yaw << ',' << intent.x << ',' << intent.z << ',' << position.x << ',' << position.y << ',' << position.z << ','
+                     << delta.x << ',' << delta.y << ',' << delta.z << ',' << velocity.x << ',' << velocity.y << ',' << velocity.z << ','
                      << static_cast<uint32_t>(current._ground_state) << ',' << current._ground_normal.x << ',' << current._ground_normal.y << ','
                      << current._ground_normal.z << ',' << current._support_entity << ',' << current._blocked << ',' << current._contacts_available << ','
-                     << current._contacts_truncated << ',' << current._trigger_entities.size() << ',' << sensor_overlap << ',' << current._updates << '\n';
+                     << current._contacts_truncated << ',' << current._trigger_entities.size() << ',' << sensor_overlap << ',' << current._updates << ','
+                     << current._description._pose._rotation.x << ',' << current._description._pose._rotation.y << ',' << current._description._pose._rotation.z
+                     << ',' << current._description._pose._rotation.w << '\n';
                 sensor_seen |= sensor_overlap;
                 sensor_stair_seen |= sensor_overlap && step > 90 && position.y > 0.02f && position.x < 1;
                 complete &= current._contacts_available && !current._contacts_truncated && current._updates == step;
@@ -307,13 +321,13 @@ namespace
             const bool passed = baseline && complete && std::abs(position.x - speed) <= 0.08f && std::abs(position.y - 0.2f) <= 0.08f &&
                                 std::abs(position.z - 2) <= 0.08f && previous.IsGrounded() && previous._support_entity == 2 && sensor_seen == nearby_sensor &&
                                 sensor_stair_seen == nearby_sensor;
-            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"nearby_sensor\":" << (nearby_sensor ? "true" : "false")
-                    << ",\"sensor_seen\":" << (sensor_seen ? "true" : "false") << ",\"sensor_stair_seen\":" << (sensor_stair_seen ? "true" : "false")
-                    << ",\"expected_x\":" << speed << ",\"x\":" << position.x << ",\"y\":" << position.y << ",\"z\":" << position.z
-                    << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y << ",\"support\":" << previous._support_entity
-                    << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false") << ",\"blocked\":" << (previous._blocked ? "true" : "false")
-                    << ",\"approach_baseline\":" << (baseline ? "true" : "false") << ",\"complete\":" << (complete ? "true" : "false")
-                    << ",\"passed\":" << (passed ? "true" : "false") << '}';
+            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"native_yaw\":" << (native_yaw ? "true" : "false")
+                    << ",\"nearby_sensor\":" << (nearby_sensor ? "true" : "false") << ",\"sensor_seen\":" << (sensor_seen ? "true" : "false")
+                    << ",\"sensor_stair_seen\":" << (sensor_stair_seen ? "true" : "false") << ",\"expected_x\":" << speed << ",\"x\":" << position.x
+                    << ",\"y\":" << position.y << ",\"z\":" << position.z << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y
+                    << ",\"support\":" << previous._support_entity << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false")
+                    << ",\"blocked\":" << (previous._blocked ? "true" : "false") << ",\"approach_baseline\":" << (baseline ? "true" : "false")
+                    << ",\"complete\":" << (complete ? "true" : "false") << ",\"passed\":" << (passed ? "true" : "false") << '}';
             first_case = false;
             all_passed &= passed;
         }

@@ -97,3 +97,34 @@ read per tick as before, added complete120row CSV and flushed final stdout check
 velocity/highest/ground state/normal/support/grounded/blocked/contact proof/truncation/trigger count/update count. No additional updates or support refresh.
 Only the test helper receives the existing absolute artifact directory. Production4a7c7a28 stays frozen. Root may perform the next necessary narrow
 Native build/run; owner starts no build/native/Editor. Diagnose actual values before changing production again or relaxing any oracle.
+
+## Actual diagnostic values / public discrepancy / yaw-only followup
+
+Integration557c8adb importedf223 diagnostic and built only Native PASS10.717s. Fresh full Native FAIL1324 at the same original allowed-step assertion;
+the initial passive read accounts for the extra check. Actual `stair-diagnostic-native-01/data/legacy-step-low.csv`: final x3.76629472, highest.201683983,
+y~0, vx2, ground OnGround, normal(0,1,0), floor support1, full proof,120updates. Thus height>.15 passes and x>3.8 fails. Actual loss is concentrated at
+steps37..42 and44..52; e.g. step37dx.007485,38dx.004733,42dx.009011 while vx2; step43dx.033333/y.106797 then continued rounded-edge ascent.
+This establishes real horizontal displacement loss, not missing intent, incomplete contact proof or a fully blocked step. It does not prove which SDK
+contact/stair branch caused that loss, and supports no velocity compensation, tolerance change or SDK parameter change.
+
+Independent041094 focused Native1592 PASS:1m/s x.946473956/y.195881546,2m/s x1.95163965/y.200000122; actual nearby sensor1m/s identical to no sensor.
+But real public041094 `fixed-low-step-repaired-01/low_step-step150.json` remains FAIL x.7740352154/y.1065834761, vx1, LowStep support/full proof.
+The public failure and complete legacy failure remain open; focused PASS does not close either. All C paths use the same task combat-sandbox evidence root.
+
+Static Scene audit: formal041094 and owner System.cpp share blob1a80822b819ffa10a35b28a143ff5d7ce0a0ca0c. Scene.FixedUpdate synchronizes before scripts;
+System.Update synchronizes again. These calls only mutate changed bodies/config or !SamePose characters; ordinary repeated sync itself does not imply
+support pending. Writeback stores actual ECS accepted pose. Identical authored masks/names and unchanged World matrices are no-ops. Repeated Initialize
+with the same runtime/root/Scene does not restage owner config. Real Lua writes yaw each moving fixed step, but repeated teleport is not dynamically proven.
+Current Main.almap twoAnimator root_motion_mode=0; AnimationSystem only applies root Transform deltas for kApply. TransformSystem does not modify local
+poses. Actual enemy_overlap reads character_state, not native overlap query. Character state/intent facades do not synchronize; ray/overlap/cast APIs can.
+
+Integration-approved next checkpoint adds only a fourth pure Native World: exact same geometry/config/30idle+60Z2+60X1 as the existing no-yaw case,
+but fixed31 changes yaw to signed180 and fixed91 to-90 through real World::TeleportCharacter(handle,pose), using its default clear_velocity=true exactly
+as the System changed-pose branch. Each call preserves the then-current native position. Quaternion components use the same double atan2/sin/cos result
+converted to float as Lua; CSV records native_yaw and actual native quaternion each step. File `low-step-speed1-native-yaw.csv` distinguishes it from
+`low-step-speed1.csv`; summary labels NativeYaw. NoYaw, speed2 and nearby-sensor cases retain their checks. Final x1/y.2/z2±.08 and complete LowStep support
+oracle are identical; all four CSVs/summary close before the aggregate assertion. No production changes or extra updates. NOT_COMPILED / NOT_RUN.
+
+If actual yaw cannot explain the public difference, next proposal is temporary existing-log output only at truly taken mutation/support-refresh branches,
+including Worldepoch/entity/native updates, old/new pose and pending-vs-sensor reason; no new API/clock/queue/global or solver/timing change. Such logs
+would be diagnostics only, never absence/PASS evidence. Do not implement them until Integration approves the exact diagnostic hunks and expected volume.
