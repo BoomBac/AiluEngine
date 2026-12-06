@@ -121,7 +121,7 @@ namespace
         Check(fixture.Read(character).IsGrounded(), "Ceiling jump returns to ground");
         std::cout << "PASS flat_release_jump_ceiling max_y=" << maximum_y << '\n';
     }
-    void WallsStepsAndSlope(Physics3DRuntime &runtime)
+    void WallsStepsAndSlope(Physics3DRuntime &runtime, const fs::path &output)
     {
         {
             Fixture fixture(runtime);
@@ -140,12 +140,35 @@ namespace
             fixture.Box(2, {2, height * 0.5f, 0}, {0.5f, height * 0.5f, 3});
             auto character = fixture.Character();
             float highest = 0;
+            std::ofstream rows(output / (height < 0.3f ? "legacy-step-low.csv" : "legacy-step-high.csv"));
+            rows << "step,x,y,z,dx,dy,dz,vx,vy,vz,highest,ground_state,normal_x,normal_y,normal_z,support_entity,grounded,blocked,contacts_available,"
+                    "contacts_truncated,trigger_count,updates\n";
+            rows << std::setprecision(9);
+            auto previous = fixture.Read(character);
             for (uint32_t step = 0; step < 120; ++step)
             {
                 fixture.Tick(character, {2, 0, 0});
-                highest = std::max(highest, fixture.Read(character)._description._pose._position.y);
+                const auto current = fixture.Read(character);
+                const auto &position = current._description._pose._position;
+                const auto delta = position - previous._description._pose._position;
+                highest = std::max(highest, position.y);
+                rows << step + 1 << ',' << position.x << ',' << position.y << ',' << position.z << ',' << delta.x << ',' << delta.y << ',' << delta.z << ','
+                     << current._velocity.x << ',' << current._velocity.y << ',' << current._velocity.z << ',' << highest << ','
+                     << static_cast<uint32_t>(current._ground_state) << ',' << current._ground_normal.x << ',' << current._ground_normal.y << ','
+                     << current._ground_normal.z << ',' << current._support_entity << ',' << current.IsGrounded() << ',' << current._blocked << ','
+                     << current._contacts_available << ',' << current._contacts_truncated << ',' << current._trigger_entities.size() << ',' << current._updates
+                     << '\n';
+                previous = current;
             }
+            rows.close();
             const auto snapshot = fixture.Read(character);
+            std::cout << std::setprecision(9) << "STAIR_CHECKPOINT height=" << height << " x=" << snapshot._description._pose._position.x
+                      << " y=" << snapshot._description._pose._position.y << " z=" << snapshot._description._pose._position.z << " highest=" << highest
+                      << " vx=" << snapshot._velocity.x << " vy=" << snapshot._velocity.y << " ground_state=" << static_cast<uint32_t>(snapshot._ground_state)
+                      << " normal=" << snapshot._ground_normal.x << ',' << snapshot._ground_normal.y << ',' << snapshot._ground_normal.z
+                      << " support=" << snapshot._support_entity << " grounded=" << snapshot.IsGrounded() << " blocked=" << snapshot._blocked
+                      << " complete=" << snapshot._contacts_available << " truncated=" << snapshot._contacts_truncated << " updates=" << snapshot._updates
+                      << std::endl;
             if (height < 0.3f)
             {
                 Check(snapshot._description._pose._position.x > 3.8f && highest > 0.15f, "Native ExtendedUpdate walks allowed step");
@@ -476,7 +499,7 @@ int main(int argc, char **argv)
         if (!focused)
         {
             FlatJumpAndCeiling(runtime);
-            WallsStepsAndSlope(runtime);
+            WallsStepsAndSlope(runtime, fs::path(argv[1]));
             SensorsLayersAndLifetime(runtime);
         }
         if (mode != "low-step")

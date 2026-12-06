@@ -82,3 +82,18 @@ actual30idle+60Z2+60X timing, retaining the strong step90 x0/y0/z2 prerequisite.
   filter, moving sensor/no-sensor, stationary zero-gravity sensor and full air-proof tests retain their original strong checks.
 - Static diff/ownership/BodyID sequence/30+60+60 timing/CSV column review only. No compile, native run or new PASS. Historical public FAIL remains red.
   The earlier49351dea timing preparation was never run; the correct baseline is1f316f39. This new production candidate is not part of the old M3 approval.
+
+## First combined runtime result / diagnostic followup
+
+Integration formal04109434598fb6e1bf8e0752413f9a4e638078de built Editor/Native/PreviewAdapter/MotionGpu/package_player Debug PASS91.719s.
+Its fresh full Character Native FAILexit1/checks1323 at unchanged `Native ExtendedUpdate walks allowed step`; flat/release/jump/ceiling passed first.
+No new low-step CSV was reached, so the earlier root-cause hypothesis is not yet demonstrated/resolved. Adapter/CharacterScript were NOT_RUN.
+Exact independent evidence: `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/combat-sandbox/combined-cpu-01/`
+`character.stdout.log`, `character.stderr.log`, `receipt.json`; source/binary freeze `combat-sandbox/binary-context-combined-fixes.json`.
+The existing stderr contains only the assertion label, no actual x/highest/support values. Retain this FAIL; do not infer which conjunct failed.
+
+This next owner checkpoint is test-only diagnostics, NOT_COMPILED/NOT_RUN: unchanged legacy step geometry/120ticks/X2 intent/oracle, one post-update
+read per tick as before, added complete120row CSV and flushed final stdout checkpoint before the original assertion. CSV includes actual position/delta/
+velocity/highest/ground state/normal/support/grounded/blocked/contact proof/truncation/trigger count/update count. No additional updates or support refresh.
+Only the test helper receives the existing absolute artifact directory. Production4a7c7a28 stays frozen. Root may perform the next necessary narrow
+Native build/run; owner starts no build/native/Editor. Diagnose actual values before changing production again or relaxing any oracle.
