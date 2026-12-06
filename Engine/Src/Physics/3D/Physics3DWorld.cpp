@@ -270,15 +270,17 @@ namespace Ailu
             uint64_t _generation = 1;
             uint64_t _updates = 0;
             bool _contacts_current = false;
+            bool _support_refresh_pending = true;
             bool _failed = false;
         };
         uint32_t _character_capacity = 64;
         std::vector<CharacterSlot> _characters;// Lazily allocated on first character; bounded slots, no SDK handles in ECS.
-        void InvalidateCharacterContacts()
+        void InvalidateCharacterContacts(bool support_refresh = true)
         {
             for (auto &slot: _characters)
             {
                 slot._contacts_current = false;
+                slot._support_refresh_pending |= support_refresh;
             }
         }
         CharacterSlot *FindCharacter(Physics3DCharacterHandle handle)
@@ -556,7 +558,7 @@ namespace Ailu
         Physics3DTestCheckpoint(4);
 #endif
         const auto errors = _impl->_world->Update(fixed_delta_time, 1, state._scratch.get(), state._jobs.get());
-        _impl->InvalidateCharacterContacts();
+        _impl->InvalidateCharacterContacts(false);// Ordinary stepping invalidates proof, not completed SDK stair-transition support.
         result = _impl->FinishContacts();
         if (!result) return result;
         if (errors != JPH::EPhysicsUpdateError::None || state._scratch->_fallback_count != 0)
@@ -807,6 +809,7 @@ namespace Ailu
                 slot._last_intent = Vector3f(0);
                 slot._updates = 0;
                 slot._contacts_current = true;
+                slot._support_refresh_pending = false;
                 slot._failed = false;
                 slot._character = std::move(candidate);
                 handle = {_impl->_token, slot._generation, index};
@@ -881,13 +884,56 @@ namespace Ailu
             auto &scratch = *_impl->_runtime->_scratch;
             scratch._fallback_count = 0;
             const auto errors_before = Physics3DRuntime::GetSdkErrorCount();
-            // Jolt RefreshContacts reconstructs support even for sensor sides; ExtendedUpdate then treats them as steep slopes.
-            // Only solids seed jump/slope decisions. The real update below still uses the full filter and records native sensor contacts.
-            character.RefreshContacts({}, {}, support_filter, {}, scratch);
-            if (character.GetMaxHitsExceeded() || scratch._fallback_count != 0)
+            bool refresh_support = slot->_support_refresh_pending;
+            if (!refresh_support)
             {
-                slot->_failed = true;
-                return Error(EPhysics3DError::kCapacity, "Character contact refresh exceeded capacity before movement");
+                // FindId compares the full owned BodyID, including its sequence; never resolve an invalid ID to an empty slot.
+                const auto ground_state = character.GetGroundState();
+                const auto ground_id = character.GetGroundBodyID();
+                if (!ground_id.IsInvalid())
+                {
+                    const auto *support = _impl->FindId(ground_id);
+                    if (!support)
+                    {
+                        slot->_failed = true;
+                        return Error(EPhysics3DError::kInvalidState, "Character support body identity is no longer owned");
+                    }
+                    refresh_support = support->_is_trigger;
+                }
+                else if (ground_state != JPH::CharacterBase::EGroundState::InAir)
+                {
+                    slot->_failed = true;
+                    return Error(EPhysics3DError::kInvalidState, "Character support state has no valid owned body identity");
+                }
+                const bool sensor_can_cancel =
+                        ground_state != JPH::CharacterBase::EGroundState::OnGround && ground_state != JPH::CharacterBase::EGroundState::InAir;
+                for (const auto &contact: character.GetActiveContacts())
+                {
+                    const auto *other = contact.mBodyB.IsInvalid() ? nullptr : _impl->FindId(contact.mBodyB);
+                    if (!other)
+                    {
+                        slot->_failed = true;
+                        return Error(EPhysics3DError::kInvalidState, "Character contact body identity is no longer owned");
+                    }
+                    refresh_support |= sensor_can_cancel && other->_is_trigger;
+                }
+            }
+            // Refresh actual edits and sensor-contaminated support, preserving WalkStairs' intentional solid OnGround transition otherwise.
+            // The real ExtendedUpdate still uses the full filter and records native sensor contacts.
+            if (refresh_support)
+            {
+                character.RefreshContacts({}, {}, support_filter, {}, scratch);
+                if (character.GetMaxHitsExceeded() || scratch._fallback_count != 0)
+                {
+                    slot->_failed = true;
+                    return Error(EPhysics3DError::kCapacity, "Character contact refresh exceeded capacity before movement");
+                }
+                if (Physics3DRuntime::GetSdkErrorCount() != errors_before)
+                {
+                    slot->_failed = true;
+                    return Error(EPhysics3DError::kSdk, "SDK reported an error refreshing character support before movement");
+                }
+                slot->_support_refresh_pending = false;
             }
             float vertical = character.GetLinearVelocity().GetY();
             if (character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && vertical < 0.1f)
@@ -951,6 +997,7 @@ namespace Ailu
         }
         slot->_last_intent = Vector3f(0);
         slot->_contacts_current = false;
+        slot->_support_refresh_pending = true;
         return {};// Contacts refresh at the next explicit update; readback must not report the old support in the meantime.
     }
     Physics3DResult Physics3DWorld::ReadCharacterSnapshot(Physics3DCharacterHandle handle, Physics3DCharacterSnapshot &snapshot) const
