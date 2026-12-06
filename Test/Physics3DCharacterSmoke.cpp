@@ -176,6 +176,38 @@ namespace
         }
         std::cout << "PASS wall_slide_steps_and_slope\n";
     }
+    void SupportRefreshBoundaries(Physics3DRuntime &runtime)
+    {
+        Fixture fixture(runtime);
+        auto floor = fixture.Box(1, {0, -0.5f, 0}, {10, 0.5f, 8});
+        const auto character = fixture.Character({0, 0.2f, 0});
+        fixture.Tick(character, Vector3f(0), 30);
+        Check(fixture.Read(character).IsGrounded(), "Support-refresh baseline is actual native floor contact");
+        Require(fixture._world.SetPose(floor, {{0, -3.5f, 0}, {}}), "Move actual supporting geometry away");
+        Check(!fixture.Read(character)._contacts_available, "Geometry edit invalidates proof without advancing");
+        fixture.Tick(character, Vector3f(0));
+        auto snapshot = fixture.Read(character);
+        Check(snapshot._contacts_available && !snapshot._contacts_truncated && !snapshot.IsGrounded() && snapshot._support_entity == 0,
+              "Geometry edit refreshes actual support before the next update");
+        Require(fixture._world.SetPose(floor, {{0, -0.5f, 0}, {}}), "Restore actual supporting geometry");
+        fixture.Tick(character, Vector3f(0), 30);
+        Check(fixture.Read(character).IsGrounded(), "Restored native floor provides real support");
+        Require(fixture._world.DestroyBody(floor), "Retire actual support BodyID");
+        Check(!fixture.Read(character)._contacts_available, "Deleted support cannot retain complete proof");
+        fixture.Tick(character, Vector3f(0));
+        snapshot = fixture.Read(character);
+        Check(snapshot._contacts_available && !snapshot.IsGrounded() && snapshot._support_entity == 0, "Retired support is not dereferenced or reused");
+        floor = fixture.Box(2, {0, -0.5f, 0}, {10, 0.5f, 8});
+        fixture.Tick(character, Vector3f(0), 30);
+        snapshot = fixture.Read(character);
+        Check(snapshot.IsGrounded() && snapshot._support_entity == 2, "Recreated floor has its new owned body identity");
+        Require(fixture._world.TeleportCharacter(character, {{0, 4, 0}, {}}), "Teleport away from restored support");
+        Check(!fixture.Read(character)._contacts_available, "Teleport invalidates support proof immediately");
+        fixture.Tick(character, Vector3f(0));
+        snapshot = fixture.Read(character);
+        Check(snapshot._contacts_available && !snapshot._contacts_truncated && !snapshot.IsGrounded() && snapshot._support_entity == 0,
+              "Teleport refreshes support without inventing grounded or empty incomplete evidence");
+    }
     void LowStepBaseline(Physics3DRuntime &runtime, const fs::path &output)
     {
         // Public CombatSandbox native geometry; no Scene, Lua, Animator, input smoothing or altered stair settings.
@@ -183,14 +215,21 @@ namespace
         summary << std::setprecision(9) << "{\"tolerance_m\":0.08,\"expected_y\":0.2,\"cases\":[";
         bool all_passed = true;
         bool first_case = true;
-        for (const float speed: {1.0f, 2.0f})
+        for (uint32_t case_index = 0; case_index < 3; ++case_index)
         {
+            const float speed = case_index == 1 ? 2.0f : 1.0f;
+            const bool nearby_sensor = case_index == 2;
             Fixture fixture(runtime);
             fixture.Box(1, {0, -0.5f, 0}, {10, 0.5f, 8});
             fixture.Box(2, {1.5f, 0.1f, 2}, {0.5f, 0.1f, 0.6f});
             fixture.Box(3, {4, 1.5f, 0}, {0.25f, 1.5f, 3});
             fixture.Box(4, {0, 0.9f, -2.5f}, {0.5f, 0.9f, 0.5f}, true, 2);
             fixture.Box(5, {1, 0.5f, 0}, {0.5f, 0.5f, 0.5f}, true, 3);
+            if (nearby_sensor)
+            {
+                // Overlaps the capsule's upper portion during the stair transition, outside its supporting volume; no solid response.
+                fixture.Box(6, {1.2f, 1.5f, 2}, {0.6f, 0.2f, 0.6f}, true, 2);
+            }
             Physics3DCharacterDesc description;
             description._pose._position = {0, 0.2f, 0};
             description._user_data = 100;
@@ -205,13 +244,16 @@ namespace
             description._jump_speed = 5;
             Physics3DCharacterHandle character;
             Require(fixture._world.CreateCharacter(description, character), "Low-step actual character configuration");
-            std::ofstream rows(output / (speed == 1 ? "low-step-speed1.csv" : "low-step-speed2.csv"));
+            const char *file_name = nearby_sensor ? "low-step-speed1-nearby-sensor.csv" : (speed == 1 ? "low-step-speed1.csv" : "low-step-speed2.csv");
+            std::ofstream rows(output / file_name);
             rows << "step,intent_x,intent_z,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,normal_x,normal_y,normal_z,support_entity,blocked,contacts_available,contacts_"
-                    "truncated,trigger_count,updates\n";
+                    "truncated,trigger_count,sensor6,updates\n";
             rows << std::setprecision(9);
             auto previous = fixture.Read(character);
             Physics3DCharacterSnapshot approach;
             bool complete = true;
+            bool sensor_seen = false;
+            bool sensor_stair_seen = false;
             for (uint32_t step = 1; step <= 150; ++step)
             {
                 const Vector3f intent = step <= 30 ? Vector3f(0) : (step <= 90 ? Vector3f(0, 0, 2) : Vector3f(speed, 0, 0));
@@ -220,11 +262,14 @@ namespace
                 const auto &position = current._description._pose._position;
                 const auto delta = position - previous._description._pose._position;
                 const auto &velocity = current._velocity;
+                const bool sensor_overlap = std::find(current._trigger_entities.begin(), current._trigger_entities.end(), 6) != current._trigger_entities.end();
                 rows << step << ',' << intent.x << ',' << intent.z << ',' << position.x << ',' << position.y << ',' << position.z << ',' << delta.x << ','
                      << delta.y << ',' << delta.z << ',' << velocity.x << ',' << velocity.y << ',' << velocity.z << ','
                      << static_cast<uint32_t>(current._ground_state) << ',' << current._ground_normal.x << ',' << current._ground_normal.y << ','
                      << current._ground_normal.z << ',' << current._support_entity << ',' << current._blocked << ',' << current._contacts_available << ','
-                     << current._contacts_truncated << ',' << current._trigger_entities.size() << ',' << current._updates << '\n';
+                     << current._contacts_truncated << ',' << current._trigger_entities.size() << ',' << sensor_overlap << ',' << current._updates << '\n';
+                sensor_seen |= sensor_overlap;
+                sensor_stair_seen |= sensor_overlap && step > 90 && position.y > 0.02f && position.x < 1;
                 complete &= current._contacts_available && !current._contacts_truncated && current._updates == step;
                 if (step == 90)
                 {
@@ -237,12 +282,15 @@ namespace
             const auto &position = previous._description._pose._position;
             const bool baseline = std::abs(start.x) <= 0.08f && std::abs(start.y) <= 0.08f && std::abs(start.z - 2) <= 0.08f && approach.IsGrounded();
             const bool passed = baseline && complete && std::abs(position.x - speed) <= 0.08f && std::abs(position.y - 0.2f) <= 0.08f &&
-                                std::abs(position.z - 2) <= 0.08f && previous.IsGrounded() && previous._support_entity == 2;
-            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"expected_x\":" << speed << ",\"x\":" << position.x
-                    << ",\"y\":" << position.y << ",\"z\":" << position.z << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y
-                    << ",\"support\":" << previous._support_entity << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false")
-                    << ",\"blocked\":" << (previous._blocked ? "true" : "false") << ",\"approach_baseline\":" << (baseline ? "true" : "false")
-                    << ",\"complete\":" << (complete ? "true" : "false") << ",\"passed\":" << (passed ? "true" : "false") << '}';
+                                std::abs(position.z - 2) <= 0.08f && previous.IsGrounded() && previous._support_entity == 2 && sensor_seen == nearby_sensor &&
+                                sensor_stair_seen == nearby_sensor;
+            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"nearby_sensor\":" << (nearby_sensor ? "true" : "false")
+                    << ",\"sensor_seen\":" << (sensor_seen ? "true" : "false") << ",\"sensor_stair_seen\":" << (sensor_stair_seen ? "true" : "false")
+                    << ",\"expected_x\":" << speed << ",\"x\":" << position.x << ",\"y\":" << position.y << ",\"z\":" << position.z
+                    << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y << ",\"support\":" << previous._support_entity
+                    << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false") << ",\"blocked\":" << (previous._blocked ? "true" : "false")
+                    << ",\"approach_baseline\":" << (baseline ? "true" : "false") << ",\"complete\":" << (complete ? "true" : "false")
+                    << ",\"passed\":" << (passed ? "true" : "false") << '}';
             first_case = false;
             all_passed &= passed;
         }
@@ -438,6 +486,7 @@ int main(int argc, char **argv)
         if (mode != "air-filter")
         {
             LowStepBaseline(runtime, fs::path(argv[1]));
+            SupportRefreshBoundaries(runtime);
         }
         Check(runtime.GetWorldCount() == 0, "All character Worlds released before runtime shutdown");
         Require(runtime.Shutdown(), "Runtime shutdown");

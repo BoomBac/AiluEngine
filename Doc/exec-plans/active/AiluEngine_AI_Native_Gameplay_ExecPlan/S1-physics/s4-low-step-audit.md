@@ -1,7 +1,7 @@
 # S4 low-step source audit — 2026-12-06 HKT
 
-Scope: narrow owned source audit and reproduction preparation requested by Integration. NOT_COMPILED / NOT_RUN. No production/shared/SDK changes,
-new build, native process or Editor. Existing M3 gate and compiled0d8 binary context retain their original scope.
+Scope: narrow owned source audit, reproduction and subsequently approved World.cpp candidate requested by Integration. NOT_COMPILED / NOT_RUN.
+Production candidate changes only World.cpp; no shared/SDK edits, build, native process or Editor. Existing M3 gate and compiled0d8 binary context retain their original scope.
 
 ## Evidence and exact source
 
@@ -33,17 +33,18 @@ hypothesis, not yet a demonstrated causal trace for the reported plateau. Do not
 Exact actual boxes: floor center(0,-.5,0)/half(10,.5,8), low step(1.5,.1,2)/half(.5,.1,.6), wall(4,1.5,0)/half(.25,1.5,3),
 trigger layer2(0,.9,-2.5)/half(.5,.9,.5), trigger layer3(1,.5,0)/half(.5,.5,.5). Character layer1/maskall, r.3/half.5/centerY.8,
 step.3/slope45/gravity9.81/maxspeed2/jump5. Start feetY.2 is an explicit settling setup; the actual comparison is checked at settled step90 x0/y0/z2.
-Both cases run30zero intent +60Z2 +60X, with X1m/s primary and X2m/s control. Every native update writes position/delta/velocity/ground state/normal/support/
-blocked/contact completeness/truncation/trigger count/update count. Both CSVs and summary are closed before the aggregate strong assertion.
+Primary and speed control run30zero intent +60Z2 +60X, with X1m/s primary and X2m/s control. Every native update writes position/delta/velocity/ground state/normal/support/
+blocked/contact completeness/truncation/trigger count/update count. All three CSVs and summary are closed before the aggregate strong assertion.
 Primary final x1±.08/y.2±.08/z2±.08 and actual LowStep support/grounded/fullproof; control final x2 with the same tolerances and support proof.
-No alternate stepping loop/solver or adjusted SDK parameters. Source-only: there are no new runtime CSVs or results yet.
+The third independent World repeats1m/s with an upper-capsule sensor touching the stair transition; it requires actual sensor6 membership during ascent
+and the same final position/support oracle. No alternate stepping loop/solver or adjusted SDK parameters. Source-only: there are no new runtime CSVs or results yet.
 
 ## Narrow production proposal and next checkpoint
 
 The existing public FAIL is the red evidence; no intermediate test-only build is requested. Once Integration approves the exact production candidate,
 combine the necessary build with S2 and run the focused native comparator plus directly affected regressions before the original public oracle.
 
-Proposed owned-only World.cpp change (not implemented/approved here):
+Owned-only World.cpp change (Integration-approved source candidate, now implemented; NOT_COMPILED / NOT_RUN):
 1. Add CharacterSlot::_support_refresh_pending independently of `_contacts_current`. Initial creation already performs a successful solid-only refresh;
    reset pending=false there, including reused slots. Failed native refresh keeps the existing failure latch/capacity/error path.
 2. Existing actual body create/destroy/SetPose and changed collision-filter invalidation marks both proof stale and pending=true. Character teleport sets
@@ -55,8 +56,9 @@ Proposed owned-only World.cpp change (not implemented/approved here):
    A real solid stair OnGround is preserved even with unrelated sensor contacts. Do not force OnGround, mutate contacts, synthesize velocity or alter SDK.
 4. Actual ExtendedUpdate still controls native end contacts/proof, pose/velocity and trigger membership. Readers remain passive and identity guarded.
 
-Existing World::Step559 invalidates proof every step, so `_contacts_current` cannot be reused as this flag. Guards and exact minimal implementation await
-Integration's static approval. Retain moving sensor/no-sensor and stationary gravity0/zeroXZ air proof, steep-slope/high-step, actual geometry/filter/teleport
+Existing World::Step559 invalidates proof every step, so `_contacts_current` cannot be reused as this flag. These exact guards were approved by Integration
+before implementation; runtime validation is still pending. Retain moving sensor/no-sensor and stationary gravity0/zeroXZ air proof, steep-slope/high-step,
+actual geometry/filter/teleport
 invalidation regressions. If the combined native result does not reproduce/resolve this failure, stop and compare the System/Scene bridge before further
 production changes. No new production or runtime result is claimed; all new validation is NOT_RUN.
 
@@ -64,3 +66,19 @@ production changes. No new production or runtime result is claimed; all new vali
 
 49351dea was NOT_COMPILED/NOT_RUN and mistakenly encoded60idle+30Z2, which would end the approach atz1. The source-only followup corrects it to the
 actual30idle+60Z2+60X timing, retaining the strong step90 x0/y0/z2 prerequisite. That earlier preparation is not a valid reproduction or runtime FAIL.
+
+## Implemented candidate / static validation
+
+- `_support_refresh_pending` is private Impl slot state; create/reuse clears it only after the existing successful solid refresh. Existing structural,
+  changed-filter and body-pose invalidations mark it; ordinary World Step passes false and only invalidates public proof. Character teleport marks it.
+- Before preserving support, noninvalid ground BodyID and all bounded native contact BodyIDs are checked through existing FindId full-index-and-sequence
+  equality; invalid contact IDs or unknown/stale IDs fail closed with the existing failed latch and proof false. No SDK body is accessed through a raw ID.
+  InAir with no ground ID is valid; other native ground states without a valid owned ID are refused. When a real edit is pending, obsolete contacts are
+  refreshed rather than accessed. Actual sensor decisions use the matched owned slot's trigger flag. No new public header/type or CMake change.
+- Existing SDK scratch/capacity failure latch is retained. Refresh SDK diagnostics are checked before advancing and before clearing the pending flag.
+  No SDK state setters, desired-velocity compensation, stair settings, reader changes or unbounded contact/event storage were added.
+- Added native functional boundary checks in the existing target/mode: supporting floor moved away/restored, actual BodyID retirement/recreation and
+  character teleport. Immediate reads must lose proof; the next real update must report the actual air/support/new identity. Existing changed/no-op
+  filter, moving sensor/no-sensor, stationary zero-gravity sensor and full air-proof tests retain their original strong checks.
+- Static diff/ownership/BodyID sequence/30+60+60 timing/CSV column review only. No compile, native run or new PASS. Historical public FAIL remains red.
+  The earlier49351dea timing preparation was never run; the correct baseline is1f316f39. This new production candidate is not part of the old M3 approval.
