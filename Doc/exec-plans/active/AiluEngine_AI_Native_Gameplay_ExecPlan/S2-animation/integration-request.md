@@ -787,3 +787,27 @@ S4 material Undo delivery approved25900199: independent7c6681eb(parent3c3aa5f9),
 Static exacttree/twopostimages/normSHA/formal2041equality PASS; receipts in task s4/material-slots-shared-20261206-01.
 Formal combined Debug63.002s/CPU187PASS is not owner runtime. Owner doesnotbuild/native; regularScene materialvisual/M5 remains Integrationpending.
 OldM3freeze/context/evidence kept; currenttwo commandpostimages explicitly advance for S4 rather than retroactively altering the oldM3claim.
+
+
+## S4-M2 owned Skinning readiness source checkpoint — 2026-12-06
+
+Integration explicitly approved only SkinningSystem.h/cpp readiness/cache fixes, source-only and without intermediate build/native.
+See s4-skinning-readiness-followup.md and task evidence s4/skinning-readiness-audit-20261206-01. Shared Shader/RHI/Renderer/Graph/CommandBuffer remain unchanged.
+Proposed GPU source closure: existing Test/MotionVectorGpuAcceptance.cpp narrow skinning_readiness mode, Engine+d3d12 target already configured; no CMake delta.
+Independent tiny-mesh palette/readback, pending-source retry, unrecorded-schedule retry, CPU/GPU changes, two-view history and unchanged source VB are required;
+Test ownership approval and then actual build/GPU/runtime verification remain pending. New code is NOT_COMPILED/NOT_RUN; formal551a visual FAIL is preserved.
+The selected GPU generation is reserved before Graph to retain Renderer/RT data flow, then only ready dispatch recording commits reusable output/input keys.
+This is not a GPU completion acknowledgement; a concrete need for actual shared packet-result acknowledgement must be raised as a separate IR.
+
+
+### Source-review followup ready; shared main patch for Integration only
+
+Owned Test/AnimationSkinningReadinessFixture.h is the real GPU body. Review-only s4-skinning-readiness-main.patch has3hunks for the existing shared main:
+include, kHiddenCompat initialization only for skinning_readiness, and the narrow mode/normal-cleanup branch. Existing Engine+d3d12 target needs no CMake delta.
+CLI remains MotionVectorGpuAcceptance project.ailuproject output_dir config.json skinning_readiness, launched by wrapper in background only.
+Both shared main and CMake are unchanged in this owner tree; git apply --check passed without application. Integration owns independent shared-only hook release.
+18 finite cases use native deferred HLSL shader/typed publication+restore, a real queue readiness gate, CPU/GPU transitions, unique unrecorded retry,
+independent native position/normal/tangent/history readback, double-view Graph dependencies, original source bytes and independent preview owner.
+Both selected-then-rejected boundaries verify initialized same-frame CPU output and consumer binding versions; graph recording is not GPU completion.
+Production late fallback uses existing Submit+WaitFor; immutable CPU-upload-stamped GPU targets are replaced only when needed within the existing owner.
+No test/private production API or global Shader binding mutation. Everything remains NOT_COMPILED/NOT_RUN until one root-approved affected batch.
