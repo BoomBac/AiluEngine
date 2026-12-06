@@ -3,51 +3,36 @@
 ## Current Milestone
 
 **Integration ACTIVE, 2026-12-06 HKT. S4-M1 PASS_FORMAL_INTEGRATION; S4-M2 ACTIVE / NOT_PASS.**
-S0/all M1/all M2/all M3 PASS; three accepted owner branches and approved shared union are formally merged. Source/BuildIdentity2cde8e3a,
-fullDebug+necessary incremental PASS,18CPU groups, background Session/UI groups, real combined C#MCP/newprocess and lockedM6 all3 PASS.
-Evidence: R/s4-m1-final-review-20261205-01/receipt.json and T/integration-shared/s4-m1-combined-20261205-01. Original dirty/shared bytes,
-managed presets, independent owner contexts and all historical FAIL remain preserved. No domain feature expansion or old private binary
-is treated as formal evidence. Three owners hold their deliveries; Integration now proceeds to the joint Cook/actualPlayer/game E2E.
-Historical STOP and earlier gate snapshots below are superseded by this section. User requires background native acceptance.
+S0/all domain M1/M2/M3 PASS; accepted branches/shared union are formally integrated. Compiled formal source7277c5e5c07b2647cb3bb5433176ce42156e9493;
+private validation has the same source. Final paired Editor/Player suite aeaf36b3d3679eeaebc13c4d72da46a192fb38de1667ee992f76f38aa1de9d69.
+The user requires background native acceptance. Three domain owners hold their deliveries; no duplicate owner or main-tree write.
 
-Current compiled source04109434: necessary5targets build-debug PASS91.719s; AnimationPreview187/0 PASS;
-background GPU readiness18/18cases/378checks PASS, D3D12errors0/naturalexit0/base runtime unchanged. Ordinary Scene native Idle/Attack PNGs
-independently reviewed: both Soldier meshes visible with actual changed punching pose. Scoped addendum is
-R/s4-m2-combined-fixes-20261206-01/s2-gpu-hook-validation-addendum.json. Original capture-driver status-name outerexit1 remains preserved.
-Physics legacy full group remains FAIL: diagnostic557c8adb actualx3.766295/highest.201684 (oldx>3.8 fails, height passes).
-Separate NoYaw focused3cases PASS1592 does not close the game. Actual fresh game low-step FAIL step150x.774035; source301219ce adds
-actual Lua yaw Native fourth World, which reproduces x.774035215/y.106583476 exactly, while original3NoYaw cases remain unchanged PASS.
-NativeYaw mode FAIL1837; no System mutation logs or speculative synchronization changes needed. Physics production stays4a7c7a28.
-Script reload initial-health actual PASS121checks: same run/Scene, borrowedHUD0:1 retained, ownedPause1:1 retired/invalid_handle and1:2 new,
-one post-reload Attack native/query Damage75/UI.75; original Lua and all29Assets exactly restored. Receipt C/script-reload-initial-01/independent-audit.json.
-This used explicit old Editor EXE + diagnostic metadata DLL source-equivalent mixed context557c; no binary-identical041094 claim.
-S2 hook provenance formally merged ccca90ca with no new production delta. Controlled UI4/5 actual72calls/263checks red-green PASS with29Assets exact restoration. Cold fork_none Agent sixth repair PASS52calls,
-37independentoracles;3historical diagnostic failures retained. Only bad PauseMenu visibility changed via publicPatch/save; callback/strictclick,
-paused30step displacement8.2e-8m and restored30stepx2 PASS, allotherUI tree unchanged. Agent Editor/MCP normalexit0/resourcesfree.
-Evidence C/controlled-defects45-01/independent-audit.json and C/blind-agent-01/cold-repair-01/root-independent-review.json.
-Current PauseMenu differs from pre-defect bytes by valid blind UI repair; no false claim of complete29-byte restoration for blind6.
-S4-M2 stays NOT_PASS; Physics/full cold all-case/Cook/Player/finalbuild remain pending.
+Current final evidence (C = F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/combat-sandbox):
 
-SDK experiment AUTHORIZED by user explicit reply after review of R/s4-m2-sdk-stair-proposal-20261206-01/README.md.
-Readonly shared e77/source5737 remains untouched. Task-private linked SDKdfcf8237 derives4ce1944 (3stair branches actual contact normal)
-and explicit3sensor exclusions from static owner review. Root Jolt.cmake accepts only clean original or exact experimental revision, records actual
-revision on target and isolates its binarydir. Managed preset bytes stay unchanged; only task cache source override changes. Experimental provider Debug37ae PASS144.142s; full affected CPU6720/134/25+CLI regression PASS. ActualLuaYaw x.980113/y.199795 under originalx1/y.2+/-.08;
-7yaw/static/sensor invariants PASS. This is a task-private SDK context, not an unqualified upstream SDK upgrade.
-TemporaryWorld logs/stackcopy/extra native probes and diagnostic exception deferral were removed via owner70f8215a; World matches4a exact.
-Necessary final Editor/Native/AiluBuild/package_player batch pending; logs-free CPU/game/cold/Cook/Player NOT_RUN.
-Actual strict20-node Collect PASS after public-only typedWidget declarations;6inputs/zero missing, Assets unchanged. NewLua SHA fda676e0/nativehashd5351eb38b3ea71c.
-OriginalDYNAMIC_REF_NOT_DECLARED and CLI default-report crash3221225477 retained; source6c540c9c keeps logger alive through final report,
-existing CLI regression plus legacy-provenance/defaultreport case PASS. No strict/warn policy relaxation.
+- Necessary Editor/AnimationPreviewAutomationSmoke/AiluBuild/package_player build-debug PASS57.043s. Logs-free affected Physics CPU6720/134/25
+  and CLI at751c65fa retain their exact earlier context; only Cook/test/Tool changed afterward, no claim of identical later DLLs.
+- Final background Editor five locked replays: fresh1071checks/247calls and newprocess1068/246, all PASS; both Editor/MCP naturalexit0,
+  runtime/base restored, sessions absent, Assets byte-identical. Native actual-Lua-yaw lowstep x.980112612/y.199794754/z1.999999404 under original+/-.08.
+  Sixteen native PNGs independently reviewed, no human manual visual certification. C/final-runtime-independent-review-01/receipt.json seals157artifacts.
+- Actual Collect/Cook/Stage and standalone Verify all exit0,20required/28packaged assets/308files,5typed Clip payloads, strict closed Script references,
+  source project+clone unchanged: C/game-delivery-04/report.json. Existing-target fresh-DDC caller-library/typed-skin regression85/0/exit0.
+  Shared local Mesh Cook flag repair d1142f3b and owner fixture78d44cdc->formal7277c5e5; R/s4-m2-cook-lifetime-20261206-01/validation.json.
+- All six controlled defect repairs plus fork_none cold Agent repair remain scoped PASS with historical failures and mixed binary contexts retained.
+  C/final-evidence-review-01/receipt.json independently checks141 assertions/100hashes. Authoring02 historical raw165calls/347checks/2failures differs
+  from its original163/343 receipt and remains INCOMPLETE; final content/replay validation does not rewrite that attempt.
+- Initial-health reload121checks PASS keeps same run/Scene and borrowed HUD, retires owned Pause generation, one actual post-reload damage callback.
+  It does not certify nondefault-health migration. Final script typed Widget locals SHA fda676e0/nativehashd5351eb38b3ea71c entered via public write.
 
-### Current final-runtime / Cook checkpoint (supersedes pending entries above)
+**Remaining:** actual packaged hidden Player native-input attack/health/Win, move/Pause/Resume/Enemy-hit/Lose with task source Assets unavailable,
+normal exit/module audit/source restoration; final capability matrix/report and scoped gate. Player is NOT_RUN; static Verify says runtime:not_run.
 
-Logs-free private-SDK source751c65fa: Editor/Native/AiluBuild/package_player Debug PASS49.827s, paired suite80da9e9f;
-fresh affected CPU6720/134/25+CLI PASS. No temporary stair logging remains. Final all-five Editor/newprocess and actual Player still NOT_RUN.
-Terrain coordination is user-authorized; actual M4 owner now reports native complete/no further native launch, wrapper remains authoritative.
-Game Cook02/03 really completed28assets/308files but AiluBuild then exited C0000005; overall FAIL retained. Crash03 stack shows raw FBX
-clips retained in AnimationClipLibrary until DLL CRT teardown; no explicit Allocator::Shutdown was called. Tool1f4be56d only adds existing
-CrashHandler. Shared Cook fix now clears Animation only in local Mesh parser settings, preserving skeleton/bindpose and caller library.
-New targeted library/typed-skin oracle and actual fresh no-cache CLI Cook/natural exit remain required; no global Clear workaround.
+Provider scope: explicit user-authorized task-private SDK experiment dfcf8237225cd337d3a685dca20da1ec8c93ca27. Original readonly e77 provider remains
+unchanged/default. Clean revision/source-specific binarydir and paired Engine DLLs are checked; managed presets stay exact. Three existing stair
+classification branches use actual contact normals with explicit sensor exclusion. Original geometry/velocity/height/tolerances remain locked.
+Seven yaw/sensor variants and original full allowed/high step/slope/wall/ceiling/air/proof checks pass in this provider only; no upstream/default-provider claim.
+Temporary World logs/stack copies/probes and diagnostic exception deferral were removed, permanent World blob equals4a7c7a28.
+Original sharp-Box/Yaw/legacy FAIL and Cook02/03 successful-finished-JSON followed by C0000005 remain recorded;
+[prior checkpoints and exact binary boundaries](integration-reviews/S4-M2-before-final-runtime.md) are historical, not overwritten PASS.
 
 ## Progress / Gates
 
@@ -72,11 +57,10 @@ New targeted library/typed-skin oracle and actual fresh no-cache CLI Cook/natura
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
-Current: fixed oracle/CC0 source unchanged; ordinary Soldier render and readiness source repair now have formal scoped actual CPU/GPU/PNG proof.
-Four original fixed numerical cases and first3controlled red-green defects retain551a evidence; low-step remains blocked by pureNativeYaw repro.
-Physics owner prepares only a narrow native SDK/call-path diagnosis; Animation/UI remain frozen. No new owner native/build requested.
-Initial-health script reload completed; controlled defects4/5 and cold blind6 completed; all Agent native resources released.
-External Terrain messaging permission question is pending; no external message or process interruption. Wrapper remains resource authority.
+Current: fixed oracle/CC0 source unchanged. Final numerical Editor fresh/cold and actual Cook have passed in the explicit private-provider context.
+Next: run only the prepared actual hidden Player driver against game-delivery-04, preserve source unavailability through normal cleanup,
+inspect native captures, then issue the final scoped gate and capability matrix. No new M1/M2 or unaffected domain matrix.
+Terrain window coordination is user-authorized; actual M4 owner reports no further native launches. Wrapper remains the final resource authority.
 
 ### Historical initial-resume snapshot (superseded)
 

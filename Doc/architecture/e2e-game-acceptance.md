@@ -3,7 +3,7 @@
 ## Purpose
 
 本文档描述 M6 之后长期有效的端到端游戏验收能力：如何用固定 prompt 和固定输入回放，验证 AiluEngine 能从空场景
-构建、保存、运行、观察并修复一个最小 2D 游戏。该能力是 Editor 测试/验收层，不是 Engine 内置的游戏生成器。
+构建、保存、运行、观察并修复固定 2D fixture 与跨 Physics3D/骨骼动画/Game UI 的 3D 游戏。该能力是测试/验收层，不是 Engine 内置的游戏生成器。
 
 ## Fixed fixture
 
@@ -177,3 +177,29 @@ for the ordinary packaged Player. The original four-argument probe keeps windowe
 Application initialization; probe code does not disable render jobs, skinning, input or change the gameplay clock.
 `PlayerDeliverySmoke.PlayerRun(..., graphics_mode="hidden-compat")` selects it and launches without a console window.
 The probe remains entry-point-owned diagnostics; game actions use native window input/game UI, never Editor/MCP APIs inside Player.
+
+## Cross-domain 3D acceptance
+
+A 3D workflow uses the same public authoring, transaction, `gameplay.*`, `physics.*`, `animation.*` and `ui.*` capabilities.
+The fixture owns content and Lua gameplay; Engine does not identify a particular test game. Imported skeletal actions retain their real
+source/license and explicit take selection. Skeletal Clip patch supports events; it does not synthesize joint tracks. BlendSpace motion
+weights are observed from actual Animator evaluation, separately from rendered skinned geometry.
+
+Domain predicates and `physics.query` use the current `status.run_instance`, caller `run_id`, Scene, completed step and revision.
+Each Start produces a new run instance even if the caller reuses `run_id`; a matching caller ID alone cannot authorize an old observation.
+Manual steps include the existing ScriptSystem safe point, so normal script reload drains on the same owner without a second clock.
+Readers reject an in-progress half-step. An incomplete/truncated contact or event observation cannot prove absence; bounded events use
+one earliest-128/drop-new queue. Typed units, complete Entity identities and weak Scene ownership retain the domain contracts.
+
+Controlled defects keep the original oracle and independently preserve red and green evidence. A scripted known repair proves the API;
+a cold Agent repair additionally records the restricted inputs, diagnostic attempts, exact public edits and actual replay result. Neither
+one successful case nor a native capture transport result substitutes for all required behavior, persistence and image checks.
+
+Standalone delivery uses real BuildAssetGraph/AiluBuild, a statically verified paired RuntimeSuite and typed Cook payloads. Process exit is
+part of the result: a successful final JSON event followed by a native crash is FAIL. Actual Player validation runs without Editor/MCP,
+keeps task-owned source Assets unavailable until process cleanup, audits loaded suite modules and consumes the existing Player probe's
+read-only snapshots/events/captures. The probe's gameplay events carry run/PID/frame/entity; Scene association comes from the same live
+process's strict Scene snapshot because the event record itself has no Scene field. Input remains native window input, not probe state injection.
+
+Record Debug build, CPU/GPU numerical checks, native capture completion, independent image review and human visual review separately.
+Provider revisions and binary hashes are part of every result; a task-private SDK experiment is not a default-provider or upstream certification.

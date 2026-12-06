@@ -35,7 +35,8 @@ performs entity validation and invokes user handlers after Dynamic writeback.
 
 The shared pool uses SDK capacities (2048 jobs, 8 barriers), with zero workers; nonzero worker configuration is rejected.
 SDK jobs execute on the calling thread. The locked SDK's thread-start exception path can terminate or leak when OS thread creation
-fails, so internal parallelism is not exposed until that path is separately repaired and validated. The SDK remains unmodified.
+fails, so internal parallelism is not exposed until that path is separately repaired and validated. The default SDK remains unmodified;
+see the explicitly opt-in task-private provider below.
 Step returns after SDK jobs/barriers complete. There is no second accumulator.
 
 ## Coordinates and configuration
@@ -382,7 +383,7 @@ truncation. Lua omits unavailable proof fields rather than returning false. Read
 physics3d.character/move_character/teleport_character/character_state use the existing Script binding owner; AHT's normal workspace
 index emits these manual binding declarations even when reflected Script headers are cached.
 
-Character support preparation refreshes only solid contacts before initial/each movement update. Jolt ExtendedUpdate then uses the
+Character support preparation refreshes only solid contacts at initial creation or when support refresh is required. Jolt ExtendedUpdate uses the
 full filter and retains actual end sensor contacts, including stationary zero-gravity overlap. Sensor sides must not seed its steep
 slope cancellation. Empty support uses engine Entity0; query/hit exclusion sentinels retain their own existing conventions.
 
@@ -392,3 +393,21 @@ is separate from support-refresh-pending: actual geometry/filter edits and telep
 steps preserve Jolt's completed stair-transition support. Sensor-contaminated native support is refreshed without treating unrelated sensor
 contacts as solid stair support. Native full BodyID/sequence ownership is checked before consulting contacts. ExtendedUpdate still produces
 all real end contacts and sensors; no extra simulation loop or reader-side synchronization is introduced.
+
+## Revision-locked optional stair-classification provider
+
+The default readonly Jolt 5.6.0 provider remains `e77f175595e64cb44218cc9d9d56fc365ad0e36a`. A separately authorized task-private experiment
+uses clean revision `dfcf8237225cd337d3a685dca20da1ec8c93ca27`. `Scripts/cmake/Jolt.cmake` accepts only those exact clean Git revisions,
+records the actual revision on the Jolt target and uses a revision-specific build directory for the experiment. Selecting it is an explicit
+`AILU_JOLT_SOURCE_DIR` cache input; it does not edit managed presets, the shared SDK or other tasks' providers.
+
+The source patch is `Scripts/cmake/patches/jolt-5.6.0-stair-contact-normal.patch`. It changes the three existing stair qualification,
+obstacle-normal collection and forward-direction decisions to use actual opposing steep contact normals and explicitly excludes sensors.
+Support/landing normals, step height, geometry, solver count, velocity and acceptance tolerances are unchanged. The original sharp-Box
+closest-face surface normal can select its top face for a genuinely steep edge contact and deny stair eligibility; replacing the capsule
+wrapper or compensating velocity does not establish a general correction for that classification.
+
+Evidence for the optional provider is revision- and binary-scoped: original allowed/high steps, slope/wall/ceiling, actual Lua yaw plus
+fixed yaw variants, nearby/moving/stationary sensors and contact-proof boundaries retain their independent oracles. This is not an upstream
+Jolt fix certification or an automatic promotion of the default provider. A consumer choosing the original provider retains its known
+sharp-Box stair-classification limitation; the optional task-private validation must not be reported as original-provider PASS.
