@@ -4,7 +4,7 @@
 
 ## Current Milestone
 
-- **M4 — AI Terrain Authoring**：**PASS / STOP M4**。2026-12-06全部A1–A8通过；完成文档、恢复、diff及本地checkpoint后停止，不进入M5/M6、不push。
+- **M4 — AI Terrain Authoring**：**PASS / STOP M4**。2026-12-06全部A1–A8通过，文档、恢复、diff及本地checkpoint已完成；接受源码 `e728cf9f742e34593f0ea9522b6e9e437796c852`。本次只整理交接文档，不进入M5/M6、不push。
 - M4起点实际HEAD `0435c1699065df41b92de448628145d72166f690`，M3接受源码仍为祖先；M4唯一产物根 `F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01/`。最终CPU96/M3Undo91/Authoring8297、Debug、实际MCP56次schema、final10/11、独立Agent与plugin恢复全部通过，见m4-validation。
 - M3 — Terrain Authoring & Editor：PASS / STOP，历史证据与binary身份保留。
 - M3实际起点：`b5015f83f45f7d05c1cff4a882cafb5b17597fb1`；接受源码检查点：`bd068a1c715a356d251d71c8493dbb49b70a3a21`，与F根 `m3-final-acceptance.json` 一致。后续文档提交不改变该验收身份。
@@ -175,12 +175,12 @@
 
 ## Blockers
 
-无当前M3验收阻塞。所有历史FAIL/unknown/not-established及原始产物保留于m3-validation与F根；不改写为PASS。生成器尾空格、默认history预算等实际边界按其原范围记录。
+无未解决的M4硬性验收阻塞；M1–M4已PASS，M5/M6未开始。历史FAIL/unknown/not-established及原始产物保留于对应阶段validation与F根，不改写为PASS。M4裸空Scene首帧问题、height_query_vs_collision unsupported等边界见m4-validation；不泛化已验收范围。
 
 ## Next Step
 
-**STOP M3**。本轮实现、A1–A8验收、文档、插件恢复、差异封存与本地检查点已完成；不启动M4，不push，不同步streaming。
-后续必须新的用户授权；先读HANDOFF/README/progress并核对实际HEAD、dirty与本地presets。当前仍指向已封存M3输出，下一阶段须新F根，不能直接构建覆盖。完整插件运行root准备/已恢复记录见HANDOFF。
+**STOP M4**。接受源码 `e728cf9f742e34593f0ea9522b6e9e437796c852`；本次交接整理只更新文档，不构建/运行，不启动M5/M6、不push、不自动同步streaming。
+恢复时先按[RESUME_PROMPT.md](RESUME_PROMPT.md)只读核对实际HEAD、祖先、dirty与证据身份。两个本地preset及AHT/plugin bin仍指向M4封存输出；未来获授权后必须先迁移新阶段F根/TEMP与合规canonical完整plugin运行root，不能直接构建覆盖或跨root运行。恢复hash与真正后台要求见[HANDOFF.md](HANDOFF.md)。
 
 ## Known Follow-ups
 
@@ -196,7 +196,9 @@ M1已完成并通过独立验收：不可变CPU资产、查询/导入/dirty tile
 9项必要native检查全部通过，源码seal无漂移；验收身份、失败历史、精确命令和限制见m1-validation.md及F盘machine receipt。
 M2已实现并通过raster/Jolt同源几何、版本/lifetime、真实Editor拾取/多视图/PlayStop与严格包实际Player验证；详细矩阵见m2-validation。
 旧GpuTerrain仍不启用。M3算法/Recipe/Undo/原生工具已实现，CPU及真实派生门槛通过，A1–A8全部验收通过，已建立本地检查点并STOP M3。
-M4至M6未开始，没有MCP Terrain写操作、GI/RT几何或性能收益声明。
+M4已完成MCP/Recipe/query/capture/validate、权限与持久化验收，接受源码见Current Milestone；实际native08与最后仅构建Editor13身份分别保留。M5/M6未开始，没有GI/RT几何或性能收益声明。
+
+以下M3/M4阶段过程条目保留当时状态，不覆盖当前STOP M4与最终验收结论。
 
 ### M3 measured gates (interim)
 
@@ -383,3 +385,12 @@ M4至M6未开始，没有MCP Terrain写操作、GI/RT几何或性能收益声明
 - Final review kept disabled render/collision check status as not_required instead of labeling it pass. Overall applicable-check aggregation remains explicit; unsupported/pending never imply pass. New CPU-only disabled-consumer fixtures verify no GPU/physics pass is invented.
 - build-status-classification-13 Debug PASS; cpu-registry-06 PASS96. No Editor/Player/native process started, no GPU window taken, no plugin relink. Final built Editor13 identity is separate from actual exercised native-bin-08; old receipt identities remain intact.
 - final-status-classification-provenance.json reconstructs the exact native08 source hash and truth table: only not_required mapping differs, plus whitespace. Ready/failed/stale/pending/unsupported results and Engine/RHI/physics/authoring are unchanged; required native checks are retained under their original binaries, not falsely re-run/reidentified.
+
+
+### M4交接文档与续接提示词整理 — 2026-12-06
+
+- 核对实际HEAD与M4接受源码均为e728cf9f742e34593f0ea9522b6e9e437796c852，M3检查点仍是祖先；初始dirty仅两个隔离preset。
+- 修正README Resume Protocol及本文件Blockers/Next Step/Outcomes遗留的M3当前状态；保留历史失败和逐次阶段记录。
+- HANDOFF补齐接受源码、实际native08、仅编译Editor13/CPU96的身份索引、证据路径、插件恢复与未来新F根隔离清单。
+- RESUME_PROMPT分为可复制的只读核对和另行授权后执行M5；保留真正SW_HIDE后台、owned PID守卫、原生输入分层及STOP阶段边界。
+- 本次仅文档：静态核对链接/路径、Git diff与check；不运行构建/CPU/native，不修改封存产物或验收收据，不授权M5。

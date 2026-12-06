@@ -9,8 +9,32 @@
 
 - 工作树 C:/Users/BoomBac/.codex/worktrees/terrain-m1/AiluEngine，分支codex/terrain-m1。
 - 从实际0435c1699065df41b92de448628145d72166f690继续；M3源码bd068a1c715a356d251d71c8493dbb49b70a3a21及之后交接提交仍保留。
-- M4接受commit见F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01/m4-final-acceptance.json的accepted_commit；HEAD可有后续文档提交，不能reset丢文档。
+- **M4接受源码检查点：`e728cf9f742e34593f0ea9522b6e9e437796c852`**，与F根 `m4-final-acceptance.json` 的 `accepted_commit` 一致。
+- 后续交接文档提交不改变该验收身份；恢复时以实际HEAD继续，不能reset丢文档。两个本地preset是预期dirty，不属于检查点。
 - 原M3 HANDOFF/RESUME_PROMPT已另存本轮baseline，历史Git提交保留。
+
+## 交接入口与证据身份
+
+| 用途 | 入口 / 身份 |
+|---|---|
+| 当前状态和历史过程 | [README.md](README.md)、[progress.md](progress.md)；当前状态优先于历史阶段日志 |
+| 逐项验收与限制 | [m4-validation.md](m4-validation.md)；完整合同 [m4-ai-authoring.md](m4-ai-authoring.md) |
+| 可复制提示词 | [RESUME_PROMPT.md](RESUME_PROMPT.md)：只读核对；另行授权后执行M5 |
+| 接受源码 | `e728cf9f742e34593f0ea9522b6e9e437796c852`；后续docs-only HEAD不是新的native身份 |
+| 实际运行native | `native-bin-08/identity.json`；独立Agent09、final10/11按原收据身份 |
+| 最后编译和CPU | `final-status-only-built-identities.json`：Debug13 / CPU96；Editor13未native运行 |
+| 分类差异证明 | `final-status-classification-provenance.json`；不能把旧native收据重标成Editor13 |
+
+下列证据路径均相对 `F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01/`：
+
+- 总收据：`m4-final-acceptance.json`；源码封存：`sealed-final-source-inputs.json`，1616生产文件无漂移。
+- CPU：`cpu-registry-06/result.json`；Debug：`build-status-classification-13.log`；实际MCP schema：`final-schema-contract-validation.json`。
+- 最终真实后台：`native-author-final-10/`、`native-final-probe-11/`，各自含 `background-window-guard.json`。
+- 独立Agent：`independent-agent-prompt.txt`、`independent-agent-09/task/final-report.json`、
+  `independent-agent-09/task/attempt-05/scene-hidden-final.png`；首轮07失败保留。
+- PNG独立数值oracle：`map-pixel-oracle-root.json`；源文件guard：`independent-agent-retry-source-guard-after.json`。
+- 插件临时布局：`baseline/plugin-runtime-layout.json`；最终恢复：`baseline/plugin-runtime-layout-restored-final.json`。
+- 原M3交接备份：`baseline/M3-HANDOFF.md`、`baseline/M3-RESUME_PROMPT.md`；原M1–M3二进制与收据不重标。
 
 ## Architecture Constraints / Target Outcome
 
@@ -54,8 +78,22 @@ height_query_vs_collision明确unsupported，不当PASS；粗flat候选非建筑
 CMakePresets.json modified与CMakeUserPresets.json untracked为本地隔离配置，保留、不提交。build/binaries/player/install与TEMP/TMP转入本轮F根。
 AHT/plugin bin junction保留M4目标；两个真实plugin源root已恢复，20个tracked源hash匹配，临时备份目录移除。
 manifest/library运行时必须在同一canonical完整root；恢复后的源root+跨root bin不是合规native运行布局，未来不能直接运行。
-所有owned Editor/Player/driver/visibility guard已结束；最后case11后不再启动native，GPU/Desktop可供其他任务，之后只做静态/文档/checkpoint。
+M4收尾时所有owned Editor/Player/driver/visibility guard已结束；最后case11后不再启动native，之后只做静态/文档/checkpoint。
+这是收尾记录，不是未来GPU/Desktop独占凭证；新阶段必须重新核对进程与串行资源窗口。
 最终pair native-bin-08 Editor db454d85…a0b48 / Engine ab50b2c4…6c6fc。旧receipt不改身份。
+
+## 后续阶段的隔离与后台启动要求
+
+新阶段获授权后，首次configure/build/run前必须迁移到新的 `F:/AiluEngine/TestArtifacts/Terrain/M5/<fresh-run>/`：
+`build`、`binaries`、`binaries/player`、`install`、`temp`（进程TEMP/TMP），以及 `source-outputs/AiluHeadTool/bin`、
+`source-outputs/Plugins/AiluAgentPlugin/bin`、`source-outputs/Plugins/BlenderLiveLink/bin`。只迁移必要本地配置/junction，不覆写M4产物。
+保留两个真实plugin源目录；先记录tracked hashes与临时完整运行root，manifest与library必须处于同一canonical root，结束后恢复并复核。
+冻结exe仍可能加载source-side plugin；构建前确认无owned Editor占用，禁止与native并行重链接这些输出。
+
+默认原生验收使用真正后台启动：`STARTUPINFO + STARTF_USESHOWWINDOW/SW_HIDE`，配合仅监视本次owned PID的隐藏可见性守卫和收据；
+`CREATE_NO_WINDOW`只隐藏console，不能单独证明Editor/Player后台。不得抢前台、最小化代替隐藏、干预别的任务窗口或关闭MT/jobs/async PSO。
+M4封存的 `native-launch.py`、`agent-launch.py`、`hide-owned-windows.py` 可只读参考；新阶段脚本和日志写入新根。
+若授权阶段的硬门需要原生输入，单独记录该层级，不能把后台MCP/capture当作已通过输入验收。
 
 ## Resume Protocol
 

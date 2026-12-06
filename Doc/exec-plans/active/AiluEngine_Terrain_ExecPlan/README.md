@@ -2,7 +2,7 @@
 
 > 状态：M1/M2/M3 PASS · M4 PASS / STOP M4 · 工作分支：`codex/terrain-m1`（检查点见HANDOFF） · 设计日期：2026-12-03
 >
-> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。2026-12-06当前授权仅 M4；实际HEAD保留M3后交接提交，全部M4验收、文档与本地检查点完成后STOP，不进入M5/M6、不push。
+> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。2026-12-06 M4验收、文档与本地检查点已完成并STOP；本次仅整理交接，不进入M5/M6、不push。
 
 ## Purpose
 
@@ -126,7 +126,7 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 ## Current Milestone
 
-M4 — AI Terrain Authoring PASS / STOP M4。A1–A8证据见[m4-validation.md](m4-validation.md)。本地checkpoint见HANDOFF与F根accepted_commit。
+M4 — AI Terrain Authoring PASS / STOP M4。A1–A8证据见[m4-validation.md](m4-validation.md)。接受源码检查点 `e728cf9f742e34593f0ea9522b6e9e437796c852`，见[HANDOFF.md](HANDOFF.md)与F根accepted_commit；后续文档HEAD不改变验收身份。
 M5/M6 NOT_STARTED；当前授权不允许继续。整体计划仍active，保留M1–M3原始接受与二进制身份。
 
 ## 全局验收及工作规则
@@ -146,6 +146,6 @@ M5/M6 NOT_STARTED；当前授权不允许继续。整体计划仍active，保留
 
 ## Resume Protocol
 
-本轮只完成M3：全部本阶段硬性验收通过、更新文档与本地检查点后停止。即使M4准备充分，也须新的用户指令才可进入M4。
+当前 **STOP M4**：M1–M4已PASS，M5/M6 NOT_STARTED。先读[HANDOFF.md](HANDOFF.md)并按[RESUME_PROMPT.md](RESUME_PROMPT.md)只读核对；只有用户明确授权后才执行下一阶段提示词。保留实际HEAD中的后续文档提交、两个本地隔离preset和原始验收身份，不直接使用封存M4输出配置/构建/运行。
 
 每次恢复仅阅读 README.md、progress.md、当前 milestone；先检查当前工作区和 progress 的 Next Step 与 Blockers。若当前 milestone 状态为 IN_PROGRESS，只做其未完成的子步骤与验收。若 BLOCKED，先复现或解除 blocker，不跨越。若已 PASS、证据齐全且用户已明确授权下一阶段，才可切换下一 milestone 并更新 Current Milestone。Context compaction 前把未决选择、失败日志位置、已修改文件、剩余验收和下一条实际命令写入 progress；不要依赖聊天记录。最终移入 completed，长期设计写入 `Doc/architecture/terrain.md` 并在 index 注册；其他文档只更新实际改变的边界。
