@@ -21,6 +21,14 @@ namespace Ailu
         f32 _normal_strength = 1.0f;
     };
 
+    struct TerrainMask
+    {
+        Guid _guid = Guid::EmptyGuid();
+        String _name;
+        bool _protected = false;
+        Vector<u8> _values; // Cell-centered UNorm8; exactly weight_resolution.x * weight_resolution.y.
+    };
+
     struct TerrainData
     {
         Math::Vector2f _size = {1024.0f, 1024.0f};
@@ -29,6 +37,7 @@ namespace Ailu
         Vector<f32> _heights;
         Vector<TerrainLayer> _layers;
         Vector<u8> _weights;
+        Vector<TerrainMask> _masks;
         String _recipe_json; // Optional bounded authoring metadata. Runtime consumes only baked arrays; excluded from baked content hash.
         String _import_source;
         String _import_encoding;
@@ -37,11 +46,12 @@ namespace Ailu
     };
 
     inline constexpr u32 kTerrainTileCells = 128u;
-    inline constexpr u32 kTerrainPayloadVersion = 1u;
+    inline constexpr u32 kTerrainPayloadVersion = 2u;
     inline constexpr u32 kTerrainPayloadHeaderBytes = 64u;
     inline constexpr u64 kTerrainMaxPayloadBytes = 128ull * 1024ull * 1024ull;
 
     // Layout validation is allocation-free and is also used before reading untrusted payload lengths.
+    AILU_API bool IsCanonicalTerrainMaskGuid(const Guid &guid);
     AILU_API bool ValidateTerrainLayout(const TerrainData &data, u64 &height_count, u64 &weight_bytes, String *error = nullptr);
     AILU_API bool ValidateTerrainData(const TerrainData &data, String *error = nullptr);
     AILU_API bool CreateFlatTerrain(Math::Vector2UInt resolution, Math::Vector2f size, f32 height, TerrainData &data, String *error = nullptr);

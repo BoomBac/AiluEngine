@@ -9,8 +9,12 @@ namespace Ailu
     inline constexpr u32 kTerrainAuthoringVersion = 1u;
     inline constexpr u64 kTerrainHistoryBudgetBytes = 64ull * 1024ull * 1024ull;
 
-    enum class ETerrainRegion : u8 { kAll, kRectangle, kCircle, kPolygon };
-    enum class ETerrainOperation : u8 { kSetHeight, kAddHeight, kFlatten, kSmooth, kNoise, kStamp, kPaintLayer, kPaintByRule };
+    enum class ETerrainRegion : u8 { kAll, kRectangle, kCircle, kPolygon, kPolyline };
+    enum class ETerrainOperation : u8
+    {
+        kSetHeight, kAddHeight, kFlatten, kSmooth, kNoise, kStamp, kPaintLayer, kPaintByRule, kCarveSpline, kFlattenSpline, kGenerateMask
+    };
+    enum class ETerrainMaskBlend : u8 { kSet, kMax, kSubtract };
     enum class ETerrainStampBlend : u8 { kAdd, kReplace };
 
     struct TerrainRegion
@@ -21,7 +25,8 @@ namespace Ailu
         f32 _radius = 5.0f;
         f32 _rotation_degrees = 0.0f; // Positive rotates local +X toward local +Z.
         f32 _falloff = 0.0f; // Exterior meters; boundary is included. Polygon winding may be either direction.
-        Vector<Math::Vector2f> _vertices;
+        Vector<Math::Vector2f> _vertices; // Polygon vertices or ordered polyline control points.
+        f32 _width = 1.0f; // Polyline full core width in meters, with round caps.
     };
 
     struct TerrainPaintRule
@@ -33,6 +38,9 @@ namespace Ailu
         f32 _min_slope = 0.0f;
         f32 _max_slope = 90.0f;
         f32 _slope_feather = 0.0f;
+        Guid _mask_include = Guid::EmptyGuid();
+        Guid _mask_exclude = Guid::EmptyGuid();
+        u8 _min_mask = 1u; // Include >= threshold; exclude >= threshold.
     };
 
     struct TerrainStamp
@@ -71,6 +79,14 @@ namespace Ailu
         Guid _layer = Guid::EmptyGuid(); // PaintLayer; paint base to erase.
         Vector<TerrainPaintRule> _rules; // Declaration order: later rules have priority through ordered lerp.
         bool _reset_to_base = false;
+        f32 _depth = 1.0f;
+        bool _use_bed_height = false;
+        Vector<f32> _profile; // One elevation per polyline point; empty uses constant _height.
+        Guid _mask = Guid::EmptyGuid();
+        String _mask_name;
+        bool _mask_protected = false;
+        u8 _mask_value = 255u;
+        ETerrainMaskBlend _mask_blend = ETerrainMaskBlend::kSet;
     };
 
     struct TerrainEditRect
@@ -82,6 +98,7 @@ namespace Ailu
 
     struct TerrainEditBudget
     {
+        bool _allow_protected = false; // Trusted owner policy only; never persisted as an operation.
         u32 _max_operations = 4096u;
         u64 _max_footprint = 64ull * 1024ull * 1024ull; // Sum of candidate lattice visits, checked before mutation/allocation.
         u64 _max_working_bytes = 256ull * 1024ull * 1024ull;
@@ -91,10 +108,13 @@ namespace Ailu
     {
         TerrainEditRect _dirty_height_samples;
         TerrainEditRect _dirty_weight_texels;
+        TerrainEditRect _dirty_mask_texels;
+        u64 _changed_mask_texels = 0u;
+        bool _mask_metadata_changed = false;
         u64 _changed_samples = 0u;
         u64 _changed_weight_texels = 0u;
         Vector<Math::Vector2UInt> _affected_tiles;
-        bool Changed() const { return _changed_samples != 0u || _changed_weight_texels != 0u; }
+        bool Changed() const { return _changed_samples != 0u || _changed_weight_texels != 0u || _changed_mask_texels != 0u || _mask_metadata_changed; }
     };
 
     struct TerrainRecipe
@@ -107,6 +127,7 @@ namespace Ailu
         u64 _baked_content_hash = 0u;
     };
 
+    AILU_API bool ValidateTerrainProtectedChanges(const TerrainData &before, const TerrainData &after, bool allow_protected, String *error = nullptr);
     AILU_API bool ValidateTerrainRegion(const TerrainRegion &region, String *error = nullptr);
     AILU_API f32 TerrainRegionCoverage(const TerrainRegion &region, Math::Vector2f position);
     AILU_API u64 TerrainStampHash(const TerrainStamp &stamp);

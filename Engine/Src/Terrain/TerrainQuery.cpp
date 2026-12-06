@@ -1,4 +1,5 @@
 #include "Terrain/TerrainQuery.h"
+#include "Terrain/TerrainAuthoring.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -391,4 +392,128 @@ namespace Ailu
         }
         return result;
     }
+    const TerrainMask *FindTerrainMask(const TerrainData &data, const Guid &guid)
+    {
+        for (const auto &mask : data._masks)
+        {
+            if (mask._guid == guid)
+                return &mask;
+        }
+        return nullptr;
+    }
+
+    bool SampleTerrainMask(const TerrainData &data, const Guid &guid, Math::Vector2f position, u8 &value, String *error)
+    {
+        u32 x = 0u, z = 0u;
+        double u = 0.0, v = 0.0;
+        if (!CellAt(data, position, x, z, u, v, error))
+            return false;
+        const auto *mask = FindTerrainMask(data, guid);
+        if (!mask || mask->_values.size() != size_t(data._weight_resolution.x) * data._weight_resolution.y)
+            return Fail(error, "mask: missing stable identity or invalid scalar layout");
+        value = mask->_values[size_t(z) * data._weight_resolution.x + x];
+        return true;
+    }
+
+    bool AnalyzeTerrainFootprint(const TerrainData &data, Math::Vector2f minimum, Math::Vector2f maximum,
+                                 TerrainFootprintResult &result, String *error)
+    {
+        if (!QueryLayout(data, error) || !std::isfinite(minimum.x) || !std::isfinite(minimum.y) || !std::isfinite(maximum.x) ||
+            !std::isfinite(maximum.y) || minimum.x > maximum.x || minimum.y > maximum.y || minimum.x < 0.0f || minimum.y < 0.0f ||
+            maximum.x > data._size.x || maximum.y > data._size.y)
+            return Fail(error, "footprint: invalid or out_of_bounds; no clipping performed");
+        const f64 dx = f64(data._size.x) / data._weight_resolution.x, dz = f64(data._size.y) / data._weight_resolution.y;
+        const auto first = [](f64 coordinate, f64 spacing, u32 count)
+        {
+            return static_cast<u32>(std::clamp(std::ceil(coordinate / spacing) - 1.0, 0.0, f64(count - 1u)));
+        };
+        const auto last = [](f64 coordinate, f64 spacing, u32 count)
+        {
+            return static_cast<u32>(std::clamp(std::floor(coordinate / spacing), 0.0, f64(count - 1u)));
+        };
+        const u32 min_x = first(minimum.x, dx, data._weight_resolution.x), min_z = first(minimum.y, dz, data._weight_resolution.y);
+        const u32 max_x = last(maximum.x, dx, data._weight_resolution.x), max_z = last(maximum.y, dz, data._weight_resolution.y);
+        const u64 cells = u64(max_x - min_x + 1u) * (max_z - min_z + 1u);
+        if (cells > 4ull * 1024ull * 1024ull || data._masks.size() > 8u)
+            return Fail(error, "footprint: source cell budget exceeded");
+        for (const auto &mask : data._masks)
+        {
+            if (mask._values.size() != size_t(data._weight_resolution.x) * data._weight_resolution.y)
+                return Fail(error, "footprint: mask scalar layout invalid");
+        }
+        TerrainFootprintResult candidate;
+        candidate._cell_count = cells;
+        candidate._triangle_count = cells * 2u;
+        candidate._min_height = std::numeric_limits<f32>::infinity();
+        candidate._max_height = -std::numeric_limits<f32>::infinity();
+        candidate._mask_max.assign(data._masks.size(), 0u);
+        for (u32 z = min_z; z <= max_z; ++z)
+        {
+            for (u32 x = min_x; x <= max_x; ++x)
+            {
+                const size_t row = size_t(z) * data._height_resolution.x + x;
+                const f64 h00 = data._heights[row], h10 = data._heights[row + 1u], h01 = data._heights[row + data._height_resolution.x],
+                          h11 = data._heights[row + data._height_resolution.x + 1u];
+                for (const auto height : {h00, h10, h01, h11})
+                {
+                    if (!std::isfinite(height))
+                        return Fail(error, "footprint: non-finite source vertex");
+                    candidate._min_height = std::min(candidate._min_height, static_cast<f32>(height));
+                    candidate._max_height = std::max(candidate._max_height, static_cast<f32>(height));
+                }
+                const f64 slope_a = std::atan(std::hypot((h11 - h01) / dx, (h01 - h00) / dz)) * 180.0 / kPi;
+                const f64 slope_b = std::atan(std::hypot((h10 - h00) / dx, (h11 - h10) / dz)) * 180.0 / kPi;
+                candidate._max_slope_deg = std::max(candidate._max_slope_deg, static_cast<f32>(std::max(slope_a, slope_b)));
+                for (size_t index = 0u; index < data._masks.size(); ++index)
+                    candidate._mask_max[index] = std::max(candidate._mask_max[index], data._masks[index]._values[size_t(z) * data._weight_resolution.x + x]);
+            }
+        }
+        result = std::move(candidate);
+        return true;
+    }
+
+    bool AnalyzeTerrainPath(const TerrainData &data, const TerrainRegion &path, f32 sample_step_m,
+                            TerrainPathProfileResult &result, String *error)
+    {
+        if (path._kind != ETerrainRegion::kPolyline || !ValidateTerrainRegion(path, error) || !std::isfinite(sample_step_m) || sample_step_m <= 0.0f)
+            return Fail(error, "path: expected valid polyline and positive finite sampling step");
+        u64 count = 1u;
+        for (size_t index = 0u; index + 1u < path._vertices.size(); ++index)
+        {
+            const auto a = path._vertices[index], b = path._vertices[index + 1u];
+            const f64 steps = std::ceil(std::hypot(f64(b.x) - a.x, f64(b.y) - a.y) / sample_step_m);
+            if (steps > 4095.0 || count + static_cast<u64>(steps) > 4096u)
+                return Fail(error, "path: canonical surface profile exceeds 4096 samples");
+            count += static_cast<u64>(steps);
+        }
+        TerrainPathProfileResult candidate;
+        candidate._sample_step_m = sample_step_m;
+        candidate._samples.reserve(static_cast<size_t>(count));
+        for (size_t index = 0u; index + 1u < path._vertices.size(); ++index)
+        {
+            const auto a = path._vertices[index], b = path._vertices[index + 1u];
+            const u32 steps = static_cast<u32>(std::ceil(std::hypot(f64(b.x) - a.x, f64(b.y) - a.y) / sample_step_m));
+            for (u32 step = index == 0u ? 0u : 1u; step <= steps; ++step)
+            {
+                const f64 t = f64(step) / steps;
+                const Math::Vector2f point{static_cast<f32>(std::lerp(f64(a.x), f64(b.x), t)), static_cast<f32>(std::lerp(f64(a.y), f64(b.y), t))};
+                f32 height = 0.0f;
+                if (!SampleHeight(data, point, height, error))
+                    return false;
+                const Math::Vector3f position{point.x, height, point.y};
+                if (!candidate._samples.empty())
+                {
+                    const auto previous = candidate._samples.back();
+                    const f64 horizontal = std::hypot(f64(position.x) - previous.x, f64(position.z) - previous.z);
+                    if (horizontal > 0.0)
+                        candidate._max_grade = std::max(candidate._max_grade, static_cast<f32>(std::abs(f64(position.y) - previous.y) / horizontal));
+                }
+                candidate._samples.push_back(position);
+            }
+        }
+        candidate._max_grade_deg = static_cast<f32>(std::atan(candidate._max_grade) * 180.0 / kPi);
+        result = std::move(candidate);
+        return true;
+    }
+
 }

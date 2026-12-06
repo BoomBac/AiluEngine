@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <cmath>
 #include <format>
 #include <stdexcept>
 
@@ -134,7 +135,12 @@ namespace Ailu::Editor
         {
             auto weights = OutputArray("layer_weights", "Stable-GUID normalized active weights.", Type::kObject, 4u);
             weights._fields = {Field("layer_guid", "Layer GUID.", Type::kGuid), Number("weight", "Normalized weight.", 0, 1)};
-            return {Field("valid", "Whether this sample is valid.", Type::kBool), Enum("status", "Per-point outcome.", {"valid", "out_of_bounds"}),
+            auto masks = OutputArray("masks", "Semantic UNorm8 nearest-cell values from this immutable snapshot.", Type::kObject, 8u);
+            masks._fields = {Field("mask_guid", "Stable semantic mask GUID.", Type::kGuid), Number("value", "UNorm8 byte.", 0, 255, false, true),
+                Number("normalized", "Byte/255.", 0, 1), Field("protected", "Explicit editing protection.", Type::kBool)};
+            return {masks, Field("mask_guid", "Chosen semantic mask GUID for kind=mask.", Type::kGuid),
+                Number("mask_value", "Chosen UNorm8 byte for kind=mask.", 0, 255, false, true),
+                Field("valid", "Whether this sample is valid.", Type::kBool), Enum("status", "Per-point outcome.", {"valid", "out_of_bounds"}),
                 Field("reason", "Invalid sample reason.", Type::kString), Field("x", "Requested X meters.", Type::kFloat),
                 Field("z", "Requested Z meters.", Type::kFloat), Field("height", "Height meters in requested space.", Type::kFloat),
                 OutputTuple("position", "XYZ meters in requested space.", 3u), OutputTuple("normal", "Geometric XYZ unit normal.", 3u),
@@ -180,8 +186,13 @@ namespace Ailu::Editor
                     Field("map_resolution_max", "Maximum map axis.", Type::kInteger),
                     Field("history_bytes", "Default Undo budget, decimal bytes; overflow rejects.", Type::kString)};
                 add(limits);
-                add(OutputArray("supported_operations", "Supported M3 operations.", Type::kString, 8u, 8u));
-                add(OutputArray("masks", "Empty; masks are outside M4.", Type::kString, 1u));
+                add(OutputArray("supported_operations", "Supported deterministic CPU operations.", Type::kString, 11u, 11u));
+                auto masks = OutputArray("masks", "Cell-centered UNorm8 semantic maps; any nonzero protected cell guards writes.", Type::kObject, 8u);
+                masks._fields = {Field("guid", "Stable mask GUID.", Type::kGuid), Field("name", "Stable semantic label.", Type::kString),
+                    Field("protected", "Explicit editing protection, independent of name.", Type::kBool),
+                    OutputTuple("resolution", "Shared weight-map cell resolution.", 2u, true),
+                    Field("nonzero_cells", "Number of nonzero cells, decimal u64 string.", Type::kString)};
+                add(masks);
                 auto bounds = Field("bounds", "Full-resolution local or translated world bounds.", Type::kObject);
                 bounds._fields = {OutputTuple("min", "XYZ minimum meters.", 3u), OutputTuple("max", "XYZ maximum meters.", 3u),
                     Enum("space", "Bounds space.", {"local", "world"})};
@@ -191,7 +202,7 @@ namespace Ailu::Editor
             else if (method == "terrain.preview" || method == "terrain.apply")
             {
                 add(Enum("status", "Actual authoring outcome.", {"preview", "committed", "no_change"}, true));
-                for (const auto *key : {"candidate_hash", "changed_samples", "changed_weight_texels"})
+                for (const auto *key : {"candidate_hash", "changed_samples", "changed_weight_texels", "changed_mask_texels"})
                     add(Field(key, "Candidate hash16 hex or exact change count decimal u64 string, as named.", Type::kString));
                 auto dirty = Field("dirty_tiles", "Complete dirty tile list bounded by max2049 axis samples.", Type::kObject);
                 dirty._fields = {Field("count", "Dirty logical tile count.", Type::kInteger),
@@ -204,6 +215,7 @@ namespace Ailu::Editor
                     stats._fields = {Field("min_height", "Minimum meters.", Type::kFloat), Field("max_height", "Maximum meters.", Type::kFloat)};
                     add(stats);
                 }
+                add(Field("mask_metadata_changed", "Stable mask metadata changed, independent of byte-change count.", Type::kBool));
                 add(Field("committed", "New CPU revision and one Undo command were committed.", Type::kBool, true));
                 add(Field("saved", "Explicitly requested save completed.", Type::kBool, true));
                 add(OutputArray("warnings", "Bounded warnings.", Type::kString, 128u));
@@ -219,11 +231,17 @@ namespace Ailu::Editor
                     add(std::move(field));
                 add(Field("hit", "Ray hit within max_distance.", Type::kBool));
                 add(Field("distance_m", "Distance number on hit; null on miss.", Type::kAny));
-                for (const auto *key : {"sample_count", "total_candidates", "visited_cells"})
+                for (const auto *key : {"sample_count", "total_candidates", "visited_cells", "cell_count", "triangle_count"})
                     add(Field(key, "Count as named.", Type::kInteger));
                 for (const auto *key : {"sample_step_m", "area_m2", "covered_area_m2", "min_height", "max_height", "mean_height",
-                                        "min_slope_deg", "max_slope_deg", "mean_slope_deg"})
+                                        "min_slope_deg", "max_slope_deg", "mean_slope_deg", "height_span_m", "max_grade", "max_grade_deg"})
                     add(Field(key, "Meters, square meters or degrees as named; only applicable query kinds return it.", Type::kFloat));
+                auto profile = OutputArray("profile", "Ordered canonical XYZ surface centerline samples, controls/endpoints included.", Type::kArray, 4096u);
+                add(profile);
+                auto mask_overlap = OutputArray("mask_overlap", "Maximum byte over every source cell touched by closed footprint AABB.", Type::kObject, 8u);
+                mask_overlap._fields = {Field("mask_guid", "Stable mask GUID.", Type::kGuid), Number("max_value", "UNorm8 maximum.", 0, 255, false, true),
+                    Field("protected", "Explicit editing protection.", Type::kBool)};
+                add(mask_overlap);
                 add(OutputRectangle("region"));
                 add(OutputTuple("grid_resolution", "Coarse grid columns/rows.", 2u));
                 add(Field("limited", "max_results selected a subset; total_candidates reports complete count.", Type::kBool));
@@ -244,16 +262,17 @@ namespace Ailu::Editor
                 for (const auto *key : {"image_path", "artifact_uri", "metadata_path", "image_hash", "mime_type", "image_base64"})
                     add(Field(key, "Controlled bounded PNG transport/artifact identity; no source float array is returned.", Type::kString));
                 auto metadata = Field("metadata", "Reproducible map orientation, mapping, numeric ranges and legends.", Type::kObject, true);
-                metadata._fields = {Enum("kind", "Data channel.", {"height", "slope", "weights", "dominant_layer"}),
+                metadata._fields = {Enum("kind", "Data channel.", {"height", "slope", "weights", "dominant_layer", "mask"}),
                     Enum("column_axis", "Column direction.", {"+X"}), Enum("row_axis", "Row direction.", {"+Z"}),
                     OutputRectangle("region"), OutputRectangle("region_local"), OutputTuple("resolution", "Columns/rows.", 2u),
                     OutputTuple("pixel_origin_local", "Pixel0,0 local XZ meters.", 2u), OutputTuple("pixel_step_m", "Column/row meters per pixel.", 2u),
-                    Enum("units", "Original numeric units.", {"meters", "degrees", "normalized_weight", "layer_guid"})};
+                    Enum("units", "Original numeric units.", {"meters", "degrees", "normalized_weight", "normalized_mask", "layer_guid"})};
                 for (const auto *key : {"data_min", "data_max", "color_min", "color_max"})
                     metadata._fields.push_back(Field(key, "Original numeric or display-mapping range.", Type::kFloat));
                 for (const auto *key : {"no_data", "color_mapping", "approximation", "image_hash", "content_hash", "revision"})
                     metadata._fields.push_back(Field(key, "Sentinel, mapping/precision contract, hash16 or decimal revision as named.", Type::kString));
                 metadata._fields.push_back(Field("layer_guid", "Chosen weight-map layer.", Type::kGuid));
+                metadata._fields.push_back(Field("mask_guid", "Chosen semantic mask.", Type::kGuid));
                 auto legend = OutputArray("layer_legend", "Stable layer categorical colors.", Type::kObject, 4u);
                 legend._fields = {Field("layer_guid", "Layer GUID.", Type::kGuid), Field("name", "Layer label.", Type::kString),
                     Field("channel", "Weight channel.", Type::kInteger), OutputTuple("color_rgb", "Display RGB bytes.", 3u, true)};
@@ -263,7 +282,7 @@ namespace Ailu::Editor
             else if (method == "terrain.validate")
             {
                 auto checks = OutputArray("checks", "Requested checks with actual independent statuses.", Type::kObject, 32u, 1u);
-                checks._fields = {Enum("check", "Validation check.", {"data_valid", "finite_heights", "weight_sum", "recipe_consistency",
+                checks._fields = {Enum("check", "Validation check.", {"data_valid", "finite_heights", "weight_sum", "masks_valid", "recipe_consistency",
                     "footprint_max_slope", "render_ready", "terrain_collision_ready", "height_query_vs_collision", "instance_epoch"}, true),
                     Enum("status", "Actual result; pending/unsupported never imply pass.", {"pass", "fail", "pending", "unsupported", "not_required"}, true),
                     Field("measured", "Number, actual owner observation object, or null when unavailable.", Type::kAny),
@@ -281,21 +300,10 @@ namespace Ailu::Editor
             operations._is_array = true;
             operations._min_items = 1u;
             operations._max_items = 128u;
-            auto region = Field("region", "Terrain-local XZ meters; world requires explicit instance.", Type::kObject);
-            region._fields = {Enum("type", "Region geometry.", {"all", "rectangle", "circle", "polygon"}, true),
-                Number("center_x", "Center X meters.", -1e7, 1e7), Number("center_z", "Center Z meters.", -1e7, 1e7),
-                Number("size_x", "Rectangle X extent meters.", 0.001, 65536), Number("size_z", "Rectangle Z extent meters.", 0.001, 65536),
-                Number("radius", "Circle radius meters.", 0.001, 65536), Number("rotation_degrees", "+X toward +Z degrees.", -36000, 36000),
-                Number("falloff", "Exterior falloff meters.", 0, 65536)};
-            auto vertices = Field("vertices", "Ordered polygon vertices.", Type::kObject);
-            vertices._is_array = true;
-            vertices._min_items = 3u;
-            vertices._max_items = 256u;
-            vertices._fields = {Number("x", "X meters.", -1e7, 1e7, true), Number("z", "Z meters.", -1e7, 1e7, true)};
-            region._fields.push_back(vertices);
+            auto region = TerrainAutomationAnalysis::RegionSchema();
             operations._fields = {Field("id", "Stable operation GUID.", Type::kGuid, true),
                 Enum("op", "TerrainAuthoring operation.", {"set_height", "add_height", "flatten", "smooth", "noise", "stamp", "paint_layer",
-                    "paint_by_rule"}, true),
+                    "paint_by_rule", "carve_spline", "flatten_spline", "generate_mask"}, true),
                 Number("algorithm_version", "M3 algorithm version.", 1, 1, false, true), Field("enabled", "Default true.", Type::kBool), region,
                 Number("strength", "Blend strength [0,1].", 0, 1), Number("height", "Absolute target or AddHeight signed meters.", -10000, 10000),
                 Number("smooth_radius", "Smoothing meters.", 0.001, 32768), Number("smooth_iterations", "Iterations.", 1, 32, false, true),
@@ -303,14 +311,30 @@ namespace Ailu::Editor
                 Number("wavelength", "Noise wavelength meters.", 0.001, 65536), Number("octaves", "Noise octaves.", 1, 16, false, true),
                 Number("lacunarity", "Frequency multiplier.", 1, 16), Number("persistence", "Amplitude multiplier.", 0, 1),
                 Number("offset_x", "Noise X offset meters.", -1e7, 1e7), Number("offset_z", "Noise Z offset meters.", -1e7, 1e7),
-                Field("layer_guid", "Stable paint target layer.", Type::kGuid), Field("reset_to_base", "Paint rules reset base layer.", Type::kBool)};
+                Field("layer_guid", "Stable paint target layer.", Type::kGuid), Field("reset_to_base", "Paint rules reset base layer.", Type::kBool),
+                Number("depth", "CarveSpline nonnegative depth meters; used unless bed_height/profile supplied.", 0, 20000),
+                Number("bed_height", "CarveSpline absolute target meters; only cuts, never raises.", -10000, 10000),
+                Field("mask_guid", "Stable semantic mask GUID for generate_mask.", Type::kGuid),
+                Field("mask_name", "Required for generate_mask; stable nonempty name for its GUID, max128 chars; names grant no protection.", Type::kString),
+                Field("protected", "Explicit protection; default false. Unprotect requires override_protected and destructive_write.", Type::kBool),
+                Number("mask_value", "UNorm8 target0..255,default255.", 0, 255, false, true),
+                Enum("combine", "set lerps inside coverage; max unions; subtract removes coverage-weighted value.", {"set", "max", "subtract"})};
+            auto profile = Number("profile", "One absolute elevation per region.points control point; exclusive with 3D points/height/bed_height.",
+                -10000, 10000);
+            profile._is_array = true;
+            profile._min_items = 2u;
+            profile._max_items = 256u;
+            operations._fields.push_back(profile);
             auto rules = Field("rules", "Ordered paint rules; later rules have priority.", Type::kObject);
             rules._is_array = true;
             rules._min_items = 1u;
             rules._max_items = 32u;
             rules._fields = {Field("layer_guid", "Stable layer GUID.", Type::kGuid, true), Number("min_height", "Meters.", -10000, 10000),
                 Number("max_height", "Meters.", -10000, 10000), Number("height_feather_m", "Meters.", 0, 20000),
-                Number("min_slope_deg", "Degrees.", 0, 90), Number("max_slope_deg", "Degrees.", 0, 90), Number("slope_feather_deg", "Degrees.", 0, 90)};
+                Number("min_slope_deg", "Degrees.", 0, 90), Number("max_slope_deg", "Degrees.", 0, 90), Number("slope_feather_deg", "Degrees.", 0, 90),
+                Field("mask_include", "Optional semantic mask GUID; cells must be >=min_mask.", Type::kGuid),
+                Field("mask_exclude", "Optional semantic mask GUID; cells must be <min_mask.", Type::kGuid),
+                Number("min_mask", "UNorm8 threshold1..255,default1.", 1, 255, false, true)};
             operations._fields.push_back(rules);
             auto stamp = Field("stamp", "Immutable embedded stamp, max4096 samples, no IO.", Type::kObject);
             stamp._fields = {Number("resolution_x", "Columns.", 2, 64, true, true), Number("resolution_z", "Rows +Z.", 2, 64, true, true),
@@ -339,57 +363,10 @@ namespace Ailu::Editor
             }
             return true;
         }
-        bool ParseRegion(const AutomationObject &arguments, TerrainRegion &region, Vector3f translation, String &error)
-        {
-            const auto *value = Member(arguments, "region");
-            if (!value)
-                return true;
-            const auto &object = value->AsObject();
-            const auto type = ReadStringMember(object, "type");
-            for (const auto &[field, ignored] : object)
-            {
-                (void)ignored;
-                const bool common = field == "type" || field == "falloff";
-                const bool centered = (field == "center_x" || field == "center_z") && (type == "rectangle" || type == "circle");
-                const bool rectangle = (field == "size_x" || field == "size_z" || field == "rotation_degrees") && type == "rectangle";
-                if (!common && !centered && !rectangle && !(field == "radius" && type == "circle") && !(field == "vertices" && type == "polygon"))
-                {
-                    error = "region field '" + field + "' does not apply to type='" + type + "'";
-                    return false;
-                }
-            }
-            if (type == "rectangle")
-            {
-                region._kind = ETerrainRegion::kRectangle;
-                if (!Require(object, {"center_x", "center_z", "size_x", "size_z"}, error))
-                    return false;
-            }
-            else if (type == "circle")
-            {
-                region._kind = ETerrainRegion::kCircle;
-                if (!Require(object, {"center_x", "center_z", "radius"}, error))
-                    return false;
-            }
-            else if (type == "polygon")
-            {
-                region._kind = ETerrainRegion::kPolygon;
-                if (!Require(object, {"vertices"}, error))
-                    return false;
-                for (const auto &point : Member(object, "vertices")->AsArray())
-                    region._vertices.push_back({static_cast<f32>(ReadFloatMember(point.AsObject(), "x")) - translation.x,
-                                               static_cast<f32>(ReadFloatMember(point.AsObject(), "z")) - translation.z});
-            }
-            region._center = {static_cast<f32>(ReadFloatMember(object, "center_x")) - translation.x,
-                              static_cast<f32>(ReadFloatMember(object, "center_z")) - translation.z};
-            region._size = {static_cast<f32>(ReadFloatMember(object, "size_x", 10)), static_cast<f32>(ReadFloatMember(object, "size_z", 10))};
-            region._radius = static_cast<f32>(ReadFloatMember(object, "radius", 5));
-            region._rotation_degrees = static_cast<f32>(ReadFloatMember(object, "rotation_degrees"));
-            region._falloff = static_cast<f32>(ReadFloatMember(object, "falloff"));
-            return ValidateTerrainRegion(region, &error);
-        }
         bool ParseOperations(const AutomationValue &value, Vector<TerrainOperation> &operations, Vector3f translation, String &error, u32 &index)
         {
-            static const Vector<String> s_names = {"set_height", "add_height", "flatten", "smooth", "noise", "stamp", "paint_layer", "paint_by_rule"};
+            static const Vector<String> s_names = {"set_height", "add_height", "flatten", "smooth", "noise", "stamp", "paint_layer", "paint_by_rule",
+                "carve_spline", "flatten_spline", "generate_mask"};
             index = 0u;
             for (const auto &row : value.AsArray())
             {
@@ -412,13 +389,18 @@ namespace Ailu::Editor
                     (void)ignored;
                     const bool common = field == "id" || field == "op" || field == "algorithm_version" || field == "enabled" ||
                                         field == "region" || field == "strength";
-                    const bool height_field = field == "height" && (op == "set_height" || op == "add_height" || op == "flatten");
+                    const bool height_field = field == "height" && (op == "set_height" || op == "add_height" || op == "flatten" || op == "flatten_spline");
                     const bool smooth_field = (field == "smooth_radius" || field == "smooth_iterations") && op == "smooth";
                     const bool noise_field = (field == "seed" || field == "amplitude" || field == "wavelength" || field == "octaves" ||
                         field == "lacunarity" || field == "persistence" || field == "offset_x" || field == "offset_z") && op == "noise";
                     const bool paint_field = field == "layer_guid" && op == "paint_layer";
                     const bool rule_field = (field == "rules" || field == "reset_to_base") && op == "paint_by_rule";
-                    if (!common && !height_field && !smooth_field && !noise_field && !paint_field && !rule_field && !(field == "stamp" && op == "stamp"))
+                    const bool spline_field = (field == "profile" && (op == "carve_spline" || op == "flatten_spline")) ||
+                        ((field == "depth" || field == "bed_height") && op == "carve_spline");
+                    const bool mask_field = (field == "mask_guid" || field == "mask_name" || field == "protected" || field == "mask_value" ||
+                        field == "combine") && op == "generate_mask";
+                    if (!common && !height_field && !smooth_field && !noise_field && !paint_field && !rule_field && !spline_field && !mask_field &&
+                        !(field == "stamp" && op == "stamp"))
                     {
                         error = "operation field '" + field + "' does not apply to op='" + op + "'";
                         return false;
@@ -435,8 +417,73 @@ namespace Ailu::Editor
                     if (op != "add_height")
                         operation._height -= translation.y;
                 }
-                if (!ParseRegion(object, operation._region, translation, error))
+                if (!TerrainAutomationAnalysis::ParseRegion(object, operation._region, translation, error))
                     return false;
+                if (op == "carve_spline" || op == "flatten_spline")
+                {
+                    if (operation._region._kind != ETerrainRegion::kPolyline)
+                    {
+                        error = "spline operations require region.type=path";
+                        return false;
+                    }
+                    const auto &point_rows = Member(Member(object, "region")->AsObject(), "points")->AsArray();
+                    const bool three_dimensional = point_rows.front().AsArray().size() == 3u;
+                    if (std::any_of(point_rows.begin(), point_rows.end(), [&](const auto &point) {
+                        return (point.AsArray().size() == 3u) != three_dimensional; }))
+                    {
+                        error = "path points must use one consistent2D or3D coordinate shape";
+                        return false;
+                    }
+                    if (three_dimensional)
+                    {
+                        for (const auto &point : point_rows)
+                            operation._profile.push_back(static_cast<f32>(point.AsArray()[1].AsFloat()) - translation.y);
+                    }
+                    if (const auto *profile = Member(object, "profile"))
+                    {
+                        if (three_dimensional)
+                        {
+                            error = "profile is exclusive with3D path points";
+                            return false;
+                        }
+                        for (const auto &height : profile->AsArray())
+                            operation._profile.push_back(static_cast<f32>(height.AsFloat()) - translation.y);
+                    }
+                    if ((!operation._profile.empty() && (Member(object, "height") || Member(object, "bed_height"))) ||
+                        (Member(object, "depth") && (Member(object, "bed_height") || !operation._profile.empty())))
+                    {
+                        error = "choose one spline target: depth, constant height/bed_height, or profile";
+                        return false;
+                    }
+                    if (op == "flatten_spline" && operation._profile.empty())
+                    {
+                        if (!Require(object, {"height"}, error))
+                            return false;
+                        operation._height -= translation.y;
+                    }
+                    operation._depth = static_cast<f32>(ReadFloatMember(object, "depth"));
+                    operation._use_bed_height = Member(object, "bed_height") != nullptr || !operation._profile.empty();
+                    if (Member(object, "bed_height"))
+                        operation._height = static_cast<f32>(ReadFloatMember(object, "bed_height")) - translation.y;
+                    if (op == "carve_spline" && !operation._use_bed_height && !Require(object, {"depth"}, error))
+                        return false;
+                }
+                if (op == "generate_mask")
+                {
+                    if (!Require(object, {"mask_name"}, error))
+                        return false;
+                    if (!ReadGuid(ReadStringMember(object, "mask_guid"), operation._mask))
+                    {
+                        error = "generate_mask requires valid stable mask_guid";
+                        return false;
+                    }
+                    operation._mask_name = ReadStringMember(object, "mask_name");
+                    operation._mask_protected = ReadBoolMember(object, "protected");
+                    operation._mask_value = static_cast<u8>(ReadIntMember(object, "mask_value", 255));
+                    const auto combine = ReadStringMember(object, "combine", "set");
+                    operation._mask_blend = combine == "max" ? ETerrainMaskBlend::kMax : combine == "subtract" ? ETerrainMaskBlend::kSubtract :
+                        ETerrainMaskBlend::kSet;
+                }
                 operation._smooth_radius = static_cast<f32>(ReadFloatMember(object, "smooth_radius", 2));
                 operation._smooth_iterations = static_cast<u32>(ReadIntMember(object, "smooth_iterations", 1));
                 operation._seed = static_cast<u32>(ReadIntMember(object, "seed"));
@@ -471,6 +518,16 @@ namespace Ailu::Editor
                         rule._min_slope = static_cast<f32>(ReadFloatMember(rule_object, "min_slope_deg"));
                         rule._max_slope = static_cast<f32>(ReadFloatMember(rule_object, "max_slope_deg", 90));
                         rule._slope_feather = static_cast<f32>(ReadFloatMember(rule_object, "slope_feather_deg"));
+                        for (const auto *key : {"mask_include", "mask_exclude"})
+                        {
+                            if (Member(rule_object, key) && !ReadGuid(ReadStringMember(rule_object, key), StringView(key) == "mask_include" ?
+                                rule._mask_include : rule._mask_exclude))
+                            {
+                                error = "paint rule mask filters require valid stable GUIDs";
+                                return false;
+                            }
+                        }
+                        rule._min_mask = static_cast<u8>(ReadIntMember(rule_object, "min_mask", 1));
                         operation._rules.push_back(rule);
                     }
                 }
@@ -686,6 +743,12 @@ namespace Ailu::Editor
                     {"name", AutomationValue(layer._name)}, {"albedo_guid", AutomationValue(layer._albedo.ToString())},
                     {"normal_guid", AutomationValue(layer._normal.ToString())}, {"mask_guid", AutomationValue(layer._mask.ToString())}});
             }
+            AutomationArray masks;
+            for (const auto &mask : data._masks)
+                masks.emplace_back(AutomationObject{{"guid", AutomationValue(mask._guid.ToString())}, {"name", AutomationValue(mask._name)},
+                    {"protected", AutomationValue(mask._protected)}, {"resolution", AutomationValue(AutomationArray{
+                        AutomationValue(data._weight_resolution.x), AutomationValue(data._weight_resolution.y)})},
+                    {"nonzero_cells", Text(std::count_if(mask._values.begin(), mask._values.end(), [](u8 value) { return value != 0u; }))}});
             AutomationObject result{{"asset_path", AutomationValue(record->_uri)}, {"type", AutomationValue("Ailu.TerrainAsset")}, {"kind",
                 AutomationValue("terrain")},
                 {"size", ToAutomationValue(data._size)}, {"height_resolution", AutomationValue(AutomationArray{
@@ -700,8 +763,9 @@ namespace Ailu::Editor
                 {"supported_operations", AutomationValue(AutomationArray{AutomationValue("set_height"), AutomationValue("add_height"),
                     AutomationValue("flatten"),
                     AutomationValue("smooth"), AutomationValue("noise"), AutomationValue("stamp"), AutomationValue("paint_layer"),
-                        AutomationValue("paint_by_rule")})},
-                {"masks", AutomationValue(AutomationArray{})}, {"warnings", AutomationValue(AutomationArray{})}};
+                        AutomationValue("paint_by_rule"), AutomationValue("carve_spline"), AutomationValue("flatten_spline"),
+                        AutomationValue("generate_mask")})},
+                {"masks", AutomationValue(std::move(masks))}, {"warnings", AutomationValue(AutomationArray{})}};
             result.emplace("instance_binding", AutomationValue(AutomationObject{{"component_type", AutomationValue("Ailu.ECS.TerrainComponent")},
                 {"asset_property", AutomationValue("_terrain_guid")}}));
             result.at("limits").Object().emplace("flat_cells", AutomationValue(4096u));
@@ -735,6 +799,8 @@ namespace Ailu::Editor
                 Number("algorithm_version", "Evaluator version.", 1, 1, true, true), OperationsSchema()};
             recipe._fields.back()._required = true;
             schema._params.push_back(recipe);
+            schema._params.push_back(Field("override_protected",
+                "Explicit protection override/unprotect request; requires trusted destructive_write for preview and apply; default false.", Type::kBool));
             schema._params.push_back(Field("expected_hash", "Optional current baked content hash16 hex.", Type::kString));
             schema._params.push_back(Field("expected_candidate_hash", "Optional preview candidate content hash16 hex.", Type::kString));
             if (apply)
@@ -772,6 +838,7 @@ namespace Ailu::Editor
             TerrainEditBudget budget;
             // 128 limits one request; the existing bounded persistent history may contain multiple batches.
             budget._max_operations = 4096u;
+            budget._allow_protected = ReadBoolMember(arguments, "override_protected");
             bool evaluated = false;
             if (recipe_value)
             {
@@ -796,7 +863,8 @@ namespace Ailu::Editor
             else
                 evaluated = session.Apply(operations, &error, budget);
             if (!evaluated)
-                return Failure(error.find("budget") != String::npos ? "budget_exceeded" : "invalid_argument", error, "operations", target._revision);
+                return Failure(error.find("protected") != String::npos ? "protected_conflict" :
+                    error.find("budget") != String::npos ? "budget_exceeded" : "invalid_argument", error, "operations", target._revision);
             const auto candidate_hash = TerrainContentHash(session.Working());
             if (Member(arguments, "expected_candidate_hash"))
             {
@@ -814,6 +882,7 @@ namespace Ailu::Editor
             const auto after_range = std::minmax_element(session.Working()._heights.begin(), session.Working()._heights.end());
             AutomationObject result{{"status", AutomationValue(apply ? "committed" : "preview")}, {"candidate_hash", AutomationValue(Hex(candidate_hash))},
                 {"changed_samples", Text(difference._changed_samples)}, {"changed_weight_texels", Text(difference._changed_weight_texels)},
+                {"changed_mask_texels", Text(difference._changed_mask_texels)}, {"mask_metadata_changed", AutomationValue(difference._mask_metadata_changed)},
                 {"dirty_tiles", AutomationValue(AutomationObject{{"count", AutomationValue(static_cast<u32>(tiles.size()))}, {"ids",
                     AutomationValue(std::move(tiles))}})},
                 {"affected_instances", Affected(target)}, {"warnings", AutomationValue(AutomationArray{})}, {"conflicts", AutomationValue(AutomationArray{})},
@@ -827,8 +896,8 @@ namespace Ailu::Editor
                 // Existing command validates registry/edit lineage again at the main-thread publication boundary.
                 const auto commit = session.Commit();
                 if (!commit._success)
-                    return Failure(commit._error_code == "terrain_history_budget" ? "budget_exceeded" : "revision_conflict", commit._message, {},
-                        target._revision);
+                    return Failure(commit._error_code == "terrain_history_budget" ? "budget_exceeded" :
+                        commit._error_code == "terrain_protected_conflict" ? "protected_conflict" : "revision_conflict", commit._message, {}, target._revision);
                 result["committed"] = AutomationValue(commit._message != "no_change");
                 result["status"] = AutomationValue(commit._message == "no_change" ? "no_change" : "committed");
                 target._snapshot = ResourceMgr::Get().LoadSnapshot<TerrainAsset>(target._guid);
@@ -950,6 +1019,10 @@ namespace Ailu::Editor
                     (!context._policy || !context._policy->Allows(EAutomationPermission::kDestructiveWrite)))
                     return Failure("permission_denied",
                         "Explicit Terrain save requires the existing asset.save destructive_write grant; nothing committed", "save");
+                if ((method == "terrain.preview" || method == "terrain.apply") && ReadBoolMember(arguments, "override_protected") &&
+                    (!context._policy || !context._policy->Allows(EAutomationPermission::kDestructiveWrite)))
+                    return Failure("permission_denied", "Protection override/unprotect requires trusted destructive_write; nothing evaluated or committed",
+                        "override_protected");
                 Target target;
                 auto resolved = Resolve(arguments, target, method == "terrain.apply" || method == "terrain.preview");
                 if (!resolved._success)

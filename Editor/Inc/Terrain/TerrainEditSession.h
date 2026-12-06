@@ -67,5 +67,6 @@ namespace Ailu::Editor
         u64 _snapshot_revision = 0u;
         bool _active = false;
         bool _explicit_history_change = false;
+        bool _allow_protected_commit = false; // Trusted per-session capability retained only after an explicitly authorized candidate.
     };
 }

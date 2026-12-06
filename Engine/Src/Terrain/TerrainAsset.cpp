@@ -63,6 +63,21 @@ namespace Ailu
         }
     }
 
+    bool IsCanonicalTerrainMaskGuid(const Guid &guid)
+    {
+        const auto &text = guid.ToString();
+        if (text.size() != 36u)
+            return false;
+        for (size_t index = 0u; index < text.size(); ++index)
+        {
+            const bool separator = index == 8u || index == 13u || index == 18u || index == 23u;
+            const char value = text[index];
+            if (separator ? value != '-' : !((value >= '0' && value <= '9') || (value >= 'a' && value <= 'f')))
+                return false;
+        }
+        return text != "00000000-0000-0000-0000-000000000000";
+    }
+
     bool ValidateTerrainLayout(const TerrainData &data, u64 &height_count, u64 &weight_bytes, String *error)
     {
         if (!ValidResolution(data._height_resolution.x) || !ValidResolution(data._height_resolution.y))
@@ -81,9 +96,13 @@ namespace Ailu
         // Axis limits above make these products safe in u64, before any allocation or size_t conversion.
         height_count = static_cast<u64>(data._height_resolution.x) * data._height_resolution.y;
         weight_bytes = static_cast<u64>(data._weight_resolution.x) * data._weight_resolution.y * 4u;
-        if (height_count * sizeof(f32) + weight_bytes > kTerrainMaxPayloadBytes)
+        if (height_count * sizeof(f32) + weight_bytes + (weight_bytes / 4u) * data._masks.size() > kTerrainMaxPayloadBytes)
         {
             return Fail(error, "payload: authoritative arrays exceed 128 MiB");
+        }
+        if (data._masks.size() > 8u)
+        {
+            return Fail(error, "masks: maximum eight semantic masks");
         }
         return true;
     }
@@ -144,6 +163,24 @@ namespace Ailu
             }
             source_bytes += sizeof(TerrainLayer) + layer._name.size() + layer._guid.ToString().size() + layer._albedo.ToString().size() +
                             layer._normal.ToString().size() + layer._mask.ToString().size();
+        }
+        for (size_t index = 0u; index < data._masks.size(); ++index)
+        {
+            const auto &mask = data._masks[index];
+            if (!IsCanonicalTerrainMaskGuid(mask._guid) || mask._name.empty() || mask._name.size() > 128u ||
+                mask._name.find('\0') != String::npos ||
+                mask._values.size() != weight_bytes / 4u)
+            {
+                return Fail(error, "masks: invalid GUID/name or scalar array length");
+            }
+            for (size_t previous = 0u; previous < index; ++previous)
+            {
+                if (data._masks[previous]._guid == mask._guid || data._masks[previous]._name == mask._name)
+                {
+                    return Fail(error, "masks: duplicate stable GUID or name");
+                }
+            }
+            source_bytes += mask._values.size() + sizeof(TerrainMask) + mask._name.size() + mask._guid.ToString().size();
         }
         if (source_bytes > kTerrainMaxPayloadBytes || data._heights.size() != height_count || data._weights.size() != weight_bytes)
         {
@@ -216,7 +253,7 @@ namespace Ailu
         Vector<u8> result;
         result.reserve(static_cast<size_t>(kHeaderBytes + data._heights.size() * sizeof(f32) + data._weights.size()));
         result.insert(result.end(), std::begin(kMagic), std::end(kMagic));
-        Write32(result, kTerrainPayloadVersion);
+        Write32(result, data._masks.empty() ? 1u : kTerrainPayloadVersion);
         Write32(result, 0x01020304u);
         Write32(result, data._height_resolution.x);
         Write32(result, data._height_resolution.y);
@@ -232,6 +269,21 @@ namespace Ailu
             Write32(result, std::bit_cast<u32>(height));
         }
         result.insert(result.end(), data._weights.begin(), data._weights.end());
+        if (!data._masks.empty())
+        {
+            Write32(result, static_cast<u32>(data._masks.size()));
+            for (const auto &mask : data._masks)
+            {
+                const auto guid = mask._guid.ToString();
+                Write32(result, static_cast<u32>(guid.size()));
+                Write32(result, static_cast<u32>(mask._name.size()));
+                Write32(result, mask._protected ? 1u : 0u);
+                Write64(result, mask._values.size());
+                result.insert(result.end(), guid.begin(), guid.end());
+                result.insert(result.end(), mask._name.begin(), mask._name.end());
+                result.insert(result.end(), mask._values.begin(), mask._values.end());
+            }
+        }
         const u64 checksum = TerrainPayloadHash(std::span<const u8>(result).subspan(kHeaderBytes));
         for (u32 index = 0u; index < 8u; ++index)
         {
@@ -248,7 +300,8 @@ namespace Ailu
         {
             return Fail(error, "payload.header: invalid magic, truncated header or byte limit");
         }
-        if (Read32(bytes, 8u) != kTerrainPayloadVersion || Read32(bytes, 12u) != 0x01020304u)
+        const u32 version = Read32(bytes, 8u);
+        if ((version != 1u && version != kTerrainPayloadVersion) || Read32(bytes, 12u) != 0x01020304u)
         {
             return Fail(error, "payload.header: unsupported version or byte order");
         }
@@ -260,7 +313,8 @@ namespace Ailu
         if (Read32(bytes, 16u) != data._height_resolution.x || Read32(bytes, 20u) != data._height_resolution.y ||
             Read32(bytes, 24u) != data._weight_resolution.x || Read32(bytes, 28u) != data._weight_resolution.y ||
             Read32(bytes, 32u) != std::bit_cast<u32>(data._size.x) || Read32(bytes, 36u) != std::bit_cast<u32>(data._size.y) ||
-            Read64(bytes, 40u) != height_count || Read64(bytes, 48u) != weight_bytes || bytes.size() != kHeaderBytes + height_count * 4u + weight_bytes)
+            Read64(bytes, 40u) != height_count || Read64(bytes, 48u) != weight_bytes || bytes.size() < kHeaderBytes + height_count * 4u + weight_bytes ||
+            (version == 1u && bytes.size() != kHeaderBytes + height_count * 4u + weight_bytes))
         {
             return Fail(error, "payload.header: metadata or section/count/length mismatch");
         }
@@ -294,7 +348,52 @@ namespace Ailu
         {
             candidate._heights[index] = std::bit_cast<f32>(Read32(bytes, static_cast<size_t>(kHeaderBytes) + index * 4u));
         }
-        candidate._weights.assign(bytes.begin() + static_cast<size_t>(kHeaderBytes + height_count * 4u), bytes.end());
+        size_t offset = static_cast<size_t>(kHeaderBytes + height_count * 4u);
+        candidate._weights.assign(bytes.begin() + offset, bytes.begin() + offset + static_cast<size_t>(weight_bytes));
+        offset += static_cast<size_t>(weight_bytes);
+        if (version == 2u)
+        {
+            if (bytes.size() - offset < 4u)
+            {
+                return Fail(error, "payload.masks: truncated count");
+            }
+            const u32 count = Read32(bytes, offset);
+            offset += 4u;
+            if (count == 0u || count > 8u || height_count * 4u + weight_bytes + (weight_bytes / 4u) * count > kTerrainMaxPayloadBytes)
+            {
+                return Fail(error, "payload.masks: count or allocation budget invalid");
+            }
+            for (u32 index = 0u; index < count; ++index)
+            {
+                if (bytes.size() - offset < 20u)
+                {
+                    return Fail(error, "payload.masks: truncated section");
+                }
+                const u32 guid_length = Read32(bytes, offset), name_length = Read32(bytes, offset + 4u), flags = Read32(bytes, offset + 8u);
+                const u64 value_length = Read64(bytes, offset + 12u);
+                offset += 20u;
+                if (guid_length != 36u || name_length == 0u || name_length > 128u || flags > 1u ||
+                    value_length != weight_bytes / 4u || u64(guid_length) + name_length + value_length > bytes.size() - offset)
+                {
+                    return Fail(error, "payload.masks: invalid identity, flags or exact scalar length");
+                }
+                TerrainMask mask;
+                mask._guid = Guid(String(reinterpret_cast<const char *>(bytes.data() + offset), guid_length));
+                offset += guid_length;
+                if (!IsCanonicalTerrainMaskGuid(mask._guid))
+                    return Fail(error, "payload.masks: GUID must be nonzero canonical lowercase hexadecimal");
+                mask._name.assign(reinterpret_cast<const char *>(bytes.data() + offset), name_length);
+                offset += name_length;
+                mask._protected = flags != 0u;
+                mask._values.assign(bytes.begin() + offset, bytes.begin() + offset + static_cast<size_t>(value_length));
+                offset += static_cast<size_t>(value_length);
+                candidate._masks.push_back(std::move(mask));
+            }
+            if (offset != bytes.size())
+            {
+                return Fail(error, "payload.masks: trailing bytes");
+            }
+        }
         if (!ValidateTerrainData(candidate, error))
         {
             return false;
@@ -394,10 +493,17 @@ namespace Ailu
 
     CpuPayloadUsage TerrainAsset::GetCpuPayloadUsage() const
     {
-        auto usage = CpuPayloadUsage::Known("Owned canonical height/weight/layer arrays and external metadata characters; excludes GPU, physics and Object overhead");
+        auto usage = CpuPayloadUsage::Known("Owned canonical height/weight/layer/mask arrays and metadata characters; excludes GPU, physics and Object overhead");
         usage.AddVector(_data._heights);
         usage.AddVector(_data._weights);
         usage.AddVector(_data._layers);
+        usage.AddVector(_data._masks);
+        for (const auto &mask : _data._masks)
+        {
+            usage.AddVector(mask._values);
+            usage.AddString(mask._name);
+            usage.AddString(mask._guid.ToString());
+        }
         usage.AddString(_data._import_source);
         usage.AddString(_data._import_encoding);
         usage.AddString(_data._recipe_json);

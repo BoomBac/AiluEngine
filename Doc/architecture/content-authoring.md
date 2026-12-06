@@ -118,8 +118,8 @@ AssetEditor 的 editing_revision 是独立 dirty/save lineage 整数，不能用
 16位十六进制 content_hash；进程内 revision 不作为持久内容身份。base_hash 与 recipe_hash 分别表示 replay origin 与 metadata。
 
 preview/apply 接受互斥的 typed `operations` 或 `recipe` 对象；无 arbitrary JSON-string 逃逸口。单请求最多128操作，稳定 operation GUID，
-算法 version=1；当前可用 op 为 set_height/add_height/flatten/smooth/noise/stamp/paint_layer/paint_by_rule。
-操作 region 使用 type=all/rectangle/circle/polygon 以及对应的 center_x/center_z、size_x/size_z、radius、vertices、falloff 等字段。
+算法 version=1；当前可用 op 为 set_height/add_height/flatten/smooth/noise/stamp/paint_layer/paint_by_rule，以及下方 path/mask 三项。
+操作 region 使用 type=all/rectangle/circle/polygon/path 以及对应的 center_x/center_z、size_x/size_z、radius、vertices、falloff 等字段。
 PaintByRule 使用 ordered rules 的 layer_guid/min_height/max_height/min_slope_deg/max_slope_deg/height_feather_m/slope_feather_deg。
 Stamp 嵌入 bounded immutable heights 与 content_hash，不打开外部路径。更详细的 typed fields 由当前 registry discover，不能以旧例子猜字段。
 
@@ -146,16 +146,16 @@ dominant layer GUID 和 normalized layer weights。region_stats 使用 clipped r
 find_flat_regions 是最多4096 cells的四连通 coarse candidate 查询，返回 area/centroid/bounds/representative cell、max slope/height span；
 不声称该连通区域保证某个矩形建筑 footprint 可放入。raycast 延续 TerrainQuery 的 full-resolution triangle/DDA contract。
 
-capture 生成 height/slope/weights/dominant_layer top-down 数据图；默认128²，每轴最多256，列+X/行+Z，weights 需 active layer GUID。
+capture 生成 height/slope/weights/dominant_layer/mask top-down 数据图；默认128²，每轴最多256，列+X/行+Z，weights 需 active layer GUID。
 controlled artifact root 来自现有 AssetStorage project mount，Editor 与 CPU/headless 采用相同 canonical containment；
 唯一 `<project>/Saved/Automation/TerrainCapture/capture_<GUID>/` 保存 PNG 和 metadata，不接受任意输出文件、不覆盖旧文件。
 结果提供受控路径、source revision/content hash、PNG hash、pixel-to-local mapping、region/units/color mapping/no-data/层 legend，
 以及已有 MCP 泛化图像传输识别的 image_base64/mime_type。数值验证读取 source sample，不从8-bit颜色逆推。
 
-validate 返回 check/status/measured/limit/reason；CPU检查包括 data_valid/finite_heights/weight_sum/recipe_consistency 和 sampled footprint_max_slope。
+validate 返回 check/status/measured/limit/reason；CPU检查包括 data_valid/finite_heights/weight_sum/masks_valid/recipe_consistency 和保守 source-triangle footprint_max_slope。
 省略 checks 只运行默认 CPU checks；显式 render/collision readiness 与 instance epoch 按实际 owner observation 报 pending/ready/failed/stale/not_required/unsupported；
 任何 requested check 处于 pending/unsupported/fail 都不会使 passed=true；不同 owner 的 epoch 数值不互相比等。
-CPU-only 不冒充 GPU 或 SDK collision comparison 通过。当前版本不实现 M5 masks、spline 或 scatter。
+CPU-only 不冒充 GPU 或 SDK collision comparison 通过。M5 path/mask/scatter 的当前接口与边界见下方新增章节和 terrain.md。
 
 ### GameRecipe stages and failure reporting
 
@@ -380,3 +380,39 @@ the command manager extracts its existing temporary result while owning the comm
 
 Disabled optional render/collision checks retain per-check `not_required`; they are not labeled `pass` or `ready`.
 The overall `passed` aggregation means applicable requested checks have no failure/pending/unsupported result, and must be read with checks[].
+
+## Path, mask, Scatter and public Prefab placement
+
+Terrain preview/apply now discovers carve_spline/flatten_spline/generate_mask alongside the original operations. Paths accept local meter `points`
+(two-component XZ, or explicit three-component XYZ profile), full `width` and exterior `falloff`; ambiguous self-intersections reject. Semantic mask
+GUID/name/protected bytes are asset data, not external PNG truth. Rule include/exclude masks, describe/query, `capture kind=mask`, data validation and
+conservative full-source-triangle footprint checks share the same snapshot. The `override_protected` request requires the existing trusted destructive
+permission before evaluation, including preview. Terrain `expected_revision` stays a decimal snapshot string; asset.save's editing_revision stays its
+existing independent integer token. CPU publication never asserts render/physics readiness.
+
+`scatter.preview/apply` use the same public Region schema and require asset+instance identity, expected asset revision and expected Scene revision. Apply
+also requires the preview placement hash. Source static Prefab bounds are loaded and checked, and bounded sampled placements/statistics/diff are returned.
+Planner algorithm/seed/config and ownership persist as ordinary Scene content. Create and exact replay are supported; modified/stale group replacement
+or deletion is explicitly unsupported. No name-based bulk deletion or mutation bypass exists. Undo is one existing transaction; partial failure follows
+its existing rollback and diagnostic contract. Details of conservative footprints and source limitations are in terrain.md.
+
+`scene.instantiate_prefab` exposes the existing Prefab command through a discoverable strict typed schema, with safe-write/Edit permission, exact Scene
+revision and actual root/Scene GUID output. This standard Scene tool supports supplied dynamic/controller Prefabs independently of static Scatter. It
+uses the same PrefabSystem/EntitySerializer/managed transaction with planned member GUIDs, never a parallel Scene writer. Missing assets and invalid
+requests fail before mutation; Undo/Redo keeps planned GUIDs and rejects user subtree/membership conflicts.
+
+M5 task fixtures use original flat-color textures and simple capsule/sphere Tree/Rock/Dwelling proxies, plus a normal dynamic sphere with a Lua physics
+probe controller. These demonstrate functional content and physics boundaries, not realistic art or a complete FPS. Actual tool traces, query/capture
+corrections, benchmark metrics, saved-project/restart/package/Player evidence and identities are maintained in Terrain ExecPlan progress/m5-validation.
+
+Protection validation is included in the public bounded operation cost: the64Mi visit limit charges whole-snapshot validation, protected-map scans and
+per-protected-cell comparisons. The ordered preflight tracks conservative per-GUID growth from repeated mask writes, including growth before protection
+is enabled; a small nominal brush cannot bypass that cost. Rejected budgets preserve the previous candidate/result and all published state. Explicit
+`override_protected` still needs trusted destructive permission for preview and apply; it does not increase payload, history or working-memory limits.
+
+New Prefab placement history is scoped to the original active Scene GUID plus weak runtime lifetime and Edit mode. Same-GUID clones are different owners.
+A persisted internal source Prefab revision token makes changed-source Redo fail before any group operation. The command gives the existing PrefabSystem
+a private source copy with validated Registry identity, retaining the published source unchanged. Undo preflights every owned root/member and recipe marker
+before reversing any property or reparent operation, checking full Entity generations, parents, Prefab membership/metadata and foreign descendants. Failure
+leaves Scene content/revisions and Undo/Redo stack membership unchanged; the user can restore/remove their conflicting edits and retry. This guarded path
+uses the existing command stack and owner deletion safe point. It adds no second Undo system and does not claim universal cross-file rollback atomicity.

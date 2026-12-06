@@ -49,6 +49,8 @@ namespace Ailu::Editor
             for (const auto &layer : data._layers)
                 bytes += layer._name.size() + layer._guid.ToString().size() + layer._albedo.ToString().size() +
                          layer._normal.ToString().size() + layer._mask.ToString().size();
+            for (const auto &mask : data._masks)
+                bytes += sizeof(TerrainMask) + mask._name.size() + mask._guid.ToString().size() + mask._values.size();
             return bytes;
         }
 
@@ -94,6 +96,36 @@ namespace Ailu::Editor
                     }
                 }
             }
+            // Metadata changes (including protection) are edits even when every cell byte is identical.
+            result._mask_metadata_changed = before._masks.size() != after._masks.size() ||
+                !std::equal(before._masks.begin(), before._masks.end(), after._masks.begin(), after._masks.end(),
+                    [](const TerrainMask &left, const TerrainMask &right)
+                    { return left._guid == right._guid && left._name == right._name && left._protected == right._protected; });
+            for (u32 z = 0u; z < after._weight_resolution.y; ++z)
+            {
+                for (u32 x = 0u; x < after._weight_resolution.x; ++x)
+                {
+                    const size_t index = static_cast<size_t>(z) * after._weight_resolution.x + x;
+                    bool changed = false;
+                    for (const auto &mask : after._masks)
+                    {
+                        const auto old = std::find_if(before._masks.begin(), before._masks.end(),
+                            [&](const TerrainMask &item) { return item._guid == mask._guid; });
+                        changed = changed || (old == before._masks.end() ? mask._values[index] != 0u : old->_values[index] != mask._values[index]);
+                    }
+                    for (const auto &mask : before._masks)
+                    {
+                        const auto current = std::find_if(after._masks.begin(), after._masks.end(),
+                            [&](const TerrainMask &item) { return item._guid == mask._guid; });
+                        changed = changed || (current == after._masks.end() && mask._values[index] != 0u);
+                    }
+                    if (changed)
+                    {
+                        include(result._dirty_mask_texels, x, z);
+                        ++result._changed_mask_texels;
+                    }
+                }
+            }
             auto append_tiles = [&](const TerrainEditRect &rect, bool heights)
             {
                 if (rect.Empty())
@@ -107,6 +139,7 @@ namespace Ailu::Editor
             };
             append_tiles(result._dirty_height_samples, true);
             append_tiles(result._dirty_weight_texels, false);
+            append_tiles(result._dirty_mask_texels, false);
             return result;
         }
 
@@ -268,6 +301,7 @@ namespace Ailu::Editor
         if (!SerializeTerrainRecipe(recipe, candidate._recipe_json, error))
             return false;
         _last_result = Difference(_snapshot->GetData(), candidate);
+        _allow_protected_commit = _allow_protected_commit || budget._allow_protected;
         _working = std::move(candidate);
         _recipe = std::move(recipe);
         return true;
@@ -283,6 +317,8 @@ namespace Ailu::Editor
             return Fail(error, "Terrain recipe replay cannot resize the existing baked terrain");
         if (!ReplayTerrainRecipe(recipe, candidate, result, error, budget))
             return false;
+        if (!ValidateTerrainProtectedChanges(_working, candidate, budget._allow_protected, error))
+            return false;
         auto updated_recipe = recipe;
         updated_recipe._baked_content_hash = TerrainContentHash(candidate);
         if (!SerializeTerrainRecipe(updated_recipe, candidate._recipe_json, error))
@@ -290,6 +326,7 @@ namespace Ailu::Editor
         _last_result = Difference(_snapshot->GetData(), candidate);
         _working = std::move(candidate);
         _recipe = std::move(updated_recipe);
+        _allow_protected_commit = _allow_protected_commit || budget._allow_protected;
         _explicit_history_change = true;
         return true;
     }
@@ -302,6 +339,8 @@ namespace Ailu::Editor
             data._weight_resolution != _snapshot->GetData()._weight_resolution)
             return Fail(error, "Terrain resize is outside the M3 editing contract");
         if (!ValidateTerrainData(data, error))
+            return false;
+        if (!ValidateTerrainProtectedChanges(_working, data, false, error))
             return false;
         data._recipe_json.clear();
         TerrainRecipe recipe;
@@ -331,6 +370,8 @@ namespace Ailu::Editor
         }
         if (!ValidateTerrainData(_working, &error))
             return {false, "terrain_candidate_invalid", error};
+        if (!ValidateTerrainProtectedChanges(_snapshot->GetData(), _working, _allow_protected_commit, &error))
+            return {false, "terrain_protected_conflict", error};
         const u64 bytes = TerrainSnapshotHistoryBytes(_snapshot->GetData()) + TerrainSnapshotHistoryBytes(_working);
         if (bytes > _history->_limit_bytes || _history->_used_bytes > _history->_limit_bytes - bytes)
             return {false, "terrain_history_budget", "Terrain Undo history budget exceeded; current history and published snapshot were preserved"};
@@ -354,6 +395,7 @@ namespace Ailu::Editor
 
     void TerrainEditSession::Cancel()
     {
+        _allow_protected_commit = false;
         _active = false;
         _working = {};
         _recipe = {};

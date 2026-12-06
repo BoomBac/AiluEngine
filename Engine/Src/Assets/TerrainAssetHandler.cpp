@@ -27,7 +27,7 @@ namespace Ailu
 
         bool TerrainMetadata(const TerrainAssetDocument &document, TerrainData &data, String &error)
         {
-            if (document._schema_version != 1u || document._layers.empty() || document._layers.size() > 4u)
+            if ((document._schema_version != 1u && document._schema_version != 2u) || document._layers.empty() || document._layers.size() > 4u)
             {
                 error = "Terrain schema/layer count is invalid";
                 return false;
@@ -155,7 +155,9 @@ namespace Ailu
         const auto &document = prepared->_document;
         u64 height_count = 0u, weight_bytes = 0u;
         if (!ValidateTerrainLayout(prepared->_data, height_count, weight_bytes, &prepared->_error) ||
-            document._payload_bytes != kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes ||
+            document._payload_bytes < kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes ||
+            document._payload_bytes > kTerrainMaxPayloadBytes + kTerrainPayloadHeaderBytes ||
+            (document._schema_version == 1u && document._payload_bytes != kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes) ||
             !TerrainPayloadPath(context, document._file, prepared->_payload_uri, payload_path))
         {
             prepared->_error = "Terrain payload length/path is invalid";
@@ -177,6 +179,11 @@ namespace Ailu
         }
         if (!DeserializeTerrainPayload(bytes, prepared->_data, &prepared->_error))
             return prepared;
+        if ((document._schema_version == 2u) != !prepared->_data._masks.empty())
+        {
+            prepared->_error = "Terrain manifest/payload mask version mismatch";
+            return prepared;
+        }
         prepared->_prepared_payload_bytes += bytes.size();
         prepared->_payload_kind = "terrain-native";
         return prepared;
@@ -229,6 +236,7 @@ namespace Ailu
         document._header._asset_type = AssetTypeName(context._record->_type);
         document._header._asset_name = context._record->_name;
         document._header._dependencies = result._dependencies;
+        document._schema_version = data._masks.empty() ? 1u : 2u;
         document._size = data._size;
         document._height_resolution = data._height_resolution;
         document._weight_resolution = data._weight_resolution;

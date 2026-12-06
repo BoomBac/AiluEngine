@@ -3,9 +3,14 @@
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationSceneCommands.h"
 #include "Automation/AutomationTransaction.h"
+#include "Automation/AutomationReadModel.h"
+#include "Assets/PrefabAsset.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "Scene/Scene.h"
 
 #include <format>
+#include <cctype>
+#include <cmath>
 
 namespace Ailu
 {
@@ -88,6 +93,136 @@ namespace Ailu
                 desc._output_schema.AddParam("entity_guid", "Persistent GUID of the actual created entity.", EAutomationValueType::kGuid, true);
                 desc._output_schema.AddParam("scene_guid", "Owning active scene GUID.", EAutomationValueType::kGuid, true);
                 registry.Register("scene.create_entity", std::move(desc), HandleCreateEntity);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "scene.instantiate_prefab";
+                desc._description = "Instantiate an existing Prefab under the Scene root as one undoable transaction; returns actual root GUID. "
+                    "Optional position/rotation/scale are world transforms and require a translation-only Scene root; omitted fields retain authored values. "
+                    "Supports ordinary static or dynamic Prefabs. Does not save the Scene.";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._run_mode = EAutomationRunMode::kEdit;
+                desc._strict_input = true;
+                desc._input_schema.AddParam("scene_guid", "Required active persistent Scene GUID.", EAutomationValueType::kGuid, true);
+                desc._input_schema.AddParam("prefab_guid", "Required existing PrefabAssetDocument GUID.", EAutomationValueType::kGuid, true);
+                auto &revision = desc._input_schema.AddParam("expected_scene_revision", "Required current Scene integer edit revision.",
+                    EAutomationValueType::kInteger, true);
+                revision.SetRange(0, 9007199254740991.0);
+                for (const auto *name : {"position", "rotation", "scale"})
+                {
+                    auto &field = desc._input_schema.AddParam(name, "Optional world XYZ meters, XYZW unit quaternion, or positive XYZ scale.",
+                        EAutomationValueType::kFloat, false, true);
+                    field._min_items = field._max_items = StringView(name) == "rotation" ? 4u : 3u;
+                    field.SetRange(StringView(name) == "scale" ? 0.001 : -1e7, StringView(name) == "scale" ? 1000.0 : 1e7);
+                }
+                for (const auto *name : {"entity_guid", "scene_guid", "prefab_guid"})
+                    desc._output_schema.AddParam(name, "Actual persistent identity.", EAutomationValueType::kGuid, true);
+                desc._output_schema.AddParam("scene_revision", "Current Scene integer edit revision.", EAutomationValueType::kInteger, true);
+                registry.Register("scene.instantiate_prefab", std::move(desc), [](EditorAutomationContext &, const AutomationObject &arguments)
+                {
+                    auto *resources = ResourceMgr::TryGet();
+                    if (!resources || !resources->Database().IsOwnerThread())
+                        return AutomationResult::Fail("unsupported_mode", "Prefab creation requires the existing main asset owner thread");
+                    auto *scene = SceneMgr::Get().ActiveScene();
+                    const auto valid_guid = [](const Guid &guid)
+                    {
+                        const auto &text = guid.ToString();
+                        if (text.size() != 36u)
+                            return false;
+                        for (size_t index = 0u; index < text.size(); ++index)
+                        {
+                            const bool separator = index == 8u || index == 13u || index == 18u || index == 23u;
+                            if ((separator && text[index] != '-') || (!separator && !std::isxdigit(static_cast<unsigned char>(text[index]))))
+                                return false;
+                        }
+                        return true;
+                    };
+                    const Guid scene_guid(ReadStringMember(arguments, "scene_guid")), prefab_guid(ReadStringMember(arguments, "prefab_guid"));
+                    if (!scene || !valid_guid(scene_guid) || scene->AssetGuid() != scene_guid)
+                        return AutomationResult::Fail(AutomationErrors::kSceneNotFound, "scene_guid must select the active Scene");
+                    if (SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating())
+                        return AutomationResult::Fail(AutomationErrors::kEditorInPlayMode, "Prefab authoring requires Edit mode");
+                    const auto revision = arguments.at("expected_scene_revision").AsUInt();
+                    if (revision != scene->EditRevision())
+                        return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict, "Scene edit revision changed before Prefab creation");
+                    const auto record = resources->Database().Find(prefab_guid);
+                    if (!valid_guid(prefab_guid) || !record || record->_type != PrefabAssetDocument::StaticType())
+                        return AutomationResult::Fail(AutomationErrors::kAssetReferenceMissing, "Prefab GUID metadata is missing or wrong type");
+                    const auto prefab = resources->LoadSnapshot<PrefabAssetDocument>(prefab_guid);
+                    if (!prefab || prefab->_entities.empty() || prefab->_entities.size() > 1024u)
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Prefab must load successfully and contain 1..1024 entities");
+                    const auto source_revision = resources->GetAssetHandle<PrefabAssetDocument>(prefab_guid).GetRevision();
+                    AutomationArray identities;
+                    Guid root_guid;
+                    for (const auto &row : prefab->_entities)
+                    {
+                        const auto guid = Guid::Generate();
+                        identities.emplace_back(guid.ToString());
+                        if (row._guid == prefab->_root)
+                            root_guid = guid;
+                    }
+                    if (root_guid.IsEmpty())
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Prefab has no valid root identity");
+                    Vector3f parent_translation = Vector3f::kZero;
+                    const bool has_world_transform = arguments.contains("position") || arguments.contains("rotation") || arguments.contains("scale");
+                    if (has_world_transform)
+                    {
+                        const auto *root = scene->GetRegister().GetComponent<ECS::TransformComponent>(scene->SceneRoot());
+                        if (root)
+                        {
+                            const auto &local = root->_local_transform;
+                            const auto &rotation = local._rotation;
+                            if (local._scale != Vector3f::kOne || !std::isfinite(rotation.x) || !std::isfinite(rotation.y) ||
+                                !std::isfinite(rotation.z) || !std::isfinite(rotation.w) || std::abs(rotation.x) > 1e-6f ||
+                                std::abs(rotation.y) > 1e-6f || std::abs(rotation.z) > 1e-6f || std::abs(std::abs(rotation.w) - 1.0f) > 1e-6f)
+                                return AutomationResult::Fail("invalid_transform", "World placement requires identity Scene-root rotation/scale");
+                            parent_translation = local._position;
+                            if (!std::isfinite(parent_translation.x) || !std::isfinite(parent_translation.y) || !std::isfinite(parent_translation.z))
+                                return AutomationResult::Fail("invalid_transform", "Scene-root translation must be finite");
+                        }
+                    }
+                    if (const auto it = arguments.find("rotation"); it != arguments.end())
+                    {
+                        const auto &values = it->second.AsArray();
+                        f64 norm = 0.0;
+                        for (const auto &value : values)
+                            norm += value.AsFloat() * value.AsFloat();
+                        if (!std::isfinite(norm) || std::abs(norm - 1.0) > 1e-4)
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "rotation must be a finite XYZW unit quaternion");
+                    }
+                    AutomationTransaction transaction;
+                    transaction._has_expected_scene_revision = true;
+                    transaction._expected_scene_revision = revision;
+                    AutomationTransactionOperation instantiate;
+                    instantiate._operation = "scene.instantiate_prefab";
+                    instantiate._arguments = {{"prefab_guid", AutomationValue(prefab_guid.ToString())},
+                        {"expected_prefab_revision", AutomationValue(source_revision)}, {"requested_guids", AutomationValue(std::move(identities))}};
+                    transaction._operations.emplace_back(std::move(instantiate));
+                    for (const auto *name : {"position", "rotation", "scale"})
+                    {
+                        const auto it = arguments.find(name);
+                        if (it == arguments.end())
+                            continue;
+                        auto value = it->second;
+                        if (StringView(name) == "position")
+                            value = ToAutomationValue(ToVector3f(value) - parent_translation);
+                        AutomationTransactionOperation property;
+                        property._operation = "scene.set_property";
+                        property._arguments = {{"target", AutomationValue(AutomationObject{{"entity_guid", AutomationValue(root_guid.ToString())},
+                            {"component_type", AutomationValue("Ailu.ECS.TransformComponent")}})},
+                            {"property_path", AutomationValue(String("_local_transform._") + name)}, {"value", std::move(value)}};
+                        transaction._operations.emplace_back(std::move(property));
+                    }
+                    if (SceneMgr::Get().ActiveScene() != scene || scene->EditRevision() != revision ||
+                        resources->GetAssetHandle<PrefabAssetDocument>(prefab_guid).GetRevision() != source_revision)
+                        return AutomationResult::Fail(AutomationErrors::kRecipeConflict, "Scene or Prefab source changed before commit");
+                    const auto applied = ExecuteManaged(MakeScope<TransactionCommand>(std::move(transaction), BuildDefaultTransactionBuilders()));
+                    if (!applied._success)
+                        return applied;
+                    return AutomationResult::Ok(AutomationValue(AutomationObject{{"entity_guid", AutomationValue(root_guid.ToString())},
+                        {"scene_guid", AutomationValue(scene_guid.ToString())}, {"prefab_guid", AutomationValue(prefab_guid.ToString())},
+                        {"scene_revision", AutomationValue(scene->EditRevision())}}));
+                });
             }
             {
                 AutomationMethodDesc desc;

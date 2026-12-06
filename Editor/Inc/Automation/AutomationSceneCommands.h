@@ -3,6 +3,7 @@
 #define __AUTOMATION_SCENE_COMMANDS_H__
 
 #include "Automation/AutomationCommand.h"
+#include <span>
 
 namespace Ailu
 {
@@ -46,7 +47,7 @@ namespace Ailu
         class CreateEntityCommand final : public IEditorCommand
         {
         public:
-            CreateEntityCommand(Guid scene_guid, String name);
+            CreateEntityCommand(Guid scene_guid, String name, Guid requested_guid = Guid::EmptyGuid(), bool undo_requires_empty = false);
 
             EditorCommandResult Validate(EditorCommandContext &context) override;
             EditorCommandResult Execute(EditorCommandContext &context) override;
@@ -55,9 +56,43 @@ namespace Ailu
             bool GetTempResult(AutomationValue &out) const override;
 
         private:
+            friend class TransactionCommand;
+            void SealUndoOwnership(EditorCommandContext &context);
+            EditorCommandResult ValidateUndoOwnership(EditorCommandContext &context, std::span<const ECS::Entity> owned_children = {}) const;
             Guid _scene_guid;
             String _name;
             Guid _created_entity_guid;
+            Guid _requested_guid;
+            bool _undo_requires_empty = false;
+            ECS::Entity _created_entity = ECS::kInvalidEntity;
+            ECS::Entity _undo_parent = ECS::kInvalidEntity;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _owner_lifetime;
+        };
+
+        // Existing PrefabSystem instantiation as a normal managed command; retained row identities survive transaction Redo.
+        class InstantiatePrefabCommand final : public IEditorCommand
+        {
+        public:
+            InstantiatePrefabCommand(Guid scene_guid, Guid prefab_guid, Vector<Guid> requested_guids, u64 expected_prefab_revision = 0u);
+            EditorCommandResult Validate(EditorCommandContext &context) override;
+            EditorCommandResult Execute(EditorCommandContext &context) override;
+            EditorCommandResult Undo(EditorCommandContext &context) override;
+            StringView Name() const override { return "InstantiatePrefab"; }
+            bool GetTempResult(AutomationValue &out) const override;
+        private:
+            friend class TransactionCommand;
+            void SealUndoOwnership(EditorCommandContext &context);
+            EditorCommandResult ValidateUndoOwnership(EditorCommandContext &context, bool check_root_parent = true) const;
+            Guid _scene_guid;
+            Guid _prefab_guid;
+            Vector<Guid> _requested_guids;
+            Guid _root_guid = Guid::EmptyGuid();
+            u64 _expected_prefab_revision = 0u; // Internal Registry token retained by the transaction for exact Redo source identity.
+            Vector<ECS::Entity> _created_entities;
+            Vector<ECS::Entity> _undo_parents;
+            Vector<Guid> _prefab_entity_ids;
+            bool _owner_bound = false;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _owner_lifetime;
         };
 
         // Reparent an entity; undo restores the previous parent.

@@ -113,7 +113,16 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             for (u32 index = 0u; index < data._layers.size(); ++index)
                 weights.emplace_back(AutomationObject{{"layer_guid", AutomationValue(data._layers[index]._guid.ToString())},
                     {"weight", AutomationValue(sample._weights[index])}});
-            return AutomationValue(AutomationObject{{"valid", AutomationValue(true)}, {"status", AutomationValue("valid")},
+            AutomationArray masks;
+            for (const auto &mask : data._masks)
+            {
+                u8 value = 0u;
+                if (SampleTerrainMask(data, mask._guid, {sample._position.x, sample._position.z}, value))
+                    masks.emplace_back(AutomationObject{{"mask_guid", AutomationValue(mask._guid.ToString())},
+                        {"value", AutomationValue(value)}, {"normalized", AutomationValue(value / 255.0)}, {"protected", AutomationValue(mask._protected)}});
+            }
+            return AutomationValue(AutomationObject{{"masks", AutomationValue(std::move(masks))},
+                {"valid", AutomationValue(true)}, {"status", AutomationValue("valid")},
                 {"height", AutomationValue(sample._position.y + t.y)}, {"position", Vec3(sample._position + t)}, {"normal", Vec3(sample._normal)},
                 {"slope_deg", AutomationValue(sample._slope_deg)}, {"dominant_layer", AutomationValue(sample._dominant_layer.ToString())},
                 {"layer_weights", AutomationValue(std::move(weights))}});
@@ -302,6 +311,33 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
                 {"sample_step_m", AutomationValue(step)}, {"grid_resolution", Vec2(width, height)}, {"region", RegionValue(r, t)},
                 {"approximation", AutomationValue("4-connected coarse probes; peaks may be missed; centroid may be outside; no footprint guarantee")}}));
         }
+        AutomationResult Footprint(const TerrainData &data, const AutomationObject &args, Math::Vector3f t)
+        {
+            const auto found = args.find("region");
+            if (found == args.end() || !found->second.IsObject())
+                return AutomationResult::Fail("invalid_argument", "footprint requires explicit region AABB in meters");
+            const auto &object = found->second.AsObject();
+            const f64 min_x = ReadFloatMember(object, "min_x", std::numeric_limits<f64>::quiet_NaN()) - t.x;
+            const f64 min_z = ReadFloatMember(object, "min_z", std::numeric_limits<f64>::quiet_NaN()) - t.z;
+            const f64 max_x = ReadFloatMember(object, "max_x", std::numeric_limits<f64>::quiet_NaN()) - t.x;
+            const f64 max_z = ReadFloatMember(object, "max_z", std::numeric_limits<f64>::quiet_NaN()) - t.z;
+            TerrainFootprintResult footprint;
+            String error;
+            if (!AnalyzeTerrainFootprint(data, {static_cast<f32>(min_x), static_cast<f32>(min_z)},
+                {static_cast<f32>(max_x), static_cast<f32>(max_z)}, footprint, &error))
+                return AutomationResult::Fail(error.find("budget") != String::npos ? "budget_exceeded" : "invalid_argument", error);
+            AutomationArray masks;
+            for (size_t index = 0u; index < data._masks.size(); ++index)
+                masks.emplace_back(AutomationObject{{"mask_guid", AutomationValue(data._masks[index]._guid.ToString())},
+                    {"max_value", AutomationValue(footprint._mask_max[index])}, {"protected", AutomationValue(data._masks[index]._protected)}});
+            return AutomationResult::Ok(AutomationValue(AutomationObject{{"valid", AutomationValue(true)},
+                {"cell_count", AutomationValue(footprint._cell_count)}, {"triangle_count", AutomationValue(footprint._triangle_count)},
+                {"min_height", AutomationValue(footprint._min_height + t.y)}, {"max_height", AutomationValue(footprint._max_height + t.y)},
+                {"max_slope_deg", AutomationValue(footprint._max_slope_deg)},
+                {"height_span_m", AutomationValue(footprint._max_height - footprint._min_height)},
+                {"mask_overlap", AutomationValue(std::move(masks))},
+                {"approximation", AutomationValue("conservative closed AABB; both canonical triangles of every touched source cell; no clipping")}}));
+        }
         String EncodeBase64(const Vector<u8> &bytes)
         {
             constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -332,10 +368,153 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
         }
     }
 
+    AutomationParamDesc RegionSchema(const char *name)
+    {
+        using Type = EAutomationValueType;
+        auto Field = [](const char *field_name, const char *description, Type type, bool required = false) {
+            AutomationParamDesc field;
+            field._name = field_name;
+            field._description = description;
+            field._type = type;
+            field._required = required;
+            field._strict = true;
+            return field;
+        };
+        auto Number = [&](const char *field_name, const char *description, f64 minimum, f64 maximum, bool required = false) {
+            auto field = Field(field_name, description, Type::kFloat, required);
+            field.SetRange(minimum, maximum);
+            return field;
+        };
+        auto Enum = [&](const char *field_name, const char *description, Vector<String> values, bool required = false) {
+            auto field = Field(field_name, description, Type::kEnum, required);
+            field._enum_values = std::move(values);
+            return field;
+        };
+        auto OutputArray = [&](const char *field_name, const char *description, Type type, u32 maximum, u32 minimum) {
+            auto field = Field(field_name, description, type);
+            field._is_array = true;
+            field._min_items = minimum;
+            field._max_items = maximum;
+            return field;
+        };
+        auto region = Field(name, "Terrain-local XZ meters; world requires explicit instance.", Type::kObject);
+        region._fields = {Enum("type", "Region geometry.", {"all", "rectangle", "circle", "polygon", "path"}, true),
+            Number("center_x", "Center X meters.", -1e7, 1e7), Number("center_z", "Center Z meters.", -1e7, 1e7),
+            Number("size_x", "Rectangle X extent meters.", 0.001, 65536), Number("size_z", "Rectangle Z extent meters.", 0.001, 65536),
+            Number("radius", "Circle radius meters.", 0.001, 65536), Number("rotation_degrees", "+X toward +Z degrees.", -36000, 36000),
+            Number("falloff", "Exterior falloff meters.", 0, 65536)};
+        auto vertices = Field("vertices", "Ordered polygon vertices.", Type::kObject);
+        vertices._is_array = true;
+        vertices._min_items = 3u;
+        vertices._max_items = 256u;
+        vertices._fields = {Number("x", "X meters.", -1e7, 1e7, true), Number("z", "Z meters.", -1e7, 1e7, true)};
+        region._fields.push_back(vertices);
+        auto points = OutputArray("points", "Path control points [[x,z],...] or [[x,y,z],...]; finite meters,2..256, no crossings.",
+            Type::kArray, 256u, 2u);
+        region._fields.push_back(points);
+        region._fields.push_back(Number("width", "Path full core width meters; round end caps; falloff is exterior.", 0.001, 65536));
+        return region;
+    }
+
+    bool ParseRegion(const AutomationObject &arguments, TerrainRegion &region, Math::Vector3f translation, String &error)
+    {
+        const auto Member = [](const AutomationObject &object, const char *key) -> const AutomationValue * {
+            const auto found = object.find(key);
+            return found == object.end() ? nullptr : &found->second;
+        };
+        const auto Require = [&](const AutomationObject &object, std::initializer_list<const char *> keys, String &message) {
+            for (const auto *key : keys)
+            {
+                if (!Member(object, key))
+                {
+                    message = String("missing required region field: ") + key;
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto *value = Member(arguments, "region");
+        if (!value)
+            return true;
+        const auto &object = value->AsObject();
+        const auto type = ReadStringMember(object, "type");
+        if (type != "all" && type != "rectangle" && type != "circle" && type != "polygon" && type != "path")
+        {
+            error = "unknown region type";
+            return false;
+        }
+        for (const auto &[field, ignored] : object)
+        {
+            (void)ignored;
+            const bool common = field == "type" || field == "falloff";
+            const bool centered = (field == "center_x" || field == "center_z") && (type == "rectangle" || type == "circle");
+            const bool rectangle = (field == "size_x" || field == "size_z" || field == "rotation_degrees") && type == "rectangle";
+            if (!common && !centered && !rectangle && !(field == "radius" && type == "circle") &&
+                !(field == "vertices" && type == "polygon") && !((field == "points" || field == "width") && type == "path"))
+            {
+                error = "region field '" + field + "' does not apply to type='" + type + "'";
+                return false;
+            }
+        }
+        if (type == "rectangle")
+        {
+            region._kind = ETerrainRegion::kRectangle;
+            if (!Require(object, {"center_x", "center_z", "size_x", "size_z"}, error))
+                return false;
+        }
+        else if (type == "circle")
+        {
+            region._kind = ETerrainRegion::kCircle;
+            if (!Require(object, {"center_x", "center_z", "radius"}, error))
+                return false;
+        }
+        else if (type == "polygon")
+        {
+            region._kind = ETerrainRegion::kPolygon;
+            if (!Require(object, {"vertices"}, error))
+                return false;
+            for (const auto &point : Member(object, "vertices")->AsArray())
+                region._vertices.push_back({static_cast<f32>(ReadFloatMember(point.AsObject(), "x")) - translation.x,
+                                           static_cast<f32>(ReadFloatMember(point.AsObject(), "z")) - translation.z});
+        }
+        else if (type == "path")
+        {
+            region._kind = ETerrainRegion::kPolyline;
+            if (!Require(object, {"points", "width"}, error))
+                return false;
+            for (const auto &point : Member(object, "points")->AsArray())
+            {
+                if (!point.IsArray() || (point.AsArray().size() != 2u && point.AsArray().size() != 3u))
+                {
+                    error = "path points must be [x,z] or [x,y,z]";
+                    return false;
+                }
+                const auto &tuple = point.AsArray();
+                if (std::any_of(tuple.begin(), tuple.end(), [](const auto &number) { return !number.IsNumber() || !std::isfinite(number.AsFloat()); }))
+                {
+                    error = "path point coordinates must be finite numbers";
+                    return false;
+                }
+                region._vertices.push_back({static_cast<f32>(tuple[0].AsFloat()) - translation.x,
+                    static_cast<f32>(tuple.back().AsFloat()) - translation.z});
+            }
+            region._width = static_cast<f32>(ReadFloatMember(object, "width"));
+        }
+        region._center = {static_cast<f32>(ReadFloatMember(object, "center_x")) - translation.x,
+                          static_cast<f32>(ReadFloatMember(object, "center_z")) - translation.z};
+        region._size = {static_cast<f32>(ReadFloatMember(object, "size_x", 10)), static_cast<f32>(ReadFloatMember(object, "size_z", 10))};
+        region._radius = static_cast<f32>(ReadFloatMember(object, "radius", 5));
+        region._rotation_degrees = static_cast<f32>(ReadFloatMember(object, "rotation_degrees"));
+        region._falloff = static_cast<f32>(ReadFloatMember(object, "falloff"));
+        return ValidateTerrainRegion(region, &error);
+    }
+
     void AddQuerySchema(AutomationSchema &schema)
     {
         auto &kind = schema.AddParam("kind", "Structured CPU query from one immutable snapshot.", EAutomationValueType::kEnum, true);
-        kind._enum_values = {"sample", "region_stats", "find_flat_regions", "raycast"};
+        kind._enum_values = {"sample", "mask", "region_stats", "find_flat_regions", "raycast", "footprint", "path_profile"};
+        schema._params.push_back(RegionSchema("path"));
+        schema.AddParam("mask_guid", "For mask query: required stable semantic mask GUID; sample returns all masks.", EAutomationValueType::kGuid);
         auto &points = schema.AddParam("points", "For sample:1..4096 XZ objects in coordinate_space, meters; out-of-bounds points retained.",
             EAutomationValueType::kObject, false, true);
         points.AddField("x", "X coordinate, meters.", EAutomationValueType::kFloat, true).SetRange(-1e9, 1e9);
@@ -359,19 +538,20 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
     void AddCaptureSchema(AutomationSchema &schema)
     {
         auto &kind = schema.AddParam("kind", "Top-down map, column+X/row+Z. PNG visualizes original numeric samples.", EAutomationValueType::kEnum, true);
-        kind._enum_values = {"height", "slope", "weights", "dominant_layer"};
+        kind._enum_values = {"height", "slope", "weights", "dominant_layer", "mask"};
         AddRegionSchema(schema);
         for (const char *axis : {"resolution_x", "resolution_z"})
             schema.AddParam(axis, "Dimensions default128,max256. Endpoint pixels map to clipped bounds.", EAutomationValueType::kInteger).SetRange(2.0, 256.0);
         schema.AddParam("layer_guid", "For weights: active layer GUID. Dominant map includes all layer legend entries.", EAutomationValueType::kGuid);
+        schema.AddParam("mask_guid", "For mask: required semantic GUID; nearest cell UNorm8 with linear display mapping.", EAutomationValueType::kGuid);
     }
     void AddValidateSchema(AutomationSchema &schema)
     {
         auto &checks = schema.AddParam("checks", "Explicit checks; derived checks observed without rebuild.", EAutomationValueType::kEnum, false, true);
-        checks._enum_values = {"finite_heights", "weight_sum", "data_valid", "recipe_consistency", "footprint_max_slope", "render_ready",
+        checks._enum_values = {"finite_heights", "weight_sum", "masks_valid", "data_valid", "recipe_consistency", "footprint_max_slope", "render_ready",
             "terrain_collision_ready", "height_query_vs_collision", "instance_epoch"};
         AddRegionSchema(schema);
-        Number(schema, "max_slope_deg", "Sampled footprint slope limit degrees,default5; not source-triangle footprint certification.", 0.0, 90.0);
+        Number(schema, "max_slope_deg", "Conservative source-triangle AABB footprint slope limit degrees,default5.", 0.0, 90.0);
         Number(schema, "sample_step_m", "Bounded sampled validation lattice stride meters.", 0.000001, 1e9);
     }
     AutomationResult Query(const TerrainAsset &asset, const AutomationObject &args, Math::Vector3f t)
@@ -382,8 +562,39 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             return RegionStatistics(data, args, t);
         if (kind == "find_flat_regions")
             return FlatRegions(data, args, t);
-        if (kind == "sample")
+        if (kind == "footprint")
+            return Footprint(data, args, t);
+        if (kind == "path_profile")
         {
+            const auto found = args.find("path");
+            if (found == args.end())
+                return AutomationResult::Fail("invalid_argument", "path_profile requires path geometry");
+            TerrainRegion path;
+            String error;
+            if (!ParseRegion({{"region", found->second}}, path, t, error) || path._kind != ETerrainRegion::kPolyline)
+                return AutomationResult::Fail("invalid_argument", error.empty() ? "path.type must equal path" : error);
+            TerrainPathProfileResult profile;
+            if (!AnalyzeTerrainPath(data, path, static_cast<f32>(ReadFloatMember(args, "sample_step_m", 1.0)), profile, &error))
+                return AutomationResult::Fail(error.find("budget") != String::npos ? "budget_exceeded" : "invalid_argument", error);
+            AutomationArray points;
+            for (const auto &point : profile._samples)
+                points.push_back(Vec3(point + t));
+            return AutomationResult::Ok(AutomationValue(AutomationObject{{"profile", AutomationValue(std::move(points))},
+                {"sample_count", AutomationValue(static_cast<u64>(profile._samples.size()))},
+                {"sample_step_m", AutomationValue(profile._sample_step_m)}, {"max_grade", AutomationValue(profile._max_grade)},
+                {"max_grade_deg", AutomationValue(profile._max_grade_deg)},
+                {"approximation", AutomationValue("canonical centerline includes controls/endpoints; "
+                    "maximum adjacent |dy|/horizontal distance; sampled, not mean grade")}}));
+        }
+        if (kind == "sample" || kind == "mask")
+        {
+            const TerrainMask *chosen_mask = nullptr;
+            if (kind == "mask")
+            {
+                const auto text = ReadStringMember(args, "mask_guid");
+                if (text.empty() || !(chosen_mask = FindTerrainMask(data, Guid(text))))
+                    return AutomationResult::Fail("invalid_argument", "mask query requires an existing stable mask_guid");
+            }
             const auto it = args.find("points");
             if (it == args.end() || !it->second.IsArray() || it->second.AsArray().empty())
                 return AutomationResult::Fail("invalid_argument", "points must contain1..4096 XZ objects");
@@ -410,6 +621,14 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
                     partial = true;
                     value = AutomationValue(AutomationObject{{"valid", AutomationValue(false)}, {"status", AutomationValue("out_of_bounds")},
                         {"reason", AutomationValue(error)}});
+                }
+                if (chosen_mask && ReadBoolMember(value.AsObject(), "valid"))
+                {
+                    u8 mask_value = 0u;
+                    if (!SampleTerrainMask(data, chosen_mask->_guid, {static_cast<f32>(x - t.x), static_cast<f32>(z - t.z)}, mask_value, &error))
+                        return AutomationResult::Fail("invalid_argument", error);
+                    value.SetMember("mask_guid", AutomationValue(chosen_mask->_guid.ToString()));
+                    value.SetMember("mask_value", AutomationValue(mask_value));
                 }
                 value.SetMember("x", AutomationValue(x));
                 value.SetMember("z", AutomationValue(z));
@@ -454,7 +673,7 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
     {
         const auto &data = asset.GetData();
         const String kind = ReadStringMember(args, "kind");
-        if (kind != "height" && kind != "slope" && kind != "weights" && kind != "dominant_layer")
+        if (kind != "height" && kind != "slope" && kind != "weights" && kind != "dominant_layer" && kind != "mask")
             return AutomationResult::Fail("invalid_argument", "unknown terrain map kind");
         Region r;
         String error;
@@ -478,7 +697,15 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             if (chosen_layer < 0)
                 return AutomationResult::Fail("invalid_argument", "weights map requires an active layer_guid");
         }
+        const TerrainMask *chosen_mask = nullptr;
+        if (kind == "mask")
+        {
+            const auto text = ReadStringMember(args, "mask_guid");
+            if (text.empty() || !(chosen_mask = FindTerrainMask(data, Guid(text))))
+                return AutomationResult::Fail("invalid_argument", "mask map requires an existing stable mask_guid");
+        }
         Vector<TerrainSample> samples(static_cast<size_t>(width) * height);
+        Vector<u8> mask_values(chosen_mask ? samples.size() : 0u);
         f32 min_value = std::numeric_limits<f32>::max(), max_value = std::numeric_limits<f32>::lowest();
         for (u32 z = 0u; z < height; ++z)
         {
@@ -489,8 +716,11 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
                     r._min_z + (r._max_z - r._min_z) * z / (height - 1u)};
                 if (!SampleSurface(data, point, sample, &error))
                     return AutomationResult::Fail("invalid_argument", error);
+                const size_t pixel_index = static_cast<size_t>(z) * width + x;
+                if (chosen_mask && !SampleTerrainMask(data, chosen_mask->_guid, point, mask_values[pixel_index], &error))
+                    return AutomationResult::Fail("invalid_argument", error);
                 const f32 value = kind == "height" ? sample._position.y + t.y : kind == "slope" ? sample._slope_deg :
-                    kind == "weights" ? sample._weights[chosen_layer] : 0.0f;
+                    kind == "weights" ? sample._weights[chosen_layer] : chosen_mask ? mask_values[pixel_index] / 255.0f : 0.0f;
                 min_value = std::min(min_value, value);
                 max_value = std::max(max_value, value);
             }
@@ -512,7 +742,8 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             }
             else
             {
-                const f32 value = kind == "height" ? sample._position.y + t.y : kind == "slope" ? sample._slope_deg : sample._weights[chosen_layer];
+                const f32 value = kind == "height" ? sample._position.y + t.y : kind == "slope" ? sample._slope_deg :
+                    chosen_mask ? mask_values[index] / 255.0f : sample._weights[chosen_layer];
                 const f32 normalized = color_max > color_min ? std::clamp((value - color_min) / (color_max - color_min), 0.0f, 1.0f) : 0.5f;
                 const u8 gray = static_cast<u8>(std::lround(normalized * 255.0f));
                 color = {gray, gray, gray};
@@ -572,12 +803,15 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             {"region", RegionValue(r, t)}, {"region_local", RegionValue(r)}, {"resolution", Vec2(width, height)},
             {"pixel_origin_local", Vec2(r._min_x, r._min_z)},
             {"pixel_step_m", Vec2((r._max_x - r._min_x) / (width - 1u), (r._max_z - r._min_z) / (height - 1u))},
-            {"units", AutomationValue(kind == "height" ? "meters" : kind == "slope" ? "degrees" : kind == "weights" ? "normalized_weight" : "layer_guid")},
+            {"units", AutomationValue(kind == "height" ? "meters" : kind == "slope" ? "degrees" :
+                kind == "weights" ? "normalized_weight" : kind == "mask" ? "normalized_mask" : "layer_guid")},
             {"data_min", AutomationValue(min_value)}, {"data_max", AutomationValue(max_value)}, {"color_min", AutomationValue(color_min)},
             {"color_max", AutomationValue(color_max)}, {"no_data", AutomationValue("transparent alpha0; clipped rectangle contains no no-data pixels")},
             {"color_mapping", AutomationValue(kind == "dominant_layer" ? "categorical RGB legend" : "linear display-byte grayscale0..255; constant range=128")},
             {"layer_legend", AutomationValue(std::move(legend))},
             {"approximation", AutomationValue("endpoint pixel samples;8-bit visualization is not numeric validation")}};
+        if (chosen_mask)
+            metadata.emplace("mask_guid", AutomationValue(chosen_mask->_guid.ToString()));
         if (chosen_layer >= 0)
             metadata.emplace("layer_guid", AutomationValue(data._layers[chosen_layer]._guid.ToString()));
         const String image_hash = std::format("{:016x}", TerrainPayloadHash(bytes));
@@ -602,7 +836,7 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             requested = it->second.AsArray();
         else
             requested = {AutomationValue("data_valid"), AutomationValue("finite_heights"),
-                AutomationValue("weight_sum"), AutomationValue("recipe_consistency")};
+                AutomationValue("weight_sum"), AutomationValue("masks_valid"), AutomationValue("recipe_consistency")};
         if (requested.empty() || requested.size() > 32u)
             return AutomationResult::Fail("budget_exceeded", "checks must contain1..32 entries");
         AutomationArray checks;
@@ -626,6 +860,12 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
                 valid = invalid == 0u;
                 result.emplace("measured", AutomationValue(invalid));
                 result.emplace("limit", AutomationValue(0u));
+            }
+            else if (check == "masks_valid")
+            {
+                valid = ValidateTerrainData(data, &error);
+                result.emplace("measured", AutomationValue(static_cast<u32>(data._masks.size())));
+                result.emplace("limit", AutomationValue(8u));
             }
             else if (check == "weight_sum")
             {
@@ -656,13 +896,23 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
                 {
                     TerrainRecipe recipe;
                     valid = DeserializeTerrainRecipe(data._recipe_json, recipe, &error) && recipe._baked_content_hash == TerrainContentHash(data);
+                    if (valid)
+                    {
+                        TerrainData replayed;
+                        TerrainEditResult replay_result;
+                        TerrainEditBudget read_budget;
+                        // This validates historical baked data only; it has no commit/publication capability.
+                        read_budget._allow_protected = true;
+                        valid = ReplayTerrainRecipe(recipe, replayed, replay_result, &error, read_budget) &&
+                            TerrainContentHash(replayed) == TerrainContentHash(data);
+                    }
                     if (!valid && error.empty())
-                        error = "recipe baked hash differs from current content";
+                        error = "recipe baked hash or replay differs from current content";
                 }
             }
             else if (check == "footprint_max_slope")
             {
-                auto stats = RegionStatistics(data, args, translation);
+                auto stats = Footprint(data, args, translation);
                 if (!stats._success)
                     return stats;
                 const auto &object = stats._data.AsObject();
@@ -671,9 +921,8 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
                 valid = has_samples && measured <= limit;
                 result.emplace("measured", has_samples ? AutomationValue(measured) : AutomationValue(nullptr));
                 result.emplace("limit", AutomationValue(limit));
-                result.emplace("sample_step_m", object.at("sample_step_m"));
-                result.emplace("sample_count", object.at("sample_count"));
-                result.emplace("approximation", AutomationValue("coarse endpoint lattice; source-triangle footprint guarantee is not established"));
+                result.emplace("sample_count", object.at("triangle_count"));
+                result.emplace("approximation", object.at("approximation"));
                 if (!has_samples)
                     error = "region has no samples";
             }

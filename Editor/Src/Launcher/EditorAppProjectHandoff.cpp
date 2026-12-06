@@ -11,6 +11,7 @@
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
 #include "Automation/AutomationTerrainService.h"
+#include "Automation/AutomationScatterService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationEditorService.h"
 #include "Automation/AutomationGameplayService.h"
@@ -802,6 +803,7 @@ namespace Ailu
                 AutomationAssetService::Register(_automation_service->Registry());
                 AutomationContentService::Register(_automation_service->Registry());
                 AutomationTerrainService::Register(_automation_service->Registry());
+                AutomationScatterService::Register(_automation_service->Registry());
                 AutomationVfxService::Register(_automation_service->Registry(),
                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
                                                {

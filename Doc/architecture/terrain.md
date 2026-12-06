@@ -5,7 +5,7 @@
 Terrain separates immutable CPU assets and scene configuration from renderer-owned raster resources and physics-owned static collision.
 This document describes the implemented source contract. Compilation, native checks, image analysis and stage acceptance are separate evidence in
 `Doc/exec-plans/active/AiluEngine_Terrain_ExecPlan/progress.md`; the presence of the M2 paths below does not establish their runtime acceptance.
-Terrain authoring uses the pure CPU operations, Editor sessions and registry tools below. GPU patch selection and M5 mask/spline/scatter authoring remain outside the current implementation.
+Terrain authoring uses the pure CPU operations, Editor sessions and registry tools below. M5 adds bounded mask/spline/scatter authoring below. GPU patch selection remains a separate, unimplemented performance milestone.
 
 ## Canonical data and ownership
 
@@ -116,8 +116,8 @@ actual per-instance states; recording/capture transport alone does not establish
 `TerrainAuthoring` is an Engine CPU module with no Scene mutation, IO, RHI, Jolt or Editor dependency. Operations consume validated immutable source data and
 produce a private candidate. A failed batch preserves its caller output/result. Stable nonempty operation GUIDs, finite parameters, operation count, lattice
 footprint and working-memory budgets are checked before applying the ordered batch. Each operation reads the complete preceding result; Smooth freezes its
-input for each iteration instead of reading partially written scanlines. The current defaults are 4096 operations, 64 Mi lattice visits and 256 MiB working
-memory. Large recipes can be rejected before publication; these limits are not a promise to edit every supported asset with every tool at once.
+input for each iteration instead of reading partially written scanlines. The current defaults are 4096 operations, 64 Mi budgeted visits and 256 MiB working
+memory. The visit budget includes spline segment/rule work and protected-region validation; it is not only the count of edited samples. Large recipes can be rejected before publication; these limits are not a promise to edit every supported asset with every tool at once.
 
 Regions use terrain-local XZ meters: all, circle, rectangle (positive rotation turns +X toward +Z), and a simple polygon with either winding, at most 256 vertices,
 no self-intersection or overlapping adjacent edges. Interior/boundary coverage is one; outside coverage is `1-smoothstep(0,falloff,distance)` with falloff in
@@ -135,11 +135,11 @@ reset-to-base is regional and strength weighted. Quantization floors normalized 
 using stable layer-index ties. Active channels sum exactly to 255, inactive channels stay zero; zero-sum input is rejected.
 
 `TerrainRecipe` embeds the immutable base and Stamp inputs and their hashes, stable ordered enabled operations, schema/algorithm versions and baked content hash.
-Every replay starts from that base. Baked height/weights/layers remain the sole runtime authority; loading never replays a recipe. The optional `_recipe_json`
+Every replay starts from that base. Baked height/weights/layers/masks remain the sole runtime authority; loading never replays a recipe. The optional `_recipe_json`
 manifest field is authoring metadata (32 MiB bounded JSON, UTF8 and depth checked); legacy documents default empty. The surrounding Terrain manifest is bounded
-at 64 MiB including escaping. The existing native payload/version stays unchanged. Save commits baked sidecar identity and Recipe in the same manifest transaction;
+at 64 MiB including escaping. Maskless assets keep native payload v1; semantic masks use self-contained payload v2 (see below). Save commits baked sidecar identity and Recipe in the same manifest transaction;
 no cross-asset disk atomicity is claimed. A stale baked hash or malformed/missing embedded input fails explicitly; reset/rebase is an explicit Editor action.
-`TerrainContentHash` covers layout, layers, heights and weights, excluding authoring metadata and import provenance. CPU payload telemetry counts recipe characters.
+`TerrainContentHash` covers layout, layers, heights, weights and semantic mask identity/metadata/bytes, excluding authoring metadata and import provenance. CPU payload telemetry counts recipe characters.
 
 ## Editor ownership, publication and Undo
 
@@ -244,7 +244,7 @@ Flat-region discovery uses a fixed meter stride, at most 4096 cells, five geomet
 height-span and optional layer-weight criteria form its cell mask. Connected candidates also obey the full component's sampled height-span limit, and are
 ordered by area descending then smallest source cell index. A max_results limit selects up to 128 results and exposes total_candidates/limited. Returned
 area/centroid/bounds/representative-cell data is a coarse placement candidate: centroid may be outside the component, local unsampled peaks may be missed,
-and a connected area does not certify that any rectangular building footprint fits. Sampled footprint_max_slope validation states this same limitation.
+and a connected area does not certify that any rectangular building footprint fits. Use the independent full-source footprint query for that conservative AABB check.
 
 Data maps support height/slope/weights/dominant_layer. Dimensions default to 128x128 and are bounded to 256 per axis. Endpoint pixel columns run +X and rows
 run +Z over the clipped region. The response and standalone metadata record local pixel origin, meter step, dimensions, units, numeric data range, color
@@ -256,10 +256,10 @@ Capture gets the project root from the existing AssetStorage mount, so CPU/headl
 caller-selected output path or overwrite. It reuses the Engine PNG encoder; the bounded image_base64/mime_type result is read by the existing generic MCP
 image transport. These file artifacts do not change asset dirty state, Undo, render or collision data.
 
-CPU checks cover data_valid, finite_heights, weight_sum, recipe_consistency and sampled footprint_max_slope. Omitted checks select CPU defaults only.
+CPU checks cover data_valid, finite_heights, weight_sum, masks_valid, recipe_consistency and conservative source-triangle footprint_max_slope. Omitted checks select CPU defaults only.
 Explicit derived checks observe actual owner statuses,
 with pending/ready/failed/stale/not_required/unsupported distinctions. An unsupported collision comparison is reported as unsupported, not inferred from
-matching CPU publication. passed is false if any requested check fails, remains pending or is unsupported. Mask, Spline and Scatter are not supplied by this protocol version. Source contract, Debug build, business/transport tests,
+matching CPU publication. passed is false if any requested check fails, remains pending or is unsupported. Path/mask/Scatter extensions are described below. Source contract, Debug build, business/transport tests,
 image analysis, native input and actual visual acceptance remain separate evidence in the ExecPlan.
 `terrain.apply save:true` additionally requires the trusted existing `destructive_write` save grant before candidate evaluation/commit;
 `safe_write` alone permits unsaved edits. A refused save grant publishes nothing. Successful saves, including no-change saves, use
@@ -272,3 +272,86 @@ the command manager extracts its existing temporary result while owning the comm
 
 Disabled optional render/collision checks retain per-check `not_required`; they are not labeled `pass` or `ready`.
 The overall `passed` aggregation means applicable requested checks have no failure/pending/unsupported result, and must be read with checks[].
+
+## Scene integration: paths, semantic masks and conservative footprints
+
+Polyline regions (`region.type=path`) have2–256 finite local-XZ control points, full width and exterior falloff, round caps and deterministic nearest-segment
+coverage. Zero-length, overlapping adjacent and nonadjacent intersecting segments are rejected. Each source sample is written once. CarveSpline subtracts
+nonnegative depth, or only lowers toward a constant/profile bed. FlattenSpline lerps toward a constant or per-control-point elevation profile. Path queries
+state their step and report the sampled maximum adjacent height grade, not a continuous derivative bound or average grade.
+
+`TerrainData::_masks` stores at most8 stable canonical GUID/name UNorm8 scalar maps at the existing cell-centered weight resolution. These are independent
+of PBR weights. GenerateMask set/max/subtract operates through the same region, ordered batch, immutable candidate, Recipe and Undo path. Names do not confer
+protection. Only the explicit protected flag matters; any nonzero cell protects its four adjacent height vertices and weight/mask writes. Whole-batch
+conflicts are rejected, including protection created earlier in that batch. Ordinary safe writes cannot disable/override protection. An explicit request
+and trusted destructive capability are both required; preview uses the same permission checks and never publishes.
+
+Masks and metadata participate in content hash, payload/history/working budgets and exact Undo/Redo. Metadata changes are counted separately from changed
+texels. Snapshot publication stays immutable; default64MiB history rejects overflow without evicting older commands. Recipe replay/rebase additionally
+checks the currently published protection, preventing a caller-supplied older unprotected base from bypassing it. Undo/Redo restores previously authorized
+exact snapshots via the existing managed command lineage. Ordinary dirty/edit-pin reload and explicit Discard retain their asset-system semantics.
+
+Protection preflight charges complete before/after snapshot validation, every protected-mask cell scan and bounded per-protected-cell comparisons to the
+same64Mi visit budget before allocating/applying the candidate. It keeps a conservative nonzero-cell upper bound per mask GUID across the ordered batch:
+repeated set/max growth accumulates up to the map cell count, including writes before that mask first becomes protected. Subsequent operations therefore
+cannot hide progressively expanding guard work behind a small brush footprint. Budget refusal preserves caller output/result, publication and history;
+explicit authorized override skips protection checks, without changing payload/history/working-memory limits. Direct protection checks and commit remain
+owner-side guards; published snapshots are never edited in place.
+
+Maskless v1 bytes/hash are unchanged. V2 appends bounded self-contained GUID/name/protected/scalar sections after canonical height/weight arrays, included
+in payload checksums and the total128MiB budget. Loader validates version, lengths, identities, metadata and exact section coverage before accepting a sealed
+snapshot; old assets default to no masks. Recipe base payload embeds the same sections. Runtime loads baked data, without replaying authoring algorithms.
+
+`AnalyzeTerrainFootprint` inspects every closed-AABB-touching source cell and both canonical triangles, reporting conservative maximum slope, height span
+and per-mask maximum byte. It rejects out-of-terrain requests and bounds work; it does not certify exact arbitrary mesh collision clearance.
+
+## Independent bounded Scatter authoring
+
+`TerrainScatter` is a pure CPU planner consuming one exact TerrainData snapshot and a translation-only surface origin. It owns neither Scene nor assets.
+Candidates are counted from the region's projected AABB area times density, capped at65536 and accepted in stable candidate order with independent seeded
+substreams. Region rejection, source height/slope/layer/include/exclude mask filters, conservative full rotated source-bounds footprint checks, minimum
+center distance and accepted-footprint overlap rejection determine the actual count. Protected and explicit forbidden masks reject any nonzero footprint
+cell. Include/layer thresholds apply throughout the footprint. The result reports real visited/rejected/accepted/cap statistics and a stable placement hash.
+Bottom anchoring uses loaded source bounds plus an explicit persisted world-meter offset. Normal alignment and yaw use existing math conventions.
+
+`AutomationScatterService` resolves actual static Prefab meshes/bounds, revisions and valid Terrain instance translation on the main owner thread. Prefab
+root rotation/scale must be identity (scaled/rotated child geometry is supported); scripted/animated/dynamic sources are explicitly unsupported. Normal
+Scene Prefab instances are created through existing managed transactions, up to256 roots and1024 Prefab members per batch. Optional requested GUID maps
+on the existing Prefab instantiate path preserve all member identities during Undo/Redo and reject collisions; normal default callers keep their behavior.
+
+A bounded canonical configuration marker and `recipe:<id>:<stable_id>` root tags persist seed, algorithm, filters, region and source content identity.
+Exact replays create nothing. Stale outputs, changed configuration, user component/parent/subtree edits or revision/hash conflicts are reported before mutation.
+Automatic group replacement/deletion is unsupported and explicitly rejected, rather than deleting user content. The tools do not introduce a foliage
+renderer, PCG manager, parallel command stack or per-frame generation. GPU foliage, navigation, actual Water/Road mesh generation and performance selection
+remain separate follow-ups. Current acceptance evidence and the benchmark fixture path live in the active Terrain ExecPlan, not this architecture claim.
+
+## Prefab command identity and history guards
+
+New Scatter and public Prefab placement transactions bind their original persistent Scene GUID and weak Scene lifetime at execution. Execute, Redo and
+Undo require that exact live active Scene in Edit mode. A different Scene or same-GUID clone fails before mutation; Play/Simulate history requests reject.
+The persisted internal Prefab snapshot revision token is independent of Terrain's public decimal revision string. A source revision change after Undo
+rejects the entire Redo before even creating a preceding recipe marker. The existing transaction and command manager remain the only history owners.
+
+`InstantiatePrefabCommand` passes a private document copy with its validated Registry GUID to `PrefabSystem`; it never fills identity into the published
+Prefab object. Persisted source GUID is recorded separately from the authored-content hash, whose header excludes save-derived identity/name/dependency
+fields while retaining format version, root and all authored member content. This supports exact replay immediately after creation and after disk reopen.
+
+Commands retain full runtime Entity handles, persistent/member identities, instance asset/root metadata and sealed final parents. Before any reverse
+property/reparent/sibling-root operation, a new Prefab transaction preflights all owned Prefab subtrees and its marker as one group. Foreign descendants,
+pending/dead members, changed full Entity generations, altered membership or parents fail without changing Scene revisions or history stacks. A same-GUID
+replacement cannot satisfy this guard. Only children created by that transaction are allowed beneath its owned marker; ordinary user children are preserved
+by rejecting the whole Undo. Cleanup still uses the existing queued owner deletion safe point; Redo does not reuse a GUID while its old entity remains live.
+
+
+## M5 benchmark fixture and acceptance boundary
+
+The accepted task fixture is external at `F:/AiluEngine/TestArtifacts/Terrain/M5/20261206-01/seed-03/project`; the strict delivery copy is
+`delivery-package-23` and source-unavailable Player evidence is `player-final-26`. The saved-world/E2E regression clone has additional probe content
+and is not the delivery source. The independent Agent's original transcript, numerical/footprint oracles and binary identities are indexed by
+`Doc/exec-plans/active/AiluEngine_Terrain_ExecPlan/m5-validation.md`. Test art uses original flat-color layers and capsule/sphere Prefabs; no realistic
+house/tree, complete FPS or performance claim follows. Runtime masks remain embedded in the cooked v2 Terrain payload; authoring Recipe sidecars
+are unnecessary for Player. Source-free readiness still requires actual renderer/collision owner receipts, not CPU publication.
+
+Terrain and ordinary Prefab instances use the existing raster/shadow path. The current default directional-light CSM range is80m; the accepted
+near camera is within that range. A far-view shadow toggle is not a useful oracle for this default. Native captures, support telemetry and schema
+checks are independent; unsupported height-query-versus-collision validation remains unsupported. No new Editor UI was introduced in M5.

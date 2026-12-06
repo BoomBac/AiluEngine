@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -85,6 +86,32 @@ namespace Ailu
                 rect._maximum.y = std::max(rect._maximum.y, z + 1u);
             }
         }
+        struct PathNearest
+        {
+            f64 _distance = std::numeric_limits<f64>::infinity();
+            u32 _segment = 0u;
+            f64 _t = 0.0;
+        };
+        PathNearest NearestPath(const TerrainRegion &path, Math::Vector2f point)
+        {
+            PathNearest nearest;
+            for (u32 segment = 0u; segment + 1u < path._vertices.size(); ++segment)
+            {
+                const auto a = path._vertices[segment], b = path._vertices[segment + 1u];
+                const f64 outside_x = std::max(0.0, std::max(std::min(f64(a.x), f64(b.x)) - point.x, point.x - std::max(f64(a.x), f64(b.x))));
+                const f64 outside_z = std::max(0.0, std::max(std::min(f64(a.y), f64(b.y)) - point.y, point.y - std::max(f64(a.y), f64(b.y))));
+                if (std::hypot(outside_x, outside_z) >= nearest._distance)
+                    continue;
+                const f64 dx = f64(b.x) - a.x, dz = f64(b.y) - a.y, length_squared = dx * dx + dz * dz;
+                const f64 t = std::clamp(((point.x - a.x) * dx + (point.y - a.y) * dz) / length_squared, 0.0, 1.0);
+                const f64 distance = std::hypot(point.x - a.x - t * dx, point.y - a.y - t * dz);
+                if (distance < nearest._distance)
+                {
+                    nearest = {distance, segment, t};
+                }
+            }
+            return nearest;
+        }
         struct Bounds
         {
             f64 _min_x = 0.0, _min_z = 0.0, _max_x = 0.0, _max_z = 0.0;
@@ -94,7 +121,7 @@ namespace Ailu
             if (region._kind == ETerrainRegion::kAll)
                 return {0.0, 0.0, data._size.x, data._size.y};
             Bounds bounds;
-            if (region._kind == ETerrainRegion::kPolygon)
+            if (region._kind == ETerrainRegion::kPolygon || region._kind == ETerrainRegion::kPolyline)
             {
                 bounds = {region._vertices[0].x, region._vertices[0].y, region._vertices[0].x, region._vertices[0].y};
                 for (const auto p : region._vertices)
@@ -116,10 +143,11 @@ namespace Ailu
                 }
                 bounds = {region._center.x - rx, region._center.y - rz, region._center.x + rx, region._center.y + rz};
             }
-            bounds._min_x -= region._falloff;
-            bounds._min_z -= region._falloff;
-            bounds._max_x += region._falloff;
-            bounds._max_z += region._falloff;
+            const f64 extent = region._falloff + (region._kind == ETerrainRegion::kPolyline ? region._width * 0.5 : 0.0);
+            bounds._min_x -= extent;
+            bounds._min_z -= extent;
+            bounds._max_x += extent;
+            bounds._max_z += extent;
             return bounds;
         }
         TerrainEditRect GridBounds(const TerrainRegion &region, const TerrainData &data, bool weights)
@@ -151,7 +179,7 @@ namespace Ailu
         bool ValidateOperation(const TerrainOperation &op, const TerrainData &data, String *error)
         {
             if (!op._id.IsValid() || op._id.ToString().size() > 64u || op._layer.ToString().size() > 64u ||
-                op._algorithm_version != kTerrainAuthoringVersion || static_cast<u32>(op._kind) > 7u ||
+                op._algorithm_version != kTerrainAuthoringVersion || static_cast<u32>(op._kind) > 10u ||
                 !ValidateTerrainRegion(op._region, error) || !Finite(op._strength) || op._strength < 0.0f || op._strength > 1.0f)
                 return Fail(error, "Invalid terrain operation ID, version, region or strength");
             for (const f32 value : {op._height, op._smooth_radius, op._amplitude, op._wavelength, op._lacunarity, op._persistence})
@@ -165,6 +193,20 @@ namespace Ailu
                 op._lacunarity < 1.0f || op._lacunarity > 4.0f || op._persistence < 0.0f || op._persistence > 1.0f ||
                 std::abs(op._amplitude) > 10000.0f || std::abs(op._height) > 20000.0f)
                 return Fail(error, "Terrain operation parameter is outside bounded v1 ranges");
+            if (!Finite(op._depth) || op._depth < 0.0f || op._depth > 20000.0f || op._profile.size() > 256u ||
+                (!op._profile.empty() && op._profile.size() != op._region._vertices.size()))
+                return Fail(error, "Invalid spline depth or profile length");
+            for (const auto height : op._profile)
+            {
+                if (!Finite(height) || std::abs(height) > 10000.0f)
+                    return Fail(error, "Invalid spline profile elevation");
+            }
+            if ((op._kind == ETerrainOperation::kCarveSpline || op._kind == ETerrainOperation::kFlattenSpline) &&
+                op._region._kind != ETerrainRegion::kPolyline)
+                return Fail(error, "Spline operation requires a polyline region");
+            if (op._kind == ETerrainOperation::kGenerateMask && (!IsCanonicalTerrainMaskGuid(op._mask) ||
+                op._mask_name.empty() || op._mask_name.size() > 128u || op._mask_name.find('\0') != String::npos || static_cast<u32>(op._mask_blend) > 2u))
+                return Fail(error, "Invalid mask identity, name or blend");
             if (op._kind == ETerrainOperation::kPaintLayer && LayerIndex(data, op._layer) < 0)
                 return Fail(error, "Paint layer GUID does not exist");
             if (op._rules.size() > 64u)
@@ -174,7 +216,9 @@ namespace Ailu
                 if (LayerIndex(data, rule._layer) < 0 || !Finite(rule._min_height) || !Finite(rule._max_height) || !Finite(rule._height_feather) ||
                     !Finite(rule._min_slope) || !Finite(rule._max_slope) || !Finite(rule._slope_feather) || rule._min_height > rule._max_height ||
                     rule._min_slope < 0.0f || rule._max_slope > 90.0f || rule._min_slope > rule._max_slope ||
-                    rule._height_feather < 0.0f || rule._slope_feather < 0.0f)
+                    rule._height_feather < 0.0f || rule._slope_feather < 0.0f || rule._min_mask == 0u ||
+                    (!rule._mask_include.IsEmpty() && !IsCanonicalTerrainMaskGuid(rule._mask_include)) ||
+                    (!rule._mask_exclude.IsEmpty() && !IsCanonicalTerrainMaskGuid(rule._mask_exclude)))
                     return Fail(error, "Invalid terrain material rule");
             }
             if (!Finite(op._stamp._center) || !Finite(op._stamp._size) || !Finite(op._stamp._rotation_degrees) ||
@@ -309,16 +353,110 @@ namespace Ailu
         }
     }
 
+    bool ValidateTerrainProtectedChanges(const TerrainData &before, const TerrainData &after, bool allow_protected, String *error)
+    {
+        if (allow_protected)
+            return true;
+        if (!ValidateTerrainData(before, error) || !ValidateTerrainData(after, error))
+            return false;
+        for (const auto &mask : before._masks)
+        {
+            if (!mask._protected)
+                continue;
+            const auto *next = FindTerrainMask(after, mask._guid);
+            if (!next || !next->_protected || next->_name != mask._name)
+            {
+                if (error)
+                    *error = "protected_mask:" + mask._guid.ToString() + " metadata removal/downgrade requires destructive authorization";
+                return false;
+            }
+            if (before._height_resolution != after._height_resolution || before._weight_resolution != after._weight_resolution ||
+                before._size != after._size || mask._values.size() != size_t(before._weight_resolution.x) * before._weight_resolution.y)
+            {
+                if (error)
+                    *error = "protected_mask:" + mask._guid.ToString() + " layout replacement requires destructive authorization";
+                return false;
+            }
+            u64 conflicts = 0u;
+            u32 min_x = before._weight_resolution.x, min_z = before._weight_resolution.y, max_x = 0u, max_z = 0u;
+            for (u32 z = 0u; z < before._weight_resolution.y; ++z)
+            {
+                for (u32 x = 0u; x < before._weight_resolution.x; ++x)
+                {
+                    const size_t cell = size_t(z) * before._weight_resolution.x + x;
+                    if (mask._values[cell] == 0u)
+                        continue;
+                    const size_t sample = size_t(z) * before._height_resolution.x + x;
+                    bool changed = false;
+                    for (const size_t index : {sample, sample + 1u, sample + before._height_resolution.x, sample + before._height_resolution.x + 1u})
+                        changed = changed || std::bit_cast<u32>(before._heights[index]) != std::bit_cast<u32>(after._heights[index]);
+                    for (u32 layer = 0u; layer < 4u; ++layer)
+                        changed = changed || before._weights[cell * 4u + layer] != after._weights[cell * 4u + layer];
+                    for (const auto &old_mask : before._masks)
+                    {
+                        const auto *new_mask = FindTerrainMask(after, old_mask._guid);
+                        changed = changed || !new_mask || old_mask._values[cell] != new_mask->_values[cell];
+                    }
+                    for (const auto &new_mask : after._masks)
+                    {
+                        if (!FindTerrainMask(before, new_mask._guid) && new_mask._values[cell] != 0u)
+                            changed = true;
+                    }
+                    if (changed)
+                    {
+                        ++conflicts;
+                        min_x = std::min(min_x, x); min_z = std::min(min_z, z);
+                        max_x = std::max(max_x, x); max_z = std::max(max_z, z);
+                    }
+                }
+            }
+            if (conflicts != 0u)
+            {
+                if (error)
+                    *error = "protected_mask:" + mask._guid.ToString() + " conflict_cells:" + std::to_string(conflicts) + " cell_bounds:[" +
+                             std::to_string(min_x) + "," + std::to_string(min_z) + "," + std::to_string(max_x + 1u) + "," +
+                             std::to_string(max_z + 1u) + "]";
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool ValidateTerrainRegion(const TerrainRegion &region, String *error)
     {
-        if (static_cast<u32>(region._kind) > 3u || !Finite(region._center) || !Finite(region._size) || !Finite(region._radius) ||
+        if (static_cast<u32>(region._kind) > 4u || !Finite(region._center) || !Finite(region._size) || !Finite(region._radius) ||
             !Finite(region._rotation_degrees) || !Finite(region._falloff) || region._radius < 0.0f || region._size.x < 0.0f ||
-            region._size.y < 0.0f || region._falloff < 0.0f || region._falloff > 32768.0f || region._vertices.size() > 256u)
+            region._size.y < 0.0f || !Finite(region._width) || region._width <= 0.0f || region._width > 32768.0f || region._falloff < 0.0f ||
+            region._falloff > 32768.0f || region._vertices.size() > 256u)
             return Fail(error, "Invalid terrain region parameter");
         for (const auto vertex : region._vertices)
         {
             if (!Finite(vertex))
                 return Fail(error, "Terrain region contains a non-finite vertex");
+        }
+        if (region._kind == ETerrainRegion::kPolyline)
+        {
+            if (region._vertices.size() < 2u)
+                return Fail(error, "Polyline needs at least two points");
+            for (size_t i = 0u; i + 1u < region._vertices.size(); ++i)
+            {
+                const auto a = region._vertices[i], b = region._vertices[i + 1u];
+                if (Distance(a, b) < 1e-5)
+                    return Fail(error, "Polyline has a zero-length segment");
+                if (i + 2u < region._vertices.size())
+                {
+                    const auto c = region._vertices[i + 2u];
+                    if (Cross(a, b, c) == 0.0 &&
+                        (f64(a.x) - b.x) * (f64(c.x) - b.x) + (f64(a.y) - b.y) * (f64(c.y) - b.y) > 0.0)
+                        return Fail(error, "Polyline has overlapping adjacent segments");
+                }
+                for (size_t j = i + 2u; j + 1u < region._vertices.size(); ++j)
+                {
+                    if (SegmentsIntersect(a, b, region._vertices[j], region._vertices[j + 1u]))
+                        return Fail(error, "Polyline self-intersection is unsupported");
+                }
+            }
+            return true;
         }
         if (region._kind != ETerrainRegion::kPolygon)
             return true;
@@ -354,7 +492,9 @@ namespace Ailu
         if (region._kind == ETerrainRegion::kAll)
             return 1.0f;
         f64 distance = 0.0;
-        if (region._kind == ETerrainRegion::kCircle)
+        if (region._kind == ETerrainRegion::kPolyline)
+            distance = std::max(0.0, NearestPath(region, position)._distance - region._width * 0.5);
+        else if (region._kind == ETerrainRegion::kCircle)
             distance = std::max(0.0, Distance(position, region._center) - region._radius);
         else if (region._kind == ETerrainRegion::kRectangle)
         {
@@ -417,6 +557,17 @@ namespace Ailu
         }
         HashBytes(hash, data._heights.data(), data._heights.size() * sizeof(f32));
         HashBytes(hash, data._weights.data(), data._weights.size());
+        if (!data._masks.empty()) // Preserve every v1 maskless content identity.
+        {
+            HashValue(hash, static_cast<u32>(data._masks.size()));
+            for (const auto &mask : data._masks)
+            {
+                HashString(hash, mask._guid.ToString());
+                HashString(hash, mask._name);
+                HashValue(hash, static_cast<u8>(mask._protected));
+                HashBytes(hash, mask._values.data(), mask._values.size());
+            }
+        }
         return hash;
     }
 
@@ -461,23 +612,76 @@ namespace Ailu
         for (const auto &layer : source._layers)
             source_bytes += layer._name.size() + layer._guid.ToString().size() + layer._albedo.ToString().size() +
                             layer._normal.ToString().size() + layer._mask.ToString().size();
-        if (source_bytes > budget._max_working_bytes / 4u)
-            return Fail(error, "Terrain working memory exceeds budget");
+        for (const auto &mask : source._masks)
+            source_bytes += mask._values.size() + sizeof(TerrainMask) + mask._name.size() + mask._guid.ToString().size();
+        std::set<Guid> planned_masks;
+        for (const auto &mask : source._masks)
+            planned_masks.insert(mask._guid);
+        for (const auto &op : operations)
+        {
+            if (op._enabled && op._strength > 0.0f && op._kind == ETerrainOperation::kGenerateMask && planned_masks.insert(op._mask).second)
+                source_bytes += u64(source._weight_resolution.x) * source._weight_resolution.y + sizeof(TerrainMask) + op._mask_name.size() + 64u;
+        }
+        if (source_bytes > budget._max_working_bytes / 4u || planned_masks.size() > 8u)
+            return Fail(error, "Terrain working memory or mask count exceeds budget");
         std::set<Guid> ids;
         u64 visits = 0u;
+        u64 protected_masks = 0u, protected_cells = 0u;
+        std::set<Guid> protection_ids;
+        std::map<Guid, u64> mask_cell_bounds;
+        const u64 mask_cells = u64(source._weight_resolution.x) * source._weight_resolution.y;
+        for (const auto &mask : source._masks)
+        {
+            const u64 nonzero_cells = std::count_if(mask._values.begin(), mask._values.end(), [](u8 value) { return value != 0u; });
+            mask_cell_bounds.emplace(mask._guid, nonzero_cells);
+            if (mask._protected)
+            {
+                ++protected_masks;
+                protected_cells += nonzero_cells;
+                protection_ids.insert(mask._guid);
+            }
+        }
         for (const auto &op : operations)
         {
             if (!ValidateOperation(op, source, error) || !ids.insert(op._id).second)
                 return Fail(error, "Invalid terrain operation or duplicate operation ID");
-            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule;
+            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule ||
+                                 op._kind == ETerrainOperation::kGenerateMask;
             const auto rect = GridBounds(op._region, source, weights);
             if (!op._enabled || rect.Empty())
                 continue;
             u64 cost = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
             if (op._kind == ETerrainOperation::kSmooth)
                 cost = std::max(cost, u64(source._heights.size())) * op._smooth_iterations * 2u;
+            if (op._region._kind == ETerrainRegion::kPolyline)
+                cost *= op._region._vertices.size() - 1u;
             if (op._kind == ETerrainOperation::kPaintByRule)
                 cost *= std::max<size_t>(1u, op._rules.size());
+            if (!budget._allow_protected && protected_masks != 0u)
+            {
+                // The guard validates both complete snapshots, then scans every cell of every protected mask.
+                // Nonzero cells additionally compare four vertices, weights and mask identities/bytes.
+                cost += 2u * (u64(source._heights.size()) + source._weights.size()) +
+                        u64(source._weight_resolution.x) * source._weight_resolution.y * protected_masks +
+                        protected_cells * (8u + 2u * planned_masks.size() * planned_masks.size());
+            }
+            if (!budget._allow_protected && op._kind == ETerrainOperation::kGenerateMask && op._strength > 0.0f)
+            {
+                auto &cell_bound = mask_cell_bounds[op._mask];
+                const u64 previous_bound = cell_bound;
+                const u64 region_cells = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
+                // Set/max may grow an existing mask repeatedly, including before protection is first enabled.
+                // Retain a conservative per-GUID upper bound without charging untouched zero cells as nonzero.
+                cell_bound = std::min(mask_cells, cell_bound + region_cells);
+                if (protection_ids.contains(op._mask))
+                    protected_cells += cell_bound - previous_bound;
+                else if (op._mask_protected)
+                {
+                    protection_ids.insert(op._mask);
+                    ++protected_masks;
+                    protected_cells += cell_bound;
+                }
+            }
             if (cost > budget._max_footprint || visits > budget._max_footprint - cost)
                 return Fail(error, "Terrain operation footprint exceeds budget");
             visits += cost;
@@ -487,14 +691,54 @@ namespace Ailu
         {
             if (!op._enabled || op._strength == 0.0f)
                 continue;
-            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule;
+            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule ||
+                                 op._kind == ETerrainOperation::kGenerateMask;
             const auto rect = GridBounds(op._region, candidate, weights);
             if (rect.Empty())
                 continue;
+            TerrainData protected_before;
+            const bool guarded = !budget._allow_protected && std::any_of(candidate._masks.begin(), candidate._masks.end(),
+                                                                        [](const auto &mask) { return mask._protected; });
+            if (guarded)
+                protected_before = candidate;
             if (op._kind == ETerrainOperation::kSmooth)
             {
                 SmoothHeight(candidate, op, rect);
+                if (guarded && !ValidateTerrainProtectedChanges(protected_before, candidate, false, error))
+                    return false;
                 continue;
+            }
+            i32 mask_index = -1;
+            if (op._kind == ETerrainOperation::kGenerateMask)
+            {
+                for (u32 index = 0u; index < candidate._masks.size(); ++index)
+                {
+                    if (candidate._masks[index]._guid == op._mask)
+                        mask_index = static_cast<i32>(index);
+                    else if (candidate._masks[index]._name == op._mask_name)
+                        return Fail(error, "Mask name already belongs to another stable identity");
+                }
+                if (mask_index < 0)
+                {
+                    if (candidate._masks.size() >= 8u)
+                        return Fail(error, "Terrain mask count exceeds eight");
+                    TerrainMask mask{op._mask, op._mask_name, op._mask_protected, {}};
+                    mask._values.assign(size_t(candidate._weight_resolution.x) * candidate._weight_resolution.y, 0u);
+                    candidate._masks.push_back(std::move(mask));
+                    mask_index = static_cast<i32>(candidate._masks.size() - 1u);
+                }
+                else
+                {
+                    if (candidate._masks[mask_index]._name != op._mask_name)
+                        return Fail(error, "Mask stable identity cannot be renamed by GenerateMask");
+                    candidate._masks[mask_index]._protected = op._mask_protected;
+                }
+            }
+            for (const auto &rule : op._rules)
+            {
+                if ((!rule._mask_include.IsEmpty() && !FindTerrainMask(candidate, rule._mask_include)) ||
+                    (!rule._mask_exclude.IsEmpty() && !FindTerrainMask(candidate, rule._mask_exclude)) || rule._min_mask == 0u)
+                    return Fail(error, "Material rule mask reference or threshold is invalid");
             }
             const auto resolution = weights ? candidate._weight_resolution : candidate._height_resolution;
             const f32 dx = candidate._size.x / (weights ? resolution.x : resolution.x - 1u);
@@ -509,7 +753,16 @@ namespace Ailu
                     if (w <= 0.0f)
                         continue;
                     const size_t index = size_t(z) * resolution.x + x;
-                    if (weights)
+                    if (op._kind == ETerrainOperation::kGenerateMask)
+                    {
+                        auto &value = candidate._masks[mask_index]._values[index];
+                        const f32 target = op._mask_value;
+                        const f32 next = op._mask_blend == ETerrainMaskBlend::kSet ? std::lerp(f32(value), target, w) :
+                                         op._mask_blend == ETerrainMaskBlend::kMax ? std::max(f32(value), target * w) :
+                                         std::max(0.0f, value - target * w);
+                        value = static_cast<u8>(std::clamp(std::lround(next), 0l, 255l));
+                    }
+                    else if (weights)
                     {
                         std::array<f32, 4> value = {};
                         for (u32 layer = 0u; layer < candidate._layers.size(); ++layer)
@@ -532,7 +785,13 @@ namespace Ailu
                             {
                                 const f32 mask = IntervalMask(sample._position.y, rule._min_height, rule._max_height, rule._height_feather) *
                                                  IntervalMask(sample._slope_deg, rule._min_slope, rule._max_slope, rule._slope_feather);
-                                paint(LayerIndex(candidate, rule._layer), w * mask);
+                                u8 included = 255u, excluded = 0u;
+                                if (!rule._mask_include.IsEmpty())
+                                    SampleTerrainMask(candidate, rule._mask_include, p, included);
+                                if (!rule._mask_exclude.IsEmpty())
+                                    SampleTerrainMask(candidate, rule._mask_exclude, p, excluded);
+                                if (included >= rule._min_mask && excluded < rule._min_mask)
+                                    paint(LayerIndex(candidate, rule._layer), w * mask);
                             }
                         }
                         std::array<u8, 4> quantized;
@@ -549,6 +808,20 @@ namespace Ailu
                         case ETerrainOperation::kFlatten: height = std::lerp(height, op._height, w); break;
                         case ETerrainOperation::kAddHeight: height += op._height * w; break;
                         case ETerrainOperation::kNoise: height += w * op._amplitude * Noise(op, p); break;
+                        case ETerrainOperation::kCarveSpline:
+                        case ETerrainOperation::kFlattenSpline:
+                        {
+                            const auto nearest = NearestPath(op._region, p);
+                            const f32 target = op._profile.empty() ? op._height :
+                                static_cast<f32>(std::lerp(f64(op._profile[nearest._segment]), f64(op._profile[nearest._segment + 1u]), nearest._t));
+                            if (op._kind == ETerrainOperation::kFlattenSpline)
+                                height = std::lerp(height, target, w);
+                            else if (op._use_bed_height || !op._profile.empty())
+                                height = std::min(height, std::lerp(height, target, w));
+                            else
+                                height -= op._depth * w;
+                            break;
+                        }
                         case ETerrainOperation::kStamp:
                         {
                             f32 stamp_height = 0.0f;
@@ -561,7 +834,8 @@ namespace Ailu
                     }
                 }
             }
-            if (!ValidateTerrainData(candidate, error))
+            if (!ValidateTerrainData(candidate, error) ||
+                (guarded && !ValidateTerrainProtectedChanges(protected_before, candidate, false, error)))
                 return false;
         }
         if (!ValidateTerrainData(candidate, error))
@@ -591,6 +865,23 @@ namespace Ailu
                 }
             }
         }
+        for (const auto &mask : candidate._masks)
+        {
+            const auto *old = FindTerrainMask(source, mask._guid);
+            changes._mask_metadata_changed = changes._mask_metadata_changed || !old || old->_name != mask._name || old->_protected != mask._protected;
+            for (u32 z = 0u; z < source._weight_resolution.y; ++z)
+            {
+                for (u32 x = 0u; x < source._weight_resolution.x; ++x)
+                {
+                    const size_t index = size_t(z) * source._weight_resolution.x + x;
+                    if ((old ? old->_values[index] : 0u) != mask._values[index])
+                    {
+                        ++changes._changed_mask_texels;
+                        Include(changes._dirty_mask_texels, x, z);
+                    }
+                }
+            }
+        }
         std::set<std::pair<u32, u32>> tiles;
         const auto add_tiles = [&](const TerrainEditRect &rect, bool heights)
         {
@@ -601,6 +892,7 @@ namespace Ailu
         };
         add_tiles(changes._dirty_height_samples, true);
         add_tiles(changes._dirty_weight_texels, false);
+        add_tiles(changes._dirty_mask_texels, false);
         for (const auto &[x, z] : tiles)
             changes._affected_tiles.push_back({x, z});
         output = std::move(candidate);
@@ -659,6 +951,7 @@ namespace Ailu
             writer.Key("radius"); writer.Double(region._radius);
             writer.Key("rotation_degrees"); writer.Double(region._rotation_degrees);
             writer.Key("falloff"); writer.Double(region._falloff);
+            writer.Key("width"); writer.Double(region._width);
             writer.Key("vertices"); writer.StartArray();
             for (const auto p : region._vertices)
                 WriteVector(writer, p);
@@ -675,6 +968,17 @@ namespace Ailu
             writer.Key("region"); WriteRegion(writer, op._region);
             writer.Key("strength"); writer.Double(op._strength);
             writer.Key("height"); writer.Double(op._height);
+            writer.Key("depth"); writer.Double(op._depth);
+            writer.Key("use_bed_height"); writer.Bool(op._use_bed_height);
+            writer.Key("profile"); writer.StartArray();
+            for (const auto height : op._profile)
+                writer.Double(height);
+            writer.EndArray();
+            writer.Key("mask"); WriteString(writer, op._mask.ToString());
+            writer.Key("mask_name"); WriteString(writer, op._mask_name);
+            writer.Key("mask_protected"); writer.Bool(op._mask_protected);
+            writer.Key("mask_value"); writer.Uint(op._mask_value);
+            writer.Key("mask_blend"); writer.Uint(static_cast<u32>(op._mask_blend));
             writer.Key("smooth_radius"); writer.Double(op._smooth_radius);
             writer.Key("smooth_iterations"); writer.Uint(op._smooth_iterations);
             writer.Key("seed"); writer.Uint(op._seed);
@@ -697,6 +1001,9 @@ namespace Ailu
                 writer.Key("min_slope"); writer.Double(rule._min_slope);
                 writer.Key("max_slope"); writer.Double(rule._max_slope);
                 writer.Key("slope_feather"); writer.Double(rule._slope_feather);
+                writer.Key("mask_include"); WriteString(writer, rule._mask_include.ToString());
+                writer.Key("mask_exclude"); WriteString(writer, rule._mask_exclude.ToString());
+                writer.Key("min_mask"); writer.Uint(rule._min_mask);
                 writer.EndObject();
             }
             writer.EndArray();
@@ -804,7 +1111,7 @@ namespace Ailu
         {
             TerrainRegion region;
             const u32 kind = ReadU32(Member(value, "kind"));
-            if (kind > 3u)
+            if (kind > 4u)
                 throw std::runtime_error("Unknown terrain region kind");
             region._kind = static_cast<ETerrainRegion>(kind);
             region._center = ReadVector(Member(value, "center"));
@@ -812,6 +1119,8 @@ namespace Ailu
             region._radius = ReadFloat(Member(value, "radius"));
             region._rotation_degrees = ReadFloat(Member(value, "rotation_degrees"));
             region._falloff = ReadFloat(Member(value, "falloff"));
+            if (value.HasMember("width"))
+                region._width = ReadFloat(value["width"]);
             for (const auto &vertex : RequireJsonArray(Member(value, "vertices"), 256u).GetArray())
                 region._vertices.push_back(ReadVector(vertex));
             return region;
@@ -823,12 +1132,41 @@ namespace Ailu
             op._algorithm_version = ReadU32(Member(value, "algorithm_version"));
             op._enabled = ReadBool(Member(value, "enabled"));
             const u32 kind = ReadU32(Member(value, "kind"));
-            if (kind > 7u)
+            if (kind > 10u)
                 throw std::runtime_error("Unknown terrain operation kind");
             op._kind = static_cast<ETerrainOperation>(kind);
             op._region = ReadRegion(Member(value, "region"));
             op._strength = ReadFloat(Member(value, "strength"));
             op._height = ReadFloat(Member(value, "height"));
+            if (value.HasMember("depth"))
+                op._depth = ReadFloat(value["depth"]);
+            if (value.HasMember("use_bed_height"))
+                op._use_bed_height = ReadBool(value["use_bed_height"]);
+            if (value.HasMember("profile"))
+            {
+                for (const auto &height : RequireJsonArray(value["profile"], 256u).GetArray())
+                    op._profile.push_back(ReadFloat(height));
+            }
+            if (value.HasMember("mask"))
+                op._mask = Guid(ReadString(value["mask"]));
+            if (value.HasMember("mask_name"))
+                op._mask_name = ReadString(value["mask_name"]);
+            if (value.HasMember("mask_protected"))
+                op._mask_protected = ReadBool(value["mask_protected"]);
+            if (value.HasMember("mask_value"))
+            {
+                const u32 mask_value = ReadU32(value["mask_value"]);
+                if (mask_value > 255u)
+                    throw std::runtime_error("Mask value exceeds UNorm8");
+                op._mask_value = static_cast<u8>(mask_value);
+            }
+            if (value.HasMember("mask_blend"))
+            {
+                const u32 blend = ReadU32(value["mask_blend"]);
+                if (blend > 2u)
+                    throw std::runtime_error("Unknown mask blend");
+                op._mask_blend = static_cast<ETerrainMaskBlend>(blend);
+            }
             op._smooth_radius = ReadFloat(Member(value, "smooth_radius"));
             op._smooth_iterations = ReadU32(Member(value, "smooth_iterations"));
             op._seed = ReadU32(Member(value, "seed"));
@@ -850,6 +1188,17 @@ namespace Ailu
                 rule._min_slope = ReadFloat(Member(row, "min_slope"));
                 rule._max_slope = ReadFloat(Member(row, "max_slope"));
                 rule._slope_feather = ReadFloat(Member(row, "slope_feather"));
+                if (row.HasMember("mask_include"))
+                    rule._mask_include = Guid(ReadString(row["mask_include"]));
+                if (row.HasMember("mask_exclude"))
+                    rule._mask_exclude = Guid(ReadString(row["mask_exclude"]));
+                if (row.HasMember("min_mask"))
+                {
+                    const u32 threshold = ReadU32(row["min_mask"]);
+                    if (threshold == 0u || threshold > 255u)
+                        throw std::runtime_error("Invalid mask threshold");
+                    rule._min_mask = static_cast<u8>(threshold);
+                }
                 op._rules.push_back(std::move(rule));
             }
             const auto &row = Member(value, "stamp");
@@ -897,8 +1246,11 @@ namespace Ailu
             if (!ValidateTerrainLayout(data, height_count, weight_bytes))
                 throw std::runtime_error("Terrain recipe base layout invalid");
             const auto &payload = Member(value, "payload_hex");
-            const u64 expected_bytes = kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes;
-            if (!payload.IsString() || payload.GetStringLength() != expected_bytes * 2u || expected_bytes * 2u > kMaxRecipeBytes)
+            if (!payload.IsString())
+                throw std::runtime_error("Terrain recipe base payload missing");
+            const u64 expected_bytes = payload.GetStringLength() / 2u;
+            if ((payload.GetStringLength() & 1u) != 0u || expected_bytes < kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes ||
+                expected_bytes > kTerrainMaxPayloadBytes + kTerrainPayloadHeaderBytes || expected_bytes * 2u > kMaxRecipeBytes)
                 throw std::runtime_error("Terrain recipe base payload missing or length invalid");
             Vector<u8> bytes(static_cast<size_t>(expected_bytes));
             const auto digit = [](char c) -> u8
@@ -926,6 +1278,8 @@ namespace Ailu
         for (const auto &layer : recipe._base._layers)
             estimate += 1024u + 6u * (layer._name.size() + layer._guid.ToString().size() + layer._albedo.ToString().size() +
                                       layer._normal.ToString().size() + layer._mask.ToString().size());
+        for (const auto &mask : recipe._base._masks)
+            estimate += 2u * (mask._values.size() + mask._name.size() + mask._guid.ToString().size() + 20u);
         estimate += (recipe._base._heights.size() * sizeof(f32) + recipe._base._weights.size() + kTerrainPayloadHeaderBytes) * 2u;
         std::set<Guid> ids;
         for (const auto &op : recipe._operations)
@@ -933,7 +1287,7 @@ namespace Ailu
             if (!ValidateOperation(op, recipe._base, error) || !ids.insert(op._id).second)
                 return Fail(error, "Terrain recipe operation invalid or duplicate ID");
             estimate += 2048u + 6u * op._stamp._source_reference.size() + op._stamp._heights.size() * 24u +
-                        op._region._vertices.size() * 64u + op._rules.size() * 256u;
+                        op._region._vertices.size() * 64u + op._rules.size() * 512u + op._profile.size() * 24u + op._mask_name.size() * 6u;
             if (estimate > kMaxRecipeBytes)
                 return Fail(error, "Terrain recipe exceeds 32 MiB authoring metadata budget");
         }

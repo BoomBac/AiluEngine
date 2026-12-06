@@ -12,6 +12,8 @@
 #include "Render/Texture.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
+#include "Scene/PrefabSystem.h"
+#include "Assets/PrefabAsset.h"
 #include "Terrain/TerrainAsset.h"
 #include "Terrain/TerrainQuery.h"
 
@@ -317,6 +319,106 @@ namespace
         Require(saved._success && saved._guid == FixedGuid(variants ? 41u : 40u), "Scene authoring save: " + saved._message);
     }
 
+    // M5 supplies only original geometric test materials/Prefab assets and a prelit empty scene.
+    // Terrain, paths, masks and every final placement are authored later through public MCP tools.
+    void SaveM5Seed(const Path &project)
+    {
+        SaveColliderMesh(project, false);
+        SaveColliderMesh(project, true);
+        const std::array<Vector4f, 3> colors = {{{.12f, .30f, .08f, 1}, {.32f, .30f, .27f, 1}, {.60f, .36f, .20f, 1}}};
+        for (u32 i = 0u; i < 3u; ++i)
+        {
+            MaterialAssetDocument material;
+            material._header = Header(30u + i * 3u, "M5Primitive" + std::to_string(i), "Ailu::Render::Material");
+            material._shader_guid = "60fb44b6-864f-4c6a-b49b-f4b26829b57d";
+            material._uint_properties = {{"_cull", 0}, {"_surface", 0}, {"_MaterialID", 0}};
+            material._float_properties = {{"_RoughnessValue", .8f}, {"_MetallicValue", 0}};
+            material._vector_properties = {{"_AlbedoValue", colors[i]}, {"_EmissionValue", {0, 0, 0, -1}}};
+            const String uri = "project://Materials/M5Primitive" + std::to_string(i) + ".alasset";
+            SaveDocument(project / "Assets/Materials" / ("M5Primitive" + std::to_string(i) + ".alasset"), material);
+            Require(ResourceMgr::Get().Authoring().RegisterDocument(uri)._success, "M5 primitive material registration");
+        }
+        // A generic supplied physics probe/controller: no authored world coordinates, no teleport or mouse input.
+        Write(project / "Assets/Scripts/ProbeMover.lua", R"lua(local probe = {}
+function probe:on_create()
+    self._body = physics3d.body(self.entity)
+    self._origin = self.entity:get_transform():get_local_position()
+    self._elapsed = 0
+    self._direction = 1
+end
+function probe:on_fixed_update(dt)
+    local ready, velocity = pcall(physics3d.get_velocity, self._body)
+    if not ready then return end
+    self._elapsed = self._elapsed + dt
+    local position = self.entity:get_transform():get_local_position()
+    local travel = position.x - self._origin.x
+    if travel >= 20 then self._direction = -1 end
+    if travel <= 0 then self._direction = 1 end
+    local speed = self._elapsed > 1 and (4 * self._direction) or 0
+    physics3d.set_velocity(self._body, Vec3(speed, velocity.y, 0), Vec3(0, 0, 0))
+end
+return probe
+)lua");
+        ScriptAssetDocument probe_script;
+        probe_script._header = Header(38u, "ProbeMover", "Ailu::ScriptAsset");
+        probe_script._file = "ProbeMover.lua";
+        SaveDocument(project / "Assets/Scripts/ProbeMover.alasset", probe_script);
+        Require(ResourceMgr::Get().Authoring().RegisterDocument("project://Scripts/ProbeMover.alasset")._success, "M5 probe script registration");
+        const std::array<String, 4> names = {"Tree", "Rock", "DwellingProxy", "ProbeBall"};
+        for (u32 i = 0u; i < names.size(); ++i)
+        {
+            Scene source("M5PrefabSource", false);
+            const auto entity = Add(source, 500u + i, names[i], {0, 0, 0});
+            auto &registry = source.GetRegister();
+            registry.GetComponent<ECS::TagComponent>(entity)->_layer_mask = 1u | 65536u;
+            const auto mesh_entity = i == 3u ? entity : source.AddObject(names[i] + " Geometry");
+            if (mesh_entity != entity)
+                source.Reparent(mesh_entity, entity);
+            auto *transform = registry.GetComponent<ECS::TransformComponent>(mesh_entity);
+            transform->SetLocalScale(i == 0u ? Vector3f(2, 6, 2) : (i == 2u ? Vector3f(6, 4, 5) : Vector3f(1)));
+            registry.GetComponent<ECS::TagComponent>(mesh_entity)->_layer_mask = 1u | 65536u;
+            auto &mesh = registry.AddComponent<ECS::StaticMeshComponent>(mesh_entity);
+            mesh._mesh_guid = FixedGuid(i == 0u ? 32u : 31u);
+            mesh._material_guids = {FixedGuid(30u + std::min(i, 2u) * 3u)};
+            if (i == 3u)
+            {
+                auto &collider = registry.AddComponent<ECS::CCollider>(entity);
+                collider._type = ECS::EColliderType::kSphere;
+                collider._param = {1, 0, 0};
+                registry.AddComponent<ECS::CRigidBody>(entity)._continuous = true;
+                registry.AddComponent<ECS::ScriptComponent>(entity)._script_asset = FixedGuid(38u);
+            }
+            auto prefab = PrefabSystem::CreatePrefabDocument(source, entity);
+            Require(prefab != nullptr, "M5 primitive Prefab capture");
+            const String uri = "project://Prefabs/" + names[i] + ".alasset";
+            prefab->Name(names[i]);
+            Require(ResourceMgr::Get().Authoring().CreateAndSave(uri, prefab)._success, "M5 primitive Prefab save");
+        }
+        Scene scene("Main", false);
+        Camera(scene, 102u, "MainCamera", {512, 350, -380}, {0, -.35f, 1}, true);
+        const auto sun = Add(scene, 110u, "Sun", {0, 400, 0});
+        scene.GetRegister().GetComponent<ECS::TransformComponent>(sun)->SetLocalRotation(Quaternion::EulerAngles(50, -30, 0));
+        auto &light = scene.GetRegister().AddComponent<ECS::LightComponent>(sun);
+        light._type = ECS::ELightType::kDirectional;
+        light._light._intensity = 3;
+        light._light._intensity_unit = ECS::ELightIntensityUnit::kUnitlessLegacy;
+        light._shadow._is_cast_shadow = true;
+        light._shadow._constant_bias = .0001f;
+        light._shadow._slope_bias = .5f;
+        auto document = MakeRef<SceneAssetDocument>();
+        document->_header = Header(40u, "Main", "Ailu::SceneManagement::Scene");
+        String error;
+        Require(EntitySerializer::BuildSceneDocument(scene, *document, &error), error);
+        SaveDocument(project / "Assets/Scenes/Main.almap", *document);
+        Require(ResourceMgr::Get().Authoring().RegisterDocument("project://Scenes/Main.almap")._success, "M5 seed scene metadata registration");
+        const auto saved = ResourceMgr::Get().Authoring().CreateAndSave("project://Scenes/Main.almap", document, true);
+        Require(saved._success, "M5 seed scene save: " + saved._message);
+        Write(project / "M5-ASSET-LICENSE.txt", "Original test geometry and flat-color textures generated by AiluEngine fixture; no third-party artwork. "
+            "Tree is a capsule, rock/dwelling proxy are spheres. These are functional test proxies, not realistic art. Terrain/placements absent in seed. "
+            "ProbeBall uses ordinary Jolt dynamics and a generic Lua controller: settle1s then traverse a20m X interval back/forth at4m/s without teleport. "
+            "The author must choose a supported spawn and path crossing a tile boundary. This is a physics test body, not FPS gameplay.\n");
+    }
+
     void ShutdownResources()
     {
         if (ResourceMgr::TryGet())
@@ -406,7 +508,8 @@ int main(int argc, char **argv)
         return 2;
     }
     const Path root = fs::absolute(argv[1]).lexically_normal(), repo = fs::absolute(argv[2]).lexically_normal();
-    const Path suite = argc == 4 ? fs::absolute(argv[3]).lexically_normal() : Path{};
+    const bool m5_seed = argc == 4 && String(argv[3]) == "--m5-seed";
+    const Path suite = argc == 4 && !m5_seed ? fs::absolute(argv[3]).lexically_normal() : Path{};
     if (!root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/") || fs::exists(root) || !fs::is_regular_file(repo / "Engine/Res/assetdb.alasset"))
     {
         return 2;
@@ -444,31 +547,43 @@ int main(int argc, char **argv)
         config._mount_editor = false;
         config._cpu_only = true;
         Require(ResourceMgr::Get().Initialize(config) == 0, "CPU ResourceMgr initialization");
-        const std::array<std::array<u8, 3>, 4> colors = {{{230, 40, 25}, {30, 210, 45}, {35, 70, 230}, {240, 210, 30}}};
+        const std::array<std::array<u8, 3>, 4> colors = m5_seed ?
+            std::array<std::array<u8, 3>, 4>{{{70, 105, 40}, {115, 80, 46}, {105, 108, 110}, {230, 235, 238}}} :
+            std::array<std::array<u8, 3>, 4>{{{230, 40, 25}, {30, 210, 45}, {35, 70, 230}, {240, 210, 30}}};
         for (u32 layer = 0; layer < 4u; ++layer)
         {
             SaveLayerTexture(project, layer, colors[layer]);
         }
-        main_terrain = Terrain(project, "Main", 2u, true);
-        for (const auto &[name, index] : std::array<std::pair<const char *, u32>, 3>{{{"Flat", 3}, {"Plane", 4}, {"Saddle", 5}}})
+        if (m5_seed)
         {
-            Terrain(project, name, index, false);
+            Write(project / "Config/BuildProfiles.json", R"({"version":1,"profiles":{"terrain":{
+                "platform":"windows_x64","configuration":"development","scenes":["project://Scenes/Main.almap"],
+                "additionalAssets":[],"dynamicReferencePolicy":"strict","shaderPolicy":"strict","packageFormat":"loose"}}})");
+            SaveM5Seed(project);
         }
-        SaveColliderMesh(project, false);
-        SaveColliderMesh(project, true);
-        MaterialAssetDocument material;
-        material._header = Header(30, "Occluder", "Ailu::Render::Material");
-        material._shader_guid = "60fb44b6-864f-4c6a-b49b-f4b26829b57d";
-        material._uint_properties = {{"_cull", 0}, {"_surface", 0}, {"_MaterialID", 0}};
-        material._float_properties = {{"_RoughnessValue", .5f}, {"_MetallicValue", 0}};
-        material._vector_properties = {{"_AlbedoValue", {.8f, .8f, .8f, 1}}, {"_EmissionValue", {0, 0, 0, -1}}};
-        SaveDocument(project / "Assets/Materials/Occluder.alasset", material);
-        Require(ResourceMgr::Get().Authoring().RegisterDocument("project://Materials/Occluder.alasset")._success, "Occluder material metadata");
-        SaveScene(project, false);
-        SaveScene(project, true);
+        else
+        {
+            main_terrain = Terrain(project, "Main", 2u, true);
+            for (const auto &[name, index] : std::array<std::pair<const char *, u32>, 3>{{{"Flat", 3}, {"Plane", 4}, {"Saddle", 5}}})
+            {
+                Terrain(project, name, index, false);
+            }
+            SaveColliderMesh(project, false);
+            SaveColliderMesh(project, true);
+            MaterialAssetDocument material;
+            material._header = Header(30, "Occluder", "Ailu::Render::Material");
+            material._shader_guid = "60fb44b6-864f-4c6a-b49b-f4b26829b57d";
+            material._uint_properties = {{"_cull", 0}, {"_surface", 0}, {"_MaterialID", 0}};
+            material._float_properties = {{"_RoughnessValue", .5f}, {"_MetallicValue", 0}};
+            material._vector_properties = {{"_AlbedoValue", {.8f, .8f, .8f, 1}}, {"_EmissionValue", {0, 0, 0, -1}}};
+            SaveDocument(project / "Assets/Materials/Occluder.alasset", material);
+            Require(ResourceMgr::Get().Authoring().RegisterDocument("project://Materials/Occluder.alasset")._success, "Occluder material metadata");
+            SaveScene(project, false);
+            SaveScene(project, true);
+        }
         Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "Save complete fixture Catalog");
         Require(ResourceMgr::Get().GetAssetRegistry().QueryResident(Render::Texture2D::StaticType()).empty(), "Preparation must not hydrate graphics textures");
-        if (argc == 4)
+        if (argc == 4 && !m5_seed)
         {
             Build::PackageBuildRequest request;
             request._project_file_path = (project / "TerrainM2.ailuproject").wstring();

@@ -574,8 +574,10 @@ int main(int argc, char **argv)
     if (argc != 2)
         return 2;
     const auto root = std::filesystem::absolute(argv[1]).lexically_normal();
-    const auto relative = root.lexically_relative("F:/AiluEngine/TestArtifacts/Terrain/M4");
-    if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || std::filesystem::exists(root))
+    const auto relative_m4 = root.lexically_relative("F:/AiluEngine/TestArtifacts/Terrain/M4");
+    const auto relative_m5 = root.lexically_relative("F:/AiluEngine/TestArtifacts/Terrain/M5");
+    const auto within_stage = [](const auto &relative) { return !relative.empty() && !relative.is_absolute() && *relative.begin() != ".."; };
+    if ((!within_stage(relative_m4) && !within_stage(relative_m5)) || std::filesystem::exists(root))
         return 2;
     std::filesystem::create_directories(root / "project/Assets");
     std::filesystem::create_directories(root / "project/Library");

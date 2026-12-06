@@ -1,9 +1,12 @@
 #pragma once
 #include "Automation/AutomationRegistry.h"
-#include "Terrain/TerrainAsset.h"
+#include "Terrain/TerrainAuthoring.h"
 
 namespace Ailu::Editor::TerrainAutomationAnalysis
 {
+    // Shared bounded geometry schema/parser. Arguments contain optional region; absent means all.
+    AutomationParamDesc RegionSchema(const char *name = "region");
+    bool ParseRegion(const AutomationObject &arguments, TerrainRegion &region, Math::Vector3f translation, String &error);
     void AddQuerySchema(AutomationSchema &schema);
     void AddCaptureSchema(AutomationSchema &schema);
     void AddValidateSchema(AutomationSchema &schema);

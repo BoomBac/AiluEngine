@@ -43,11 +43,16 @@ namespace Ailu
             EditorCommandResult ApplyAll(EditorCommandContext &context, bool is_undo);
             Scope<IEditorCommand> Build(const AutomationTransactionOperation &operation, const AutomationObject &resolved_arguments);
             static bool IsStructural(StringView operation_name);
+            EditorCommandResult CheckPrefabOwner(EditorCommandContext &context);
 
             AutomationTransaction _transaction;
             HashMap<String, TransactionOperationBuilder> _builders;
             HashMap<String, AutomationValue> _temp_results;
             Vector<Scope<IEditorCommand>> _executed;
+            bool _has_prefab_operations = false;
+            bool _prefab_owner_bound = false;
+            Guid _prefab_scene_guid;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _prefab_scene_lifetime;
         };
 
         // Parse the transaction from tool arguments. Returns false with an error on malformed input.
