@@ -128,3 +128,40 @@ oracle are identical; all four CSVs/summary close before the aggregate assertion
 If actual yaw cannot explain the public difference, next proposal is temporary existing-log output only at truly taken mutation/support-refresh branches,
 including Worldepoch/entity/native updates, old/new pose and pending-vs-sensor reason; no new API/clock/queue/global or solver/timing change. Such logs
 would be diagnostics only, never absence/PASS evidence. Do not implement them until Integration approves the exact diagnostic hunks and expected volume.
+
+## Temporary contact diagnostic candidate — separate removable commit
+
+Integration301219ce fresh Native yaw mode FAIL1837 directly matches the public x.774035215/y.106583476/z1.9999994 exactly. Evidence
+`stair-yaw-native-01/data/low-step-summary.json` and `low-step-speed1-native-yaw.csv`. NoYaw/Yaw positions match through132; first divergence133:
+NoYaw dx.0233494/y.0408423/LowStep support/normal(-.864509,.502618,0), Yaw dx.00518626/y.00459217/floor support/normal(0,1,0). The actual heading
+already changed at31 and91 with no immediate position divergence. Do not expand Scene synchronization diagnostics or infer lost input.
+
+The SDK sFillContactProperties selects a box surface normal and may replace it with a more-upward penetration contact normal; CanWalkStairs and
+WalkStairs steep-contact selection consume mSurfaceNormal. CSV's aggregate ground normal cannot prove which raw contact triggered that decision.
+Translated capsule construction matches official CharacterBaseTest106; changing capsule representation, canonicalizing yaw, tuning SDK step distances or
+compensating speed is not justified by current evidence. A safe production semantic fix remains unproven.
+
+Approved diagnostic-only World.cpp additions use the existing warning logger, removable before final product delivery:
+- Save this call's pre-ExtendedUpdate pose/rotation/ground/requested velocity and bounded native Contact values in a local std::array[128]. No persistent
+  recorder/global/queue/public API. Pre is after any actual solid support refresh; ground_before_refresh is separately recorded. No SDK state is mutated.
+- Invoke the existing const public CanWalkStairs(requested_velocity) before/after the existing sole ExtendedUpdate. Do not invoke extra Update/WalkStairs.
+- Emit only when pre/post has a real nondiscarded nonsensor HadCollision opposing intended XZ at dot<-.001. If native hit/record capacity is truncated,
+  emit explicit truncated=true even if an opposing contact could be among missing rows. A missing/disabled log is never evidence of absence or PASS.
+- TEMP_STAIR_FRAME carries existing World token/entity/update count, pending/sensor-ground/sensor-contact refresh reasons and sensor_checked flag (false
+  means the pending branch did not scan sensor reasons). TEMP_STAIR_STATE labels pre/post pose, actual quaternion, full requested velocity, ground state,
+  CanWalkStairs result, native/emitted counts and truncation. TEMP_STAIR_CONTACT labels stage, full BodyID index+sequence, validity/owned flag and Entity,
+  actual contact/surface normals, distance, HadCollision/Discarded/Sensor. Unknown IDs are printed owned=false; never dereferenced as an SDK body.
+- Hard cap128 records per phase, so at most3+128+128=259 lines per traced update, bounded by the existing native cap. Typical floor+step contacts produce
+  about7..9 lines per blocked update. Native diagnostic mode below normally uses720 updates (one120step legacy World plus four150step low-step Worlds). If the old low step unexpectedly
+  passes, its original high step adds120updates; the conservative840update bound is217560 lines if every update were blocked and both phases at capacity. Actual expected volume is hundreds to low thousands.
+  Logging/copying is temporary diagnostic overhead, not a product feature or performance result. Root retains exact source/binary/log provenance.
+
+Explicit temporary test-order change: new existing-target `stair-diagnostic` mode runs the unchanged legacy stair geometry/oracles first, catching and
+remembering its original assertion exception; then completes all four existing low-step CSVs/summary and remembers that original exception too. It logs
+both expected oracle failures and rethrows the first original exception after both groups, so expected result remains FAIL, never a synthetic PASS.
+Unexpected API/allocation/SDK failures are rethrown immediately rather than continuing additional Worlds. Only this mode skips
+unrelated flat/jump, wall-slide and slope groups. Normal full/air-filter/low-step modes retain their former order and assertions. The legacy height loop
+itself is unchanged and still stops at its first failing original oracle. If it unexpectedly passes the low step, it also runs its original high-step check.
+No new inputs, geometry, dt, speed, tolerances, SDK parameters or production algorithm. Diagnostic-only source remains NOT_COMPILED / NOT_RUN by owner;
+root reviews and builds the necessary target. Remove TEMP_STAIR logging, stack snapshots and diagnostic exception deferral before final product delivery;
+retain these source SHA/logs/binary contexts and all original FAILs historically.

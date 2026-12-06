@@ -1,4 +1,5 @@
 #include "Physics/3D/Physics3DWorld.h"
+#include "Framework/Common/Log.h"
 #include "Physics3DInternal.h"
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -884,6 +885,11 @@ namespace Ailu
             auto &scratch = *_impl->_runtime->_scratch;
             scratch._fallback_count = 0;
             const auto errors_before = Physics3DRuntime::GetSdkErrorCount();
+            // TEMP_STAIR diagnostic only: remove before final product delivery.
+            const bool pending_reason = slot->_support_refresh_pending;
+            const auto ground_before_refresh = character.GetGroundState();
+            bool sensor_ground_reason = false;
+            bool sensor_contact_reason = false;
             bool refresh_support = slot->_support_refresh_pending;
             if (!refresh_support)
             {
@@ -898,6 +904,7 @@ namespace Ailu
                         slot->_failed = true;
                         return Error(EPhysics3DError::kInvalidState, "Character support body identity is no longer owned");
                     }
+                    sensor_ground_reason = support->_is_trigger;
                     refresh_support = support->_is_trigger;
                 }
                 else if (ground_state != JPH::CharacterBase::EGroundState::InAir)
@@ -915,6 +922,7 @@ namespace Ailu
                         slot->_failed = true;
                         return Error(EPhysics3DError::kInvalidState, "Character contact body identity is no longer owned");
                     }
+                    sensor_contact_reason |= sensor_can_cancel && other->_is_trigger;
                     refresh_support |= sensor_can_cancel && other->_is_trigger;
                 }
             }
@@ -945,9 +953,73 @@ namespace Ailu
             JPH::CharacterVirtual::ExtendedUpdateSettings settings;
             settings.mWalkStairsStepUp = JPH::Vec3(0, slot->_config._step_height, 0);
             settings.mStickToFloorStepDown = JPH::Vec3(0, -slot->_config._step_height, 0);
+            // TEMP_STAIR keeps only this call's bounded pre-update values; no persistent recorder, clock or SDK mutation.
+            constexpr size_t kDiagnosticContactLimit = 128;
+            std::array<JPH::CharacterContact, kDiagnosticContactLimit> pre_contacts;
+            const auto pre_native_count = character.GetActiveContacts().size();
+            const size_t pre_count = std::min<size_t>(pre_native_count, kDiagnosticContactLimit);
+            std::copy_n(character.GetActiveContacts().begin(), pre_count, pre_contacts.begin());
+            const auto pre_position = character.GetPosition();
+            const auto pre_rotation = character.GetRotation();
+            const auto pre_ground = character.GetGroundState();
+            const auto requested_velocity = character.GetLinearVelocity();
+            const bool pre_can_stairs = character.CanWalkStairs(requested_velocity);
+            const bool pre_truncated = pre_native_count > kDiagnosticContactLimit || character.GetMaxHitsExceeded();
             character.ExtendedUpdate(fixed_delta_time, JPH::Vec3(0, -slot->_config._gravity, 0), settings, {}, {}, filter, {}, scratch);
             slot->_last_intent = desired;
             ++slot->_updates;
+            const auto &post_contacts = character.GetActiveContacts();
+            const size_t post_count = std::min<size_t>(post_contacts.size(), kDiagnosticContactLimit);
+            const bool post_truncated = post_contacts.size() > kDiagnosticContactLimit || character.GetMaxHitsExceeded();
+            const auto opposing = [&](const JPH::CharacterContact &contact)
+            {
+                return contact.mHadCollision && !contact.mWasDiscarded && !contact.mIsSensorB &&
+                       contact.mContactNormal.GetX() * desired.x + contact.mContactNormal.GetZ() * desired.z < -0.001f;
+            };
+            const bool pre_opposition = std::any_of(pre_contacts.begin(), pre_contacts.begin() + pre_count, opposing);
+            const bool post_opposition = std::any_of(post_contacts.begin(), post_contacts.begin() + post_count, opposing);
+            if (pre_opposition || post_opposition || pre_truncated || post_truncated)
+            {
+                const auto post_position = character.GetPosition();
+                const auto post_rotation = character.GetRotation();
+                LOG_WARNING("TEMP_STAIR_FRAME world={} entity={} updates={} pending={} sensor_checked={} sensor_ground={} sensor_contact={} refresh={} "
+                            "ground_before_refresh={} "
+                            "pre_opposition={} post_opposition={} pre_truncated={} post_truncated={}",
+                            _impl->_token, slot->_config._user_data, slot->_updates, pending_reason, !pending_reason, sensor_ground_reason,
+                            sensor_contact_reason, refresh_support, static_cast<uint32_t>(ground_before_refresh), pre_opposition, post_opposition,
+                            pre_truncated, post_truncated);
+                LOG_WARNING("TEMP_STAIR_STATE phase=pre world={} entity={} updates={} pos=({:.9g},{:.9g},{:.9g}) rotation=({:.9g},{:.9g},{:.9g},{:.9g}) "
+                            "desired=({:.9g},{:.9g},{:.9g}) ground={} can_stairs={} native_contacts={} emitted_contacts={} truncated={}",
+                            _impl->_token, slot->_config._user_data, slot->_updates, pre_position.GetX(), pre_position.GetY(), pre_position.GetZ(),
+                            pre_rotation.GetX(), pre_rotation.GetY(), pre_rotation.GetZ(), pre_rotation.GetW(), requested_velocity.GetX(),
+                            requested_velocity.GetY(), requested_velocity.GetZ(), static_cast<uint32_t>(pre_ground), pre_can_stairs, pre_native_count,
+                            pre_count, pre_truncated);
+                LOG_WARNING("TEMP_STAIR_STATE phase=post world={} entity={} updates={} pos=({:.9g},{:.9g},{:.9g}) rotation=({:.9g},{:.9g},{:.9g},{:.9g}) "
+                            "desired=({:.9g},{:.9g},{:.9g}) ground={} can_stairs={} native_contacts={} emitted_contacts={} truncated={}",
+                            _impl->_token, slot->_config._user_data, slot->_updates, post_position.GetX(), post_position.GetY(), post_position.GetZ(),
+                            post_rotation.GetX(), post_rotation.GetY(), post_rotation.GetZ(), post_rotation.GetW(), requested_velocity.GetX(),
+                            requested_velocity.GetY(), requested_velocity.GetZ(), static_cast<uint32_t>(character.GetGroundState()),
+                            character.CanWalkStairs(requested_velocity), post_contacts.size(), post_count, post_truncated);
+                const auto log_contact = [&](const char *phase, size_t index, const JPH::CharacterContact &contact)
+                {
+                    const auto *owned = contact.mBodyB.IsInvalid() ? nullptr : _impl->FindId(contact.mBodyB);
+                    LOG_WARNING("TEMP_STAIR_CONTACT phase={} world={} entity={} updates={} index={} body_id={} body_valid={} owned={} owned_entity={} "
+                                "contact_normal=({:.9g},{:.9g},{:.9g}) surface_normal=({:.9g},{:.9g},{:.9g}) distance={:.9g} had_collision={} discarded={} "
+                                "sensor={}",
+                                phase, _impl->_token, slot->_config._user_data, slot->_updates, index, contact.mBodyB.GetIndexAndSequenceNumber(),
+                                !contact.mBodyB.IsInvalid(), owned != nullptr, owned ? owned->_entity : 0, contact.mContactNormal.GetX(),
+                                contact.mContactNormal.GetY(), contact.mContactNormal.GetZ(), contact.mSurfaceNormal.GetX(), contact.mSurfaceNormal.GetY(),
+                                contact.mSurfaceNormal.GetZ(), contact.mDistance, contact.mHadCollision, contact.mWasDiscarded, contact.mIsSensorB);
+                };
+                for (size_t index = 0; index < pre_count; ++index)
+                {
+                    log_contact("pre", index, pre_contacts[index]);
+                }
+                for (size_t index = 0; index < post_count; ++index)
+                {
+                    log_contact("post", index, post_contacts[index]);
+                }
+            }
             if (character.GetMaxHitsExceeded() || scratch._fallback_count != 0)
             {
                 slot->_failed = true;

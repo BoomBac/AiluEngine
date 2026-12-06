@@ -3,6 +3,7 @@
 #include "Physics/3D/Physics3DWorld.h"
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -121,8 +122,9 @@ namespace
         Check(fixture.Read(character).IsGrounded(), "Ceiling jump returns to ground");
         std::cout << "PASS flat_release_jump_ceiling max_y=" << maximum_y << '\n';
     }
-    void WallsStepsAndSlope(Physics3DRuntime &runtime, const fs::path &output)
+    void WallsStepsAndSlope(Physics3DRuntime &runtime, const fs::path &output, bool diagnostic_steps_only = false)
     {
+        if (!diagnostic_steps_only)
         {
             Fixture fixture(runtime);
             fixture.Ground();
@@ -177,6 +179,10 @@ namespace
             {
                 Check(snapshot._description._pose._position.x < 1.25f && snapshot._blocked, "Step above configured height remains blocked");
             }
+        }
+        if (diagnostic_steps_only)
+        {
+            return;
         }
         for (float maximum_slope: {45.0f, 20.0f})
         {
@@ -496,10 +502,10 @@ namespace
 int main(int argc, char **argv)
 {
     const std::string mode = argc == 3 ? argv[2] : "";
-    const bool focused = mode == "air-filter" || mode == "low-step";
+    const bool focused = mode == "air-filter" || mode == "low-step" || mode == "stair-diagnostic";
     if ((argc != 2 && !focused) || !fs::path(argv[1]).is_absolute() || fs::exists(argv[1]))
     {
-        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output> [air-filter|low-step]\n";
+        std::cerr << "Usage: Physics3DCharacterSmoke <fresh-absolute-output> [air-filter|low-step|stair-diagnostic]\n";
         return 2;
     }
     fs::create_directories(argv[1]);
@@ -510,20 +516,62 @@ int main(int argc, char **argv)
     {
         Physics3DRuntime runtime;
         Require(runtime.Initialize(), "Runtime initialize");
-        if (!focused)
+        if (mode == "stair-diagnostic")
         {
-            FlatJumpAndCeiling(runtime);
-            WallsStepsAndSlope(runtime, fs::path(argv[1]));
-            SensorsLayersAndLifetime(runtime);
+            // Temporary diagnostic order: preserve both original failing groups' evidence before rethrowing the first original assertion.
+            std::exception_ptr original_failure;
+            try
+            {
+                WallsStepsAndSlope(runtime, fs::path(argv[1]), true);
+            }
+            catch (const std::exception &error)
+            {
+                if (std::string(error.what()) != "Native ExtendedUpdate walks allowed step" &&
+                    std::string(error.what()) != "Step above configured height remains blocked")
+                {
+                    throw;// Do not continue a diagnostic batch after unexpected API, allocation or SDK failure.
+                }
+                std::cerr << "STAIR_DIAGNOSTIC legacy original failure: " << error.what() << std::endl;
+                original_failure = std::current_exception();
+            }
+            try
+            {
+                LowStepBaseline(runtime, fs::path(argv[1]));
+            }
+            catch (const std::exception &error)
+            {
+                if (std::string(error.what()) != "Locked low-step position/support oracle at one and two metres per second")
+                {
+                    throw;
+                }
+                std::cerr << "STAIR_DIAGNOSTIC low-step original failure: " << error.what() << std::endl;
+                if (!original_failure)
+                {
+                    original_failure = std::current_exception();
+                }
+            }
+            if (original_failure)
+            {
+                std::rethrow_exception(original_failure);
+            }
         }
-        if (mode != "low-step")
+        else
         {
-            AirFilterMovement(runtime, fs::path(argv[1]));
-        }
-        if (mode != "air-filter")
-        {
-            LowStepBaseline(runtime, fs::path(argv[1]));
-            SupportRefreshBoundaries(runtime);
+            if (!focused)
+            {
+                FlatJumpAndCeiling(runtime);
+                WallsStepsAndSlope(runtime, fs::path(argv[1]));
+                SensorsLayersAndLifetime(runtime);
+            }
+            if (mode != "low-step")
+            {
+                AirFilterMovement(runtime, fs::path(argv[1]));
+            }
+            if (mode != "air-filter")
+            {
+                LowStepBaseline(runtime, fs::path(argv[1]));
+                SupportRefreshBoundaries(runtime);
+            }
         }
         Check(runtime.GetWorldCount() == 0, "All character Worlds released before runtime shutdown");
         Require(runtime.Shutdown(), "Runtime shutdown");
