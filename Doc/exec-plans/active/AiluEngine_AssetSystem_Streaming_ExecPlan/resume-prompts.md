@@ -114,3 +114,35 @@ Player author-source isolation未确认；optional非Catalog PSO skip保留；�
 ## 使用边界
 
 只核对状态用提示词一；准备推进才由用户另行发送提示词二。当前文档整理不读取/实施 M6+、不启动新阶段或 native，不推送。
+
+
+## 2026-12-06：已合入本地主干后的交接核对
+
+以下为当前 main 交接提示词；前面的提示词保留为原 M5 独立分支历史，不覆盖本次 main 合并身份。
+
+```text
+Asset System Streaming M0–M5 已合入本地 master，明确停止在 M5，不推送、不读取或进入 M6。
+当前只做交接/状态核对，不重新实现已验收阶段，也不自动编译或启动原生进程。
+
+主工作树：C:/Users/BoomBac/OneDrive/AiluEngine，分支 master。
+已验收合并代码 checkpoint：9d4600ba3660902c10ecd32c8a23bab592aab9c6；后续本次交付只允许 Markdown 身份记录。
+独立验收树：C:/Users/BoomBac/.codex/worktrees/asset-system-main-merge/AiluEngine，codex/asset-system-main-merge。
+原 M5 分支 codex/asset-system-streaming 保持 db2dff419fb429a971a9326db968c4453ea70b2f，其本地 presets 保留。
+先读主树 AGENTS.md、现有 ExecPlan README.md/progress.md/main-merge-20261206.md；不要加载 M6+。
+核对 git status/log、代码 checkpoint 祖先关系、后续是否仅 Markdown；源码为当前实现事实，不把 README 最终目标当完成状态。
+
+证据根：F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/。
+读取 final-native-acceptance.json、code-checkpoint.json、delivery-checkpoint.json、reuse-evidence-13.json。
+当前 Engine SHA256：2099e84123209139414007f7ca867ffda6e37a63d9718475dcd332a41d83fc6e。
+当前官方 Debug suite：329a481a83853a7fb086f185eeb171e6a7de22ecfebd7ca98c4d58da073d0277。
+Build13、资产29/29、Gameplay12/13（唯一 Character 既有 public-SDK baseline FAIL 保留）、Animation4/4与真实GPU冷重开、
+Editor生命周期/UI/Skinning/retirement、正常Editor冷/热捕获、strict133资产513文件及实际Player正常退出都有独立证据。
+GBV errors0不等于warnings0；batch生命周期未加载插件的既有策略与正常Editor实际加载/监听证据分开。
+代表帧并非完整B1双主题/输入/长时序；色板蓝红差异保留；Player author-source isolation未确认，不作性能/全进程无泄漏结论。
+
+主树原40 tracked+33 untracked的73份原字节已归档；当前39 tracked dirty+22 untracked，13项重叠WIP按已审查结果恢复，
+11个旧重名计划只保留在F盘original/和FF尝试evacuated/，不要覆盖新tracked计划。AGENTS原字节已与incoming一致所以变clean。
+这些保留的main WIP没有被独立合并树的构建/运行重新验收，不reset/checkout/clean/stash覆盖，也不提交为本次生产改动。
+合并应用的pre-FF状态门禁、只读脚本参数错误和post-checkout OSError22均保留；恢复后逐字节验证通过，瞬时文件访问根因未确认。
+如后续另有授权任务，继续使用现有拆分式ExecPlan，先读相关architecture及owning source，批量修改后集中build-debug；M6需要新的明确授权。
+```

@@ -424,5 +424,11 @@ failures, artifact identities and preservation of main WIP. No M6 work or push i
 
 Combined main integration validation is complete (Debug13, unchanged production Engine2099e841/suite329a481a, assets29/29, gameplay12/13 with unchanged Character baseline,
 Animation4/4 including native cold child, real Editor lifecycle/UI/Skinning/retirement, normal Editor captures, strict133/513 and actual Player). Source/architecture review
-and exact evidence reuse remain separate from main WIP. Local commit/fast-forward/restoration is pending; main-merge-20261206.md holds final scope/failures/limits.
+and exact evidence reuse remain separate from main WIP. Local master now contains code checkpoint9d4600ba3660902c10ecd32c8a23bab592aab9c6 with reviewed WIP restored; main-merge-20261206.md holds final scope/failures/limits.
 M5 remains the stop boundary. No push or M6 work.
+
+
+Local main application:code merge9d4600ba3660902c10ecd32c8a23bab592aab9c6; both original parents/accepted M4/M5 are ancestors. Post-FF guarded recovery and independent
+byte verification PASS; source/index failures remain in journals.73 originals archived,49 unchanged in place,13 reviewed tracked overlays,11 old plan collisions archived;
+39 tracked dirty+22 untracked remain, no original WIP staged. A final Markdown-only identity commit may follow; delivery-checkpoint.json names the exact final master.
+Original source branch and local isolation presets remain preserved. STOP AT M5, NO PUSH, NO M6.

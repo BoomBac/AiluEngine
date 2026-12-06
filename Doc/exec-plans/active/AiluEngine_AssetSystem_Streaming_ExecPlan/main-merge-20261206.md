@@ -21,7 +21,7 @@ This is an integration operation in the existing split plan, not a new asset-sys
 
 ## Target Outcome / Milestones / Current Milestone
 
-M5 remains PASS with its original identity. Combined-tree implementation, Debug/runtime/capture and source review are complete; local Git commit/application is pending.
+M5 remains PASS with its original identity. Combined-tree implementation, Debug/runtime/capture and source review are complete. Local master now contains the accepted merge checkpoint; reviewed WIP is restored.
 Accept the local merge only after exact identity verification, safe master fast-forward and reviewed WIP restoration. Main dirty overlays are not certified by the isolated tests.
 
 ## Progress / Implementation Order / Decision Log
@@ -49,7 +49,7 @@ Accept the local merge only after exact identity verification, safe master fast-
 ## Validation / Blockers
 
 Final Debug13/combined targets/official Debug suite PASS. Authored conflicts and normal AHT-generated outputs are resolved/staged. The acceptance table below binds
-current identities and retained baseline failures; old M5 binaries do not prove the combined tree. Local commit/fast-forward/WIP restoration remains the only pending operation.
+current identities and retained baseline failures; old M5 binaries do not prove the combined tree. The completed local fast-forward/WIP verification and final Markdown identity supplement are recorded below.
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
@@ -205,3 +205,27 @@ while final acceptance uses only matching current products. No unverified old bi
 Next operation:commit this reviewed combined merge (parents frozen master2db70f0b and incomingdb2dff41), independently recheck all73 originals and reviewed overlaps,
 apply only the reviewed local fast-forward/restoration, then append Markdown identity/outcome records. No push, no M6. The local code checkpoint is recorded in the F
 code-checkpoint.json; final delivery/main/WIP identity is recorded in delivery-checkpoint.json and final-native-acceptance.json.
+
+
+### Local master application / final stop
+
+Local code checkpoint: `9d4600ba3660902c10ecd32c8a23bab592aab9c6`, parents frozen master2db70f0b and accepted incomingdb2dff41. Local master fast-forwarded to this
+exact merge; no original WIP entered its index/commit. Source branchdb2dff41 and its initial local presets remain unchanged. A subsequent Markdown-only commit
+records this completed operation; delivery-checkpoint.json records the exact final master identity. No production source changed after final Debug13.
+
+Main preservation independently verified:all73 original files remain in original/;24 blocking originals also remain in the successful FF attempt's evacuated/;
+49 originals stay byte-identical in place;13 overlapping tracked files equal the reviewed merged WIP bytes;11 old untracked plan files remain archived while main
+contains the accepted tracked plan. Final status39 tracked dirty+22 untracked, empty staged/unmerged index. The original AGENTS dirty bytes equal incoming accepted
+content, so that path is now clean without losing its original bytes. Main's preserved streaming/VFX/etc. changes have not been compiled or runtime-certified here.
+
+The first application stopped at its strict49-path pre-FF status gate and restored all73 originals without moving HEAD. Temporary old-HEAD files were changed to
+Git's filtered CRLF checkout representation; stat refresh verified staged object identities unchanged. The next attempt passed the same strict gate and git FF exited0.
+A post-checkout OSError22 reading AutomationContentService.cpp then triggered guarded recovery:HEAD stayed at the merge, all13 known reviewed files were restored and
+VerifyAfter passed. Independent read-only post-recovery verification also passed. The transient file-access root cause is unconfirmed; this is a verified recovered
+application, not a claim that the first script attempt succeeded. The intermediate read-only Git-wrapper argument error and every failed journal remain preserved.
+
+Operation evidence:main-apply/20261206T113140Z-3d49eeac, main-apply-post-recovery-verification.json, code-checkpoint.json, delivery-checkpoint.json and
+final-native-acceptance.json under the new task artifact root. Original/evacuated archives are recovery material; do not overlay old plans over accepted tracked plans.
+
+STOPPED AT M5. No push, no M6 reading/implementation. Resume by reading this report, progress.md and the latest main-merge prompt in resume-prompts.md, then checking
+current HEAD/status and checkpoint ancestry. Do not treat preserved main WIP as part of the validated clean merge or infer any deferred visual/performance/isolation claim.
