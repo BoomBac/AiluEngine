@@ -72,6 +72,7 @@ int main(int argc, char **argv)
     WriteText(root / L"Smoke.ailuproject", R"({
         "_file_version": 1,
         "_project_name": "BuildCliSmoke",
+        "_engine_version": "0.0.0-legacy-fixture",
         "_project_guid": "10000000-0000-0000-0000-000000000001",
         "_startup_scene": "project://Scenes/main.almap"
     })");
@@ -125,6 +126,10 @@ int main(int argc, char **argv)
     const std::wstring bad_profile_arguments = L"validate --project " + QuoteArgument(project_path.wstring()) +
         L" --profile missing --report " + QuoteArgument((root / L"Reports/invalid.json").wstring());
     Require(RunTool(tool_path, root, bad_profile_arguments) == 2u, "invalid profile returns usage exit code");
+    const std::wstring default_report_arguments = L"validate --project " + QuoteArgument(project_path.wstring()) + L" --profile missing";
+    Require(RunTool(tool_path, root, default_report_arguments) == 2u,
+            "default failure report preserves project-version logging until completion");
+    Require(fs::is_regular_file(root / L"Saved/BuildReports/build-report.json"), "default failure report exists without explicit report option");
     const std::wstring missing_player_arguments = L"build --project " + QuoteArgument(project_path.wstring()) +
         L" --profile windows_development --no-build-player --report " +
         QuoteArgument((root / L"Reports/no-player.json").wstring());

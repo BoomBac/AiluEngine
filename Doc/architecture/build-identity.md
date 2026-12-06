@@ -40,6 +40,8 @@ unknown. `_created_engine_version` is optional and set only by public new-projec
 history or writes the descriptor. A differing product version emits a diagnostic and does not replace file-format checks. Explicit successful save
 updates save provenance after settings and descriptor writes succeed; write failure returns false. These two files are not an atomic transaction.
 No implicit asset migration or global cache invalidation follows a product-version change.
+AiluBuild retains TimeMgr and LogMgr through default report-path resolution, report writing and the finished event. Default-path resolution
+loads Project provenance and may log a version mismatch; subsystem shutdown follows these operations on both success and validation failure.
 
 ## Runtime suite production and consumption
 

@@ -416,8 +416,6 @@ int wmain(int argc, wchar_t **argv)
         result._build_id = parsed._request._build_id;
         std::cerr << "INTERNAL_EXCEPTION: " << exception.what() << '\n';
     }
-    Ailu::TimeMgr::Shutdown();
-    Ailu::LogMgr::Shutdown();
     const Ailu::WString report_path = DefaultReportPath(parsed._request, result);
     if (!report_path.empty() && !Ailu::Build::BuildPipeline::WriteReport(parsed._request, result, report_path))
     {
@@ -426,5 +424,7 @@ int wmain(int argc, wchar_t **argv)
         std::cerr << "REPORT_WRITE_FAILED: " << Ailu::ToChar(report_path) << '\n';
     }
     EmitFinished(result, report_path);
+    Ailu::TimeMgr::Shutdown();
+    Ailu::LogMgr::Shutdown();
     return static_cast<int>(result._exit_code);
 }
