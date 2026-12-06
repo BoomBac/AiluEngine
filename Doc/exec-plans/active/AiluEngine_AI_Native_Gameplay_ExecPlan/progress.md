@@ -10,10 +10,13 @@ managed presets, independent owner contexts and all historical FAIL remain prese
 is treated as formal evidence. Three owners hold their deliveries; Integration now proceeds to the joint Cook/actualPlayer/game E2E.
 Historical STOP and earlier gate snapshots below are superseded by this section. User requires background native acceptance.
 
-Current source batch: Physics4a7c7a28 and Animation0f879f73 formally merged; shared GPU hook ede1130d / independent4d06d005 reviewed.
-All are NOT_COMPILED/NOT_RUN pending one necessary Debug batch. Latest actual runtime remains551a:4of5fixed numerical cases PASS, first3
-controlled defects original FAIL→normal content repair PASS257calls/943checks; ordinary Soldier raster and lowstep remain actual FAIL.
-Current29Assets bytes archived; Main normal-layer-save serialization delta is separately under review. No final S4-M2 PASS/Cook/Player claim.
+Current compiled source04109434: necessary5targets build-debug PASS91.719s; AnimationPreview187/0 PASS;
+background GPU readiness18/18cases/378checks PASS, D3D12errors0/naturalexit0/base runtime unchanged. Ordinary Scene native Idle/Attack PNGs
+independently reviewed: both Soldier meshes visible with actual changed punching pose. Scoped addendum is
+R/s4-m2-combined-fixes-20261206-01/s2-gpu-hook-validation-addendum.json. Original capture-driver status-name outerexit1 remains preserved.
+Physics full Character group remains FAIL1323 at legacy allowed-step oracle; separate low-step mode PASS1592 does not override it.
+Actual fresh game low-step still FAIL step150 x=.774035 vs1+/-.08 despite focused native x=.946474. Physics owner audits the call-path gap;
+f22310ea adds test-only legacy trajectories, no production/oracle weakening. S4-M2 remains NOT_PASS; remaining UI/lifecycle/blind repair/Cook/Player pending.
 
 ## Progress / Gates
 
