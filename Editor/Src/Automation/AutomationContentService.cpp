@@ -1,6 +1,9 @@
 #include "Framework/Core/FnvHash.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationTerrainService.h"
+#include "Terrain/TerrainAsset.h"
+#include "Terrain/TerrainAuthoring.h"
 
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
@@ -265,7 +268,8 @@ return script
 
             bool IsAssetGuidProperty(StringView component_type, StringView property_path)
             {
-                return (component_type == "Ailu.ECS.ScriptComponent" && property_path == "_script_asset") ||
+                return (component_type == "Ailu.ECS.TerrainComponent" && property_path == "_terrain_guid") ||
+                       (component_type == "Ailu.ECS.ScriptComponent" && property_path == "_script_asset") ||
                        (component_type == "Ailu.ECS.SpriteRendererComponent" &&
                         (property_path == "_sprite_guid" || property_path == "_material_guid"));
             }
@@ -275,10 +279,19 @@ return script
             {
                 if (guid.IsEmpty())
                     return true;
-                if (!guid.IsValid())
+                if (!guid.IsValid() || (component_type == "Ailu.ECS.TerrainComponent" && !LooksLikeGuid(guid.ToString())))
                 {
                     error = "asset reference guid is invalid";
                     return false;
+                }
+                if (component_type == "Ailu.ECS.TerrainComponent" && property_path == "_terrain_guid")
+                {
+                    if (ResourceMgr::Get().LoadSnapshot<TerrainAsset>(guid) == nullptr)
+                    {
+                        error = std::format("terrain asset {} could not be loaded", guid.ToString());
+                        return false;
+                    }
+                    return true;
                 }
                 if (component_type == "Ailu.ECS.ScriptComponent")
                 {
@@ -372,6 +385,8 @@ return script
                 String _texture_guid;
                 String _texture_path;
                 String _shader_path;
+                AutomationObject _terrain_arguments;
+                Ref<TerrainAsset> _terrain_candidate;
                 f32 _size = 1.0f;
                 Vector2f _pivot = Vector2f(0.5f, 0.5f);
                 Vector4f _uv_rect = Vector4f(0.0f, 0.0f, 1.0f, 1.0f);
@@ -632,7 +647,7 @@ return script
                     }
                     out._kind = kind_it->second.AsString();
                 }
-                if (out._kind != "script" && out._kind != "sprite" && out._kind != "material")
+                if (out._kind != "script" && out._kind != "sprite" && out._kind != "material" && out._kind != "terrain")
                 {
                     error = std::format("asset '{}' has unsupported kind '{}'", out._id, out._kind);
                     return false;
@@ -697,6 +712,20 @@ return script
                     if (!NormalizeProjectUri(path_it->second.AsString(), normalized, error))
                         return false;
                     out._asset_path = normalized;
+                    if (out._kind == "terrain")
+                    {
+                        out._terrain_arguments = {{"kind", AutomationValue("terrain")}, {"asset_path", AutomationValue(normalized)}};
+                        if (const auto terrain_it = object.find("terrain"); terrain_it != object.end())
+                            out._terrain_arguments.emplace("terrain", terrain_it->second);
+                        const auto prepared = AutomationTerrainService::PrepareCreate(out._terrain_arguments, out._terrain_candidate);
+                        if (!prepared._success)
+                        {
+                            error = std::format("terrain asset '{}': {}", out._id, prepared._error._message);
+                            conflicts.emplace_back(MakeConflict(prepared._error._code, out._id, prepared._error._message));
+                            return false;
+                        }
+                        return true;
+                    }
                     if (!ReadStringMember(object, "texture_ref", out._texture_ref, false, error) ||
                         !ReadStringMember(object, "texture_guid", out._texture_guid, false, error) ||
                         !ReadStringMember(object, "texture_path", out._texture_path, false, error) ||
@@ -824,6 +853,7 @@ return script
                 }
 
                 HashMap<String, bool> ids;
+                u64 terrain_bytes = 0u;
                 auto add_asset = [&](const RecipeAssetSpec &spec) -> bool
                 {
                     if (out._assets.size() >= kMaxRecipeAssets)
@@ -835,6 +865,18 @@ return script
                     {
                         error = std::format("duplicate asset id '{}'", spec._id);
                         return false;
+                    }
+                    if (spec._terrain_candidate)
+                    {
+                        const auto &data = spec._terrain_candidate->GetData();
+                        const u64 bytes = data._heights.size() * sizeof(f32) + data._weights.size();
+                        if (bytes > kTerrainMaxPayloadBytes || terrain_bytes > kTerrainMaxPayloadBytes - bytes)
+                        {
+                            error = "Terrain recipe candidates exceed the aggregate 128MiB budget; split asset creation into separate recipes";
+                            conflicts.emplace_back(MakeConflict("budget_exceeded", spec._id, error));
+                            return false;
+                        }
+                        terrain_bytes += bytes;
                     }
                     ids.emplace(spec._id, true);
                     out._assets.emplace_back(spec);
@@ -1285,13 +1327,28 @@ return script
                         const bool type_matches =
                             (spec._kind == "script" && ResourceMgr::Get().GetRef<ScriptAsset>(existing->_guid).get() != nullptr) ||
                             (spec._kind == "sprite" && ResourceMgr::Get().GetRef<Render::Sprite>(existing->_guid).get() != nullptr) ||
-                            (spec._kind == "material" && ResourceMgr::Get().GetRef<Render::Material>(existing->_guid).get() != nullptr);
+                            (spec._kind == "material" && ResourceMgr::Get().GetRef<Render::Material>(existing->_guid).get() != nullptr) ||
+                            (spec._kind == "terrain" && ResourceMgr::Get().GetRef<TerrainAsset>(existing->_guid).get() != nullptr);
                         if (!type_matches)
                         {
                             out._conflicts.emplace_back(MakeConflict(
                                 AutomationErrors::kAssetConflict, spec._id,
                                 std::format("asset '{}' already exists with type '{}'", spec._asset_path, type_name)));
                             resolution._action = "conflict";
+                        }
+                        else if (spec._kind == "terrain")
+                        {
+                            const auto current = ResourceMgr::Get().GetRef<TerrainAsset>(existing->_guid);
+                            const u64 requested_hash = TerrainContentHash(spec._terrain_candidate->GetData());
+                            resolution._content_hash = std::format("{:016x}", TerrainContentHash(current->GetData()));
+                            if (TerrainContentHash(current->GetData()) == requested_hash)
+                                resolution._action = "reused";
+                            else
+                            {
+                                out._conflicts.emplace_back(MakeConflict("terrain_content_conflict", spec._id,
+                                    "Existing terrain differs from requested creation content; use explicit terrain.preview/apply with expected_revision"));
+                                resolution._action = "conflict";
+                            }
                         }
                         else if (spec._kind == "script")
                         {
@@ -1331,6 +1388,8 @@ return script
                     else
                     {
                         resolution._action = "create";
+                        if (spec._kind == "terrain")
+                            resolution._content_hash = std::format("{:016x}", TerrainContentHash(spec._terrain_candidate->GetData()));
                         if (spec._kind == "sprite")
                         {
                             String texture_error;
@@ -1534,7 +1593,7 @@ return script
                     rollback_failures.emplace_back(MakeConflict("rollback_failed", "project://", "failed to persist the rolled-back asset index"));
             }
 
-            bool ExecuteRecipeAssets(RecipePlan &plan, String &error, RecipeAssetRollback &rollback_token,
+            bool ExecuteRecipeAssets(EditorAutomationContext &context, RecipePlan &plan, String &error, RecipeAssetRollback &rollback_token,
                                      Vector<AutomationObject> &rollback_failures)
             {
                 auto &created = rollback_token._created_assets;
@@ -1640,6 +1699,43 @@ return script
                         }
                         resolution._guid = asset->_guid.ToString();
                         created.emplace_back(RecipeAssetRollback::CreatedAsset{asset->_guid, {ProjectSysPath(spec._asset_path)}});
+                    }
+                    else if (spec._kind == "terrain")
+                    {
+                        Vector<u8> payload;
+                        if (!SerializeTerrainPayload(spec._terrain_candidate->GetData(), payload, &error))
+                        {
+                            rollback();
+                            return false;
+                        }
+                        const Path payload_path = ProjectSysPath(spec._asset_path + std::format(".{:016x}.alterrain", TerrainPayloadHash(payload)));
+                        std::error_code file_error;
+                        const bool payload_existed = std::filesystem::exists(payload_path, file_error);
+                        if (file_error)
+                        {
+                            error = "Could not inspect terrain sidecar before recipe asset creation";
+                            rollback();
+                            return false;
+                        }
+                        const auto result = AutomationTerrainService::Create(context, spec._terrain_arguments);
+                        if (!result._success)
+                        {
+                            error = std::format("terrain asset '{}': {}", spec._id, result._error._message);
+                            rollback();
+                            return false;
+                        }
+                        resolution._guid = ReadStringMember(result._data.AsObject(), "asset_guid");
+                        Vector<Path> created_files{ProjectSysPath(spec._asset_path)};
+                        if (!payload_existed)
+                            created_files.push_back(payload_path);
+                        created.emplace_back(RecipeAssetRollback::CreatedAsset{Guid(resolution._guid), std::move(created_files)});
+                        resolution._action = "created";
+                        if (ReadStringMember(result._data.AsObject(), "content_hash") != resolution._content_hash)
+                        {
+                            error = "Terrain creation content changed after planning; recipe was rolled back";
+                            rollback();
+                            return false;
+                        }
                     }
                     else if (spec._kind == "material")
                     {
@@ -1815,7 +1911,29 @@ return script
                 return result;
             }
 
-            AutomationResult RunRecipe(const AutomationObject &arguments, bool force_preview)
+            void AttachRecipeFailureStages(AutomationResult &result, const RecipePlan &plan, StringView failed_stage,
+                                           const Vector<AutomationObject> &rollback_failures)
+            {
+                AutomationArray assets;
+                for (const auto &resolution : plan._assets)
+                {
+                    auto asset = BuildAssetResultValue(resolution);
+                    const bool created = !resolution._exists && !resolution._guid.empty();
+                    asset.emplace("creation", AutomationValue(created ? "created" : resolution._exists ? "reused" : "not_started"));
+                    if (created)
+                    {
+                        const bool registered = ResourceMgr::Get().Database().Find(Guid(resolution._guid)).has_value();
+                        asset.emplace("rollback", AutomationValue(registered ? "incomplete" : rollback_failures.empty() ? "completed" : "check_failures"));
+                    }
+                    assets.emplace_back(AutomationValue(std::move(asset)));
+                }
+                result._error._details.emplace("failed_stage", AutomationValue(String(failed_stage)));
+                result._error._details.emplace("assets", AutomationValue(std::move(assets)));
+                result._error._details.emplace("terrain_edit", AutomationValue("not_requested; use explicit terrain.preview/apply with expected_revision"));
+                result._error._details.emplace("rollback_failures", ToValueArray(rollback_failures));
+            }
+
+            AutomationResult RunRecipe(EditorAutomationContext &context, const AutomationObject &arguments, bool force_preview)
             {
                 Scene *scene = SceneMgr::Get().ActiveScene();
                 if (scene == nullptr)
@@ -1937,11 +2055,11 @@ return script
 
                 Vector<AutomationObject> rollback_failures;
                 RecipeAssetRollback rollback_token;
-                if (!ExecuteRecipeAssets(plan, error, rollback_token, rollback_failures))
+                if (!ExecuteRecipeAssets(context, plan, error, rollback_token, rollback_failures))
                 {
                     AutomationResult result = AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
                                                                      std::move(error));
-                    result._error._details.emplace("rollback_failures", ToValueArray(rollback_failures));
+                    AttachRecipeFailureStages(result, plan, "asset_creation", rollback_failures);
                     return result;
                 }
 
@@ -1951,7 +2069,7 @@ return script
                     RollbackRecipeAssets(rollback_token, rollback_failures);
                     AutomationResult result = AutomationResult::Fail(AutomationErrors::kRecipeConflict,
                                                                      std::move(error));
-                    result._error._details.emplace("rollback_failures", ToValueArray(rollback_failures));
+                    AttachRecipeFailureStages(result, plan, "entity_transaction_plan", rollback_failures);
                     return result;
                 }
                 if (const auto revision_it = arguments.find("expected_scene_revision");
@@ -1960,8 +2078,9 @@ return script
                     if (!revision_it->second.IsInt())
                     {
                         RollbackRecipeAssets(rollback_token, rollback_failures);
-                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                                      "expected_scene_revision must be an integer");
+                        auto result = AutomationResult::Fail(AutomationErrors::kInvalidArgument, "expected_scene_revision must be an integer");
+                        AttachRecipeFailureStages(result, plan, "entity_transaction_plan", rollback_failures);
+                        return result;
                     }
                     transaction._has_expected_scene_revision = true;
                     transaction._expected_scene_revision = revision_it->second.AsUInt();
@@ -1976,7 +2095,7 @@ return script
                         command_result._error_code.empty() ? AutomationErrors::kTransactionFailed
                                                           : command_result._error_code,
                         command_result._message);
-                    result._error._details.emplace("rollback_failures", ToValueArray(rollback_failures));
+                    AttachRecipeFailureStages(result, plan, "entity_transaction", rollback_failures);
                     return result;
                 }
 
@@ -2020,8 +2139,8 @@ return script
                 desc._input_schema.AddParam("asset_path", "Target project:// asset path (.alasset; scripts may use .lua).",
                                             EAutomationValueType::kString, true);
                 AutomationParamDesc &kind_param = desc._input_schema.AddParam(
-                    "kind", "script, sprite, material, prefab, texture, input_action, widget or vfx.", EAutomationValueType::kEnum, true);
-                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx"};
+                    "kind", "script, sprite, material, prefab, texture, input_action, widget, vfx or terrain.", EAutomationValueType::kEnum, true);
+                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget", "vfx", "terrain"};
                 desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; no asset Header or runtime state.", EAutomationValueType::kObject);
                 desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
                                             EAutomationValueType::kObject);
@@ -2041,6 +2160,7 @@ return script
                 desc._input_schema.AddParam("uv_rect", "Sprite UV rect [x,y,w,h].", EAutomationValueType::kVector);
                 desc._input_schema.AddParam("shader_path", "Shader asset path for kind=material.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("entity_guid", "Source entity for kind=prefab.", EAutomationValueType::kGuid);
+                AutomationTerrainService::AddCreateSchema(desc._input_schema);
                 registry.Register("asset.create", std::move(desc), HandleAssetCreate);
             }
             {
@@ -2102,6 +2222,8 @@ return script
 
             const String kind = kind_it->second.AsString();
             if (kind == "vfx") return AutomationVfxService::Create(context, arguments);
+            if (kind == "terrain")
+                return AutomationTerrainService::Create(context, arguments);
             const String name = UriStem(path_it->second.AsString());
             String error;
 
@@ -2511,7 +2633,7 @@ return script
             }
 
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                          "kind must be script, sprite, material, prefab, texture, input_action, widget or vfx");
+                                          "kind must be script, sprite, material, prefab, texture, input_action, widget, vfx or terrain");
         }
 
         AutomationResult AutomationContentService::HandleWriteScript(EditorAutomationContext &,
@@ -2615,16 +2737,16 @@ return script
                 {"lines", AutomationValue(line_count)}}));
         }
 
-        AutomationResult AutomationContentService::HandleRecipePreview(EditorAutomationContext &,
+        AutomationResult AutomationContentService::HandleRecipePreview(EditorAutomationContext &context,
                                                                        const AutomationObject &arguments)
         {
-            return RunRecipe(arguments, true);
+            return RunRecipe(context, arguments, true);
         }
 
-        AutomationResult AutomationContentService::HandleRecipeApply(EditorAutomationContext &,
+        AutomationResult AutomationContentService::HandleRecipeApply(EditorAutomationContext &context,
                                                                      const AutomationObject &arguments)
         {
-            return RunRecipe(arguments, false);
+            return RunRecipe(context, arguments, false);
         }
     }// namespace Editor
 }// namespace Ailu

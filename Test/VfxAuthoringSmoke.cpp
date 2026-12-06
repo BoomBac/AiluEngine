@@ -449,7 +449,8 @@ int main(int argc, char **argv)
                 [observer_handle, observer_guid](const AssetPublishedEvent &event)
                 {
                     if (event._asset._index == observer_handle._index && event._asset._slot_generation == observer_handle._slot_generation)
-                        ResourceMgr::Get().Unregister(observer_guid);
+                        // This fixture deliberately invalidates a retained dirty asset. Ordinary unregister now preserves pins/dirty data.
+                        ResourceMgr::Get().Unregister(observer_guid, true);
                 });
         const size_t before_observer_patch = EditorCommandManager::Get().UndoCount();
         AutomationResult observer_patch = Invoke(

@@ -174,6 +174,10 @@ namespace Ailu::Render
             status._asset_guid = instance._asset_guid;
             status._asset_revision = instance._asset_revision;
             status._instance_epoch = instance._instance_epoch;
+            status._translation = instance._translation;
+            status._lod_error = instance._lod_error;
+            status._layer_mask = instance._layer_mask;
+            status._cast_shadow = instance._cast_shadow;
             status._frame_index = frame;
             status._state = state;
             status._error = error;

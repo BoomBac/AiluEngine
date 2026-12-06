@@ -279,6 +279,10 @@ namespace Ailu
             EAutomationValueType _type = EAutomationValueType::kString;
             bool _required = false;
             bool _is_array = false;
+            // Opt-in strict schemas preserve legacy callers while bounding structured tool inputs before dispatch.
+            bool _strict = false;
+            u32 _min_items = 0u;
+            u32 _max_items = 0u;
             Vector<String> _enum_values;
             bool _has_range = false;
             f64 _minimum = 0.0;

@@ -85,6 +85,8 @@ namespace Ailu
                 desc._description = "Create an empty entity in the active scene (undoable). Returns its guid.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("name", "Entity name.", EAutomationValueType::kString);
+                desc._output_schema.AddParam("entity_guid", "Persistent GUID of the actual created entity.", EAutomationValueType::kGuid, true);
+                desc._output_schema.AddParam("scene_guid", "Owning active scene GUID.", EAutomationValueType::kGuid, true);
                 registry.Register("scene.create_entity", std::move(desc), HandleCreateEntity);
             }
             {
@@ -233,7 +235,10 @@ namespace Ailu
         {
             const Guid scene_guid = ActiveSceneGuid();
             const String name = ReadStringMember(arguments, "name");
-            return ExecuteManaged(MakeScope<CreateEntityCommand>(scene_guid, name));
+            auto result = ExecuteManaged(MakeScope<CreateEntityCommand>(scene_guid, name));
+            if (result._success)
+                result._data = AutomationValue(AutomationObject{{"entity_guid", result._data}, {"scene_guid", AutomationValue(scene_guid.ToString())}});
+            return result;
         }
 
         AutomationResult AutomationWriteService::HandleReparentEntity(EditorAutomationContext &, const AutomationObject &arguments)

@@ -171,6 +171,7 @@ public sealed class McpServer
             return new JsonObject
             {
                 ["content"] = content,
+                ["structuredContent"] = data?.DeepClone(),
                 ["isError"] = false,
             };
         }
@@ -178,7 +179,9 @@ public sealed class McpServer
         var code = response["error"]?["code"]?.GetValue<string>() ?? "error";
         var message = response["error"]?["message"]?.GetValue<string>() ?? "unknown error";
         var requestId = response["request_id"]?.GetValue<long>() ?? 0;
-        return ToolError(code, requestId == 0 ? message : $"{message} (request_id={requestId})");
+        var failure = ToolError(code, requestId == 0 ? message : $"{message} (request_id={requestId})");
+        failure["structuredContent"] = new JsonObject { ["error"] = response["error"]?.DeepClone() };
+        return failure;
     }
 
     private static JsonObject ToolError(string code, string message)

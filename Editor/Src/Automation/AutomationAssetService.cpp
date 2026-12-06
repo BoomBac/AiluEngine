@@ -1,5 +1,7 @@
 #include "Automation/AutomationAssetService.h"
 #include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationTerrainService.h"
+#include "Terrain/TerrainAsset.h"
 #include "Vfx/VfxAsset.h"
 
 #include "Automation/AutomationAdapter.h"
@@ -172,6 +174,8 @@ namespace Ailu
 
             AutomationObject result;
             if (asset->_type == VfxAsset::StaticType()) return AutomationVfxService::Inspect(asset->_guid);
+            if (asset->_type == TerrainAsset::StaticType())
+                return AutomationTerrainService::Inspect(asset->_guid);
             const auto object = ResourceMgr::Get().GetRef<Object>(asset->_guid);
             result.emplace("asset_guid", AutomationValue(asset->_guid.ToString()));
             result.emplace("revision", AutomationValue(static_cast<u64>(ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision)));

@@ -21,6 +21,8 @@ namespace Ailu
         // ---- Type name helpers ----
         // "Ailu::Render::Material" -> "Ailu.Render.Material"
         String NormalizeTypeName(StringView full_name);
+        // Optional capability lookup: unsupported types are normal and do not emit missing-type errors.
+        const Type *FindAutomationType(StringView stable_type);
         // Reverse: "Ailu.Render.Material" -> "Ailu::Render::Material"
         String DenormalizeTypeName(StringView normalized_name);
         // Runtime ComponentTypeId -> stable dot-separated component type name.

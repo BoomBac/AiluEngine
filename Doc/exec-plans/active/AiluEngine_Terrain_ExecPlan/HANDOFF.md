@@ -1,67 +1,65 @@
-# Terrain M3 handoff — PASS / STOP
+# Terrain M4 handoff — PASS / STOP
 
 ## Purpose / Scope / Non-goals
 
-2026-12-06，M3 A1–A8全部通过并建立本地检查点，**STOP M3**。M1/M2仍PASS。
-M4–M6 NOT_STARTED；未新增Terrain MCP写方法、未同步streaming新提交/dirty，未reset，未push。整体Terrain计划仍active。
+2026-12-06 M4 AI Terrain Authoring完成全部A1–A8。STOP M4；M1/M2/M3保持PASS，M5/M6 NOT_STARTED。
+未同步asset-system-streaming任何新commit/dirty，未reset，未push。整体Terrain计划仍active。
 
 ## Baseline / Current Milestone
 
-- 独立工作树 `C:/Users/BoomBac/.codex/worktrees/terrain-m1/AiluEngine`，分支 `codex/terrain-m1`。
-- 从实际 `b5015f83f45f7d05c1cff4a882cafb5b17597fb1`推进，保留M2后文档提交；M2源码 `dbd8130930e87b7ce971f1eee41a56a5da22db0b`仍为祖先。
-- **M3接受源码检查点：`bd068a1c715a356d251d71c8493dbb49b70a3a21`**，与 `F:/AiluEngine/TestArtifacts/Terrain/M3/20261205-01/m3-final-acceptance.json` 的 accepted_commit 一致。
-- 实际HEAD允许包含该检查点之后的documentation-only提交；继续以实际HEAD为准，不能reset到源码检查点丢交接文档。`git log -1`只表示最新提交，不自动等于验收源码身份。
-- 交接整理前已核对仅CMakePresets.json modified与CMakeUserPresets.json untracked；本轮只改交接/状态文档，不修改实现、不重新编译或启动程序。
-- 本轮唯一产物根 `F:/AiluEngine/TestArtifacts/Terrain/M3/20261205-01/`，M2全部封存文件保持原位。旧M2 HANDOFF精确备份在该根baseline/HANDOFF-M2-original.md，历史提交也保留。
+- 工作树 C:/Users/BoomBac/.codex/worktrees/terrain-m1/AiluEngine，分支codex/terrain-m1。
+- 从实际0435c1699065df41b92de448628145d72166f690继续；M3源码bd068a1c715a356d251d71c8493dbb49b70a3a21及之后交接提交仍保留。
+- M4接受commit见F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01/m4-final-acceptance.json的accepted_commit；HEAD可有后续文档提交，不能reset丢文档。
+- 原M3 HANDOFF/RESUME_PROMPT已另存本轮baseline，历史Git提交保留。
 
 ## Architecture Constraints / Target Outcome
 
-CPU immutable TerrainAsset仍唯一runtime权威。纯TerrainAuthoring无IO/Scene/RHI/Jolt/Editor依赖；Recipe为bounded authoring metadata，嵌入immutable base/Stamp，每次从base重放，runtime只用baked。
-TerrainEditSession private candidate，mouse-up一笔经既有EditorCommandManager/IEditorCommand及AssetEditor发布；Undo exact snapshots+Recipe/newrevision，不inverse Add。普通reload拒绝dirty/edit pin；显式Discard经AssetEditor授权及完整Loader pipeline恢复磁盘版本，成功才clean/notify，失败保snapshot/dirty/pin。CPU发布、GPU ready/recorded和physics applied分别观察。
-新Editor UI复用原生控件/semantic style，真实MT/jobs/asyncPSO启用。private输入、旧prompt和Play有明确mode/context/revision边界。
+CPU immutable TerrainAsset为runtime权威；M3纯CPU evaluator、Recipe、private TerrainEditSession、既有command/Undo/AssetEditor复用。
+Registry snapshot revision是十进制u64字符串；editing_revision仍用于既有asset.save整数token。持久GUID/hash跨会话稳定。
+Preview无编辑发布/Undo/dirty/派生重建；apply单命令且commit二次检查，旧relative请求冲突；same fixed-base Recipe no_change。
+64MiB history超限明确拒绝；普通reload dirty/edit-pin保护和显式Discard保留。CPU publish、save、render与physics owner状态分别报告。
+save:true额外要求既有destructive_write，拒绝在commit前发生；失败保dirty/Undo，成功刷新原lineage。
 
 ## Relevant Files
 
-- Engine TerrainAuthoring/TerrainAsset、TerrainAssetDocument/Handler及正常AHT生成输出。
-- Engine AssetEditor/AssetLoader显式discard；UI/UILayer的popup/foreground-zone/modal键盘顺序，UIFramework的同modal主题surface刷新。
-- Editor TerrainEditSession、TerrainAssetEditor、TerrainComponentEditor、AssetBrowser/TypeRegistry/AssetEditorRegistry、RenderView；base AssetEditor及EditorPopup最小修复。
-- Tests TerrainAuthoringSmoke/TerrainEditSmoke/TerrainPopupRoutingSmoke，TerrainRenderSmoke --m3-authoring，RunTerrainM3EditorValidation.py。
-- 长期事实：architecture/terrain.md、asset-system.md、ui-layout.md；本阶段逐项证据：m3-validation.md。
+- AutomationTerrainService/Creation/Analysis，ContentService的terrain creation/Recipe、ReadModel的Terrain descriptor与公开绑定。
+- Registry/Types/Service与通用MCP schema/structuredContent/error details；Command/WriteService安全转发创建GUID，无平行命令管理。
+- Render/Physics只读状态含实际配置，避免旧epoch/config伪ready；共用PNG encoder导出，无新增渲染/碰撞算法。
+- TerrainAutomationSmoke、RunTerrainAuthoringMcpSmoke.ps1/TerrainM4McpValidation.py及必要VFX fixture显式授权参数修正。
+- 长期事实architecture/terrain.md与content-authoring.md；逐项验收m4-validation.md。
 
-## Milestones / Progress / Validation / Outcomes
+## Milestones / Progress / Validation
 
-M3 PASS；源码检查、Debug、CPU、capture transport、数值、原生输入和实际图像验收分层记录。
-CPU8297/0fail；真实事务91；Loader1232/Residency182/Foundation105；GPU4175/54GBVframes/errors0；focused87；A7-native-aggregate-final.json逐casePASS。
-最终native12 exit0/679GBVframes/errors0，同一modal Dark→Light→Dark稳定帧可读、geometry不变；Discard newrev3实际render ready/uploaded/recorded与collision applied3，unique B无变化。
-root独立看图及1611production/4theme source漂移0，插件原20hash已恢复；本地checkpoint已完成。历史FAIL、unknown退出和NOT_ESTABLISHED均保留，不泛化视觉/性能/Player结论。
+M4 A1–A8 PASS；详细层级/原始失败保留见m4-validation.md与progress。
+CPU96，原M3Undo91/Authoring8297按原身份，VFX共享回归PASS；Debug Editor PASS；实际MCP所有6工具56次input/output schema校验PASS。
+最终后台native10/11 exit0、117/97GBVframes/errors0、ERROR/FATAL0，startup SW_HIDE与PID守卫602/519次检查无可见事件。
+独立Agent07发现公开合同缺口后修复，09重新发现并实际完成：7992三角形query覆盖可用35m圆/max坡度0deg，render/collision各ready，saved及真正隐藏场景图；parent看图，1616生产文件guard漂移0。
+实际碰撞failed->validate fail->移除冲突->ready/新epoch恢复通过；独立3x3 PNG逐像素9/9符合数值oracle，含全部4类数据图。
 
 ## Decision Log / Surprises & Discoveries
 
-- 默认64MiB exact history；1025²第一命令33589489B、两命令83974489B，超预算明确拒绝，owner显式128MiB重试/Undo通过，不默默evict。
-- 修复真实Recipe decode漏metadata、popup/floating关闭被Dock zone截获、modal Delete漏出、texture确认focus、quick-release pending、Discard普通reload冲突、旧close prompt/Play及同modal主题旧opaque override。失败原件/处理在validation。
-- 普通reimport probe被dirty/edit-pin保护挡在type准备前，不证明Terrain类型不支持；native probe NOT_ESTABLISHED，A4外部冲突由真实managed CPU publication证据签收。
-- Native03只有normal-close/completedGBV，无exact exit-code receipt；Native04终止UNKNOWN，不冒充exit0。Native11稳定Light旧背景FAIL由真实源码修复后Native12重验PASS，非重建modal绕过。
+独立Agent驱动补齐公开instance_binding及创建结果GUID；不是把隐藏接口告诉Agent。CPU test的temporary Scene/owner删除oracle已修。
+用户指出console隐藏不等于原生窗口后台；已实际SW_HIDE并重抓最终图，之后测试使用STARTUPINFO+自有PID守卫，不最小化/激活/鼠标。
+早期失败、native02裸空Scene一帧超时/forced exit和原先身份完整保留，不冒充通过；接受范围为有效预光照scene中的M4工具任务。
 
 ## Known Follow-ups
 
-后续阶段功能只见README overview，不自动开始。当前没有未解决M3硬门。
-正常AHT gen.h #endif尾空格为生成器格式边界，不手改；本文不声称generated whitespace全PASS。
-AssetReferences默认CWD日志事故的输出已归档F根，tracked零字节FileAppender_log.txt已精确恢复。
+height_query_vs_collision明确unsupported，不当PASS；粗flat候选非建筑footprint保证。默认材质，无外部岩纹理质量承诺。
+裸空Scene首帧停滞根因未建立，不泛化空Scene、内存、GI/RT、性能或Player结论。无未解决M4硬门。
+最终有一行纯空白折行及not_required检查分类纠正；Debug13/CPU96验证新分类分支，原native08的ready/failed等路径不变，精确delta证明在F根。最终Editor13未native运行，不把旧receipt重标其身份。
 
-## Isolation / Restoration
+## Outcomes / Isolation / Restoration
 
-CMakePresets.json modified与CMakeUserPresets.json untracked是本地隔离配置，**不提交、不覆盖**；现在build/binaries/player/install和TEMP/TMP约定指向M3根。
-AHT bin及plugin bin junction保留M3输出指向。临时完整plugin根junction已撤销，`.terrain-m3-runtime-originals`已空目录移除；两个真实源目录恢复，20个tracked源hash匹配，receipt baseline/plugin-runtime-layout-restored-final.json。
-直接从已恢复源码plugin根加载跨root bin会违反canonical containment；未来native运行必须再次准备manifest/library同一canonical完整运行root。F根source-outputs中合规运行内容仍保留，不能放宽containment。
-所有owned Editor/driver/watcher已结束。最终pair native-bin-build20：Editor070a3c77…e2c85、Engine80485d55…6c972；匹配suite c2805458…fcf74。sealed-final-04保存完整身份；旧CPU/GPU receipts按其原binary保留。二进制仍标starting HEAD+dirty，并不表示本地checkpoint后重建。
+本阶段唯一产物根 F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01/。M1–M3所有封存文件保持原位。
+CMakePresets.json modified与CMakeUserPresets.json untracked为本地隔离配置，保留、不提交。build/binaries/player/install与TEMP/TMP转入本轮F根。
+AHT/plugin bin junction保留M4目标；两个真实plugin源root已恢复，20个tracked源hash匹配，临时备份目录移除。
+manifest/library运行时必须在同一canonical完整root；恢复后的源root+跨root bin不是合规native运行布局，未来不能直接运行。
+所有owned Editor/Player/driver/visibility guard已结束；最后case11后不再启动native，GPU/Desktop可供其他任务，之后只做静态/文档/checkpoint。
+最终pair native-bin-08 Editor db454d85…a0b48 / Engine ab50b2c4…6c6fc。旧receipt不改身份。
 
 ## Resume Protocol
 
-先按意图选择 [RESUME_PROMPT.md](RESUME_PROMPT.md)：第一段仅核对状态；第二段只有用户明确发送/确认用于执行时才授权M4。写下模板本身不启动M4。
-
-1. 当前只核对交接则读本文件/README/progress/m3-validation及actual HEAD/status，保留本地presets和F根证据；不要再启动编译或程序。
-2. **STOP M3**，M4需新用户授权。不要reset丢文档或自动同步streaming。
-3. 获M4授权后，当前文件为 `m4-ai-authoring.md`；先读该文件和architecture index相关条目，以源码/既有Automation Registry为准，不从旧聊天猜API。
-4. 首次配置/构建/运行前先新建 `F:/AiluEngine/TestArtifacts/Terrain/M4/<fresh-run>/`，迁移build/binaries/player/install、TEMP/TMP与AHT/plugin输出，保全M3所有封存；核对真实ownership/dirty和canonical runtime布局。presets保留本地，仅迁移隔离路径，不提交或覆盖原有其他配置。
-5. 只加载README/progress/获授权当前milestone；未经授权不实现M4–M6。获M4授权也只做M4，完成完整验收、文档、diff及本地检查点后STOP，不进入M5、不push。
-6. 在首次build前确认无owned Editor占用共享source-side plugin输出；冻结exe不意味着可以并行重链接插件。所有测试产物只写新阶段F根。
+1. 先只读AGENTS、README/progress/HANDOFF/m4-validation与实际HEAD/status/祖先关系；不启动构建/native。
+2. STOP M4；M5/M6没有授权，不自动实现，也不自动同步streaming。
+3. 未来获新阶段授权后，先新F阶段根迁移所有隔离输出/TEMP，核对owned进程与canonical plugin布局及恢复hash；保全M1–M4。
+4. 只读取获授权阶段文件，不根据旧聊天猜API；仍以实际源码和Registry schema为准。

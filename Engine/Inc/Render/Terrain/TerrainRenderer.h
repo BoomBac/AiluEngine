@@ -5,6 +5,7 @@
 #include "Terrain/TerrainRuntime.h"
 #include "Framework/Math/Guid.h"
 #include <span>
+#include "Framework/Math/Vector.hpp"
 
 namespace Ailu::Render
 {
@@ -19,6 +20,10 @@ namespace Ailu::Render
         u64 _asset_revision = 0u;
         u64 _cpu_hash = 0u;
         u64 _instance_epoch = 0u;
+        Math::Vector3f _translation = Math::Vector3f(0);
+        f32 _lod_error = 0.0f;
+        u32 _layer_mask = 0u;
+        bool _cast_shadow = false;
         u64 _uploaded_revision = 0u;
         u64 _ready_revision = 0u;
         u64 _recorded_revision = 0u;

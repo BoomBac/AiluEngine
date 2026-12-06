@@ -109,7 +109,7 @@ namespace Ailu
             static EditorCommandManager &Get();
             void Clear();
 
-            EditorCommandResult ExecuteCommand(Scope<IEditorCommand> command);
+            EditorCommandResult ExecuteCommand(Scope<IEditorCommand> command, AutomationValue *out_temp_result = nullptr);
             EditorCommandResult Undo();
             EditorCommandResult Redo();
             bool CanUndo() const { return !_undo_stack.empty(); }

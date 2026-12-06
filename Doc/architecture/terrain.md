@@ -5,7 +5,7 @@
 Terrain separates immutable CPU assets and scene configuration from renderer-owned raster resources and physics-owned static collision.
 This document describes the implemented source contract. Compilation, native checks, image analysis and stage acceptance are separate evidence in
 `Doc/exec-plans/active/AiluEngine_Terrain_ExecPlan/progress.md`; the presence of the M2 paths below does not establish their runtime acceptance.
-Terrain authoring uses the pure CPU operations and Editor sessions below. Terrain Automation write operations and GPU patch selection remain outside the current implementation.
+Terrain authoring uses the pure CPU operations, Editor sessions and registry tools below. GPU patch selection and M5 mask/spline/scatter authoring remain outside the current implementation.
 
 ## Canonical data and ownership
 
@@ -108,6 +108,7 @@ actual per-instance states; recording/capture transport alone does not establish
 - `Engine/Inc/Render/Terrain/TerrainRenderer.h`, `Engine/Src/Render/Terrain/TerrainRenderer.cpp`, `Engine/Res/Shaders/hlsl/terrain_native.hlsl`
 - `Engine/Src/Render/SceneRenderPreparation.cpp`, `Engine/Src/Physics/3D/TerrainPhysicsShape.cpp`, `Engine/Src/Physics/3D/Physics3DSystem.cpp`
 - `Engine/Src/BuildPipeline/BuildAssetGraph.cpp`, `Engine/Src/BuildPipeline/PackageVerification.cpp`
+- `Editor/Inc/Automation/AutomationTerrainService.h`, `Editor/Src/Automation/AutomationTerrain{Service,Creation,Analysis}.cpp`
 - `Test/TerrainQuerySmoke.cpp`, `Test/TerrainFoundationSmoke.cpp`, `Test/TerrainLodSmoke.cpp`, `Test/TerrainPhysicsSmoke.cpp`, `Test/TerrainRenderSmoke.cpp`
 
 ## Authoring operations and replay (algorithm version 1)
@@ -168,3 +169,106 @@ Renderer/Physics owners independently report completion or failure. GPU updates 
 reuses unchanged tiles. Skipping intermediate CPU revisions cannot omit a dirty region, because consumers build from the complete latest immutable source.
 Editor derived callbacks do not mutate CPU snapshots and no Editor types enter the Engine authoring API. Build, CPU smoke, transport, image analysis and native
 visual acceptance are recorded separately in the active Terrain ExecPlan; these source descriptions are not acceptance receipts.
+## Structured Terrain Automation (v1)
+
+`AutomationTerrainService` registers `terrain.describe/query/preview/apply/capture/validate` in the existing EditorAutomationRegistry. Asset creation extends
+`asset.create kind=terrain`; component creation and property writes remain ordinary scene commands/transactions. The Engine has no Automation dependency.
+Editor transport drains requests on the main thread. CPU/headless hosts invoke the same registry/schema and trusted permission checks; request JSON cannot
+self-grant permission. Method versions, typed nested input/output schemas, enums, numeric ranges and bounded arrays are discovered through
+`automation.list_methods` and the existing MCP catalog. A malformed schema request is rejected before its handler. Output schema describes result data;
+`AutomationResult` remains the success/error envelope. No per-Terrain C# transport handler is introduced.
+
+### Target, version and units
+
+- Reads accept `asset_guid`, or explicit `scene_guid` plus `entity_guid`; mutations require `asset_guid` even when an instance is supplied. Supplying both
+  requires the instance binding to match. Scene/entity selects the active Scene by persistent GUID and a full live Entity, including its generation.
+- `coordinate_space=local|world` defaults local. World requests require the explicit instance and validated translation-only parent chain. The service
+  converts inputs to local coordinates; shared pure authoring/query algorithms execute only on local data. Dimensions/heights/falloff are meters,
+  geometric slopes are degrees. AddHeight remains a signed delta under translation; absolute height targets include translation Y.
+- `expected_revision` and response `revision` are decimal u64 strings representing the Registry snapshot revision. `editing_revision` reports the separate
+  AssetEditor dirty/save lineage as an informational integer and is not the Terrain concurrency token. Neither counter identifies content across Editor restarts. `content_hash` is a fixed
+  16-digit hexadecimal baked TerrainContentHash; `base_hash` and `recipe_hash` expose immutable replay origin and metadata identities separately.
+- `derived_data` contains instance-owner observations. Render and physics epochs are independent counters, qualified by Scene lifetime, full Entity and
+  asset GUID. An asset alone has no instance epoch. Active-scene `affected_instances` reports its scoped total plus at most 128 identity rows; publication
+  affects every consumer of the shared asset, including consumers beyond that reported identity-list scope.
+
+| Method | Permission / mode | Core input and result |
+| --- | --- | --- |
+| `terrain.describe` | read-only / any | Target; size/resolution/bounds/layer GUIDs and channels, hashes, revisions, limits, supported operations, affected instances and derived observations. |
+| `terrain.query` | read-only / any | Target; `kind=sample/region_stats/find_flat_regions/raycast`, typed points/rectangle/ray; structured bounded numeric result from one snapshot. |
+| `terrain.preview` | read-only / Edit | Explicit asset, expected revision, operations or recipe; candidate hash, dirty counts/tiles, before/after height range, affected instances; no publication/history/save. |
+| `terrain.apply` | safe-write / Edit | Same evaluator and concurrency inputs, optional candidate hash and `save`; one managed Undo command, committed/no_change plus independent persistence and derived states. |
+| `terrain.capture` | read-only / any | Data-map kind, region and bounded dimensions; controlled PNG artifact, content/image hash, revision, mapping/legend/numeric metadata and generic MCP image transport. |
+| `terrain.validate` | read-only / any | Explicit check names/thresholds; check/status/measured/limit/reason records and actual derived observations; read never requests a rebuild. |
+
+### Preview, command commit and persistence
+
+The service creates a private TerrainEditSession using the existing evaluator. It does not edit a published height vector, call Jolt/RHI, retain a global
+preview candidate or create another command manager. Operations and recipe are mutually exclusive. Ordered batches contain at most 128 stable, nonempty,
+unique operation GUIDs; the existing persistent recipe may accumulate multiple batches up to its 4096-operation limit. Authoring footprint and working-byte
+budgets still apply. Region types and operation semantics are the same M3 all/rectangle/circle/polygon and Set/Add/Flatten/Smooth/Noise/Stamp/Paint paths.
+Embedded stamps are limited to 64 samples per axis and 4096 heights. Paint rule count is bounded to 32 per operation.
+
+Preview and Apply parse/evaluate the same inputs against one exact immutable source. Both compare the required snapshot revision and optional current
+`expected_hash`; optional `expected_candidate_hash` must match the computed candidate. Apply's existing TerrainEditCommand checks current registry/edit
+lineage again at the main-thread publication boundary. Failure publishes nothing. Repeating a relative operation against the old revision gives
+`revision_conflict`; clients must inspect and decide how to proceed rather than automatically updating the token and repeating a delta.
+
+Recipe replay accepts `{version,algorithm_version,base_hash,operations}` and reuses the stored immutable base, rather than accepting an arbitrary replacement
+base payload. The asset must already carry valid authoring metadata and the base hash must match. Replay preserves every existing operation GUID as an
+ordered prefix; omission/reordering of existing/manual history conflicts. Same-ID parameter changes and appended operations are supported. Manual/non-owned or mismatched-base assets conflict;
+ordinary operations remain the explicit editing path. Replaying identical content/metadata yields no_change without publishing or growing history.
+
+The registry editing context retains its bounded M3 history budget. Its default is 64 MiB, including exact before/after snapshots and Recipe metadata;
+exceeding it returns budget_exceeded and preserves existing Undo. Undo/Redo restore exact snapshots/Recipe through the existing manager and publish new
+revisions. They do not invert deltas, silently discard older history or reuse prior revision numbers.
+
+CPU commit, durable save, GPU upload/recording and collision application remain separate. Without `save`, successful edits are explicitly dirty. With save,
+commit happens first, then the ordinary AssetEditor handler persists the immutable baked payload plus Recipe. A save_failed error retains publication/Undo
+and carries committed, revision/hash, persistence and derived information in error details. A client can Undo or retry explicit save. `asset.save` is the
+existing standalone destructive-write save route; its expected_revision is the integer editing_revision, not the Terrain snapshot token. Saving an asset does not save its scene instance; persistent scene commands use the existing scene/document owner path.
+Cross-session checks compare asset/entity GUIDs plus content hashes, not process-local revision values. M3 ordinary-reload dirty/edit-pin guards and explicit
+Discard authorization are unchanged.
+
+### Numeric queries and maps
+
+`sample` takes `points:[{x,z}]`, with at most 4096 entries. Each result retains its input coordinates and reports valid/out_of_bounds independently, height,
+normal, slope_deg, dominant-layer GUID and active layer weights. Top-level partial reports any rejected point without dropping good samples. Raycast uses
+explicit XYZ origin/direction and a meter distance limit, retaining the M1 triangle/DDA semantics.
+
+Rectangle queries use `{min_x,min_z,max_x,max_z}` and clip to the terrain. Region statistics report valid=false for empty overlap without invented zero
+height extrema. Otherwise they return sampled min/max/mean height and slope, mean normalized layer coverage, sample count/step and projected XZ area.
+The endpoint lattice is explicitly approximate and bounded to 4096 points; decreasing sample_step_m beyond that budget is rejected with a chunking hint.
+
+Flat-region discovery uses a fixed meter stride, at most 4096 cells, five geometric corner/center probes per cell and a 4-connected flood fill. Slope,
+height-span and optional layer-weight criteria form its cell mask. Connected candidates also obey the full component's sampled height-span limit, and are
+ordered by area descending then smallest source cell index. A max_results limit selects up to 128 results and exposes total_candidates/limited. Returned
+area/centroid/bounds/representative-cell data is a coarse placement candidate: centroid may be outside the component, local unsampled peaks may be missed,
+and a connected area does not certify that any rectangular building footprint fits. Sampled footprint_max_slope validation states this same limitation.
+
+Data maps support height/slope/weights/dominant_layer. Dimensions default to 128x128 and are bounded to 256 per axis. Endpoint pixel columns run +X and rows
+run +Z over the clipped region. The response and standalone metadata record local pixel origin, meter step, dimensions, units, numeric data range, color
+range/mapping, alpha-zero no-data convention, layer GUID/channel/color legend, source content hash and decimal-string revision. Height and weight queries
+remain numeric; callers must not reverse 8-bit visualization colors into validation data. The same source content/region/options reproduce PNG pixels.
+
+Capture gets the project root from the existing AssetStorage mount, so CPU/headless and Editor share path policy. It generates a unique
+`<project>/Saved/Automation/TerrainCapture/capture_<GUID>/` containing map.png and metadata.json, with canonical containment beneath that project and no
+caller-selected output path or overwrite. It reuses the Engine PNG encoder; the bounded image_base64/mime_type result is read by the existing generic MCP
+image transport. These file artifacts do not change asset dirty state, Undo, render or collision data.
+
+CPU checks cover data_valid, finite_heights, weight_sum, recipe_consistency and sampled footprint_max_slope. Omitted checks select CPU defaults only.
+Explicit derived checks observe actual owner statuses,
+with pending/ready/failed/stale/not_required/unsupported distinctions. An unsupported collision comparison is reported as unsupported, not inferred from
+matching CPU publication. passed is false if any requested check fails, remains pending or is unsupported. Mask, Spline and Scatter are not supplied by this protocol version. Source contract, Debug build, business/transport tests,
+image analysis, native input and actual visual acceptance remain separate evidence in the ExecPlan.
+`terrain.apply save:true` additionally requires the trusted existing `destructive_write` save grant before candidate evaluation/commit;
+`safe_write` alone permits unsaved edits. A refused save grant publishes nothing. Successful saves, including no-change saves, use
+`TerrainEditSession::Save` to refresh the existing Undo lineage. Asset and Scene persistence remain separate explicit operations.
+
+Terrain `describe` and `asset.create kind=terrain` expose typed `instance_binding.component_type` and `asset_property` metadata,
+so clients discover the existing component/asset GUID binding without engine-source knowledge. Instance creation still uses ordinary
+scene.create_entity/add_component/set_property or the existing transaction. scene.create_entity returns entity_guid/scene_guid;
+the command manager extracts its existing temporary result while owning the command, preserving the same Undo command and lifetime.
+
+Disabled optional render/collision checks retain per-check `not_required`; they are not labeled `pass` or `ready`.
+The overall `passed` aggregation means applicable requested checks have no failure/pending/unsupported result, and must be read with checks[].

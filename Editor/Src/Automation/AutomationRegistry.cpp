@@ -62,6 +62,16 @@ namespace Ailu
                 return AutomationResult::Fail(std::move(error));
             }
 
+            if (desc._strict_input)
+            {
+                for (const auto &[key, value] : arguments)
+                {
+                    (void)value;
+                    if (!desc._input_schema.Find(key))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unknown argument: " + key);
+                }
+            }
+
             for (const AutomationParamDesc &param : desc._input_schema._params)
             {
                 const auto argument = arguments.find(param._name);

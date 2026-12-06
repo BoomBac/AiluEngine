@@ -1922,6 +1922,7 @@ ailu_configure_test_target(VfxSimulationSmoke)
 add_executable(VfxAuthoringSmoke EXCLUDE_FROM_ALL VfxAuthoringSmoke.cpp)
 foreach(source IN ITEMS
     Automation/AutomationVfxService Automation/AutomationContentService Automation/AutomationAssetService
+    Automation/AutomationTerrainService Automation/AutomationTerrainCreation Automation/AutomationTerrainAnalysis Terrain/TerrainEditSession
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
@@ -2110,3 +2111,20 @@ add_custom_command(TARGET TerrainPopupRoutingSmoke POST_BUILD
         -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
     VERBATIM)
 add_dependencies(terrain_m3_acceptance_targets TerrainPopupRoutingSmoke)
+# Terrain M4: production registry/handlers in CPU-only mode; actual MCP transport runs in the separate native fixture.
+add_executable(TerrainAutomationSmoke EXCLUDE_FROM_ALL TerrainAutomationSmoke.cpp)
+get_target_property(terrain_automation_sources VfxAuthoringSmoke SOURCES)
+list(FILTER terrain_automation_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
+target_sources(TerrainAutomationSmoke PRIVATE ${terrain_automation_sources})
+ailu_configure_test_target(TerrainAutomationSmoke)
+add_custom_command(TARGET TerrainAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TerrainAutomationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:TerrainAutomationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets TerrainAutomationSmoke)
+add_custom_target(terrain_m4_acceptance_targets DEPENDS TerrainAutomationSmoke TerrainEditSmoke TerrainAuthoringSmoke VfxAuthoringSmoke)

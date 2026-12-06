@@ -30,6 +30,8 @@ namespace Ailu
             EAutomationPermission _permission = EAutomationPermission::kReadOnly;
             EAutomationRunMode _run_mode = EAutomationRunMode::kAny;
             AutomationSchema _input_schema;
+            AutomationSchema _output_schema;
+            bool _strict_input = false;
         };
 
         using AutomationHandler = std::function<AutomationResult(

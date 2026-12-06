@@ -4,7 +4,9 @@
 
 ## Current Milestone
 
-- **M3 — Terrain Authoring & Editor**：**PASS / STOP M3**。2026-12-05用户明确仅授权M3，全部本阶段验收完成后STOP，不进入M4。
+- **M4 — AI Terrain Authoring**：**PASS / STOP M4**。2026-12-06全部A1–A8通过；完成文档、恢复、diff及本地checkpoint后停止，不进入M5/M6、不push。
+- M4起点实际HEAD `0435c1699065df41b92de448628145d72166f690`，M3接受源码仍为祖先；M4唯一产物根 `F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01/`。最终CPU96/M3Undo91/Authoring8297、Debug、实际MCP56次schema、final10/11、独立Agent与plugin恢复全部通过，见m4-validation。
+- M3 — Terrain Authoring & Editor：PASS / STOP，历史证据与binary身份保留。
 - M3实际起点：`b5015f83f45f7d05c1cff4a882cafb5b17597fb1`；接受源码检查点：`bd068a1c715a356d251d71c8493dbb49b70a3a21`，与F根 `m3-final-acceptance.json` 一致。后续文档提交不改变该验收身份。
 - M2源码检查点：`dbd8130930e87b7ce971f1eee41a56a5da22db0b`；交接与续接指令见[HANDOFF.md](HANDOFF.md)、[RESUME_PROMPT.md](RESUME_PROMPT.md)。
 - M1接受代码检查点：`b75e6844255aa9ec9e32dc47fcca3fbb9276faa6`；初始仅两个本地隔离preset dirty/untracked，无生产源码漂移。
@@ -14,7 +16,7 @@
 - 独立工作树：`C:/Users/BoomBac/.codex/worktrees/terrain-m1/AiluEngine`；分支 `codex/terrain-m1`。
 - M1证据/构建根：`F:/AiluEngine/TestArtifacts/Terrain/M1/20261205-01/`，streaming-baseline-manifest.json 记录42个源码/文档文件的准确字节哈希。
 - 原 streaming 工作树不修改；后续源分支变化不自动同步。原本地隔离 presets 不复制，Terrain 使用独立 build/binaries/install 与 AHT/plugin bin junction。
-- 当前文件：[m3-authoring-editor.md](m3-authoring-editor.md)
+- 当前文件：[m4-ai-authoring.md](m4-ai-authoring.md)
 
 ## Progress
 
@@ -23,13 +25,13 @@
 | M1 | PASS / STOP | [m1-validation.md](m1-validation.md)；Query237 / Foundation105 / 包验证82；最终9项native结果通过 |
 | M2 | PASS / STOP | [m2-validation.md](m2-validation.md)；最终GPU4482/Jolt1534/LOD4727/Query237/Foundation105/包82，真实Editor/Player通过 |
 | M3 | PASS / STOP | [m3-validation.md](m3-validation.md)；CPU8297 / transaction91 / GPU4175 / focused87 / A7 native12 PASS |
-| M4 | NOT_STARTED | — |
+| M4 | PASS / STOP | [m4-validation.md](m4-validation.md)；CPU96 / Undo91 / Authoring8297 / final后台native10+11 / 独立Agent09 |
 | M5 | NOT_STARTED | — |
 | M6 | NOT_STARTED | — |
 
 状态：NOT_STARTED / IN_PROGRESS / BLOCKED / PASS。当前阶段的实现与必要验证全部通过才可进入下一阶段。M6 的 CPU-retain 决策只有在完成测量及正确性验收后才算 PASS。
 
-### Current work checklist
+### Completed M3 work checklist
 
 - [x] 实际工作树/HEAD/ownership/dirty核对，保留M2后文档；新M3 F根隔离，不同步streaming。
 - [x] 统一CPU算法/Recipe、Registry/既有Undo事务、创建/Inspector/工具/笔刷完整实现。
@@ -296,3 +298,88 @@ M4至M6未开始，没有MCP Terrain写操作、GI/RT几何或性能收益声明
 - 核对实际HEAD起于M3源码检查点bd068a1c，M3 accepted_commit一致；两个本地隔离preset仍为modified/untracked，AHT/plugin bin仍指向M3 F根。
 - 明确区分接受源码检查点、后续documentation-only HEAD、封存二进制的starting HEAD+dirty身份；不修改M3封存receipt或重写旧证据。
 - 续接词提供只读核对及明确授权M4两段；M4模板包含fresh F根、canonical plugin布局/恢复、既有算法/Undo/权限复用与完整验收后STOP边界。保存模板本身不授权执行。
+
+### M4 authorized preflight — 2026-12-06
+
+- Scope is M4 only; M1/M2/M3 remain PASS. Actual starting HEAD 0435c1699065df41b92de448628145d72166f690 (codex/terrain-m1), accepted M3 bd068a1c is ancestor. Preserve later documentation; no reset or streaming synchronization.
+- Initial dirty: only tracked CMakePresets.json and untracked CMakeUserPresets.json, both local isolation and excluded from commits. Fresh root: F:/AiluEngine/TestArtifacts/Terrain/M4/20261206-01.
+- Preserved original presets and M3 restoration receipt under fresh baseline; all 20 plugin tracked-source SHA256 match. No Terrain-owned Editor found; unrelated integration Editor PID 1000 remains untouched.
+- Before configure/build/run, moved only user-preset M3 paths and AHT/plugin bin junctions to fresh M4 root; no M1-M3 output modified. TEMP/TMP must be fresh-root/temp on every configure/build/run. Canonical complete plugin runtime layout still must be prepared before native launch; source roots currently remain real, bin junctions alone are not compliant runtime roots.
+- Current milestone M4 IN_PROGRESS / NOT PASS. Registry/schema/permission/command/Recipe/capture entry inspection in progress; no build or native launch. Preserve CPU snapshot authority, M3 discard/reload guards and 64MiB rejection. Next: freeze service interfaces and nonoverlapping ownership, implement, CPU business checks then consolidated build-debug.
+### M4 implementation and pre-build review — 2026-12-06
+
+- Frozen integration ownership: Terrain content/Recipe/component registration, analysis/query/map, CPU and native MCP runner, main service/schema/derived observation. All implementation stays in terrain-m1; no streaming synchronization or M5/M6 work.
+- Source paths confirmed: EditorAutomationRegistry descriptors drive MCP ToolCatalog, trusted host grants are separate from JSON; TerrainEditSession uses existing IEditorCommand/EditorCommandManager and AssetEditor; asset.create and GameRecipe use existing planning/execution/rollback. CPU fixture invokes real registry; separate native runner must prove actual MCP transport.
+- Added opt-in strict object/top-level schemas, array bounds and typed output discovery; MCP changes are generic schema/structuredContent/error detail forwarding, not per-Terrain handlers. Terrain registry revision is a decimal u64 string; existing asset.save still uses numeric editing_revision.
+- New service uses private candidate preview and same M3 evaluator/Undo for apply, rejects stale relative-operation retries, optional candidate hash, explicit save with separate failure state. Pure query/capture never publish; maps use common CPU PNG encoder and controlled project mount artifact directories. All fixture projects/artifacts for this task are on fresh M4 F root.
+- Derived owner diagnostics now carry observed translation/configuration; observations compare actual scene lifetime/full entity/asset/revision/current config before reporting ready. Render and physics epochs remain separate owner counters, not a fabricated shared epoch.
+- Fresh cmake --preset debug configured successfully (configure.log); build/binaries/player/install cache paths point to M4, TEMP/TMP explicitly M4/temp. Common MCP bridge Debug build succeeded (mcp-build.log, mcp-bin, mcp-obj); no Engine/Editor build or runtime acceptance yet.
+- User requested background acceptance launch; all native Editor acceptance will use hidden-compat/background process, isolated user config and real capture/MCP. Next: finish source freeze, minimal CPU business build/checks, then consolidated Debug Editor build and native acceptance. M4 remains IN_PROGRESS / NOT PASS.
+
+### M4 first CPU-target build failure — 2026-12-06
+
+- build-cpu-01 exited 1 before any Editor Terrain service/test compilation: TerrainRenderer.h:22 used unqualified Vector3f without a direct math include (C3646/C2059/C2238; TerrainRenderer.cpp then C2039). Added explicit Vector.hpp and Math::Vector3f; no algorithm change. Original failed log retained.
+- While Engine was compiling, source review also found save:true must require existing destructive_write grant before commit and no-change save must refresh existing Terrain lineage through session.Save. These related fixes and regression checks are being combined before the next CPU-target build; no running native process or plugin relink overlap.
+
+### M4 CPU business results and stale regression fixture — 2026-12-06
+
+- build-cpu-02 PASS. TerrainAutomationSmoke cpu-registry-01:91 checks PASS; TerrainEditSmoke m3-undo-01:91 PASS; TerrainAuthoringSmoke:8297/0fail. Save permission denied before publication, real filesystem save failure, successful retry and Undo/Redo lineage, Recipe creation/rollback and durable reopen all exercised.
+- VfxAuthoringSmoke first run failed its final listener-removal fixture. Owning source confirms ResourceMgr::Unregister(guid,false) intentionally rejects pinned or dirty assets in the frozen streaming baseline; this M4 does not alter that policy. The old VFX test requested removal of its own dirty retained asset without the existing explicit invalidate_pins=true parameter, so its expected removal contradicted that source policy.
+- Updated only that deliberate destructive test-fixture call to Unregister(observer_guid,true), retaining deferred-notification timing and invalid-handle/Undo assertions. No Engine asset lifecycle policy changed or new streaming commit imported. Preserve content-regression-01 failure; targeted VFX rebuild/retry required before acceptance.
+- Service final source before compilation includes accurate evaluator error path operations; save:true additionally requires trusted destructive_write, session.Save refreshes lineage for no-change save. First CPU Engine failure occurred before Editor service compilation, so that failed run does not supply a service binary receipt.
+
+### M4 Debug and direct regression gates — 2026-12-06
+
+- CPU gates PASS with original identities in cpu-accepted-binary-identity.json: TerrainAutomation91, TerrainEdit91, TerrainAuthoring8297/0fail. Corrected explicit VFX fixture invalidation passed content-regression-02; original failure retained.
+- cmake --build --preset build-debug --target Editor PASS (build-editor-04.log). No native run yet; plugin targets are being built sequentially into fresh canonical M4 roots, prior to any owned Editor start.
+- Native runner is background hidden-compat with real MT/jobs/async PSO enabled, debug layer+GBV enabled, unique user config/TEMP/output and exact binary guards. It will exercise actual MCP discovery, workflow, save/reopen, permissions, derived states and capture, then an independent agent task. These remain NOT_RUN and M4 is NOT PASS.
+
+### M4 native-author-01 actual results / not accepted — 2026-12-06
+
+- Real MCP author driver PASS (8 business groups): schema/discovery, create/entity transaction, immutable preview and one-command Undo/Redo, fixed-base Recipe no_change/protection, flat foundation/world queries/maps, save, independent derived epochs/restoration, common Script/Recipe/Prefab smoke and actual Play refusal. Real SceneView screenshot shows hills and a flat circular foundation.
+- Owned Editor exit0,138 GBV frames/errors0 and binary unchanged; however overall native receipt FAIL because ERROR/FATAL gate found 3 missing initial fixture Library/AssetDatabase.json errors and optional reflection probes logging unknown CHierarchy/qualified Guid types. These are real failures; original logs, transcript/images and failed overall result are retained.
+- Fixture launcher now initializes the stock empty template's empty asset index before boot; terrain creation/edit/entity content is still exclusively actual MCP. Optional Automation type lookup now uses existing Type::GetAllTypes rather than error-emitting Type::Find; qualified Guid reads use the existing GUID value bridge. Unsupported component capabilities remain unavailable/structured, not fake descriptors; no Engine reflection or serialization policy changed.
+- These two Editor source fixes require targeted CPU/Editor rebuild and directly affected business regression. No plugin or Engine algorithm changes; owned Editor already exited before rebuild. M4 remains NOT PASS pending clean native repeats, restart/read-only/failure probe and independent Agent task.
+
+### M4 clean native author and restart — 2026-12-06
+
+- Native03 author PASS: actual MCP97 tools, all8 business groups, normal exit0/131 GBV frames/errors0, native ERROR/FATAL0, exact pair unchanged. Source identity native-bin-06; CPU-only directly affected retry cpu-registry-02:91 PASS and content-regression-03 PASS retain Engine ab50b2c4 identity.
+- Native04 fresh Editor restart PASS: asset/entity/scene GUID and baked hash persist, actual render/collision ready, real screenshot transport, normal exit0/69 GBVframes/errors0, native ERROR/FATAL0, exact pair unchanged. Root reviewed native03 scene PNG: hills and flat circular foundation visible. Fixture's35m authored foundation interior32m/197 actual query points has max slope0deg, threshold0.05deg; this is sampled evidence, not a certified full boundary footprint.
+- Native02 remains failed: bare empty initial fixture reached one GBV frame then list-method RPC timeout and forced exit; no ERROR or GBV error. No source trace establishes root cause. Read-only review confirms list_methods does not invoke new optional reflection probe and ResourceMgr already enumerates types before Renderer startup. Native03 uses a valid prelit initial fixture (only actual MCP-authored Sun/MainCamera documents, no initial Terrain) and succeeds with MT/jobs/asyncPSO unchanged. This does not claim general empty-Scene first-frame acceptance.
+- Native05 trusted read_only host is in progress. Remaining hard gates: real collision failed/recovery probe, data-map pixel direction oracle, independent agent task, final provenance/diff/plugin-source restoration and local checkpoint. Never relink plugins while any owned Editor is running.
+
+### M4 independent Agent finding / public contract correction — 2026-12-06
+
+- A7 independent07 first leg is NOT PASS and preserved: actual97-tool discovery, new asset868acf17, hills/rock, durable hash8557d5e5d8edb624 and maps completed;3996 source cells/7992 actual triangle-centroid samples covering35m usable circle have max slope0deg/height12m. Agent did not receive implementation or workflow and refused to guess an undiscoverable instance component type.
+- Real gap: neither tools/list nor list_methods exposed Terrain component stable type/binding property; initial scene has no Terrain to inspect. Also existing scene.create_entity returned null despite its promised created GUID. Agent saved its work; first leg ended normally exit0/12658GBVframes/errors0/nativeERROR0, but overall A7 failed for missing instance/render/capture.
+- Corrected public terrain.describe typed output with instance_binding metadata (stable existing descriptor and asset GUID property). No parallel entity API. Existing command manager now optionally extracts GetTempResult while still owning the command; ExecuteManaged forwards it and scene.create_entity returns typed entity_guid/scene_guid. Undo implementation remains the same command.
+- Added direct CPU discovery/GUID/Undo regression and explicit flat-analysis probe limits. No Engine/algorithm/plugin changes. Owned Editor exited before targeted rebuild; same independent Agent will rediscover updated live schema after restart and continue from its saved work, with first-leg receipts retained.
+
+### M4 public contract fix verification — 2026-12-06
+
+- Debug build-discovery-fix-08 PASS. Added CPU tests initially failed due harness assumptions: cpu-registry-03 put creation outside its closed temporary scene (scene_not_open); cpu-registry-04 expected immediate destruction, but Scene::RemoveObject queues owner deletion. The tests now run inside the actual temporary owner scope and assert pending-delete/Redo; no production Scene deletion policy was changed. Both failed receipts remain preserved.
+- Targeted test-only builds09/10 complete; cpu-registry-05 PASS94 including public binding discovery, actual standalone created GUID and existing Undo. content-regression-04 PASS. Final CPU binary identities are cpu-final-binary-identity.json; earlier M3 Undo/Authoring receipts retain their original identities and are not claimed re-run against new executables.
+- New accepted candidate pair sealed native-bin-08. Independent Agent resumes in background09 from its saved project and must rediscover live schema; new retry source guard separates intentional coordinator fixes from Agent source-change checks. M4 remains NOT PASS until A7, collision failure/recovery, map pixel oracle and final native/cross-session checks finish.
+
+### User correction: truly background native windows — 2026-12-06
+
+- User observed foreground Editor despite prior CREATE_NO_WINDOW/hidden-compat startup. That setting hid the console but did not prevent the application native window from showing; prior background claims were incomplete. No native-input acceptance is claimed for M4.
+- Immediately hid only current owned Editor PID7568 via SW_HIDE; receipt independent-agent-09/background-window-guard.json records hwnd11735284 visible_after=false. No minimize, SetForegroundWindow or input injection; unrelated windows untouched.
+- Future launchers now use STARTUPINFO STARTF_USESHOWWINDOW/SW_HIDE on process creation plus a hidden owned-PID-only visibility guard, which exits after its Editor. Guard PID/visibility receipts are retained. MT/jobs/asyncPSO remain enabled. Independent Agent is recapturing a real SceneView while actually hidden; remaining final native tests use this corrected launch path.
+
+
+### M4 final gates and STOP — 2026-12-06
+
+- Final10/11真实SW_HIDE后台native PASS，exit0/117+97 GBVframes/errors0/nativeERROR0，602/519 visibility checks无可见事件；实际collision failed/validate fail/recovery和保存后重开完成。实际MCP6工具56次input/output标准schema校验全部PASS。
+- 独立Agent09正常退出0/7885GBVframes/errors0；隐藏后final scene capture已由parent看图，35m/7992 query max0deg、1507 steep点岩权重均值0.99867286，真实owner ready/saved。1616生产文件guard漂移0，首轮07失败保留。
+- Root Windows Bitmap独立decode实际3x3PNG：9/9像素与先验数值oracle一致，方向/范围/units/legend正确；数值来自query，不从颜色逆推。Capture transport与视觉层级分别记录。
+- 最后只把一行170列initializer折行；non-whitespace等价证明保留，不重复构建或重标旧receipt身份。最终pair native-bin-08 Editor db454d85…a0b48 / Engine ab50b2c4…6c6fc；CPU身份独立保存。
+- 所有owned native/driver/guard结束，之后不再启动native；GPU/Desktop窗口已释放。仅撤销自有完整plugin root junction，原真实目录恢复，20 tracked源hash全匹配；AHT/plugin bin保持新M4目标，本地presets保留不提交，M1–M3封存不触碰。
+- README、architecture、m4-validation、HANDOFF/Resume与逐项证据更新。M4 PASS；本地checkpoint的accepted_commit写F根m4-final-acceptance.json。STOP M4，不进入M5/M6、不push。
+
+
+### M4 final not-required classification review — 2026-12-06
+
+- Final review kept disabled render/collision check status as not_required instead of labeling it pass. Overall applicable-check aggregation remains explicit; unsupported/pending never imply pass. New CPU-only disabled-consumer fixtures verify no GPU/physics pass is invented.
+- build-status-classification-13 Debug PASS; cpu-registry-06 PASS96. No Editor/Player/native process started, no GPU window taken, no plugin relink. Final built Editor13 identity is separate from actual exercised native-bin-08; old receipt identities remain intact.
+- final-status-classification-provenance.json reconstructs the exact native08 source hash and truth table: only not_required mapping differs, plus whitespace. Ready/failed/stale/pending/unsupported results and Engine/RHI/physics/authoring are unchanged; required native checks are retained under their original binaries, not falsely re-run/reidentified.

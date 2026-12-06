@@ -1,8 +1,8 @@
 # AiluEngine Terrain — ExecPlan
 
-> 状态：M1/M2/M3 PASS · STOP M3 · 工作分支：`codex/terrain-m1`（检查点见HANDOFF） · 设计日期：2026-12-03
+> 状态：M1/M2/M3 PASS · M4 PASS / STOP M4 · 工作分支：`codex/terrain-m1`（检查点见HANDOFF） · 设计日期：2026-12-03
 >
-> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。2026-12-05当前授权仅 M3，验收并建立本地检查点后停止，不进入M4。
+> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。2026-12-06当前授权仅 M4；实际HEAD保留M3后交接提交，全部M4验收、文档与本地检查点完成后STOP，不进入M5/M6、不push。
 
 ## Purpose
 
@@ -126,10 +126,8 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 ## Current Milestone
 
-交接入口：[HANDOFF.md](HANDOFF.md)；可复制续接指令：[RESUME_PROMPT.md](RESUME_PROMPT.md)（只读核对 / 明确授权M4后停止，保存模板不启动下一阶段）。
-
-以 [progress.md](progress.md) 为唯一状态来源。当前 M3 PASS / STOP；[m1-validation.md](m1-validation.md)、[m2-validation.md](m2-validation.md) 与 [m3-validation.md](m3-validation.md) 分别记录证据。
-没有阶段验收证据时不得标记完成；本轮仅 M3，通过后 STOP；M4 需要新的用户指令。
+M4 — AI Terrain Authoring PASS / STOP M4。A1–A8证据见[m4-validation.md](m4-validation.md)。本地checkpoint见HANDOFF与F根accepted_commit。
+M5/M6 NOT_STARTED；当前授权不允许继续。整体计划仍active，保留M1–M3原始接受与二进制身份。
 
 ## 全局验收及工作规则
 

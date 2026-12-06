@@ -108,4 +108,12 @@
 | M4-A7 | independent agent task | 提供 tools/schema 与简短任务：生成丘陵并平整 35m 半径地基、按坡度上色，Agent 不改引擎源代码、不靠鼠标，实际 query 证实地基坡度阈值且截图符合基本意图；保存 prompts/tool transcript/metrics |
 | M4-A8 | build/regression | Debug build；既有 content-authoring/MCP 关键 smoke、M3 undo 通过；Editor/Engine 边界无逆依赖 |
 
-完成后更新 `Doc/architecture/content-authoring.md` 与 terrain architecture 的实际 tools schema、示例及状态说明。通过后进入 M5。
+完成后更新 `Doc/architecture/content-authoring.md` 与 terrain architecture 的实际 tools schema、示例及状态说明。通过后按本轮用户授权 STOP M4，不自动进入 M5。
+
+
+## Outcomes / Resume Protocol — 2026-12-06
+
+M4-A1–A8 PASS，逐项原始证据及边界见[m4-validation.md](m4-validation.md)，当前状态见progress/HANDOFF。
+实际schema调整：registry revision/epoch为十进制字符串；sample点为typed{x,z}；公开instance_binding给出既有component/property；
+显式save额外沿用destructive_write；Recipe保留原operation IDs有序前缀。六工具同Registry/权限，未新增Terrain entity平行入口。
+Coarse flat与unsupported检查不假装精确/通过，数据图受控路径。完成本阶段本地checkpoint后STOP，不进入M5/M6，不push。

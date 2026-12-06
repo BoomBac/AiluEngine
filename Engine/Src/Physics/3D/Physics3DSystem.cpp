@@ -402,6 +402,8 @@ namespace Ailu::ECS
             state._observed = true;
             state._active = active;
             state._translation = translation;
+            status._translation = translation;
+            status._active = active;
             state._input_error = input_error;
             state._requested_snapshot = snapshot;
             auto body = _impl->_bodies.find(entity);

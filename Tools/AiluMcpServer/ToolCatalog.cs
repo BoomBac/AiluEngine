@@ -41,6 +41,10 @@ public static class ToolCatalog
                     ["destructiveHint"] = permission == "destructive_write" || permission == "external_effect",
                 },
             };
+            if (method["strict_input"]?.GetValue<bool>() ?? false)
+                tool["inputSchema"]!["additionalProperties"] = false;
+            if (method["output_schema"]?.AsArray() is { Count: > 0 } outputParams)
+                tool["outputSchema"] = BuildInputSchema(outputParams);
             tools.Add(tool);
         }
         return tools;
@@ -86,12 +90,15 @@ public static class ToolCatalog
         var isArray = param["is_array"]?.GetValue<bool>() ?? false;
         if (isArray)
         {
-            return new JsonObject
+            var arraySchema = new JsonObject
             {
                 ["description"] = param["description"]?.GetValue<string>() ?? "",
                 ["type"] = "array",
                 ["items"] = BuildTypeSchema(param),
             };
+            if (param["min_items"] is JsonNode minItems) arraySchema["minItems"] = minItems.DeepClone();
+            if (param["max_items"] is JsonNode maxItems) arraySchema["maxItems"] = maxItems.DeepClone();
+            return arraySchema;
         }
         var schema = BuildTypeSchema(param);
         schema["description"] = param["description"]?.GetValue<string>() ?? "";
@@ -110,7 +117,7 @@ public static class ToolCatalog
             "object" => "object",
             _ => "string", // string / guid / enum / null
         };
-        var schema = new JsonObject { ["type"] = jsonType };
+        var schema = automationType == "any" ? new JsonObject() : new JsonObject { ["type"] = jsonType };
 
         if (param["enum_values"]?.AsArray() is { Count: > 0 } enumValues)
         {
@@ -140,6 +147,7 @@ public static class ToolCatalog
                     required.Add(name);
             }
             schema["properties"] = properties;
+            if (param["strict"]?.GetValue<bool>() ?? false) schema["additionalProperties"] = false;
             if (required.Count > 0)
                 schema["required"] = required;
         }

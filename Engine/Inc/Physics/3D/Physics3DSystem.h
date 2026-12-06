@@ -17,6 +17,8 @@ namespace Ailu
         u64 _asset_revision = 0u;
         u64 _applied_revision = 0u;
         u64 _instance_epoch = 0u;
+        Math::Vector3f _translation = Math::Vector3f(0);
+        bool _active = false;
         u64 _applied_epoch = 0u;
         u64 _cpu_hash = 0u;
         ETerrainDerivedState _state = ETerrainDerivedState::kNotRequired;
