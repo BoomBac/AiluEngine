@@ -21,7 +21,12 @@ NativeYaw mode FAIL1837; no System mutation logs or speculative synchronization 
 Script reload initial-health actual PASS121checks: same run/Scene, borrowedHUD0:1 retained, ownedPause1:1 retired/invalid_handle and1:2 new,
 one post-reload Attack native/query Damage75/UI.75; original Lua and all29Assets exactly restored. Receipt C/script-reload-initial-01/independent-audit.json.
 This used explicit old Editor EXE + diagnostic metadata DLL source-equivalent mixed context557c; no binary-identical041094 claim.
-S2 hook provenance formally merged ccca90ca with no new production delta. S4-M2 stays NOT_PASS; UI defects/cold blind repair/Cook/Player remain pending.
+S2 hook provenance formally merged ccca90ca with no new production delta. Controlled UI4/5 actual72calls/263checks red-green PASS with29Assets exact restoration. Cold fork_none Agent sixth repair PASS52calls,
+37independentoracles;3historical diagnostic failures retained. Only bad PauseMenu visibility changed via publicPatch/save; callback/strictclick,
+paused30step displacement8.2e-8m and restored30stepx2 PASS, allotherUI tree unchanged. Agent Editor/MCP normalexit0/resourcesfree.
+Evidence C/controlled-defects45-01/independent-audit.json and C/blind-agent-01/cold-repair-01/root-independent-review.json.
+Current PauseMenu differs from pre-defect bytes by valid blind UI repair; no false claim of complete29-byte restoration for blind6.
+S4-M2 stays NOT_PASS; Physics/full cold all-case/Cook/Player/finalbuild remain pending.
 
 ## Progress / Gates
 
@@ -49,7 +54,7 @@ S2 hook provenance formally merged ccca90ca with no new production delta. S4-M2 
 Current: fixed oracle/CC0 source unchanged; ordinary Soldier render and readiness source repair now have formal scoped actual CPU/GPU/PNG proof.
 Four original fixed numerical cases and first3controlled red-green defects retain551a evidence; low-step remains blocked by pureNativeYaw repro.
 Physics owner prepares only a narrow native SDK/call-path diagnosis; Animation/UI remain frozen. No new owner native/build requested.
-Initial-health script reload completed; creator prepares only test clients for wrong-health and viewport-overflow controlled defects.
+Initial-health script reload completed; controlled defects4/5 and cold blind6 completed; all Agent native resources released.
 External Terrain messaging permission question is pending; no external message or process interruption. Wrapper remains resource authority.
 
 ### Historical initial-resume snapshot (superseded)
