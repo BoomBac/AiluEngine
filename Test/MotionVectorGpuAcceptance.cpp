@@ -1,6 +1,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Animation/SkinningSystem.h"
+#include "AnimationSkinningReadinessFixture.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
 #include "Render/Camera.h"
@@ -392,6 +393,8 @@ int wmain(int argc, wchar_t **argv)
     init._project_file_path = argv[1];
     init._enable_audio = false;
     init._batch = true;
+    if (argc == 5 && std::filesystem::path(argv[4]).string() == "skinning_readiness")
+        init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
     ApplicationDesc desc;
     desc._window_width = desc._gameview_width = 320;
     desc._window_height = desc._gameview_height = 180;
@@ -460,6 +463,28 @@ int wmain(int argc, wchar_t **argv)
     auto feature = MakeScope<AcceptanceFeature>(state);
     renderer->AddFeature(feature.get());
     std::cerr << "Capture feature registered\n" << std::flush;
+
+    if (argc == 5 && std::filesystem::path(argv[4]).string() == "skinning_readiness")
+    {
+        bool passed = Tests::RunAnimationSkinningReadiness(app, *static_cast<SkeletonMesh *>(deform_mesh.get()), camera, argv[2]);
+        CheckValidationMessages();
+        passed &= s_gpu_error_count == 0u;
+        std::cout << "D3D12 errors=" << s_gpu_error_count << '\n' << std::flush;
+        feature->SetActive(false);
+        feature.reset();
+        scene.reset();
+        material.reset();
+        texture.reset();
+        rigid_mesh.reset();
+        deform_mesh.reset();
+        alpha_mesh.reset();
+        pipeline.reset();
+        RenderPipeline::Register(nullptr);
+        s_debug_queue = nullptr;
+        Camera::sCurrent = Camera::sScene = Camera::sMain = nullptr;
+        app.Finalize();
+        return passed ? 0 : 1;
+    }
 
     const Vector<String> phases{"rg_first", "rg_static", "rg_teleport_control", "rg_reset", "rg_rigid",
         "rg_alpha_value", "rg_alpha_texture", "rg_alpha_tinted", "rg_cpu_deform", "rg_static_repeat", "rg_rigid_repeat",
