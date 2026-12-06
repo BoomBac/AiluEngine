@@ -1,6 +1,14 @@
 # Animation 路 Progress
 
-## Current Work / Integration S4-M2 material-slot follow-up
+## Current Work / Integration S4-M2 Skinning readiness follow-up
+
+Integration explicitly approved a source-only repair of owned SkinningSystem h/cpp after formal551a ordinary Soldier rendering remained invisible.
+Current state: SOURCE_READY / STATIC_REVIEW_PENDING; new build/native/GPU/visual NOT_RUN. See [s4-skinning-readiness-followup.md](s4-skinning-readiness-followup.md).
+Scope is readiness-first acquisition, scheduled-versus-reusable output and CPU/GPU producer/version separation; shared rendering layers remain read-only.
+The existing MotionVectorGpuAcceptance narrow mode/closure was proposed to Integration; Test/CMake edits await its ownership approval. No intermediate build/native.
+All historical accepted M3 freezes and formal551a failures remain unchanged; current source is not represented by the frozen M3 binaries.
+
+## Completed source application / Integration S4-M2 material-slot follow-up
 
 Integration explicitly resumed only the public CSkeletonMesh Material slot gap after its S4-M1 gate6f0c3ecc. Current work is approved-shared application complete / OWNER_NOT_COMPILED / OWNER_NOT_RUN.
 See [s4-material-slots-followup.md](s4-material-slots-followup.md): _material_guids0..64 staged typed Material slots, empty/null contract and strong owning Undo fixture.

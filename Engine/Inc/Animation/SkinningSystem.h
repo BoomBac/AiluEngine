@@ -112,6 +112,13 @@ namespace Ailu::ECS
             u32 _vertex_offset = 0u;
         };
 
+        enum class SkinOutputProducer : u8
+        {
+            kNone,
+            kCpu,
+            kGpu
+        };
+
         struct SkinCacheEntry
         {
             Render::Mesh *_mesh = nullptr;
@@ -123,7 +130,16 @@ namespace Ailu::ECS
             SkinHandle _handle;
             u64 _last_used_frame = 0u;
             u32 _vertex_count = 0u;
+            // Versions identify selected output generations, not GPU completion or simulation time.
             u64 _skin_version = 0u;
+            u64 _next_skin_version = 0u;
+            u64 _scheduled_skin_version = 0u;
+            u64 _scheduled_frame = 0u;
+            PoseHandle _gpu_pose_handle;
+            u64 _gpu_pose_version = 0u;
+            PoseHandle _scheduled_pose_handle;
+            u64 _scheduled_pose_version = 0u;
+            SkinOutputProducer _output_producer = SkinOutputProducer::kNone;
             bool _output_valid = false;
             bool _cpu_upload_pending = false;
             Vector<Vector3f> _cpu_positions;
@@ -134,7 +150,9 @@ namespace Ailu::ECS
 
         void UpdatePositionStreams(SkinCacheEntry &entry, bool use_previous);
         bool EnsureComputeShader();
-        void EnsureStructuredBuffers();
+        bool EnsureStructuredBuffers();
+        void DiscardScheduledGpuOutputs();
+        [[nodiscard]] bool IsOutputSelected(const SkinCacheEntry &entry) const noexcept;
         SkinCacheEntry *FindEntry(SkinHandle handle);
         const SkinCacheEntry *FindEntry(SkinHandle handle) const;
         SkinCacheEntry *CreateEntry(Render::SkeletonMesh *mesh, PoseHandle pose_handle, SkinCacheKey key);

@@ -787,3 +787,14 @@ S4 material Undo delivery approved25900199: independent7c6681eb(parent3c3aa5f9),
 Static exacttree/twopostimages/normSHA/formal2041equality PASS; receipts in task s4/material-slots-shared-20261206-01.
 Formal combined Debug63.002s/CPU187PASS is not owner runtime. Owner doesnotbuild/native; regularScene materialvisual/M5 remains Integrationpending.
 OldM3freeze/context/evidence kept; currenttwo commandpostimages explicitly advance for S4 rather than retroactively altering the oldM3claim.
+
+
+## S4-M2 owned Skinning readiness source checkpoint — 2026-12-06
+
+Integration explicitly approved only SkinningSystem.h/cpp readiness/cache fixes, source-only and without intermediate build/native.
+See s4-skinning-readiness-followup.md and task evidence s4/skinning-readiness-audit-20261206-01. Shared Shader/RHI/Renderer/Graph/CommandBuffer remain unchanged.
+Proposed GPU source closure: existing Test/MotionVectorGpuAcceptance.cpp narrow skinning_readiness mode, Engine+d3d12 target already configured; no CMake delta.
+Independent tiny-mesh palette/readback, pending-source retry, unrecorded-schedule retry, CPU/GPU changes, two-view history and unchanged source VB are required;
+Test ownership approval and then actual build/GPU/runtime verification remain pending. New code is NOT_COMPILED/NOT_RUN; formal551a visual FAIL is preserved.
+The selected GPU generation is reserved before Graph to retain Renderer/RT data flow, then only ready dispatch recording commits reusable output/input keys.
+This is not a GPU completion acknowledgement; a concrete need for actual shared packet-result acknowledgement must be raised as a separate IR.
