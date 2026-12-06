@@ -1,4 +1,5 @@
 #include "BuildPipeline/BuildPipeline.h"
+#include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Path.h"
@@ -388,6 +389,7 @@ int wmain(int argc, wchar_t **argv)
     if (parsed._request._command == Ailu::Build::EBuildCommand::kCollect &&
         parsed._request._output_directory.empty() && !parsed._request._report_path.empty())
         parsed._request._output_directory = std::filesystem::path(parsed._request._report_path).parent_path().wstring();
+    Ailu::InstallCrashHandler();
     ConsoleReporter reporter(parsed._events_jsonl);
     Ailu::LogMgr::Init();
     LOG_INFO("[BuildIdentity] {}", Ailu::DescribeBuildIdentity(Ailu::GetAiluBuildBuildIdentity(), true));
