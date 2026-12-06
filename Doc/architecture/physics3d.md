@@ -385,3 +385,10 @@ index emits these manual binding declarations even when reflected Script headers
 Character support preparation refreshes only solid contacts before initial/each movement update. Jolt ExtendedUpdate then uses the
 full filter and retains actual end sensor contacts, including stationary zero-gravity overlap. Sensor sides must not seed its steep
 slope cancellation. Empty support uses engine Entity0; query/hit exclusion sentinels retain their own existing conventions.
+
+
+Character contact proof becomes stale on every completed body-world step until the explicit character update finishes. This proof flag
+is separate from support-refresh-pending: actual geometry/filter edits and teleports request a solid-only support refresh, while ordinary
+steps preserve Jolt's completed stair-transition support. Sensor-contaminated native support is refreshed without treating unrelated sensor
+contacts as solid stair support. Native full BodyID/sequence ownership is checked before consulting contacts. ExtendedUpdate still produces
+all real end contacts and sensors; no extra simulation loop or reader-side synchronization is introduced.

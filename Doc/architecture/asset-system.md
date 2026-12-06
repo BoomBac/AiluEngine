@@ -677,3 +677,14 @@ deletion before restoring. No generic snapshot registry, material authoring API 
 Owning Automation Undo snapshots are scoped to the open project. Editor service shutdown first unsubscribes and joins GPU work,
 then stops pending Automation requests and clears its history before resource unmount. This releases retained Mesh/material refs
 while runtime services still exist, including snapshots whose weak Scene has expired; history does not survive a project handoff.
+
+
+### Runtime skinning output readiness
+
+SkinningSystem selects the existing CPU path when the active compute variant or its owned structured buffers are not ready. Native
+allocation readiness and a ready recorded dispatch are distinct from GPU completion. Selected current-frame outputs have a unique
+logical generation; a never-recorded attempt cannot seed same-pose reuse. CPU and GPU producers track their input identities separately.
+Buffers retaining immutable CPU upload versions are replaced as GPU-write targets so later draw/readback version replay cannot overwrite
+new GPU results. Source vertex streams and valid previous-position history remain owned independently. Compute bindings are command-local.
+If readiness is lost after output selection, existing CPU skinning initializes that same selected backing before later Draw/BuildAS vertex
+binding capture. RenderGraph callbacks mutate this cache on the application recording path; backend workers consume immutable packets.

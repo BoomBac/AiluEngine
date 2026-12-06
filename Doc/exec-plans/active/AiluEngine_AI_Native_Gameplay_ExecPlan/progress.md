@@ -10,6 +10,11 @@ managed presets, independent owner contexts and all historical FAIL remain prese
 is treated as formal evidence. Three owners hold their deliveries; Integration now proceeds to the joint Cook/actualPlayer/game E2E.
 Historical STOP and earlier gate snapshots below are superseded by this section. User requires background native acceptance.
 
+Current source batch: Physics4a7c7a28 and Animation0f879f73 formally merged; shared GPU hook ede1130d / independent4d06d005 reviewed.
+All are NOT_COMPILED/NOT_RUN pending one necessary Debug batch. Latest actual runtime remains551a:4of5fixed numerical cases PASS, first3
+controlled defects original FAIL→normal content repair PASS257calls/943checks; ordinary Soldier raster and lowstep remain actual FAIL.
+Current29Assets bytes archived; Main normal-layer-save serialization delta is separately under review. No final S4-M2 PASS/Cook/Player claim.
+
 ## Progress / Gates
 
 | Gate | Current state | Actual checkpoint / evidence |
