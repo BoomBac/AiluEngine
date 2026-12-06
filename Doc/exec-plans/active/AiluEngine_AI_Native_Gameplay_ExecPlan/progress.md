@@ -14,9 +14,14 @@ Current compiled source04109434: necessary5targets build-debug PASS91.719s; Anim
 background GPU readiness18/18cases/378checks PASS, D3D12errors0/naturalexit0/base runtime unchanged. Ordinary Scene native Idle/Attack PNGs
 independently reviewed: both Soldier meshes visible with actual changed punching pose. Scoped addendum is
 R/s4-m2-combined-fixes-20261206-01/s2-gpu-hook-validation-addendum.json. Original capture-driver status-name outerexit1 remains preserved.
-Physics full Character group remains FAIL1323 at legacy allowed-step oracle; separate low-step mode PASS1592 does not override it.
-Actual fresh game low-step still FAIL step150 x=.774035 vs1+/-.08 despite focused native x=.946474. Physics owner audits the call-path gap;
-f22310ea adds test-only legacy trajectories, no production/oracle weakening. S4-M2 remains NOT_PASS; remaining UI/lifecycle/blind repair/Cook/Player pending.
+Physics legacy full group remains FAIL: diagnostic557c8adb actualx3.766295/highest.201684 (oldx>3.8 fails, height passes).
+Separate NoYaw focused3cases PASS1592 does not close the game. Actual fresh game low-step FAIL step150x.774035; source301219ce adds
+actual Lua yaw Native fourth World, which reproduces x.774035215/y.106583476 exactly, while original3NoYaw cases remain unchanged PASS.
+NativeYaw mode FAIL1837; no System mutation logs or speculative synchronization changes needed. Physics production stays4a7c7a28.
+Script reload initial-health actual PASS121checks: same run/Scene, borrowedHUD0:1 retained, ownedPause1:1 retired/invalid_handle and1:2 new,
+one post-reload Attack native/query Damage75/UI.75; original Lua and all29Assets exactly restored. Receipt C/script-reload-initial-01/independent-audit.json.
+This used explicit old Editor EXE + diagnostic metadata DLL source-equivalent mixed context557c; no binary-identical041094 claim.
+S2 hook provenance formally merged ccca90ca with no new production delta. S4-M2 stays NOT_PASS; UI defects/cold blind repair/Cook/Player remain pending.
 
 ## Progress / Gates
 
@@ -41,8 +46,11 @@ f22310ea adds test-only legacy trajectories, no production/oracle weakening. S4-
 | UI | 01a24436-9960-73a1-8b80-22141b52dae1 | F:/AiluEngine/Parallel/ai-native-gameplay-20261204/worktrees/native-ui |
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
-Current: S4-M2 fixed oracle/CC0 source and cold public authoring are active. Real first Attack/raycast/health/UI, movement and Pause/Resume have scoped PASS on f0cbb088; regular Scene skeletal materials are a concrete visual blocker. Typed material binding + owning Undo passed formal compiled2041 Debug/187CPU; actual character visual remains pending external Terrain resource release. A two-file shared MCP/schema candidate is being incrementally verified; full replay/defects/cold/Cook/hidden Player remain NOT_RUN.
-Current: UI remains frozen. Physics has only a narrow low-speed stair static audit/fixture proposal; Animation has only the narrow SkinningSystem readiness/cache source repair and GPU fixture-closure proposal. No owner build/native requested. Actual551a schema smoke/material authoring PASS, regular Scene Soldier visual FAIL; movement_wall_jump all fixed checkpoints PASS, low_step x.771/y.104 blocked versus lockedx1/y.2 FAIL. All native processes normally closed; remaining3 numerical cases/first3defects preflight was rejected by external Terrain38924 before launch. An optional user question asks permission to contact the external Terrain chat because current messaging authorization lists only three Gameplay owners. Continue source/driver work; no external message sent without approval.
+Current: fixed oracle/CC0 source unchanged; ordinary Soldier render and readiness source repair now have formal scoped actual CPU/GPU/PNG proof.
+Four original fixed numerical cases and first3controlled red-green defects retain551a evidence; low-step remains blocked by pureNativeYaw repro.
+Physics owner prepares only a narrow native SDK/call-path diagnosis; Animation/UI remain frozen. No new owner native/build requested.
+Initial-health script reload completed; creator prepares only test clients for wrong-health and viewport-overflow controlled defects.
+External Terrain messaging permission question is pending; no external message or process interruption. Wrapper remains resource authority.
 
 ### Historical initial-resume snapshot (superseded)
 
