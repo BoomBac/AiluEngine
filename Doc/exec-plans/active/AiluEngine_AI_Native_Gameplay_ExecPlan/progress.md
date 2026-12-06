@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**Integration ACTIVE, 2026-12-05 HKT. S4-M1 PASS_FORMAL_INTEGRATION; S4-M2 ACTIVE / NOT_PASS.**
+**Integration ACTIVE, 2026-12-06 HKT. S4-M1 PASS_FORMAL_INTEGRATION; S4-M2 ACTIVE / NOT_PASS.**
 S0/all M1/all M2/all M3 PASS; three accepted owner branches and approved shared union are formally merged. Source/BuildIdentity2cde8e3a,
 fullDebug+necessary incremental PASS,18CPU groups, background Session/UI groups, real combined C#MCP/newprocess and lockedM6 all3 PASS.
 Evidence: R/s4-m1-final-review-20261205-01/receipt.json and T/integration-shared/s4-m1-combined-20261205-01. Original dirty/shared bytes,
@@ -31,8 +31,13 @@ S4-M2 stays NOT_PASS; Physics/full cold all-case/Cook/Player/finalbuild remain p
 SDK experiment AUTHORIZED by user explicit reply after review of R/s4-m2-sdk-stair-proposal-20261206-01/README.md.
 Readonly shared e77/source5737 remains untouched. Task-private linked SDKdfcf8237 derives4ce1944 (3stair branches actual contact normal)
 and explicit3sensor exclusions from static owner review. Root Jolt.cmake accepts only clean original or exact experimental revision, records actual
-revision on target and isolates its binarydir. Managed preset bytes stay unchanged; only task cache source override changes. Experimental provider
-is NOT_BUILT/NOT_RUN and is not a final SDK promotion. TemporaryWorld logs/diagnostic exception deferral must be removed before final builds.
+revision on target and isolates its binarydir. Managed preset bytes stay unchanged; only task cache source override changes. Experimental provider Debug37ae PASS144.142s; full affected CPU6720/134/25+CLI regression PASS. ActualLuaYaw x.980113/y.199795 under originalx1/y.2+/-.08;
+7yaw/static/sensor invariants PASS. This is a task-private SDK context, not an unqualified upstream SDK upgrade.
+TemporaryWorld logs/stackcopy/extra native probes and diagnostic exception deferral were removed via owner70f8215a; World matches4a exact.
+Necessary final Editor/Native/AiluBuild/package_player batch pending; logs-free CPU/game/cold/Cook/Player NOT_RUN.
+Actual strict20-node Collect PASS after public-only typedWidget declarations;6inputs/zero missing, Assets unchanged. NewLua SHA fda676e0/nativehashd5351eb38b3ea71c.
+OriginalDYNAMIC_REF_NOT_DECLARED and CLI default-report crash3221225477 retained; source6c540c9c keeps logger alive through final report,
+existing CLI regression plus legacy-provenance/defaultreport case PASS. No strict/warn policy relaxation.
 
 ## Progress / Gates
 
