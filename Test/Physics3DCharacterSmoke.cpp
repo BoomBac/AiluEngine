@@ -134,6 +134,9 @@ namespace
             const auto snapshot = fixture.Read(character);
             Check(snapshot._description._pose._position.x < 1.65f && snapshot._description._pose._position.z > 1.8f && snapshot._blocked,
                   "Actual wall contact blocks X and permits diagonal Z slide");
+            // A vertical wall can remove the into-wall component; it cannot add tangential travel beyond 2m/s * 60/60s.
+            Check(snapshot._description._pose._position.z <= 2.0f * kDt * 60 + 0.08f,
+                  "Diagonal vertical-wall slide cannot gain tangential speed from stair correction");
         }
         for (float height: {0.2f, 1.0f})
         {
@@ -244,11 +247,13 @@ namespace
         summary << std::setprecision(9) << "{\"tolerance_m\":0.08,\"expected_y\":0.2,\"cases\":[";
         bool all_passed = true;
         bool first_case = true;
-        for (uint32_t case_index = 0; case_index < 4; ++case_index)
+        Vector3f no_yaw_position(0);
+        for (uint32_t case_index = 0; case_index < 7; ++case_index)
         {
             const float speed = case_index == 1 ? 2.0f : 1.0f;
             const bool nearby_sensor = case_index == 2;
             const bool native_yaw = case_index == 3;
+            const double initial_yaw_degrees = case_index == 4 ? 90.0 : (case_index == 5 ? -90.0 : (case_index == 6 ? 180.0 : 0.0));
             Fixture fixture(runtime);
             fixture.Box(1, {0, -0.5f, 0}, {10, 0.5f, 8});
             fixture.Box(2, {1.5f, 0.1f, 2}, {0.5f, 0.1f, 0.6f});
@@ -262,6 +267,8 @@ namespace
             }
             Physics3DCharacterDesc description;
             description._pose._position = {0, 0.2f, 0};
+            const double initial_yaw = initial_yaw_degrees * std::acos(-1.0) / 180.0;
+            description._pose._rotation = Quaternion(0, static_cast<float>(std::sin(initial_yaw * 0.5)), 0, static_cast<float>(std::cos(initial_yaw * 0.5)));
             description._user_data = 100;
             description._layer = 1;
             description._radius = 0.3f;
@@ -277,6 +284,11 @@ namespace
             const char *file_name =
                     native_yaw ? "low-step-speed1-native-yaw.csv"
                                : (nearby_sensor ? "low-step-speed1-nearby-sensor.csv" : (speed == 1 ? "low-step-speed1.csv" : "low-step-speed2.csv"));
+            if (case_index >= 4)
+            {
+                file_name = case_index == 4 ? "low-step-speed1-static-plus90.csv"
+                                            : (case_index == 5 ? "low-step-speed1-static-minus90.csv" : "low-step-speed1-static180.csv");
+            }
             std::ofstream rows(output / file_name);
             rows << "step,native_yaw,intent_x,intent_z,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,"
                     "normal_x,normal_y,normal_z,support_entity,blocked,contacts_available,contacts_truncated,"
@@ -323,23 +335,80 @@ namespace
             rows.close();
             const auto &start = approach._description._pose._position;
             const auto &position = previous._description._pose._position;
+            if (case_index == 0)
+            {
+                no_yaw_position = position;
+            }
+            const bool yaw_reference_checked = case_index >= 3;
+            const bool yaw_invariant = !yaw_reference_checked ||
+                                       (std::abs(position.x - no_yaw_position.x) <= 0.08f && std::abs(position.y - no_yaw_position.y) <= 0.08f &&
+                                        std::abs(position.z - no_yaw_position.z) <= 0.08f);
             const bool baseline = std::abs(start.x) <= 0.08f && std::abs(start.y) <= 0.08f && std::abs(start.z - 2) <= 0.08f && approach.IsGrounded();
             const bool passed = baseline && complete && std::abs(position.x - speed) <= 0.08f && std::abs(position.y - 0.2f) <= 0.08f &&
                                 std::abs(position.z - 2) <= 0.08f && previous.IsGrounded() && previous._support_entity == 2 && sensor_seen == nearby_sensor &&
-                                sensor_stair_seen == nearby_sensor;
-            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"native_yaw\":" << (native_yaw ? "true" : "false")
-                    << ",\"nearby_sensor\":" << (nearby_sensor ? "true" : "false") << ",\"sensor_seen\":" << (sensor_seen ? "true" : "false")
-                    << ",\"sensor_stair_seen\":" << (sensor_stair_seen ? "true" : "false") << ",\"expected_x\":" << speed << ",\"x\":" << position.x
-                    << ",\"y\":" << position.y << ",\"z\":" << position.z << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y
-                    << ",\"support\":" << previous._support_entity << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false")
-                    << ",\"blocked\":" << (previous._blocked ? "true" : "false") << ",\"approach_baseline\":" << (baseline ? "true" : "false")
-                    << ",\"complete\":" << (complete ? "true" : "false") << ",\"passed\":" << (passed ? "true" : "false") << '}';
+                                sensor_stair_seen == nearby_sensor && yaw_invariant;
+            summary << (first_case ? "" : ",") << "{\"speed_m_s\":" << speed << ",\"initial_yaw_degrees\":" << initial_yaw_degrees
+                    << ",\"yaw_reference_checked\":" << (yaw_reference_checked ? "true" : "false")
+                    << ",\"yaw_invariant\":" << (yaw_invariant ? "true" : "false") << ",\"native_yaw\":" << (native_yaw ? "true" : "false") << ",\"nearby_sensor\":" << (nearby_sensor ? "true" : "false")
+                    << ",\"sensor_seen\":" << (sensor_seen ? "true" : "false") << ",\"sensor_stair_seen\":" << (sensor_stair_seen ? "true" : "false")
+                    << ",\"expected_x\":" << speed << ",\"x\":" << position.x << ",\"y\":" << position.y << ",\"z\":" << position.z
+                    << ",\"vx\":" << previous._velocity.x << ",\"vy\":" << previous._velocity.y << ",\"support\":" << previous._support_entity
+                    << ",\"grounded\":" << (previous.IsGrounded() ? "true" : "false") << ",\"blocked\":" << (previous._blocked ? "true" : "false")
+                    << ",\"approach_baseline\":" << (baseline ? "true" : "false") << ",\"complete\":" << (complete ? "true" : "false")
+                    << ",\"passed\":" << (passed ? "true" : "false") << '}';
             first_case = false;
             all_passed &= passed;
         }
         summary << "]}\n";
         summary.close();
         Check(all_passed, "Locked low-step position/support oracle at one and two metres per second");
+    }
+    void FloorSideSensorInvariant(Physics3DRuntime &runtime, const fs::path &output)
+    {
+        Fixture fixture(runtime);
+        fixture.Box(1, {0, -0.5f, 0}, {10, 0.5f, 8});
+        // Side contact on the capsule, above the bottom-sphere supporting plane. The sensor supplies no solid step or landing.
+        fixture.Box(2, {1, 1, 0}, {0.3f, 0.4f, 0.8f}, true, 2);
+        const auto character = fixture.Character({0, 0.2f, 0}, 1);
+        fixture.Tick(character, Vector3f(0), 30);
+        auto previous = fixture.Read(character);
+        bool passed = previous.IsGrounded() && previous._support_entity == 1;
+        bool entered = false;
+        bool exited = false;
+        float maximum_y = 0;
+        float maximum_dx_error = 0;
+        std::ofstream rows(output / "floor-side-sensor.csv");
+        rows << "step,x,y,z,dx,dy,dz,vx,vy,vz,ground_state,support_entity,grounded,blocked,contacts_available,contacts_truncated,sensor2,updates\n";
+        rows << std::setprecision(9);
+        for (uint32_t step = 1; step <= 60; ++step)
+        {
+            fixture.Tick(character, {2, 0, 0});
+            const auto current = fixture.Read(character);
+            const auto &position = current._description._pose._position;
+            const auto delta = position - previous._description._pose._position;
+            const bool overlaps = std::find(current._trigger_entities.begin(), current._trigger_entities.end(), 2) != current._trigger_entities.end();
+            exited |= entered && !overlaps;
+            entered |= overlaps;
+            maximum_y = std::max(maximum_y, std::abs(position.y));
+            maximum_dx_error = std::max(maximum_dx_error, std::abs(delta.x - 2 * kDt));
+            passed &= current._contacts_available && !current._contacts_truncated && current.IsGrounded() && current._support_entity == 1 &&
+                      !current._blocked && current._updates == step + 30 && std::abs(position.x - 2 * kDt * step) < 0.01f && std::abs(position.y) < 0.04f &&
+                      std::abs(position.z) < 0.01f && std::abs(delta.x - 2 * kDt) < 1.0e-4f;
+            rows << step << ',' << position.x << ',' << position.y << ',' << position.z << ',' << delta.x << ',' << delta.y << ',' << delta.z << ','
+                 << current._velocity.x << ',' << current._velocity.y << ',' << current._velocity.z << ',' << static_cast<uint32_t>(current._ground_state)
+                 << ',' << current._support_entity << ',' << current.IsGrounded() << ',' << current._blocked << ',' << current._contacts_available << ','
+                 << current._contacts_truncated << ',' << overlaps << ',' << current._updates << '\n';
+            previous = current;
+        }
+        rows.close();
+        passed &= entered && exited;
+        std::ofstream summary(output / "floor-side-sensor-summary.json");
+        summary << std::setprecision(9) << "{\"expected_x\":2,\"expected_y\":0,\"x\":" << previous._description._pose._position.x
+                << ",\"y\":" << previous._description._pose._position.y << ",\"maximum_abs_y\":" << maximum_y << ",\"maximum_dx_error\":" << maximum_dx_error
+                << ",\"entered\":" << (entered ? "true" : "false") << ",\"exited\":" << (exited ? "true" : "false")
+                << ",\"passed\":" << (passed ? "true" : "false") << "}\n";
+        summary.close();
+        Check(passed, "Floor side sensor only overlaps without stair displacement, speed gain or false support");
     }
     void AirFilterMovement(Physics3DRuntime &runtime, const fs::path &output)
     {
@@ -554,6 +623,22 @@ int main(int argc, char **argv)
                     original_failure = std::current_exception();
                 }
             }
+            try
+            {
+                FloorSideSensorInvariant(runtime, fs::path(argv[1]));
+            }
+            catch (const std::exception &error)
+            {
+                if (std::string(error.what()) != "Floor side sensor only overlaps without stair displacement, speed gain or false support")
+                {
+                    throw;
+                }
+                std::cerr << "STAIR_DIAGNOSTIC floor-side-sensor original failure: " << error.what() << std::endl;
+                if (!original_failure)
+                {
+                    original_failure = std::current_exception();
+                }
+            }
             if (original_failure)
             {
                 std::rethrow_exception(original_failure);
@@ -575,6 +660,7 @@ int main(int argc, char **argv)
             {
                 LowStepBaseline(runtime, fs::path(argv[1]));
                 SupportRefreshBoundaries(runtime);
+                FloorSideSensorInvariant(runtime, fs::path(argv[1]));
             }
         }
         Check(runtime.GetWorldCount() == 0, "All character Worlds released before runtime shutdown");
