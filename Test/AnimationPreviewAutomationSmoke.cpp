@@ -4,7 +4,12 @@
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "BuildPipeline/BuildAssetGraph.h"
 #include "BuildPipeline/CookPipeline.h"
+#include "Assets/AssetDocument.h"
+#include "Assets/MeshArtifact.h"
+#include "Objects/JsonArchive.h"
 
+#include <cmath>
+#include <iterator>
 #include <map>
 #include "Common/Undo.h"
 
@@ -69,7 +74,34 @@ namespace
         request._intermediate_root = (fs::current_path() / "public-cook-intermediate").wstring();
         request._platform = graph._profile._platform;
         request._configuration = graph._profile._configuration;
+        const String sentinel_name = "AnimationPreviewAutomationSmoke.CookCallerSentinel";
+        Check(AnimationClipLibrary::GetClip(sentinel_name) == nullptr, "caller sentinel name is not already owned by the Clip library");
+        auto sentinel = MakeRef<AnimationClip>();
+        sentinel->Name(sentinel_name);
+        sentinel->AddEvent({0.0f, 0x53434f50u, EAnimationEventKind::kGameplay});
+        AnimationClipLibrary::AddClip(sentinel_name, sentinel);
+        const auto snapshot_library = []()
+        {
+            return std::map<String, Ref<AnimationClip>>(AnimationClipLibrary::Begin(), AnimationClipLibrary::End());
+        };
+        const auto library_before = snapshot_library();
+        Check(library_before.contains(sentinel_name) && library_before.at(sentinel_name).get() == sentinel.get(),
+              "caller Clip with a real HeapVector event is owned by the pre-Cook library snapshot");
         const auto cooked = Build::CookPipeline::Execute(graph, request);
+        const auto library_after = snapshot_library();
+        bool same_library = library_before.size() == library_after.size();
+        for (const auto &[name, clip] : library_before)
+        {
+            const auto after = library_after.find(name);
+            same_library &= after != library_after.end() && after->second.get() == clip.get() &&
+                            !after->second.owner_before(clip) && !clip.owner_before(after->second);
+        }
+        Check(same_library, "Cook preserves every caller Clip name, object and shared-owner identity without publishing raw parser Clips or clearing callers");
+        const auto sentinel_after = AnimationClipLibrary::GetClip(sentinel_name);
+        Check(sentinel_after != nullptr && sentinel_after.get() == sentinel.get() && !sentinel_after.owner_before(sentinel) &&
+              !sentinel.owner_before(sentinel_after) && sentinel_after->Events().size() == 1u &&
+              sentinel_after->Events().front()._event_id == 0x53434f50u,
+              "the preexisting caller sentinel and its allocated event survive Cook under the same shared owner");
         const auto required_count = std::count_if(graph._nodes.begin(), graph._nodes.end(), [](const auto &node) { return node._package_required; });
         Check(cooked._success && cooked._records.size() == static_cast<size_t>(required_count),
               "production CookPipeline successfully processes every package-required node in the same actual public project closure");
@@ -81,6 +113,72 @@ namespace
             Check(record != cooked._records.end() && record->_is_cooked && record->_format == Build::ECookFormat::kAnimationPayload,
                   "each real public-workflow Clip emits typed cooked animation, never compatibility fallback");
         }
+        const auto read_document = [](const WString &path, auto &document)
+        {
+            JsonArchive archive;
+            archive.Load(path);
+            Check(archive.IsLoaded() && document.GetType() != nullptr, "Cook identity oracle reads the real native document through its archive schema");
+            for (const auto &property : document.GetType()->GetProperties())
+                property.Deserialize(&document, archive);
+        };
+        u32 verified_mesh_count = 0u;
+        for (const auto &node : graph._nodes)
+        {
+            if (!node._package_required || !node._type.ends_with("::SkeletonMesh"))
+                continue;
+            const auto record = std::find_if(cooked._records.begin(), cooked._records.end(), [&](const auto &item) { return item._guid == node._guid; });
+            Check(record != cooked._records.end() && record->_is_cooked && record->_has_artifact_key &&
+                  record->_format == Build::ECookFormat::kMeshPayload,
+                  "each packaged SkeletonMesh emits an actual keyed typed Mesh payload without compatibility fallback");
+            // The payload carries skin geometry; its Skeleton GUID remains in the real Mesh document and package closure.
+            MeshAssetDocument mesh_document;
+            read_document(record->_source_document_path, mesh_document);
+            Check(Guid(mesh_document._header._guid) == node._guid && !mesh_document._skeleton.IsEmpty(),
+                  "typed Mesh record retains the actual source-document identity and explicit Skeleton GUID");
+            const auto skeleton_node = std::find_if(graph._nodes.begin(), graph._nodes.end(), [&](const auto &item)
+            {
+                return item._guid == mesh_document._skeleton && item._package_required && item._type.ends_with("::SkeletonAsset");
+            });
+            const auto skeleton_record = std::find_if(cooked._records.begin(), cooked._records.end(), [&](const auto &item)
+            {
+                return item._guid == mesh_document._skeleton && item._type.ends_with("::SkeletonAsset");
+            });
+            Check(skeleton_node != graph._nodes.end() && skeleton_record != cooked._records.end(),
+                  "the exact Mesh Skeleton GUID resolves to both the packaged graph node and returned Skeleton payload");
+            SkeletonAssetDocument skeleton_document;
+            read_document(skeleton_record->_payload_path, skeleton_document);
+            Check(Guid(skeleton_document._header._guid) == mesh_document._skeleton && !skeleton_document._joints.empty(),
+                  "returned native Skeleton payload has the exact referenced GUID and a nonempty joint set");
+            std::ifstream input(record->_payload_path, std::ios::binary);
+            Check(input.is_open(), "typed Mesh oracle opens the actual returned payload path");
+            const Vector<u8> payload((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            MeshArtifact artifact;
+            Check(!input.bad() && DeserializeMeshArtifact(std::span<const u8>(payload.data(), payload.size()), record->_artifact_key, artifact),
+                  "actual typed Mesh decodes through the production serializer using its returned artifact key");
+            Check(artifact._is_skeleton && artifact._vertex_count > 0u && artifact._positions.size() == artifact._vertex_count &&
+                  artifact._bone_indices.size() == artifact._vertex_count && artifact._bone_weights.size() == artifact._vertex_count,
+                  "typed Mesh preserves skin identity and complete per-vertex positions, joint indices and weights");
+            bool valid_skin = true;
+            u32 weighted_vertices = 0u;
+            for (u32 vertex = 0u; vertex < artifact._vertex_count; ++vertex)
+            {
+                f32 weight_sum = 0.0f;
+                for (u32 influence = 0u; influence < 4u; ++influence)
+                {
+                    const f32 weight = artifact._bone_weights[vertex][influence];
+                    valid_skin &= std::isfinite(weight) && weight >= 0.0f;
+                    if (weight > 0.0f)
+                        valid_skin &= artifact._bone_indices[vertex][influence] < skeleton_document._joints.size();
+                    weight_sum += weight;
+                }
+                valid_skin &= std::isfinite(weight_sum);
+                weighted_vertices += weight_sum > 0.0f ? 1u : 0u;
+            }
+            Check(valid_skin && weighted_vertices > 0u,
+                  "real typed skin has finite nonnegative weights, active joint indices in the referenced Skeleton and nonempty weighted geometry");
+            ++verified_mesh_count;
+        }
+        Check(verified_mesh_count > 0u, "the packaged closure actually exercises a typed SkeletonMesh payload and its referenced Skeleton");
         Check(inventory() == before, "collect/Cook leave all actual public project source asset bytes and file names unchanged");
         std::ofstream("report.json") << "{\"checks\":" << s_checks << ",\"failures\":0,\"clip_count\":" << clip_count <<
             ",\"mesh_count\":" << mesh_count << ",\"skeleton_count\":" << skeleton_count << "}";
