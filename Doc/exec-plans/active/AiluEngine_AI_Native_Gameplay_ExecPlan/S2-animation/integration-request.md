@@ -811,3 +811,14 @@ independent native position/normal/tangent/history readback, double-view Graph d
 Both selected-then-rejected boundaries verify initialized same-frame CPU output and consumer binding versions; graph recording is not GPU completion.
 Production late fallback uses existing Submit+WaitFor; immutable CPU-upload-stamped GPU targets are replaced only when needed within the existing owner.
 No test/private production API or global Shader binding mutation. Everything remains NOT_COMPILED/NOT_RUN until one root-approved affected batch.
+
+
+### S4 Skinning shared hook approved and applied; hold
+
+Approval1e4600bc accepts origin4d06d00560aec4b8cac8090f89bc3e4f20f7cdf3; applied-xd6c6d96b5ac1babe93d837dbcae8bd564a39c024.
+Exactparent0f879f73/tree2f58cbe4/mainblob39102529 verified; three owned source/fixture blobs and hook equal formal compiled04109434.
+Reuse formal5target91.719s DebugPASS, affectedCPU187/0, actualhiddenGPU18/18cases378checks/D3D0/naturalexit0 and root scoped ordinary Idle/Attack image audit.
+Owner provenance/evidence hashes: native-animation/s4/skinning-gpu-hook-shared-20261206-01/provenance-before.json + provenance-after.json.
+Owner no new build/native/image inspection; original seven M3 binaries/current10prior shared postimages and managed hashes unchanged.
+Earlier native NOT_RUN nested snapshots and runner outerexit1 are preserved as historical context, with scoped final approval and actual receipts referenced.
+No feature or resource expansion; final S4-M2/Physics/E2E gating remains Integration-owned.

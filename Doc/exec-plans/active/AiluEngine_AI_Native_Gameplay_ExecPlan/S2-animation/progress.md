@@ -2,13 +2,15 @@
 
 ## Current Work / Integration S4-M2 Skinning readiness follow-up
 
-Integration explicitly approved a source-only repair of owned SkinningSystem h/cpp after formal551a ordinary Soldier rendering remained invisible.
-Current state: SOURCE_READY / STATIC_REVIEW_PENDING; new build/native/GPU/visual NOT_RUN. See [s4-skinning-readiness-followup.md](s4-skinning-readiness-followup.md).
-Scope is readiness-first acquisition, scheduled-versus-reusable output and CPU/GPU producer/version separation; shared rendering layers remain read-only.
-First owned-source checkpoint9aec7e9c is retained. Review followup adds current-frame completed CPU fallback and CPU-upload/GPU-output backing isolation.
-Owned AnimationSkinningReadinessFixture.h plus review-only main.patch provide18 real-GPU cases; shared main/CMake remain unchanged pending root application.
-No intermediate build/native. The old M3 binaries do not represent either new S4 material-slot code or this Skinning fix.
-All historical accepted M3 freezes and formal551a failures remain unchanged; current source is not represented by the frozen M3 binaries.
+Integration approved and scoped-validated the owned Skinning repair plus independent shared GPU hook; application is complete, owner build/native NOT_RUN.
+Owned checkpoint0f879f73 (first9aec) plus approved origin4d06d00560aec4b8cac8090f89bc3e4f20f7cdf3 applied-xd6c6d96b5ac1babe93d837dbcae8bd564a39c024.
+Approval1e4600bc06b6a29e0a85ad011f1ddfcf4b9f553a; precise provenance under s4/skinning-gpu-hook-shared-20261206-01/pre+post receipts.
+The three owned source/fixture blobs and hook match actual formal04109434598fb6e1bf8e0752413f9a4e638078de exactly.
+Formal-context reuse: necessary5targets Debug91.719s PASS; affectedCPU187/0 PASS; real hidden GPU18/18cases378checks, D3D0, naturalexit0/runtime unchanged.
+Root ordinary Scene Idle/Attack native-image audit is scopedPASS; original outer launcherexit1 from status-name mismatch and invalid bool01 are preserved.
+No owner build/native/image capture was run for these S4 changes. Old M3 seven binaries retain their accepted historical context and remain byte-identical.
+See [s4-skinning-readiness-followup.md](s4-skinning-readiness-followup.md). Production/shared/source freezes are held; no feature/build/native expansion.
+This approval does not declare final S4-M2 PASS; Physics/remaining E2E gates belong to Integration. All historical M3/551a failures remain immutable.
 
 ## Completed source application / Integration S4-M2 material-slot follow-up
 

@@ -27,7 +27,10 @@ Runtime visibility and exact rejected-snapshot cause remain unproved; formal551a
 
 ## Milestones / current milestone
 
-One narrow follow-up: SOURCE_READY / STATIC_REVIEW_PENDING; build, GPU regression and ordinary Scene visual acceptance NOT_RUN.
+One narrow follow-up: APPROVED_SHARED_COMMIT_SCOPED_VALIDATED / SHARED_APPLIED; owner build/native NOT_RUN.
+Root1e4600bc approved independent4d06d005, applied-xd6c6d96b; parent exact0f879f73 and single shared main postimage verified.
+Formal041094 Debug5targets, affectedCPU187, actualGPU18/18cases378checks and ordinary Idle/Attack root image review are scopedPASS.
+These are formal-context evidence reuse, not owner binary/runtime validation or final S4-M2 PASS.
 No broader domain extension or milestone promotion is authorized.
 
 ## Progress
@@ -71,21 +74,22 @@ Base kReady alone does not mean D3D PSO future ready; the virtual compilation-st
 - Integration requested an owned body plus review-only shared hook. Test/AnimationSkinningReadinessFixture.h now contains18 finite real GPU cases;
   own s4-skinning-readiness-main.patch supplies only shared main include, hidden-compat mode initialization and normal lifecycle/cleanup branch.
 - Existing shared Test/MotionVectorGpuAcceptance.cpp and Test/CMakeLists remain byte-identical; patch apply-check passed without applying it.
-- Actual validation is NOT_RUN. The fixture verifies native buffers/Graph dependencies and consumer binding snapshots, not ordinary Scene raster visibility.
+- At source checkpoint0f879f73, actual validation was NOT_RUN; formal scoped outcomes below supersede that historical preparation state.
+  The fixture verifies native buffers/Graph dependencies and consumer binding snapshots, not ordinary Scene raster visibility.
 - No intermediate build/native is allowed.
 
 ## Known follow-ups / blockers
 
-Integration must review/apply the shared GPU test hook through an independent shared-only source, then schedule one necessary affected batch.
-The owner does not directly edit that shared main or CMake.
+The shared GPU test hook is now approved/applied through its independent source. The owner did not directly edit shared main or CMake.
 Exact GPU execution/readback and fresh background ordinary Soldier Idle/different-pose visual verification remain required. Bind-pose visibility is insufficient.
 Shared architecture wording, if needed, remains Integration-owned; current rendering contract is history plus explicit separation of recording and completion.
 
 ## Outcomes / resume protocol
 
-Implementation source is ready for review; BUILD_NOT_RUN / GPU_NOT_RUN / VISUAL_NOT_RUN. S4-M2 gate stays NOT_PASS.
-On resume read AGENTS, this file and current progress; verify actual HEAD/index, only owned source/docs changes and unchanged managed presets/binaries/shared postimages.
-Do not repeat accepted M1/M2/M3 suites or apply combinedRoot source. Continue the approved test closure only, batch before the necessary wrapper build-debug.
+Implementation and shared hook are scoped-approved and applied. OWNER_BUILD_NOT_RUN / OWNER_GPU_NOT_RUN / OWNER_VISUAL_NOT_RUN.
+Actual formal041094 evidence is reused under committed1e4600bc approval; final S4-M2 is not declared PASS by this owner.
+On resume read AGENTS, this file and current progress; verify actual HEAD/index, approved shared mapping and unchanged managed presets/binaries/postimages.
+Hold implementation and resources. No owner rebuild/rerun is requested; any new validation needs a new Integration scope. Do not repeat M1/M2/M3 or apply combinedRoot source.
 
 
 ## Source-review followup / precise scheduling and capture boundaries
@@ -101,3 +105,23 @@ Do not repeat accepted M1/M2/M3 suites or apply combinedRoot source. Continue th
 - The fixture18case sequence includes both pre-Record and post-Record/pre-Execute genuine deferred-shader publications and checks the current selected VB,
   initialized position/normal/tangent uploads and consumer snapshot versions before the next Application frame. It then proves fresh GPU recovery.
 - The explicit65535-vertex GPU capacity check is before CreateEntry. Supporting larger jobs would require a separate dispatch change and is out of scope.
+
+
+## Formal scoped validation and shared application — current entry
+
+Origin4d06d00560aec4b8cac8090f89bc3e4f20f7cdf3 -> locald6c6d96b5ac1babe93d837dbcae8bd564a39c024 (-x),
+parent0f879f737569fd9604de59429da9dd5c25985c2d, tree2f58cbe404b063b1d9da1fb0d66a584e47444c3f.
+Only Test/MotionVectorGpuAcceptance.cpp changed; blob39102529de4dc200b20fd55fe9dd68cb568f3b5f,
+normalizedSHA2c247671c0ec741332c45531d3c3f0f02bed965e6062f48098f2e742bb82f8d5.
+Root1e4600bc review and R/s4-m2-combined-fixes-20261206-01/s2-gpu-hook-validation-addendum.json approve this exact origin.
+All three owned S2 source/fixture blobs and shared hook equal actual compiled04109434.
+Formal validation: necessary5target Debug91.719s/exit0; affected AnimationPreview CPU187/0; GPU18cases378checks/D3D0/naturalexit0/31.568s.
+Owner read the raw378-row CSV and final stdout; all PASS. Root ordinary-step30/46 PNGs independently reviewed, both Soldiers visible and punching pose changes;
+C/ordinary-skinning-repaired-02/independent-audit.json is reused, with110checks39calls. Owner made no fresh image/capture claim.
+Original runner outerexit1 (PASS_TRANSPORT_AND_BINDING string not literalPASS) and first01 wrong bool remain failed historical evidence.
+Pre-validation native/actual_CPU_GPU NOT_RUN fields nested inside old binary-context/release snapshots are preserved and explicitly superseded only in scope
+by final committed approval plus actual run receipts. They are not rewritten or taken as the current gate.
+Owner provenance-before/after under s4/skinning-gpu-hook-shared-20261206-01 bind approval/evidence hashes, -x mapping, exacttree/blob,
+unchanged other10current shared postimages, old7M3binaries, managed hashes and empty index. No new owner build/native or resource lock was started.
+Earlier source-preparation and proposed-shared-hook paragraphs above describe0f879f73 history; this section supersedes their pending status.
+Hold source, binaries, managed files and all failures. Integration owns Physics/remaining game gates; no final S4-M2 PASS follows from this scoped approval.
