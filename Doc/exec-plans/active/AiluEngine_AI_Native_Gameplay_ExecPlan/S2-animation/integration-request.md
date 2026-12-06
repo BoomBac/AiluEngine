@@ -798,3 +798,16 @@ Independent tiny-mesh palette/readback, pending-source retry, unrecorded-schedul
 Test ownership approval and then actual build/GPU/runtime verification remain pending. New code is NOT_COMPILED/NOT_RUN; formal551a visual FAIL is preserved.
 The selected GPU generation is reserved before Graph to retain Renderer/RT data flow, then only ready dispatch recording commits reusable output/input keys.
 This is not a GPU completion acknowledgement; a concrete need for actual shared packet-result acknowledgement must be raised as a separate IR.
+
+
+### Source-review followup ready; shared main patch for Integration only
+
+Owned Test/AnimationSkinningReadinessFixture.h is the real GPU body. Review-only s4-skinning-readiness-main.patch has3hunks for the existing shared main:
+include, kHiddenCompat initialization only for skinning_readiness, and the narrow mode/normal-cleanup branch. Existing Engine+d3d12 target needs no CMake delta.
+CLI remains MotionVectorGpuAcceptance project.ailuproject output_dir config.json skinning_readiness, launched by wrapper in background only.
+Both shared main and CMake are unchanged in this owner tree; git apply --check passed without application. Integration owns independent shared-only hook release.
+18 finite cases use native deferred HLSL shader/typed publication+restore, a real queue readiness gate, CPU/GPU transitions, unique unrecorded retry,
+independent native position/normal/tangent/history readback, double-view Graph dependencies, original source bytes and independent preview owner.
+Both selected-then-rejected boundaries verify initialized same-frame CPU output and consumer binding versions; graph recording is not GPU completion.
+Production late fallback uses existing Submit+WaitFor; immutable CPU-upload-stamped GPU targets are replaced only when needed within the existing owner.
+No test/private production API or global Shader binding mutation. Everything remains NOT_COMPILED/NOT_RUN until one root-approved affected batch.

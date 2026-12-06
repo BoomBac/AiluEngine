@@ -5,7 +5,9 @@
 Integration explicitly approved a source-only repair of owned SkinningSystem h/cpp after formal551a ordinary Soldier rendering remained invisible.
 Current state: SOURCE_READY / STATIC_REVIEW_PENDING; new build/native/GPU/visual NOT_RUN. See [s4-skinning-readiness-followup.md](s4-skinning-readiness-followup.md).
 Scope is readiness-first acquisition, scheduled-versus-reusable output and CPU/GPU producer/version separation; shared rendering layers remain read-only.
-The existing MotionVectorGpuAcceptance narrow mode/closure was proposed to Integration; Test/CMake edits await its ownership approval. No intermediate build/native.
+First owned-source checkpoint9aec7e9c is retained. Review followup adds current-frame completed CPU fallback and CPU-upload/GPU-output backing isolation.
+Owned AnimationSkinningReadinessFixture.h plus review-only main.patch provide18 real-GPU cases; shared main/CMake remain unchanged pending root application.
+No intermediate build/native. The old M3 binaries do not represent either new S4 material-slot code or this Skinning fix.
 All historical accepted M3 freezes and formal551a failures remain unchanged; current source is not represented by the frozen M3 binaries.
 
 ## Completed source application / Integration S4-M2 material-slot follow-up

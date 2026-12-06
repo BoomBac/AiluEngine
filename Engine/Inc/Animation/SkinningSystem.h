@@ -135,6 +135,7 @@ namespace Ailu::ECS
             u64 _next_skin_version = 0u;
             u64 _scheduled_skin_version = 0u;
             u64 _scheduled_frame = 0u;
+            bool _scheduled_use_previous = false;
             PoseHandle _gpu_pose_handle;
             u64 _gpu_pose_version = 0u;
             PoseHandle _scheduled_pose_handle;
@@ -152,6 +153,8 @@ namespace Ailu::ECS
         bool EnsureComputeShader();
         bool EnsureStructuredBuffers();
         void DiscardScheduledGpuOutputs();
+        void FallbackScheduledGpuOutputs();
+        void ImportSelectedOutputs(Render::RDG::RenderGraph &graph);
         [[nodiscard]] bool IsOutputSelected(const SkinCacheEntry &entry) const noexcept;
         SkinCacheEntry *FindEntry(SkinHandle handle);
         const SkinCacheEntry *FindEntry(SkinHandle handle) const;

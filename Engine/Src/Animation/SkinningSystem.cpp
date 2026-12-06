@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 namespace Ailu::ECS
 {
@@ -267,6 +268,10 @@ namespace Ailu::ECS
                 buffer = entry._position_buffer.get();
             else if (element._semantic == Render::EVertexSemantic::kTexcoord1)
                 buffer = use_previous ? entry._previous_position_buffer.get() : entry._position_buffer.get();
+            else if (element._semantic == Render::EVertexSemantic::kNormal)
+                buffer = entry._normal_buffer.get();
+            else if (element._semantic == Render::EVertexSemantic::kTangent)
+                buffer = entry._tangent_buffer.get();
             if (buffer != nullptr)
                 entry._vertex_buffer->SetGpuStream(buffer, entry._vertex_count * layout.GetStride(element.Stream),
                                                   element.Stream);
@@ -275,7 +280,8 @@ namespace Ailu::ECS
 
     SkinHandle SkinningSystem::Acquire(Render::SkeletonMesh *mesh, PoseHandle pose_handle, u32 entity)
     {
-        if (!_gpu_enabled || mesh == nullptr || !pose_handle.IsValid())
+        // CalculateDispatchNum currently accepts u16 task counts; do not allocate for an unsupported vertex count.
+        if (!_gpu_enabled || mesh == nullptr || !pose_handle.IsValid() || mesh->GetVertexCount() > (std::numeric_limits<u16>::max)())
             return {};
         const auto pose_it = _pose_offsets.find(pose_handle._id);
         const auto snapshot_it = _pose_snapshots.find(pose_handle._id);
@@ -315,14 +321,25 @@ namespace Ailu::ECS
             UpdatePositionStreams(*entry, false);
             return entry->_handle;
         }
-        // CalculateDispatchNum takes u16 task counts; reject an unrepresentable dispatch rather than truncate its vertices.
-        if (_recorded || _jobs.size() >= kMaxSkinningJobs || mesh->GetVertexCount() > (std::numeric_limits<u16>::max)())
+        if (_recorded || _jobs.size() >= kMaxSkinningJobs)
             return {};
-        auto *position_output = entry->_output_valid ? entry->_previous_position_buffer.get() : entry->_position_buffer.get();
-        if (!SkinOutputReady(position_output) || !SkinOutputReady(entry->_position_buffer.get()) ||
+        auto position_output = entry->_output_valid ? entry->_previous_position_buffer : entry->_position_buffer;
+        auto normal_output = entry->_normal_buffer;
+        auto tangent_output = entry->_tangent_buffer;
+        // Immutable CPU upload versions remain replayable by later draw/readback commands. Never GPU-write that backing.
+        const auto stage_gpu_output = [&](Ref<Render::GPUBuffer> &output, u32 element_size, const char *semantic)
+        {
+            if (output != nullptr && output->CurrentDataVersion().IsValid())
+                output = CreateOutputBuffer(entry->_vertex_count, element_size,
+                    std::format("{}_Skin{}_{}_{}", mesh->Name(), semantic, entry->_handle._id, entry->_next_skin_version + 1u));
+        };
+        stage_gpu_output(position_output, sizeof(Vector3f), "Position");
+        stage_gpu_output(normal_output, sizeof(Vector3f), "Normal");
+        stage_gpu_output(tangent_output, sizeof(Vector4f), "Tangent");
+        if (!SkinOutputReady(position_output.get()) || !SkinOutputReady(entry->_position_buffer.get()) ||
             !SkinOutputReady(entry->_previous_position_buffer.get()) ||
-            (entry->_normal_buffer != nullptr && !SkinOutputReady(entry->_normal_buffer.get())) ||
-            (entry->_tangent_buffer != nullptr && !SkinOutputReady(entry->_tangent_buffer.get())))
+            (normal_output != nullptr && !SkinOutputReady(normal_output.get())) ||
+            (tangent_output != nullptr && !SkinOutputReady(tangent_output.get())))
             return {};
 
         SkinningJobData job;
@@ -332,10 +349,10 @@ namespace Ailu::ECS
         job._bone_index_srv = static_cast<u32>(bone_index_srv);
         job._bone_weight_srv = static_cast<u32>(bone_weight_srv);
         job._position_uav = static_cast<u32>(position_output->GetBindlessUAVIndex());
-        job._normal_uav = entry->_normal_buffer != nullptr ?
-            static_cast<u32>(entry->_normal_buffer->GetBindlessUAVIndex()) : Render::RenderConstants::kInvalidBindlessHandle;
-        job._tangent_uav = entry->_tangent_buffer != nullptr ?
-            static_cast<u32>(entry->_tangent_buffer->GetBindlessUAVIndex()) : Render::RenderConstants::kInvalidBindlessHandle;
+        job._normal_uav = normal_output != nullptr ?
+            static_cast<u32>(normal_output->GetBindlessUAVIndex()) : Render::RenderConstants::kInvalidBindlessHandle;
+        job._tangent_uav = tangent_output != nullptr ?
+            static_cast<u32>(tangent_output->GetBindlessUAVIndex()) : Render::RenderConstants::kInvalidBindlessHandle;
         job._palette_offset = pose_it->second;
         job._vertex_count = mesh->GetVertexCount();
         job._vertex_offset = 0u;
@@ -344,15 +361,23 @@ namespace Ailu::ECS
 
         const bool use_previous = entry->_output_valid && entry->_last_used_frame + 1u == _frame_index;
         if (entry->_output_valid)
+        {
+            entry->_previous_position_buffer = std::move(position_output);
             std::swap(entry->_position_buffer, entry->_previous_position_buffer);
+        }
+        else
+            entry->_position_buffer = std::move(position_output);
+        entry->_normal_buffer = std::move(normal_output);
+        entry->_tangent_buffer = std::move(tangent_output);
         UpdatePositionStreams(*entry, use_previous);
         entry->_last_used_frame = _frame_index;
         _entity_handles[entity] = entry->_handle;
         entry->_output_valid = false;
         entry->_scheduled_frame = _frame_index;
+        entry->_scheduled_use_previous = use_previous;
         entry->_scheduled_pose_handle = pose_handle;
         entry->_scheduled_pose_version = pose_version;
-        // Reserve a unique selection generation. A rejected recording never commits it or reuses it on retry.
+        // Reserve a unique selection generation; only ready GPU recording or initialized CPU fallback can commit it.
         entry->_scheduled_skin_version = ++entry->_next_skin_version;
         return entry->_handle;
     }
@@ -410,6 +435,45 @@ namespace Ailu::ECS
         }
     }
 
+    void SkinningSystem::FallbackScheduledGpuOutputs()
+    {
+        for (const SkinHandle handle : _job_handles)
+        {
+            auto *entry = FindEntry(handle);
+            if (entry == nullptr || entry->_scheduled_frame != _frame_index)
+                continue;
+            const auto pose = _pose_snapshots.find(entry->_scheduled_pose_handle._id);
+            if (pose == _pose_snapshots.end())
+                throw std::logic_error("Scheduled skinning output lost its owned pose snapshot");
+            const u64 selected_version = entry->_scheduled_skin_version;
+            const bool use_previous = entry->_scheduled_use_previous;
+            entry->_scheduled_frame = 0u;
+            Submit(static_cast<Render::SkeletonMesh *>(entry->_mesh), pose->second, kDefaultVerticesPerTask,
+                   _handles.at(handle._id)._entity_id);
+            // Publish the intended pose into the same selected backing before later Draw/BuildAS commands capture their versions.
+            entry->_scheduled_skin_version = selected_version;
+            UpdatePositionStreams(*entry, use_previous);
+        }
+        WaitFor();
+    }
+
+    void SkinningSystem::ImportSelectedOutputs(Render::RDG::RenderGraph &graph)
+    {
+        for (const auto &[entity, handle] : _entity_handles)
+        {
+            (void)entity;
+            const auto *entry = FindEntry(handle);
+            if (entry == nullptr || !IsOutputSelected(*entry))
+                continue;
+            _output_handles.emplace_back(graph.Import(entry->_position_buffer.get()));
+            _output_handles.emplace_back(graph.Import(entry->_previous_position_buffer.get()));
+            if (entry->_normal_buffer != nullptr)
+                _output_handles.emplace_back(graph.Import(entry->_normal_buffer.get()));
+            if (entry->_tangent_buffer != nullptr)
+                _output_handles.emplace_back(graph.Import(entry->_tangent_buffer.get()));
+        }
+    }
+
     bool SkinningSystem::IsOutputSelected(const SkinCacheEntry &entry) const noexcept
     {
         return entry._last_used_frame == _frame_index && (entry._output_valid || (entry._scheduled_frame != 0u && entry._scheduled_frame == _frame_index));
@@ -435,25 +499,14 @@ namespace Ailu::ECS
         _output_handles.clear();
         if (!_gpu_enabled || _recorded || _jobs.empty())
         {
-            for (const auto &[entity, handle] : _entity_handles)
-            {
-                (void)entity;
-                const auto *entry = FindEntry(handle);
-                if (entry == nullptr || !IsOutputSelected(*entry))
-                    continue;
-                if (entry->_position_buffer != nullptr)
-                    _output_handles.emplace_back(graph.Import(entry->_position_buffer.get()));
-                _output_handles.emplace_back(graph.Import(entry->_previous_position_buffer.get()));
-                if (entry->_normal_buffer != nullptr)
-                    _output_handles.emplace_back(graph.Import(entry->_normal_buffer.get()));
-                if (entry->_tangent_buffer != nullptr)
-                    _output_handles.emplace_back(graph.Import(entry->_tangent_buffer.get()));
-            }
+            ImportSelectedOutputs(graph);
             return;
         }
         if (!EnsureComputeShader() || !EnsureStructuredBuffers() || _palette_data.empty())
         {
-            DiscardScheduledGpuOutputs();
+            FallbackScheduledGpuOutputs();
+            ImportSelectedOutputs(graph);
+            _recorded = true;
             return;
         }
         // Reused and CPU-produced outputs still need imports in every view graph, even when no job writes them.
@@ -516,17 +569,23 @@ namespace Ailu::ECS
                           (void)render_data;
                           if (!EnsureComputeShader())
                           {
-                              DiscardScheduledGpuOutputs();
+                              FallbackScheduledGpuOutputs();
                               return;
                           }
-                          _compute_shader->SetBuffer("_bone_palette", _palette_buffer.get());
-                          _compute_shader->SetBuffer("_skinning_jobs", _job_buffer.get());
+                          // The pass owns command-local overrides; it never mutates the shared ComputeShader bindings.
+                          HashMap<Render::ShaderPropertyId, Render::CommandResourceBinding> resources;
+                          resources[Render::ShaderPropertyRegistry::Get().Intern("_bone_palette")] =
+                              {_palette_buffer.get(), Render::EBindResDescType::kBuffer, {}};
+                          resources[Render::ShaderPropertyRegistry::Get().Intern("_skinning_jobs")] =
+                              {_job_buffer.get(), Render::EBindResDescType::kBuffer, {}};
+                          cmd->SetGlobalBuffer("_bone_palette", _palette_buffer.get());
+                          cmd->SetGlobalBuffer("_skinning_jobs", _job_buffer.get());
                           Render::ComputeDispatchSnapshot readiness;
-                          _compute_shader->CaptureDispatchState(_kernel, readiness);
+                          _compute_shader->CaptureDispatchState(_kernel, readiness, &resources);
                           if (!readiness._is_ready)
                           {
-                              DiscardScheduledGpuOutputs();
-                              LOG_WARNING("Compute skinning deferred unavailable dispatch snapshot; same-pose outputs remain retryable");
+                              FallbackScheduledGpuOutputs();
+                              LOG_WARNING("Compute skinning used completed CPU fallback for an unavailable dispatch snapshot");
                               return;
                           }
                           const u32 max_vertices = std::max_element(_jobs.begin(), _jobs.end(),
