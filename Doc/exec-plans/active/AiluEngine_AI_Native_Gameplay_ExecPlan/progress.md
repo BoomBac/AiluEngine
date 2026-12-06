@@ -40,6 +40,17 @@ Player01 creation readiness FAIL and02 pointer-message FAIL remain: the final ga
 public HUD initial/return focus; actual successful Player input is keyboard, not a fabricated pointer receipt. Details and source-hash chain are in
 [integration repairs](integration-reviews/S4-M2-content-repairs.md); [earlier checkpoints](integration-reviews/S4-M2-before-final-runtime.md) remain historical.
 
+## Local main integration · 2026-12-06 HKT
+
+User explicitly requested merge to main. Local master fast-forwarded from974fa4a2fed7ed33bf9318813ef369d72138f5bf to the accepted
+Integration delivery1d3182cb67c8e2d9f08fadc7ee3e4f47eafa562f. The following main-only documentation records the action; it adds no production code.
+All40preexisting tracked dirty paths remain unstaged. Five overlapping paths were three-way reconciled; the sole conflict was asset.create VFX
+parameter description, preserving the existing default-template text alongside incoming animation kinds/body. Other68original files are byte-identical.
+33old untracked AI Native plan files are preserved in the artifact archive; their paths now contain the formally tracked current plan. Other33untracked
+files remain in place. No preexisting main work was committed. See [main merge review](integration-reviews/MAIN-MERGE-20261206.md).
+No push, stash/reset/clean, submodule/SDK mutation or worktree removal. No new build/native run: committed gameplay code is identical to the validated
+Integration delivery; the main checkout's unrelated unstaged combination is not covered by that runtime result. SDK acceptance scope remains private dfcf.
+
 ## Progress / Gates
 
 | Gate | Current state | Actual checkpoint / evidence |
@@ -69,7 +80,7 @@ No further build/native run is required without a relevant source/dependency cha
 managed presets and approved UI glue remain. Keep this plan active until maintainer confirms archival, as m5 requires; do not remove worktrees.
 The private validation tree is reconciled to the formal delivery tree; its extra validation commits are not substituted for formal branch integration.
 Final artifact receipt: F:/AiluEngine/TestArtifacts/AI-Native-Gameplay/integration/s4-m2-final-review-20261206-01/receipt.json;
-delivery-addendum.json records the final documentation commit and live five-tree/resource freeze. No push or main-checkout merge was performed.
+delivery-addendum.json records the final documentation commit and live five-tree/resource freeze before the later user-authorized local main merge above. No push was performed.
 
 ### Historical initial-resume snapshot (superseded)
 
