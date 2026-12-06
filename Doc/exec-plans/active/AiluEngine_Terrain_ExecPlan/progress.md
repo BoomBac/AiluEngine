@@ -5,7 +5,7 @@
 ## Current Milestone
 
 - **M3 — Terrain Authoring & Editor**：**PASS / STOP M3**。2026-12-05用户明确仅授权M3，全部本阶段验收完成后STOP，不进入M4。
-- M3实际起点：`b5015f83f45f7d05c1cff4a882cafb5b17597fb1`；接受的本地检查点见 `git log -1` 与 F 根 `m3-final-acceptance.json`。
+- M3实际起点：`b5015f83f45f7d05c1cff4a882cafb5b17597fb1`；接受源码检查点：`bd068a1c715a356d251d71c8493dbb49b70a3a21`，与F根 `m3-final-acceptance.json` 一致。后续文档提交不改变该验收身份。
 - M2源码检查点：`dbd8130930e87b7ce971f1eee41a56a5da22db0b`；交接与续接指令见[HANDOFF.md](HANDOFF.md)、[RESUME_PROMPT.md](RESUME_PROMPT.md)。
 - M1接受代码检查点：`b75e6844255aa9ec9e32dc47fcca3fbb9276faa6`；初始仅两个本地隔离preset dirty/untracked，无生产源码漂移。
 - M2证据/构建/二进制：`F:/AiluEngine/TestArtifacts/Terrain/M2/20261205-01/`，原M1证据与封存二进制不覆盖。
@@ -288,4 +288,11 @@ M4至M6未开始，没有MCP Terrain写操作、GI/RT几何或性能收益声明
 - 最终Engine80485d55…6c972、Editor070a3c77…e2c85、suite c2805458…fcf74；focused87 PASS。CPU91/Loader1232/Residency182/Foundation105保持Engine30615210实际身份，GPU4175保持e4fb6ac6身份，不冒充final20全重跑。
 - 插件真实源root恢复，20个原始tracked SHA256一致；仅移除临时junction及空备份目录，不触及F目标/M2封存。所有owned运行与子任务结束，之后无构建/运行。
 - sealed-final-04含1611production inputs、4份theme/style与准确pair/suite，最终漂移0；手写staged diff-check PASS，正常AHT #endif尾空格按已知格式边界保留。CMakePresets modified与CMakeUserPresets untracked保持本地、不提交。
-- 最终本地checkpoint及accepted_commit见F根m3-final-acceptance.json与git log -1。整体计划仍active；M4–M6 NOT_STARTED。本轮STOP M3，无push。
+- M3接受源码checkpoint为bd068a1c715a356d251d71c8493dbb49b70a3a21，与F根m3-final-acceptance.json一致；git log -1可为后续文档提交。整体计划仍active；M4–M6 NOT_STARTED。本轮STOP M3，无push。
+
+### M3 handoff documentation cleanup — 2026-12-06
+
+- 本轮仅整理HANDOFF/RESUME_PROMPT与状态入口，未修改实现、未构建或启动Editor/Player，也未开始M4。
+- 核对实际HEAD起于M3源码检查点bd068a1c，M3 accepted_commit一致；两个本地隔离preset仍为modified/untracked，AHT/plugin bin仍指向M3 F根。
+- 明确区分接受源码检查点、后续documentation-only HEAD、封存二进制的starting HEAD+dirty身份；不修改M3封存receipt或重写旧证据。
+- 续接词提供只读核对及明确授权M4两段；M4模板包含fresh F根、canonical plugin布局/恢复、既有算法/Undo/权限复用与完整验收后STOP边界。保存模板本身不授权执行。

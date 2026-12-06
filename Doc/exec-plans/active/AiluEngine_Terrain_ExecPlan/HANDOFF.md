@@ -9,7 +9,9 @@ M4–M6 NOT_STARTED；未新增Terrain MCP写方法、未同步streaming新提�
 
 - 独立工作树 `C:/Users/BoomBac/.codex/worktrees/terrain-m1/AiluEngine`，分支 `codex/terrain-m1`。
 - 从实际 `b5015f83f45f7d05c1cff4a882cafb5b17597fb1`推进，保留M2后文档提交；M2源码 `dbd8130930e87b7ce971f1eee41a56a5da22db0b`仍为祖先。
-- 当前本地检查点以 `git log -1` 和 `F:/AiluEngine/TestArtifacts/Terrain/M3/20261205-01/m3-final-acceptance.json` 的 accepted_commit 为准。
+- **M3接受源码检查点：`bd068a1c715a356d251d71c8493dbb49b70a3a21`**，与 `F:/AiluEngine/TestArtifacts/Terrain/M3/20261205-01/m3-final-acceptance.json` 的 accepted_commit 一致。
+- 实际HEAD允许包含该检查点之后的documentation-only提交；继续以实际HEAD为准，不能reset到源码检查点丢交接文档。`git log -1`只表示最新提交，不自动等于验收源码身份。
+- 交接整理前已核对仅CMakePresets.json modified与CMakeUserPresets.json untracked；本轮只改交接/状态文档，不修改实现、不重新编译或启动程序。
 - 本轮唯一产物根 `F:/AiluEngine/TestArtifacts/Terrain/M3/20261205-01/`，M2全部封存文件保持原位。旧M2 HANDOFF精确备份在该根baseline/HANDOFF-M2-original.md，历史提交也保留。
 
 ## Architecture Constraints / Target Outcome
@@ -55,7 +57,11 @@ AHT bin及plugin bin junction保留M3输出指向。临时完整plugin根junctio
 
 ## Resume Protocol
 
+先按意图选择 [RESUME_PROMPT.md](RESUME_PROMPT.md)：第一段仅核对状态；第二段只有用户明确发送/确认用于执行时才授权M4。写下模板本身不启动M4。
+
 1. 当前只核对交接则读本文件/README/progress/m3-validation及actual HEAD/status，保留本地presets和F根证据；不要再启动编译或程序。
 2. **STOP M3**，M4需新用户授权。不要reset丢文档或自动同步streaming。
-3. 获新阶段授权后先新建fresh F阶段根，迁移全部输出/TEMP/TMP/AHT/plugin，保全M3所有封存；核对真实ownership/dirty和canonical runtime布局后才build/run。
-4. 只读README/progress及获授权当前milestone；相关architecture按index加载。未经新授权不读取/实现后续阶段。
+3. 获M4授权后，当前文件为 `m4-ai-authoring.md`；先读该文件和architecture index相关条目，以源码/既有Automation Registry为准，不从旧聊天猜API。
+4. 首次配置/构建/运行前先新建 `F:/AiluEngine/TestArtifacts/Terrain/M4/<fresh-run>/`，迁移build/binaries/player/install、TEMP/TMP与AHT/plugin输出，保全M3所有封存；核对真实ownership/dirty和canonical runtime布局。presets保留本地，仅迁移隔离路径，不提交或覆盖原有其他配置。
+5. 只加载README/progress/获授权当前milestone；未经授权不实现M4–M6。获M4授权也只做M4，完成完整验收、文档、diff及本地检查点后STOP，不进入M5、不push。
+6. 在首次build前确认无owned Editor占用共享source-side plugin输出；冻结exe不意味着可以并行重链接插件。所有测试产物只写新阶段F根。
