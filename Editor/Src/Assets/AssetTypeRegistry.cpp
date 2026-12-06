@@ -98,6 +98,11 @@ namespace Ailu
             RegisterPreview(Render::Texture2D::StaticType(), GetTexturePreview);
             RegisterPreview(Render::Material::StaticType(), GenerateMaterialPreview);
 
+            RegisterCreator({"New Terrain", "Create Terrain Asset", "NewTerrain", "Terrain already exists.", ".alasset", nullptr,
+                [](const fs::path &directory, Vector2f position, std::function<void()> on_created)
+                {
+                    ShowCreateTerrainDialog(position, directory, std::move(on_created));
+                }});
             RegisterCreator({
                 "New Scene", "Create Scene", "NewScene", "Scene already exists.", ".almap",
                 [](const fs::path &directory, const String &name) { return CreateSceneAsset(directory, name); },

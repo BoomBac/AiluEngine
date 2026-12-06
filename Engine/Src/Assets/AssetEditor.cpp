@@ -1304,6 +1304,18 @@ namespace Ailu
         return session;
     }
 
+    bool AssetEditor::DiscardChanges(const AssetEditSession &session, String &error)
+    {
+        _system.RequireOwner();
+        const auto ticket = _system._loader->RequestDiscard(session);
+        auto status = _system._loader->Query(ticket);
+        if (!status.IsTerminal())
+            status = _system._loader->Wait(ticket);
+        _system._loader->Release(ticket);
+        error = status._error;
+        return status._state == EAssetRequestState::kReady;
+    }
+
     bool AssetEditor::PublishEditedAsset(const Guid &guid, Ref<Object> object, u64 expected_revision, u64 expected_snapshot_revision,
                                          String &error, const Vector<AssetDependency> &dependencies, AssetEditPublication *publication)
     {

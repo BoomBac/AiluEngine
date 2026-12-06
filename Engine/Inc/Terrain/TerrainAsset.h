@@ -29,6 +29,7 @@ namespace Ailu
         Vector<f32> _heights;
         Vector<TerrainLayer> _layers;
         Vector<u8> _weights;
+        String _recipe_json; // Optional bounded authoring metadata. Runtime consumes only baked arrays; excluded from baked content hash.
         String _import_source;
         String _import_encoding;
         f32 _import_min_height = 0.0f;

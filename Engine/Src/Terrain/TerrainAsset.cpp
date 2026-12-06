@@ -105,6 +105,10 @@ namespace Ailu
         {
             return Fail(error, "import: invalid source length, encoding or range");
         }
+        if (data._recipe_json.size() > 32ull * 1024ull * 1024ull)
+        {
+            return Fail(error, "recipe: metadata exceeds 32 MiB");
+        }
         u64 source_bytes = height_count * sizeof(f32) + weight_bytes;
         source_bytes += data._import_source.size() + data._import_encoding.size();
         for (size_t index = 0u; index < data._layers.size(); ++index)
@@ -280,6 +284,7 @@ namespace Ailu
         candidate._height_resolution = data._height_resolution;
         candidate._weight_resolution = data._weight_resolution;
         candidate._layers = data._layers;
+        candidate._recipe_json = data._recipe_json;
         candidate._import_source = data._import_source;
         candidate._import_encoding = data._import_encoding;
         candidate._import_min_height = data._import_min_height;
@@ -395,6 +400,7 @@ namespace Ailu
         usage.AddVector(_data._layers);
         usage.AddString(_data._import_source);
         usage.AddString(_data._import_encoding);
+        usage.AddString(_data._recipe_json);
         for (const auto &layer : _data._layers)
         {
             usage.AddString(layer._name);

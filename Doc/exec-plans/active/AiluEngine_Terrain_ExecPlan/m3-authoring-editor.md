@@ -1,5 +1,7 @@
 # M3 — Terrain Authoring & Editor
 
+> 2026-12-06：PASS / STOP。逐项证据见 [m3-validation.md](m3-validation.md)，本地检查点见 HANDOFF 与 F 根 m3-final-acceptance.json。
+
 ## Purpose / Scope
 
 在人和 Agent 共用的纯算法层实现区域操作、材质权重、可重放操作记录和版本提交。首先实现 API/数值测试，再接入现有 Editor Undo 与原生 Terrain 工具。此阶段无需 MCP、Scatter、Spline 或 GPU erosion；M4 直接复用本阶段的 command/preview 核心，不复制算法。地形编辑仅 edit mode；Play mode 使用已发布 baked data。
@@ -83,4 +85,4 @@ PaintByRule 首版选一种简单策略并固定：规则按声明顺序处理�
 | M3-A7 | Editor native | Light/Dark 实际输入完成创建、至少一次 sculpt、paint、Undo/Redo、保存重开；共享资产提示及 Make Unique 验证；Esc/scene switch/Play 退出编辑；观察截图与数值，不只是 mock UI |
 | M3-A8 | build/regression | 集中 Debug build，M1/M2 关键 smoke + 本阶段 CPU/editor smoke；Engine 无 Editor 依赖、无新增平行 Undo；检查真实新增文件规模 |
 
-将操作版本/weight math/ownership 更新到 terrain architecture；记录界面截图、数值 hash、undo memory budget。通过后进入 M4。
+将操作版本/weight math/ownership 更新到 terrain architecture；记录界面截图、数值 hash、undo memory budget。本轮仅授权 M3：通过后建立本地检查点并 STOP M3，不进入 M4，不推送。

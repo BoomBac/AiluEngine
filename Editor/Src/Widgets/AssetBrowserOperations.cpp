@@ -1,4 +1,6 @@
 #include "Widgets/AssetBrowserOperations.h"
+#include "Terrain/TerrainAsset.h"
+#include "Inspector/ComponentEditorHelpers.h"
 
 #include "Assets/AssetDatabase.h"
 #include "Widgets/AssetBrowserContent.h"
@@ -320,6 +322,58 @@ namespace Ailu
                                       });
         }
 
+        void ShowCreateTerrainDialog(Vector2f popup_pos, const fs::path &target_directory, std::function<void()> on_created)
+        {
+            struct Creation
+            {
+                String _name = "NewTerrain";
+                u32 _resolution = 1025u;
+                f32 _width = 1024.0f;
+                f32 _depth = 1024.0f;
+            };
+            auto values = std::make_shared<Creation>();
+            EditorPopup::ShowDialogAt(popup_pos, "Terrain.Create", "Create Terrain Asset", {400.0f, 240.0f},
+                [values](UI::VerticalBox *content, UI::Text *)
+                {
+                    AddTextInputRow(content, "Name", values->_name, [values](const String &value) { values->_name = value; })->Name("Terrain.Create.Name");
+                    auto *resolution = AddDropdownRow(content, "Resolution", {"129", "257", "513", "1025", "2049"});
+                    resolution->Name("Terrain.Create.Resolution");
+                    resolution->SetSelectedIndex(3, false);
+                    resolution->_on_selected_changed += [values](i32 index)
+                    {
+                        constexpr u32 kResolutions[]{129u, 257u, 513u, 1025u, 2049u};
+                        if (index >= 0 && index < 5)
+                            values->_resolution = kResolutions[index];
+                    };
+                    AddFloatInputRow(content, "Width (m)", "1024", [values](f32 value) { values->_width = value; })->Name("Terrain.Create.Width");
+                    AddFloatInputRow(content, "Depth (m)", "1024", [values](f32 value) { values->_depth = value; })->Name("Terrain.Create.Depth");
+                    ApplyEditorPropertyStyles(content);
+                },
+                {{"Create", [values, target_directory, on_created]() -> std::optional<String>
+                    {
+                        const String name = TrimNameCopy(values->_name);
+                        if (const auto error = ValidateEntryName(name))
+                            return error;
+                        AssetBrowserContent content;
+                        const String uri = AppendChildAssetPath(content.GetAssetDirectory(target_directory), name + ".alasset");
+                        if (ResourceMgr::Get().Database().Find(uri))
+                            return "Asset already exists";
+                        TerrainData data;
+                        String error;
+                        if (!CreateFlatTerrain({values->_resolution, values->_resolution}, {values->_width, values->_depth}, 0.0f, data, &error))
+                            return error;
+                        auto terrain = MakeRef<TerrainAsset>(name);
+                        if (!terrain->SetData(std::move(data), &error))
+                            return error;
+                        const auto result = ResourceMgr::Get().Authoring().CreateAndSave(uri, terrain, false);
+                        if (!result)
+                            return result._message;
+                        if (on_created)
+                            on_created();
+                        return std::nullopt;
+                    }},
+                 {"Cancel", []() -> std::optional<String> { return std::nullopt; }}});
+        }
         bool CreateSceneAsset(const fs::path &directory, const String &name)
         {
             const String trimmed_name = TrimNameCopy(name);

@@ -46,6 +46,8 @@ namespace Ailu
         APROPERTY()
         Vector<TerrainLayerDocument> _layers;
         APROPERTY()
+        String _recipe_json;
+        APROPERTY()
         String _import_source;
         APROPERTY()
         String _import_encoding;

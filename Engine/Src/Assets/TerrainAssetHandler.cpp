@@ -35,6 +35,7 @@ namespace Ailu
             data._size = document._size;
             data._height_resolution = document._height_resolution;
             data._weight_resolution = document._weight_resolution;
+            data._recipe_json = document._recipe_json;
             data._import_source = document._import_source;
             data._import_encoding = document._import_encoding;
             data._import_min_height = document._import_min_height;
@@ -121,12 +122,12 @@ namespace Ailu
     Ref<AssetPreparedData> TerrainAssetHandler::Prepare(const AssetPrepareContext &context)
     {
         auto prepared = MakeRef<TerrainPreparedData>();
-        constexpr u64 kMaxTerrainMetadataBytes = 1024u * 1024u;
+        constexpr u64 kMaxTerrainMetadataBytes = 64ull * 1024ull * 1024ull;
         std::error_code file_error;
         if (context._document_text.size() > kMaxTerrainMetadataBytes ||
             (context._document_text.empty() && std::filesystem::file_size(context._system_path, file_error) > kMaxTerrainMetadataBytes) || file_error)
         {
-            prepared->_error = "Terrain metadata is missing or exceeds 1 MiB";
+            prepared->_error = "Terrain metadata is missing or exceeds 64 MiB";
             return prepared;
         }
         const auto base = IAssetHandler::Prepare(context);
@@ -231,6 +232,7 @@ namespace Ailu
         document._size = data._size;
         document._height_resolution = data._height_resolution;
         document._weight_resolution = data._weight_resolution;
+        document._recipe_json = data._recipe_json;
         document._import_source = data._import_source;
         document._import_encoding = data._import_encoding;
         document._import_min_height = data._import_min_height;
@@ -248,8 +250,8 @@ namespace Ailu
         result._source_reference = payload_uri;
         result._dependency_state = EAssetDependencyState::kComplete;
         result._native_sidecars.push_back({payload_uri, std::move(payload)});
-        if (result._document.empty() || result._document.size() > 1024u * 1024u)
-            result._error = "Terrain metadata serialization failed or exceeds 1 MiB";
+        if (result._document.empty() || result._document.size() > 64ull * 1024ull * 1024ull)
+            result._error = "Terrain metadata serialization failed or exceeds 64 MiB";
         return result;
     }
 }

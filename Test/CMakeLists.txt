@@ -2073,3 +2073,40 @@ endforeach()
 add_custom_target(terrain_m2_acceptance_targets DEPENDS AiluBuild TerrainLodSmoke TerrainPhysicsSmoke TerrainFixtureTool TerrainRenderSmoke
     TerrainQuerySmoke TerrainFoundationSmoke AssetReferencesSmoke SceneAssetSeparationSmoke Physics3DWorldSmoke
     Physics3DSceneSmoke Physics3DSerializationSmoke Physics3DRetirementSmoke RenderPathContractSmoke PackageVerificationSmoke)
+
+# Terrain M3: pure CPU operations, real managed commands and a focused native derived-version mode.
+add_executable(TerrainAuthoringSmoke EXCLUDE_FROM_ALL TerrainAuthoringSmoke.cpp)
+add_executable(TerrainEditSmoke EXCLUDE_FROM_ALL TerrainEditSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp")
+get_target_property(terrain_edit_sources VfxAuthoringSmoke SOURCES)
+list(FILTER terrain_edit_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
+target_sources(TerrainEditSmoke PRIVATE ${terrain_edit_sources})
+foreach(target IN ITEMS TerrainAuthoringSmoke TerrainEditSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_custom_target(terrain_m3_acceptance_targets DEPENDS TerrainAuthoringSmoke TerrainEditSmoke TerrainRenderSmoke TerrainFixtureTool
+    TerrainQuerySmoke TerrainPhysicsSmoke TerrainFoundationSmoke AssetReferencesSmoke)
+
+# M3 native Create menus must route above underlying Dock drag/resize zones.
+add_executable(TerrainPopupRoutingSmoke EXCLUDE_FROM_ALL TerrainPopupRoutingSmoke.cpp)
+ailu_configure_test_target(TerrainPopupRoutingSmoke)
+add_custom_command(TARGET TerrainPopupRoutingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TerrainPopupRoutingSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:TerrainPopupRoutingSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(terrain_m3_acceptance_targets TerrainPopupRoutingSmoke)

@@ -5,7 +5,7 @@
 Terrain separates immutable CPU assets and scene configuration from renderer-owned raster resources and physics-owned static collision.
 This document describes the implemented source contract. Compilation, native checks, image analysis and stage acceptance are separate evidence in
 `Doc/exec-plans/active/AiluEngine_Terrain_ExecPlan/progress.md`; the presence of the M2 paths below does not establish their runtime acceptance.
-Editing tools, Terrain Automation operations and GPU patch selection remain outside the current implementation.
+Terrain authoring uses the pure CPU operations and Editor sessions below. Terrain Automation write operations and GPU patch selection remain outside the current implementation.
 
 ## Canonical data and ownership
 
@@ -109,3 +109,62 @@ actual per-instance states; recording/capture transport alone does not establish
 - `Engine/Src/Render/SceneRenderPreparation.cpp`, `Engine/Src/Physics/3D/TerrainPhysicsShape.cpp`, `Engine/Src/Physics/3D/Physics3DSystem.cpp`
 - `Engine/Src/BuildPipeline/BuildAssetGraph.cpp`, `Engine/Src/BuildPipeline/PackageVerification.cpp`
 - `Test/TerrainQuerySmoke.cpp`, `Test/TerrainFoundationSmoke.cpp`, `Test/TerrainLodSmoke.cpp`, `Test/TerrainPhysicsSmoke.cpp`, `Test/TerrainRenderSmoke.cpp`
+
+## Authoring operations and replay (algorithm version 1)
+
+`TerrainAuthoring` is an Engine CPU module with no Scene mutation, IO, RHI, Jolt or Editor dependency. Operations consume validated immutable source data and
+produce a private candidate. A failed batch preserves its caller output/result. Stable nonempty operation GUIDs, finite parameters, operation count, lattice
+footprint and working-memory budgets are checked before applying the ordered batch. Each operation reads the complete preceding result; Smooth freezes its
+input for each iteration instead of reading partially written scanlines. The current defaults are 4096 operations, 64 Mi lattice visits and 256 MiB working
+memory. Large recipes can be rejected before publication; these limits are not a promise to edit every supported asset with every tool at once.
+
+Regions use terrain-local XZ meters: all, circle, rectangle (positive rotation turns +X toward +Z), and a simple polygon with either winding, at most 256 vertices,
+no self-intersection or overlapping adjacent edges. Interior/boundary coverage is one; outside coverage is `1-smoothstep(0,falloff,distance)` with falloff in
+meters. Zero falloff is a hard boundary. Zero-radius circles and rectangles with a zero axis are empty editing regions. Clipped/outside regions return no change.
+Only the region AABB is visited for writes; dirty height/weight rectangles use half-open sample/texel coordinates. Dirty tiles include both sides of shared samples.
+
+SetHeight/Flatten use absolute meters with `lerp(old,target,coverage*strength)`; AddHeight uses signed meters. Smooth v1 is a separable box filter using ceil of
+meter radius per sample axis, clamped boundary neighborhoods and frozen iteration input. Noise v1 is normalized signed value-fBm with a fixed integer hash,
+seed/offset and bounded octave/lacunarity/persistence parameters; it uses no global RNG, clock or thread scheduling state. Stamp owns a bounded immutable
+row-major patch with validated content hash, bilinear clamp sampling, meter-sized rotated placement and add/replace modes. No algorithm opens the provenance URI.
+
+PaintLayer lerps toward the chosen stable layer GUID; choosing the base layer erases. PaintByRule samples the M1 triangle surface at cell centers and applies
+height/slope-degree masks in declaration order; later rules have priority through successive lerps. Feather extends outside inclusive intervals. Optional
+reset-to-base is regional and strength weighted. Quantization floors normalized weights to 255 and distributes the remainder by descending fractional part,
+using stable layer-index ties. Active channels sum exactly to 255, inactive channels stay zero; zero-sum input is rejected.
+
+`TerrainRecipe` embeds the immutable base and Stamp inputs and their hashes, stable ordered enabled operations, schema/algorithm versions and baked content hash.
+Every replay starts from that base. Baked height/weights/layers remain the sole runtime authority; loading never replays a recipe. The optional `_recipe_json`
+manifest field is authoring metadata (32 MiB bounded JSON, UTF8 and depth checked); legacy documents default empty. The surrounding Terrain manifest is bounded
+at 64 MiB including escaping. The existing native payload/version stays unchanged. Save commits baked sidecar identity and Recipe in the same manifest transaction;
+no cross-asset disk atomicity is claimed. A stale baked hash or malformed/missing embedded input fails explicitly; reset/rebase is an explicit Editor action.
+`TerrainContentHash` covers layout, layers, heights and weights, excluding authoring metadata and import provenance. CPU payload telemetry counts recipe characters.
+
+## Editor ownership, publication and Undo
+
+`TerrainEditSession` is owned by the Editor editing context, on the asset owner/main thread. It retains the base GUID, handle/generation, edit revision, exact
+snapshot revision, immutable snapshot and private candidate. SceneView records bounded fixed-world-spacing stroke operations; mouse-up applies one batch and
+commits one command through the existing `EditorCommandManager`. Preview never publishes or rebuilds Jolt collision. Esc, capture loss, asset/entity/scene
+changes, close and entering Play cancel uncommitted input. SceneView uses TerrainQuery plus the existing depth-tested GPU picking result; an occlusion gap breaks
+the sampling path instead of connecting a stroke across hidden geometry. Noise, Stamp and rules use the parameter panel. Game/Play views never write terrain.
+
+`TerrainEditCommand` uses `AssetEditor::PublishEditedAsset` to publish a fresh sealed object. Undo/Redo restore exact before/after data and Recipe, then publish
+new monotonic revisions; they never invert AddHeight or reuse old revision values. Shared context lineage tracks the revisions emitted by its managed commands;
+external publication, including identical bytes, produces a conflict rather than overwriting. No-change batches and net-zero ordinary edits create no revision or
+history entry. An explicit history metadata change can be committed and undone even if baked bytes match. Replay/reset may not resize the current terrain.
+
+The first implementation retains bounded complete before/after snapshots rather than introducing another patch storage subsystem. History leases are held by
+commands in the existing Undo/Redo stacks and released on removal. The default shared context budget is 64 MiB and is owner configurable; exceeding it rejects
+the candidate and preserves current history. Embedded base metadata makes large default-size assets reach this limit quickly; the UI reports used/limit bytes.
+No old Undo is silently discarded. Asset creation and Make Unique's asset copy retain the existing non-Undo asset-creation semantics; rebinding the component
+uses a normal managed command. Save is explicit, uses the M1 handler, keeps dirty state on failure and updates own-save lineage. A brush does not auto-save.
+Discard of already-published unsaved edits uses the existing authoring owner plus its explicit authorized loader path to publish saved baked data and Recipe anew,
+then mark clean. Ordinary reload still rejects dirty/edit-pinned data. A failed discard preserves the old CPU snapshot, dirty state and modal error for retry;
+private preview cancellation remains a separate operation that publishes nothing. Pre-discard Undo detects the new external lineage and refuses to overwrite it.
+
+Native `TerrainAssetEditor`, Terrain Inspector and AssetBrowser creation use existing B1 Light/Dark controls, asset pickers, Dock ownership and semantic styles.
+Terrain Inspector reports actual CPU revision and per-instance render/collision applied state. Publication only requests derivation and reports pending; M2
+Renderer/Physics owners independently report completion or failure. GPU updates remain full-version uploads; physics compares actual source tile bytes and
+reuses unchanged tiles. Skipping intermediate CPU revisions cannot omit a dirty region, because consumers build from the complete latest immutable source.
+Editor derived callbacks do not mutate CPU snapshots and no Editor types enter the Engine authoring API. Build, CPU smoke, transport, image analysis and native
+visual acceptance are recorded separately in the active Terrain ExecPlan; these source descriptions are not acceptance receipts.

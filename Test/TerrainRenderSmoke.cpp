@@ -16,6 +16,7 @@
 #include "Scene/Scene.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Terrain/TerrainInstanceQuery.h"
+#include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainLod.h"
 #include <Ext/rapidjson/inc/stringbuffer.h>
 #include <Ext/rapidjson/inc/writer.h>
@@ -538,11 +539,12 @@ int main(int argc, char **argv)
     using namespace Ailu;
     using namespace Ailu::Render;
     using namespace Ailu::SceneManagement;
-    if (argc != 4)
+    if (argc != 4 && !(argc == 5 && StringView(argv[4]) == "--m3-authoring"))
     {
         std::cerr << "usage: TerrainRenderSmoke <fresh-F-output> <TerrainFixtureTool-project-file> <repo-root>\n";
         return 2;
     }
+    const bool m3_authoring = argc == 5;
     s_output = fs::absolute(argv[1]).lexically_normal();
     const auto project = fs::absolute(argv[2]).lexically_normal(), repo = fs::absolute(argv[3]).lexically_normal();
     if (!s_output.generic_wstring().starts_with(L"F:/AiluEngine/TestArtifacts/") || fs::exists(s_output))
@@ -703,199 +705,286 @@ int main(int argc, char **argv)
             const auto previous_asset = asset_ref.Resolve();
             const auto record = ResourceMgr::Get().Database().Find(asset_ref.GetGuid());
             Check(previous_asset && record.has_value(), "lifecycle test uses an actual registered Terrain instance");
-            auto *terrain_feature = dynamic_cast<TerrainRenderer *>(pipeline.GetRenderer()->FindFeature("Terrain"));
-            Check(terrain_feature != nullptr, "production Terrain feature exposes fixed LOD diagnostic selection");
-            const auto production_lod = phase("lod-production", false);
-            terrain_feature->SetFixedLodDebug(0);
-            const auto finest_lod = phase("lod-finest", false);
-            SeamOracle(*production_lod, *finest_lod);
-            main.Position({900, 2000, 512});
-            main.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
-            main.RecalculateMatrix(true);
-            phase("motion-fixed-finest-reference", false);
-            const auto immediate = [&](const String &label)
+            if (m3_authoring)
             {
-                auto frame = MakeRef<TerrainCaptureFrame>();
-                frame->_name = label;
-                for (u32 index = 0u; index < cameras.size(); ++index)
-                    submit(index, index == 0u ? frame : nullptr);
-                finish_frame();
-                WaitAndSave(frame);
-                return frame;
-            };
-            auto *transform = scene->GetRegister().GetComponent<ECS::TransformComponent>(first_entity);
-            const auto old_translation = transform->GetLocalPosition();
-            Check(transform->SetLocalPosition(old_translation + Vector3f(1, 0, 0)), "translation changes at the completed frame boundary");
-            scene->MarkEdited();
-            const auto translated = immediate("translation-motion");
-            MotionOracle(*translated, *scene, first_entity, {1, 0, 0});
-            Check(transform->SetLocalPosition(old_translation), "restore Terrain translation at completed frame boundary");
-            scene->MarkEdited();
-            settle();
-            pipeline.GetRenderer()->SetShadingMode(EShadingMode::kLitWireframe);
-            u64 moving_previous = 0u;
-            for (u32 frame = 0u; frame < 3u; ++frame)
+                auto *feature = dynamic_cast<TerrainRenderer *>(pipeline.GetRenderer()->FindFeature("Terrain"));
+                Check(feature != nullptr, "M3 uses production Terrain feature");
+                feature->SetFixedLodDebug(0);
+                const auto before_frame = phase("m3-before", true);
+                auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>();
+                TerrainPhysicsStatus before_physics;
+                Check(physics && physics->ReadTerrainStatus(first_entity, before_physics), "M3 reads actual initial collision revision");
+                TerrainOperation operation;
+                operation._id = Guid::Generate();
+                operation._kind = ETerrainOperation::kAddHeight;
+                operation._height = 4.0f;
+                operation._region._kind = ETerrainRegion::kCircle;
+                const auto &source = previous_asset->GetData();
+                const u64 source_hash = TerrainContentHash(source);
+                const Vector2f spacing = {source._size.x / (source._height_resolution.x - 1u), source._size.y / (source._height_resolution.y - 1u)};
+                operation._region._center = {128.0f * spacing.x, 128.0f * spacing.y};
+                operation._region._radius = 12.0f * std::min(spacing.x, spacing.y);
+                TerrainData preview;
+                TerrainEditResult edit;
+                String error;
+                Check(ApplyTerrainOperations(source, std::span(&operation, 1u), preview, edit, &error) && edit.Changed(), "M3 private CPU brush candidate");
+                Check(edit._affected_tiles.size() == 4u, "M3 edit crosses the shared source corner of four tiles");
+                const auto preview_frame = phase("m3-private-preview", false);
+                TerrainPhysicsStatus preview_physics;
+                Check(physics->ReadTerrainStatus(first_entity, preview_physics) && preview_physics._applied_revision == before_physics._applied_revision &&
+                      preview_physics._applied_epoch == before_physics._applied_epoch, "M3 private preview leaves collision revision/epoch untouched");
+                Check(asset_ref.Resolve() == previous_asset, "M3 private preview leaves published source snapshot unchanged");
+                const auto publish = [&](TerrainData data)
+                {
+                    auto object = MakeRef<TerrainAsset>("M3 authored immutable candidate");
+                    Check(object->SetData(std::move(data), &error), "M3 seals validated independent candidate");
+                    AssetEditPublication publication;
+                    auto &resources = ResourceMgr::Get();
+                    const u64 edit_revision = resources.Authoring().EditState(asset_ref.GetGuid())._revision;
+                    Check(resources.Authoring().PublishEditedAsset(asset_ref.GetGuid(), object, edit_revision,
+                          resources.GetAssetRegistry().FindHandle(asset_ref.GetGuid()).GetRevision(), error, {}, &publication), "M3 normal AssetEditor publishes once");
+                    return publication._snapshot_revision;
+                };
+                const auto first_revision = publish(preview);
+                operation._id = Guid::Generate();
+                operation._region._center = {384.0f * spacing.x, 384.0f * spacing.y};
+                TerrainData skipped;
+                Check(ApplyTerrainOperations(preview, std::span(&operation, 1u), skipped, edit, &error),
+                      "M3 next edit before consumers observe first revision");
+                const auto final_revision = publish(skipped);
+                Check(final_revision > first_revision && first_revision > before_physics._applied_revision,
+                      "M3 consecutive CPU publication revisions are monotonic");
+                const auto committed_frame = phase("m3-after-skipped-publications", true);
+                const auto derived = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
+                u32 shared_instances = 0u;
+                for (const auto &status : derived)
+                {
+                    if (status._asset_guid != asset_ref.GetGuid())
+                        continue;
+                    ++shared_instances;
+                    Check(status._asset_revision == final_revision && status._uploaded_revision == final_revision &&
+                          status._ready_revision == final_revision && status._recorded_revision == final_revision &&
+                          status._state == ETerrainDerivedState::kReady,
+                          "M3 each shared instance records complete latest GPU revision after skipped revisions");
+                    TerrainPhysicsStatus applied;
+                    Check(physics->ReadTerrainStatus(status._entity_identity, applied) && applied._applied_revision == final_revision &&
+                          applied._applied_epoch == applied._instance_epoch && applied._state == ETerrainDerivedState::kReady,
+                          "M3 each shared instance actually applies latest collision revision/epoch");
+                    Check(applied._tiles._rebuilt_tiles == 8u && applied._tiles._reused_tiles == applied._tiles._tile_count - 8u,
+                          "M3 collision covers both skipped dirty regions including all shared tile boundaries");
+                }
+                Check(shared_instances >= 2u, "M3 shared asset updates more than one instance");
+                u32 changed_depth = 0u, preview_differences = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                    {
+                        const f32 before_depth = Pixel(*before_frame->_images.at("Depth"), x, y).x;
+                        changed_depth += std::abs(before_depth - Pixel(*committed_frame->_images.at("Depth"), x, y).x) > 1e-7f;
+                        preview_differences += std::abs(before_depth - Pixel(*preview_frame->_images.at("Depth"), x, y).x) > 1e-7f;
+                    }
+                }
+                Check(preview_differences == 0u && changed_depth > 10u, "M3 actual GPU depth is unchanged during preview and changes after publication");
+                Check(TerrainContentHash(previous_asset->GetData()) == source_hash, "M3 retains immutable old render source across new frames");
+                std::ofstream(s_output / "m3-derived.json") << "{\"revision\":" << final_revision << ",\"shared_instances\":" << shared_instances
+                    << ",\"changed_depth_pixels\":" << changed_depth << ",\"preview_depth_differences\":" << preview_differences << "}\n";
+            }
+            else
             {
-                main.Position(main.Position() + Vector3f(2, 0, 0));
+                auto *terrain_feature = dynamic_cast<TerrainRenderer *>(pipeline.GetRenderer()->FindFeature("Terrain"));
+                Check(terrain_feature != nullptr, "production Terrain feature exposes fixed LOD diagnostic selection");
+                const auto production_lod = phase("lod-production", false);
+                terrain_feature->SetFixedLodDebug(0);
+                const auto finest_lod = phase("lod-finest", false);
+                SeamOracle(*production_lod, *finest_lod);
+                main.Position({900, 2000, 512});
+                main.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
                 main.RecalculateMatrix(true);
-                const auto moving = immediate("lit-wireframe-moving-" + std::to_string(frame));
-                MotionOracle(*moving, *scene, first_entity, {0, 0, 0});
-                if (frame != 0u)
-                    Check(moving->_frame == moving_previous + 1u, "LitWireframe moving camera captures are consecutive engine frames");
-                moving_previous = moving->_frame;
-            }
-            terrain_feature->SetFixedLodDebug(-1);
-            auto *near_component = scene->GetRegister().GetComponent<ECS::TerrainComponent>(first_entity);
-            const f32 previous_lod_error = near_component->_lod_error;
-            near_component->_lod_error = .1f;
-            scene->MarkEdited();
-            main.Position({480, 100, 580});
-            main.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
-            main.RecalculateMatrix(true);
-            settle();
-            TerrainLodData near_lod;
-            String lod_error;
-            Check(BuildTerrainLod(previous_asset->GetData(), near_lod, &lod_error), "near wireframe CPU LOD tree builds from actual source");
-            u64 near_previous_frame = 0u;
-            for (u32 frame = 0u; frame < 3u; ++frame)
-            {
-                main.Position(main.Position() + Vector3f(1, 0, 0));
+                phase("motion-fixed-finest-reference", false);
+                const auto immediate = [&](const String &label)
+                {
+                    auto frame = MakeRef<TerrainCaptureFrame>();
+                    frame->_name = label;
+                    for (u32 index = 0u; index < cameras.size(); ++index)
+                        submit(index, index == 0u ? frame : nullptr);
+                    finish_frame();
+                    WaitAndSave(frame);
+                    return frame;
+                };
+                auto *transform = scene->GetRegister().GetComponent<ECS::TransformComponent>(first_entity);
+                const auto old_translation = transform->GetLocalPosition();
+                Check(transform->SetLocalPosition(old_translation + Vector3f(1, 0, 0)), "translation changes at the completed frame boundary");
+                scene->MarkEdited();
+                const auto translated = immediate("translation-motion");
+                MotionOracle(*translated, *scene, first_entity, {1, 0, 0});
+                Check(transform->SetLocalPosition(old_translation), "restore Terrain translation at completed frame boundary");
+                scene->MarkEdited();
+                settle();
+                pipeline.GetRenderer()->SetShadingMode(EShadingMode::kLitWireframe);
+                u64 moving_previous = 0u;
+                for (u32 frame = 0u; frame < 3u; ++frame)
+                {
+                    main.Position(main.Position() + Vector3f(2, 0, 0));
+                    main.RecalculateMatrix(true);
+                    const auto moving = immediate("lit-wireframe-moving-" + std::to_string(frame));
+                    MotionOracle(*moving, *scene, first_entity, {0, 0, 0});
+                    if (frame != 0u)
+                        Check(moving->_frame == moving_previous + 1u, "LitWireframe moving camera captures are consecutive engine frames");
+                    moving_previous = moving->_frame;
+                }
+                terrain_feature->SetFixedLodDebug(-1);
+                auto *near_component = scene->GetRegister().GetComponent<ECS::TerrainComponent>(first_entity);
+                const f32 previous_lod_error = near_component->_lod_error;
+                near_component->_lod_error = .1f;
+                scene->MarkEdited();
+                main.Position({480, 100, 580});
+                main.SetLocalViewAxes({0, -1, 0}, {0, 0, 1});
                 main.RecalculateMatrix(true);
-                const auto near_wire = immediate("lit-wireframe-near-production-" + std::to_string(frame));
-                if (frame != 0u)
-                    Check(near_wire->_frame == near_previous_frame + 1u, "near production LitWireframe captures are consecutive engine frames");
-                near_previous_frame = near_wire->_frame;
-                const auto &camera = *near_wire->_camera;
-                const f32 projection_scale = std::max(std::abs(camera.GetProj()[1][1]), 1e-6f);
-                TerrainLodView selection_view;
-                selection_view._camera_position = camera.Position();
-                Check(ResolveTerrainTranslation(*scene, first_entity, selection_view._translation), "near CPU selector uses actual instance translation");
-                selection_view._perspective = std::abs(camera.GetProj()[3][3]) < .5f;
-                selection_view._fov_y_radians = 2.0f * std::atan(1.0f / projection_scale);
-                selection_view._orthographic_height = 2.0f / projection_scale;
-                selection_view._viewport_height = static_cast<f32>(kHeight);
-                selection_view._near_distance = std::max(camera.Near(), .001f);
-                selection_view._lod_error = near_component->_lod_error;
-                selection_view._frustum = camera.GetViewFrustum();
-                selection_view._cull = true;
-                selection_view._fixed_lod = -1;
-                selection_view._capacity = 262144u;
-                TerrainPatchSelection selection;
-                Check(SelectTerrainPatches(near_lod, selection_view, selection, &lod_error), "near CPU selector uses captured production camera parameters");
-                u32 seam_patches = 0u;
-                std::ofstream patches(s_output / (near_wire->_name + "-cpu-patches.csv"));
-                patches << "cell_x,cell_z,lod,edge_mask\n";
-                for (const auto &patch : selection._patches)
+                settle();
+                TerrainLodData near_lod;
+                String lod_error;
+                Check(BuildTerrainLod(previous_asset->GetData(), near_lod, &lod_error), "near wireframe CPU LOD tree builds from actual source");
+                u64 near_previous_frame = 0u;
+                for (u32 frame = 0u; frame < 3u; ++frame)
                 {
-                    seam_patches += patch._edge_mask != 0u;
-                    patches << patch._cell_origin.x << ',' << patch._cell_origin.y << ',' << patch._lod << ',' << patch._edge_mask << '\n';
+                    main.Position(main.Position() + Vector3f(1, 0, 0));
+                    main.RecalculateMatrix(true);
+                    const auto near_wire = immediate("lit-wireframe-near-production-" + std::to_string(frame));
+                    if (frame != 0u)
+                        Check(near_wire->_frame == near_previous_frame + 1u, "near production LitWireframe captures are consecutive engine frames");
+                    near_previous_frame = near_wire->_frame;
+                    const auto &camera = *near_wire->_camera;
+                    const f32 projection_scale = std::max(std::abs(camera.GetProj()[1][1]), 1e-6f);
+                    TerrainLodView selection_view;
+                    selection_view._camera_position = camera.Position();
+                    Check(ResolveTerrainTranslation(*scene, first_entity, selection_view._translation), "near CPU selector uses actual instance translation");
+                    selection_view._perspective = std::abs(camera.GetProj()[3][3]) < .5f;
+                    selection_view._fov_y_radians = 2.0f * std::atan(1.0f / projection_scale);
+                    selection_view._orthographic_height = 2.0f / projection_scale;
+                    selection_view._viewport_height = static_cast<f32>(kHeight);
+                    selection_view._near_distance = std::max(camera.Near(), .001f);
+                    selection_view._lod_error = near_component->_lod_error;
+                    selection_view._frustum = camera.GetViewFrustum();
+                    selection_view._cull = true;
+                    selection_view._fixed_lod = -1;
+                    selection_view._capacity = 262144u;
+                    TerrainPatchSelection selection;
+                    Check(SelectTerrainPatches(near_lod, selection_view, selection, &lod_error), "near CPU selector uses captured production camera parameters");
+                    u32 seam_patches = 0u;
+                    std::ofstream patches(s_output / (near_wire->_name + "-cpu-patches.csv"));
+                    patches << "cell_x,cell_z,lod,edge_mask\n";
+                    for (const auto &patch : selection._patches)
+                    {
+                        seam_patches += patch._edge_mask != 0u;
+                        patches << patch._cell_origin.x << ',' << patch._cell_origin.y << ',' << patch._lod << ',' << patch._edge_mask << '\n';
+                    }
+                    std::ofstream metrics(s_output / (near_wire->_name + "-cpu-selection.json"));
+                    metrics << "{\"source\":\"CPU selector using captured camera; not a GPU list readback\",\"selected\":" << selection._selected_patches
+                            << ",\"visible\":" << selection._patches.size() << ",\"seam_patches\":" << seam_patches << ",\"lod_histogram\":[";
+                    for (u32 lod = 0u; lod < selection._lod_histogram.size(); ++lod)
+                        metrics << (lod ? "," : "") << selection._lod_histogram[lod];
+                    metrics << "]}\n";
                 }
-                std::ofstream metrics(s_output / (near_wire->_name + "-cpu-selection.json"));
-                metrics << "{\"source\":\"CPU selector using captured camera; not a GPU list readback\",\"selected\":" << selection._selected_patches
-                        << ",\"visible\":" << selection._patches.size() << ",\"seam_patches\":" << seam_patches << ",\"lod_histogram\":[";
-                for (u32 lod = 0u; lod < selection._lod_histogram.size(); ++lod)
-                    metrics << (lod ? "," : "") << selection._lod_histogram[lod];
-                metrics << "]}\n";
-            }
-            near_component->_lod_error = previous_lod_error;
-            scene->MarkEdited();
-            pipeline.GetRenderer()->SetShadingMode(EShadingMode::kLit);
-            const auto mesh_entity = scene->GetRegister().GetEntity<ECS::StaticMeshComponent>(0u);
-            const auto occluder = scene->GetRegister().GetComponent<ECS::TransformComponent>(mesh_entity)->GetLocalPosition();
-            const auto near_position = occluder + Vector3f(0, 14, -35);
-            const auto near_forward = Normalize(occluder - near_position);
-            main.Position(near_position);
-            main.SetLocalViewAxes(near_forward, {0, 1, 0});
-            main.RecalculateMatrix(true);
-            const auto near_capture = phase("near-shadow-occlusion", false, true);
-            ShadowOracle(*near_capture, *scene);
-            const auto occluder_pixel = near_capture->_camera->WorldToScreen(occluder);
-            const u32 pixel_x = static_cast<u32>(std::clamp(occluder_pixel.x, 0.0f, static_cast<f32>(kWidth - 1u)));
-            const u32 pixel_y = static_cast<u32>(std::clamp(occluder_pixel.y, 0.0f, static_cast<f32>(kHeight - 1u)));
-            TerrainHit behind_mesh;
-            const auto direction = near_capture->_camera->ScreenToWorld({pixel_x + .5f, pixel_y + .5f});
-            Check(RaycastTerrain(previous_asset->GetData(), Ray(near_position, direction), 4000, behind_mesh), "ordinary mesh has canonical terrain behind it");
-            const auto terrain_clip = TransformVector(near_capture->_camera->GetViewProjNoJitter(), Vector4f(behind_mesh._sample._position, 1));
-            const f32 mesh_depth = Pixel(*near_capture->_images.at("Depth"), pixel_x, pixel_y).x;
-            const f32 terrain_depth = terrain_clip.z / terrain_clip.w;
-            Check((kZNear > kZFar ? mesh_depth - terrain_depth : terrain_depth - mesh_depth) > .00001f,
-                  "real ordinary Mesh occludes terrain in the shared raster depth target");
-            main.Position({512, 350, -380});
-            main.SetLocalViewAxes({0, -.35f, 1}, {0, 1, 0});
-            main.RecalculateMatrix(true);
-            auto changed_data = previous_asset->GetData();
-            for (auto &height : changed_data._heights)
-                height += 2.0f;
-            auto changed = MakeRef<TerrainAsset>("Runtime publication test");
-            String terrain_error;
-            Check(changed->SetData(std::move(changed_data), &terrain_error) &&
-                  ResourceMgr::Get().Authoring().Create(record->_uri, changed, true)._success,
-                  "runtime-only source publication uses normal asset ownership without saving the fixture");
-            const auto published = phase("published", true);
-            const auto refreshed = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
-            Check(std::all_of(refreshed.begin(), refreshed.end(), [](const TerrainRenderStatus &status)
-                  { return status._state == ETerrainDerivedState::kReady && status._asset_revision == status._ready_revision; }),
-                  "shared instances become render-ready after source publication");
-            Check(previous_asset->GetData()._heights[0u] + 2.0f == changed->GetData()._heights[0u],
-                  "old exact source remains immutable across recorded frames");
-            main.Position(near_position);
-            main.SetLocalViewAxes(near_forward, {0, 1, 0});
-            main.RecalculateMatrix(true);
-            phase("before-disable-current-revision", false);
-            scene->GetRegister().SetComponentEnabled<ECS::TerrainComponent>(first_entity, false);
-            scene->MarkEdited();
-            const auto disabled = phase("disabled", false, true);
-            u32 removed_depth_pixels = 0u;
-            for (u32 y = 0u; y < kHeight; y += 4u)
-            {
-                for (u32 x = 0u; x < kWidth; x += 4u)
+                near_component->_lod_error = previous_lod_error;
+                scene->MarkEdited();
+                pipeline.GetRenderer()->SetShadingMode(EShadingMode::kLit);
+                const auto mesh_entity = scene->GetRegister().GetEntity<ECS::StaticMeshComponent>(0u);
+                const auto occluder = scene->GetRegister().GetComponent<ECS::TransformComponent>(mesh_entity)->GetLocalPosition();
+                const auto near_position = occluder + Vector3f(0, 14, -35);
+                const auto near_forward = Normalize(occluder - near_position);
+                main.Position(near_position);
+                main.SetLocalViewAxes(near_forward, {0, 1, 0});
+                main.RecalculateMatrix(true);
+                const auto near_capture = phase("near-shadow-occlusion", false, true);
+                ShadowOracle(*near_capture, *scene);
+                const auto occluder_pixel = near_capture->_camera->WorldToScreen(occluder);
+                const u32 pixel_x = static_cast<u32>(std::clamp(occluder_pixel.x, 0.0f, static_cast<f32>(kWidth - 1u)));
+                const u32 pixel_y = static_cast<u32>(std::clamp(occluder_pixel.y, 0.0f, static_cast<f32>(kHeight - 1u)));
+                TerrainHit behind_mesh;
+                const auto direction = near_capture->_camera->ScreenToWorld({pixel_x + .5f, pixel_y + .5f});
+                Check(RaycastTerrain(previous_asset->GetData(), Ray(near_position, direction), 4000, behind_mesh), "ordinary mesh has canonical terrain behind it");
+                const auto terrain_clip = TransformVector(near_capture->_camera->GetViewProjNoJitter(), Vector4f(behind_mesh._sample._position, 1));
+                const f32 mesh_depth = Pixel(*near_capture->_images.at("Depth"), pixel_x, pixel_y).x;
+                const f32 terrain_depth = terrain_clip.z / terrain_clip.w;
+                Check((kZNear > kZFar ? mesh_depth - terrain_depth : terrain_depth - mesh_depth) > .00001f,
+                      "real ordinary Mesh occludes terrain in the shared raster depth target");
+                main.Position({512, 350, -380});
+                main.SetLocalViewAxes({0, -.35f, 1}, {0, 1, 0});
+                main.RecalculateMatrix(true);
+                auto changed_data = previous_asset->GetData();
+                for (auto &height : changed_data._heights)
+                    height += 2.0f;
+                auto changed = MakeRef<TerrainAsset>("Runtime publication test");
+                String terrain_error;
+                Check(changed->SetData(std::move(changed_data), &terrain_error) &&
+                      ResourceMgr::Get().Authoring().Create(record->_uri, changed, true)._success,
+                      "runtime-only source publication uses normal asset ownership without saving the fixture");
+                const auto published = phase("published", true);
+                const auto refreshed = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
+                Check(std::all_of(refreshed.begin(), refreshed.end(), [](const TerrainRenderStatus &status)
+                      { return status._state == ETerrainDerivedState::kReady && status._asset_revision == status._ready_revision; }),
+                      "shared instances become render-ready after source publication");
+                Check(previous_asset->GetData()._heights[0u] + 2.0f == changed->GetData()._heights[0u],
+                      "old exact source remains immutable across recorded frames");
+                main.Position(near_position);
+                main.SetLocalViewAxes(near_forward, {0, 1, 0});
+                main.RecalculateMatrix(true);
+                phase("before-disable-current-revision", false);
+                scene->GetRegister().SetComponentEnabled<ECS::TerrainComponent>(first_entity, false);
+                scene->MarkEdited();
+                const auto disabled = phase("disabled", false, true);
+                u32 removed_depth_pixels = 0u;
+                for (u32 y = 0u; y < kHeight; y += 4u)
                 {
-                    const f32 before_depth = Pixel(*near_capture->_images.at("Depth"), x, y).x;
-                    const f32 after_depth = Pixel(*disabled->_images.at("Depth"), x, y).x;
-                    if (std::abs(before_depth - kZFar) > 1e-6f && std::abs(after_depth - kZFar) < 1e-6f)
-                        ++removed_depth_pixels;
+                    for (u32 x = 0u; x < kWidth; x += 4u)
+                    {
+                        const f32 before_depth = Pixel(*near_capture->_images.at("Depth"), x, y).x;
+                        const f32 after_depth = Pixel(*disabled->_images.at("Depth"), x, y).x;
+                        if (std::abs(before_depth - kZFar) > 1e-6f && std::abs(after_depth - kZFar) < 1e-6f)
+                            ++removed_depth_pixels;
+                    }
                 }
-            }
-            Check(removed_depth_pixels > 100u, "disabling actual Terrain removes its raster depth over a measured image region");
-            Check(std::abs(Pixel(*disabled->_images.at("Depth"), pixel_x, pixel_y).x - mesh_depth) < .00001f,
-                  "foreground ordinary Mesh retains its depth after Terrain is disabled");
-            Check(disabled->_images.contains("Shadow"), "disabled comparison retains an actual shadow capture");
-            const auto &old_shadow = *near_capture->_images.at("Shadow");
-            const auto &new_shadow = *disabled->_images.at("Shadow");
-            u32 removed_shadow_pixels = 0u;
-            for (u32 y = 0u; y < old_shadow._height; y += 16u)
-            {
-                for (u32 x = 0u; x < old_shadow._width; x += 16u)
+                Check(removed_depth_pixels > 100u, "disabling actual Terrain removes its raster depth over a measured image region");
+                Check(std::abs(Pixel(*disabled->_images.at("Depth"), pixel_x, pixel_y).x - mesh_depth) < .00001f,
+                      "foreground ordinary Mesh retains its depth after Terrain is disabled");
+                Check(disabled->_images.contains("Shadow"), "disabled comparison retains an actual shadow capture");
+                const auto &old_shadow = *near_capture->_images.at("Shadow");
+                const auto &new_shadow = *disabled->_images.at("Shadow");
+                u32 removed_shadow_pixels = 0u;
+                for (u32 y = 0u; y < old_shadow._height; y += 16u)
                 {
-                    if (std::abs(Pixel(old_shadow, x, y).x - kZFar) > 1e-6f && std::abs(Pixel(new_shadow, x, y).x - kZFar) < 1e-6f)
-                        ++removed_shadow_pixels;
+                    for (u32 x = 0u; x < old_shadow._width; x += 16u)
+                    {
+                        if (std::abs(Pixel(old_shadow, x, y).x - kZFar) > 1e-6f && std::abs(Pixel(new_shadow, x, y).x - kZFar) < 1e-6f)
+                            ++removed_shadow_pixels;
+                    }
                 }
+                Check(removed_shadow_pixels > 50u, "Terrain caster removal changes measured directional shadow depth while ordinary Mesh remains");
+                auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>();
+                Check(physics && !physics->HasBody(first_entity), "disabled instance has no collision body");
+                scene->GetRegister().SetComponentEnabled<ECS::TerrainComponent>(first_entity, true);
+                scene->MarkEdited();
+                const auto reenabled = immediate("reenabled-first-frame");
+                Check(reenabled->_camera->GetTemporalHistoryResetRevision() > disabled->_camera->GetTemporalHistoryResetRevision(),
+                      "same-pose re-enabled Terrain invalidates history from frames where its geometry was absent");
+                Check(physics->HasBody(first_entity), "re-enabled instance reinstalls its collision body");
+                scene->GetRegister().RemoveComponent<ECS::TerrainComponent>(first_entity);
+                scene->MarkEdited();
+                const auto removed = phase("removed", false);
+                Check(!physics->HasBody(first_entity), "removed Terrain keeps no collision body");
+                scene->GetRegister().AddComponent<ECS::TerrainComponent>(first_entity)._terrain = asset_ref;
+                scene->MarkStructureChanged();
+                const auto readded = immediate("readded-same-entity-first-frame");
+                Check(readded->_camera->GetTemporalHistoryResetRevision() > removed->_camera->GetTemporalHistoryResetRevision(),
+                      "removing and re-adding Terrain on the same full Entity invalidates its missing-frame history");
+                Check(physics->HasBody(first_entity), "re-added Terrain reinstalls collision for the same full Entity");
+                scene = SceneMgr::Get().OpenScene("project://Scenes/Variants.almap");
+                Check(scene != nullptr, "actual SceneMgr switch to variants succeeds at the frame join");
+                main.Position({200, 180, -170});
+                main.SetLocalViewAxes({0, -.5f, 1}, {0, 1, 0});
+                main.RecalculateMatrix(true);
+                phase("scene-switch", true);
             }
-            Check(removed_shadow_pixels > 50u, "Terrain caster removal changes measured directional shadow depth while ordinary Mesh remains");
-            auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>();
-            Check(physics && !physics->HasBody(first_entity), "disabled instance has no collision body");
-            scene->GetRegister().SetComponentEnabled<ECS::TerrainComponent>(first_entity, true);
-            scene->MarkEdited();
-            const auto reenabled = immediate("reenabled-first-frame");
-            Check(reenabled->_camera->GetTemporalHistoryResetRevision() > disabled->_camera->GetTemporalHistoryResetRevision(),
-                  "same-pose re-enabled Terrain invalidates history from frames where its geometry was absent");
-            Check(physics->HasBody(first_entity), "re-enabled instance reinstalls its collision body");
-            scene->GetRegister().RemoveComponent<ECS::TerrainComponent>(first_entity);
-            scene->MarkEdited();
-            const auto removed = phase("removed", false);
-            Check(!physics->HasBody(first_entity), "removed Terrain keeps no collision body");
-            scene->GetRegister().AddComponent<ECS::TerrainComponent>(first_entity)._terrain = asset_ref;
-            scene->MarkStructureChanged();
-            const auto readded = immediate("readded-same-entity-first-frame");
-            Check(readded->_camera->GetTemporalHistoryResetRevision() > removed->_camera->GetTemporalHistoryResetRevision(),
-                  "removing and re-adding Terrain on the same full Entity invalidates its missing-frame history");
-            Check(physics->HasBody(first_entity), "re-added Terrain reinstalls collision for the same full Entity");
-            scene = SceneMgr::Get().OpenScene("project://Scenes/Variants.almap");
-            Check(scene != nullptr, "actual SceneMgr switch to variants succeeds at the frame join");
-            main.Position({200, 180, -170});
-            main.SetLocalViewAxes({0, -.5f, 1}, {0, 1, 0});
-            main.RecalculateMatrix(true);
-            phase("scene-switch", true);
             application.SetMultiThreadRendering(false);
             GraphicsContext::Get().WaitForGpu();
             Check(native._errors.load() == 0u, "DX12 debug/GBV observed no execution ERROR/CORRUPTION");

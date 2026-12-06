@@ -1,8 +1,8 @@
 # AiluEngine Terrain — ExecPlan
 
-> 状态：M1 PASS，M2 PASS / STOP · 执行基准：`codex/terrain-m1@b75e6844` · 设计日期：2026-12-03
+> 状态：M1/M2/M3 PASS · STOP M3 · 工作分支：`codex/terrain-m1`（检查点见HANDOFF） · 设计日期：2026-12-03
 >
-> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。当前授权仅 M2，验收后停止。
+> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。2026-12-05当前授权仅 M3，验收并建立本地检查点后停止，不进入M4。
 
 ## Purpose
 
@@ -128,8 +128,8 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 交接入口：[HANDOFF.md](HANDOFF.md)；可复制续接指令：[RESUME_PROMPT.md](RESUME_PROMPT.md)。
 
-以 [progress.md](progress.md) 为唯一状态来源。当前 M2；[m1-validation.md](m1-validation.md) 与 [m2-validation.md](m2-validation.md) 分别记录证据。
-没有阶段验收证据时不得标记完成；本轮 M2 通过后停止，M3 需要新的用户指令。
+以 [progress.md](progress.md) 为唯一状态来源。当前 M3 PASS / STOP；[m1-validation.md](m1-validation.md)、[m2-validation.md](m2-validation.md) 与 [m3-validation.md](m3-validation.md) 分别记录证据。
+没有阶段验收证据时不得标记完成；本轮仅 M3，通过后 STOP；M4 需要新的用户指令。
 
 ## 全局验收及工作规则
 
@@ -148,6 +148,6 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 ## Resume Protocol
 
-本轮在M2 PASS后停止；即使证据齐全，也必须收到新的用户指令才可切换M3。
+本轮只完成M3：全部本阶段硬性验收通过、更新文档与本地检查点后停止。即使M4准备充分，也须新的用户指令才可进入M4。
 
-每次恢复仅阅读 README.md、progress.md、当前 milestone；先检查当前工作区和 progress 的 Next Step 与 Blockers。若当前 milestone 状态为 IN_PROGRESS，只做其未完成的子步骤与验收。若 BLOCKED，先复现或解除 blocker，不跨越。若已 PASS 且证据齐全，再切换下一 milestone 并更新 Current Milestone。Context compaction 前把未决选择、失败日志位置、已修改文件、剩余验收和下一条实际命令写入 progress；不要依赖聊天记录。最终移入 completed，长期设计写入 `Doc/architecture/terrain.md` 并在 index 注册；其他文档只更新实际改变的边界。
+每次恢复仅阅读 README.md、progress.md、当前 milestone；先检查当前工作区和 progress 的 Next Step 与 Blockers。若当前 milestone 状态为 IN_PROGRESS，只做其未完成的子步骤与验收。若 BLOCKED，先复现或解除 blocker，不跨越。若已 PASS、证据齐全且用户已明确授权下一阶段，才可切换下一 milestone 并更新 Current Milestone。Context compaction 前把未决选择、失败日志位置、已修改文件、剩余验收和下一条实际命令写入 progress；不要依赖聊天记录。最终移入 completed，长期设计写入 `Doc/architecture/terrain.md` 并在 index 注册；其他文档只更新实际改变的边界。

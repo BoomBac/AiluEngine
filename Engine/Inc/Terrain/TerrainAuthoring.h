@@ -1,0 +1,123 @@
+#pragma once
+
+#include "Terrain/TerrainAsset.h"
+#include <array>
+#include <span>
+
+namespace Ailu
+{
+    inline constexpr u32 kTerrainAuthoringVersion = 1u;
+    inline constexpr u64 kTerrainHistoryBudgetBytes = 64ull * 1024ull * 1024ull;
+
+    enum class ETerrainRegion : u8 { kAll, kRectangle, kCircle, kPolygon };
+    enum class ETerrainOperation : u8 { kSetHeight, kAddHeight, kFlatten, kSmooth, kNoise, kStamp, kPaintLayer, kPaintByRule };
+    enum class ETerrainStampBlend : u8 { kAdd, kReplace };
+
+    struct TerrainRegion
+    {
+        ETerrainRegion _kind = ETerrainRegion::kAll;
+        Math::Vector2f _center = {0.0f, 0.0f};
+        Math::Vector2f _size = {10.0f, 10.0f};
+        f32 _radius = 5.0f;
+        f32 _rotation_degrees = 0.0f; // Positive rotates local +X toward local +Z.
+        f32 _falloff = 0.0f; // Exterior meters; boundary is included. Polygon winding may be either direction.
+        Vector<Math::Vector2f> _vertices;
+    };
+
+    struct TerrainPaintRule
+    {
+        Guid _layer = Guid::EmptyGuid();
+        f32 _min_height = -10000.0f;
+        f32 _max_height = 10000.0f;
+        f32 _height_feather = 0.0f;
+        f32 _min_slope = 0.0f;
+        f32 _max_slope = 90.0f;
+        f32 _slope_feather = 0.0f;
+    };
+
+    struct TerrainStamp
+    {
+        Math::Vector2UInt _resolution = {0u, 0u};
+        Vector<f32> _heights; // Immutable embedded row-major patch, row zero is minimum Z; bilinear clamp.
+        u64 _content_hash = 0u; // Must match TerrainStampHash; an absent/changed input fails before editing.
+        String _source_reference; // Provenance only. The algorithm never opens a path.
+        Math::Vector2f _center = {0.0f, 0.0f};
+        Math::Vector2f _size = {10.0f, 10.0f};
+        f32 _rotation_degrees = 0.0f;
+        f32 _height_scale = 1.0f;
+        f32 _height_offset = 0.0f;
+        ETerrainStampBlend _blend = ETerrainStampBlend::kReplace;
+    };
+
+    struct TerrainOperation
+    {
+        Guid _id = Guid::EmptyGuid(); // Caller assigns a stable unique ID; duplicate/empty IDs are rejected.
+        u32 _algorithm_version = kTerrainAuthoringVersion;
+        bool _enabled = true;
+        ETerrainOperation _kind = ETerrainOperation::kAddHeight;
+        TerrainRegion _region;
+        f32 _strength = 1.0f;
+        f32 _height = 0.0f; // Absolute target for Set/Flatten, signed meters for Add.
+        f32 _smooth_radius = 2.0f; // Separable box v1, ceil(radius / axis spacing), clamped boundary.
+        u32 _smooth_iterations = 1u;
+        u32 _seed = 0u;
+        f32 _amplitude = 1.0f;
+        f32 _wavelength = 32.0f;
+        u32 _octaves = 4u;
+        f32 _lacunarity = 2.0f;
+        f32 _persistence = 0.5f;
+        Math::Vector2f _noise_offset = {0.0f, 0.0f};
+        TerrainStamp _stamp;
+        Guid _layer = Guid::EmptyGuid(); // PaintLayer; paint base to erase.
+        Vector<TerrainPaintRule> _rules; // Declaration order: later rules have priority through ordered lerp.
+        bool _reset_to_base = false;
+    };
+
+    struct TerrainEditRect
+    {
+        Math::Vector2UInt _minimum = {0u, 0u};
+        Math::Vector2UInt _maximum = {0u, 0u}; // Half-open; empty when either extent is zero.
+        bool Empty() const { return _minimum.x >= _maximum.x || _minimum.y >= _maximum.y; }
+    };
+
+    struct TerrainEditBudget
+    {
+        u32 _max_operations = 4096u;
+        u64 _max_footprint = 64ull * 1024ull * 1024ull; // Sum of candidate lattice visits, checked before mutation/allocation.
+        u64 _max_working_bytes = 256ull * 1024ull * 1024ull;
+    };
+
+    struct TerrainEditResult
+    {
+        TerrainEditRect _dirty_height_samples;
+        TerrainEditRect _dirty_weight_texels;
+        u64 _changed_samples = 0u;
+        u64 _changed_weight_texels = 0u;
+        Vector<Math::Vector2UInt> _affected_tiles;
+        bool Changed() const { return _changed_samples != 0u || _changed_weight_texels != 0u; }
+    };
+
+    struct TerrainRecipe
+    {
+        u32 _version = 1u;
+        u32 _algorithm_version = kTerrainAuthoringVersion;
+        TerrainData _base; // Owned immutable replay origin. Never replace with the current baked output implicitly.
+        u64 _base_hash = 0u;
+        Vector<TerrainOperation> _operations;
+        u64 _baked_content_hash = 0u;
+    };
+
+    AILU_API bool ValidateTerrainRegion(const TerrainRegion &region, String *error = nullptr);
+    AILU_API f32 TerrainRegionCoverage(const TerrainRegion &region, Math::Vector2f position);
+    AILU_API u64 TerrainStampHash(const TerrainStamp &stamp);
+    AILU_API u64 TerrainContentHash(const TerrainData &data);
+    AILU_API bool QuantizeTerrainWeights(const std::array<f32, 4> &weights, u32 layer_count, std::array<u8, 4> &output);
+    // Pure CPU candidate transaction. Any failure preserves output/result. Source and output may alias.
+    AILU_API bool ApplyTerrainOperations(const TerrainData &source, std::span<const TerrainOperation> operations, TerrainData &output,
+                                        TerrainEditResult &result, String *error = nullptr, const TerrainEditBudget &budget = {});
+    AILU_API bool ReplayTerrainRecipe(const TerrainRecipe &recipe, TerrainData &output, TerrainEditResult &result,
+                                     String *error = nullptr, const TerrainEditBudget &budget = {});
+    // Versioned bounded JSON. Embeds immutable base/Stamp inputs; no IO, asset lookup or arbitrary path resolution.
+    AILU_API bool SerializeTerrainRecipe(const TerrainRecipe &recipe, String &json, String *error = nullptr);
+    AILU_API bool DeserializeTerrainRecipe(StringView json, TerrainRecipe &recipe, String *error = nullptr);
+}

@@ -4,16 +4,17 @@
 
 ## Current Milestone
 
-- **M2 — Terrain Rendering & Physics**：**PASS / STOP**。2026-12-05完成本阶段验收；不进入M3。
+- **M3 — Terrain Authoring & Editor**：**PASS / STOP M3**。2026-12-05用户明确仅授权M3，全部本阶段验收完成后STOP，不进入M4。
+- M3实际起点：`b5015f83f45f7d05c1cff4a882cafb5b17597fb1`；接受的本地检查点见 `git log -1` 与 F 根 `m3-final-acceptance.json`。
 - M2源码检查点：`dbd8130930e87b7ce971f1eee41a56a5da22db0b`；交接与续接指令见[HANDOFF.md](HANDOFF.md)、[RESUME_PROMPT.md](RESUME_PROMPT.md)。
 - M1接受代码检查点：`b75e6844255aa9ec9e32dc47fcca3fbb9276faa6`；初始仅两个本地隔离preset dirty/untracked，无生产源码漂移。
 - M2证据/构建/二进制：`F:/AiluEngine/TestArtifacts/Terrain/M2/20261205-01/`，原M1证据与封存二进制不覆盖。
-- 当前基准：`codex/asset-system-streaming@4f91456a` 加其最新 M5 未提交源码的冻结快照，Terrain 分支本地基线提交
+- Terrain最初来源冻结基准（M1历史）：`codex/asset-system-streaming@4f91456a` 加其最新 M5 未提交源码的冻结快照，Terrain 分支本地基线提交
   `f96e2ce1a45022702351af0ee1adaf3ce07c0f13`。M5 原本尚未验收，不能把此快照当成 streaming M5 PASS。
 - 独立工作树：`C:/Users/BoomBac/.codex/worktrees/terrain-m1/AiluEngine`；分支 `codex/terrain-m1`。
 - M1证据/构建根：`F:/AiluEngine/TestArtifacts/Terrain/M1/20261205-01/`，streaming-baseline-manifest.json 记录42个源码/文档文件的准确字节哈希。
 - 原 streaming 工作树不修改；后续源分支变化不自动同步。原本地隔离 presets 不复制，Terrain 使用独立 build/binaries/install 与 AHT/plugin bin junction。
-- 当前文件：[m2-rendering-physics.md](m2-rendering-physics.md)
+- 当前文件：[m3-authoring-editor.md](m3-authoring-editor.md)
 
 ## Progress
 
@@ -21,7 +22,7 @@
 |---|---|---|
 | M1 | PASS / STOP | [m1-validation.md](m1-validation.md)；Query237 / Foundation105 / 包验证82；最终9项native结果通过 |
 | M2 | PASS / STOP | [m2-validation.md](m2-validation.md)；最终GPU4482/Jolt1534/LOD4727/Query237/Foundation105/包82，真实Editor/Player通过 |
-| M3 | NOT_STARTED | — |
+| M3 | PASS / STOP | [m3-validation.md](m3-validation.md)；CPU8297 / transaction91 / GPU4175 / focused87 / A7 native12 PASS |
 | M4 | NOT_STARTED | — |
 | M5 | NOT_STARTED | — |
 | M6 | NOT_STARTED | — |
@@ -30,16 +31,31 @@
 
 ### Current work checklist
 
-- [x] 核对M1 checkpoint、ownership、实际源码入口和独立M2构建输出。
-- [x] CPU LOD、raster、Physics分工接口冻结；源码、fixture与实测验收结果见m2-validation。
-- [x] 完成统一编译前收敛与静态review，批量Debug编译。
-- [x] 实际CPU/Jolt、GPU数值/GBV、Editor拾取/多视图/连续capture、严格包与Player验收。
-- [x] 逐条签收M2-A1至A8，更新architecture/diff/来源封存与检查点，然后STOP M2。
+- [x] 实际工作树/HEAD/ownership/dirty核对，保留M2后文档；新M3 F根隔离，不同步streaming。
+- [x] 统一CPU算法/Recipe、Registry/既有Undo事务、创建/Inspector/工具/笔刷完整实现。
+- [x] CPU8297、transaction91、LoadPipeline1232/Residency182/Foundation105；旧Query237/Jolt1534/References按原身份保留。
+- [x] GPU4175/54GBVframes/errors0，preview无publish/碰撞更新，跳版本覆盖8tiles/shared2。
+- [x] A7逐case全部PASS，最终native12同一modal双主题往返、Discard/最新render+collision同步、normal exit0/679GBVframes/errors0。
+- [x] 关联Debug构建、focused87、手写diff/新增文件规模/依赖/source及binary seal检查；插件原目录20hash恢复。
+- [x] architecture、逐项validation、HANDOFF/Resume更新及本地checkpoint；STOP M3，不进入M4、不推送。
+
+### M3 baseline and isolation
+
+- [x] 核对实际HEAD `b5015f83f45f7d05c1cff4a882cafb5b17597fb1`，保留M2后交接提交，M2 checkpoint为祖先。
+- [x] 本地仅CMakePresets modified与CMakeUserPresets untracked；不覆盖、不提交。未取streaming任何新变化。
+- [x] 新F根迁移build/binaries/player/install与三个bin junction；TEMP/TMP每次运行显式设到新根。
+- [x] 核对M2恢复记录20项tracked plugin源字节一致；M3插件完整canonical root临时布局，原目录已恢复并核对20hash；临时备份目录已移除。
+- [x] 冻结TerrainAuthoring普通CPU接口；算法/Recipe、Editor transaction/persistence、原生UI按不重叠ownership分工。
+- [x] 统一源码review、CPU静态/业务、Debug、真实派生与双主题原生/图像验收全部完成。
+- [x] 更新architecture、逐项AC证据、diff检查及本地checkpoint；STOP M3。
 
 ## Decision Log
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-05 | 仅M3；immutable base+ordered operations/嵌入stamp输入，Recipe metadata随manifest保存，runtime仅baked | 不重复叠加、无任意OS路径、保持CPU snapshot唯一权威 |
+| 2026-12-05 | 预览private candidate，mouse-up一次existing EditorCommandManager发布；Undo有界exact snapshot与冲突检查 | 保持既有Undo架构及M2版本失效边界 |
+| 2026-12-05 | 插件整root临时junction到新F根，manifest/library canonical root相同 | 不放宽containment，保留原目录与恢复hash |
 | 2026-12-05 | 用户明确授权M2，仅完成本阶段后停止 | 本轮不读取/实现M3及以后 |
 | 2026-12-05 | 保持同工作树与M1源码基准，M2新F盘build/binaries；3个bin junction仅改本地指向 | 保全M1全部已封存证据，避免共享输出覆盖 |
 | 2026-12-05 | CPU LOD和物理/raster分片，首次编译前独立只读review；root统一构建和native | 减少中间编译并先冻结共享坐标/接口 |
@@ -58,6 +74,18 @@
 
 ## Surprises & Discoveries
 
+以下早期条目保留当时状态；当前结论以上方 Current Milestone / Next Step 和最终验收记录为准。
+
+### M3 implementation / pre-build
+
+- Pure CPU固定v1接口已实现：all/circle/rotated rectangle/simple polygon，外侧米制falloff，set/add/flatten/frozen-box smooth/deterministic fBm/embedded immutable stamp/paint/rules。
+- Recipe采用bounded32MiB JSON，嵌入有hash的immutable base与Stamp；manifest新增可选字段，旧资产默认空。Runtime仅加载baked，不自动replay；CPU统计包含实际recipe字符串。
+- Editor session private candidate；commit/Undo/Redo经既有EditorCommandManager与AssetEditor.PublishEditedAsset，guard edit+snapshot revision；不做inverse Add。默认64MiB历史明确拒绝超预算，允许owner显式调整；无静默evict。
+- 首轮独立review修复Replay跨layout OOB、Recipe JSON转义预预算、polygon相邻折返、Save后lineage、自身弹窗确认revision、失capture/scene切换取消等边界。
+- 原生Terrain Editor/SceneView笔刷/Inspector/Create/MakeUnique已接线。此处是源码状态，不是运行PASS。
+- configure01 FAIL：新TerrainAssetEditor.gen文件缺失。AHT bootstrap01未完成完整扫描；复制M2只读cache到M3后bootstrap02–04 exit0；修正前置namespace声明后正常生成namespace为Ailu::Editor，未手改generated。
+- configure02/03 PASS，cache确认source/build/binaries/player/install均为目标工作树/新M3F根；编译前git diff --check PASS。
+- build-debug01进行中：一次集中ALL_BUILD+terrain_m3_acceptance_targets。未启动Editor/Player，未重跑M2完整矩阵。
 ### Current M2 implementation and validation
 
 - SceneRenderPreparation提取full Entity+Scene ObjectId、精确CPU快照、revision、translation/previous translation、instance epoch、全源bounds；
@@ -145,13 +173,12 @@
 
 ## Blockers
 
-- M1/M2无剩余验收阻塞。匹配CPU105/82 receipt、源码/二进制seal与阶段记录均已完成。
-- 所有历史失败保持原结果；M2实际支持范围与未覆盖项见m2-validation，不把后续M3编辑/M4写操作当作本阶段成果。
+无当前M3验收阻塞。所有历史FAIL/unknown/not-established及原始产物保留于m3-validation与F根；不改写为PASS。生成器尾空格、默认history预算等实际边界按其原范围记录。
 
 ## Next Step
 
-STOP M2。不开始M3，不推送，不自动同步streaming后续修改。
-后续阶段需新的用户指令；恢复时先检查本地presets与bin junction，Editor插件运行布局的临时调整及已恢复记录见M2 baseline artifacts。
+**STOP M3**。本轮实现、A1–A8验收、文档、插件恢复、差异封存与本地检查点已完成；不启动M4，不push，不同步streaming。
+后续必须新的用户授权；先读HANDOFF/README/progress并核对实际HEAD、dirty与本地presets。当前仍指向已封存M3输出，下一阶段须新F根，不能直接构建覆盖。完整插件运行root准备/已恢复记录见HANDOFF。
 
 ## Known Follow-ups
 
@@ -166,4 +193,99 @@ STOP M2。不开始M3，不推送，不自动同步streaming后续修改。
 M1已完成并通过独立验收：不可变CPU资产、查询/导入/dirty tile、持久native payload、typed资产/包闭包、Scene/Prefab/Play实例生命周期。
 9项必要native检查全部通过，源码seal无漂移；验收身份、失败历史、精确命令和限制见m1-validation.md及F盘machine receipt。
 M2已实现并通过raster/Jolt同源几何、版本/lifetime、真实Editor拾取/多视图/PlayStop与严格包实际Player验证；详细矩阵见m2-validation。
-旧GpuTerrain仍不启用；M3至M6未开始，没有雕刻/Undo/MCP写操作、GI/RT几何或性能收益声明。
+旧GpuTerrain仍不启用。M3算法/Recipe/Undo/原生工具已实现，CPU及真实派生门槛通过，A1–A8全部验收通过，已建立本地检查点并STOP M3。
+M4至M6未开始，没有MCP Terrain写操作、GI/RT几何或性能收益声明。
+
+### M3 measured gates (interim)
+
+- build03 concentrated ALL_BUILD+terrain_m3_acceptance_targets PASS. build01 Array collision and build02 HistoryBytes member hiding fixed; failures retained.
+- CPU authoring8297/0fail, Query237/0fail, Physics1534 PASS (height1.526e-5m/seam1.335e-5m), Foundation105 PASS, AssetReferences scene21/prefab19 PASS.
+- GPU `gpu-m3-01` PASS4175, NativeValidation54GBVframes/errors0; jump rev1→3, shared2, both modified regions cover8 rebuilt tiles. Preview depth differences0, committed depth changed118 pixels. Independent depth/color424/424 matched (maxdepth2.561e-9/maxcolor0.00187808); actual PNG reviewed. No general temporal/GI/Player claim.
+- NativeObserver warnings228 and shutdown-inclusive NativeValidation warnings265 are separately recorded, not equated; both error counts0.
+- transaction01 FAIL42checks: duplicate operation ID in budget test fixture, corrected test only. transaction02 FAIL67checks: saved recipe530098bytes but decoder dropped manifest Recipe; production fix copies_recipe_json into decoded candidate. Must pass transaction03+reopen before A4/A5 PASS.
+- build04 FAIL at Engine deployment script: file-in-use while owned GPU/Editor were running; Engine SHA256 stayed3ada7be2... across library/test/Editor. No relink/code mutation. GPU and UI preflight later exited normally; no live process was killed to make build pass.
+- build05 necessary Editor/test fixes+package_player PASS; matching Debug runtime suite73c11fe8... created. Frozen native-bin-build05 copied withSHA256 so subsequent builds never deploy into running acceptance bins.
+- native01 is only preflight (normalWM_CLOSE,907GBVframes/errors0, unchanged fixture/binary pair); native02 formal input underway with frozen05. Neither is A7 PASS yet. Known Recipe reopen failure will be rechecked on corrected Engine.
+- Next: batch Recipe decoder fix, final160-column cleanup and any native UI fixes into build06, create new frozen matching suite, run transaction03/focused affected regressions and finish Light/Darknative gates. STOPM3 only after hard gates pass.
+
+### M3 native hard-gate follow-through
+
+- Final candidate07 transaction03 PASS78, authoring8297/0fail, Foundation105 and GPU4175/54GBVframes/errors0. Actual Recipe reopen now preserves530097bytes and replays bakedhash652193868393097701.
+- Native03 Light actual created129²/128m Terrain, sharedA/B=2, addlayer, sculpt/paint UndoRedo and Save. This is partialA7 only.
+- Native Create menu hits that overlap Dock drag zones demonstrably pass through toSceneView; this must be fixed withinM3 (active popup/group priority before underlying interaction zones), with focused routing test and the same failing native positions rechecked.
+- Native texture picker confirmation was closed by the picker HidePopup after its callback. Terrain-only deferred confirmation must freeze expectedGUID/revision at the picker callback and be canceled on session boundaries.
+- No build runs while nativeEditor owns source-side pluginDLLs. build06's pluginlockFAIL was retained; native02 exited normally, build07 passed afterward. Frozen bin copies isolate DLL deployment, but plugin roots still require complete native shutdown before a build.
+- ContinueM3. Remaining native hardgates and necessary fixes are active work, not follow-ups; M4–M6 stayNOT_STARTED.
+
+
+### M3 native fixes and focused routing test
+
+- build08集中ALL_BUILD+M3targets+matching suite PASS；active popup priority仅13行生产路由改动，global modal/window/capture合同保持原样。
+- Popup-routing01 FAIL10checks：测试以legacy background hover flag作排他oracle，短路导致press/release尚未执行；既有Widget MouseExit重新hit-test造成flag残留。
+  已仅修测试为真实background mouseDown/click/capture/pressed及event handled计数，保留hover诊断；未扩大生产hover语义或移除前景popup hover/click断言。
+- Native03已正常WM_CLOSE退出，22014GBVframes/errors0，fixture及frozen07 byte pair无漂移；Light/Dark、MakeUnique隔离、OSstroke/hold不publish及Esc/scene取消有实际证据。
+- Native03 Play那次并未建立Private stroke（工具窗口遮挡Outline选中点击），因此明确未签Play livecancel；最终driver先验证selection与Private stroke，否则直接FAIL。
+- 同时补齐所有未提交Recipe preview/pending确认跨scene/asset/Play/close的取消：context sceneID+session generation，确认冻结GUID/scene/generation/revision，回调再验证，防止旧弹窗复活或误写另一资产。
+- build09仅Editor+TerrainPopupRoutingSmoke，之后串行focused routing，再原生04/05实际重开与最终UI矩阵。当前仍IN_PROGRESS / NOT PASS。
+
+### M3 final input boundaries — 2026-12-06 (still in progress)
+
+- build10 CPU authoring8297/0fail、实际managed transaction78 PASS；Engine81c78dd3…69fc5，原始receipt保留，不冒充final11运行。
+- native05正常退出0/12771GBVframes/errors0，native06退出0/7332frames/errors0；完整per-case receipts保留实际源fixture与binary guards。严格Play与Esc都在Private=true期间取消，release无新revision；双主题texture reset/focus和native创建/paint/sculpt/UndoRedo/MakeUnique已通过。
+- native04主机/agent恢复后PID与watcher消失，未知退出；只有已完成单case证据可用，不宣称exit0或completedGBV。
+- native05暴露真实modal Delete漏到EditorLayer；UILayer仅增加unhandled keyboard consumption。SceneView press/release清pending，防旧generation callback跳过清理导致下次press卡住。
+- build11 `cmake --build --preset build-debug --target Editor TerrainPopupRoutingSmoke package_player` PASS；final popup smoke57检查/exit0，包含无focus modal Delete/release消费及close恢复路由。首个popup11启动误写不存在fixture文件名，初始化FAIL；正确路径重试通过，失败原件保留。
+- native06的hold中asset.save没有产生Registry publication，故不是外部冲突PASS。final07使用既有generic asset.reimport并实际观察Registry变化，不新增Terrain API。
+- build11冻结pair与匹配runtime suite已封存；其后不改生产源码、不构建；等待final07完成所有硬门才可写M3 PASS。
+
+### M3 final floating-tool routing correction — 2026-12-06
+
+- native07/build11实际quicktap→下一stroke Private通过；将浮动tool原生拖离底层DockTab后，真正Unsaved Terrain modal Delete不改变实体/选择，exit0/12161GBVframes/errors0。早先无modal误发Delete是harness缺前置断言，隔离scene未保存；磁盘仍8entities，失败输入保留。
+- 同轮确认新Terrain tool默认(80,70)关闭按钮实际被底层DockTab drag zone截获。不能靠挪默认窗口规避；最小修复沿既有UIManager/UILayer相同widget stack，仅忽略被更上层hover Widget遮挡的有owner zone；same-owner/global/hidden/retired/other-window/capture合同保持。
+- 合并focused普通foreground/capture-outside/own-zone/global-zone/retired/hidden回归，集中build12 Editor已通过；测试用错隐藏enum kHidden导致compile FAIL，改实际kHide后build13只补Popup/package_player。不再改生产源码。
+- native07打开modal后热切Light的旧popup body仍Dark背景，截图视觉无效；最终两主题分别新建真实modal，不把旧缓存图当Light PASS。
+
+### M3 final focused79 — 2026-12-06
+
+- build12 Engine/Editor PASS、test隐藏enum误写FAIL已保留；build13修fixture与匹配package PASS。Engine84a2059a…043d2，suite fb8a9d76…f77be，Editor冻结native-bin-build13。build14/15仅补focused测试，生产源码未变。
+- focused13/14 FAIL49：真实foreground已经Pressed=true/Capture=true/background0，但fixture错误要求Button down handled=true；旧Button按下本来捕获而不标handled。最终15验证actual hover/pressed/capture/click/background dispatch与capture-outside，保留diagnostic，不改变Button实现迎合断言。
+- popup-routing-final-build15 PASS79/exit0；foreground同层/底层owner、ownerless、hidden、retired和modal键盘全部通过。当前只等native08默认坐标与最终持久化重开/正常退出。
+- sealed-final-02保存1611项生产input和最终pair/suite。与build11唯一production变动为UILayer z-order修复；sealed-final-01是build11候选身份，保留不覆盖。
+
+### M3 actual Discard hard failure — 2026-12-06
+
+- native08 exit0/658GBVframes/errors0，默认Y70关闭按钮及两主题分别新建modal Delete(8→8/selection相同) PASS；初始disk c39854dcd08191ea/history42/typed texture ref确实重开。
+- 但Unsaved Terrain Discard真实FAIL：普通Reload拒绝dirty或EditSession pin，而base editor始终持该pin。modal正确保留错误与dirty，临时Apply901353365a836990未回disk。失败overlay后的两张截图不算normal UI PASS，08源07磁盘仍不变。
+- 正确owner层修复：Engine AssetEditor::DiscardChanges(session,error) → 私有Loader显式授权request，普通reload dirty/pin guard完全保留；拒绝stale slot/snapshot/editrev、readOnly、busy、pump/notify/commit重入；完整既有worker/dependency/GPU pipeline，提交前复核edit和saved revision。
+- 成功仅在新disk candidate CommitCandidate后以单调new edit revision标clean，再通知；失败不临时清dirty、不释放编辑pin、不写disk。UI base持局部Ref允许正常reload listener替换会话，不设置publishing suppression。
+- 新CPUCheckDiscard覆盖实际失效session、malformed disk、保snapshot/rev/dirty/pin、exact baked+Recipe restore、clean通知/reentrant rejection、旧Undo冲突，以及普通reload的dirty/clean pin保护。独立只读review进行中，测试尚未运行。
+
+### M3 explicit discard checks passed — 2026-12-06
+
+- 独立review发现expected edit/saved之外还需_next_revision guard，已合并再集中build16；不回退单调editing计数。
+- build16 Editor/EditSmoke/LoadPipeline/Residency/Foundation/package PASS；actual transaction91、LoadPipeline1232、Residency182、Foundation105全部exit0/PASS。新增discard确实从损坏disk失败保持旧snapshot/dirty/pin，恢复disk后exact Recipe+baked/clean-before-notify、reentrant拒绝及旧Undo冲突通过。
+- Engine30615210…b47a2、Editor1188f2f1…ff4d3，suite8debbc52…62f18，精确manifest在native-bin-build16。只等最终原生Discard/derived同步及close Play/context guard；阶段仍NOT PASS。
+- reimport probe实际被dirty/EditSession pin guard在type准备前拦截；不是Terrain类型不支持的证据。原RPC失败保留NOT_ESTABLISHED，先前推断已纠正。
+
+### M3 final mode/context and theme round trip — 2026-12-06
+
+- build17仅Editor PASS，Engine与build16相同30615210…b47a2；Editor e73a9559…6c5d4。关闭dirty Terrain的Play拒绝与旧prompt GUID/scene/generation/Weak session身份守卫已合并，不改Engine。
+- native09正常退出0/685GBVframes/errors0：CPU1/c398→临时编辑2/901→实际Discard3/c398；render ready/uploaded/recorded与collision applied均3，unique B保持1/4afb。clean重开、Recipe42/typed texture refs、两主题真实图及clean close通过，root独立审查Light clean与Dark history图。
+- native10新增close guards与标准Discard已完成正常退出，等待完整收据。因visual-guide§6要求主题往返，07已打开modal热切Light的图不能仅以新建modal图替代；原生11补同一modal的Dark→Light→Dark两张间隔稳定帧捕获，若稳定仍失败继续本阶段解决，不记follow-up/PASS。
+- 最终1611项production源码及pair/suite见sealed-final-03；旧sealed-final-01/02仅候选身份不覆盖。当前未建立checkpoint。
+
+### M3 same-popup theme failure and root cause — 2026-12-06
+
+- native11同一PopupWidget/native_handle/rect不变，Dark198/262→Light295/360/420→Dark450/517/585。Light稳定帧仍黑body黑字，root和UI agent独立看图确认FAIL；不是transport延迟。正常退出0/691GBVframes/errors0，原图/receipt保留，A7明确false。
+- 根因是UIManager::ShowPopupAt给modal Border生成强制opaque的当前主题background override；后续主题InvalidateStyle仍被旧override覆盖。保持独立模糊backdrop与opaque dialog合同，由创建和SetTheme共用小型source-local helper刷新active modal的语义Popup surface并InvalidateStyle；不重建、不移动同一modal。
+- EditorPopup去掉旧主题border颜色/宽度快照override，让现有Popup style动态解析；no-theme fallback、padding、size、圆角均保持。
+- 补focused同一modal Dark→Light→Dark颜色/alpha1与identity/geometry回归，集中build18仅Editor/Popup/package_player；先focused再native12同popup即时/稳定帧、正常Discard/派生同步。当前仍NOT PASS，失败不转follow-up。
+
+### M3 final acceptance / STOP — 2026-12-06
+
+- native12/final20 same-modal主题往返PASS：Dark203/264→Light296/358/418→Dark447/511/575，Popup1641932/rect不变；body median23,24,28→247,246,242→23,24,28，Light稳定ROI差0，Dark返回最大差1。root独立看Light稳定与Dark返回原图，均清晰可读，无旧背景残影。
+- 同轮实际Discard回saved c398/history42为newrev3，render ready/uploaded/recorded与collision applied均3，unique B1/4afb保持；exit0/679GBVframes/errors0/warnings291，native ERROR/FATAL0，source fixture/binary guards PASS。A7-native-aggregate-final.json逐case按原binary身份全部PASS。
+- 最终Engine80485d55…6c972、Editor070a3c77…e2c85、suite c2805458…fcf74；focused87 PASS。CPU91/Loader1232/Residency182/Foundation105保持Engine30615210实际身份，GPU4175保持e4fb6ac6身份，不冒充final20全重跑。
+- 插件真实源root恢复，20个原始tracked SHA256一致；仅移除临时junction及空备份目录，不触及F目标/M2封存。所有owned运行与子任务结束，之后无构建/运行。
+- sealed-final-04含1611production inputs、4份theme/style与准确pair/suite，最终漂移0；手写staged diff-check PASS，正常AHT #endif尾空格按已知格式边界保留。CMakePresets modified与CMakeUserPresets untracked保持本地、不提交。
+- 最终本地checkpoint及accepted_commit见F根m3-final-acceptance.json与git log -1。整体计划仍active；M4–M6 NOT_STARTED。本轮STOP M3，无push。

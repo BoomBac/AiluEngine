@@ -30,6 +30,7 @@ namespace Ailu
         std::optional<String> ValidateEntryName(const String &value);
 
         // 各具体 Asset 的创建逻辑，全部显式传入目标目录。
+        void ShowCreateTerrainDialog(Vector2f popup_pos, const fs::path &target_directory, std::function<void()> on_created);
         bool CreateSceneAsset(const fs::path &directory, const String &name);
         bool CreateSpriteAsset(const fs::path &directory, const String &name);
         bool CreateSpriteAtlasAsset(const fs::path &directory, const String &name);

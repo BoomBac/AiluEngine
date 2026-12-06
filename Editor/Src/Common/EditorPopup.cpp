@@ -198,19 +198,8 @@ namespace Ailu
             root->SetPadding(UI::Padding(1.0f));
             root->InvalidateLayout();
             root->_bg_color = {0.12f, 0.12f, 0.12f, 0.96f};
-            root->_border_color = Colors::kWhite;
-            Color popup_border_color(0.28f, 0.31f, 0.35f, 1.0f);
-            Vector4f popup_border_width(1.0f);
-            if (auto *theme = UI::UIManager::Get()->GetTheme(); theme != nullptr)
-            {
-                if (const auto *popup_style = theme->FindBorderStyle("Popup"); popup_style != nullptr)
-                {
-                    popup_border_color = popup_style->_visual._border_color;
-                    popup_border_width = popup_style->_visual._border_width;
-                }
-            }
-            root->GetStyleOverride().SetBorderColor(popup_border_color);
-            root->GetStyleOverride().SetBorderWidth(popup_border_width);
+            // Popup's semantic style owns the live themed border; these values are only the no-theme fallback.
+            root->_border_color = {0.28f, 0.31f, 0.35f, 1.0f};
 
             auto *layout = root->AddChild<UI::VerticalBox>();
             layout->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);

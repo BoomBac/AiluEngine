@@ -1,4 +1,5 @@
 #include "Inspector/ComponentEditorRegistry.h"
+#include "Inspector/ComponentEditors/TerrainComponentEditor.h"
 #include "Inspector/ComponentEditors/TransformComponentEditor.h"
 #include "Inspector/ComponentEditors/LightComponentEditor.h"
 #include "Inspector/ComponentEditors/ScriptComponentEditor.h"
@@ -35,6 +36,7 @@ namespace Ailu
             registry.RegisterCustom<ECS::LightComponent, LightComponentEditor>("Light", "Rendering", 200);
 
             registry.RegisterCustom<ECS::StaticMeshComponent, StaticMeshComponentEditor>("Static Mesh", "Rendering", 210);
+            registry.RegisterCustom<ECS::TerrainComponent, TerrainComponentEditor>("Terrain", "Rendering", 215);
 
             registry.RegisterCustom<ECS::CLightProbe, LightProbeComponentEditor>("Light Probe", "Rendering", 220);
 

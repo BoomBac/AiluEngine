@@ -6,6 +6,8 @@
 namespace Ailu
 {
     class ResourceMgr;
+    class AssetEditor;
+    struct AssetEditSession;
     struct AssetLoadOptions
     {
         i32 _priority = 0;
@@ -81,6 +83,10 @@ namespace Ailu
         AssetLoadDiagnostics Diagnostics() const;
 
     private:
+        friend class AssetEditor;
+        AssetLoadTicket RequestDiscard(const AssetEditSession &session);
+        AssetLoadTicket RequestImpl(const Guid &guid, const Type *type, AssetLoadOptions options, Completion callback, bool reload,
+                                   bool force_reimport, EAssetUpdateReason reason, bool auto_release, const AssetEditSession *discard_session);
         struct Impl;
         Scope<Impl> _impl;
     };

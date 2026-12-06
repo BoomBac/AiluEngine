@@ -388,6 +388,17 @@ watcher detects change
 
 新增 hot reload 应保持这种“异步发现 + 稳定点发布”的思路。
 
+### Explicit editing discard
+
+`AssetEditor::DiscardChanges(session,error)` is an owner-thread authoring operation; it does not call ordinary hot reload or write the asset file.
+Its private AssetLoader entry validates a writable top-level identity, live edit pin, exact session snapshot/slot/edit revision, and rejects an existing flight
+or integration/notification/commit reentry. Ordinary reload continues rejecting both dirty assets and clean active edit sessions.
+The existing worker prepare, dependency validation, render-reader synchronization and GPU-usable publication path loads the saved document.
+A discard flight also checks editing, saved and next-revision counters before commit. Failed IO, dependency or stale-state validation retains the old snapshot,
+dirty state and edit pins. Only successful fresh Registry publication advances the editing revision and marks that same revision saved before notifying consumers.
+No transient dirty clearing, pin release or global reload bypass grants permission. The Editor retains its authorizing session while callbacks replace its working session.
+Previously managed commands keep their ordinary revision-conflict behavior; discard does not silently erase unrelated Undo stacks or imply disk atomicity across assets.
+
 ## Revision-aware consumers
 
 缓存 asset-derived 数据时，应记录：
