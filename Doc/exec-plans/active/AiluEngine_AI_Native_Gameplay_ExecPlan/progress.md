@@ -34,7 +34,7 @@ Historical STOP and earlier gate snapshots below are superseded by this section.
 
 不要唤醒旧三个领域会话造成重复owner。最新跨会话授权已在本会话由用户明确给出。
 Current: S4-M2 fixed oracle/CC0 source and cold public authoring are active. Real first Attack/raycast/health/UI, movement and Pause/Resume have scoped PASS on f0cbb088; regular Scene skeletal materials are a concrete visual blocker. Typed material binding + owning Undo passed formal compiled2041 Debug/187CPU; actual character visual remains pending external Terrain resource release. A two-file shared MCP/schema candidate is being incrementally verified; full replay/defects/cold/Cook/hidden Player remain NOT_RUN.
-Current: Physics/UI deliveries stay frozen. Animation resumes only the Integration-requested S4 material descriptor/fixture source follow-up; no owner build/native requested. m5-game-e2e.md is current; complete its joint replay/Cook/Player/E2E through wrapper locks.
+Current: UI remains frozen. Physics has only a narrow low-speed stair static audit/fixture proposal; Animation has only the narrow SkinningSystem readiness/cache source repair and GPU fixture-closure proposal. No owner build/native requested. Actual551a schema smoke/material authoring PASS, regular Scene Soldier visual FAIL; movement_wall_jump all fixed checkpoints PASS, low_step x.771/y.104 blocked versus lockedx1/y.2 FAIL. All native processes normally closed; remaining3 numerical cases/first3defects preflight was rejected by external Terrain38924 before launch. An optional user question asks permission to contact the external Terrain chat because current messaging authorization lists only three Gameplay owners. Continue source/driver work; no external message sent without approval.
 
 ### Historical initial-resume snapshot (superseded)
 
