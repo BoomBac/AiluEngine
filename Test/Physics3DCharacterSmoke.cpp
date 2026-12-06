@@ -511,6 +511,10 @@ int main(int argc, char **argv)
     fs::create_directories(argv[1]);
     Allocator::Init();
     LogMgr::Init();
+    if (mode == "stair-diagnostic")
+    {
+        LogMgr::Get().AddAppender(new FileAppender);
+    }
     int result = 0;
     try
     {
