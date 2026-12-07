@@ -376,7 +376,7 @@ namespace Ailu
                 !frame.HasMember("engine_frame") || !frame["engine_frame"].IsUint64())
                 throw std::runtime_error("Completed capture does not identify this session's native PNG/frame");
             const u64 graphics_frame = Render::GraphicsContext::Get().GetFrameCount();
-            if (graphics_frame <= frame["engine_frame"].GetUint64()) return;
+            // kCompleted already proves readback/encoding completion; backend progress and source submission IDs are different domains.
             const Path png = directory / expected_png;
             if (!ValidPng(png, manifest["width"].GetUint(), manifest["height"].GetUint()))
                 throw std::runtime_error("Completed capture PNG is missing or has mismatched dimensions");
@@ -393,6 +393,8 @@ namespace Ailu
             AddString(document, "png_sha256", png_hash);
             document.AddMember("session_id", _capture_session, allocator);
             document.AddMember("engine_frame", frame["engine_frame"].GetUint64(), allocator);
+            AddString(document, "engine_frame_domain", manifest.HasMember("engine_frame_domain") && manifest["engine_frame_domain"].IsString()
+                ? manifest["engine_frame_domain"].GetString() : "legacy_backend_progress");
             document.AddMember("application_frame", _app->GetFrameCount(), allocator);
             document.AddMember("graphics_frame", graphics_frame, allocator);
             document.AddMember("cpu_fence", Render::GraphicsContext::Get().GetFenceValueCPU(), allocator);

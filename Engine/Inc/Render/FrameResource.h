@@ -50,8 +50,8 @@ namespace Ailu::Render
         void ResetPrimitiveIndices();
         void UploadPrimitiveIndices();
         GPUBuffer *GetPrimitiveIndexBuffer() const { return _primitive_index_buffer.get(); }
-        static FrameResource *Active() { return s_active; }
-        static void SetActive(FrameResource *frame_resource) { s_active = frame_resource; }
+        static AILU_API FrameResource *Active();
+        static AILU_API void SetActive(FrameResource *frame_resource);
         GPUBuffer *GetMaterialBuffer(u64 scene_hash);
     private:
         Map<ObjectId, Ref<Object>> _asset_snapshots;
@@ -90,7 +90,7 @@ namespace Ailu::Render
         Map<u64, Map<u64, ViewBuffers>> _view_buffers;
         u64 _frame_index = 0u;
         u32 _frame_slot = 0u;
-        inline static FrameResource *s_active = nullptr;
+        static FrameResource *s_active;
     };
     class FrameAllocator;
     class AILU_API FrameResourceManager
@@ -104,11 +104,12 @@ namespace Ailu::Render
         inline static constexpr u32 kFrameResourceSlotCount = RenderConstants::kFrameCount + 1u;
     public:
         static FrameResourceManager &Get();
+        static FrameResourceManager *TryGet();
         static void Init();
         static void Shutdown();
         FrameResourceManager();
         ~FrameResourceManager();
-        void NewFrame();
+        void NewFrame(u64 frame_id);
         // NewFrame opens the slot after reset. Main closes it before enqueueing the frame terminal, after frontend jobs have joined.
         void CloseFrontendUploadPhase();
         [[nodiscard]] static bool IsFrontendUploadPhaseOpen();
@@ -122,6 +123,7 @@ namespace Ailu::Render
         void CleanupStaleResources();
         FrameAllocator* GetActiveFrameAllocator() const { return _active_allocator; }
         u32 GetActiveFrameSlot() const { return _active_slot; }
+        u64 GetActiveFrameId() const { return _active_frame_id; }
         u32 GetPreviousFrameSlot() const { return _prev_slot; }
         /// @brief 仅在NewFrame与frontend terminal之间分配；调用方必须保证所有消费者属于该slot的提交阶段。
         FrameUploadAllocation AllocFrameUpload(u32 size, u32 alignment = 256u);
@@ -141,6 +143,7 @@ namespace Ailu::Render
         Array<Ref<GpuResource>, kFrameResourceSlotCount> _frame_upload_buffers{};
         mutable std::mutex _frame_upload_mutex;
         FrameAllocator* _active_allocator = nullptr;
+        u64 _active_frame_id = ~u64(0);
         u32 _active_slot = 0u;
         u32 _prev_slot = 0u;
         bool _has_active_slot = false;

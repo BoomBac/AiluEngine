@@ -329,11 +329,17 @@ namespace Ailu
         void ViewCaptureService::AfterRender()
         {
             const auto found = _jobs.find(_active_id);
-            if (found == _jobs.end() || !found->second._include_ui_metadata || found->second._state != EState::kWaitingCapture)
+            if (found == _jobs.end() || found->second._state != EState::kWaitingCapture)
             {
                 return;
             }
             Job &job = found->second;
+            if (Render::g_pGfxContext == nullptr || !Render::GraphicsContext::Get().HasProducingFrame())
+                return;
+            // Tick reads this target before the next admission; retain the ID of the frame that actually produced it.
+            job._source_submission_frame = Render::GraphicsContext::Get().GetProducingFrameId();
+            if (!job._include_ui_metadata)
+                return;
             if (!IsUISourceCurrent(job))
             {
                 FailJob(job, AutomationErrors::kCaptureNotReady, "UI capture run, step or Scene is stale");
@@ -415,7 +421,7 @@ namespace Ailu
             job._camera_size = camera->Size();
             job._camera_near = camera->Near();
             job._camera_far = camera->Far();
-            job._ui_source_graphics_frame = Render::GraphicsContext::Get().GetFrameCount();
+            job._ui_source_graphics_frame = job._source_submission_frame;
             job._ui_metadata = {{"available", AutomationValue(false)},
                                 {"reason", AutomationValue("waiting_readback")},
                                 {"source_application_frame", AutomationValue(application_frame)},
@@ -479,7 +485,7 @@ namespace Ailu
             source._restore_state = Render::EResourceState::kAllShaderResource;
 
             auto command_buffer = Render::CommandBufferPool::Get("AutomationViewCapture");
-            job._session_id = Render::ImageCaptureService::CaptureOnce(*command_buffer, target, source, desc);
+            job._session_id = Render::ImageCaptureService::CaptureOnce(*command_buffer, target, source, desc, job._source_submission_frame);
             if (job._session_id != 0u && Render::g_pGfxContext != nullptr)
                 Render::g_pGfxContext->ExecuteCommandBuffer(command_buffer);
             Render::CommandBufferPool::Release(command_buffer);
@@ -596,7 +602,8 @@ namespace Ailu
                 {
                     Job &job = found->second;
                     const u64 frame = Application::Get().GetFrameCount();
-                    if (job._state == EState::kWaitingCapture && !job._include_ui_metadata && frame > job._render_frame)
+                    if (job._state == EState::kWaitingCapture && !job._include_ui_metadata &&
+                        job._source_submission_frame != Render::kInvalidRenderingFrameId && frame > job._render_frame)
                         BeginCapture(job);
                     else if (job._state == EState::kCapturing)
                     {

@@ -190,7 +190,8 @@ namespace
         CommandBufferPool::Release(command);
         GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
         for (;;)
         {
@@ -655,7 +656,8 @@ namespace
         const Guid atlas_guid = atlas_asset._guid;
         GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         startup_probe->Finish();
         startup_probe.reset();
         Require(startup_messages._native_errors == 0u, "native startup upload flush contains an error; inspect startup message log");
@@ -724,7 +726,8 @@ int wmain(int argc, wchar_t **argv)
                 "controlled pixel fixture requires synchronous PSO compilation before native capture");
         app.SetMultiThreadRendering(false);
         Profiler::Initialize();
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         JobSystem::Get().Wait();
         GraphicsContext::Get().WaitForGpu();
         RunGpuCases(native_messages, native_probe, native_report);

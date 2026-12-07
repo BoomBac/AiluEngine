@@ -367,7 +367,8 @@ namespace Ailu::Tests
                 context.ResizeSwapChain(Application::Get().GetWindow().GetNativeWindowPtr(), width, height);
                 context.ApplyPendingSwapChainResizes();
             }
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             RDG::RenderGraph graph;
             graph.CreateResource(TextureDesc(1u, 1u, ERenderTargetFormat::kRGBAFloat), "Reserved");
             TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);

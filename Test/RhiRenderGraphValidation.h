@@ -118,7 +118,7 @@ namespace Ailu::Tests
             failures += !passed;
             cases << name << ',' << passed << '\n' << std::flush;
         };
-        pool.NewFrame();
+        pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
         {
             RDG::RenderGraph graph;
             const auto handle = graph.CreateResource(TextureDesc(7, 5, ERenderTargetFormat::kRGBAFloat), "M14 first transient");
@@ -152,7 +152,7 @@ namespace Ailu::Tests
         // Keep the first three RED checks independent of the expanded GPU fixture.
         RequirePool(failures == 0, "M14 first-handle/export checks failed; inspect rendergraph-cases.csv");
         {
-            pool.NewFrame();
+            pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
             RDG::RenderGraph graph;
             TextureDesc texture_authoring(13u, 9u, ERenderTargetFormat::kRGBAFloat);
             auto texture_request = MakeTextureCreateDesc(texture_authoring);
@@ -234,7 +234,7 @@ namespace Ailu::Tests
         context.EndFrame();
         context.WaitForGpu();
         for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
-            pool.NewFrame();
+            pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
         pool.FrameCleanup();
         RequirePool(failures == 0, "M4 canonical pool/RenderGraph declaration checks failed");
         {
@@ -297,7 +297,7 @@ namespace Ailu::Tests
             other.Record(command, *second, true);
         });
         const auto owner_count = first.use_count();
-        pool.NewFrame();
+        pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
         {
             RDG::RenderGraph graph;
             auto first_handle = graph.Import(first.get());
@@ -493,7 +493,7 @@ namespace Ailu::Tests
         observations << "frame,source_id,transient_id,state_entries,pending,submitted,completed,pixels_match\n";
         for (u32 frame = 0; frame < iterations; ++frame)
         {
-            pool.NewFrame();
+            pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
             RDG::RenderGraph graph;
             const auto imported = graph.Import(source.get());
             TextureDesc temporary(8, 4, ERenderTargetFormat::kRGBAFloat);

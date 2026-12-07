@@ -109,7 +109,7 @@ namespace Ailu
             bool RemoveFeature(RenderFeature *feature);
             void SetShadingMode(EShadingMode mode) { _mode = mode; }
             void SetMotionVectorDebugView(bool active) { _motion_vector_pass->SetDebugViewActive(active); }
-            void SetupFrameResource(FrameResource *prev_fr, FrameResource *cur_fr);
+            void SetupFrameResource(FrameResource *prev_fr, const RenderFrameContext &frame);
             void SetRenderGraphDebugEnabled(bool enabled);
             void SetRenderGraphLifetimeDebugEnabled(bool enabled);
             RDG::RenderGraphCompileStats GetRenderGraphCompileStats() const;
@@ -158,6 +158,7 @@ namespace Ailu
             GraphicsContext *_p_context = nullptr;
             FrameResource *_cur_fs;
             FrameResource *_prev_fs;
+            RenderFrameContext _frame_context{};
             std::atomic<f32> _texture_mip_bias{0.0f};
             EShadingMode _mode = EShadingMode::kLit;
             struct ScenePreparationEntry

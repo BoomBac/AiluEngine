@@ -587,7 +587,7 @@ namespace Ailu
             volumetric_fog_cs_snapshot->SetBool("_local_lights_enabled", _local_lights_enabled);
             volumetric_fog_cs_snapshot->SetBool("_local_light_shadows", _local_light_shadows);
             const u64 camera_hash = rendering_data._view._view_id;
-            const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+            const u64 frame_index = rendering_data._frame._frame_index;
             std::erase_if(_histories, [frame_index](const auto &entry)
             {
                 return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;

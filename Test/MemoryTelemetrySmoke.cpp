@@ -465,7 +465,8 @@ int main(int argc, char **argv)
         test_cube->ApplySync();
 
         // 4. Frame pool + pending fence transition + resize
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         auto upload = FrameResourceManager::Get().AllocFrameUpload(1024u, 256u);
         Check(upload._cpu_ptr != nullptr && upload._size >= 1024u, "FrameResourceManager AllocFrameUpload returns valid upload");
         TextureDesc pool_rt_desc(64u, 64u, ERenderTargetFormat::kDefault, ETextureDimension::kTex2D);
@@ -474,7 +475,8 @@ int main(int argc, char **argv)
         FrameResourceManager::Get().FreeTexture(pooled_tex);
 
         // Advance slot to put free handle into _retired_texture_frees before next NewFrame completes
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         const auto mid_stats = mem_svc.CaptureEngineStats(true);
         bool saw_pool_entry = false;
         for (const auto &p : mid_stats._pools)
@@ -550,7 +552,8 @@ int main(int argc, char **argv)
         Check(app.ResizeOffscreenTarget(400u, 300u), "Offscreen resize succeeded");
         GraphicsContext::Get().WaitForGpu();
         GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
 
         const auto final_stats = mem_svc.CaptureEngineStats(true);
         Check(final_stats._process._working_set_bytes.value_or(0u) > 0u, "Process working set > 0");

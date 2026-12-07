@@ -140,7 +140,7 @@ namespace Ailu::Render
 
         const Camera &camera = *rendering_data._view._camera;
         const u64 camera_hash = rendering_data._view._view_id;
-        const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+        const u64 frame_index = rendering_data._frame._frame_index;
         const Vector3f camera_position = camera.Position();
         const Vector3f camera_forward = camera.Forward();
         const Vector3f camera_up = camera.Up();
@@ -225,7 +225,7 @@ namespace Ailu::Render
                 Vector2UInt(2u, 1u),
                 Vector2UInt(0u, 3u),
         };
-        const auto cur_offset = kOffsetTable[g_pGfxContext->GetFrameCount() % 16];
+        const auto cur_offset = kOffsetTable[frame_index % 16];
 
         graph.AddPass("VolumetricClouds_Compute", RDG::PassDesc{RDG::EPassType::kCompute}, [&, this](RDG::RenderGraphBuilder &builder)
         {
@@ -416,7 +416,7 @@ namespace Ailu::Render
     {
         if (view_config._purpose != ERenderPurpose::kCamera || !view_config._is_perspective)
             return;
-        const u64 frame_index = g_pGfxContext->GetFrameCount();
+        const u64 frame_index = rendering_data._frame._frame_index;
         std::erase_if(_view_passes, [frame_index](const auto &entry)
         {
             return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;

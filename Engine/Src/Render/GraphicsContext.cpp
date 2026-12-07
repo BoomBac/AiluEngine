@@ -116,6 +116,8 @@ namespace Ailu::Render
             _cmd_worker->Stop();
         if (_cmd_worker && _cmd_worker->IsOwnerThread())
         {
+            _has_producing_frame = false;
+            _producing_frame = {};
             RenderingStates::DiscardFrontendData();
             if (FrameResourceManager::IsFrontendUploadPhaseOpen())
                 FrameResourceManager::Get().CloseFrontendUploadPhase();
@@ -134,7 +136,7 @@ namespace Ailu::Render
     u64 GraphicsContext::SubmitWorkerCommands(Vector<GfxCommand *> &&cmds, SubmitParams &&params)
     {
         if (params._is_end_frame)
-            params._rendering_states_data.Accumulate(RenderingStates::TakeFrontendData(GetFrameCount()));
+            params._rendering_states_data.Accumulate(RenderingStates::TakeFrontendData(HasProducingFrame() ? GetProducingFrameId() : GetFrameCount()));
         return _cmd_worker->Push(std::move(cmds), std::move(params));
     }
 
@@ -144,9 +146,134 @@ namespace Ailu::Render
         {
             if (!Application::IsMainThread())
                 throw std::logic_error("Ordered immediate recording requires the application main thread");
-            app->WaitForPendingRenderFrame();
         }
         _cmd_worker->FlushPending();
+    }
+
+    bool GraphicsContext::IsFrontendOwnerThread() const
+    {
+        return _cmd_worker && _cmd_worker->IsOwnerThread();
+    }
+
+    bool GraphicsContext::HasProducingFrame() const
+    {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("Producing frame access requires the frontend owner");
+        return _has_producing_frame;
+    }
+
+    u64 GraphicsContext::GetProducingFrameId() const
+    {
+        return GetProducingFrameContext()._frame_index;
+    }
+
+    const RenderFrameContext &GraphicsContext::GetProducingFrameContext() const
+    {
+        if (!HasProducingFrame())
+            throw std::logic_error("No render frame is currently being produced");
+        return _producing_frame;
+    }
+
+    u64 GraphicsContext::LastSubmissionFrameId() const
+    {
+        (void) HasProducingFrame();
+        return _last_submission_frame_id;
+    }
+
+    u64 GraphicsContext::ReserveSubmissionFrame()
+    {
+        if (HasProducingFrame() || _cmd_worker->IsFrameOpen())
+            throw std::logic_error("Previous render frame must be sealed and CPU complete before admission");
+        if (_next_submission_frame_id == kInvalidRenderingFrameId)
+            throw std::overflow_error("Render frame identity exhausted");
+        _producing_frame = {};
+        _producing_frame._frame_index = _next_submission_frame_id++;
+        _has_producing_frame = true;
+        return _producing_frame._frame_index;
+    }
+
+    void GraphicsContext::BindSubmissionFrameResource(FrameResource *frame_resource)
+    {
+        const u64 frame_id = GetProducingFrameId();
+        auto &manager = FrameResourceManager::Get();
+        if (manager.GetActiveFrameId() != frame_id || manager.GetActiveFrameAllocator() == nullptr)
+            throw std::logic_error("Render frame resources must be prepared with the reserved identity");
+        _producing_frame._frame_resource = frame_resource;
+        _producing_frame._frame_slot = manager.GetActiveFrameSlot();
+        _producing_frame._frame_allocator = manager.GetActiveFrameAllocator();
+    }
+
+    void GraphicsContext::BeginSubmissionFrame(u64 frame_id)
+    {
+        if (HasProducingFrame())
+        {
+            if (_producing_frame._frame_index != frame_id)
+                throw std::logic_error("Submission Begin does not match the reserved render frame");
+        }
+        else
+        {
+            // Explicit standalone protocol callers may supply an ID, but cannot reuse an admitted or aborted ID.
+            if (frame_id == kInvalidRenderingFrameId || frame_id < _next_submission_frame_id)
+                throw std::invalid_argument("Submission frame IDs must be valid and strictly increasing");
+            _producing_frame = {};
+            _producing_frame._frame_index = frame_id;
+            _next_submission_frame_id = frame_id + 1u;
+            _has_producing_frame = true;
+        }
+        _cmd_worker->BeginFrame(frame_id);
+    }
+
+    void GraphicsContext::SealSubmissionFrame()
+    {
+        const u64 frame_id = GetProducingFrameId();
+        try
+        {
+            _cmd_worker->SealFrame();
+            _last_submission_frame_id = frame_id;
+        }
+        catch (...)
+        {
+            _has_producing_frame = false;
+            _producing_frame = {};
+            throw;
+        }
+        _has_producing_frame = false;
+        _producing_frame = {};
+    }
+
+    void GraphicsContext::WaitForSubmissionFrame()
+    {
+        _cmd_worker->WaitForFrame();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameOpen() const
+    {
+        return _cmd_worker && _cmd_worker->IsFrameOpen();
+    }
+
+    bool GraphicsContext::HasSubmissionFrameProtocol() const
+    {
+        return _cmd_worker && _cmd_worker->HasFrameProtocol();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameSealed() const
+    {
+        return _cmd_worker && _cmd_worker->IsFrameSealed();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameWaitingForSeal() const
+    {
+        return _cmd_worker && _cmd_worker->IsWaitingForSeal();
+    }
+
+    GraphicsContext::ScopedSubmissionPause::ScopedSubmissionPause(GraphicsContext &context) : _context(context)
+    {
+        _context._cmd_worker->Pause();
+    }
+
+    GraphicsContext::ScopedSubmissionPause::~ScopedSubmissionPause()
+    {
+        _context._cmd_worker->Resume();
     }
 
     void GraphicsContext::ProcessPendingShaderUpdates()
@@ -154,14 +281,14 @@ namespace Ailu::Render
         if (!_cmd_worker->HasPendingShaderUpdates() && !GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles())
             return;
         // Reload can modify authoring materials; jobs joined on the backend is insufficient while Main advances logic.
-        FlushPendingCommands();
+        auto pause = PauseSubmission();
         _cmd_worker->ProcessPendingShaderUpdates();
         GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
     }
 
     void GraphicsContext::RunWorkerSyncIfSingleThread()
     {
-        if (!IsWorkerMultiThreadRendering())
+        if (!IsWorkerMultiThreadRendering() && !_cmd_worker->HasExplicitFrame())
             _cmd_worker->RunSync();
     }
 
@@ -176,6 +303,7 @@ namespace Ailu::Render
     void GraphicsContext::ExecuteCommandBuffer(Ref<CommandBuffer> &cmd)
     {
         SubmitParams params{cmd->Name()};
+        params._frame_id = cmd->SubmissionFrameId();
         params._is_render_graph_pass = cmd->IsRenderGraphCommandBuffer();
         params._released_temp_rts = cmd->TakeReleasedTempRTs();
         params._resource_owners = cmd->TakeResourceOwners();
@@ -237,9 +365,9 @@ namespace Ailu::Render
             app->NotifyMain();
     }
 
-    void GraphicsContext::OnWorkerBeginFrame(bool is_sync_mode)
+    void GraphicsContext::OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id)
     {
-        RenderingStates::BeginBackendFrame(GetFrameCount());
+        RenderingStates::BeginBackendFrame(frame_id);
         if (!is_sync_mode)
         {
             // 帧边界取走本帧 Resolve 计数快照：与渲染无重叠，自动化读数稳定。

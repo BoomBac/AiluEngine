@@ -274,7 +274,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches, use_inline_ray_tracing, rt_scene, primitive_data, material_data,
              unified_light_data, unified_light_count]
-            (RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
+            (RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &pass_context)
             {
                 const auto shader = feature->_compute_shader.Get();
                 auto kernel = feature->_probe_trace_kernel;
@@ -300,7 +300,7 @@ namespace Ailu::Render
                     shader->SetInt("_probe_count_y", static_cast<i32>(volume._probe_count.y));
                     shader->SetInt("_probe_count_z", static_cast<i32>(volume._probe_count.z));
                     shader->SetInt("_rays_per_probe", static_cast<i32>(DDGI::kRaysPerProbe));
-                    const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+                    const u64 frame = pass_context._frame._frame_index;
                     const bool freeze_ray_rotation = volume._freeze_ray_rotation || !feature->_use_random_rotation;
                     shader->SetInt("_frame_index", static_cast<i32>(frame));
                     shader->SetInt("_freeze_ray_rotation", freeze_ray_rotation ? 1 : 0);
@@ -383,14 +383,14 @@ namespace Ailu::Render
                         rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle = output_handle;
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &pass_context)
             {
                 const auto shader = feature->_radiance_compute_shader.Get();
                 const auto kernel = feature->_probe_radiance_kernel;
                 if (shader == nullptr || cmd == nullptr || kernel == kInvalidComputeShaderKernelId)
                     return;
 
-                const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+                const u64 frame = pass_context._frame._frame_index;
                 for (const auto &dispatch : dispatches)
                 {
                     const auto &volume = dispatch._volume;
@@ -562,7 +562,7 @@ namespace Ailu::Render
                         rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle = output_handle;
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &pass_context)
             {
                 const auto shader = feature->_distance_compute_shader.Get();
                 const auto kernel = feature->_probe_distance_kernel;
@@ -582,7 +582,7 @@ namespace Ailu::Render
                     shader->SetInt("_probe_count_x", static_cast<i32>(volume._probe_count.x));
                     shader->SetInt("_probe_count_y", static_cast<i32>(volume._probe_count.y));
                     shader->SetInt("_probe_count_z", static_cast<i32>(volume._probe_count.z));
-                    const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+                    const u64 frame = pass_context._frame._frame_index;
                     const bool freeze_ray_rotation = volume._freeze_ray_rotation || !feature->_use_random_rotation;
                     shader->SetInt("_frame_index", freeze_ray_rotation ? 0 : static_cast<i32>(frame));
                     shader->SetInt("_freeze_ray_rotation", freeze_ray_rotation ? 1 : 0);
@@ -935,7 +935,7 @@ namespace Ailu::Render
                     return;
 
                 cmd->SetRenderTarget(color_target, data._rg_handles._depth_target);
-                const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+                const u64 frame = data._frame._frame_index;
                 for (const auto &dispatch : dispatches)
                 {
                     auto *probe_ray_data = graph.Resolve<GPUBuffer>(dispatch._probe_ray_data_handle);
@@ -1092,7 +1092,7 @@ namespace Ailu::Render
         if (!IsActive() || rendering_data._scene_data._scene == nullptr)
             return;
 
-        const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+        const u64 frame = rendering_data._frame._frame_index;
         if (_last_scene != rendering_data._scene_data._scene || _last_sync_frame != frame)
         {
             SyncSceneVolumes(*rendering_data._scene_data._scene);

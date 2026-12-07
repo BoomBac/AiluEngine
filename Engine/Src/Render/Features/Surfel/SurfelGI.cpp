@@ -96,7 +96,7 @@ namespace Ailu::Render
     void SurfelGIFeature::LoadDefaultDebugFixture(const Vector3f &anchor)
     {
         ClearDebugFixture();
-        const u32 current_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
+        const u32 current_frame = Application::Instance() != nullptr ? static_cast<u32>(Application::Get().GetFrameCount()) : 0u;
         _debug_source.LoadDefaultFixture(anchor, current_frame);
         _debug_stats._fixture_point_count = _debug_source.PointCount();
         _debug_stats._fixture_buffer_bytes = _debug_source.Capacity() * sizeof(SurfelDebugData);
@@ -460,6 +460,9 @@ namespace Ailu::Render
         }
         if (!_reference_job.IsReady())
             return;
+        std::optional<GraphicsContext::ScopedSubmissionPause> submission_pause;
+        if (g_pGfxContext != nullptr)
+            submission_pause.emplace(*g_pGfxContext);
         if (auto *app = Application::Instance())
             app->WaitForPendingRenderFrame();
         LightTransport::SurfelReferenceFillResult candidate;
@@ -498,7 +501,7 @@ namespace Ailu::Render
             return fail("Surfel point revision or count changed before reference publication");
 
         Vector<SurfelDebugData> debug_candidate = _debug_source.Points();
-        const u32 update_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
+        const u32 update_frame = Application::Instance() != nullptr ? static_cast<u32>(Application::Get().GetFrameCount()) : 0u;
         for (size_t point_index = 0u; point_index < candidate._points.size(); ++point_index)
         {
             const auto &filled = candidate._points[point_index];
@@ -553,7 +556,7 @@ namespace Ailu::Render
     {
         CancelReferenceFill();
         Vector<SurfelDebugData> debug_candidate = _debug_source.Points();
-        const u32 update_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
+        const u32 update_frame = Application::Instance() != nullptr ? static_cast<u32>(Application::Get().GetFrameCount()) : 0u;
         for (auto &point : debug_candidate)
         {
             point._irradiance = Vector3f::kZero;
@@ -930,6 +933,8 @@ namespace Ailu::Render
         if (draw_surfels)
             debug_points_handle = graph.Import(_feature->_debug_source.Buffer());
 
+        // Authored debug points are timestamped by logic ticks, including publication outside a render frame.
+        const u32 debug_frame = Application::Instance() != nullptr ? static_cast<u32>(Application::Get().GetFrameCount()) : 0u;
         graph.AddPass("Surfel Debug Overlay", RDG::PassDesc(),
             [&, draw_coverage, draw_tile_grid, draw_surfels, coverage_handle](RDG::RenderGraphBuilder &builder)
             {
@@ -951,7 +956,7 @@ namespace Ailu::Render
                     rendering_data.FinalDepthHandle() = depth_target;
                 }
             },
-            [this, coverage_handle, tile_grid_source, draw_coverage, draw_tile_grid, draw_surfels, point_count]
+            [this, coverage_handle, tile_grid_source, draw_coverage, draw_tile_grid, draw_surfels, point_count, debug_frame]
             (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 if (draw_coverage && _feature->_coverage_debug_material != nullptr)
@@ -974,7 +979,7 @@ namespace Ailu::Render
                     mat->SetInt(kDebugLightingModePropertyId,
                                 static_cast<i32>(_feature->_settings._debug_lighting_mode));
                     mat->SetInt(kDebugFrameIndexPropertyId,
-                                g_pGfxContext != nullptr ? static_cast<i32>(g_pGfxContext->GetFrameCount()) : 0);
+                                static_cast<i32>(debug_frame));
                     cmd->SetRenderTargetLoadAction(data.FinalColorHandle(), ELoadStoreAction::kLoad);
                     cmd->SetRenderTargetLoadAction(data.FinalDepthHandle(), ELoadStoreAction::kLoad);
                     cmd->SetRenderTarget(data.FinalColorHandle(), data.FinalDepthHandle());

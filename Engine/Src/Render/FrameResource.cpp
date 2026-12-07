@@ -16,6 +16,18 @@
 namespace Ailu::Render
 {
 #pragma region FrameResource
+    FrameResource *FrameResource::s_active = nullptr;
+
+    FrameResource *FrameResource::Active()
+    {
+        return s_active;
+    }
+
+    void FrameResource::SetActive(FrameResource *frame_resource)
+    {
+        s_active = frame_resource;
+    }
+
     FrameResource::FrameResource() : Object("FrameResource")
     {
         BufferDesc desc;
@@ -34,6 +46,8 @@ namespace Ailu::Render
     }
     FrameResource::~FrameResource()
     {
+        if (s_active == this)
+            s_active = nullptr;
     }
     GPUBuffer *FrameResource::GetAreaLightBuffer(u64 scene_hash, u64 view_hash, u32 count)
     {
@@ -237,6 +251,10 @@ namespace Ailu::Render
     {
         return *g_frame_resource_manager;
     }
+    FrameResourceManager *FrameResourceManager::TryGet()
+    {
+        return g_frame_resource_manager;
+    }
     FrameResourceManager::FrameResourceManager()
     {
         for (u32 i = 0; i < kFrameResourceSlotCount; ++i)
@@ -248,8 +266,10 @@ namespace Ailu::Render
     FrameResourceManager::~FrameResourceManager()
     {
     }
-    void FrameResourceManager::NewFrame()
+    void FrameResourceManager::NewFrame(u64 frame_id)
     {
+        if (frame_id == ~u64(0))
+            throw std::invalid_argument("Frame allocator epoch requires a valid explicit frame ID");
         CloseFrontendUploadPhase();
         auto &gfx = GraphicsContext::Get();
         if (_has_active_slot)
@@ -294,9 +314,9 @@ namespace Ailu::Render
         _retired_buffer_frees[_active_slot].clear();
         ConstBufferPool::ResetFrameSlot(_active_slot);
 
-        const u64 cur_frame = gfx.GetFrameCount();
+        _active_frame_id = frame_id;
         _active_allocator = _frame_allocators[_active_slot].get();
-        _active_allocator->NewFrame(cur_frame);
+        _active_allocator->NewFrame(frame_id);
         // 帧上传缓冲区随帧槽位复用：此时该槽位的上一帧GPU工作已完成，可安全重置
         ResetFrameUpload(_active_slot);
         _frontend_upload_phase_open.store(true, std::memory_order_release);

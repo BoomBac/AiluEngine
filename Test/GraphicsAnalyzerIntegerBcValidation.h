@@ -372,7 +372,8 @@ namespace Ailu::Tests
             RHI::FormatCapabilities caps;
             RequirePool(context.Device().QueryFormat(entry._format, RHI::ETextureDimension::k2D, RHI::EFormatAspect::kColor, caps) ==
                 RHI::EFormatStatus::kSuccess && caps._shader_load, "Typed integer/BC source lacks native shader-load capability");
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             const u32 base_extent = entry._array ? 8u : 4u, extent = base_extent >> entry._mip;
             EALGFormat legacy;
             RequirePool(RHI::FromPixelFormat(entry._format, legacy) == RHI::EFormatStatus::kSuccess, "Typed fixture format has no legacy adapter");
@@ -419,7 +420,8 @@ namespace Ailu::Tests
             RenderGraphTextureDebugger before, after;
             before.SetDebugTexturePreviewRequest(view_id, "Integer BC source", 1u, "Integer BC overwrite", 0u, 0u, false, entry._mip, entry._layer);
             after.SetDebugTexturePreviewRequest(view_id, "Integer BC source", 1u, "Integer BC overwrite", 0u, 0u, true, entry._mip, entry._layer);
-            before.Record(camera, view_id, graph, context); after.Record(camera, view_id, graph, context);
+            before.Record(camera, view_id, graph, context, 0u);
+                        after.Record(camera, view_id, graph, context, 0u);
             const auto before_preview = before.GetDebugTexturePreview(), after_preview = after.GetDebugTexturePreview();
             RequirePool(before_preview && after_preview, "Typed integer/BC live preview was rejected");
             RenderPassContext pass_context{}; pass_context._view._view_id = view_id;

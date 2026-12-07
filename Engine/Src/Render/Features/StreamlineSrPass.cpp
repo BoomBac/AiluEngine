@@ -120,7 +120,7 @@ namespace Ailu::Render
             ? ESuperResolutionColorDomain::kSceneLinear
             : ESuperResolutionColorDomain::kPreExposedSceneLinear;
         SuperResolutionFrameData frame_data = SuperResolution::Snapshot(
-            *camera, g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u, vendor_pre_exposure,
+            *camera, rendering_data._frame._frame_index, vendor_pre_exposure,
             input_domain);
         frame_data._reset_revision = MakeRenderViewId(rendering_data._view._view_id, frame_data._reset_revision,
                                                      rendering_data._view._request._purpose);

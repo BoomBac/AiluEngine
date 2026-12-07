@@ -22,6 +22,7 @@
 #include "Render/Features/VolumetricFog.h"
 #include "Render/Gizmo.h"
 #include "Render/GraphicsContext.h"
+#include "Render/FrameResource.h"
 #include "Render/GpuResource.h"
 #include "Render/ShaderInterop.h"
 #include "Render/RenderingData.h"
@@ -883,10 +884,9 @@ namespace Ailu::Editor
                     if (widget != nullptr)
                     {
                         const String widget_reasons = UIInvalidationReasonToString(widget->GetPaintCacheDirtyReasons());
-                        const u16 frame_index = Render::g_pGfxContext != nullptr
-                                                    ? static_cast<u16>(Render::g_pGfxContext->GetFrameCount() % Render::RenderConstants::kFrameCount)
-                                                    : 0u;
-                        ImGui::Text("Widget Cache Dirty: %s", widget->IsPaintCacheDirty(frame_index) ? "true" : "false");
+                        const auto *frame_resources = Render::FrameResourceManager::TryGet();
+                        const u16 frame_slot = frame_resources != nullptr ? static_cast<u16>(frame_resources->GetActiveFrameSlot()) : 0u;
+                        ImGui::Text("Widget Cache Dirty: %s", widget->IsPaintCacheDirty(frame_slot) ? "true" : "false");
                         ImGui::Text("Widget Reasons: %s", widget_reasons.c_str());
                         ImGui::Text("Invalidation Count: %llu", static_cast<unsigned long long>(widget->GetInvalidationCount()));
                         if (auto *source = widget->GetLastInvalidationSource(); source != nullptr)

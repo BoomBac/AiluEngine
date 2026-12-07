@@ -53,10 +53,9 @@ namespace Ailu::Render
         }
     }
 
-    RenderTexture *AutoExposurePass::GetPreExposureTexture(const Camera &camera, u64 view_id) const
+    RenderTexture *AutoExposurePass::GetPreExposureTexture(const Camera &camera, u64 view_id, u64 frame_index) const
     {
         const auto state_it = _camera_states.find(camera.RuntimeId());
-        const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         if (state_it == _camera_states.end() || !state_it->second._has_rendered ||
             !state_it->second._history_valid ||
             state_it->second._camera_reset_revision != camera.GetTemporalHistoryResetRevision() || state_it->second._view_id != view_id || frame_index != state_it->second._last_render_frame + 1u)
@@ -65,10 +64,9 @@ namespace Ailu::Render
         return (state._write_a ? state._history_b : state._history_a).get();
     }
 
-    RenderTexture *AutoExposurePass::GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const
+    RenderTexture *AutoExposurePass::GetPreviousPreExposureTexture(const Camera &camera, u64 view_id, u64 frame_index) const
     {
         const auto state_it = _camera_states.find(camera.RuntimeId());
-        const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         if (state_it == _camera_states.end() || !state_it->second._has_rendered ||
             !state_it->second._previous_pre_exposure_valid ||
             state_it->second._camera_reset_revision != camera.GetTemporalHistoryResetRevision() || state_it->second._view_id != view_id || frame_index != state_it->second._last_render_frame + 1u)
@@ -91,7 +89,7 @@ namespace Ailu::Render
         if (source_desc._extent._width == 0u || source_desc._extent._height == 0u)
             return {};
 
-        const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+        const u64 frame_index = rendering_data._frame._frame_index;
         const u64 camera_hash = camera.RuntimeId();
         const u64 camera_reset_revision = camera.GetTemporalHistoryResetRevision();
         for (auto it = _camera_states.begin(); it != _camera_states.end();)

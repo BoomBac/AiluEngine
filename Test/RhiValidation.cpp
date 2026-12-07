@@ -1,4 +1,4 @@
-﻿#include "Framework/Common/Application.h"
+#include "Framework/Common/Application.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
@@ -21,6 +21,7 @@
 #include "RhiStateLifetimeValidation.h"
 #include "RhiStateOverlayValidation.h"
 #include "RhiCommandPacketValidation.h"
+#include "RhiStreamingFrameValidation.h"
 #include "RhiLegacyFormatGpuValidation.h"
 #include "RhiHistoricalTextureValidation.h"
 #include "GraphicsAnalyzerFormatValidation.h"
@@ -139,10 +140,11 @@ namespace
                         options._case == L"STATE-CORRECTNESS" || options._case == L"STATE-LIFETIME" ||
                         options._case == L"STATE-NATIVE-CONTROL" || options._case == L"STATE-OVERLAY" ||
                         options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT" || options._case == L"CMD-WORKER" ||
-                        options._case == L"CMD-FLUSH" ||
+                        options._case == L"CMD-FLUSH" || options._case == L"CMD-STREAMING" ||
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
-                        options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" || options._case == L"GEOMETRY-VERSIONS" ||
+                        options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" ||
+                        options._case == L"BUFFER-DYNAMIC" || options._case == L"GEOMETRY-VERSIONS" ||
                         options._case == L"GPU-HEAP-NATIVE" || options._case == L"GPU-HEAP-TELEMETRY" || options._case == L"GPU-HEAP-STRESS" ||
                         options._case == L"GPU-HEAP-LIFETIME" ||
                         options._case == L"GPU-HEAP-ACTIVATION" || options._case == L"GPU-HEAP-PRODUCTION" ||
@@ -234,7 +236,8 @@ namespace
                 const auto native_desc = backbuffer->NativeResource().As<ID3D12Resource>()->GetDesc();
                 Require(native_desc.Width == width && native_desc.Height == height, "Native backbuffer size mismatch");
             }
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             // Zero is the existing RG invalid handle; keep the tested handles nonzero on the first graph.
             graph.CreateResource(TextureDesc(1u, 1u, ERenderTargetFormat::kRGBAFloat), "Reserved");
             TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);
@@ -437,7 +440,10 @@ int wmain(int argc, wchar_t **argv)
             Tests::GpuHeapShapeValidation::RunGpuHeapShapeValidation(options._seed, options._output);
         }
         else if (options._case == L"BUFFER-POOL") Tests::RunBufferPoolValidation(options._output);
-        else if (options._case == L"GEOMETRY-VERSIONS") Tests::RunGeometryBindingSnapshotValidation(options._output);
+        else if (options._case == L"GEOMETRY-VERSIONS")
+        {
+            Tests::RunGeometryBindingSnapshotValidation(options._output);
+        }
         else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
         else if (options._case == L"VIEW-INTEGRATION") Tests::RunViewIntegrationValidation(options._output);
         else if (options._case == L"VIEW-MIPMAP") Tests::RunViewMipmapValidation(options._output);
@@ -479,6 +485,8 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunCommandPacketWorker(app, options._seed, options._iterations, options._output);
         else if (options._case == L"CMD-FLUSH")
             Tests::RunCommandFlushPrefixIntegration(app, options._output);
+        else if (options._case == L"CMD-STREAMING")
+            Tests::RunStreamingFrameValidation(app, options._output);
         else if (options._case == L"CMD-POSTSUBMIT")
             Tests::RunCommandPostSubmitFailure(options._seed, options._output);
         else if (options._case == L"CMD-RESIZE-STOP")

@@ -114,13 +114,14 @@ namespace Ailu::Render
         Profiler::Shutdown();
     }
 
-    void Renderer::SetupFrameResource(FrameResource *prev_fr, FrameResource *cur_fr)
+    void Renderer::SetupFrameResource(FrameResource *prev_fr, const RenderFrameContext &frame)
     {
         _prev_fs = prev_fr;
-        _cur_fs = cur_fr;
+        _frame_context = frame;
+        _cur_fs = frame._frame_resource;
         _view_data.clear();
         _view_data.reserve(128u);
-        const u64 frame_index = _p_context->GetFrameCount();
+        const u64 frame_index = _frame_context._frame_index;
         for (auto it = _scene_preparations.begin(); it != _scene_preparations.end();)
         {
             if (frame_index > it->second._last_used_frame && frame_index - it->second._last_used_frame > 120u)
@@ -138,8 +139,8 @@ namespace Ailu::Render
             else
                 ++it;
         }
-        cur_fr->BeginFrame(frame_index);
-        FrameResource::SetActive(cur_fr);
+        _cur_fs->BeginFrame(frame_index);
+        FrameResource::SetActive(_cur_fs);
     }
 
     void Renderer::EnqueuePass(RenderPass *pass)
@@ -218,7 +219,7 @@ namespace Ailu::Render
         const auto previous_size = _view_sizes.find(rendering_data._view._view_id);
         rendering_data._view._is_res_changed = previous_size == _view_sizes.end() ||
             previous_size->second._size.x != pixel_width || previous_size->second._size.y != pixel_height;
-        const u64 frame_index = _p_context->GetFrameCount();
+        const u64 frame_index = _frame_context._frame_index;
         _view_sizes[rendering_data._view._view_id] = ViewSizeState{Vector2D<u32>{pixel_width, pixel_height}, frame_index};
         while (_view_sizes.size() > kMaxCachedViewSizes)
         {
@@ -326,8 +327,9 @@ namespace Ailu::Render
             case EExposureMode::kShutterPriority:
             case EExposureMode::kAutoISO:
             {
-                RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam, rendering_data._view._view_id);
-                RenderTexture *previous_pre_exposure = _postprocess_stack->GetPreviousPreExposureTexture(cam, rendering_data._view._view_id);
+                RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam, rendering_data._view._view_id, rendering_data._frame._frame_index);
+                RenderTexture *previous_pre_exposure = _postprocess_stack->GetPreviousPreExposureTexture(
+                    cam, rendering_data._view._view_id, rendering_data._frame._frame_index);
                 if (pre_exposure != nullptr)
                     rendering_data._rg_handles._pre_exposure_ev = _rd_graph->Import(pre_exposure);
                 if (previous_pre_exposure != nullptr)
@@ -365,7 +367,7 @@ namespace Ailu::Render
         view_config._enable_postprocess = view_config._enable_postprocess && view_config._is_lit;
         const bool path_tracing_requested = !request._force_deferred_lit && !is_probe && view_config._is_lit &&
                                             _is_use_raytracing.load() && _raytrace_gi->IsActive();
-        const bool path_tracing_ready = path_tracing_requested && _raytrace_gi->PrepareForView(rendering_data._view._view_id, _p_context->GetFrameCount());
+        const bool path_tracing_ready = path_tracing_requested && _raytrace_gi->PrepareForView(rendering_data._view._view_id, _frame_context._frame_index);
         view_config._path = ResolveRenderPath(request._purpose, path_tracing_requested, path_tracing_ready);
         if (!is_probe)
             _raytrace_gi->SetPipelineActive(view_config._path == ERenderPath::kPathTracing, rendering_data._view._view_id);
@@ -538,7 +540,7 @@ namespace Ailu::Render
         auto &entry = _scene_preparations[s.ID()];
         if (entry._preparation == nullptr)
             entry._preparation = MakeScope<SceneRenderPreparation>();
-        const u64 frame_index = _p_context->GetFrameCount();
+        const u64 frame_index = _frame_context._frame_index;
         entry._last_used_frame = frame_index;
         const bool should_prepare = !entry._preparation->IsPrepared(s, frame_index);
         if (should_prepare)
@@ -570,7 +572,7 @@ namespace Ailu::Render
     ViewRenderData &Renderer::PrepareViews(const Scene &s, const Camera &cam, const RenderPassContext &rendering_data)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.BuildViews")
-        const u64 frame_index = _p_context->GetFrameCount();
+        const u64 frame_index = _frame_context._frame_index;
         const auto fill_view = [&](ViewRenderData &view)
         {
             view._camera_runtime_id = cam.RuntimeId();
@@ -621,7 +623,7 @@ namespace Ailu::Render
             view._view_id = view_id;
             view._view_projection = camera->GetViewProjNoJitter();
             view._view_type = camera->_is_scene_camera ? ERenderViewType::kCamera : ERenderViewType::kPreview;
-            view._frame_index = _p_context->GetFrameCount();
+            view._frame_index = _frame_context._frame_index;
             view._input._frustum = camera->GetViewFrustum();
             view._input._camera_position = camera->Position();
             view._input._layer_mask = camera->_layer_mask;
@@ -676,7 +678,7 @@ namespace Ailu::Render
                 no_jitter_clip.y / no_jitter_clip.w * 0.5f - jittered_clip.y / jittered_clip.w * 0.5f);
             LOG_INFO("Camera temporal debug frame={} hash={} aa={} matrix_jitter=({}, {}) uv_jitter=({}, {}) "
                      "projected_uv_delta=({}, {}) vp_offset=({}, {}) vp_no_jitter_offset=({}, {})",
-                     g_pGfxContext->GetFrameCount(), cam.ID(), static_cast<i32>(cam._anti_aliasing), jitter.x,
+                     _frame_context._frame_index, cam.ID(), static_cast<i32>(cam._anti_aliasing), jitter.x,
                      jitter.y, jitter.z, jitter.w, uv_delta.x, uv_delta.y, jittered_vp[2][0], jittered_vp[2][1],
                      no_jitter_vp[2][0], no_jitter_vp[2][1]);
         }
@@ -709,7 +711,7 @@ namespace Ailu::Render
         cam_cb_data->_pre_exposure_ev_texture_index = RenderConstants::kInvalidBindlessHandle;
         if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
         {
-            RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam, rendering_data._view._view_id);
+            RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam, rendering_data._view._view_id, rendering_data._frame._frame_index);
             if (pre_exposure != nullptr)
             {
                 const i32 texture_index = pre_exposure->GetBindlessSRVIndex();
@@ -846,7 +848,7 @@ namespace Ailu::Render
             ? output_target->CalculateViewIndex(Texture::ETextureViewType::kRTV,
                                                static_cast<ECubemapFace>(view_request._array_slice + 1u), 0u, 0u) : -1;
         RenderPassContext rendering_data{};
-        rendering_data._frame = {_p_context->GetFrameCount(), _cur_fs};
+        rendering_data._frame = _frame_context;
         rendering_data._scene_data = PrepareSceneRenderData(s).Data();
         ShadowSet local_shadows;
         const ShadowSet *shadow_set = shared_shadows;
@@ -911,7 +913,7 @@ namespace Ailu::Render
                 builder.ReadRange(presentation_read_handle, EResourceUsage::kReadSRV, 0u, 1u, array_slice, 1u);
             }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
         }
-        _texture_debugger->Record(cam, rendering_data._view._view_id, *_rd_graph, *_p_context);
+        _texture_debugger->Record(cam, rendering_data._view._view_id, *_rd_graph, *_p_context, rendering_data._frame._frame_index);
         const bool recorded = _rd_graph->Execute(*_p_context, rendering_data);
         EndScene();
         rendering_data._rg_handles = {};

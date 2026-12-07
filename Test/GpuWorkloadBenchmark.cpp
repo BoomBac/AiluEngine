@@ -309,7 +309,8 @@ namespace
             row._engine_frame = context.GetFrameCount();
             row._expected_token = float((options._seed + frame) % 251);
             for (auto &material: materials) material->SetFloat("_Token", row._expected_token);
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             RenderingStates::Reset();
             const auto construct_begin = options._statistics ? Clock::now() : Clock::time_point{};
             RDG::RenderGraph graph;

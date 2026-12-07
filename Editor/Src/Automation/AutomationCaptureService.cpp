@@ -582,6 +582,7 @@ namespace Ailu
                         if (renderer == nullptr || surfel_feature == nullptr)
                             return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "SurfelGIFeature unavailable");
 
+                        auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
                         Application::Get().WaitForPendingRenderFrame();
                         surfel_feature->SynchronizeStaticScene(*scene);
                         auto &config = surfel_feature->StaticPlacementConfig();
@@ -699,6 +700,7 @@ namespace Ailu
 
                         if (action == "reset")
                         {
+                            auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
                             Application::Get().WaitForPendingRenderFrame();
                             feature->ResetReference();
                             AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
@@ -796,6 +798,7 @@ namespace Ailu
 
                         if (scene != nullptr)
                         {
+                            auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
                             Application::Get().WaitForPendingRenderFrame();
                             feature->SynchronizeStaticScene(*scene);
                         }
@@ -1031,6 +1034,7 @@ namespace Ailu
                             {"end_frame_ms", AutomationValue(static_cast<double>(ds._end_frame_ms))},
                             {"submit_before_seal_count", counter(ds._submit_before_seal_count)},
                             {"peak_ingress_queue_depth", counter(ds._peak_ingress_queue_depth)},
+                            {"peak_outstanding_groups", counter(ds._peak_outstanding_groups)},
                             {"peak_in_flight_batches", counter(ds._peak_in_flight_batches)},
                             {"head_of_line_wait_count", counter(ds._head_of_line_wait_count)},
                             {"gpu_resource_resolve_count", counter(gpu_resolve._total_resolve_count)},

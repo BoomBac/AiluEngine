@@ -32,7 +32,7 @@ def Main():
     repo = Path(__file__).resolve().parents[1]
     source = (repo / 'Engine/Src/Framework/Common/Application.cpp').read_text(encoding='utf-8-sig')
     methods = '\n'.join(extract(source, marker) for marker in [
-        'void Application::SetMultiThreadRendering(', 'void Application::WaitForMain(',
+        'void Application::RequestMultiThreadRendering(', 'void Application::SetMultiThreadRendering(', 'void Application::WaitForMain(',
         'void Application::WaitForRender(', 'void Application::NotifyMain(', 'void Application::NotifyRender(',
         'void Application::NotifyRenderFailure(', 'void Application::WaitForPendingRenderFrame('])
     pipeline_header = (repo / 'Engine/Inc/Render/RenderPipeline.h').read_text(encoding='utf-8-sig')
@@ -70,7 +70,16 @@ struct RenderPipeline {
 };
 }
 enum class EApplicationState { EApplicationState_Exit, Running };
-struct Context { void SetMultiThreadRendering(bool); };
+struct Application;
+struct Context {
+    void SetMultiThreadRendering(bool);
+    std::atomic<bool> _frame_open{false}, _frame_sealed{false}, _wait_started{false};
+    bool HasSubmissionFrameProtocol() const { return false; }
+    bool IsSubmissionFrameOpen() const { return _frame_open.load(); }
+    bool IsSubmissionFrameSealed() const { return _frame_sealed.load(); }
+    void WaitForSubmissionFrame();
+    void FlushPendingCommands() {}
+};
 Context context;
 Context* g_pGfxContext=&context;
 struct Application {
@@ -80,15 +89,23 @@ struct Application {
     bool _main_finished=false, _render_finished=false;
     bool _render_notification_pending=false;
     std::exception_ptr _render_failure;
+    int _pending_render_mode=-1;
     EApplicationState State() { return EApplicationState::Running; }
     int _frame_count=0;
     int GetFrameCount() { return _frame_count; }
     void SetMultiThreadRendering(bool);
+    void RequestMultiThreadRendering(bool);
     void WaitForMain(); void WaitForRender(); void NotifyMain(); void NotifyRender();
     void NotifyRenderFailure(const char *reason);
     void WaitForPendingRenderFrame();
 };
 Application app;
+void Context::WaitForSubmissionFrame() {
+    _wait_started=true;
+    std::unique_lock lock(app._mutex);
+    app._main_wait.wait(lock, [] { return app._render_finished || app._render_failure; });
+    if (app._render_failure) std::rethrow_exception(app._render_failure);
+}
 std::atomic<bool> _is_stop{false};
 std::atomic<int> sync_count{0};
 std::thread worker_thread;
@@ -105,6 +122,7 @@ void Context::SetMultiThreadRendering(bool enabled) {
         });
     } else {
         _is_stop=true;
+        _frame_open=false;
         app.NotifyRender();
         if(worker_thread.joinable()) worker_thread.join();
     }
@@ -150,6 +168,28 @@ int main() {
     app.SetMultiThreadRendering(true);
     assert(!app._render_failure);
     app.SetMultiThreadRendering(false);
+    // A sealed streaming frame must finish before a Dock/teardown caller regains ownership.
+    app.SetMultiThreadRendering(true);
+    context._frame_open=true; context._frame_sealed=true; context._wait_started=false;
+    bool completion_observed=false;
+    std::jthread completion([&] {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(!context._wait_started && std::chrono::steady_clock::now()<deadline) std::this_thread::yield();
+        completion_observed=context._wait_started && app._is_multi_thread_rendering.load();
+        context._frame_open=false;
+        app.NotifyMain();
+    });
+    app.SetMultiThreadRendering(false);
+    completion.join();
+    assert(completion_observed && !app._is_multi_thread_rendering && !context._frame_open && !worker_thread.joinable());
+
+    // UI/config requests defer an unsealed mode change; an explicit Stop must cancel/join synchronously.
+    app.SetMultiThreadRendering(true);
+    context._frame_open=true; context._frame_sealed=false; context._wait_started=false;
+    app.RequestMultiThreadRendering(false);
+    assert(app._is_multi_thread_rendering && app._pending_render_mode==0 && context._frame_open);
+    app.SetMultiThreadRendering(false);
+    assert(!app._is_multi_thread_rendering && !context._frame_open && !worker_thread.joinable() && !context._wait_started);
     std::cout<<"PASS startup without pending work, frame-zero Present early join exactly once, 200 restart cycles; failure propagated and reset\n";
 }
 '''

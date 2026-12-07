@@ -150,7 +150,9 @@ namespace Ailu::Render
                 _cameras.emplace_back(_preview_camera);
             }
         }
-        _renderer->SetupFrameResource(&_frame_res[prev_slot], _cur_frame_res);
+        auto &context = GraphicsContext::Get();
+        context.BindSubmissionFrameResource(_cur_frame_res);
+        _renderer->SetupFrameResource(&_frame_res[prev_slot], context.GetProducingFrameContext());
     }
 
     void RenderPipeline::SetPreviewCamera(Camera *camera, RenderTexture *target)
@@ -167,33 +169,38 @@ namespace Ailu::Render
 
     void RenderPipeline::Render()
     {
-        if (Application::Get()._is_multi_thread_rendering.load() && NeedWaitForRenderThread() && Application::Get().GetFrameCount() > 0u)
+        if (Application::Get()._is_multi_thread_rendering.load())
         {
-            Application::Get().WaitForRender();
+            if (GraphicsContext::Get().IsSubmissionFrameOpen())
+                Application::Get().WaitForRender();
             SetRenderThreadFramePending(false);
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         }
-        else if (!Application::Get()._is_multi_thread_rendering.load() || !NeedWaitForRenderThread())
+        else
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
         GraphicsContext::Get().ProcessPendingShaderUpdates();
-        const u64 frame_index = GraphicsContext::Get().GetFrameCount();
+        const u64 frame_index = GraphicsContext::Get().ReserveSubmissionFrame();
+        const u64 logic_frame_index = Application::Get().GetFrameCount();
 #if AILU_ENABLE_FRAME_DEBUGGER
         FrameDebugger::FrameCaptureService::BeginFrame(frame_index);
 #endif
-        std::erase_if(_game_view_output_cache, [frame_index, this](const auto &entry)
+        std::erase_if(_game_view_output_cache, [logic_frame_index, this](const auto &entry)
         {
-            return entry._texture != _game_view_output && frame_index > entry._last_used_frame && frame_index - entry._last_used_frame > 120u;
+            return entry._texture != _game_view_output && logic_frame_index > entry._last_used_logic_frame &&
+                   logic_frame_index - entry._last_used_logic_frame > 120u;
         });
         GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
         GpuResourceRegistry::Get().RetireAndCollect(GraphicsContext::Get().GetFenceValueGPU());
-        _frame_res_manager->NewFrame();
+        _frame_res_manager->NewFrame(frame_index);
+        GraphicsContext::Get().BindSubmissionFrameResource(nullptr);
         Setup();
+        GraphicsContext::Get().BeginSubmissionFrame(frame_index);
         for (auto *camera : _cameras)
             if (camera != nullptr)
             {
                 SuperResolution::ResolveCamera(*camera);
-                camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
+                camera->PrepareRenderFrame(GraphicsContext::Get().GetProducingFrameId(), _renderer->GetTextureMipBias());
             }
         const Scene &scene = *SceneManagement::SceneMgr::Get().ActiveScene();
         bool has_cubemap_camera = false;
@@ -211,7 +218,7 @@ namespace Ailu::Render
 
         // Preview producers publish their targets before UI Prepare refreshes texture references.
         RenderPassContext output_context{};
-        output_context._frame = {GraphicsContext::Get().GetFrameCount(), _cur_frame_res};
+        output_context._frame = GraphicsContext::Get().GetProducingFrameContext();
         for (const auto &pass : _output_passes)
             if (pass->IsActive())
                 pass->OnRecordRenderGraph(*_output_graph, output_context);
@@ -377,12 +384,12 @@ namespace Ailu::Render
     {
         if (width == 0u || height == 0u)
             return nullptr;
-        const u64 frame_index = GraphicsContext::Get().GetFrameCount();
+        const u64 logic_frame_index = Application::Get().GetFrameCount();
         for (auto &entry : _game_view_output_cache)
         {
             if (entry._texture->Width() == width && entry._texture->Height() == height)
             {
-                entry._last_used_frame = frame_index;
+                entry._last_used_logic_frame = logic_frame_index;
                 _game_view_output = entry._texture;
                 return _game_view_output.get();
             }
@@ -397,7 +404,7 @@ namespace Ailu::Render
         }
         // The editor GameView keeps a raw texture pointer until its next Update; cached surfaces stay
         // alive so a resize cannot leave one frame referencing a destroyed texture.
-        _game_view_output_cache.push_back({texture, frame_index});
+        _game_view_output_cache.push_back({texture, logic_frame_index});
         _game_view_output = std::move(texture);
         return _game_view_output.get();
     }
@@ -414,7 +421,7 @@ namespace Ailu::Render
     {
         auto request = MakeRenderViewRequest(scene, camera, settings);
         request._sequence = sequence;
-        request._camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
+        request._camera->PrepareRenderFrame(GraphicsContext::Get().GetProducingFrameId(), _renderer->GetTextureMipBias());
         if (request._output == nullptr || request._output->Dimension() != ETextureDimension::kCube)
             return _renderer->RenderView(request, scene, nullptr, true, completion);
 
@@ -426,7 +433,7 @@ namespace Ailu::Render
         {
             request._camera = camera.CreateCubemapRenderSnapshot(static_cast<ECubemapFace>(face_index + 1u));
             request._camera->OutputSize(request._output->Width(), request._output->Height());
-            request._camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
+            request._camera->PrepareRenderFrame(GraphicsContext::Get().GetProducingFrameId(), _renderer->GetTextureMipBias());
             request._array_slice = face_index;
             request._is_cubemap = true;
             request._view_id = MakeRenderViewId(scene.ID(), camera.RuntimeId(), settings._purpose, face_index + 1u);

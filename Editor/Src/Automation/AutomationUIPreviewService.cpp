@@ -596,11 +596,17 @@ namespace Ailu::Editor
             source._has_explicit_restore_state = true;
             source._restore_state = Render::EResourceState::kAllShaderResource;
             auto commands = Render::CommandBufferPool::Get("AutomationUIPreviewCapture");
+            if (commands->SubmissionFrameId() == Render::kInvalidRenderingFrameId)
+            {
+                Render::CommandBufferPool::Release(commands);
+                _state->Cancel(capture, "render_frame_not_admitted");
+                continue;
+            }
             commands->SetRenderTarget(preview._target.get());
             commands->ClearRenderTarget(Color(0.0f, 0.0f, 0.0f, 0.0f));
             UI::UIRenderer::Get()->RecordWidgets(commands.get(), {preview._widget.get()});
-            capture._readback_frame = Render::GraphicsContext::Get().GetFrameCount();
-            capture._image_session = Render::ImageCaptureService::CaptureOnce(*commands, preview._target.get(), source, desc);
+            capture._readback_frame = commands->SubmissionFrameId();
+            capture._image_session = Render::ImageCaptureService::CaptureOnce(*commands, preview._target.get(), source, desc, capture._readback_frame);
             if (capture._image_session != 0u)
             {
                 Render::GraphicsContext::Get().ExecuteCommandBufferSync(commands);

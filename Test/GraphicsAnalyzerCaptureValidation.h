@@ -117,7 +117,8 @@ namespace Ailu::Tests
             const bool asynchronous = mode == 2u;
             Application::Get().SetMultiThreadRendering(asynchronous);
             g_engine_config.enable_graphics_job = parallel;
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             FrameCaptureService::RequestCapture(FrameCaptureOptions{});
             const auto frame_index = context.GetFrameCount();
             FrameCaptureService::BeginFrame(frame_index);

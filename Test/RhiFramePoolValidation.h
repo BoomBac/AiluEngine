@@ -1,19 +1,34 @@
 #pragma once
+#include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
 #include "Render/CommandBuffer.h"
 #include "Render/FrameResource.h"
+#include "Render/RenderPipeline.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace Ailu::Tests
 {
+    inline void StopRenderWorkerForValidation(Application &app, Render::GraphicsContext &context)
+    {
+        if (context.IsSubmissionFrameOpen())
+        {
+            context.SetMultiThreadRendering(false);
+            if (auto *pipeline = Render::RenderPipeline::Instance())
+                pipeline->SetRenderThreadFramePending(false);
+        }
+        app.SetMultiThreadRendering(false);
+    }
+
     inline void RequirePool(bool condition, const char *message)
     {
         if (!condition) throw std::runtime_error(message);
@@ -83,6 +98,109 @@ namespace Ailu::Tests
         return buffer;
     }
 
+    inline void RunCommandBufferPoolCapacityValidation(const std::filesystem::path &directory)
+    {
+#if defined(_DEBUG)
+        using namespace Render;
+        constexpr u32 kPoolCapacity = 128u;
+        auto &context = GraphicsContext::Get();
+        auto &native_context = static_cast<RHI::DX12::D3DContext &>(context);
+        context.WaitForGpu();
+        QueueGate gate(native_context.GetDevice(), native_context.GetValidationQueue());
+        auto pending = RHICommandBufferPool::Get("Command pool capacity fence gate");
+        const u64 submitted_fence = context.ExecuteRHICommandBuffers({pending.get()});
+        RHICommandBufferPool::Release(pending);
+        RequirePool(context.GetFenceValueGPU() < submitted_fence, "Command pool gate did not hold the submitted list");
+
+        std::vector<Ref<RHICommandBuffer>> held_buffers;
+        held_buffers.reserve(kPoolCapacity - 1u);
+        struct PoolLeaseCleanup
+        {
+            std::vector<Ref<RHICommandBuffer>> &_buffers;
+            ~PoolLeaseCleanup()
+            {
+                for (auto &buffer : _buffers)
+                {
+                    try { RHICommandBufferPool::Release(buffer); }
+                    catch (...) {}
+                }
+            }
+        } cleanup{held_buffers};
+        for (u32 index = 0u; index < kPoolCapacity - 1u; ++index)
+            held_buffers.emplace_back(RHICommandBufferPool::Get("Command pool capacity held"));
+
+        std::mutex completion_mutex;
+        std::condition_variable completion_cv;
+        bool get_started = false;
+        bool get_completed = false;
+        Ref<RHICommandBuffer> waited_buffer;
+        std::exception_ptr get_failure;
+        std::thread waiter(
+            [&]
+            {
+                {
+                    std::lock_guard lock(completion_mutex);
+                    get_started = true;
+                }
+                completion_cv.notify_one();
+                try
+                {
+                    waited_buffer = RHICommandBufferPool::Get("Command pool capacity waited reuse");
+                }
+                catch (...)
+                {
+                    get_failure = std::current_exception();
+                }
+                {
+                    std::lock_guard lock(completion_mutex);
+                    get_completed = true;
+                }
+                completion_cv.notify_one();
+            });
+
+        bool started_before_timeout = false;
+        bool returned_while_gpu_blocked = false;
+        {
+            std::unique_lock lock(completion_mutex);
+            started_before_timeout = completion_cv.wait_for(lock, std::chrono::seconds(2), [&] { return get_started; });
+            if (started_before_timeout)
+                returned_while_gpu_blocked = completion_cv.wait_for(lock, std::chrono::milliseconds(200), [&] { return get_completed; });
+        }
+        gate.Release();
+        {
+            std::unique_lock lock(completion_mutex);
+            completion_cv.wait_for(lock, std::chrono::seconds(8), [&] { return get_completed; });
+        }
+        waiter.join();
+        RequirePool(started_before_timeout, "Command pool capacity waiter did not start");
+        RequirePool(!returned_while_gpu_blocked, "Command pool reused an in-flight list before its fence completed");
+        RequirePool(!gate.Expired(), "Command pool capacity gate watchdog expired");
+        if (get_failure)
+            std::rethrow_exception(get_failure);
+        RequirePool(waited_buffer != nullptr, "Command pool fence wait did not return a buffer");
+        RequirePool(context.GetFenceValueGPU() >= submitted_fence, "Command pool waiter returned before the selected fence completed");
+        held_buffers.emplace_back(waited_buffer);
+
+        bool capacity_rejected = false;
+        try
+        {
+            auto overflow = RHICommandBufferPool::Get("Command pool capacity overflow");
+            RHICommandBufferPool::Release(overflow);
+        }
+        catch (const std::runtime_error &)
+        {
+            capacity_rejected = true;
+        }
+        RequirePool(capacity_rejected, "RHI command buffer pool grew beyond its configured capacity");
+        std::ofstream result(directory / "command-buffer-pool-capacity.csv");
+        result << "pool_capacity,held_buffers,submitted_fence,completed_fence,returned_while_blocked,capacity_rejected\n"
+               << kPoolCapacity << ',' << held_buffers.size() << ',' << submitted_fence << ',' << context.GetFenceValueGPU() << ','
+               << returned_while_gpu_blocked << ',' << capacity_rejected << '\n';
+#else
+        throw std::runtime_error("Command buffer pool capacity validation requires a Debug build");
+#endif
+    }
+
     inline void RunFramePool(u32 seed, u32 iterations, const std::filesystem::path &directory)
     {
 #if defined(_DEBUG)
@@ -111,7 +229,7 @@ namespace Ailu::Tests
             buffer_desc._element_num = 64u + iteration;
             buffer_desc._size = buffer_desc._element_num * 4u;
             texture_desc._width = 8u + iteration;
-            pool.NewFrame();
+            pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
             const auto buffer = pool.AllocBuffer(buffer_desc);
             const auto texture = pool.AllocTexture(texture_desc);
             // Drain uploads before blocking the context queue, so resource creation cannot wait behind the gate.
@@ -136,7 +254,7 @@ namespace Ailu::Tests
                 const u64 submitted = context.GetFenceValueCPU();
                 pool.FreeBuffer(buffer);
                 pool.FreeTexture(texture);
-                pool.NewFrame();
+                pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
                 const auto next_buffer = pool.AllocBuffer(buffer_desc);
                 const auto next_texture = pool.AllocTexture(texture_desc);
                 const u64 blocked_completed = context.GetFenceValueGPU();
@@ -145,7 +263,10 @@ namespace Ailu::Tests
                 gate.Release();
                 context.WaitForFence(submitted);
                 RequirePool(!gate.Expired(), "Queue gate watchdog expired");
-                for (u32 slot = 1u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot) pool.NewFrame();
+                for (u32 slot = 1u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
+                {
+                    pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
+                }
                 const auto reused_buffer = pool.AllocBuffer(buffer_desc);
                 const auto reused_texture = pool.AllocTexture(texture_desc);
                 RequirePool(reused_buffer._res == buffer._res && reused_texture._res == texture._res, "Completed resources did not return to the pool");
@@ -167,6 +288,7 @@ namespace Ailu::Tests
             context.EndFrame();
             pool.FrameCleanup();
         }
+        RunCommandBufferPoolCapacityValidation(directory);
 #else
         throw std::runtime_error("FRAME-POOL requires a Debug build");
 #endif

@@ -1,4 +1,5 @@
 #pragma once
+#include "RhiFramePoolValidation.h"
 #include "RhiDescriptorWorkerValidation.h"
 #include "Framework/Common/JobSystem.h"
 #if AILU_ENABLE_FRAME_DEBUGGER
@@ -944,9 +945,14 @@ namespace Ailu::Tests
             struct ReleaseJobs
             {
                 Application &_app;
+                GraphicsContext &_context;
                 Ref<StopState> _state;
-                ~ReleaseJobs() { _state->_release.store(true); _app.SetMultiThreadRendering(false); }
-            } release_jobs{app, state};
+                ~ReleaseJobs()
+                {
+                    _state->_release.store(true);
+                    StopRenderWorkerForValidation(_app, _context);
+                }
+            } release_jobs{app, context, state};
             g_engine_config.enable_graphics_job = true;
             app.SetMultiThreadRendering(true);
             for (u32 index = 0u; index < 6u; ++index)
@@ -978,7 +984,7 @@ namespace Ailu::Tests
             queued.reset();
             queued_probe.reset();
             std::jthread release_recorders([state] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); state->_release.store(true); });
-            app.SetMultiThreadRendering(false);
+            StopRenderWorkerForValidation(app, context);
             const u64 stop_completed = context.GetFenceValueGPU();
             recording->ReleaseTrackedResources();
             const bool pinned_at_stop = std::any_of(native->StateTracker().States().begin(), native->StateTracker().States().end(),

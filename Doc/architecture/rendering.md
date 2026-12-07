@@ -484,6 +484,31 @@ A resource-declared implementation and its runtime validation remain separate fo
 
 ## Frame, Scene, View and Graph contexts
 
+### Render frame identity
+
+Main reserves a monotonic submission ID through `GraphicsContext::ReserveSubmissionFrame` before scene or UI-only frame setup. Zero is valid;
+mode toggles and Worker stop/restart do not reset the sequence, and an aborted reservation is never reused. Skipped logic ticks do not reserve IDs.
+`Application::GetFrameCount` remains the logic tick; `GraphicsContext::GetFrameCount` remains backend progress for diagnostics/legacy maintenance.
+Neither the swapchain image index nor a queue fence is a render submission ID.
+
+`RenderFrameContext` carries the ID, FrameResource borrow, fenced slot and FrameAllocator borrow. Main prepares `NewFrame(frame_id)` and binds
+that context before draw recording. Renderer copies it into each view/pass; Camera preparation, temporal features and frame caches use that ID.
+CommandBuffer acquisition/Clear freezes its recording context before a joined UI job can use it. Its material cache key, slot and allocator therefore
+come from one snapshot. Standalone previews have no submission ID and retain the active allocator epoch instead; background resource-only command
+buffers have no frontend allocation borrow. An explicit standalone Begin used for draws must also prepare and bind frame resources.
+
+Worker groups capture the consuming ID; pending Prelude is assigned at Begin, and legal post-terminal resource work remains next-frame Prelude.
+Frontend statistics are sealed under the producing ID and backend statistics under the consuming ID. Capture source IDs are copied at recording;
+manifest `engine_frame_domain` distinguishes submission IDs from standalone legacy backend progress. Capture timeout accounting uses backend progress
+separately, including when source and progress values differ. ViewCapture retains the previous output's source ID across its deferred readback.
+
+FrameResource Active/SetActive are Engine-owned exported functions, so native consumers share the same Main-only borrow. Destruction clears that borrow.
+
+CPU submission capacity is still one. Previous-frame CPU waits, three GPU lifetime slots and the existing fence retirement behavior remain in place.
+`LastSubmissionFrameId` means the last successful Seal, not CPU/GPU completion. Slot final-fence ownership and cross-frame overlap are later work.
+
+
+
 `RenderingData.h` declares `RenderFrameContext`, `SceneRenderData`, `RenderViewContext`, `RenderGraphResources` and their composed
 `RenderPassContext`. There is no active `RenderingData` type or compatibility overload. Renderer creates a local pass context per RenderView;
 each cubemap face receives fresh View and Graph state. Context Camera pointers borrow the request-owned value snapshot only through synchronous Graph recording.

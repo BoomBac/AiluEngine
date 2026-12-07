@@ -273,7 +273,8 @@ namespace Ailu::Tests
             const bool asynchronous = mode == 2u;
             Application::Get().SetMultiThreadRendering(asynchronous);
             g_engine_config.enable_graphics_job = mode != 0u;
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             FrameCaptureOptions options;
             options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
             options._texture_selections = {Selection(false), Selection(true)};
@@ -350,7 +351,8 @@ namespace Ailu::Tests
         bool reused = false;
         for (u32 index = 0u; index < 24u; ++index)
         {
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             const auto frame_before = context.GetFrameCount();
             const auto fence_before = context.GetFenceValueCPU();
             // Match the captured frame's three concurrent leases; a single graph can keep selecting older free pool entries forever.
@@ -384,7 +386,8 @@ namespace Ailu::Tests
         const auto capture_once = [&](FrameCaptureOptions options, bool unorm = false, bool unsupported_format = false)
         {
             Application::Get().SetMultiThreadRendering(false);
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             FrameCaptureService::RequestCapture(options);
             const auto frame = context.GetFrameCount();
             FrameCaptureService::BeginFrame(frame);

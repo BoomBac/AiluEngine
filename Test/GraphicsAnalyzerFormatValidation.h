@@ -409,7 +409,8 @@ namespace Ailu::Tests
                 const auto extent = kExtent >> mip;
                 const u64 view_id = 801u + selector;
                 LOG_INFO("[FormatPreviewFixture] subresource begin source={} mip={} layer={}", source_label, mip, layer);
-                FrameResourceManager::Get().NewFrame();
+                FrameResourceManager::Get().NewFrame(
+                    FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
                 FrameCaptureOptions options;
                 options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
                 for (bool output : {false, true})
@@ -458,8 +459,8 @@ namespace Ailu::Tests
                 RenderGraphTextureDebugger before, after;
                 before.SetDebugTexturePreviewRequest(view_id, "Subresource source", 1u, "Subresource overwrite", 0u, 0u, false, mip, layer);
                 after.SetDebugTexturePreviewRequest(view_id, "Subresource source", 1u, "Subresource overwrite", 0u, 0u, true, mip, layer);
-                before.Record(camera, view_id, graph, context);
-                after.Record(camera, view_id, graph, context);
+                before.Record(camera, view_id, graph, context, 0u);
+                after.Record(camera, view_id, graph, context, 0u);
                 const auto before_preview = before.GetDebugTexturePreview(), after_preview = after.GetDebugTexturePreview();
                 RequirePool(before_preview && after_preview && before_preview != after_preview, "Live subresource boundary preview was rejected");
                 RenderPassContext pass_context{};
@@ -554,7 +555,8 @@ namespace Ailu::Tests
                 RHI::EFormatStatus::kSuccess && caps._shader_load && caps._color_attachment,
                 "Format fixture RHI capability query rejected a supported source");
             LOG_INFO("[FormatPreviewFixture] begin format={}", format._name);
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             const u64 view_id = 701u + format_index;
             FrameCaptureOptions options;
             options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
@@ -591,8 +593,8 @@ namespace Ailu::Tests
             RenderGraphTextureDebugger before, after;
             before.SetDebugTexturePreviewRequest(view_id, "Format source", 1u, "Format overwrite", 0u, 0u, false);
             after.SetDebugTexturePreviewRequest(view_id, "Format source", 1u, "Format overwrite", 0u, 0u, true);
-            before.Record(camera, view_id, graph, context);
-            after.Record(camera, view_id, graph, context);
+            before.Record(camera, view_id, graph, context, 0u);
+            after.Record(camera, view_id, graph, context, 0u);
             const auto before_preview = before.GetDebugTexturePreview(), after_preview = after.GetDebugTexturePreview();
             RequirePool(before_preview && after_preview && before_preview != after_preview, "Production live debugger did not create both boundary targets");
             RequirePool(before_preview->GetPhysicalTextureDesc()._format == RHI::EPixelFormat::kRGBA32Float &&

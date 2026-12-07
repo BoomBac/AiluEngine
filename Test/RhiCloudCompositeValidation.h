@@ -27,7 +27,8 @@ namespace Ailu::Tests
         g_engine_config._enable_async_pso_compilation = false;
         context.EndFrame();
         context.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         std::ofstream observations(directory / "cloud-composite.csv"), samples(directory / "cloud-composite-pixels.csv");
         observations << "case,check,result\n";
         samples << "x,y,region,channel,actual,expected\n";

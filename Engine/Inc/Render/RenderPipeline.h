@@ -71,7 +71,7 @@ namespace Ailu::Render
         struct OutputCacheEntry
         {
             Ref<RenderTexture> _texture;
-            u64 _last_used_frame = 0u;
+            u64 _last_used_logic_frame = 0u;
         };
         Vector<OutputCacheEntry> _game_view_output_cache;
         bool _present_to_window = false;

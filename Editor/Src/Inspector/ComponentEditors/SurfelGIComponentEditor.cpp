@@ -7,6 +7,7 @@
 #include "Framework/Common/Log.h"
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/LightTransport/SurfelReferenceFill.h"
+#include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
 #include "Scene/Component.h"
@@ -116,6 +117,7 @@ namespace Ailu::Editor
         auto *component = context.GetComponent<ECS::SurfelGIComponent>();
         if (component == nullptr || context._content == nullptr)
             return;
+        auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
         Application::Get().WaitForPendingRenderFrame();
         const ComponentEditorContext editor_context = context;
         Render::SurfelGIFeature *surfel_feature = FindSurfelGIFeature();
@@ -160,6 +162,7 @@ namespace Ailu::Editor
                 if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime))
                     return;
 
+                auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
                 Application::Get().WaitForPendingRenderFrame();
                 if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime))
                     return;
@@ -192,6 +195,7 @@ namespace Ailu::Editor
                 if (!std::isfinite(value) || value <= 0.0f ||
                     !IsEditorContextCurrent(editor_context, scene, scene_lifetime))
                     return;
+                auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
                 Application::Get().WaitForPendingRenderFrame();
                 if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime))
                     return;
@@ -461,6 +465,7 @@ namespace Ailu::Editor
         fill_reference->OnMouseClick() += [this, editor_context, scene, entity, scene_lifetime](UI::UIEvent &)
         {
             if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime)) return;
+            auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
             Application::Get().WaitForPendingRenderFrame();
             if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime)) return;
             auto *component = scene->GetRegister().GetComponent<ECS::SurfelGIComponent>(entity);
@@ -527,6 +532,7 @@ namespace Ailu::Editor
         reset_reference->OnMouseClick() += [this, editor_context, scene, scene_lifetime](UI::UIEvent &)
         {
             if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime)) return;
+            auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
             Application::Get().WaitForPendingRenderFrame();
             if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime)) return;
             if (auto *feature = FindSurfelGIFeature())
@@ -544,6 +550,7 @@ namespace Ailu::Editor
         const auto export_reference = [this, editor_context, scene, scene_lifetime](const String &path)
         {
             if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime)) return;
+            auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
             Application::Get().WaitForPendingRenderFrame();
             if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime)) return;
             auto *feature = FindSurfelGIFeature();

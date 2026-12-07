@@ -86,7 +86,7 @@ namespace Ailu
         std::lock_guard lock(_marker_mutex);
         MemoryLifecycleMarker marker;
         marker._sequence = _next_marker_sequence++;
-        marker._frame = frame != 0u ? frame : (Render::g_pGfxContext != nullptr ? Render::GraphicsContext::Get().GetFrameCount() : 0u);
+        marker._frame = frame != ~u64(0) ? frame : (Render::g_pGfxContext != nullptr ? Render::GraphicsContext::Get().GetFrameCount() : 0u);
         marker._time_sec = _time_sec;
         marker._category = String(category);
         marker._detail = String(detail);

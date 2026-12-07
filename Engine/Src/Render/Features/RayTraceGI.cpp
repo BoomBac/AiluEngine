@@ -269,7 +269,7 @@ namespace Ailu
                 if (GraphicsContext::Get().IsHardwareRayTracingSupported())
                     _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
                         "Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
-                LOG_INFO("RayTraceGI resources initialized on frame {}", GraphicsContext::Get().GetFrameCount());
+                LOG_INFO("RayTraceGI resources initialized on frame {}", frame_index);
             }
             if (_gi_raytracing_shader != nullptr)
             {
@@ -585,7 +585,7 @@ namespace Ailu
             _denoiser_shader_revision = shader_revision;
             _denoiser_rt_shader_revision = rt_shader_revision;
             const auto previous_denoiser_status = _denoiser_host.Status();
-            const u64 engine_frame = g_pGfxContext->GetFrameCount();
+            const u64 engine_frame = rendering_data._frame._frame_index;
             const bool render_gap = engine_frame > _last_denoiser_engine_frame + 1u;
             const bool denoiser_quality_changed = _previous_denoiser_quality != _denoiser_quality;
             const u64 activation_revision = _denoiser_activation_revision.load();

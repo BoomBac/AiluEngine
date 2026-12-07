@@ -88,6 +88,7 @@ namespace Ailu
                 u32 _height = 0u;
                 u64 _request_frame = 0u;
                 u64 _render_frame = 0u;
+                u64 _source_submission_frame = ~u64(0);
                 u64 _scene_revision = 0u;
                 String _scene_guid;
                 String _run_id;

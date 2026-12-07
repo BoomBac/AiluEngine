@@ -8,6 +8,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/ShaderInterop.h"
 #include <optional>
+#include <limits>
 #include <unordered_set>
 #include <stdexcept>
 #include "Render/GfxCommand.h"
@@ -152,6 +153,35 @@ namespace Ailu::Render
 #endif
         };
         [[nodiscard]] MutationScope GuardMutation() { return MutationScope(*this); }
+        void CaptureFrameContext()
+        {
+            _frame_context = {};
+            _submission_frame_id = kInvalidRenderingFrameId;
+            // Background resource-only producers have no frontend allocation context. Joined draw jobs use an owner-prepared buffer.
+            if (g_pGfxContext != nullptr && !g_pGfxContext->IsFrontendOwnerThread())
+                return;
+            if (g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame())
+            {
+                _frame_context = g_pGfxContext->GetProducingFrameContext();
+                _submission_frame_id = _frame_context._frame_index;
+            }
+            else if (auto *manager = FrameResourceManager::TryGet(); manager != nullptr)
+            {
+                // Standalone preview packets retain the allocation epoch, without pretending to be an admitted frame.
+                _frame_context._frame_index = manager->GetActiveFrameId();
+                _frame_context._frame_slot = manager->GetActiveFrameSlot();
+                _frame_context._frame_allocator = manager->GetActiveFrameAllocator();
+            }
+        }
+        FrameAllocator &SnapshotAllocator() const
+        {
+            if (_frame_context._frame_allocator == nullptr)
+                throw std::logic_error("Draw snapshots require a prepared frame allocation context");
+            return *_frame_context._frame_allocator;
+        }
+        RenderFrameContext _frame_context{};
+        u64 _submission_frame_id = kInvalidRenderingFrameId;
+
 #if defined(_DEBUG)
         std::atomic_flag _mutation_active = ATOMIC_FLAG_INIT;
 #endif
@@ -248,9 +278,9 @@ namespace Ailu::Render
                 }
                 cmd->_material_id = mat->ID();
                 cmd->_material_draw_state = mat->CaptureDrawState(cmd->_pass_index,
-                                                                  FrameResourceManager::Get().GetActiveFrameSlot(),
-                                                                  g_pGfxContext->GetFrameCount(),
-                                                                  *FrameResourceManager::Get().GetActiveFrameAllocator(),
+                                                                  _frame_context._frame_slot,
+                                                                  _frame_context._frame_index,
+                                                                  SnapshotAllocator(),
                                                                   _global_resource_snapshot,
                                                                   nullptr, &_rendering_states_data,
                                                                   cmd->_variant_override_hash);
@@ -296,9 +326,9 @@ namespace Ailu::Render
             const auto &resolved_bindings = ResolveCommandBindings(binding_layout);
             cmd->_material_id = mat->ID();
             cmd->_material_draw_state = mat->CaptureDrawState(cmd->_pass_index,
-                                                              FrameResourceManager::Get().GetActiveFrameSlot(),
-                                                              g_pGfxContext->GetFrameCount(),
-                                                              *FrameResourceManager::Get().GetActiveFrameAllocator(),
+                                                              _frame_context._frame_slot,
+                                                              _frame_context._frame_index,
+                                                              SnapshotAllocator(),
                                                               _global_resource_snapshot,
                                                               &resolved_bindings, &_rendering_states_data,
                                                               cmd->_variant_override_hash);
@@ -1163,11 +1193,22 @@ namespace Ailu::Render
     {
         Name(name);
         _impl = AL_NEW_TAG(EMemoryTag::kRenderer, Impl, std::move(name));
+        _impl->CaptureFrameContext();
     }
     CommandBuffer::~CommandBuffer()
     {
         AL_DELETE(_impl);
     }
+    u64 CommandBuffer::SubmissionFrameId() const
+    {
+        return _impl->_submission_frame_id;
+    }
+
+    const RenderFrameContext &CommandBuffer::FrameContext() const
+    {
+        return _impl->_frame_context;
+    }
+
     void CommandBuffer::SetRenderGraph(RDG::RenderGraph *render_graph)
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
@@ -1206,6 +1247,7 @@ namespace Ailu::Render
         _capture_pass_metadata = {};
 #endif
         _impl->Clear();
+        _impl->CaptureFrameContext();
     }
     void CommandBuffer::ClearRenderTarget(Color color, f32 depth, u8 stencil)
     {
@@ -1619,56 +1661,171 @@ namespace Ailu::Render
     }
     Ref<RHICommandBuffer> RHICommandBufferPool::Get(const String &name, ECommandBufferType type)
     {
-        std::unique_lock<std::mutex> lock(s_pRHICommandBufferPool->_mutex);
-        for (auto &cmd: s_pRHICommandBufferPool->_cmd_buffers)
+        auto &pool = *s_pRHICommandBufferPool;
+        for (;;)
         {
-            auto &[available, cmd_buf] = cmd;
-
-            if (available && cmd_buf->IsReady() && cmd_buf->GetCommandBufferType() == type)
+            Ref<RHICommandBuffer> cmd_buf;
+            u64 wait_fence = 0u;
             {
-                available = false;
-                cmd_buf->Clear();
-                cmd_buf->Name(name);
-                return cmd_buf;
+                std::unique_lock<std::mutex> lock(pool._mutex);
+                for (auto &entry : pool._cmd_buffers)
+                {
+                    auto &[available, candidate] = entry;
+                    if (available && candidate->GetCommandBufferType() == type && candidate->IsReady())
+                    {
+                        available = false;
+                        cmd_buf = candidate;
+                        break;
+                    }
+                }
+
+                if (!cmd_buf && pool._cmd_buffers.size() < pool.kMaximumPoolSize)
+                {
+                    if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
+                        cmd_buf = MakeRef<RHI::DX12::D3DCommandBuffer>(name, type);
+                    else
+                        AL_ASSERT(true);
+                    pool._cmd_buffers.emplace_back(false, cmd_buf);
+                }
+                else if (!cmd_buf)
+                {
+                    const u64 completed_fence = GraphicsContext::Get().GetFenceValueGPU();
+                    if (completed_fence == std::numeric_limits<u64>::max())
+                        throw std::runtime_error("GPU device removal is not command buffer completion");
+
+                    u64 oldest_fence = std::numeric_limits<u64>::max();
+                    size_t oldest_index = pool._cmd_buffers.size();
+                    for (size_t index = 0u; index < pool._cmd_buffers.size(); ++index)
+                    {
+                        auto &[available, candidate] = pool._cmd_buffers[index];
+                        if (!available || candidate->GetCommandBufferType() != type)
+                            continue;
+                        const u64 candidate_fence = candidate->GetCompletionFenceValue();
+                        if (candidate_fence > completed_fence && candidate_fence < oldest_fence)
+                        {
+                            oldest_fence = candidate_fence;
+                            oldest_index = index;
+                        }
+                    }
+                    if (oldest_index == pool._cmd_buffers.size())
+                    {
+                        throw std::runtime_error(
+                            "RHI command buffer pool is at capacity with no safely waitable submitted buffer");
+                    }
+
+                    auto &[available, candidate] = pool._cmd_buffers[oldest_index];
+                    available = false;
+                    cmd_buf = candidate;
+                    wait_fence = oldest_fence;
+                }
             }
+
+            if (wait_fence != 0u)
+            {
+                try
+                {
+                    GraphicsContext::Get().WaitForFence(wait_fence);
+                }
+                catch (...)
+                {
+                    std::lock_guard<std::mutex> lock(pool._mutex);
+                    for (auto &[available, candidate] : pool._cmd_buffers)
+                        if (candidate == cmd_buf)
+                        {
+                            available = true;
+                            break;
+                        }
+                    throw;
+                }
+                if (!cmd_buf->IsReady())
+                    throw std::runtime_error("RHI command buffer fence wait returned before the buffer became ready");
+            }
+
+            cmd_buf->Name(name);
+            cmd_buf->Clear();
+            return cmd_buf;
         }
-        Ref<RHICommandBuffer> cmd = nullptr;
-        if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
-            cmd = MakeRef<RHI::DX12::D3DCommandBuffer>(name,type);
-        else
-        {
-            AL_ASSERT(true);
-        }
-        s_pRHICommandBufferPool->_cmd_buffers.emplace_back(false, cmd);
-        ++s_pRHICommandBufferPool->_cur_pool_size;
-        if (s_pRHICommandBufferPool->_cur_pool_size > 100)
-            LOG_WARNING("Expand command buffer pool to {} with name {} at frame {}", s_pRHICommandBufferPool->_cur_pool_size, name, Application::Application::Get().GetFrameCount());
-        cmd->Name(name);
-        cmd->Clear();
-        return cmd;
     }
     void RHICommandBufferPool::Release(Ref<RHICommandBuffer> &cmd)
     {
-        std::unique_lock<std::mutex> lock(s_pRHICommandBufferPool->_mutex);
-        for (auto &it: s_pRHICommandBufferPool->_cmd_buffers)
+        if (!cmd)
+            return;
+        auto &pool = *s_pRHICommandBufferPool;
         {
-            auto &[available, cmd_buf] = it;
-            if (cmd_buf == cmd)
+            std::unique_lock<std::mutex> lock(pool._mutex);
+            const auto found = std::find_if(pool._cmd_buffers.begin(), pool._cmd_buffers.end(), [&cmd](const auto &entry)
             {
-                cmd_buf->CancelRecording();
-                available = true;
+                return std::get<1>(entry) == cmd;
+            });
+            if (found == pool._cmd_buffers.end())
                 return;
+            std::get<0>(*found) = false;
+        }
+        // If cancellation fails, leave the list unavailable so it cannot be recorded again.
+        cmd->CancelRecording();
+        {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            for (auto &[available, candidate] : pool._cmd_buffers)
+                if (candidate == cmd)
+                {
+                    available = true;
+                    break;
             }
         }
     }
 
     void RHICommandBufferPool::ReleaseCompletedTrackedResources()
     {
-        std::unique_lock<std::mutex> lock(s_pRHICommandBufferPool->_mutex);
-        for (auto &[available, cmd_buf]: s_pRHICommandBufferPool->_cmd_buffers)
+        auto &pool = *s_pRHICommandBufferPool;
+        Vector<Ref<RHICommandBuffer>> ready_buffers;
         {
-            if (available && cmd_buf->IsReady())
-                cmd_buf->ReleaseTrackedResources();
+            std::unique_lock<std::mutex> lock(pool._mutex);
+            for (auto &[available, cmd_buf] : pool._cmd_buffers)
+            {
+                if (available && cmd_buf->IsReady())
+                {
+                    available = false;
+                    ready_buffers.emplace_back(cmd_buf);
+                }
+            }
+        }
+
+        const auto restore_availability = [&](size_t begin_index)
+        {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            for (size_t index = begin_index; index < ready_buffers.size(); ++index)
+            {
+                auto &cmd_buf = ready_buffers[index];
+                for (auto &[available, candidate] : pool._cmd_buffers)
+                    if (candidate == cmd_buf)
+                    {
+                        available = true;
+                        break;
+                    }
+            }
+        };
+        const auto restore_one = [&](size_t index)
+        {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            for (auto &[available, candidate] : pool._cmd_buffers)
+                if (candidate == ready_buffers[index])
+                {
+                    available = true;
+                    break;
+                }
+        };
+        for (size_t index = 0u; index < ready_buffers.size(); ++index)
+        {
+            try
+            {
+                ready_buffers[index]->ReleaseTrackedResources();
+            }
+            catch (...)
+            {
+                restore_availability(index + 1u);
+                throw;
+            }
+            restore_one(index);
         }
     }
 }// namespace Ailu

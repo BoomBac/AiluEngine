@@ -314,7 +314,7 @@ namespace Ailu::Tests
             auto *backbuffer_native = backbuffer->NativeResource().As<ID3D12Resource>();
             require(backbuffer_native && backbuffer_native->GetDesc().Width == viewport_width && backbuffer_native->GetDesc().Height == viewport_height,
                     "Swapchain native resource dimensions disagree with the viewport");
-            pool.NewFrame();
+            pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
             TextureDesc graph_desc(1, 1, ERenderTargetFormat::kRGBAFloat);
             auto external = RenderTexture::Create(TextureDesc(5, 3, ERenderTargetFormat::kRGBAFloat), "TEX integration external owner");
             // RenderTexture Apply allocates synchronously, unlike the ordinary sampled texture upload queue.

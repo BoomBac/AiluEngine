@@ -11,7 +11,7 @@ namespace Ailu::Tests
         using namespace Render;
         auto &context = GraphicsContext::Get();
         auto &frames = FrameResourceManager::Get();
-        frames.NewFrame();
+        frames.NewFrame(frames.GetActiveFrameId() == ~u64(0) ? 0u : frames.GetActiveFrameId() + 1u);
         const auto path = directory / "NullBufferBinding.hlsl";
         std::ofstream(path) << "//info begin\n//pass begin::\n//name: NullBuffers\n//vert: FullscreenVSMain\n//pixel: PSMain\n"
             "//Cull: Back\n//ZTest: Always\n//ZWrite: Off\n//pass end::\n//info end\n"

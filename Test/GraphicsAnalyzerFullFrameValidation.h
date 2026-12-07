@@ -36,7 +36,8 @@ namespace Ailu::Tests
             const bool asynchronous = mode == 2u;
             Application::Get().SetMultiThreadRendering(asynchronous);
             g_engine_config.enable_graphics_job = mode != 0u;
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             FrameCaptureService::RequestCapture(full);
             const auto frame = context.GetFrameCount();
             const u32 seed = static_cast<u32>(frame);
@@ -107,7 +108,8 @@ namespace Ailu::Tests
         // Real later frames overwrite/reuse graph resources; retained pixels are independent values, never resolved from a future graph.
         for (u32 iteration = 0u; iteration < 4u; ++iteration)
         {
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             RecordGraph(kView + 11u, static_cast<u32>(context.GetFrameCount()) + 11u);
             EndFrame(false);
         }
@@ -117,7 +119,8 @@ namespace Ailu::Tests
                 "Later graph writes mutated full-frame historical pixels");
         const auto capture_once = [&](FrameCaptureOptions options, bool unsupported = false)
         {
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             FrameCaptureService::RequestCapture(options);
             FrameCaptureService::BeginFrame(context.GetFrameCount());
             RecordGraph(kView, static_cast<u32>(context.GetFrameCount()), false, unsupported);
@@ -164,7 +167,8 @@ namespace Ailu::Tests
             check(image._status == ECapturedTextureStatus::kReady && image._identity._pass_record_index == 1u && image._identity._is_output,
                 "Existing selected FullOutputHistory regressed");
         // Automatic 3D ranges retain complete mips, including 1x1x1; W is never enumerated as an array layer.
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         TextureDesc volume_desc;
         volume_desc._width = 8u; volume_desc._height = 4u; volume_desc._depth = 2u; volume_desc._mip_num = 4u;
         volume_desc._dimension = ETextureDimension::kTex3D; volume_desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
@@ -219,7 +223,8 @@ namespace Ailu::Tests
         // Force actual order 1 -> 0 -> 2 -> 3. The final internal write must invalidate the old read-only image.
         const auto reordered_texture = RenderTexture::Create(Description(), "Full-frame reordered physical source");
         context.EndFrame(); context.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         FrameCaptureService::RequestCapture(full); FrameCaptureService::BeginFrame(context.GetFrameCount());
         const auto reordered_seed = static_cast<u32>(context.GetFrameCount());
         {
@@ -280,7 +285,8 @@ namespace Ailu::Tests
             check(original != reordered_images.end() && ((id._pass_record_index != 3u) == (original->_pixels == image._pixels)),
                 "Read alias followed declaration order or survived an internal physical overwrite");
         }
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         FrameCaptureService::RequestCapture(full);
         FrameCaptureService::BeginFrame(context.GetFrameCount());
         {

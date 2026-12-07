@@ -86,7 +86,7 @@ namespace Ailu::Tests
         }
 
         // The real frame manager owns leases; only its NewFrame may retire a slot after its final submission Fence.
-        frame_pool.NewFrame();
+        frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
         const u32 original_slot = frame_pool.GetActiveFrameSlot();
         auto frame_desc = MakeBufferCreateDesc(structured(16u, 47u));
         const auto original_buffer = frame_pool.AllocBuffer(frame_desc);
@@ -163,7 +163,7 @@ namespace Ailu::Tests
             frame_pool.FreeBuffer(original_buffer);
             for (u32 slot = 1u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
             {
-                frame_pool.NewFrame();
+                frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
                 check(frame_pool.GetActiveFrameSlot() != original_slot, "BUF-10 fixture advances through other real frame slots");
                 const auto other = frame_pool.AllocBuffer(frame_desc);
                 other_buffer_leases.push_back(other);
@@ -184,7 +184,7 @@ namespace Ailu::Tests
                 gate.Release();
             });
             enter_final_slot.store(true, std::memory_order_release);
-            frame_pool.NewFrame();
+            frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
             completed_on_slot_return = context.GetFenceValueGPU();
             final_slot_returned.store(true, std::memory_order_release);
             release_gate.join();
@@ -221,7 +221,10 @@ namespace Ailu::Tests
         for (const auto &lease : other_buffer_leases) frame_pool.FreeBuffer(lease);
         context.EndFrame();
         context.WaitForGpu();
-        for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot) frame_pool.NewFrame();
+        for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
+        {
+            frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
+        }
         std::ofstream(output / "buffer-pool-summary.json")
             << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"forced_hash\":17,\"original_slot\":" << original_slot
             << ",\"submitted\":" << submitted << ",\"blocked_completed\":" << blocked_completed

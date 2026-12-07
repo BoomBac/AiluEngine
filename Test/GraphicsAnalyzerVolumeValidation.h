@@ -148,7 +148,8 @@ namespace Ailu::Tests
                         if (format._kind && mip == 0u) continue;
                         if (format._kind == 2u && axis != 2u) continue;
                         g_engine_config.enable_graphics_job = mode == 1u;
-                        FrameResourceManager::Get().NewFrame();
+                        FrameResourceManager::Get().NewFrame(
+                            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
                         TextureDesc desc;
                         desc._width = 8u; desc._height = 4u; desc._depth = 2u; desc._mip_num = 4u;
                         desc._dimension = ETextureDimension::kTex3D; desc._format = format._legacy;
@@ -194,7 +195,8 @@ namespace Ailu::Tests
                         for (auto *debugger : {&before, &after}) debugger->SetDebugTextureVolumeView(view);
                         before.SetDebugTexturePreviewRequest(view_id, "Volume exact-boundary source", 1u, "Volume mutation", 0u, 0u, false, mip, 0u);
                         after.SetDebugTexturePreviewRequest(view_id, "Volume exact-boundary source", 1u, "Volume mutation", 0u, 0u, true, mip, 0u);
-                        before.Record(camera, view_id, graph, context); after.Record(camera, view_id, graph, context);
+                        before.Record(camera, view_id, graph, context, 0u);
+                        after.Record(camera, view_id, graph, context, 0u);
                         std::unique_ptr<QueueGate> gate;
                         if (cases == 0u) gate = std::make_unique<QueueGate>(dx.GetDevice(), dx.GetValidationQueue());
                         RenderPassContext data; data._view._view_id = view_id;
@@ -367,7 +369,8 @@ namespace Ailu::Tests
         u32 special_index = 0u;
         for (const auto &entry : specials)
         {
-            FrameResourceManager::Get().NewFrame();
+            FrameResourceManager::Get().NewFrame(
+                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
             const auto format = kFormats[entry._kind];
             TextureDesc desc;
             desc._width = 8u; desc._height = 4u; desc._depth = 2u; desc._mip_num = 4u;
@@ -408,7 +411,8 @@ namespace Ailu::Tests
             before.SetDebugTextureVolumeView(view); after.SetDebugTextureVolumeView(view);
             before.SetDebugTexturePreviewRequest(view_id, "Volume projection role", 1u, "Projection mutation", 0u, 0u, false, 1u, 0u, entry._display);
             after.SetDebugTexturePreviewRequest(view_id, "Volume projection role", 1u, "Projection mutation", 0u, 0u, true, 1u, 0u, entry._display);
-            before.Record(camera, view_id, graph, context); after.Record(camera, view_id, graph, context);
+            before.Record(camera, view_id, graph, context, 0u);
+                        after.Record(camera, view_id, graph, context, 0u);
             if (entry._cancel_generation)
             {
                 auto changed = view; changed._mode = EDebugTextureVolumeMode::kPlaneX;

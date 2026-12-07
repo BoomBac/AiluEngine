@@ -106,7 +106,8 @@ namespace Ailu::Tests
         rejects([&] { (void)dx::ShaderReflectionUtils::ParseBindResource(reflected); }, "BIND-02 fixed shadow sampler requires comparison declaration");
         reflected.uFlags = D3D_SIF_COMPARISON_SAMPLER;
         check(dx::ShaderReflectionUtils::ParseBindResource(reflected).second._res_slot == 6, "BIND-01 fixed shadow sampler comparison ABI accepted");
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
         const std::array<float, 3> colors{.25f, .5f, .75f};
         std::array<Ref<RenderTexture>, 3> textures;
         for (unsigned index = 0; index < textures.size(); ++index)

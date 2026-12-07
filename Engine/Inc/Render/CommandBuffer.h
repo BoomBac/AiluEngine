@@ -62,6 +62,8 @@ namespace Ailu
         // Explicitly abandon an unsubmitted recording when returning it to the pool.
         virtual void CancelRecording() {};
         virtual bool IsReady() const { return true; }
+        // Actual submitted fence required before reuse, or zero when no GPU completion is pending.
+        virtual u64 GetCompletionFenceValue() const { return 0u; }
         virtual void UavBarrier() {}
         [[nodiscard]] ECommandBufferType GetCommandBufferType() const { return _cmd_type; }
         [[nodiscard]] bool IsExecuted() const { return _is_executed; }
@@ -94,7 +96,7 @@ namespace Ailu
 
     private:
         inline static const u16 kInitialPoolSize = 10u;
-        u16 _cur_pool_size = kInitialPoolSize;
+        inline static const u16 kMaximumPoolSize = 128u;
         Vector<std::tuple<bool, Ref<RHICommandBuffer>>> _cmd_buffers{};
         std::mutex _mutex;
     };
@@ -107,6 +109,7 @@ namespace Ailu
     class Mesh;
     class GPUBuffer;
     struct GfxCommand;
+    struct RenderFrameContext;
     struct CBufferPrimitiveDrawData;
     struct CBufferPerObjectData;
     using ReadbackCallback = std::function<void(const u8*,u32)>;//also define in GfxCommand.h
@@ -121,6 +124,9 @@ namespace Ailu
         ~CommandBuffer() override;
         void SetRenderGraph(RDG::RenderGraph *render_graph);
         bool IsRenderGraphCommandBuffer() const;
+        // Immutable recording metadata; a standalone recording has no submission frame.
+        u64 SubmissionFrameId() const;
+        const RenderFrameContext &FrameContext() const;
         /// @brief Record a callback for the active RHI command buffer on the backend recording thread.
         /// The callback is value-owned by the command packet and must not capture stack references.
         void RecordNativeCallback(std::function<void(RHICommandBuffer *)> callback);

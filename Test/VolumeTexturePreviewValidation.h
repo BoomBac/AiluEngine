@@ -243,7 +243,8 @@ namespace Ailu::Tests
             LOG_INFO("[VolumePreviewAudit] begin {}", entry._name);
             try
             {
-                FrameResourceManager::Get().NewFrame();
+                FrameResourceManager::Get().NewFrame(
+                    FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
                 const auto source = MakeUniform(entry._density, entry._variant);
                 context.WaitForGpu();
                 RequirePool(source->IsReady(), "Known volume upload did not retire before recording the audited draw");

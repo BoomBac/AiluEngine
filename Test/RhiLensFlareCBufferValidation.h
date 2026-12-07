@@ -21,7 +21,8 @@ namespace Ailu::Tests
         auto *device = static_cast<dx::D3DContext &>(context).GetDevice();
         context.EndFrame();
         context.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        FrameResourceManager::Get().NewFrame(
+            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
 
         u32 checks = 0u;
         const auto check = [&](bool valid, const char *message)

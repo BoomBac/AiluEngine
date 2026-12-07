@@ -7,6 +7,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "RHI/Types/Sampler.h"
+#include "Render/RenderingData.h"
 #include <functional>
 
 namespace Ailu::RHI { class RHIDevice; class RHIQueue; class RHISwapchain; }
@@ -94,6 +95,32 @@ namespace Ailu
             void SubmitShaderUpdate(Object *obj);
             // Owner-thread ordered CPU drain; preserves the open frame and does not wait for GPU idle.
             void FlushPendingCommands();
+            // Main owner reserves the identity before setup; Begin retains the existing streaming admission boundary.
+            u64 ReserveSubmissionFrame();
+            void BindSubmissionFrameResource(FrameResource *frame_resource);
+            bool IsFrontendOwnerThread() const;
+            bool HasProducingFrame() const;
+            u64 GetProducingFrameId() const;
+            const RenderFrameContext &GetProducingFrameContext() const;
+            u64 LastSubmissionFrameId() const;
+            void BeginSubmissionFrame(u64 frame_id);
+            void SealSubmissionFrame();
+            void WaitForSubmissionFrame();
+            bool IsSubmissionFrameOpen() const;
+            bool HasSubmissionFrameProtocol() const;
+            bool IsSubmissionFrameSealed() const;
+            bool IsSubmissionFrameWaitingForSeal() const;
+            class AILU_API ScopedSubmissionPause
+            {
+            public:
+                explicit ScopedSubmissionPause(GraphicsContext &context);
+                ~ScopedSubmissionPause();
+                ScopedSubmissionPause(const ScopedSubmissionPause &) = delete;
+                ScopedSubmissionPause &operator=(const ScopedSubmissionPause &) = delete;
+            private:
+                GraphicsContext &_context;
+            };
+            [[nodiscard]] ScopedSubmissionPause PauseSubmission() { return ScopedSubmissionPause(*this); }
             void ProcessPendingShaderUpdates();
 
             virtual void TakePixCapture(bool open_ui = true) = 0;
@@ -154,10 +181,14 @@ namespace Ailu
             virtual void WaitForWorkerFrameStart();
             virtual void NotifyWorkerWake();
             virtual void NotifyWorkerFrameComplete();
-            virtual void OnWorkerBeginFrame(bool is_sync_mode);
+            virtual void OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id);
             virtual void OnWorkerEndFrame(bool is_sync_mode);
             virtual void OnWorkerAbortFrame(bool is_async_error, const char *reason);
 
+            u64 _next_submission_frame_id = 0u;
+            u64 _last_submission_frame_id = ~u64(0);
+            RenderFrameContext _producing_frame{};
+            bool _has_producing_frame = false;
             Scope<GpuCommandWorker> _cmd_worker;
         };
         extern AILU_API GraphicsContext *g_pGfxContext;
