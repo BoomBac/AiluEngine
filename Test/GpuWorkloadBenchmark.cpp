@@ -1,3 +1,4 @@
+#include "FrameResourceValidation.h"
 #include "BenchmarkGpuQueries.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
@@ -309,8 +310,7 @@ namespace
             row._engine_frame = context.GetFrameCount();
             row._expected_token = float((options._seed + frame) % 251);
             for (auto &material: materials) material->SetFloat("_Token", row._expected_token);
-            FrameResourceManager::Get().NewFrame(
-                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             RenderingStates::Reset();
             const auto construct_begin = options._statistics ? Clock::now() : Clock::time_point{};
             RDG::RenderGraph graph;
@@ -388,7 +388,8 @@ namespace
                 data._view._width = width; data._view._height = height;
                 graph.Execute(context, data);
                 const auto drain_begin = options._statistics ? Clock::now() : Clock::time_point{};
-                context.EndFrame();
+                // Drain native graph recording without sealing before its pixel/readback consumers.
+                context.FlushPendingCommands();
                 if (options._statistics)
                 {
                     row._join_submit_ms = Elapsed(drain_begin);
@@ -452,7 +453,7 @@ namespace
             if (options._statistics) queries.Submitted(slot_index, row._fence, row._fence);
             slot._frame = frame;
             slot._pending = true;
-            row._counts = graph_case ? RenderingStates::DisplayData() : RenderingStates::RenderData();
+            row._counts = RenderingStates::RenderData();
             Require(row._counts.DrawCall == row._expected_draws && row._counts.DispatchCall == row._expected_dispatches,
                     "Actual Draw/Dispatch count mismatch (PSO missing/skipped)");
             Require(options._case != "draw.pso" || row._counts.GfxPsoBindCount == row._expected_draws, "Alternating PSOs did not emit distinct binds");
@@ -462,8 +463,8 @@ namespace
                 for (u32 index = 0; index < kSlots; ++index) collect(index);
                 CaptureOutput(result, options._output / "output.rgba32f");
             }
-            if (!graph_case) context.EndFrame();
             graph.EndFrame();
+            context.EndFrame();
             FrameResourceManager::Get().FrameCleanup();
         }
         for (u32 index = 0; index < kSlots; ++index) collect(index);

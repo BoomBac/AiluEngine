@@ -1,3 +1,4 @@
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
@@ -132,7 +133,8 @@ namespace
             else
                 throw std::runtime_error("Unknown option");
         }
-        Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" || options._case == L"BASE-01" ||
+        Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" ||
+                        options._case == L"FRAME-SLOT" || options._case == L"BASE-01" ||
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
                         options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
@@ -236,8 +238,7 @@ namespace
                 const auto native_desc = backbuffer->NativeResource().As<ID3D12Resource>()->GetDesc();
                 Require(native_desc.Width == width && native_desc.Height == height, "Native backbuffer size mismatch");
             }
-            FrameResourceManager::Get().NewFrame(
-                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             // Zero is the existing RG invalid handle; keep the tested handles nonzero on the first graph.
             graph.CreateResource(TextureDesc(1u, 1u, ERenderTargetFormat::kRGBAFloat), "Reserved");
             TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);
@@ -323,7 +324,7 @@ int wmain(int argc, wchar_t **argv)
 #endif
     if (argc == 2 && std::wstring(argv[1]) == L"--help")
     {
-        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
+        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|FRAME-SLOT|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
                      "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS; packets: CMD-WORKER\n"
                      "  Graphics Analyzer metadata gate: GRAPHICS-CAPTURE\n"
                      "  Captured texture pixel/lifetime gate: CAPTURED-TEXTURE\n"
@@ -464,6 +465,7 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunHistoricalTextureValidation(options._output);
         }
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
+        else if (options._case == L"FRAME-SLOT") Tests::RunFrameSlotValidation(app, options._output);
         else if (options._case == L"BASE-01")
             Tests::RunSubmissionBaseline(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-02" || options._case == L"BASE-03")

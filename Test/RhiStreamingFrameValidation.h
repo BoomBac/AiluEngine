@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RhiFramePoolValidation.h"
+#include "RhiFrameTicketValidation.h"
 #include "Render/RenderingStates.h"
 #include "Render/FrameAllocator.h"
 #include "Render/Features/RenderFeature.h"

@@ -7,6 +7,7 @@
 #include "Framework/Common/Utils.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GfxCommand.h"
+#include "Render/FrameResource.h"
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -290,6 +291,14 @@ namespace Ailu::Render
             }
             else if (next_prelude)
                 admitted._params._frame_id = kInvalidRenderingFrameId;
+            if (is_end_frame && admitted._params._frame_completion)
+            {
+                const auto &ticket = admitted._params._frame_completion->_ticket;
+                if (!ticket.IsValid() || (_wake_state->_frame_ticket.IsValid() && _wake_state->_frame_ticket != ticket))
+                    throw std::logic_error("Terminal does not match the acquired frame slot");
+                _wake_state->_frame_ticket = ticket;
+                _wake_state->_frame_completion = admitted._params._frame_completion;
+            }
             sequence = _wake_state->_next_sequence++;
             admitted._sequence = sequence;
             _wake_state->_ingress_queue.emplace_back(std::move(admitted));
@@ -341,7 +350,7 @@ namespace Ailu::Render
         return _wake_state->_waiting_for_seal;
     }
 
-    void GpuCommandWorker::BeginFrame(u64 frame_id)
+    void GpuCommandWorker::BeginFrame(u64 frame_id, FrameTicket ticket)
     {
         if (!IsOwnerThread() || _pause_depth != 0u)
             throw std::logic_error("Frame Begin requires the unpaused main owner");
@@ -351,6 +360,10 @@ namespace Ailu::Render
                 throw std::logic_error("Previous submission frame has not completed");
             if (_wake_state->_failure)
                 std::rethrow_exception(_wake_state->_failure);
+            if (ticket.IsValid() && ticket._frame_id != frame_id)
+                throw std::logic_error("Frame slot ticket does not match submission Begin");
+            _wake_state->_frame_ticket = ticket;
+            _wake_state->_frame_completion.reset();
             _wake_state->_frame_id = frame_id;
             for (auto &group : _wake_state->_ingress_queue)
             {
@@ -422,9 +435,34 @@ namespace Ailu::Render
 
     void GpuCommandWorker::CompleteFrame()
     {
+        Ref<FrameSubmissionCompletion> completion;
+        FrameTicket ticket;
+        u64 terminal_sequence = 0u;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            completion = _wake_state->_frame_completion;
+            ticket = _wake_state->_frame_ticket;
+            terminal_sequence = _wake_state->_terminal_sequence;
+        }
+        // PumpFrame has returned: jobs, group owners, cleanup and registry read scopes are gone.
+        // Never enter a slot lock while holding the worker protocol lock.
+        if (ticket.IsValid())
+        {
+            if (!completion || completion->_ticket != ticket)
+                throw std::logic_error("CPU completion has no matching terminal fence record");
+            auto *manager = FrameResourceManager::TryGet();
+            if (manager == nullptr)
+                throw std::logic_error("Frame resource owner disappeared before CPU completion");
+            const u64 submitted_fence = completion->_submitted_fence.load(std::memory_order_acquire);
+            manager->PublishFrameCompletion(ticket, terminal_sequence, submitted_fence);
+            PROFILE_BLOCK_CPU(std::format("Frame_{}_Slot_{}_Epoch_{}_FinalFence_{}", ticket._frame_id, ticket._slot_index,
+                                          ticket._slot_epoch, submitted_fence));
+        }
         PROFILE_BLOCK_CPU(std::format("Frame_{}_CPUComplete", _wake_state->_frame_id));
         {
             std::lock_guard lock(_wake_state->_mutex);
+            _wake_state->_frame_ticket = {};
+            _wake_state->_frame_completion.reset();
             _wake_state->_completed_generation = _wake_state->_frame_generation;
             _wake_state->_frame_active = false;
             _wake_state->_explicit_frame = false;
@@ -606,8 +644,12 @@ namespace Ailu::Render
     void GpuCommandWorker::DrainIngressQueue()
     {
         std::deque<CommandGroup> drained;
+        FrameTicket aborted_ticket;
         {
             std::lock_guard lock(_wake_state->_mutex);
+            aborted_ticket = _wake_state->_frame_ticket;
+            _wake_state->_frame_ticket = {};
+            _wake_state->_frame_completion.reset();
             drained.swap(_wake_state->_ingress_queue);
             _current_queue_depth.store(0u, std::memory_order_release);
             _wake_state->_outstanding_groups = 0u;
@@ -624,6 +666,11 @@ namespace Ailu::Render
         }
         _wake_state->_cv.notify_all();
         drained.clear();
+        if (aborted_ticket.IsValid())
+        {
+            if (auto *manager = FrameResourceManager::TryGet())
+                manager->FailFrameResources(aborted_ticket);
+        }
         _frame_submission_count = 0u;
         ResetFrameTelemetryAnchors(false);
     }

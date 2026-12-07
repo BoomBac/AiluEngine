@@ -98,6 +98,22 @@ namespace Ailu::RHI::DX12
                 throw std::invalid_argument("CPU readback memory cannot be a GPU copy source");
         }
 
+        Ref<FrameSubmissionCompletion> PrepareFrameCompletion(GraphicsContext &context)
+        {
+            auto *manager = FrameResourceManager::TryGet();
+            if (manager == nullptr)
+                return {};
+            const auto ticket = manager->TryCaptureActiveProducingTicket();
+            if (!ticket.IsValid())
+                return {};
+            if (context.HasProducingFrame() && context.GetProducingFrameId() != ticket._frame_id)
+                throw std::logic_error("Terminal frame identity differs from the acquired slot");
+            manager->CloseFrontendUploadPhase();
+            if (!context.IsSubmissionFrameOpen())
+                manager->SealFrameResources(ticket);
+            return MakeRef<FrameSubmissionCompletion>(ticket);
+        }
+
         void ValidateBufferReadbackSource(GpuResource *resource, u64 size)
         {
             auto *buffer = dynamic_cast<GPUBuffer *>(resource);
@@ -1504,12 +1520,15 @@ namespace Ailu::RHI::DX12
         IsAsyncPsoCompilationEnabled();
         ++_present_count;
         CollectExternalGpuLifetimes();
+        auto completion = PrepareFrameCompletion(*this);
         auto *terminal = CommandPool::Get().Alloc<CommandPresent>();
+        terminal->_frame_completion = std::move(completion);
         auto releases = GpuResourceRegistry::Get().TakePendingReleases();
         if (!releases.empty())
             terminal->_resource_releases = MakeRef<PendingResourceReleases>(std::move(releases));
         Vector<GfxCommand *> cmds{terminal};
         Render::SubmitParams params{"Present", true};
+        params._frame_completion = terminal->_frame_completion;
         params._backend_payload = MakeScope<D3DSubmissionPayload>(
             std::exchange(_descriptor_preparation, D3DDescriptorMgr::Get().GpuAllocator().BeginRecording()));
         FrameResourceManager::Get().CloseFrontendUploadPhase();
@@ -1528,12 +1547,15 @@ namespace Ailu::RHI::DX12
         CollectRetiredResourceStates();
         GpuResourceRegistry::TakeResolveStats();
         ImageCaptureService::Tick();
+        auto completion = PrepareFrameCompletion(*this);
         auto *terminal = CommandPool::Get().Alloc<CommandEndFrame>();
+        terminal->_frame_completion = std::move(completion);
         auto releases = GpuResourceRegistry::Get().TakePendingReleases();
         if (!releases.empty())
             terminal->_resource_releases = MakeRef<PendingResourceReleases>(std::move(releases));
         Vector<GfxCommand *> cmds{terminal};
         Render::SubmitParams params{"EndFrame", true};
+        params._frame_completion = terminal->_frame_completion;
         params._backend_payload = MakeScope<D3DSubmissionPayload>(
             std::exchange(_descriptor_preparation, D3DDescriptorMgr::Get().GpuAllocator().BeginRecording()));
         FrameResourceManager::Get().CloseFrontendUploadPhase();
@@ -2597,6 +2619,12 @@ namespace Ailu::RHI::DX12
             for (u16 i = 0u; i < binding_snapshot._entry_count; ++i)
             {
                 const auto &binding = binding_snapshot._entries[i];
+                if (binding._resource_type == EBindResDescType::kConstBufferRaw && binding._data_version._persistent_upload)
+                {
+                    if (!binding._data_version.IsValid())
+                        throw std::logic_error("Standalone constant snapshot is missing its native upload page");
+                    d3dcmd->RetainResource(binding._data_version._upload._native_page.As<ID3D12Resource>());
+                }
                 auto *binding_resource = GpuResourceRegistry::Get().Resolve(binding._resource);
                 const bool null_buffer = !binding._resource.IsValid() &&
                     (binding._resource_type == EBindResDescType::kBuffer || binding._resource_type == EBindResDescType::kRWBuffer);
@@ -2930,6 +2958,12 @@ namespace Ailu::RHI::DX12
             for (u16 i = 0u; i < cmd_disp->_bindings._entry_count; ++i)
             {
                 const auto &binding = cmd_disp->_bindings._entries[i];
+                if (binding._resource_type == EBindResDescType::kConstBufferRaw && binding._data_version._persistent_upload)
+                {
+                    if (!binding._data_version.IsValid())
+                        throw std::logic_error("Standalone compute constants are missing their native upload page");
+                    d3dcmd->RetainResource(binding._data_version._upload._native_page.As<ID3D12Resource>());
+                }
                 auto *buffer = dynamic_cast<D3DGPUBuffer *>(GpuResourceRegistry::Get().Resolve(binding._resource));
                 if (buffer != nullptr)
                     d3dcmd->EnsureBufferVersion(buffer, binding._data_version);
@@ -3306,6 +3340,14 @@ namespace Ailu::RHI::DX12
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kPresent)
         {
+            const auto completion = static_cast<CommandPresent *>(cmd)->_frame_completion;
+            if (completion)
+            {
+                d3dcmd->AddPostSubmitCallback([completion](u64 fence)
+                {
+                    completion->PublishSubmittedFence(fence);
+                });
+            }
             const auto releases = static_cast<CommandPresent *>(cmd)->_resource_releases;
             if (releases)
             {
@@ -3318,6 +3360,14 @@ namespace Ailu::RHI::DX12
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kEndFrame)
         {
+            const auto completion = static_cast<CommandEndFrame *>(cmd)->_frame_completion;
+            if (completion)
+            {
+                d3dcmd->AddPostSubmitCallback([completion](u64 fence)
+                {
+                    completion->PublishSubmittedFence(fence);
+                });
+            }
             const auto releases = static_cast<CommandEndFrame *>(cmd)->_resource_releases;
             if (releases)
             {

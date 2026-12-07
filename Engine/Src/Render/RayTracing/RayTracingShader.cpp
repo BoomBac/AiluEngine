@@ -1,6 +1,7 @@
 #include "Render/ShaderArtifactCache.h"
 #include "Render/RayTracing/RayTracingShader.h"
 #include "Render/Buffer.h"
+#include "Render/FrameResource.h"
 #include "Render/CoreType.h"
 #include "Render/RayTracing/RayTracingScene.h"
 #include "Render/ShaderDependencyPath.h"
@@ -385,7 +386,7 @@ namespace Ailu::Render
 
     void RayTracingShader::CaptureDispatchState(
         RayTracingScene *scene, DispatchBindingSnapshot &snapshot,
-        const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources)
+        const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources, FrameTicket ticket)
     {
         snapshot = DispatchBindingSnapshot{};
         if (scene != nullptr)
@@ -508,12 +509,27 @@ namespace Ailu::Render
             {
                 if (binding._constant_buffer_size > kCBufferSize)
                     throw std::out_of_range("Ray tracing default constants exceed the CPU shadow buffer; bind an external constant buffer");
-                auto *constant_buffer = ConstBufferPool::Acquire(kCBufferSize);
-                constant_buffer->SetData(snapshot._cbuf_data.data());
+                Ref<GpuResource> upload_owner;
+                const auto upload = ticket.IsValid()
+                    ? FrameResourceManager::Get().AllocFrameUpload(ticket, kCBufferSize, 256u)
+                    : AllocPersistentUpload(kCBufferSize, 256u, upload_owner, "StandaloneRayTracingConstants");
+                memcpy(upload._cpu_ptr, snapshot._cbuf_data.data(), kCBufferSize);
                 ShaderResourceBindParams params{};
                 params._is_internal_cbuf = true;
-                apply_resource(static_cast<u16>(binding._bind_slot), constant_buffer, binding._resource_type,
-                               PipelineResource::kPriorityLocal, params);
+                PipelineResource::AddiInfo addi_info{};
+                addi_info._gpu_handle = upload._gpu_handle;
+                const u16 slot = static_cast<u16>(binding._bind_slot);
+                apply_resource(slot, upload._owner, EBindResDescType::kConstBufferRaw, PipelineResource::kPriorityLocal, params, addi_info);
+                if (auto *entry = find_captured(slot); entry != nullptr && entry->_resource == upload._owner->Handle() &&
+                    entry->_priority == PipelineResource::kPriorityLocal && entry->_resource_type == EBindResDescType::kConstBufferRaw &&
+                    entry->_addi_info._gpu_handle == upload._gpu_handle)
+                {
+                    entry->_data_version._upload = upload;
+                    entry->_data_version._size = upload._size;
+                    entry->_data_version._persistent_upload = upload_owner != nullptr;
+                    if (upload_owner)
+                        snapshot._upload_owners.emplace_back(std::move(upload_owner));
+                }
             }
         }
 
@@ -540,6 +556,21 @@ namespace Ailu::Render
                     throw std::invalid_argument("Ray tracing raw constant override requires a constant buffer declaration");
                 apply_resource(static_cast<u16>(binding->_bind_slot), command_binding._resource, resource_type,
                                PipelineResource::kPriorityCmd, ShaderResourceBindParams{}, command_binding._addi_info);
+                if (resource_type == EBindResDescType::kConstBufferRaw && command_binding._resource != nullptr)
+                {
+                    for (u16 index = 0u; index < captured_count; ++index)
+                    {
+                        auto &entry = captured[index];
+                        if (entry._slot != static_cast<u16>(binding->_bind_slot) || entry._priority != PipelineResource::kPriorityCmd ||
+                            entry._resource != command_binding._resource->Handle() || entry._resource_type != resource_type ||
+                            entry._addi_info._gpu_handle != command_binding._addi_info._gpu_handle)
+                            continue;
+                        entry._data_version = command_binding._data_version;
+                        if (auto owner = entry._data_version.PinUploadOwner())
+                            snapshot._upload_owners.emplace_back(std::move(owner));
+                        break;
+                    }
+                }
             }
         }
 

@@ -71,6 +71,9 @@ namespace Ailu
             u32 _frame_slot = 0u;
         };
 
+        // Recording-owned uploads never borrow a frontend frame slot. The caller retains owner through native recording.
+        AILU_API FrameUploadAllocation AllocPersistentUpload(u32 size, u32 alignment, Ref<GpuResource> &owner, const String &name);
+
         struct BufferDataVersion
         {
             FrameUploadAllocation _upload;

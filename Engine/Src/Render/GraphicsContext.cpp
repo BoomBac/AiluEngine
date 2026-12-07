@@ -116,6 +116,15 @@ namespace Ailu::Render
             _cmd_worker->Stop();
         if (_cmd_worker && _cmd_worker->IsOwnerThread())
         {
+            if (_has_producing_frame)
+            {
+                if (auto *manager = FrameResourceManager::TryGet())
+                {
+                    const auto ticket = manager->TryCaptureActiveProducingTicket();
+                    if (ticket.IsValid() && ticket._frame_id == _producing_frame._frame_index)
+                        manager->FailFrameResources(ticket);
+                }
+            }
             _has_producing_frame = false;
             _producing_frame = {};
             RenderingStates::DiscardFrontendData();
@@ -184,6 +193,13 @@ namespace Ailu::Render
     {
         if (HasProducingFrame() || _cmd_worker->IsFrameOpen())
             throw std::logic_error("Previous render frame must be sealed and CPU complete before admission");
+        // Standalone rendering uses explicit allocation epochs too; later admitted frames cannot reuse those cache keys.
+        if (auto *manager = FrameResourceManager::TryGet())
+        {
+            const u64 allocation_frame_id = manager->GetActiveFrameId();
+            if (allocation_frame_id != kInvalidRenderingFrameId && allocation_frame_id >= _next_submission_frame_id)
+                _next_submission_frame_id = allocation_frame_id + 1u;
+        }
         if (_next_submission_frame_id == kInvalidRenderingFrameId)
             throw std::overflow_error("Render frame identity exhausted");
         _producing_frame = {};
@@ -196,11 +212,14 @@ namespace Ailu::Render
     {
         const u64 frame_id = GetProducingFrameId();
         auto &manager = FrameResourceManager::Get();
-        if (manager.GetActiveFrameId() != frame_id || manager.GetActiveFrameAllocator() == nullptr)
-            throw std::logic_error("Render frame resources must be prepared with the reserved identity");
+        const auto ticket = manager.TryCaptureActiveProducingTicket();
+        auto *allocator = manager.GetActiveFrameAllocator();
+        if (!ticket.IsValid() || ticket._frame_id != frame_id || allocator == nullptr || !manager.IsFrameUploadPhaseOpen(ticket))
+            throw std::logic_error("Render frame resources must have an open ticket matching the reserved identity");
         _producing_frame._frame_resource = frame_resource;
-        _producing_frame._frame_slot = manager.GetActiveFrameSlot();
-        _producing_frame._frame_allocator = manager.GetActiveFrameAllocator();
+        _producing_frame._frame_slot = ticket._slot_index;
+        _producing_frame._slot_epoch = ticket._slot_epoch;
+        _producing_frame._frame_allocator = allocator;
     }
 
     void GraphicsContext::BeginSubmissionFrame(u64 frame_id)
@@ -220,7 +239,14 @@ namespace Ailu::Render
             _next_submission_frame_id = frame_id + 1u;
             _has_producing_frame = true;
         }
-        _cmd_worker->BeginFrame(frame_id);
+        FrameTicket ticket;
+        if (auto *manager = FrameResourceManager::TryGet())
+        {
+            ticket = manager->TryCaptureActiveProducingTicket();
+            if (ticket._frame_id != frame_id)
+                ticket = {};
+        }
+        _cmd_worker->BeginFrame(frame_id, ticket);
     }
 
     void GraphicsContext::SealSubmissionFrame()
@@ -228,6 +254,12 @@ namespace Ailu::Render
         const u64 frame_id = GetProducingFrameId();
         try
         {
+            if (auto *manager = FrameResourceManager::TryGet())
+            {
+                const auto ticket = manager->TryCaptureActiveProducingTicket();
+                if (ticket.IsValid() && ticket._frame_id == frame_id)
+                    manager->SealFrameResources(ticket);
+            }
             _cmd_worker->SealFrame();
             _last_submission_frame_id = frame_id;
         }
@@ -307,6 +339,7 @@ namespace Ailu::Render
         params._is_render_graph_pass = cmd->IsRenderGraphCommandBuffer();
         params._released_temp_rts = cmd->TakeReleasedTempRTs();
         params._resource_owners = cmd->TakeResourceOwners();
+        params._snapshot_allocator = cmd->TakeSnapshotAllocator();
         params._rendering_states_data = cmd->TakeRenderingStatesData();
 #if AILU_ENABLE_FRAME_DEBUGGER
         params._capture_pass_metadata = cmd->CapturePassMetadata();

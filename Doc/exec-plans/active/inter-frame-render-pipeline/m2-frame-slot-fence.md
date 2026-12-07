@@ -1,6 +1,6 @@
 # M2 — FrameSlot & Fence Ownership
 
-Status: LOCKED · Prerequisite: M1 PASSED · CPU submission capacity = 1
+Status: PASSED (2026-12-07; M2-FINAL-ANALYSIS.json and progress.md) · Prerequisite: M1 PASSED · CPU submission capacity = 1
 
 ## Purpose / Scope
 
@@ -96,12 +96,12 @@ Implementation shape:
 
 ## Validation / Acceptance Criteria
 
-- [ ] For >=1000 frames and multiple slot wraps, every reset has logged matching prior ticket CPUComplete and exact completed queue fence; no reset before either condition, no global CPU fence sampling at NewFrame.
-- [ ] Artificial backend delay (incl. final terminal not yet submitted) and GPU backlog demonstrate slot not reused; no deadlock holding lock during wait. Verify first frame and zero/invalid/no-submit states.
-- [ ] Present and offscreen terminal use actual callback fence even if outer Worker Execute is no-op; all preceding submits covered. Sync/async completion and error paths exercised.
-- [ ] Rapidly change per-draw material parameters, large upload data, UI/Gizmo, RG texture/buffer churn; no corrupted data, stale handle, D3D debug layer lifetime/barrier errors. RG resources returned only after owning fence. Memory plateaus after warm-up; no orphaned descriptor recording.
-- [ ] Failure/stop tests do not fabricate completion or reuse pinned submitted memory. Mode switch still works with capacity=1; slot generation increments.
-- [ ] Existing features/benchmark smoke pass and evidence saved; M3 locked until PASSED.
+- [x] For >=1000 frames and multiple slot wraps, every reset has logged matching prior ticket CPUComplete and exact completed queue fence; no reset before either condition, no global CPU fence sampling at NewFrame.
+- [x] Artificial backend delay (incl. final terminal not yet submitted) and GPU backlog demonstrate slot not reused; no deadlock holding lock during wait. Verify first frame and zero/invalid/no-submit states.
+- [x] Present and offscreen terminal use actual callback fence even if outer Worker Execute is no-op; all preceding submits covered. Sync/async completion and error paths exercised.
+- [x] Rapidly change per-draw material parameters, large upload data, UI/Gizmo, RG texture/buffer churn; no corrupted data, stale handle, D3D debug layer lifetime/barrier errors. RG resources returned only after owning fence. Memory plateaus after warm-up; no orphaned descriptor recording.
+- [x] Failure/stop tests do not fabricate completion or reuse pinned submitted memory. Mode switch still works with capacity=1; slot generation increments.
+- [x] Existing features/benchmark smoke pass and evidence saved; M3 unlocked by this acceptance. Evidence is scoped: errors0 does not mean warnings0; synthetic metadata tests are not causal terminal proof; no inter-frame/performance claim.
 
 ## Progress / Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 

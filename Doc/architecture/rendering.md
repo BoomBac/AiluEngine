@@ -494,8 +494,8 @@ Neither the swapchain image index nor a queue fence is a render submission ID.
 `RenderFrameContext` carries the ID, FrameResource borrow, fenced slot and FrameAllocator borrow. Main prepares `NewFrame(frame_id)` and binds
 that context before draw recording. Renderer copies it into each view/pass; Camera preparation, temporal features and frame caches use that ID.
 CommandBuffer acquisition/Clear freezes its recording context before a joined UI job can use it. Its material cache key, slot and allocator therefore
-come from one snapshot. Standalone previews have no submission ID and retain the active allocator epoch instead; background resource-only command
-buffers have no frontend allocation borrow. An explicit standalone Begin used for draws must also prepare and bind frame resources.
+come from one snapshot. Standalone previews have no submission ID; their command group owns a CPU snapshot allocator and persistent upload owners.
+Background resource-only command buffers have no frontend snapshot allocation authorization. An explicit standalone Begin used for draws must also prepare and bind frame resources.
 
 Worker groups capture the consuming ID; pending Prelude is assigned at Begin, and legal post-terminal resource work remains next-frame Prelude.
 Frontend statistics are sealed under the producing ID and backend statistics under the consuming ID. Capture source IDs are copied at recording;
@@ -504,8 +504,21 @@ separately, including when source and progress values differ. ViewCapture retain
 
 FrameResource Active/SetActive are Engine-owned exported functions, so native consumers share the same Main-only borrow. Destruction clears that borrow.
 
-CPU submission capacity is still one. Previous-frame CPU waits, three GPU lifetime slots and the existing fence retirement behavior remain in place.
-`LastSubmissionFrameId` means the last successful Seal, not CPU/GPU completion. Slot final-fence ownership and cross-frame overlap are later work.
+CPU submission capacity is still one, with previous-frame CPU waits and three GPU lifetime slots. `LastSubmissionFrameId` means the last successful
+Seal, not CPU/GPU completion. Cross-frame overlap is not enabled.
+
+Each slot occupation has a FrameTicket (submission/allocation ID, slot index, monotonically increasing slot epoch). NewFrame waits for matching prior
+CPU completion and that ticket's actual submitted queue fence before returning transient handles or resetting allocator/upload/constant-buffer storage.
+It never samples the latest global CPU fence to infer ownership. Present and offscreen EndFrame attach a one-shot callback before their internal native
+submit; the callback records that submission fence. Worker publishes CPU completion only after terminal processing, jobs, cleanup and Registry read scopes
+finish, outside its protocol lock. Failure pins the generation until teardown; zero and device-removal sentinel fences cannot authorize reuse.
+
+Frontend uploads close before terminal admission and seal before Worker Seal. Main-only active-slot accessors do not authorize background uploads;
+joined frontend jobs use their frozen ticket. Standalone/post-terminal constants use persistent owners, and graphics/compute/DXR decoding retains exact
+native upload pages until the list's actual GPU fence. UI's shared identity object buffer is initialized once; transformed drawers keep per-slot buffers.
+RG pool handles may remain held across frames. Returning a live handle requires an active release ticket and no future caller use; the handle becomes
+available only after that release ticket completes on CPU and GPU. Each manager lease carries a nonzero identity, so an old handle copy cannot return a
+new lease after the same resource pointer is reused. Main performs pool maintenance; Worker cleanup requests it without mutating the pool.
 
 
 

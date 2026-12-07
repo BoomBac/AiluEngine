@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "GraphicsAnalyzerFormatValidation.h"
 #include "Render/Features/MiscPasses.h"
 #include <iomanip>
@@ -243,8 +244,7 @@ namespace Ailu::Tests
             LOG_INFO("[VolumePreviewAudit] begin {}", entry._name);
             try
             {
-                FrameResourceManager::Get().NewFrame(
-                    FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
                 const auto source = MakeUniform(entry._density, entry._variant);
                 context.WaitForGpu();
                 RequirePool(source->IsReady(), "Known volume upload did not retire before recording the audited draw");

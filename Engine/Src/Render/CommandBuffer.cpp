@@ -156,10 +156,13 @@ namespace Ailu::Render
         void CaptureFrameContext()
         {
             _frame_context = {};
+            _standalone_allocator.reset();
+            _has_frontend_snapshot_context = false;
             _submission_frame_id = kInvalidRenderingFrameId;
             // Background resource-only producers have no frontend allocation context. Joined draw jobs use an owner-prepared buffer.
             if (g_pGfxContext != nullptr && !g_pGfxContext->IsFrontendOwnerThread())
                 return;
+            _has_frontend_snapshot_context = true;
             if (g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame())
             {
                 _frame_context = g_pGfxContext->GetProducingFrameContext();
@@ -168,17 +171,27 @@ namespace Ailu::Render
             else if (auto *manager = FrameResourceManager::TryGet(); manager != nullptr)
             {
                 // Standalone preview packets retain the allocation epoch, without pretending to be an admitted frame.
-                _frame_context._frame_index = manager->GetActiveFrameId();
-                _frame_context._frame_slot = manager->GetActiveFrameSlot();
-                _frame_context._frame_allocator = manager->GetActiveFrameAllocator();
+                const auto ticket = manager->GetActiveFrameTicket();
+                _frame_context._frame_index = ticket._frame_id;
+                _frame_context._frame_slot = ticket._slot_index < FrameResourceManager::kFrameResourceSlotCount ? ticket._slot_index : 0u;
+                _frame_context._slot_epoch = ticket._slot_epoch;
             }
         }
-        FrameAllocator &SnapshotAllocator() const
+        FrameAllocator &SnapshotAllocator()
         {
+            if (!_has_frontend_snapshot_context)
+                throw std::logic_error("Draw snapshots require an owner-prepared frontend context");
+            if (_submission_frame_id == kInvalidRenderingFrameId && !_standalone_allocator)
+            {
+                _standalone_allocator = MakeRef<FrameAllocator>(64u * 1024u);
+                _frame_context._frame_allocator = _standalone_allocator.get();
+            }
             if (_frame_context._frame_allocator == nullptr)
                 throw std::logic_error("Draw snapshots require a prepared frame allocation context");
             return *_frame_context._frame_allocator;
         }
+        Ref<FrameAllocator> _standalone_allocator;
+        bool _has_frontend_snapshot_context = false;
         RenderFrameContext _frame_context{};
         u64 _submission_frame_id = kInvalidRenderingFrameId;
 
@@ -283,7 +296,8 @@ namespace Ailu::Render
                                                                   SnapshotAllocator(),
                                                                   _global_resource_snapshot,
                                                                   nullptr, &_rendering_states_data,
-                                                                  cmd->_variant_override_hash);
+                                                                  cmd->_variant_override_hash, _frame_context._slot_epoch,
+                                                                  _submission_frame_id == kInvalidRenderingFrameId);
                 RetainUploadOwners(cmd->_material_draw_state._bindings);
                 if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
                 return;
@@ -331,7 +345,8 @@ namespace Ailu::Render
                                                               SnapshotAllocator(),
                                                               _global_resource_snapshot,
                                                               &resolved_bindings, &_rendering_states_data,
-                                                              cmd->_variant_override_hash);
+                                                              cmd->_variant_override_hash, _frame_context._slot_epoch,
+                                                              _submission_frame_id == kInvalidRenderingFrameId);
             RetainUploadOwners(cmd->_material_draw_state._bindings);
             if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
         }
@@ -367,6 +382,7 @@ namespace Ailu::Render
             _commands.clear();
             _resource_owners.clear();
             _resource_owner_ids.clear();
+            _standalone_constant_owners.clear();
             for (Rect &viewport : _viewports)
                 viewport = Rect();
             _command_resources.clear();
@@ -751,11 +767,32 @@ namespace Ailu::Render
         }
         void SetGlobalBuffer(const String &name, void *data, u64 data_size)
         {
-            auto alloc = FrameResourceManager::Get().AllocFrameUpload((u32) data_size, 256u);
+            if (data_size > UINT32_MAX || (data == nullptr && data_size != 0u))
+                throw std::invalid_argument("Raw constant upload requires valid data within the u32 byte range");
+            const auto property_id = ShaderPropertyRegistry::Get().Intern(name);
+            _standalone_constant_owners.erase(property_id);
+            FrameUploadAllocation alloc;
+            if (_submission_frame_id != kInvalidRenderingFrameId)
+            {
+                const FrameTicket ticket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch};
+                alloc = FrameResourceManager::Get().AllocFrameUpload(ticket, static_cast<u32>(data_size), 256u);
+            }
+            else
+            {
+                Ref<GpuResource> owner;
+                alloc = AllocPersistentUpload(static_cast<u32>(data_size), 256u, owner, std::format("{}_standalone_constants", _name));
+                _standalone_constant_owners[property_id] = owner;
+                _resource_owner_ids.insert(owner.get());
+                _resource_owners.push_back(std::move(owner));
+            }
             if (alloc._cpu_ptr != nullptr && data_size > 0u)
                 memcpy(alloc._cpu_ptr, data, data_size);
-            auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
+            auto &binding = _command_resources[property_id];
             binding._resource = alloc._owner;
+            binding._data_version = {};
+            binding._data_version._upload = alloc;
+            binding._data_version._size = alloc._size;
+            binding._data_version._persistent_upload = _submission_frame_id == kInvalidRenderingFrameId;
             binding._resource_type = EBindResDescType::kConstBufferRaw;
             binding._addi_info = {};
             binding._addi_info._gpu_handle = alloc._gpu_handle;
@@ -765,6 +802,7 @@ namespace Ailu::Render
         {
             auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
             binding._resource = buffer;
+            binding._data_version = {};
             binding._resource_type = EBindResDescType::kConstBuffer;
             binding._addi_info = {};
             _command_resources_version.fetch_add(1u, std::memory_order_relaxed);
@@ -773,6 +811,7 @@ namespace Ailu::Render
         {
             auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
             binding._resource = buffer;
+            binding._data_version = {};
             binding._resource_type = buffer != nullptr && buffer->IsRandomAccess()
                 ? EBindResDescType::kRWBuffer : EBindResDescType::kBuffer;
             binding._addi_info = {};
@@ -787,6 +826,7 @@ namespace Ailu::Render
         {
             auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
             binding._resource = tex;
+            binding._data_version = {};
             binding._resource_type = EBindResDescType::kTexture2D;
             binding._addi_info = {};
             binding._addi_info._view_index = view_index;
@@ -932,6 +972,8 @@ namespace Ailu::Render
         }
         void Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, u16 thread_group_x, u16 thread_group_y, u16 thread_group_z)
         {
+            if (!_has_frontend_snapshot_context)
+                throw std::logic_error("Dispatch snapshots require an owner-prepared frontend context");
             if (cs == nullptr || !cs->IsKernelValid(kernel))
             {
                 LOG_WARNING("CommandBuffer::Dispatch skipped invalid compute shader kernel");
@@ -946,12 +988,16 @@ namespace Ailu::Render
             cmd->_kernel = kernel;
             cmd->_arg_buffer = BufferHandle{};
             cmd->_arg_offset = 0u;
-            cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources);
+            const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
+                ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
+            cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources, ticket);
             _commands.emplace_back(cmd);
             packet_owner.release();
         }
         void Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, GPUBuffer *arg_buffer, u16 arg_offset)
         {
+            if (!_has_frontend_snapshot_context)
+                throw std::logic_error("Dispatch snapshots require an owner-prepared frontend context");
             if (cs == nullptr || !cs->IsKernelValid(kernel))
             {
                 LOG_WARNING("CommandBuffer::DispatchIndirect skipped invalid compute shader kernel");
@@ -964,7 +1010,9 @@ namespace Ailu::Render
             cmd->_group_num_x = 1u;
             cmd->_group_num_y = 1u;
             cmd->_group_num_z = 1u;
-            cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources);
+            const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
+                ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
+            cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources, ticket);
             cmd->_arg_buffer = GetBufferHandle(arg_buffer);
             cmd->_arg_offset = arg_offset;
             if (arg_buffer != nullptr)
@@ -978,6 +1026,8 @@ namespace Ailu::Render
         }
         void DispatchRays(RayTracingShader *shader, RayTracingScene *scene, u16 width, u16 height, u16 depth)
         {
+            if (!_has_frontend_snapshot_context)
+                throw std::logic_error("Dispatch snapshots require an owner-prepared frontend context");
             auto cmd = CommandPool::Get().Alloc<CommandDispatchRays>();
             UnsubmittedCommand packet_owner(cmd);
             cmd->_shader = shader != nullptr ? shader->TypedHandle<ShaderTag>() : ShaderHandle{};
@@ -986,7 +1036,11 @@ namespace Ailu::Render
             cmd->_h = std::max<u16>(1u, height);
             cmd->_depth = std::max<u16>(1u, depth);
             if (shader != nullptr)
-                shader->CaptureDispatchState(scene, cmd->_bindings, &_command_resources);
+            {
+                const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
+                    ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
+                shader->CaptureDispatchState(scene, cmd->_bindings, &_command_resources, ticket);
+            }
             _commands.emplace_back(cmd);
             packet_owner.release();
         }
@@ -1173,6 +1227,7 @@ namespace Ailu::Render
         ShaderGlobalResourceSnapshot _global_resource_snapshot;
         Vector<GfxCommand *> _commands;
         Vector<Ref<GpuResource>> _resource_owners;
+        HashMap<ShaderPropertyId, Ref<GpuResource>> _standalone_constant_owners;
         std::unordered_set<const GpuResource *> _resource_owner_ids;
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
         RDG::RenderGraph *_render_graph = nullptr;
@@ -1600,6 +1655,15 @@ namespace Ailu::Render
         return std::exchange(_impl->_commands, {});
     }
 
+    Ref<FrameAllocator> CommandBuffer::TakeSnapshotAllocator()
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        auto allocator = std::exchange(_impl->_standalone_allocator, {});
+        if (allocator)
+            _impl->_frame_context._frame_allocator = nullptr;
+        return allocator;
+    }
+
     Vector<RTHandle> CommandBuffer::TakeReleasedTempRTs()
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
@@ -1609,6 +1673,14 @@ namespace Ailu::Render
     Vector<Ref<GpuResource>> CommandBuffer::TakeResourceOwners()
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        // Raw named bindings survive TakeCommands; each later group must pin the still-bound standalone upload again.
+        for (const auto &[property_id, owner] : _impl->_standalone_constant_owners)
+        {
+            const auto binding = _impl->_command_resources.find(property_id);
+            if (binding != _impl->_command_resources.end() && binding->second._resource == owner.get() &&
+                _impl->_resource_owner_ids.insert(owner.get()).second)
+                _impl->_resource_owners.push_back(owner);
+        }
         _impl->_resource_owner_ids.clear();
         return std::exchange(_impl->_resource_owners, {});
     }

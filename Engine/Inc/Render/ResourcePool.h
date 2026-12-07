@@ -96,6 +96,7 @@ namespace Ailu::Render
         {
             u64 _key_hash = 0u;
             T *_res = nullptr;
+            u64 _lease_id = 0u;
         };
         THashableResourcePool() = default;
         ~THashableResourcePool() 

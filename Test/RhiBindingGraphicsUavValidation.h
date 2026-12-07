@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiBindingRasterValidation.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "Render/Material.h"
@@ -26,8 +27,7 @@ namespace Ailu::Tests
             observations << name << ',' << ++checks << ',' << (valid ? "PASS" : "FAIL") << '\n' << std::flush;
             RequirePool(valid, name);
         };
-        FrameResourceManager::Get().NewFrame(
-            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         const auto fullscreen = Mesh::s_fullscreen_triangle.lock();
         check(fullscreen && fullscreen->GetIndexBuffer(), "BIND graphics UAV fixture owns fullscreen mesh and index buffer");
         const auto indices = fullscreen->GetIndexBuffer();

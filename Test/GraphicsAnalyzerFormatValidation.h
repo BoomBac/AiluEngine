@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "CapturedTextureNativeValidation.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/Camera.h"
@@ -409,8 +410,7 @@ namespace Ailu::Tests
                 const auto extent = kExtent >> mip;
                 const u64 view_id = 801u + selector;
                 LOG_INFO("[FormatPreviewFixture] subresource begin source={} mip={} layer={}", source_label, mip, layer);
-                FrameResourceManager::Get().NewFrame(
-                    FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
                 FrameCaptureOptions options;
                 options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
                 for (bool output : {false, true})
@@ -555,8 +555,7 @@ namespace Ailu::Tests
                 RHI::EFormatStatus::kSuccess && caps._shader_load && caps._color_attachment,
                 "Format fixture RHI capability query rejected a supported source");
             LOG_INFO("[FormatPreviewFixture] begin format={}", format._name);
-            FrameResourceManager::Get().NewFrame(
-                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             const u64 view_id = 701u + format_index;
             FrameCaptureOptions options;
             options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;

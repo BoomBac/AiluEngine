@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "GraphicsAnalyzerFormatValidation.h"
 #include "Render/LegacyFormat.h"
 #include <bit>
@@ -372,8 +373,7 @@ namespace Ailu::Tests
             RHI::FormatCapabilities caps;
             RequirePool(context.Device().QueryFormat(entry._format, RHI::ETextureDimension::k2D, RHI::EFormatAspect::kColor, caps) ==
                 RHI::EFormatStatus::kSuccess && caps._shader_load, "Typed integer/BC source lacks native shader-load capability");
-            FrameResourceManager::Get().NewFrame(
-                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             const u32 base_extent = entry._array ? 8u : 4u, extent = base_extent >> entry._mip;
             EALGFormat legacy;
             RequirePool(RHI::FromPixelFormat(entry._format, legacy) == RHI::EFormatStatus::kSuccess, "Typed fixture format has no legacy adapter");

@@ -567,6 +567,12 @@ namespace Ailu::RHI::DX12
 
             if (entry._resource_type == EBindResDescType::kConstBufferRaw)
             {
+                if (entry._data_version._persistent_upload)
+                {
+                    if (!entry._data_version.IsValid())
+                        throw std::logic_error("Standalone ray tracing constants are missing their native upload page");
+                    d3d_cmd->RetainResource(entry._data_version._upload._native_page.As<ID3D12Resource>());
+                }
                 if (!D3DCommandBuffer::IsRootViewAddressValid(entry._addi_info._gpu_handle))
                 {
                     throw std::invalid_argument("Ray tracing binding snapshot contains an invalid root constant address");

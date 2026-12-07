@@ -2,15 +2,15 @@
 
 ## Current Milestone
 
-M2 — FrameSlot & Fence Ownership · IN PROGRESS (source audit). M1 PASSED; M3–M5 locked. Implementation checkout: `C:/Users/BoomBac/.codex/worktrees/inter-frame-render-pipeline/AiluEngine`, branch `codex/inter-frame-render-pipeline`, local master base `058eebf9`. The archive is design context; actual source and recorded prerequisite import define this baseline.
+M3 — Shared State & Retirement · IN PROGRESS (source audit). M1/M2 PASSED; M4–M5 locked. Implementation checkout: `C:/Users/BoomBac/.codex/worktrees/inter-frame-render-pipeline/AiluEngine`, branch `codex/inter-frame-render-pipeline`, local master base `058eebf9`. The archive is design context; actual source and recorded prerequisite import define this baseline.
 
 ## Progress
 
 | Milestone | Status | Evidence / commit |
 | --- | --- | --- |
-| M1 | PASSED | Final Debug/core + five migrated standalone consumers Exit0; M1-FINAL-ANALYSIS.json, worker, native normal/GBV, 480 temporal captures. |
-| M2 | IN PROGRESS | Source audit; capacity remains 1. |
-| M3 | LOCKED | — |
+| M1 | PASSED | Local checkpoint `743b71c8`; final Debug/core + five migrated standalone consumers Exit0; M1-FINAL-ANALYSIS.json, worker, native normal/GBV, 480 temporal captures. |
+| M2 | PASSED | build-m2-retry.log Exit0; 17-run m2-manifest.json plus real post-submit failure gate; M2-FINAL-ANALYSIS.json. |
+| M3 | IN PROGRESS | Source audit; capacity remains1. |
 | M4 | LOCKED | — |
 | M5 | LOCKED | — |
 
@@ -58,6 +58,27 @@ All decisions above are design choices, not implemented facts. Record changes wi
 - `Application::GetFrameCount` is a separate logic count (not DX12 backend frame count); offscreen EndFrame also advances backend count. Frame zero is legal.
 
 ## Validation
+
+### M2 implementation — 2026-12-07 (historical pre-validation record)
+
+- Terminal packet and Worker share one frame-owned completion record. Actual D3D native post-submit callback stores its own fence;
+  CPU completion publishes only after Pump, joins, cleanup and Registry ReadScope have exited. Legacy standalone terminals use the same mechanism.
+- FrameResource manager ownership, ticket-keyed RG frees, upload validation and persistent standalone payloads are being updated together.
+- Source audit identified standalone preview commands can occur after a previous slot closed; these must retain persistent upload owners rather than
+  borrow the old slot. Native tests with synthetic repeated NewFrame and Free-after-terminal must migrate to real terminal boundaries.
+- Existing prior-frame waits and capacity1 remain. M3–M5 locked. Manager and slot tests are implemented; runtime acceptance remains pending.
+- First concentrated M2 build (`build-m2.log`) was cancelled to integrate the late compute/DXR internal-constant ownership correction before runtime.
+  Two compile errors already observed: SkinningSystem.cpp aggregate initialization after inserting CommandResourceBinding metadata in the middle.
+  The new field was moved to the end to preserve the old three-field initializer shape; no unrelated Skinning edit. Retry not yet run.
+- `CheckRhiPublicHeaders.py` reports two pre-existing native include edges in Shader.cpp and RayTracingShader.cpp (D3DShaderCompiler.h).
+  Both exact includes are present at M1 checkpoint743b71c8. No new native dependency exemptions were added; persistent upload construction stays in Buffer.cpp.
+- Compute/DXR default constants now use frozen ticket upload storage, or an owned standalone raw upload. Production blur has no reflected internal
+  constants; the focused joined-recorder test therefore pairs real blur kernels with a numeric-constant kernel to exercise both paths.
+- Pool lease review found a stale handle copy could return a newly re-leased resource after pointer reuse (ABA). Handles now carry a manager-issued
+  nonzero lease ID, checked together with pointer/key before return. BUF-10 preserves its actual pointer/registry reuse oracle and verifies old-copy
+  rejection followed by a valid new-lease return. No generic pool behavior or owner hierarchy was rewritten.
+- GeometrySnapshotCache CPU/GPU window was honored through explicit RELEASE, then the concentrated retry began (`build-m2-retry.log`).
+  Engine compile/link has passed so far; nine-target build is still running. No runtime result established yet.
 
 ### M1 implementation checks — 2026-12-07
 
@@ -115,13 +136,41 @@ Failures preserved: native test compile missing literal Packages/dxc include fix
 
 Per milestone append date, command, environment (GPU/driver, build type, graphics jobs, vsync), result, log/capture path, known limitations. Failed tests stay visible; do not overwrite history. If test automation requires unavailable executable/assets/SDK, record blocker.
 
+### M2 acceptance — 2026-12-07
+
+- Concentrated retry `cmake --build --preset build-debug` Exit0 (`build-m2-retry.log`): Engine and nine requested targets (Editor, Player,
+  GpuCommandWorkerSmoke, RhiValidation, GpuWorkloadBenchmark, MemoryDiagnosticFixture, MemoryTelemetrySmoke, SamplerSmoke, VfxRenderSmoke).
+  Generated Shader.gen.h was updated by normal code generation, not manually edited. Machine-specific presets remain excluded from the checkpoint.
+- `m2-manifest.json`: all17 runs Exit0, no timeout. Worker CPU regression; FRAME-SLOT normal/GBV; CMD-STREAMING normal/GBV;
+  FRAME-POOL, BUFFER-POOL, CMD-WORKER normal/GBV and STATE-CORRECTNESS; 120-frame single/streaming/offscreen/UI-only/Player;
+  draw.material and graph.reuse2 smoke. Editor/Player/test Engine DLL SHA values match (`m2-binary-identities.json`).
+- FRAME-SLOT in each normal/GBV process: 1000 verified frames (500 sync/500 async) plus3 warmups,1003 real upload head/tail readbacks;
+  all3 slots and increasing epochs. Independent CSV checks match each prior CPU completion and exact completed GPU fence. Allocator/upload backing
+  reaches the fixture's warm plateau. Delayed backend publishes neither CPU completion nor final fence early; gated GPU wrap stays blocked without
+  retaining the slot lock. Four sync/async Present/EndFrame routes publish actual callbacks. These are allocation-pool plateau checks, not process-memory certification.
+- Real joined worker records production blur_x/blur_y and MaxZ with internal uint2 radius2,2;4352 finite float values match within2e-5 in normal/GBV.
+  BUFFER-POOL's41 checks include actual pointer/key/registry reuse with fresh lease ID, old-copy rejection, normal replacement return,64 GPU words and
+  a one-byte constant. CMD-WORKER covers rapid versioned geometry/material snapshots; actual Editor/UI renders retain their normal Gizmo/native UI paths.
+- Supplemental native-post-submit CMD-POSTSUBMIT: Exit0/PASS/errors0, all3 callbacks publish, known submitted owners stay pinned,128 words verified,
+  healthy retry succeeds (`command-postsubmit.json`). Synthetic no-GPU-borrower manager fault tests separately prove illegal/duplicate completion rejection,
+  lock release and failed-slot pinning; they are explicitly not causal terminal submission evidence.
+- `M2-FINAL-ANALYSIS.json`: each real Editor mode has120 unique ordered Begin/Seal/CPUComplete/terminal snapshots,120 reset checks against prior CPU/GPU
+  completion, and117(single)/118(streaming) prior callback fences directly correlated inside the trace window. PSO skips0. Fixed SceneView PNG max/RMS0
+  to frozen baseline; Player PNG hash matches. Root inspected native Dark launcher PNG with coherent text/controls. No full theme/input certification.
+- All native gates have errors0 and complete callback/message evidence. Nonzero warnings remain: pipeline cache/PSO/startup notices, fixture clear-value
+  mismatch820, DXR redundant-barrier1008/initial-state1328, sampler1361. No warning-free claim; benchmark timing fields are not performance acceptance.
+- Source/diff review complete. Baseline header-check failures remain as recorded above. M2 PASSED; M3 unlocked. CPU capacity1,3 slots, ordered queue and
+  all previous-frame waits retained. No real cross-frame overlap, performance gain, exhaustive optional SDK or device-removal recovery claim.
+
 ## Blockers
 
-No current M1 blocker. M2 must establish actual terminal fences and CPU/GPU-safe slot reuse before M3. Preserve failed native and driver attempts with their superseding evidence.
+No current M2 blocker. M3 must complete shared-state/retirement boundaries before M4. Capacity remains1 and previous-frame waits stay enabled.
+The RHI public dependency checker still reports two verified baseline shader compiler include edges; no new exemption was added.
 
 ## Next Step
 
-Read m2-frame-slot-fence.md and actual FrameResource/Worker/DX12 terminal ownership. Implement the complete M2 lifecycle with capacity1, then batch build and focused slot/fence regression validation. M3 remains locked.
+Read m3-shared-state-retirement.md and actual Registry, legacy RT pool, ImGui/native callback, Renderer/UI/Gizmo and destructive-operation ownership.
+Implement within M3, retain capacity1 and all old frame waits, then batch one build and targeted validation. M4 remains locked until M3 PASSED.
 
 ## Known Follow-ups
 

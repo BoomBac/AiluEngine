@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiFramePoolValidation.h"
 #include <array>
 #include <cstring>
@@ -86,10 +87,11 @@ namespace Ailu::Tests
         }
 
         // The real frame manager owns leases; only its NewFrame may retire a slot after its final submission Fence.
-        frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
         const u32 original_slot = frame_pool.GetActiveFrameSlot();
         auto frame_desc = MakeBufferCreateDesc(structured(16u, 47u));
         const auto original_buffer = frame_pool.AllocBuffer(frame_desc);
+        const auto stale_buffer_lease = original_buffer;
         frame_desc._resource._size = 752u;
         const auto active_duplicate = frame_pool.AllocBuffer(frame_desc);
         check(original_buffer._res != active_duplicate._res, "BUF-10 active production frame lease cannot be reused");
@@ -112,7 +114,8 @@ namespace Ailu::Tests
         try { (void)ConstBufferPool::Acquire(UINT32_MAX); }
         catch (const std::invalid_argument &) { overflow_rejected = true; }
         check(overflow_rejected, "BUF-08 constant pool rejects padding overflow before allocation");
-        context.EndFrame();
+        // Keep the allocation lease producing until its gated consumers and final release have been recorded.
+        context.FlushPendingCommands();
         context.WaitForGpu();
         check(registry.Resolve(original_handle) == original_buffer._res, "BUF-09 active frame buffer is published in the existing GPU registry");
 
@@ -156,14 +159,15 @@ namespace Ailu::Tests
             });
             context.ExecuteCommandBufferSync(command);
             CommandBufferPool::Release(command);
-            context.EndFrame();
-            submitted = context.GetFenceValueCPU();
-            blocked_completed = context.GetFenceValueGPU();
-            check(!gate.Expired() && blocked_completed < submitted, "BUF-09 queue gate leaves the final frame submission incomplete");
             frame_pool.FreeBuffer(original_buffer);
+            context.EndFrame();
+            submitted = frame_pool.CaptureSlotState(frame_pool.GetActiveFrameTicket())._submitted_fence;
+            blocked_completed = context.GetFenceValueGPU();
+            check(submitted != 0u && !gate.Expired() && blocked_completed < submitted,
+                  "BUF-09 queue gate leaves the actual final terminal fence incomplete");
             for (u32 slot = 1u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
             {
-                frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
                 check(frame_pool.GetActiveFrameSlot() != original_slot, "BUF-10 fixture advances through other real frame slots");
                 const auto other = frame_pool.AllocBuffer(frame_desc);
                 other_buffer_leases.push_back(other);
@@ -184,7 +188,7 @@ namespace Ailu::Tests
                 gate.Release();
             });
             enter_final_slot.store(true, std::memory_order_release);
-            frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
             completed_on_slot_return = context.GetFenceValueGPU();
             final_slot_returned.store(true, std::memory_order_release);
             release_gate.join();
@@ -195,6 +199,19 @@ namespace Ailu::Tests
             const auto reused_buffer = frame_pool.AllocBuffer(frame_desc);
             check(reused_buffer._res == original_buffer._res && reused_buffer._res->Handle() == original_handle,
                   "BUF-10 canonical frame buffer is recycled with unchanged registry identity only after slot retirement");
+            check(reused_buffer._key_hash == stale_buffer_lease._key_hash && stale_buffer_lease._lease_id != 0u &&
+                      reused_buffer._lease_id != 0u && reused_buffer._lease_id != stale_buffer_lease._lease_id,
+                  "BUF-10 true pointer and key reuse has a fresh manager lease identity");
+            bool stale_return_rejected = false;
+            try
+            {
+                frame_pool.FreeBuffer(stale_buffer_lease);
+            }
+            catch (const std::logic_error &)
+            {
+                stale_return_rejected = true;
+            }
+            check(stale_return_rejected, "BUF-10 stale returned handle cannot return a newer lease of the same resource");
             auto *reused_constant = ConstBufferPool::Acquire(32769u);
             check(reused_constant == constant_first || reused_constant == constant_second,
                   "BUF-10 constant pool reuses an original lease only after real Fence-protected slot reset");
@@ -223,7 +240,7 @@ namespace Ailu::Tests
         context.WaitForGpu();
         for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
         {
-            frame_pool.NewFrame(frame_pool.GetActiveFrameId() == ~u64(0) ? 0u : frame_pool.GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
         }
         std::ofstream(output / "buffer-pool-summary.json")
             << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"forced_hash\":17,\"original_slot\":" << original_slot

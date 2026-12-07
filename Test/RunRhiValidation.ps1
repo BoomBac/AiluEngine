@@ -1,8 +1,8 @@
-﻿param(
+param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$RenderCpuCase,
-    [ValidateSet('RG-UAV', 'RESIZE-CHURN', 'FRAME-POOL', 'BASE-01', 'BASE-02', 'BASE-03', 'BASE-04', 'BASE-05', 'BASE-06', 'BASE-07', 'BASE-08',
+    [ValidateSet('RG-UAV', 'RESIZE-CHURN', 'FRAME-POOL', 'FRAME-SLOT', 'BASE-01', 'BASE-02', 'BASE-03', 'BASE-04', 'BASE-05', 'BASE-06', 'BASE-07', 'BASE-08',
         'CREATE-SCENES', 'PERF-COMPUTE', 'PERF-RESIZE', 'DESC-RING', 'DESC-BINDLESS', 'DESC-WORKER', 'DESC-IMGUI',
         'STATE-CORRECTNESS', 'STATE-LIFETIME', 'STATE-NATIVE-CONTROL', 'STATE-OVERLAY', 'STATE-SUBMIT-FAILURE', 'RG-IMPORT',
         'CMD-WORKER', 'CMD-POSTSUBMIT', 'CMD-RESIZE-STOP', 'CMD-FLUSH', 'CMD-STREAMING',

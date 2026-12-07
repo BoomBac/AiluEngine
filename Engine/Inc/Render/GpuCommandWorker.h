@@ -9,6 +9,7 @@
 #include "Framework/Core/String.h"
 #include "Render/RenderingStates.h"
 #include "Render/Texture.h"
+#include "Render/RenderFrameCompletion.h"
 
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureTypes.h"
@@ -30,6 +31,7 @@ namespace Ailu
 namespace Ailu::Render
 {
     class GraphicsContext;
+    class FrameAllocator;
     class RHICommandBuffer;
     struct GfxCommand;
 
@@ -46,6 +48,8 @@ namespace Ailu::Render
         bool _is_render_graph_pass = false;
         u32 _frame_submission_index = 0u;
         u64 _frame_id = kInvalidRenderingFrameId;
+        Ref<FrameSubmissionCompletion> _frame_completion;
+        Ref<FrameAllocator> _snapshot_allocator;
         Scope<IBackendSubmissionPayload> _backend_payload;
         Vector<RTHandle> _released_temp_rts;
         Vector<Ref<GpuResource>> _resource_owners;
@@ -70,7 +74,7 @@ namespace Ailu::Render
         GpuCommandWorker &operator=(const GpuCommandWorker &) = delete;
 
         u64 Push(Vector<GfxCommand *> &&cmds, SubmitParams &&params);
-        void BeginFrame(u64 frame_id);
+        void BeginFrame(u64 frame_id, FrameTicket ticket = {});
         void SealFrame();
         void WaitForFrame();
         bool IsFrameOpen() const;
@@ -140,6 +144,8 @@ namespace Ailu::Render
             u64 _frame_generation = 0u;
             u64 _completed_generation = 0u;
             u64 _terminal_sequence = 0u;
+            FrameTicket _frame_ticket;
+            Ref<FrameSubmissionCompletion> _frame_completion;
             u64 _pause_sequence = 0u;
             u32 _outstanding_groups = 0u;
             bool _frame_active = false;

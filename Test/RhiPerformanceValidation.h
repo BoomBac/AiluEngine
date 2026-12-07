@@ -1,4 +1,5 @@
 #pragma once
+#include "FrameResourceValidation.h"
 #include "AssetHandlerFixture.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "RHI/DX12/D3DValidationFrame.h"
@@ -367,8 +368,7 @@ namespace Ailu::Tests
                 context.ResizeSwapChain(Application::Get().GetWindow().GetNativeWindowPtr(), width, height);
                 context.ApplyPendingSwapChainResizes();
             }
-            FrameResourceManager::Get().NewFrame(
-                FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             RDG::RenderGraph graph;
             graph.CreateResource(TextureDesc(1u, 1u, ERenderTargetFormat::kRGBAFloat), "Reserved");
             TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);
@@ -409,11 +409,16 @@ namespace Ailu::Tests
             rendering._view._width = width;
             rendering._view._height = height;
             graph.Execute(context, rendering);
+            const bool capture_golden = frame + 1u == warmup + samples;
+            if (!capture_golden)
+                graph.EndFrame();
             context.EndFrame();
             end_frame();
             metrics.End();
-            if (frame + 1u == warmup + samples)
+            if (capture_golden)
             {
+                // Preserve the measured terminal boundary; the held output lease returns in its final readback epoch.
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
                 auto capture = CommandBufferPool::Get("Performance golden capture");
                 ImageCaptureSequenceDesc sequence;
                 sequence._output_directory = (directory / "golden").wstring();
@@ -431,8 +436,9 @@ namespace Ailu::Tests
                     RequirePool(std::chrono::steady_clock::now() < deadline, "Performance capture timeout");
                     std::this_thread::yield();
                 }
+                graph.EndFrame();
+                context.EndFrame();
             }
-            graph.EndFrame();
             FrameResourceManager::Get().FrameCleanup();
         }
         context.WaitForGpu();

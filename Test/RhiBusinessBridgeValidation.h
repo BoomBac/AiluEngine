@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiBindingRasterValidation.h"
 #include "MaterialCaptureValidation.h"
 #include "BindingReplayValidation.h"
@@ -155,8 +156,7 @@ RWStructuredBuffer<float4> _BridgeOutput : register(u1);
         }
 
         // This isolated runner has not entered RenderPipeline::Render, which normally activates the frame allocator before material capture.
-        FrameResourceManager::Get().NewFrame(
-            FrameResourceManager::Get().GetActiveFrameId() == ~u64(0) ? 0u : FrameResourceManager::Get().GetActiveFrameId() + 1u);
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         check(FrameResourceManager::Get().GetActiveFrameAllocator() != nullptr, "RG-07 activate the existing frame allocator before material capture");
         RunMaterialCaptureValidation(directory);
         RunBindingReplayValidation(directory);

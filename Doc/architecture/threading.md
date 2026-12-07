@@ -453,3 +453,14 @@ Failure unlinks/destroys only newly created shells, releases failed transaction 
 pending deletions. ComponentManager creation maintains its packed arrays/lookup on allocation failure. Built-in Animator no longer allocates an empty command
 entry merely on system membership notification. No generic callback transaction framework or exhaustive allocation/scheduler guarantee is implied.
 CPU joins, owner-created resources/upload submission, GPU completion and RHI retirement retain their separate existing meanings.
+
+## Render slot completion publication
+
+FrameResourceManager owns three slot records. Main acquires/resets slots, closes uploads, seals return lists and owns transient pool mutation.
+Worker only publishes completion/failure for the exact ticket. Its protocol mutex is released before any slot API; slot mutex never spans GPU waits,
+native creation, allocator reset, resource metadata callbacks or pool operations. CPU condition-variable waits release that mutex; GPU waits occur unlocked,
+then acquisition revalidates the generation. Pool statistics run on Main, copying completion metadata before inspecting independently locked storage.
+
+An explicit ticket authorizes joined frontend upload allocation while its phase is open. The upload admission counter covers allocation itself; every
+caller-owned memcpy and frontend job must still join before close. Background resource-only updates use persistent storage. Command-owned standalone
+CPU snapshots last through recording, and native page references/descriptor tokens last through the actual submitted GPU fence.

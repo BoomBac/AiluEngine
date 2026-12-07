@@ -14,6 +14,7 @@
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/Renderer.h"
 #include "Render/Shader.h"
+#include "Render/FrameResource.h"
 #include "Framework/Common/FileManager.h"
 #include "Render/ShaderDependencyPath.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -1795,7 +1796,7 @@ namespace Ailu::Render
     }
 
     void ComputeShader::CaptureDispatchState(ComputeShaderKernelId kernel, ComputeDispatchSnapshot &snapshot,
-                                              const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources)
+                                              const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources, FrameTicket ticket)
     {
         std::shared_lock global_resource_lock(s_global_resource_mutex);
         snapshot = ComputeDispatchSnapshot{};
@@ -1926,11 +1927,26 @@ namespace Ailu::Render
             {
                 if (bind_info._constant_buffer_size > kCBufferSize)
                     throw std::out_of_range("Compute shader default constants exceed the CPU shadow buffer; bind an external constant buffer");
-                auto *cb = ConstBufferPool::Acquire(kCBufferSize);
-                cb->SetData(snapshot._cbuf_data.data());
+                Ref<GpuResource> upload_owner;
+                const auto upload = ticket.IsValid()
+                    ? FrameResourceManager::Get().AllocFrameUpload(ticket, kCBufferSize, 256u)
+                    : AllocPersistentUpload(kCBufferSize, 256u, upload_owner, "StandaloneComputeConstants");
+                memcpy(upload._cpu_ptr, snapshot._cbuf_data.data(), kCBufferSize);
                 ComputeBindParams params{};
                 params._is_internal_cbuf = true;
-                apply_resource(slot, cb, bind_info._resource_type, PipelineResource::kPriorityLocal, params);
+                PipelineResource::AddiInfo addi_info{};
+                addi_info._gpu_handle = upload._gpu_handle;
+                apply_resource(slot, upload._owner, EBindResDescType::kConstBufferRaw, PipelineResource::kPriorityLocal, params, addi_info);
+                if (auto *entry = find_captured(slot); entry != nullptr && entry->_resource == upload._owner->Handle() &&
+                    entry->_priority == PipelineResource::kPriorityLocal && entry->_resource_type == EBindResDescType::kConstBufferRaw &&
+                    entry->_addi_info._gpu_handle == upload._gpu_handle)
+                {
+                    entry->_data_version._upload = upload;
+                    entry->_data_version._size = upload._size;
+                    entry->_data_version._persistent_upload = upload_owner != nullptr;
+                    if (upload_owner)
+                        snapshot._upload_owners.emplace_back(std::move(upload_owner));
+                }
             }
         }
 
@@ -1972,6 +1988,21 @@ namespace Ailu::Render
                     throw std::invalid_argument("Raw constant buffer override requires a constant buffer declaration");
                 apply_resource(static_cast<u16>(bind_info->_bind_slot), command_binding._resource, resource_type,
                                PipelineResource::kPriorityCmd, ComputeBindParams{}, command_binding._addi_info);
+                if (resource_type == EBindResDescType::kConstBufferRaw)
+                {
+                    for (u16 index = 0u; index < captured_count; ++index)
+                    {
+                        auto &entry = captured[index];
+                        if (entry._slot != static_cast<u16>(bind_info->_bind_slot) || entry._priority != PipelineResource::kPriorityCmd ||
+                            entry._resource != command_binding._resource->Handle() || entry._resource_type != resource_type ||
+                            entry._addi_info._gpu_handle != command_binding._addi_info._gpu_handle)
+                            continue;
+                        entry._data_version = command_binding._data_version;
+                        if (auto owner = entry._data_version.PinUploadOwner())
+                            snapshot._upload_owners.emplace_back(std::move(owner));
+                        break;
+                    }
+                }
             }
         }
         snapshot._is_ready = _variant_state[kernel_index][variant_hash] == EShaderVariantState::kReady;

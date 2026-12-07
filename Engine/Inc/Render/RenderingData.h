@@ -362,6 +362,7 @@ struct ResolvedRenderViewConfig
         FrameResource *_frame_resource = nullptr;
         u32 _frame_slot = 0u;
         FrameAllocator *_frame_allocator = nullptr;
+        u64 _slot_epoch = 0u;
     };
 
     // Camera, cull and shadow borrows remain valid through synchronous Graph recording/execution only.

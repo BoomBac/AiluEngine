@@ -1,3 +1,4 @@
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
@@ -355,12 +356,12 @@ int main(int argc, char **argv)
         if (run_flag("f05"))
         {
             auto &frm = FrameResourceManager::Get();
-            frm.NewFrame(frm.GetActiveFrameId() == ~u64(0) ? 0u : frm.GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(frm);
             // Warm up slot PagePool at initial 2 MiB capacity, then cycle back so used_bytes starts at 0.
             frm.AllocFrameUpload(64u, 256u);
             for (u32 i = 0; i < FrameResourceManager::kFrameResourceSlotCount; ++i)
             {
-                frm.NewFrame(frm.GetActiveFrameId() == ~u64(0) ? 0u : frm.GetActiveFrameId() + 1u);
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(frm);
             }
             const u32 slot = frm.GetActiveFrameSlot();
             const auto s_before = MemoryDebugService::Get().CaptureEngineStats(true);
@@ -370,7 +371,7 @@ int main(int argc, char **argv)
             const auto s_peak = MemoryDebugService::Get().CaptureEngineStats(true);
             for (u32 i = 0; i < FrameResourceManager::kFrameResourceSlotCount; ++i)
             {
-                frm.NewFrame(frm.GetActiveFrameId() == ~u64(0) ? 0u : frm.GetActiveFrameId() + 1u);
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(frm);
             }
             const auto s_after = MemoryDebugService::Get().CaptureEngineStats(true);
 

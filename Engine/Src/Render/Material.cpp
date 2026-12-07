@@ -419,7 +419,7 @@ namespace Ailu::Render
                                                  const ShaderGlobalResourceSnapshot &global_resources,
                                                  const Vector<ResolvedCommandBinding> *command_resources,
                                                  CommandRenderingStatesData *statistics,
-                                                 u32 variant_override_hash)
+                                                 u32 variant_override_hash, u64 slot_epoch, bool persistent_upload)
     {
         if (_p_active_shader == nullptr || pass_index >= _pass_variants.size())
             return {};
@@ -561,7 +561,7 @@ namespace Ailu::Render
         // 材质块始终最后写入 snapshot（与 command cbuffer 的先后顺序不变）。
         const bool has_mat_slot = cache._cbuf_bind_slot >= 0;
         const PropertyBlockView block = has_mat_slot
-            ? GetPropertyBlockForFrame(pass_index, frame_slot, frame_count, allocator, true, statistics, variant_hash)
+            ? GetPropertyBlockForFrame(pass_index, frame_slot, frame_count, allocator, true, statistics, variant_hash, slot_epoch, persistent_upload)
             : PropertyBlockView{};
         const bool has_material_block = has_mat_slot && block._size > 0u && block._gpu_handle != 0u;
 
@@ -626,6 +626,8 @@ namespace Ailu::Render
                 draw_state._is_ready &= res->IsReady();
                 binding._resource = res->Handle();
                 if (const auto *data_version = res->CurrentBufferDataVersion()) binding._data_version = *data_version;
+                if (override_binding != nullptr && res_type == EBindResDescType::kConstBufferRaw)
+                    binding._data_version = override_binding->_binding._data_version;
                 draw_state._bindings._has_persistent_uploads |= binding._data_version._persistent_upload;
             }
             binding._resource_type = res_type;
@@ -651,6 +653,8 @@ namespace Ailu::Render
                 cbuf_binding._slot = slot;
                 cbuf_binding._priority = PipelineResource::kPriorityCmd;
                 cbuf_binding._addi_info = resolved._binding._addi_info;
+                cbuf_binding._data_version = resolved._binding._data_version;
+                draw_state._bindings._has_persistent_uploads |= cbuf_binding._data_version._persistent_upload;
                 draw_state._bindings._max_slot = std::max(draw_state._bindings._max_slot, slot);
                 draw_state._bindings._binding_mask |= 1u << slot;
             }
@@ -668,6 +672,10 @@ namespace Ailu::Render
             mat_binding._priority = PipelineResource::kPriorityCmd;
             mat_binding._addi_info = {};
             mat_binding._addi_info._gpu_handle = block._gpu_handle;
+            mat_binding._data_version._upload = block._upload;
+            mat_binding._data_version._size = block._upload._size;
+            mat_binding._data_version._persistent_upload = block._upload_owner != nullptr;
+            draw_state._bindings._has_persistent_uploads |= mat_binding._data_version._persistent_upload;
             draw_state._bindings._max_slot = std::max(draw_state._bindings._max_slot, mat_slot);
             draw_state._bindings._binding_mask |= 1u << mat_slot;
         }
@@ -1655,7 +1663,8 @@ namespace Ailu::Render
 
     Material::PropertyBlockView Material::GetPropertyBlockForFrame(u16 pass_index, u32 frame_slot, u64 frame_count,
                                                                     FrameAllocator &allocator, bool upload_to_gpu,
-                                                                    CommandRenderingStatesData *statistics, u32 variant_override_hash)
+                                                                    CommandRenderingStatesData *statistics, u32 variant_override_hash,
+                                                                    u64 slot_epoch, bool persistent_upload)
     {
         const u32 variant_hash = variant_override_hash == UINT32_MAX
             ? _pass_variants[pass_index]._variant_hash : variant_override_hash;
@@ -1667,12 +1676,15 @@ namespace Ailu::Render
         if (frame_cache.size() != _property_blocks.size())
             frame_cache.resize(_property_blocks.size());
         auto &cache = frame_cache[pass_index];
+        // Legacy callers without a ticket, and standalone preview packets, cannot borrow a closed frame upload slot.
+        persistent_upload = persistent_upload || slot_epoch == 0u;
         u64 sampler_revision = 0u;
         for (const auto &[property_id, texture] : _bind_textures_by_id)
             if (texture != nullptr) sampler_revision = sampler_revision * 1099511628211ull + texture->SamplerRevision() + static_cast<u64>(texture->ID()) * 16777619ull;
         // upload_to_gpu 时要求缓存里已经有可用的GPU地址：先以 upload_to_gpu=false 调用过
         // 的 block 只有CPU副本，不能当成命中复用（T3 的情况A）。
-        if (cache._sampler_revision == sampler_revision && cache._variant_hash == variant_hash && cache._layout_version == layout_version
+        if (!persistent_upload && cache._slot_epoch == slot_epoch &&
+            cache._sampler_revision == sampler_revision && cache._variant_hash == variant_hash && cache._layout_version == layout_version
             && cache._property_data_version == _property_data_version && cache._frame_count == frame_count
             && cache._block._data != nullptr && !(upload_to_gpu && cache._block._gpu_handle == 0u))
         {
@@ -1682,6 +1694,7 @@ namespace Ailu::Render
             return cache._block;
         }
         auto &block = _property_blocks[pass_index];
+        cache._block = {};
         cache._block._data = allocator.Allocate<u8>(block._size);
         cache._block._size = block._size;
         memcpy(cache._block._data, block._data, block._size);
@@ -1742,9 +1755,18 @@ namespace Ailu::Render
         if (upload_to_gpu && block._size > 0u)
         {
             // 直接烘焙进binding snapshot，RHI draw路径无需再单独上传/绑定per-material cbuffer
-            auto upload = FrameResourceManager::Get().AllocFrameUpload(block._size, 256u);
+            FrameUploadAllocation upload;
+            if (persistent_upload)
+            {
+                upload = AllocPersistentUpload(block._size, 256u, cache._block._upload_owner, std::format("{}_standalone_material", Name()));
+            }
+            else
+            {
+                upload = FrameResourceManager::Get().AllocFrameUpload(FrameTicket{frame_count, frame_slot, slot_epoch}, block._size, 256u);
+            }
             if (upload._cpu_ptr != nullptr)
                 memcpy(upload._cpu_ptr, cache._block._data, block._size);
+            cache._block._upload = upload;
             cache._block._upload_buffer = upload._owner;
             cache._block._gpu_handle = upload._gpu_handle;
             if (statistics != nullptr)
@@ -1758,6 +1780,7 @@ namespace Ailu::Render
         cache._layout_version = layout_version;
         cache._property_data_version = _property_data_version;
         cache._frame_count = frame_count;
+        cache._slot_epoch = slot_epoch;
         return cache._block;
     }
 

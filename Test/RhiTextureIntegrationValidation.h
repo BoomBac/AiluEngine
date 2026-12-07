@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Assets/TextureArtifact.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -314,7 +315,7 @@ namespace Ailu::Tests
             auto *backbuffer_native = backbuffer->NativeResource().As<ID3D12Resource>();
             require(backbuffer_native && backbuffer_native->GetDesc().Width == viewport_width && backbuffer_native->GetDesc().Height == viewport_height,
                     "Swapchain native resource dimensions disagree with the viewport");
-            pool.NewFrame(pool.GetActiveFrameId() == ~u64(0) ? 0u : pool.GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
             TextureDesc graph_desc(1, 1, ERenderTargetFormat::kRGBAFloat);
             auto external = RenderTexture::Create(TextureDesc(5, 3, ERenderTargetFormat::kRGBAFloat), "TEX integration external owner");
             // RenderTexture Apply allocates synchronously, unlike the ordinary sampled texture upload queue.
@@ -359,7 +360,8 @@ namespace Ailu::Tests
             data._view._width = viewport_width;
             data._view._height = viewport_height;
             graph.Execute(context, data);
-            context.EndFrame();
+            // Keep the release ticket producing through dimension/export and exact-pixel readback oracles.
+            context.FlushPendingCommands();
             const auto submitted = context.GetFenceValueCPU();
             context.WaitForFence(submitted);
             require(context.GetFenceValueGPU() >= submitted, "Integration frame fence did not complete");
@@ -372,13 +374,18 @@ namespace Ailu::Tests
                     "Import/export replaced the external wrapper owner");
             TextureIntegrationDetail::CheckFloatClear(physical_target, expected_color, checks);
             TextureIntegrationDetail::CheckFloatClear(external.get(), expected_color, checks);
-            observations << iteration << ',' << viewport_width << ',' << viewport_height << ',' << expected_width << ',' << expected_height << ','
-                         << physical_target->ID() << ',' << external_id << ',' << submitted << ',' << context.GetFenceValueGPU() << '\n' << std::flush;
             graph.EndFrame();
             require(external->ID() == external_id && external->NativeResource().As<ID3D12Resource>() == external_native &&
                     external.use_count() == owner_references, "Graph EndFrame destroyed, recreated or retained external ownership");
             require(backbuffer->NativeResource().As<ID3D12Resource>() == backbuffer_native,
                     "Graph EndFrame replaced or released the imported swapchain image");
+            context.EndFrame();
+            const u64 terminal_submitted = context.GetFenceValueCPU();
+            context.WaitForFence(terminal_submitted);
+            require(terminal_submitted != 0u && terminal_submitted != UINT64_MAX && context.GetFenceValueGPU() >= terminal_submitted,
+                    "Integration terminal frame fence did not complete");
+            observations << iteration << ',' << viewport_width << ',' << viewport_height << ',' << expected_width << ',' << expected_height << ','
+                         << physical_target->ID() << ',' << external_id << ',' << terminal_submitted << ',' << context.GetFenceValueGPU() << '\n' << std::flush;
             pool.FrameCleanup();
         }
         context.WaitForGpu();

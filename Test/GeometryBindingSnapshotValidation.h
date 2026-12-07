@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiBindingRasterValidation.h"
 #include "Render/Buffer.h"
 #include "Render/CommandBuffer.h"
@@ -26,7 +27,7 @@ namespace Ailu::Tests
         using namespace RHI::DX12;
         auto &context = GraphicsContext::Get();
         auto &frames = FrameResourceManager::Get();
-        frames.NewFrame(frames.GetActiveFrameId() == ~u64(0) ? 0u : frames.GetActiveFrameId() + 1u);
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(frames);
         const auto source = directory / "GeometryVersionsRaster.hlsl";
         std::ofstream(source) << R"(//info begin
 //pass begin::
@@ -382,7 +383,7 @@ float4 PSMain() : SV_TARGET { return float4(1, 0, 0, 1); }
         const auto prelude_owner = prelude_version.PinUploadOwner();
         check(prelude_version._persistent_upload && prelude_owner != nullptr,
               "A prelude update must own upload storage independently of the previous frame slot");
-        frames.NewFrame(frames.GetActiveFrameId() == ~u64(0) ? 0u : frames.GetActiveFrameId() + 1u);
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(frames);
         phase_buffer->SetData(reinterpret_cast<const u8 *>(second_vertices.data()), sizeof(second_vertices));
         const auto recording_version = phase_buffer->CurrentDataVersion();
         check(!recording_version._persistent_upload && recording_version._upload._frame_slot == frames.GetActiveFrameSlot(),
@@ -397,7 +398,7 @@ float4 PSMain() : SV_TARGET { return float4(1, 0, 0, 1); }
         // No consumer is enqueued before rotating and overwriting every frame slot, including the original recording slot.
         for (u32 slot = 0u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
         {
-            frames.NewFrame(frames.GetActiveFrameId() == ~u64(0) ? 0u : frames.GetActiveFrameId() + 1u);
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(frames);
             auto poison = frames.AllocFrameUpload(4096u, 16u);
             std::memset(poison._cpu_ptr, 0xcd, poison._size);
         }
