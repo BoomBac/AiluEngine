@@ -76,7 +76,7 @@ namespace Ailu
         AssetLoadBudget _budget;
         AssetLoadDiagnostics _diagnostics;
         u64 _next_request_id = 0u, _next_sequence = 0u;
-        bool _stopping = false, _pumping = false;
+        bool _stopping = false, _pumping = false, _render_boundary_deferred = false;
         explicit Impl(ResourceMgr &system) : _system(system) {}
 
         Ref<Flight> Ensure(const AssetRecord &record, i32 priority)
@@ -688,6 +688,13 @@ namespace Ailu
                 Finish(flight, "Asset changed before GPU-usable publication");
                 return true;
             }
+            // First publication owns a new isolated candidate; replacing a published version needs the destructive boundary.
+            if (flight->_handle.Resolve() && Render::g_pGfxContext != nullptr &&
+                !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Asset publication"))
+            {
+                _render_boundary_deferred = true;
+                return false;
+            }
             auto residency = std::make_shared<AssetVersionResidency>();
             for (const auto &[owner, pin] : flight->_dependency_pins)
             {
@@ -744,6 +751,7 @@ namespace Ailu
                 ~Guard() { _value = false; }
             } guard{_pumping};
             _pumping = true;
+            _render_boundary_deferred = false;
             Collect();
             std::erase_if(_flights, [](const auto &entry) { return entry.second->_abandoned && !entry.second->_running; });
             for (auto &[guid, flight]: _flights)
@@ -803,12 +811,17 @@ namespace Ailu
                     Finish(flight, "Asset changed before owner integration");
                     continue;
                 }
+                // Initial render-time loads construct new owners; only replacement can revoke an already borrowed current version.
+                if (flight->_handle.Resolve() && Render::g_pGfxContext != nullptr &&
+                    !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Asset integration"))
+                {
+                    _render_boundary_deferred = true;
+                    continue;
+                }
                 const auto start = std::chrono::steady_clock::now();
                 try
                 {
-                    // CPU reader join precedes domain constructors/Scene mutation; it is not a GPU fence wait.
-                    if (auto *application = Application::Instance())
-                        application->WaitForPendingRenderFrame();
+                    // CPU quiescence precedes domain construction; no GPU-idle boundary or partially integrated candidate.
                     rapidjson::Document document;
                     document.Parse(flight->_prepared->_document_text.c_str(), flight->_prepared->_document_text.size());
                     if (document.HasParseError() || !document.IsObject() || !document.HasMember("_header") || !document["_header"].IsObject() ||
@@ -984,6 +997,8 @@ namespace Ailu
             state.Pump();
             if (Query(ticket).IsTerminal())
                 break;
+            if (state._render_boundary_deferred)
+                throw std::logic_error("Pending blocking asset integration requires a sealed render boundary; retain the ticket and retry later");
             if (state.WaitForSubmittedUploads())
                 continue;
             if (state._diagnostics._running)
@@ -1062,6 +1077,8 @@ namespace Ailu
             while (!state._flights.empty())
             {
                 state.Pump();
+                if (state._render_boundary_deferred && !state._flights.empty())
+                    throw std::logic_error("Pending asset drain requires a sealed render boundary");
                 if (state.WaitForSubmittedUploads())
                     continue;
                 if (state._diagnostics._running)

@@ -180,6 +180,7 @@ namespace Ailu::Render
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
         GraphicsContext::Get().ProcessPendingShaderUpdates();
+        GraphicsContext::Get().CollectDeferredGpuResources();
         const u64 frame_index = GraphicsContext::Get().ReserveSubmissionFrame();
         const u64 logic_frame_index = Application::Get().GetFrameCount();
 #if AILU_ENABLE_FRAME_DEBUGGER
@@ -191,7 +192,6 @@ namespace Ailu::Render
                    logic_frame_index - entry._last_used_logic_frame > 120u;
         });
         GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
-        GpuResourceRegistry::Get().RetireAndCollect(GraphicsContext::Get().GetFenceValueGPU());
         _frame_res_manager->NewFrame(frame_index);
         GraphicsContext::Get().BindSubmissionFrameResource(nullptr);
         Setup();
@@ -447,10 +447,7 @@ namespace Ailu::Render
     }
     void RenderPipeline::FrameCleanup()
     {
-        g_pRenderTexturePool->RelesaeUnusedRT();
         _renderer->FrameCleanup();
-
-        SetRenderThreadFramePending(true);
         _frame_res_manager->FrameCleanup();
     }
 #pragma endregion

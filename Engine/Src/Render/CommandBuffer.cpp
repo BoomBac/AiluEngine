@@ -40,15 +40,6 @@ namespace Ailu::Render
         };
         using UnsubmittedCommand = std::unique_ptr<GfxCommand, UnsubmittedCommandDeleter>;
 
-        GpuResourceHandle GetResourceHandle(const GpuResource *resource)
-        {
-            return resource != nullptr ? resource->Handle() : GpuResourceHandle{};
-        }
-
-        BufferHandle GetBufferHandle(const GpuResource *resource)
-        {
-            return resource != nullptr ? resource->TypedHandle<BufferTag>() : BufferHandle{};
-        }
     }
 
     static CommandBufferPool *s_pCommandBufferPool = nullptr;
@@ -208,8 +199,8 @@ namespace Ailu::Render
         {
             // Frontend owners are destroyed before CommandPool shutdown; submitted packets have been moved out.
             for (auto *command: _commands) CommandPool::Get().DeAlloc(command);
-            for (RTHandle handle: _leased_temp_rts) RenderTexture::ReleaseTempRT(handle);
-            for (RTHandle handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+            for (RTHandle handle: _leased_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
+            for (RTHandle handle: _released_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
         }
 
     private:
@@ -249,6 +240,110 @@ namespace Ailu::Render
             return _resolved_command_bindings;
         }
 
+        void RetainOwner(Ref<GpuResource> owner)
+        {
+            if (owner == nullptr)
+                return;
+            const auto [position, inserted] = _resource_owner_ids.insert(owner.get());
+            if (!inserted)
+                return;
+            try
+            {
+                _resource_owners.push_back(std::move(owner));
+            }
+            catch (...)
+            {
+                _resource_owner_ids.erase(position);
+                throw;
+            }
+        }
+        Ref<GpuResource> RequireResourceOwner(const GpuResource *resource)
+        {
+            if (resource == nullptr)
+                return {};
+            auto owner = std::dynamic_pointer_cast<GpuResource>(const_cast<GpuResource *>(resource)->SharedFromThis());
+            if (!owner || !resource->Handle().IsValid())
+                throw std::logic_error("Recorded GPU resources require a live adopted strong owner");
+            return owner;
+        }
+        void RetainResource(const GpuResource *resource)
+        {
+            if (resource != nullptr && !_resource_owner_ids.contains(resource))
+                RetainOwner(RequireResourceOwner(resource));
+        }
+        GpuResourceHandle GetResourceHandle(const GpuResource *resource)
+        {
+            RetainResource(resource);
+            return resource != nullptr ? resource->Handle() : GpuResourceHandle{};
+        }
+        BufferHandle GetBufferHandle(const GpuResource *resource)
+        {
+            const auto handle = GetResourceHandle(resource);
+            return {handle._index, handle._generation};
+        }
+        ShaderHandle GetShaderHandle(const GpuResource *resource)
+        {
+            const auto handle = GetResourceHandle(resource);
+            return {handle._index, handle._generation};
+        }
+        void RetainHandle(GpuResourceHandle handle, GpuResourceRegistry &registry)
+        {
+            if (!handle.IsValid())
+                return;
+            if (auto *resource = registry.Resolve(handle); resource != nullptr)
+            {
+                RetainResource(resource);
+                return;
+            }
+            // An initialized staged wrapper may be captured before publication. Accept only a direct strong owner already pinned here.
+            for (const auto &owner : _resource_owners)
+            {
+                if (owner->Handle() == handle)
+                    return;
+            }
+            throw std::logic_error("A snapshot GPU handle has no published resource or previously captured direct owner");
+        }
+        void SetBindingOwner(ShaderPropertyId property_id, GpuResource *resource)
+        {
+            auto owner = RequireResourceOwner(resource);
+            RetainOwner(owner);
+            if (owner != nullptr)
+                _binding_owners[property_id] = std::move(owner);
+            else
+                _binding_owners.erase(property_id);
+        }
+        void RetainBindingEntry(GpuResourceHandle handle, const BufferDataVersion &version, GpuResourceRegistry &registry)
+        {
+            // Raw frame/persistent upload handles are owned by the explicit allocation source, not resurrected after enqueue.
+            RetainResource(version._upload._owner);
+            RetainHandle(handle, registry);
+        }
+        void RetainBindingOwners(const PipelineBindingSnapshot &bindings)
+        {
+            auto &registry = GpuResourceRegistry::Get();
+            GpuResourceRegistry::ReadScope borrow(registry);
+            for (u16 index = 0u; index < bindings._entry_count; ++index)
+            {
+                const auto &entry = bindings._entries[index];
+                RetainBindingEntry(entry._resource, entry._data_version, registry);
+            }
+        }
+        void RetainBindingOwners(const DispatchBindingSnapshot &bindings)
+        {
+            for (const auto &owner : bindings._upload_owners)
+                RetainOwner(owner);
+            auto &registry = GpuResourceRegistry::Get();
+            GpuResourceRegistry::ReadScope borrow(registry);
+            RetainHandle(bindings._scene, registry);
+            for (const auto &binding : bindings._scene_bindings)
+                RetainHandle(binding._resource, registry);
+            for (u16 index = 0u; index < bindings._entry_count; ++index)
+            {
+                const auto &entry = bindings._entries[index];
+                RetainBindingEntry(entry._resource, entry._data_version, registry);
+            }
+        }
+
         void CaptureVertexBinding(CommandDraw *cmd, VertexBuffer *buffer)
         {
             cmd->_vb = GetBufferHandle(buffer);
@@ -272,6 +367,10 @@ namespace Ailu::Render
             // 资产引用的重新解析由 AssetRegistry 的发布监听器打脏标记，这里只在版本变化时
             // 真正解析一次（未变化时只是一次原子读），不再每个 Draw 走 asset handle resolve。
             mat->RefreshAssetReferences();
+            RetainResource(mat->GetActiveShader());
+            for (const auto &[property_id, texture] : mat->BoundTextures())
+                RetainResource(texture.get());
+
             const ShaderBindingLayout *binding_layout = nullptr;
             if (Shader *shader = mat->GetActiveShader(); shader != nullptr
                 && cmd->_pass_index < static_cast<u16>(shader->PassCount()))
@@ -283,6 +382,7 @@ namespace Ailu::Render
                 // 布局不可用时退回按名解析路径，保证行为不变。
                 if (per_obj_cb != nullptr)
                 {
+                    SetBindingOwner(RenderPropertyIds::PerObject(), per_obj_cb);
                     auto &binding = _command_resources[RenderPropertyIds::PerObject()];
                     binding._resource = per_obj_cb;
                     binding._resource_type = EBindResDescType::kConstBuffer;
@@ -298,7 +398,7 @@ namespace Ailu::Render
                                                                   nullptr, &_rendering_states_data,
                                                                   cmd->_variant_override_hash, _frame_context._slot_epoch,
                                                                   _submission_frame_id == kInvalidRenderingFrameId);
-                RetainUploadOwners(cmd->_material_draw_state._bindings);
+                RetainBindingOwners(cmd->_material_draw_state._bindings);
                 if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
                 return;
             }
@@ -318,6 +418,7 @@ namespace Ailu::Render
                 {
                     // 将per-object cbuffer烘焙进command_resources，CaptureDrawState会写入binding snapshot，
                     // RHI draw路径只回放snapshot，无需在D3DContext再单独绑定
+                    SetBindingOwner(per_obj_id, per_obj_cb);
                     auto &binding = _command_resources[per_obj_id];
                     binding._resource = per_obj_cb;
                     binding._resource_type = EBindResDescType::kConstBuffer;
@@ -333,6 +434,7 @@ namespace Ailu::Render
                     if (it != _command_resources.end() && it->second._resource_type == EBindResDescType::kConstBuffer)
                     {
                         _command_resources.erase(it);
+                        _binding_owners.erase(per_obj_id);
                         _command_resources_version.fetch_add(1u, std::memory_order_relaxed);
                     }
                 }
@@ -347,7 +449,7 @@ namespace Ailu::Render
                                                               &resolved_bindings, &_rendering_states_data,
                                                               cmd->_variant_override_hash, _frame_context._slot_epoch,
                                                               _submission_frame_id == kInvalidRenderingFrameId);
-            RetainUploadOwners(cmd->_material_draw_state._bindings);
+            RetainBindingOwners(cmd->_material_draw_state._bindings);
             if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
         }
 
@@ -357,15 +459,14 @@ namespace Ailu::Render
             _render_graph = render_graph;
             _name = name;
         }
-        void RetainUploadOwners(const PipelineBindingSnapshot &bindings)
+
+        void RetainBindingAuthoringOwners()
         {
-            if (!bindings._has_persistent_uploads)
-                return;
-            for (u16 index = 0u; index < bindings._entry_count; ++index)
+            for (const auto &[property_id, owner] : _binding_owners)
             {
-                auto owner = bindings._entries[index]._data_version.PinUploadOwner();
-                if (owner && _resource_owner_ids.insert(owner.get()).second)
-                    _resource_owners.push_back(std::move(owner));
+                const auto binding = _command_resources.find(property_id);
+                if (binding != _command_resources.end() && binding->second._resource == owner.get())
+                    RetainOwner(owner);
             }
         }
 
@@ -382,15 +483,15 @@ namespace Ailu::Render
             _commands.clear();
             _resource_owners.clear();
             _resource_owner_ids.clear();
-            _standalone_constant_owners.clear();
+            _binding_owners.clear();
             for (Rect &viewport : _viewports)
                 viewport = Rect();
             _command_resources.clear();
             _resolved_command_bindings_layout = nullptr;
             _resolved_command_bindings.clear();
             _render_target_load_actions.clear();
-            for (RTHandle handle: _leased_temp_rts) RenderTexture::ReleaseTempRT(handle);
-            for (RTHandle handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+            for (RTHandle handle: _leased_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
+            for (RTHandle handle: _released_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
             _leased_temp_rts.clear();
             _released_temp_rts.clear();
             _render_graph = nullptr;
@@ -453,6 +554,7 @@ namespace Ailu::Render
         void SetRenderTarget(RenderTexture *color, RenderTexture *depth)
         {
             auto cmd = CommandPool::Get().Alloc<CommandSetTarget>();
+            UnsubmittedCommand packet_owner(cmd);
             if (color)
             {
                 cmd->_color_target_num = 1u;
@@ -474,6 +576,7 @@ namespace Ailu::Render
                 cmd->_viewports[0] = Rect(0, 0, rt->Width(), rt->Height());
             }
             _commands.push_back(cmd);
+            packet_owner.release();
             if (color && GetLoadAction(color) == ELoadStoreAction::kClear)
                 ClearRenderTarget(Colors::kBlack);
             if (depth && GetLoadAction(depth) == ELoadStoreAction::kClear)
@@ -482,6 +585,7 @@ namespace Ailu::Render
         void SetRenderTarget(RenderTexture *color, u16 index = 0u)
         {
             auto cmd = CommandPool::Get().Alloc<CommandSetTarget>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_color_target_num = 1u;
             cmd->_color_target[0] = GetResourceHandle(color);
             cmd->_color_indices[0] = index;
@@ -493,12 +597,14 @@ namespace Ailu::Render
             else
                 cmd->_viewports[0] = Rect(0, 0, color->Width(), color->Height());
             _commands.push_back(cmd);
+            packet_owner.release();
             if (GetLoadAction(color) == ELoadStoreAction::kClear)
                 ClearRenderTarget(Colors::kBlack);
         }
         void SetRenderTarget(RenderTexture *color, RenderTexture *depth, u16 color_index, u16 depth_index)
         {
             auto cmd = CommandPool::Get().Alloc<CommandSetTarget>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_color_target_num = color ? 1u : 0u;
             cmd->_color_target[0] = GetResourceHandle(color);
             cmd->_depth_target = GetResourceHandle(depth);
@@ -515,6 +621,7 @@ namespace Ailu::Render
                 cmd->_viewports[0] = Rect(0, 0, rt->Width(), rt->Height());
             }
             _commands.push_back(cmd);
+            packet_owner.release();
             if (color && GetLoadAction(color) == ELoadStoreAction::kClear)
                 ClearRenderTarget(Colors::kBlack);
             if (GetLoadAction(depth) == ELoadStoreAction::kClear)
@@ -523,6 +630,7 @@ namespace Ailu::Render
         void SetRenderTargets(const Vector<RenderTexture *> &colors, RenderTexture *depth)
         {
             auto cmd = CommandPool::Get().Alloc<CommandSetTarget>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_color_target_num = (u16) colors.size();
             static Color s_clear_colors[RenderConstants::kMaxMRTNum] = {Colors::kBlack, Colors::kBlack, Colors::kBlack, Colors::kBlack, Colors::kBlack, Colors::kBlack, Colors::kBlack, Colors::kBlack};
             for (u16 i = 0; i < colors.size(); ++i)
@@ -541,6 +649,7 @@ namespace Ailu::Render
             cmd->_depth_target = GetResourceHandle(depth);
             cmd->_depth_index = 0u;
             _commands.push_back(cmd);
+            packet_owner.release();
             if (!colors.empty() && colors[0] != nullptr && GetLoadAction(colors[0]) == ELoadStoreAction::kClear)
                 ClearRenderTarget(s_clear_colors, cmd->_color_target_num);
             if (depth != nullptr && GetLoadAction(depth) == ELoadStoreAction::kClear)
@@ -691,7 +800,9 @@ namespace Ailu::Render
 
         RTHandle GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, bool mipmap_chain, bool linear, bool random_access)
         {
-            RTHandle handle = RenderTexture::GetTempRT(width, height, name, format, mipmap_chain, linear, random_access);
+            const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
+                ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
+            RTHandle handle = RenderTexture::GetTempRT(ticket, width, height, name, format, mipmap_chain, linear, random_access);
             if (RTHandle::Valid(handle))
                 _leased_temp_rts.emplace_back(handle);
             return handle;
@@ -770,8 +881,8 @@ namespace Ailu::Render
             if (data_size > UINT32_MAX || (data == nullptr && data_size != 0u))
                 throw std::invalid_argument("Raw constant upload requires valid data within the u32 byte range");
             const auto property_id = ShaderPropertyRegistry::Get().Intern(name);
-            _standalone_constant_owners.erase(property_id);
             FrameUploadAllocation alloc;
+            Ref<GpuResource> persistent_owner;
             if (_submission_frame_id != kInvalidRenderingFrameId)
             {
                 const FrameTicket ticket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch};
@@ -779,14 +890,12 @@ namespace Ailu::Render
             }
             else
             {
-                Ref<GpuResource> owner;
-                alloc = AllocPersistentUpload(static_cast<u32>(data_size), 256u, owner, std::format("{}_standalone_constants", _name));
-                _standalone_constant_owners[property_id] = owner;
-                _resource_owner_ids.insert(owner.get());
-                _resource_owners.push_back(std::move(owner));
+                alloc = AllocPersistentUpload(static_cast<u32>(data_size), 256u, persistent_owner,
+                                              std::format("{}_standalone_constants", _name));
             }
             if (alloc._cpu_ptr != nullptr && data_size > 0u)
                 memcpy(alloc._cpu_ptr, data, data_size);
+            SetBindingOwner(property_id, alloc._owner);
             auto &binding = _command_resources[property_id];
             binding._resource = alloc._owner;
             binding._data_version = {};
@@ -800,7 +909,9 @@ namespace Ailu::Render
         };
         void SetGlobalBuffer(const String &name, ConstantBuffer *buffer)
         {
-            auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
+            const auto property_id = ShaderPropertyRegistry::Get().Intern(name);
+            SetBindingOwner(property_id, buffer);
+            auto &binding = _command_resources[property_id];
             binding._resource = buffer;
             binding._data_version = {};
             binding._resource_type = EBindResDescType::kConstBuffer;
@@ -809,7 +920,9 @@ namespace Ailu::Render
         }
         void SetGlobalBuffer(const String &name, GPUBuffer *buffer)
         {
-            auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
+            const auto property_id = ShaderPropertyRegistry::Get().Intern(name);
+            SetBindingOwner(property_id, buffer);
+            auto &binding = _command_resources[property_id];
             binding._resource = buffer;
             binding._data_version = {};
             binding._resource_type = buffer != nullptr && buffer->IsRandomAccess()
@@ -824,7 +937,9 @@ namespace Ailu::Render
         }
         void SetGlobalTexture(const String &name, Texture *tex, u16 view_index)
         {
-            auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
+            const auto property_id = ShaderPropertyRegistry::Get().Intern(name);
+            SetBindingOwner(property_id, tex);
+            auto &binding = _command_resources[property_id];
             binding._resource = tex;
             binding._data_version = {};
             binding._resource_type = EBindResDescType::kTexture2D;
@@ -981,7 +1096,7 @@ namespace Ailu::Render
             }
             auto cmd = CommandPool::Get().Alloc<CommandDispatch>();
             UnsubmittedCommand packet_owner(cmd);
-            cmd->_cs = cs->TypedHandle<ShaderTag>();
+            cmd->_cs = GetShaderHandle(cs);
             cmd->_group_num_x = std::max<u16>(1u, thread_group_x);
             cmd->_group_num_y = std::max<u16>(1u, thread_group_y);
             cmd->_group_num_z = std::max<u16>(1u, thread_group_z);
@@ -991,6 +1106,7 @@ namespace Ailu::Render
             const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
                 ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
             cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources, ticket);
+            RetainBindingOwners(cmd->_bindings);
             _commands.emplace_back(cmd);
             packet_owner.release();
         }
@@ -1005,7 +1121,7 @@ namespace Ailu::Render
             }
             auto cmd = CommandPool::Get().Alloc<CommandDispatch>();
             UnsubmittedCommand packet_owner(cmd);
-            cmd->_cs = cs->TypedHandle<ShaderTag>();
+            cmd->_cs = GetShaderHandle(cs);
             cmd->_kernel = kernel;
             cmd->_group_num_x = 1u;
             cmd->_group_num_y = 1u;
@@ -1013,6 +1129,7 @@ namespace Ailu::Render
             const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
                 ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
             cs->CaptureDispatchState(cmd->_kernel, cmd->_bindings, &_command_resources, ticket);
+            RetainBindingOwners(cmd->_bindings);
             cmd->_arg_buffer = GetBufferHandle(arg_buffer);
             cmd->_arg_offset = arg_offset;
             if (arg_buffer != nullptr)
@@ -1030,7 +1147,7 @@ namespace Ailu::Render
                 throw std::logic_error("Dispatch snapshots require an owner-prepared frontend context");
             auto cmd = CommandPool::Get().Alloc<CommandDispatchRays>();
             UnsubmittedCommand packet_owner(cmd);
-            cmd->_shader = shader != nullptr ? shader->TypedHandle<ShaderTag>() : ShaderHandle{};
+            cmd->_shader = GetShaderHandle(shader);
             cmd->_scene = GetResourceHandle(scene);
             cmd->_w = std::max<u16>(1u, width);
             cmd->_h = std::max<u16>(1u, height);
@@ -1040,6 +1157,7 @@ namespace Ailu::Render
                 const FrameTicket ticket = _submission_frame_id != kInvalidRenderingFrameId
                     ? FrameTicket{_frame_context._frame_index, _frame_context._frame_slot, _frame_context._slot_epoch} : FrameTicket{};
                 shader->CaptureDispatchState(scene, cmd->_bindings, &_command_resources, ticket);
+                RetainBindingOwners(cmd->_bindings);
             }
             _commands.emplace_back(cmd);
             packet_owner.release();
@@ -1094,6 +1212,7 @@ namespace Ailu::Render
         void RequireState(GpuResource *res, EResourceState state, u32 sub_res)
         {
             auto cmd = CommandPool::Get().Alloc<CommandRequireResourceState>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_res = GetResourceHandle(res);
             cmd->_state = state;
             cmd->_sub_res = sub_res;
@@ -1103,12 +1222,14 @@ namespace Ailu::Render
                 cmd->_upload_owner = cmd->_buffer_version.PinUploadOwner();
             }
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
         void RequireAccess(GpuResource *res, const RHI::ResourceAccessDesc &access)
         {
             if (!res) throw std::invalid_argument("Resource access requires a resource");
             if (const auto *error = RHI::ValidateAccess(access)) throw std::invalid_argument(error);
             auto *cmd = CommandPool::Get().Alloc<CommandRequireResourceState>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_res = GetResourceHandle(res);
             cmd->_access = access;
             cmd->_uses_access = true;
@@ -1118,13 +1239,16 @@ namespace Ailu::Render
                 cmd->_upload_owner = version->PinUploadOwner();
             }
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         void UavBarrier(GpuResource *res)
         {
             auto cmd = CommandPool::Get().Alloc<CommandUavBarrier>();
+            UnsubmittedCommand packet_owner(cmd);
             cmd->_res = GetResourceHandle(res);
             _commands.emplace_back(cmd);
+            packet_owner.release();
         }
 
         void ReadbackBuffer(GPUBuffer *buffer, bool is_counter, u32 size, ReadbackCallback callback)
@@ -1149,9 +1273,7 @@ namespace Ailu::Render
         {
             if (resource == nullptr)
                 return;
-            auto cmd = CommandPool::Get().Alloc<CommandDestroyGpuResource>();
-            cmd->_handle = resource->Handle();
-            _commands.emplace_back(cmd);
+            throw std::logic_error("Explicit GPU destruction requires a drained owner retirement boundary, not a queued command");
         }
 
         void BuildAS(RayTracingScene* scene,bool is_update = false)
@@ -1207,7 +1329,8 @@ namespace Ailu::Render
             auto cmd = CommandPool::Get().Alloc<CommandReadBackTexture>();
             if (cmd == nullptr)
                 return false;
-            cmd->_res = texture->Handle();
+            UnsubmittedCommand packet_owner(cmd);
+            cmd->_res = GetResourceHandle(texture);
             cmd->_all_sub_resources = texture_desc._all_sub_resources;
             cmd->_mip_level = texture_desc._mip_level;
             cmd->_mip_count = texture_desc._mip_count;
@@ -1221,13 +1344,14 @@ namespace Ailu::Render
             cmd->_engine_frame_index = engine_frame_index;
             cmd->_callback = std::move(callback);
             _commands.emplace_back(cmd);
+            packet_owner.release();
             return true;
         }
         String _name;
         ShaderGlobalResourceSnapshot _global_resource_snapshot;
         Vector<GfxCommand *> _commands;
         Vector<Ref<GpuResource>> _resource_owners;
-        HashMap<ShaderPropertyId, Ref<GpuResource>> _standalone_constant_owners;
+        HashMap<ShaderPropertyId, Ref<GpuResource>> _binding_owners;
         std::unordered_set<const GpuResource *> _resource_owner_ids;
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
         RDG::RenderGraph *_render_graph = nullptr;
@@ -1673,14 +1797,8 @@ namespace Ailu::Render
     Vector<Ref<GpuResource>> CommandBuffer::TakeResourceOwners()
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
-        // Raw named bindings survive TakeCommands; each later group must pin the still-bound standalone upload again.
-        for (const auto &[property_id, owner] : _impl->_standalone_constant_owners)
-        {
-            const auto binding = _impl->_command_resources.find(property_id);
-            if (binding != _impl->_command_resources.end() && binding->second._resource == owner.get() &&
-                _impl->_resource_owner_ids.insert(owner.get()).second)
-                _impl->_resource_owners.push_back(owner);
-        }
+        // Named binding authoring owners survive TakeCommands; each later group pins its still-bound exact resources again.
+        _impl->RetainBindingAuthoringOwners();
         _impl->_resource_owner_ids.clear();
         return std::exchange(_impl->_resource_owners, {});
     }

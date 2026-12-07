@@ -25,6 +25,23 @@
 
 namespace Ailu::Render
 {
+    FrameSubmissionCompletion::~FrameSubmissionCompletion()
+    {
+        if (_cpu_completed.load(std::memory_order_acquire))
+            return;
+        if (g_pRenderTexturePool != nullptr)
+        {
+            g_pRenderTexturePool->FailStandaloneRTs(_standalone_rts);
+            if (_ticket.IsValid())
+                g_pRenderTexturePool->FailFrameRTs(_ticket);
+        }
+        if (_ticket.IsValid())
+        {
+            if (auto *manager = FrameResourceManager::TryGet())
+                manager->FailFrameResources(_ticket);
+        }
+    }
+
     Ref<ComputeShader> GraphicsContext::MipmapShader() const
     {
         return _mipmap_shader.ResolveMutableSnapshot();
@@ -42,6 +59,8 @@ namespace Ailu::Render
 					 initialize_stage_timer.GetElapsedSinceLastLocalMark());
 			initialize_stage_timer.MarkLocal();
 		};
+        // Fix the normal collection/destruction owner before any backend thread can first access the singleton.
+        (void) GpuResourceRegistry::Get();
 		g_pRenderTexturePool = AL_NEW_TAG(EMemoryTag::kRenderer, RenderTexturePool);//在ctx之前，使得backbuffer可以被注册到池中
 		log_initialize_stage("render_texture_pool");
 		g_pGfxContext = AL_NEW_TAG(EMemoryTag::kRenderer, RHI::DX12::D3DContext);
@@ -278,6 +297,45 @@ namespace Ailu::Render
         _cmd_worker->WaitForFrame();
     }
 
+    bool GraphicsContext::TryWaitForDestructiveRenderBoundary(const char *reason)
+    {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("Destructive render boundaries require the Main owner");
+        (void) reason;
+        if (HasProducingFrame() || (IsSubmissionFrameOpen() && !IsSubmissionFrameSealed()))
+            return false;
+        if (IsSubmissionFrameOpen())
+            WaitForSubmissionFrame();
+        // Main cannot enqueue more commands until its mutation finishes. Prefix drain retires queued raw borrowers,
+        // including standalone commands; GPU owners remain retained independently to their actual fence.
+        auto pause = PauseSubmission();
+        return true;
+    }
+
+    void GraphicsContext::CollectDeferredGpuResources()
+    {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("Deferred GPU maintenance requires the Main owner");
+        auto &registry = GpuResourceRegistry::Get();
+        if (!registry.TryRetireAndCollect(GetFenceValueGPU()))
+        {
+            const auto stats = registry.GetCollectionStats();
+            constexpr u64 kMaintenanceSkipLimit = 120u;
+            if (stats._consecutive_skip_count >= kMaintenanceSkipLimit &&
+                (stats._pending_retire_count != 0u || stats._retired_resource_count != 0u))
+            {
+                LOG_WARNING("[GpuResourceMaintenance] CPU drain after {} skipped collections; pending={} retired={} age={}",
+                            stats._consecutive_skip_count, stats._pending_retire_count, stats._retired_resource_count,
+                            stats._oldest_pending_collect_age);
+                auto pause = PauseSubmission();
+                if (!registry.TryRetireAndCollect(GetFenceValueGPU()))
+                    throw std::runtime_error("GPU registry readers did not quiesce after bounded CPU maintenance drain");
+            }
+        }
+        if (++_gpu_maintenance_tick % 120u == 0u && g_pRenderTexturePool != nullptr)
+            g_pRenderTexturePool->TryCleanUp();
+    }
+
     bool GraphicsContext::IsSubmissionFrameOpen() const
     {
         return _cmd_worker && _cmd_worker->IsFrameOpen();
@@ -422,7 +480,7 @@ namespace Ailu::Render
 #if AILU_ENABLE_FRAME_DEBUGGER
         if (FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
             FrameDebugger::FrameCaptureService::State() == FrameDebugger::EFrameCaptureState::kArmed)
-            FrameDebugger::FrameCaptureService::CancelCapture();
+            FrameDebugger::FrameCaptureService::CancelCaptureAfterRecorderRetirement();
 #endif
         if (is_async_error)
         {

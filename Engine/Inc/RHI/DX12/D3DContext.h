@@ -239,7 +239,7 @@ namespace Ailu::RHI::DX12
         void EndPixCapture();
         void TryOpenRenderDocCapture();
         void ResizeSwapChainImpl(const u32 width, const u32 height);
-        void PresentImpl(D3DCommandBuffer* cmd);
+        void PresentImpl(D3DCommandBuffer *cmd, const Ref<Render::ImGuiFramePayload> &payload);
         void EndFrameImpl(D3DCommandBuffer* cmd);
         void BeginCommandGroupRecording(Render::RHICommandBuffer *cmd_buffer, Render::SubmitParams &params, u64 submission_index) final;
         void EndCommandGroupRecording(Render::RHICommandBuffer *cmd_buffer, const Render::SubmitParams &params) final;

@@ -258,6 +258,12 @@ namespace Ailu
             {
                 if (resource) _barrier_resources.emplace_back(resource);
             }
+            // Native submission payloads may own PSOs, font resources or upload-ring cancellation state.
+            void RetainSubmissionOwner(Ref<void> owner)
+            {
+                if (owner != nullptr)
+                    _submission_owners.push_back(std::move(owner));
+            }
             void RetainConstantBufferSlice(std::shared_ptr<void> slice)
             {
                 if (slice && (_constant_buffer_slices.empty() || _constant_buffer_slices.back() != slice))
@@ -676,6 +682,7 @@ namespace Ailu
             Vector<Ref<const Render::GeometryNativeBindings>> _geometry_bindings;
             Array<const Render::GeometryNativeBindings *, 2u> _last_geometry_bindings{};
             Vector<ComPtr<IUnknown>> _pipeline_objects;
+            Vector<Ref<void>> _submission_owners;
             bool _is_batching_barriers = false;
             bool _resource_upload_has_gpu_work = true;
         };

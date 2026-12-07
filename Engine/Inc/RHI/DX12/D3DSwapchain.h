@@ -40,6 +40,7 @@ namespace Ailu
             RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
             Render::NativeHandle NativeResource() final
             {
+                auto metadata_lock = LockMetadata();
                 return {Render::RendererAPI::ERenderAPI::kDirectX12,
                         _back_buffers.empty() ? nullptr : _back_buffers[_cur_backbuf_index].Get()};
             }
@@ -53,8 +54,7 @@ namespace Ailu
             D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(Render::RHICommandBuffer *cmd, RHI::ViewHandle handle);
             u8 GetCurrentBackBufferIndex() final
             { 
-                _cur_backbuf_index = (u8) _swapchain->GetCurrentBackBufferIndex();
-                return _cur_backbuf_index;
+                return static_cast<u8>(_swapchain->GetCurrentBackBufferIndex());
             };
         private:
             Microsoft::WRL::ComPtr<IDXGISwapChain3> _swapchain;

@@ -57,6 +57,7 @@ namespace Ailu::Render
 #if AILU_ENABLE_FRAME_DEBUGGER
         FrameDebugger::CapturePassMetadata _capture_pass_metadata;
 #endif
+        bool _requires_owner_thread = false;
     };
 
     class AILU_API GpuCommandWorker
@@ -153,6 +154,7 @@ namespace Ailu::Render
             bool _uses_frame_protocol = false;
             bool _sealed = false;
             bool _terminal_completed = false;
+            bool _terminal_requires_owner = false;
             bool _waiting_for_seal = false;
             bool _pause_requested = false;
             bool _paused = false;

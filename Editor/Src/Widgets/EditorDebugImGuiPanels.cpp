@@ -1418,13 +1418,21 @@ namespace Ailu::Editor
 
                 bool enable_graphics_job = g_engine_config.enable_graphics_job;
                 if (ImGui::Checkbox("Enable Graphics Job", &enable_graphics_job))
-                    g_engine_config.enable_graphics_job = enable_graphics_job;
+                {
+                    Application::Get().QueueRenderConfigUpdate([enable_graphics_job]
+                    {
+                        g_engine_config.enable_graphics_job = enable_graphics_job;
+                    });
+                }
 
                 bool state_batching = g_engine_config.EnableCpuStateBatchedSubmission && g_engine_config.EnableIncrementalGraphicsBinding;
                 if (ImGui::Checkbox("State Batching", &state_batching))
                 {
-                    g_engine_config.EnableCpuStateBatchedSubmission = state_batching;
-                    g_engine_config.EnableIncrementalGraphicsBinding = state_batching;
+                    Application::Get().QueueRenderConfigUpdate([state_batching]
+                    {
+                        g_engine_config.EnableCpuStateBatchedSubmission = state_batching;
+                        g_engine_config.EnableIncrementalGraphicsBinding = state_batching;
+                    });
                 }
 
                 //g_pRenderer->_shadow_distance = shadow_dis_m * 100.0f;

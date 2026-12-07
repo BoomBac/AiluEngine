@@ -145,18 +145,16 @@ namespace Ailu::Render
                     output_texture == nullptr)
                     return;
 
-                cmd->RecordNativeCallback([frame_data, color_texture, depth_texture, motion_texture,
-                                           output_texture, use_fsr](RHICommandBuffer* native_command_buffer)
+                auto resources = SuperResolution::CaptureResources(color_texture, depth_texture, motion_texture, output_texture);
+                cmd->RecordNativeCallback([frame_data, resources = std::move(resources), use_fsr](RHICommandBuffer* native_command_buffer)
                 {
                     if (use_fsr)
                     {
-                        SuperResolution::Evaluate(frame_data, color_texture, depth_texture, motion_texture,
-                                                  output_texture, native_command_buffer);
+                        SuperResolution::Evaluate(frame_data, resources, native_command_buffer);
                     }
                     else
                     {
-                        StreamlineSR::Evaluate(frame_data, color_texture, depth_texture, motion_texture,
-                                               output_texture, native_command_buffer);
+                        StreamlineSR::Evaluate(frame_data, resources, native_command_buffer);
                     }
                 });
             });

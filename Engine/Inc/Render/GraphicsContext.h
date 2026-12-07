@@ -30,6 +30,7 @@ namespace Ailu
         class GraphicsServices;
         struct SamplerDesc;
         struct GfxCommand;
+        struct ImGuiFramePayload;
         struct SubmitParams;
         struct UploadParams;
         class AILU_API GraphicsContext
@@ -106,6 +107,9 @@ namespace Ailu
             void BeginSubmissionFrame(u64 frame_id);
             void SealSubmissionFrame();
             void WaitForSubmissionFrame();
+            // Destructive Main mutations reject open frontend frames; sealed consumers drain on CPU only.
+            bool TryWaitForDestructiveRenderBoundary(const char *reason);
+            void CollectDeferredGpuResources();
             bool IsSubmissionFrameOpen() const;
             bool HasSubmissionFrameProtocol() const;
             bool IsSubmissionFrameSealed() const;
@@ -185,6 +189,7 @@ namespace Ailu
             virtual void OnWorkerEndFrame(bool is_sync_mode);
             virtual void OnWorkerAbortFrame(bool is_async_error, const char *reason);
 
+            u32 _gpu_maintenance_tick = 0u;
             u64 _next_submission_frame_id = 0u;
             u64 _last_submission_frame_id = ~u64(0);
             RenderFrameContext _producing_frame{};

@@ -413,6 +413,11 @@ namespace Ailu
                 RequireOwner();
                 if (_is_notifying || _is_committing)
                     return -1;
+                if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Mount project assets"))
+                {
+                    LOG_ERROR("ResourceMgr::MountProject requires a sealed render boundary");
+                    return -1;
+                }
                 _loader->Drain(); // Storage replaces the DDC; all borrowed worker inputs must be retired first.
                 String storage_error;
                 if (!_storage.MountProject(config, storage_error))
@@ -444,6 +449,11 @@ namespace Ailu
         RequireOwner();
         if (_is_notifying || _is_committing)
             throw std::logic_error("UnmountProject requires an owner stable point outside callbacks");
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Unmount project assets"))
+        {
+            _sync_tasks.push([this, fallback_cache_root] { UnmountProject(fallback_cache_root); });
+            return;
+        }
         _unmounting_project = true;
         struct UnmountScope { bool &_active; ~UnmountScope() { _active = false; } } unmount_scope{_unmounting_project};
         _loader->UnmountProject();
@@ -572,7 +582,7 @@ namespace Ailu
                                 _storage.Cache()->RemoveArtifacts(record->_guid);
                         }
                 }
-		for (size_t index = 0u; index < pending_sync_count && !_is_shutting_down; ++index)
+		for (size_t index = 0u; index < pending_sync_count && !_is_shutting_down && !_sync_tasks.empty(); ++index)
 		{
             auto task = std::move(_sync_tasks.front());
 			_sync_tasks.pop();
@@ -707,6 +717,11 @@ namespace Ailu
         if (_is_notifying)
         {
             _sync_tasks.push([this, guid, reason, force_reimport]() { Reload(guid, reason, force_reimport); });
+            return false;
+        }
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Reload asset"))
+        {
+            _sync_tasks.push([this, guid, reason, force_reimport] { Reload(guid, reason, force_reimport); });
             return false;
         }
         const auto ticket = _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason);
@@ -1048,6 +1063,10 @@ namespace Ailu
             _sync_tasks.push([this, uri, type]() { Load(uri, nullptr, type); });
             return nullptr;
         }
+        const bool replaces_current = record && GetRef<Object>(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid) != nullptr;
+        if (replaces_current && Render::g_pGfxContext != nullptr &&
+            !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Synchronous asset replacement"))
+            throw std::logic_error("Synchronous asset replacement requires a sealed render boundary; use RequestReload and retain its ticket");
         AssetLoadOptions options;
         if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
             options._defer_shader_compile = shader_setting->_defer_compile;
@@ -1073,6 +1092,9 @@ namespace Ailu
             _sync_tasks.push([this, guid, type]() { LoadSubAsset(guid, type); });
             return nullptr;
         }
+        if (GetRef<Object>(record->_sub_asset->_owner_guid) != nullptr && Render::g_pGfxContext != nullptr &&
+            !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Synchronous subasset replacement"))
+            throw std::logic_error("Synchronous subasset replacement requires a sealed render boundary; use RequestLoad and retain its ticket");
         const auto ticket = RequestLoad(guid, type);
         const auto status = _loader->Wait(ticket);
         _loader->Release(ticket);
@@ -1850,6 +1872,11 @@ namespace Ailu
             LOG_WARNING("ASSET_UNREGISTER_BLOCKED asset={} reason=resident_pins", record->_uri);
             return;
         }
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Unregister asset"))
+        {
+            _sync_tasks.push([this, guid, invalidate_pins] { Unregister(guid, invalidate_pins); });
+            return;
+        }
         _loader->Invalidate(owner_guid);
         _dirty_pins.erase(owner_guid);
         _unused_since.erase(owner_guid);
@@ -2514,8 +2541,8 @@ namespace Ailu
     AssetResidencyDiagnostics ResourceMgr::ResidencyDiagnostics() const
     {
         RequireOwner();
-        if (auto *application = Application::Instance())
-            application->WaitForPendingRenderFrame();
+        // Read-only Main payload/accounting snapshot: strong resident snapshots and backend telemetry locks protect their owners.
+        // It neither revokes assets nor mutates native state, so it must not serialize an unrelated rendering frame.
         AssetResidencyDiagnostics diagnostics;
         diagnostics._evicted_groups = _evicted_groups;
         diagnostics._retirement_tracking_failures = _retirement_tracking_failures;
@@ -2621,15 +2648,24 @@ namespace Ailu
             std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
             return 0u;
         }
-        // Payload providers and concrete binding graphs obey their owner stable-point contract.
-        if (auto *application = Application::Instance())
-            application->WaitForPendingRenderFrame();
         auto totals = ResidencyDiagnostics();
         const auto pressure = [&]()
         {
             return (_residency_budget._cpu_payload_budget_bytes && totals._cpu_payload_bytes > _residency_budget._cpu_payload_budget_bytes) ||
                    (_residency_budget._gpu_payload_budget_bytes && totals._gpu_payload_bytes > _residency_budget._gpu_payload_budget_bytes);
         };
+        if (!force && !grace_due && !pressure())
+        {
+            std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+            return 0u;
+        }
+        // Only a real eviction candidate requires a destructive boundary; an enabled but unpressured budget adds no CPU join.
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Trim asset residency"))
+        {
+            if (force)
+                _sync_tasks.push([this] { TrimResidency(true); });
+            return 0u;
+        }
         u64 evicted = 0u;
         for (const auto &candidate : candidates)
         {

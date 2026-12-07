@@ -6,12 +6,39 @@
 
 #include <atomic>
 #include <barrier>
+#include <chrono>
+#include <functional>
 #include <iostream>
 #include <latch>
 #include <memory>
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+#if defined(_DEBUG)
+namespace Ailu::Render
+{
+    // Test-only deterministic admission seam. The real Try/strict mutation paths are exercised separately below.
+    struct GpuResourceRegistryTestAccess
+    {
+        static void HoldGate(GpuResourceRegistry &registry, bool normal, const std::function<void()> &callback)
+        {
+            u32 expected = 0u;
+            const u32 gate = normal ? GpuResourceRegistry::kNormalCollectionBit : GpuResourceRegistry::kQuiescentBit;
+            if (!registry._reader_state.compare_exchange_strong(expected, gate, std::memory_order_acq_rel))
+                throw std::runtime_error("Test gate requires an idle registry");
+            const auto release = [&]
+            {
+                registry._reader_state.store(0u, std::memory_order_release);
+                registry._reader_state.notify_all();
+            };
+            try { callback(); }
+            catch (...) { release(); throw; }
+            release();
+        }
+    };
+}
+#endif
 
 namespace
 {
@@ -30,6 +57,8 @@ namespace
         SentinelResource(u64 token, std::atomic<u32> &destructions) : _token(token), _destructions(destructions) {}
         ~SentinelResource() override
         {
+            if (_destruction_thread != nullptr)
+                *_destruction_thread = std::this_thread::get_id();
             if (_reenter_registry != nullptr)
             {
                 GpuResourceInventorySummary summary;
@@ -42,6 +71,7 @@ namespace
             _destructions.fetch_add(1u, std::memory_order_relaxed);
         }
         void InitializeToken(u64 token) { _token = token; }
+        void RecordDestructionThread(std::thread::id &thread) { _destruction_thread = &thread; }
         void SetLogicalSize(u64 size) { _mem_size.store(size, std::memory_order_relaxed); }
         u64 Token() const { return _token; }
         NativeHandle NativeResource() override
@@ -65,6 +95,7 @@ namespace
             _reentered = &reentered;
         }
     private:
+        std::thread::id *_destruction_thread = nullptr;
         u64 _token;
         std::atomic<u32> &_destructions;
         GpuResourceRegistry *_reenter_registry = nullptr;
@@ -309,6 +340,183 @@ namespace
         Require(GpuResource::TotalMemSize() == initial_bytes && destructions.load() == 2u, "Final upload owner accounting did not balance");
     }
 
+    void TestNonblockingCollectionAndDiagnostics()
+    {
+        std::atomic<u32> destructions{0u};
+        GpuResourceRegistry registry(4u);
+        auto resource = std::make_unique<SentinelResource>(1u, destructions);
+        resource->SetLogicalSize(128u);
+        const auto target = registry.Add(std::move(resource));
+        Require(registry.Publish(target), "Normal collection fixture publication failed");
+        registry.Retire(target, 9u);
+        {
+            GpuResourceRegistry::ReadScope borrow(registry);
+            Require(!registry.TryRetireAndCollect(8u), "Try collection blocked or mutated a live reader generation");
+            Require(registry.Resolve(target) != nullptr, "Skipped collection invalidated a borrowed handle");
+            const auto stats = registry.GetCollectionStats();
+            Require(stats._try_attempt_count == 1u && stats._try_skip_count == 1u && stats._consecutive_skip_count == 1u &&
+                        stats._pending_retire_count == 1u && stats._pending_retire_bytes == 128u && stats._retired_resource_count == 0u,
+                    "Skipped collection changed pending ownership or failed to report its backlog");
+            bool invalid_fence_rejected = false;
+            try { (void) registry.TryRetireAndCollect(~u64(0)); }
+            catch (const std::invalid_argument &) { invalid_fence_rejected = true; }
+            Require(invalid_fence_rejected, "Try collection swallowed an invalid GPU completion sentinel as a busy result");
+        }
+        Require(registry.TryRetireAndCollect(8u), "Try collection failed at a genuinely quiescent boundary");
+        const auto pending_gpu = registry.GetCollectionStats();
+        Require(registry.Resolve(target) == nullptr && destructions.load() == 0u && pending_gpu._try_success_count == 1u &&
+                    pending_gpu._consecutive_skip_count == 0u && pending_gpu._max_consecutive_skip_count == 1u &&
+                    pending_gpu._pending_retire_count == 0u && pending_gpu._pending_retire_bytes == 0u &&
+                    pending_gpu._retired_resource_count == 1u && pending_gpu._retired_resource_bytes == 128u &&
+                    pending_gpu._oldest_pending_collect_age >= 2u,
+                "Normal retirement confused CPU invalidation with actual GPU destruction or lost logical backlog bytes");
+        Require(registry.TryRetireAndCollect(9u) && destructions.load() == 1u, "Normal collection ignored the exact completed fence");
+        const auto empty = registry.GetCollectionStats();
+        Require(empty._retired_resource_count == 0u && empty._retired_resource_bytes == 0u && empty._oldest_pending_collect_age == 0u &&
+                    empty._available_slot_count == registry.Capacity(), "Completed normal collection retained backlog diagnostics or capacity");
+        std::atomic<bool> foreign_rejected{false};
+        std::thread foreign([&]
+        {
+            try { (void) registry.TryRetireAndCollect(9u); }
+            catch (const std::logic_error &) { foreign_rejected.store(true, std::memory_order_release); }
+        });
+        foreign.join();
+        Require(foreign_rejected.load(std::memory_order_acquire), "Normal collection migrated destructors to a foreign owner");
+    }
+
+#if defined(_DEBUG)
+    void TestNormalReadAdmissionAndStrictRejection()
+    {
+        std::atomic<u32> destructions{0u};
+        GpuResourceRegistry registry;
+        const auto original = registry.Add(std::make_unique<SentinelResource>(1u, destructions));
+        Require(registry.Publish(original), "Reader admission fixture publication failed");
+        GpuResourceHandle concurrent;
+        std::atomic<bool> reader_done{false};
+        std::atomic<bool> reader_entered{false};
+        std::atomic<bool> resolved_both{false};
+        std::atomic<bool> publication_done{false};
+        std::exception_ptr failure;
+        std::thread reader;
+        bool waited = false;
+        bool entered_while_held = false;
+        bool published = false;
+        try
+        {
+            GpuResourceRegistryTestAccess::HoldGate(registry, true, [&]
+            {
+                reader = std::thread([&]
+                {
+                    try
+                    {
+                        GpuResourceRegistry::ReadScope borrow(registry);
+                        reader_entered.store(true, std::memory_order_release);
+                        const bool ready = publication_done.load(std::memory_order_acquire);
+                        resolved_both.store(ready && registry.Resolve(original) != nullptr && registry.Resolve(concurrent) != nullptr,
+                                            std::memory_order_release);
+                    }
+                    catch (...) { failure = std::current_exception(); }
+                    reader_done.store(true, std::memory_order_release);
+                });
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (!reader_done.load(std::memory_order_acquire) && registry.GetCollectionStats()._reader_wait_count == 0u &&
+                       std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::yield();
+                waited = registry.GetCollectionStats()._reader_wait_count != 0u;
+                entered_while_held = reader_entered.load(std::memory_order_acquire);
+                concurrent = registry.Add(std::make_unique<SentinelResource>(2u, destructions));
+                published = registry.Publish(concurrent);
+                publication_done.store(true, std::memory_order_release);
+            });
+        }
+        catch (...)
+        {
+            if (reader.joinable())
+                reader.join();
+            throw;
+        }
+        reader.join();
+        if (failure)
+            std::rethrow_exception(failure);
+        Require(waited && !entered_while_held && published && resolved_both.load(std::memory_order_acquire),
+                "A reader threw/entered during normal collection, lost wakeup, or missed synchronized publication");
+
+        std::atomic<bool> strict_done{false};
+        std::atomic<bool> strict_rejected{false};
+        bool finished_while_strict = false;
+        GpuResourceRegistryTestAccess::HoldGate(registry, false, [&]
+        {
+            reader = std::thread([&]
+            {
+                try { GpuResourceRegistry::ReadScope borrow(registry); }
+                catch (const std::logic_error &) { strict_rejected.store(true, std::memory_order_release); }
+                strict_done.store(true, std::memory_order_release);
+            });
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!strict_done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+            finished_while_strict = strict_done.load(std::memory_order_acquire);
+        });
+        reader.join();
+        Require(finished_while_strict && strict_rejected.load(std::memory_order_acquire),
+                "Strict teardown admission was silently converted to normal wait/retry");
+    }
+#endif
+
+    void TestNormalDestructorOwnerAndQueuedStrongReferences()
+    {
+        std::atomic<u32> destructions{0u};
+        GpuResourceRegistry registry;
+        const auto nested = registry.Add(std::make_unique<SentinelResource>(2u, destructions));
+        auto victim = std::make_unique<SentinelResource>(1u, destructions);
+        std::thread::id destroyed_on;
+        std::atomic<bool> reentered{false};
+        victim->RecordDestructionThread(destroyed_on);
+        victim->ReenterOnDestroy(registry, nested, reentered);
+        const auto target = registry.Add(std::move(victim));
+        Require(registry.Publish(nested) && registry.Publish(target), "Destructor reentry fixture publication failed");
+        registry.Retire(target, 4u);
+        Require(registry.TryRetireAndCollect(4u) && reentered.load(std::memory_order_acquire) &&
+                    destroyed_on == std::this_thread::get_id(), "Normal collection held its gate/locks across a nested destructor or changed its owner");
+        const auto pending_nested = registry.TakePendingReleases();
+        Require(pending_nested.size() == 1u && pending_nested.front() == nested, "Normal destructor reentry lost its nested release");
+        registry.Retire(nested, 4u);
+        Require(registry.TryRetireAndCollect(4u), "Nested release could not be retired after normal destructor reentry");
+
+        auto &global = GpuResourceRegistry::Get();
+        std::atomic<u32> queued_destructions{0u};
+        auto main_owner = PublishGpuResource(AdoptGpuResource(new SentinelResource(77u, queued_destructions)));
+        const auto queued_handle = main_owner->Handle();
+        Ref<GpuResource> queued_owner = main_owner;
+        main_owner.reset();
+        auto releases = global.TakePendingReleases();
+        bool released_while_queued = false;
+        for (const auto handle : releases)
+        {
+            released_while_queued |= handle == queued_handle;
+            global.Release(handle);
+        }
+        Require(!released_while_queued && queued_destructions.load() == 0u,
+                "A queued strong owner allowed last-ref release/generation invalidation before its CPU consumer");
+        queued_owner.reset();
+        releases = global.TakePendingReleases();
+        u32 matching_releases = 0u;
+        for (const auto handle : releases)
+        {
+            if (handle == queued_handle)
+            {
+                ++matching_releases;
+                global.Retire(handle, 11u);
+            }
+            else
+                global.Release(handle);
+        }
+        Require(matching_releases == 1u && global.TryRetireAndCollect(10u) && queued_destructions.load() == 0u,
+                "Queued owner drop did not release exactly once or native lifetime ignored its real fence");
+        Require(global.TryRetireAndCollect(11u) && queued_destructions.load() == 1u,
+                "Dropped queued owner was not destroyed after the completed submission fence");
+    }
+
     void TestShaderNotificationOwnershipAndCapacity()
     {
         GraphicsPipelineStateMgr::Init({}, false);
@@ -380,8 +588,14 @@ int main()
         TestCapacityAndDestructorReentry();
         TestInventoryBorrowAndLockOrder();
         TestCreationRevisionAndAccounting();
+        TestNonblockingCollectionAndDiagnostics();
+#if defined(_DEBUG)
+        TestNormalReadAdmissionAndStrictRejection();
+#endif
+        TestNormalDestructorOwnerAndQueuedStrongReferences();
         TestShaderNotificationOwnershipAndCapacity();
-        std::cout << "PASS GpuResourceRegistryConcurrencySmoke: pages, publication, retirement, inventory, creation epochs, shader queue\n";
+        std::cout << "PASS GpuResourceRegistryConcurrencySmoke: pages, publication, normal reader wait, strict gate, retirement backlog, "
+                     "queued owners, inventory, creation epochs, shader queue\n";
     }
     catch (const std::exception &error)
     {

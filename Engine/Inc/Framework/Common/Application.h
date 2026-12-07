@@ -12,6 +12,7 @@
 #include "Render/RenderPipeline.h"
 #include <thread>
 #include <exception>
+#include <functional>
 #include "Framework/Common/Container.hpp"
 #include "Framework/Common/RawEventQueue.h"
 #include "Input/InputSystem.h"
@@ -216,6 +217,8 @@ namespace Ailu
         virtual void Finalize();
         virtual void Tick(f32 delta_time);
         void ReloadEngineConfig();
+        // Main-only writes run after Seal at a CPU-quiescent boundary; an empty queue never drains rendering.
+        void QueueRenderConfigUpdate(std::function<void()> update);
         // Configuration changes defer until Seal; explicit disabling drains/cancels and joins before returning.
         void RequestMultiThreadRendering(bool enabled);
         void SetMultiThreadRendering(bool enabled);
@@ -353,6 +356,7 @@ namespace Ailu
         bool _render_notification_pending = false;
         std::exception_ptr _render_failure;
         i32 _pending_render_mode = -1;
+        Vector<std::function<void()>> _render_config_updates;
         u64 _frame_count = 0u;
         Scope<Core::RawEventQueue> _raw_event_queue;
         Scope<EngineRuntime> _runtime;

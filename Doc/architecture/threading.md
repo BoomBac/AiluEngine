@@ -284,11 +284,12 @@ the evidence and remaining performance gate are recorded in the Streaming Render
 `GpuResourceRegistry` uses stable 256-slot pages behind a fixed 4096-entry atomic directory; new pages/initialized slots publish with release/acquire,
 and Resolve takes no global lock. Add is staged; a producer explicitly publishes its completed wrapper before admitting dependent commands.
 `ReadScope` spans each complete raw-resource borrow. The async worker releases its scope when it acknowledges a sequence pause or completes a frame;
-immediate Main recording takes its own scope only while it owns the pump boundary. Concurrent publication is allowed, but RetireAndCollect/Clear
-reject active readers. Main joins/drains CPU work before generation invalidation and slot reuse. The old GPU owner remains separately retained until
+immediate Main recording takes its own scope only while it owns the pump boundary. Concurrent publication is allowed. Strict RetireAndCollect/Clear
+reject active readers; normal Main Try collection skips a busy reader population and lets new admissions wait through its short collection gate.
+Main's bounded backlog maintenance joins/drains CPU work before retrying generation invalidation and slot reuse. The old GPU owner remains separately retained until
 its actual fence completes; CPU quiescence alone cannot destroy it. Bulk PublishPendingAdds/Sync require finished producers and full quiescence.
-Retirement is deferred while an explicit frame is active and is applied only after the corresponding CPU reader/pump boundary is safe. Actual GPU
-retirement continues to use real submission fences. M3 real-DX12 readback tests cover terminal-following prelude ownership and frame-boundary behavior.
+Retirement mutation requires a quiescent Registry reader boundary, independently of whether another frontend frame is being produced. Queued command
+owners keep their own handle generation alive until recording finishes; native retirement continues to use real submission fences. M3 real-DX12 readback tests cover terminal-following prelude ownership and frame-boundary behavior.
 
 Draw/dispatch packets select owned VB/IB/Buffer data versions on Main. POD binding/version payloads use packet/group owner sidecars for persistent
 upload wrappers, and native recording retains exact native versions. TLAS build and scene-binding snapshots likewise pin their native resources
@@ -299,6 +300,18 @@ Rendering statistics have separate frontend, group/batch and backend owners. Mai
 the merged display copy under a snapshot mutex. `RenderingStates::DisplayData()` returns an immutable value to each reader, not a mutable shared
 reference. Failed/stopped frames discard unpublished counters. Resolve-stat snapshots and capture ticks stay at their designated async or sync boundary.
 The recorder merges sealed group counters before ProcessGpuCommand, because a terminal may submit its native list inside that call.
+
+### Destructive Main operations and configuration
+
+TryWaitForDestructiveRenderBoundary rejects reserved/open-unsealed production without mutation. For sealed work it joins the exact CPU completion,
+then drains the queued prefix outside Scene/window/pool locks; it does not wait for GPU idle. Scene mode/switch operations and asset replacement,
+unregister/trim use their existing deferred queues when production is open. Add-only first asset publication and Scene document saving remain Main
+snapshot operations under their existing contracts; an unavailable blocking replacement fails explicitly rather than spinning.
+
+Application queues runtime render configuration writes and applies a moved batch only after Seal/CPU quiescence under a scoped submission pause.
+The empty queue adds no drain. EngineConfig reload requests a later mode switch after leaving that pause; Graphics Jobs and State Batching controls
+use the same queue. Swapchain Present index publication and inventory NativeResource reads share the resource metadata lock; frontend logical views
+select the physical image only during native recording. Rare resize/unregister still require their existing actual GPU completion.
 
 ### Producing and consuming frame identities
 
@@ -464,3 +477,9 @@ then acquisition revalidates the generation. Pool statistics run on Main, copyin
 An explicit ticket authorizes joined frontend upload allocation while its phase is open. The upload admission counter covers allocation itself; every
 caller-owned memcpy and frontend job must still join before close. Background resource-only updates use persistent storage. Command-owned standalone
 CPU snapshots last through recording, and native page references/descriptor tokens last through the actual submitted GPU fence.
+
+### Native minimize and no-focus restore
+
+The primary window's minimize event pauses Application. A positive-size resize for that same primary window atomically resumes only Pause to Running
+and resets timing; native restore does not require a focus activation event. Exit and shutdown states are preserved. Resizing auxiliary windows does not
+resume the primary application. The existing pending swapchain resize applies later at its CPU/GPU resource boundary.

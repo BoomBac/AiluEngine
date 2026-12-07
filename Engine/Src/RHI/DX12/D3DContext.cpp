@@ -101,17 +101,19 @@ namespace Ailu::RHI::DX12
         Ref<FrameSubmissionCompletion> PrepareFrameCompletion(GraphicsContext &context)
         {
             auto *manager = FrameResourceManager::TryGet();
-            if (manager == nullptr)
-                return {};
-            const auto ticket = manager->TryCaptureActiveProducingTicket();
-            if (!ticket.IsValid())
-                return {};
-            if (context.HasProducingFrame() && context.GetProducingFrameId() != ticket._frame_id)
-                throw std::logic_error("Terminal frame identity differs from the acquired slot");
-            manager->CloseFrontendUploadPhase();
-            if (!context.IsSubmissionFrameOpen())
-                manager->SealFrameResources(ticket);
-            return MakeRef<FrameSubmissionCompletion>(ticket);
+            const auto ticket = manager != nullptr ? manager->TryCaptureActiveProducingTicket() : FrameTicket{};
+            auto completion = MakeRef<FrameSubmissionCompletion>(ticket);
+            if (ticket.IsValid())
+            {
+                if (context.HasProducingFrame() && context.GetProducingFrameId() != ticket._frame_id)
+                    throw std::logic_error("Terminal frame identity differs from the acquired slot");
+                manager->CloseFrontendUploadPhase();
+                if (!context.IsSubmissionFrameOpen())
+                    manager->SealFrameResources(ticket);
+            }
+            if (g_pRenderTexturePool != nullptr)
+                completion->_standalone_rts = g_pRenderTexturePool->SealStandaloneRTs();
+            return completion;
         }
 
         void ValidateBufferReadbackSource(GpuResource *resource, u64 size)
@@ -357,7 +359,7 @@ namespace Ailu::RHI::DX12
 #if AILU_ENABLE_FRAME_DEBUGGER
                 if (failed && (Render::FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
                     Render::FrameDebugger::FrameCaptureService::State() == Render::FrameDebugger::EFrameCaptureState::kArmed))
-                    Render::FrameDebugger::FrameCaptureService::CancelCapture();
+                    Render::FrameDebugger::FrameCaptureService::CancelCaptureAfterRecorderRetirement();
 #endif
             }
         };
@@ -866,7 +868,7 @@ namespace Ailu::RHI::DX12
         // 资产预览/初始化使用即时录制，也可能带有尚未发布的临时 RT。
         FlushPendingCommands();
         if (!IsSubmissionFrameOpen())
-            GpuResourceRegistry::Get().RetireAndCollect(GetFenceValueGPU());
+            CollectDeferredGpuResources();
     }
 
     void D3DContext::ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd)
@@ -1522,12 +1524,19 @@ namespace Ailu::RHI::DX12
         CollectExternalGpuLifetimes();
         auto completion = PrepareFrameCompletion(*this);
         auto *terminal = CommandPool::Get().Alloc<CommandPresent>();
+#ifdef DEAR_IMGUI
+        if (ImGuiRenderer::IsInitialized())
+            terminal->_imgui_payload = ImGuiRenderer::Get().TakeFramePayload();
+#endif
         terminal->_frame_completion = std::move(completion);
         auto releases = GpuResourceRegistry::Get().TakePendingReleases();
         if (!releases.empty())
             terminal->_resource_releases = MakeRef<PendingResourceReleases>(std::move(releases));
         Vector<GfxCommand *> cmds{terminal};
         Render::SubmitParams params{"Present", true};
+#ifdef DEAR_IMGUI
+        params._requires_owner_thread = ImGuiRenderer::FrameInfo(terminal->_imgui_payload)._requires_owner_thread;
+#endif
         params._frame_completion = terminal->_frame_completion;
         params._backend_payload = MakeScope<D3DSubmissionPayload>(
             std::exchange(_descriptor_preparation, D3DDescriptorMgr::Get().GpuAllocator().BeginRecording()));
@@ -1549,6 +1558,10 @@ namespace Ailu::RHI::DX12
         ImageCaptureService::Tick();
         auto completion = PrepareFrameCompletion(*this);
         auto *terminal = CommandPool::Get().Alloc<CommandEndFrame>();
+#ifdef DEAR_IMGUI
+        if (ImGuiRenderer::IsInitialized())
+            (void) ImGuiRenderer::Get().TakeFramePayload();
+#endif
         terminal->_frame_completion = std::move(completion);
         auto releases = GpuResourceRegistry::Get().TakePendingReleases();
         if (!releases.empty())
@@ -1562,7 +1575,7 @@ namespace Ailu::RHI::DX12
         SubmitWorkerCommands(std::move(cmds), std::move(params));
         RunWorkerSyncIfSingleThread();
         if (!IsWorkerMultiThreadRendering() && !IsSubmissionFrameOpen())
-            GpuResourceRegistry::Get().RetireAndCollect(GetFenceValueGPU());
+            CollectDeferredGpuResources();
         if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }
 
@@ -1692,6 +1705,8 @@ namespace Ailu::RHI::DX12
 
     void D3DContext::RegisterWindowImpl(Window *window)
     {
+        if (!TryWaitForDestructiveRenderBoundary("register window"))
+            throw std::logic_error("Window registration must occur before frontend frame production");
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
         if (window == nullptr) throw std::invalid_argument("Cannot register a null window");
         for (const auto &existing : _render_windows)
@@ -1762,10 +1777,17 @@ namespace Ailu::RHI::DX12
 
     void D3DContext::UnregisterWindowImpl(Window *window)
     {
+        {
+            std::lock_guard<std::mutex> lock(_render_windows_mtx);
+            const bool registered = std::any_of(_render_windows.begin(), _render_windows.end(),
+                [&](const auto &ctx) { return ctx->_window == window; });
+            if (!registered)
+                return;
+        }
+        // Never join a CPU consumer while holding the window list lock needed by Present.
+        if (!TryWaitForDestructiveRenderBoundary("unregister window"))
+            throw std::logic_error("Window destruction must occur after frontend frame Seal");
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
-        const bool registered = std::any_of(_render_windows.begin(), _render_windows.end(),
-            [&](const auto &ctx) { return ctx->_window == window; });
-        if (!registered) return;
         // The frontend must already be quiescent. Drain submitted owners before returning the window's RTV allocation.
         WaitForGpuImpl();
         RHICommandBufferPool::ReleaseCompletedTrackedResources();
@@ -1845,14 +1867,25 @@ namespace Ailu::RHI::DX12
                                [&](Scope<RenderWindowCtx> &ctx) -> bool { return ctx->_window->GetNativeWindowPtr() == window_handle; });
         if (it != _render_windows.end())
         {
-            u32 new_size = (static_cast<u32>(width) << 16) | static_cast<u32>(height & 0xFFFF);
-            it->get()->_new_backbuffer_size.store(new_size);
+            // Coalesce back to the current extent without creating a destructive no-op boundary.
+            const u32 new_size = ((*it)->_width == width && (*it)->_height == height)
+                ? 0u : (static_cast<u32>(width) << 16) | static_cast<u32>(height & 0xFFFF);
+            (*it)->_new_backbuffer_size.store(new_size);
         }
     }
 
 
     void D3DContext::ApplyPendingResizesImpl()
     {
+        {
+            std::lock_guard<std::mutex> lock(_render_windows_mtx);
+            if (std::none_of(_render_windows.begin(), _render_windows.end(),
+                             [](const auto &ctx) { return ctx->_new_backbuffer_size.load() != 0u; }))
+                return;
+        }
+        // Leave pending sizes intact during frontend production; a later legal boundary applies them.
+        if (!TryWaitForDestructiveRenderBoundary("swapchain resize"))
+            return;
         // 必须在帧边界（上一帧命令缓冲全部归还到池中、且当前没有任何命令缓冲在录制）执行：
         // ResizeBuffers 要求后台缓冲不再被任何对象引用。命令缓冲的状态跟踪器会持有
         // 后台缓冲的强引用直至 GPU 完成；等待队列并回收完成命令后才能 ResizeBuffers。
@@ -1868,23 +1901,25 @@ namespace Ailu::RHI::DX12
             ctx->WaitForGpu(m_commandQueue.Get());
             RHICommandBufferPool::ReleaseCompletedTrackedResources();
             ctx->_swapchain->Resize((u16) new_width, (u16) new_height);
+            ctx->_width = new_width;
+            ctx->_height = new_height;
             ctx->WaitForGpu(m_commandQueue.Get());
             MemoryDebugService::Get().RecordLifecycleMarker("resize", std::format("{}x{}", new_width, new_height));
         }
     }
 
-    void D3DContext::PresentImpl(D3DCommandBuffer *cmd)
+    void D3DContext::PresentImpl(D3DCommandBuffer *cmd, const Ref<Render::ImGuiFramePayload> &payload)
     {
         static TimeMgr s_timer;
         PROFILE_BLOCK_CPU("Reslove")
         {
             std::lock_guard<std::mutex> lock(_render_windows_mtx);
 #ifdef DEAR_IMGUI
-            if (!_render_windows.empty() && ImGui::GetCurrentContext() != nullptr && ImGui::GetDrawData() != nullptr)
+            if (!_render_windows.empty() && payload)
             {
                 auto rtv_handle = *_render_windows[0]->_swapchain->TargetCPUHandle(cmd);
                 cmd->SetRenderTargets(1u, &rtv_handle, nullptr);
-                ImGuiRenderer::Get().Render(cmd);
+                ImGuiRenderer::Get().Render(cmd, payload);
             }
 #endif// DEAR_IMGUI
             // Present the frame.
@@ -2324,6 +2359,9 @@ namespace Ailu::RHI::DX12
         }
         else
         {
+            auto owner = std::dynamic_pointer_cast<GpuResource>(res->SharedFromThis());
+            if (!owner || owner.get() != res)
+                throw std::logic_error("Queued resource creation requires its exact adopted owner");
             auto cmd = CommandPool::Get().Alloc<CommandGpuResourceUpload>();
             cmd->_res = res != nullptr ? res->Handle() : GpuResourceHandle{};
             cmd->_params = params_owner.release();
@@ -2334,7 +2372,9 @@ namespace Ailu::RHI::DX12
                 throw std::logic_error("Resource must be adopted and initialized before asynchronous creation");
             }
             Vector<GfxCommand *> cmds = {cmd};
-            SubmitWorkerCommands(std::move(cmds), Render::SubmitParams{"ResourceCreate: " + res->NameSnapshot()});
+            Render::SubmitParams submit{"ResourceCreate: " + res->NameSnapshot()};
+            submit._resource_owners.push_back(std::move(owner));
+            SubmitWorkerCommands(std::move(cmds), std::move(submit));
         }
     }
 
@@ -3356,7 +3396,7 @@ namespace Ailu::RHI::DX12
                     releases->Retire(fence);
                 });
             }
-            PresentImpl(d3dcmd);
+            PresentImpl(d3dcmd, static_cast<CommandPresent *>(cmd)->_imgui_payload);
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kEndFrame)
         {
@@ -3380,12 +3420,9 @@ namespace Ailu::RHI::DX12
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kDestroyGpuResource)
         {
-            auto destroy_cmd = static_cast<CommandDestroyGpuResource *>(cmd);
-            const auto handle = destroy_cmd->_handle;
-            d3dcmd->AddPostSubmitCallback([handle](u64 fence)
-            {
-                GpuResourceRegistry::Get().Retire(handle, fence);
-            });
+            // A direct retirement packet cannot prove that a later queued group does not retain this generation.
+            // Normal resource ownership releases retire through PendingResourceReleases at an actual terminal fence.
+            throw std::logic_error("Explicit GPU destruction requires a drained owner transaction");
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kBuildAS)
         {

@@ -139,7 +139,7 @@ namespace Ailu::RHI::DX12
             bool _has_dispatched = false;
             bool _destroy_failed = false;
             std::uint64_t _serial = 0u;
-            std::uint64_t _last_frame = 0u;
+            std::uint64_t _last_access_frame = 0u;
             std::uint64_t _last_fence = 0u;
         };
         std::unordered_map<std::uint64_t, std::shared_ptr<UpscaleContext>> _contexts;
@@ -432,7 +432,7 @@ namespace Ailu::RHI::DX12
         constexpr std::uint64_t kIdleFrames = 120u;
         for (auto it = _impl->_contexts.begin(); it != _impl->_contexts.end();)
         {
-            if (frame_index > it->second->_last_frame && frame_index - it->second->_last_frame > kIdleFrames)
+            if (frame_index > it->second->_last_access_frame && frame_index - it->second->_last_access_frame > kIdleFrames)
             {
                 _impl->_retired_contexts.push_back(it->second);
                 it = _impl->_contexts.erase(it);
@@ -511,13 +511,15 @@ namespace Ailu::RHI::DX12
                               std::uint32_t render_width, std::uint32_t render_height,
                               std::uint32_t output_width, std::uint32_t output_height,
                               float jitter_x, float jitter_y, float frame_time_ms,
-                              float camera_near, float camera_far, float camera_fov_vertical, float pre_exposure, std::uint64_t frame_index)
+                              float camera_near, float camera_far, float camera_fov_vertical, float pre_exposure, std::uint64_t frame_index,
+                              std::uint64_t maintenance_frame_index)
     {
         EvaluationResult result;
 #if !AILU_WITH_FSR
         (void) command_list; (void) color; (void) depth; (void) motion_vectors; (void) output;
         (void) camera_id; (void) reset_revision; (void) render_width; (void) render_height;
         (void) output_width; (void) output_height; (void) jitter_x; (void) jitter_y; (void) pre_exposure;
+        (void) maintenance_frame_index;
         (void) frame_index; (void) frame_time_ms; (void) camera_near; (void) camera_far; (void) camera_fov_vertical;
         return result;
 #else
@@ -544,7 +546,8 @@ namespace Ailu::RHI::DX12
         if (slot == nullptr) slot = std::make_shared<Impl::UpscaleContext>();
         const auto lease = slot;
         auto &context = *lease;
-        context._last_frame = frame_index;
+        // Maintenance uses backend progress on both collection and access; admitted frame IDs remain SDK/history identity only.
+        context._last_access_frame = maintenance_frame_index;
         if (context._context == nullptr)
         {
             ffxCreateContextDescUpscale upscale{};

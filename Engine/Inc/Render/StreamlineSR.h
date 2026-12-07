@@ -1,6 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
+#include "Framework/Platform/Api.h"
 #include "Framework/Math/ALMath.hpp"
 
 namespace Ailu::Render
@@ -43,12 +46,19 @@ namespace Ailu::Render
         ESuperResolutionColorDomain _input_color_domain = ESuperResolutionColorDomain::kPreExposedSceneLinear;
     };
 
+    struct SuperResolutionResources
+    {
+        // Color, depth, motion vectors, output. Native owners identify exact revisions, independent of later wrapper mutation.
+        std::array<std::shared_ptr<Texture>, 4u> _owners;
+        std::array<std::shared_ptr<void>, 4u> _native_owners;
+        std::array<std::uint64_t, 4u> _upload_revisions{};
+    };
+
     class StreamlineSR
     {
     public:
         static void ResolveCamera(Camera& camera);
-        static bool Evaluate(const SuperResolutionFrameData& frame_data, Texture* color,
-                             Texture* depth, Texture* motion_vectors, Texture* output,
+        static bool Evaluate(const SuperResolutionFrameData& frame_data, const SuperResolutionResources& resources,
                              RHICommandBuffer* command_buffer);
     };
 
@@ -56,9 +66,10 @@ namespace Ailu::Render
     {
     public:
         static void ResolveCamera(Camera& camera);
-        static SuperResolutionFrameData Snapshot(const Camera& camera, std::uint64_t frame_index, float pre_exposure,
+        static AILU_API SuperResolutionFrameData Snapshot(const Camera& camera, std::uint64_t frame_index, float pre_exposure,
                                                 ESuperResolutionColorDomain input_color_domain);
-        static bool Evaluate(const SuperResolutionFrameData& frame_data, Texture* color, Texture* depth,
-                            Texture* motion_vectors, Texture* output, RHICommandBuffer* command_buffer);
+        static SuperResolutionResources CaptureResources(Texture* color, Texture* depth, Texture* motion_vectors, Texture* output);
+        static bool Evaluate(const SuperResolutionFrameData& frame_data, const SuperResolutionResources& resources,
+                             RHICommandBuffer* command_buffer);
     };
 }

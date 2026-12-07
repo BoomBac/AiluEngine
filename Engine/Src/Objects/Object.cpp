@@ -8,19 +8,16 @@
 
 namespace Ailu
 {
-    namespace
+    ObjectId AllocateObjectId()
     {
-        ObjectId AllocateObjectId()
+        static std::atomic<ObjectId> s_next_id{1u};
+        auto next_id = s_next_id.load(std::memory_order_relaxed);
+        for (;;)
         {
-            static std::atomic<ObjectId> s_next_id{1u};
-            auto next_id = s_next_id.load(std::memory_order_relaxed);
-            for (;;)
-            {
-                if (next_id == std::numeric_limits<ObjectId>::max())
-                    throw std::overflow_error("ObjectId exhausted");
-                if (s_next_id.compare_exchange_weak(next_id, next_id + 1u, std::memory_order_relaxed, std::memory_order_relaxed))
-                    return next_id;
-            }
+            if (next_id == std::numeric_limits<ObjectId>::max())
+                throw std::overflow_error("ObjectId exhausted");
+            if (s_next_id.compare_exchange_weak(next_id, next_id + 1u, std::memory_order_relaxed, std::memory_order_relaxed))
+                return next_id;
         }
     }
 

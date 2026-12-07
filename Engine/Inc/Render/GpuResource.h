@@ -17,6 +17,7 @@
 #include <array>
 #include <stdexcept>
 #include <type_traits>
+#include <thread>
 #include "generated/GpuResource.gen.h"
 namespace Ailu
 {
@@ -71,6 +72,8 @@ namespace Ailu::Render
     struct RetiredGpuResource
     {
         u64 _fence = 0u;
+        u64 _queued_collect_attempt = 0u;
+        u64 _logical_bytes = 0u;
         std::unique_ptr<GpuResource> _resource;
     };
 
@@ -84,6 +87,8 @@ namespace Ailu::Render
     {
         GpuResourceHandle _handle;
         u64 _fence = 0u;
+        u64 _queued_collect_attempt = 0u;
+        u64 _logical_bytes = 0u;
     };
 
     struct GpuResourcePendingStats
@@ -100,6 +105,24 @@ namespace Ailu::Render
         u64 _collected_resource_count = 0u;
         u64 _max_pending_add_count = 0u;
         u64 _max_pending_retire_count = 0u;
+    };
+
+    // Maintenance-attempt age is deliberately independent of render IDs, logic ticks and GPU fence values.
+    struct GpuResourceCollectionStats
+    {
+        u64 _try_attempt_count = 0u;
+        u64 _try_success_count = 0u;
+        u64 _try_skip_count = 0u;
+        u64 _consecutive_skip_count = 0u;
+        u64 _max_consecutive_skip_count = 0u;
+        u64 _reader_wait_count = 0u;
+        u64 _pending_release_count = 0u;
+        u64 _pending_retire_count = 0u;
+        u64 _pending_retire_bytes = 0u;
+        u64 _retired_resource_count = 0u;
+        u64 _retired_resource_bytes = 0u;
+        u64 _oldest_pending_collect_age = 0u;
+        u64 _available_slot_count = 0u;
     };
 
     // 仅 Debug 启用 Resolve 诊断计数；其他配置的统计接口返回零，避免热路径中的全局 atomic RMW。
@@ -123,7 +146,7 @@ namespace Ailu::Render
         GpuResourceRegistry &operator=(const GpuResourceRegistry &) = delete;
 
         // Covers the complete lifetime of borrowed raw resources, not just the Resolve call.
-        // Concurrent publishing is allowed; retirement/Clear rejects an active scope.
+        // Concurrent publishing is allowed. Normal collection briefly waits new admissions; strict mutation rejects them.
         class AILU_API ReadScope
         {
         public:
@@ -165,6 +188,9 @@ namespace Ailu::Render
         void PublishPendingAdds();
         // CPU readers must be quiescent; detached old owners remain alive until their actual GPU fence completes.
         void RetireAndCollect(u64 completed_fence);
+        // Normal maintenance belongs to the registry's constructing owner; false only means CPU readers/gate are busy.
+        bool TryRetireAndCollect(u64 completed_fence);
+        GpuResourceCollectionStats GetCollectionStats() const;
         // Quiescent composition of bulk publication and retirement, retained for initialization and old safe points.
         void Sync(u64 completed_fence);
         u32 Capacity() const { return _capacity; }
@@ -184,19 +210,37 @@ namespace Ailu::Render
         class QuiescentMutation
         {
         public:
-            explicit QuiescentMutation(GpuResourceRegistry &registry);
+            explicit QuiescentMutation(GpuResourceRegistry &registry, bool try_normal_collection = false);
             ~QuiescentMutation();
             QuiescentMutation(const QuiescentMutation &) = delete;
             QuiescentMutation &operator=(const QuiescentMutation &) = delete;
+            bool IsAcquired() const { return _acquired; }
         private:
             GpuResourceRegistry &_registry;
+            bool _acquired = false;
         };
 
+#if defined(_DEBUG)
+        friend struct GpuResourceRegistryTestAccess;
+#endif
+        void RetireAndCollectImpl(u64 completed_fence, Vector<std::unique_ptr<GpuResource>> &resources_to_destroy);
         GpuResourceSlot *FindSlot(u32 index) const;
         bool PublishLocked(GpuResourceHandle handle);
         void RemovePendingAddLocked(GpuResourceSlot &slot);
         static constexpr u32 kQuiescentBit = 1u << 31u;
+        static constexpr u32 kNormalCollectionBit = 1u << 30u;
+        static constexpr u32 kMutationBits = kQuiescentBit | kNormalCollectionBit;
+        static constexpr u32 kReaderCountMask = kNormalCollectionBit - 1u;
         const u32 _capacity;
+        const std::thread::id _collection_owner = std::this_thread::get_id();
+        std::atomic<u64> _try_collect_attempt_count{0u};
+        std::atomic<u64> _try_collect_success_count{0u};
+        std::atomic<u64> _try_collect_skip_count{0u};
+        std::atomic<u64> _consecutive_collect_skip_count{0u};
+        std::atomic<u64> _max_consecutive_collect_skip_count{0u};
+        mutable std::atomic<u64> _reader_wait_count{0u};
+        u64 _pending_retire_bytes = 0u;
+        u64 _retired_resource_bytes = 0u;
         mutable std::atomic<u32> _reader_state{0u};
         mutable std::mutex _slot_snapshot_mutex;
         std::atomic<u64> _alive_slot_count{0u};
@@ -218,7 +262,7 @@ namespace Ailu::Render
         Vector<PendingGpuResourceRetire> _pending_retires;
         Vector<GpuResourceHandle> _available_handles;
         u32 _next_slot_index = 0u;
-        std::mutex _pending_release_mutex;
+        mutable std::mutex _pending_release_mutex;
         Vector<GpuResourceHandle> _pending_releases;
     };
 

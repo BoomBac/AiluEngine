@@ -103,11 +103,11 @@ list(APPEND PROJECT_SOURCES ${AILU_ENGINE_GENERATED_SOURCES})
 
 aux_source_directory (${ENGINE_ROOT_PATH}/Ext/imgui IMGUI_ROOT)
 aux_source_directory (${ENGINE_ROOT_PATH}/Ext/implot IMPLOT_ROOT)
-set(IMGUI_BACKENDS ${ENGINE_ROOT_PATH}/Ext/imgui/backends/imgui_impl_dx12.cpp;${ENGINE_ROOT_PATH}/Ext/imgui/backends/imgui_impl_win32.cpp)
+set(IMGUI_BACKENDS ${ENGINE_ROOT_PATH}/Ext/imgui/backends/imgui_impl_win32.cpp)
 set(HDR_LOADER ${ENGINE_ROOT_PATH}/Ext/miniz.cpp)
 set(MINIAUDIO_SRC ${ENGINE_ROOT_PATH}/Ext/miniaudio/miniaudio.c)
 if(NOT AILU_WITH_IMGUI)
-        list(FILTER PROJECT_SOURCES EXCLUDE REGEX "(^|/)(Framework/ImGui/ImGUILayer|Render/ImGuiRenderer)[.]cpp$")
+        list(FILTER PROJECT_SOURCES EXCLUDE REGEX "(^|/)(Framework/ImGui/ImGUILayer|Render/ImGuiRenderer|RHI/DX12/ImGuiBackendAdapter)[.]cpp$")
         set(IMGUI_ROOT)
         set(IMPLOT_ROOT)
         set(IMGUI_BACKENDS)
@@ -124,6 +124,8 @@ if (AILU_LUA_SOURCES)
 endif()
 
 set_source_files_properties(${MINIAUDIO_SRC} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+set_source_files_properties("${ENGINE_ROOT_PATH}/Src/RHI/DX12/ImGuiBackendAdapter.cpp"
+        PROPERTIES SKIP_PRECOMPILE_HEADERS ON SKIP_UNITY_BUILD_INCLUSION ON)
 # set_source_files_properties(IMGUI_BACKENDS PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 set(ENGINE_THIRD_PARTY_SOURCES

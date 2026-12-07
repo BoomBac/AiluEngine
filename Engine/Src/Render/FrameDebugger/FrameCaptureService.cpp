@@ -5,9 +5,33 @@
 #include "Render/FrameDebugger/FrameCaptureFinalizer.h"
 #include "Render/FrameDebugger/CapturedTextureCapture.h"
 #include "Framework/Common/Log.h"
+#include "Render/GraphicsContext.h"
+#include <stdexcept>
 
 namespace Ailu::Render::FrameDebugger
 {
+namespace
+{
+bool DrainCaptureRecorders()
+{
+    auto *context = g_pGfxContext;
+    if (context == nullptr)
+        return true;
+    if (!context->IsFrontendOwnerThread())
+        return false;
+    if (context->IsSubmissionFrameOpen())
+    {
+        // Waiting on an unsealed producer cannot establish completion and can wait on the caller itself.
+        if (!context->IsSubmissionFrameSealed())
+            return false;
+        context->WaitForSubmissionFrame();
+    }
+    // BeginFrame runs after Reserve but before Begin. The reserved frontend identity does not own backend borrowers yet.
+    // Prefix drain also joins standalone capture writers; it neither seals the new frame nor waits for GPU idle.
+    context->FlushPendingCommands();
+    return true;
+}
+}
 void FrameCaptureService::RequestCapture(const FrameCaptureOptions &options)
 {
     Ref<FrameCapture> previous;
@@ -30,6 +54,16 @@ void FrameCaptureService::RequestCapture(const FrameCaptureOptions &options)
 }
 
 void FrameCaptureService::CancelCapture()
+{
+    if (!DrainCaptureRecorders())
+    {
+        RequestCancelCapture();
+        return;
+    }
+    CancelCaptureAfterRecorderRetirement();
+}
+
+void FrameCaptureService::CancelCaptureAfterRecorderRetirement()
 {
     Ref<FrameCapture> previous;
     FrameCaptureSession *session = nullptr;
@@ -56,8 +90,16 @@ void FrameCaptureService::RequestCancelCapture()
 
 void FrameCaptureService::BeginFrame(u64 frame_index)
 {
+    const auto state = s_state.load(std::memory_order_acquire);
+    const bool needs_boundary = s_capture_requested.load(std::memory_order_acquire) || s_cancel_requested.load(std::memory_order_acquire) ||
+                                state == EFrameCaptureState::kCapturing || state == EFrameCaptureState::kFinalizing;
+    if (!needs_boundary)
+        return;
+    // No service mutex is held: the older backend may finalize its session while this CPU-only boundary joins it.
+    if (!DrainCaptureRecorders())
+        throw std::logic_error("Frame capture admission requires Main before the next unsealed submission frame");
     if (s_cancel_requested.exchange(false, std::memory_order_acq_rel))
-        CancelCapture();
+        CancelCaptureAfterRecorderRetirement();
     if (!s_capture_requested.load(std::memory_order_acquire))
         return;
 

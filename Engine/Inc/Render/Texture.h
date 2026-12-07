@@ -22,8 +22,12 @@
 #include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/Containers/Map.h"
 #include "GpuResource.h"
+#include "RenderFrameTicket.h"
 #include "CoreType.h"
+#include <atomic>
+#include <chrono>
 #include <map>
+#include <thread>
 #include <mutex>
 #include <span>
 #include <stdint.h>
@@ -939,6 +943,10 @@ namespace Ailu
             static RTHandle GetTempRT(const TextureDesc &desc, String name = std::format("TempBuffer_{}", s_temp_rt_count++));
             static RTHandle GetTempRT(const TextureCreateDesc &desc, String name = std::format("TempBuffer_{}", s_temp_rt_count++));
             static RTHandle GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, ELoadStoreAction load_action);
+            // Explicit owner for prepared command buffers, including joined frontend recording jobs.
+            static RTHandle GetTempRT(const FrameTicket &owner, u16 width, u16 height, String name, ERenderTargetFormat format,
+                                      bool mipmap_chain, bool linear, bool random_access);
+            static RTHandle GetTempRT(const FrameTicket &owner, const TextureCreateDesc &desc, String name);
             static void ReleaseTempRT(RTHandle handle);
             //virtual TextureHandle GetView(ECubemapFace face, u16 mimmap) { return 0; };
             //当mipmap为0时，访问srv时，返回原图分辨率，也就是mip0，当访问uav时，实际访问的是mipmap1的uav（cubemap）
@@ -993,7 +1001,7 @@ namespace Ailu
 
         protected:
             inline static std::atomic<u64> s_render_texture_gpu_mem_usage{0u};
-            inline static u64 s_temp_rt_count = 0u;
+            inline static std::atomic<u64> s_temp_rt_count{0u};
             u16 _slice_num;
             Vector4f _texel_size;
             bool _is_swapchain = false;
@@ -1043,38 +1051,43 @@ namespace Ailu
         {
             struct RTInfo
             {
-                bool _is_available;
-                bool _is_temp;
-                ObjectId _id;
-                u64 _last_access_frame_count;
+                bool _is_available = false;
+                bool _is_temp = true;
+                ObjectId _id = kInvalidObjectId;
+                ObjectId _lease_id = kInvalidObjectId;
                 Ref<RenderTexture> _rt;
                 TexturePoolKey _key;
-                u64 _fence_value = 0;
-                u64 _released_frame = 0;
-                bool _pending_fence = false;
+                FrameTicket _owner{};
+                u64 _fence_value = 0u;
+                bool _cpu_complete = false;
+                bool _submitted = false;
+                u32 _pending_submit_count = 0u;
+                bool _failed = false;
+                bool _sealed = false;
+                std::chrono::steady_clock::time_point _last_access;
             };
         public:
             RenderTexturePool() = default;
             ~RenderTexturePool();
             using RTPool = std::unordered_multimap<RTHash, RTInfo, RTHash::HashFunc>;
-            ObjectId Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt);
-            std::optional<ObjectId> GetByIDHash(RTHash hash, const TexturePoolKey &key);
+            // Returned IDs identify a single lease, independently of the persistent physical Object ID.
+            ObjectId Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt, const FrameTicket &owner = {});
+            std::optional<ObjectId> GetByIDHash(RTHash hash, const TexturePoolKey &key, const FrameTicket &owner = {});
             void ReleaseRT(RTHandle handle);
-            /// @brief 释放所有未归还的RT，在当帧结束前调用
-            void RelesaeUnusedRT();
-            /// @brief 销毁长时间未使用的render texture
+            void MarkRTSubmissionStarted(RTHandle handle);
+            void ReleaseSubmittedRT(RTHandle handle, u64 submitted_fence);
+            void CancelUnsubmittedRT(RTHandle handle) noexcept;
+            Vector<RTHandle> SealStandaloneRTs();
+            void RetireStandaloneRTs(const Vector<RTHandle> &leases, u64 submitted_fence);
+            void FailStandaloneRTs(const Vector<RTHandle> &leases) noexcept;
+            void RetireFrameRTs(const FrameTicket &owner, u64 submitted_fence);
+            void FailFrameRTs(const FrameTicket &owner) noexcept;
+            // Actual destruction runs only on the constructing Main thread; backend calls request maintenance.
             void TryCleanUp();
-            //存储一个render texture的指针，只做访问使用，不维护其生命周期
+            // Persistent registration remains a non-owning Object-ID index, separate from temporary leases.
             void Register(RenderTexture *rt);
             void UnRegister(ObjectId rt_id);
-            RenderTexture *Get(RTHandle handle)
-            {
-                std::lock_guard lock(_mutex);
-                if (_lut_pool.contains(handle._id))
-                    return _lut_pool[handle._id]->_rt.get();
-                else
-                    return nullptr;
-            }
+            RenderTexture *Get(RTHandle handle);
             u32 Size() const
             {
                 std::lock_guard lock(_mutex);
@@ -1087,12 +1100,15 @@ namespace Ailu
             auto PersistentRTEnd() { return _persistent_rts.end(); }
 
         private:
-            bool IsComplete(RTInfo &info);
-            // Hash selects a bucket; candidates must match physical allocation and default-view topology, then the completion fence.
+            static bool IsComplete(const RTInfo &info, u64 completed_fence);
+            RTInfo &RequireLease(RTHandle handle);
+            // Hash selects a bucket; matching physical allocation/topology and actual completion permit reacquisition.
             RTPool _pool;
             Map<ObjectId, RTInfo *> _lut_pool;
             Map<ObjectId, RenderTexture *> _persistent_rts;
-            mutable std::recursive_mutex _mutex;
+            mutable std::mutex _mutex;
+            std::thread::id _frontend_owner = std::this_thread::get_id();
+            std::atomic<bool> _cleanup_requested{false};
         };
         extern AILU_API RenderTexturePool *g_pRenderTexturePool;
     }// namespace Render

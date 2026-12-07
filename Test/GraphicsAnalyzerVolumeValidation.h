@@ -195,11 +195,13 @@ namespace Ailu::Tests
                         for (auto *debugger : {&before, &after}) debugger->SetDebugTextureVolumeView(view);
                         before.SetDebugTexturePreviewRequest(view_id, "Volume exact-boundary source", 1u, "Volume mutation", 0u, 0u, false, mip, 0u);
                         after.SetDebugTexturePreviewRequest(view_id, "Volume exact-boundary source", 1u, "Volume mutation", 0u, 0u, true, mip, 0u);
-                        before.Record(camera, view_id, graph, context, 0u);
-                        after.Record(camera, view_id, graph, context, 0u);
+                        before.Record(camera, view_id, graph, context, frame);
+            after.Record(camera, view_id, graph, context, frame);
                         std::unique_ptr<QueueGate> gate;
                         if (cases == 0u) gate = std::make_unique<QueueGate>(dx.GetDevice(), dx.GetValidationQueue());
-                        RenderPassContext data; data._view._view_id = view_id;
+                        RenderPassContext data{};
+                        data._frame._frame_index = frame;
+                        data._view._view_id = view_id;
                         RequirePool(graph.Execute(context, data), "Exact volume boundary graph failed"); graph.EndFrame();
                         if (gate)
                         {
@@ -410,14 +412,16 @@ namespace Ailu::Tests
             before.SetDebugTextureVolumeView(view); after.SetDebugTextureVolumeView(view);
             before.SetDebugTexturePreviewRequest(view_id, "Volume projection role", 1u, "Projection mutation", 0u, 0u, false, 1u, 0u, entry._display);
             after.SetDebugTexturePreviewRequest(view_id, "Volume projection role", 1u, "Projection mutation", 0u, 0u, true, 1u, 0u, entry._display);
-            before.Record(camera, view_id, graph, context, 0u);
-                        after.Record(camera, view_id, graph, context, 0u);
+            before.Record(camera, view_id, graph, context, frame);
+            after.Record(camera, view_id, graph, context, frame);
             if (entry._cancel_generation)
             {
                 auto changed = view; changed._mode = EDebugTextureVolumeMode::kPlaneX;
                 before.SetDebugTextureVolumeView(changed);
             }
-            RenderPassContext data; data._view._view_id = view_id;
+            RenderPassContext data{};
+            data._frame._frame_index = frame;
+            data._view._view_id = view_id;
             RequirePool(graph.Execute(context, data), "Volume projection graph failed"); graph.EndFrame(); CapturedTextureNativeDetail::EndFrame(false);
             if (entry._density_scale == 100.0f)
             {

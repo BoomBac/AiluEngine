@@ -20,6 +20,7 @@
 #include "Scene/TransformSystem.h"
 #include "Vfx/VfxSystem.h"
 #include "Render/Material.h"
+#include "Render/GraphicsContext.h"
 //#include "pch.h"
 #include <regex>
 #include <stdexcept>
@@ -310,8 +311,8 @@ namespace Ailu::SceneManagement
     {
         if (_entity_mutation_active || _fixed_updating)
             return false;
-        if (Application::Instance())
-            Application::Get().WaitForPendingRenderFrame();
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Scene entity mutation"))
+            return false;
         _register.WaitForSystems();
         _mutation_old_dirty = _dirty;
         _mutation_old_tlas_dirty = _tlas_dirty;
@@ -2063,13 +2064,13 @@ namespace Ailu::SceneManagement
 
     Ref<Scene> SceneMgr::OpenScene(const String &scene_path)
     {
-        if (_fixed_updating)
+        if (scene_path.empty())
+            return nullptr;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Open Scene")))
         {
             _deferred_mode_commands.push_back([this, scene_path] { OpenScene(scene_path); });
             return nullptr;
         }
-        if (scene_path.empty())
-            return nullptr;
         auto &resources = ResourceMgr::Get();
         const String uri = ResourceMgr::NormalizeAssetPath(scene_path);
         // Resolve and completely construct first: a failure cannot change the active scene, mode or temporary owner.
@@ -2140,6 +2141,8 @@ namespace Ailu::SceneManagement
         if (Application::Instance())
             Application::Get().WaitForPendingRenderFrame();
         scene._register.WaitForSystems();
+        // Save captures Main-owned authoring state. Identity repair touches only persistent UUID/index metadata, not render owners;
+        // sealed readers joined above, while an open frame already consumes immutable command snapshots. Keep UI save available.
         auto &resources = ResourceMgr::Get();
         auto candidate = MakeRef<SceneAssetDocument>();
         candidate->_header = _scene_documents.at(found->first)->_header;
@@ -2178,14 +2181,14 @@ namespace Ailu::SceneManagement
 
     void SceneMgr::OpenTemporaryScene(Ref<Scene> scene, const Guid &prefab_asset_guid, ECS::Entity prefab_root_entity)
     {
-        if (_fixed_updating)
+        if (scene == nullptr)
+            return;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Open temporary Scene")))
         {
             _deferred_mode_commands.push_back([this, scene = std::move(scene), prefab_asset_guid, prefab_root_entity]
                                              { OpenTemporaryScene(scene, prefab_asset_guid, prefab_root_entity); });
             return;
         }
-        if (scene == nullptr)
-            return;
         if (_is_playing) ExitPlayMode();
         if (_is_simulating) ExitSimulateMode();
         CloseTemporaryScene();
@@ -2203,9 +2206,13 @@ namespace Ailu::SceneManagement
     }
     void SceneMgr::CloseTemporaryScene()
     {
-        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { CloseTemporaryScene(); }); return; }
         if (_temporary_scene == nullptr)
             return;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Close temporary Scene")))
+        {
+            _deferred_mode_commands.push_back([this] { CloseTemporaryScene(); });
+            return;
+        }
         if (_is_playing) ExitPlayMode();
         if (_is_simulating) ExitSimulateMode();
         if (Application::Instance() && !Application::Get().IsCpuOnly()) ScriptSystem::Get().OnSceneDestroyed(_temporary_scene.get());
@@ -2224,10 +2231,13 @@ namespace Ailu::SceneManagement
     }
     void SceneMgr::EnterPlayMode()
     {
-        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { EnterPlayMode(); }); return; }
-        if (_is_playing || !_p_current) return;
-        if (Application::Instance())
-            Application::Get().WaitForPendingRenderFrame();
+        if (_is_playing || !_p_current)
+            return;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Enter play mode")))
+        {
+            _deferred_mode_commands.push_back([this] { EnterPlayMode(); });
+            return;
+        }
         _p_current->_register.WaitForSystems();
         // Clone the current editing snapshot, including unsaved and explicitly owned procedural/exact-version bindings.
         // The common entity reset clears script/physics/animation runtime state without reacquiring current asset versions.
@@ -2295,8 +2305,13 @@ namespace Ailu::SceneManagement
 
     void SceneMgr::ExitPlayMode()
     {
-        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { ExitPlayMode(); }); return; }
-        if (!_is_playing || !_runtime_scene) return;
+        if (!_is_playing || !_runtime_scene)
+            return;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Exit play mode")))
+        {
+            _deferred_mode_commands.push_back([this] { ExitPlayMode(); });
+            return;
+        }
         // The runtime scene may be retired for render-thread safety, so stop its script callbacks
         // before deferring destruction.
         if (Application::Instance() && !Application::Get().IsCpuOnly())
@@ -2331,15 +2346,21 @@ namespace Ailu::SceneManagement
     {
         if (_retired_runtime_scenes.empty() && _retired_temporary_scenes.empty())
             return;
-        // The caller has joined the recording frame that borrowed this scene. Native GPU owners remain fence-gated.
-
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Release retired Scenes"))
+            return;
+        // Every relevant CPU reader has joined; native GPU owners remain independently fence-gated.
         _retired_runtime_scenes.clear();
         _retired_temporary_scenes.clear();
     }
     void SceneMgr::EnterSimulateMode()
     {
-        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { EnterSimulateMode(); }); return; }
-        if (_is_simulating || !_p_current || _is_playing) return;
+        if (_is_simulating || !_p_current || _is_playing)
+            return;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Enter simulate mode")))
+        {
+            _deferred_mode_commands.push_back([this] { EnterSimulateMode(); });
+            return;
+        }
         _transform_cache.clear();
         _simulated_scene = _p_current;
         auto &r = _p_current->GetRegister();
@@ -2362,8 +2383,13 @@ namespace Ailu::SceneManagement
     }
     void SceneMgr::ExitSimulateMode()
     {
-        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { ExitSimulateMode(); }); return; }
-        if (!_is_simulating || !_simulated_scene) return;
+        if (!_is_simulating || !_simulated_scene)
+            return;
+        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Exit simulate mode")))
+        {
+            _deferred_mode_commands.push_back([this] { ExitSimulateMode(); });
+            return;
+        }
         if (Application::Instance() && Application::Get().GetWindowPtr()) Application::Get().GetWindow().SetRelativeMouseMode(false);
         auto &r = _simulated_scene->GetRegister();
         if (auto *vfx = r.GetSystem<ECS::VfxSystem>())

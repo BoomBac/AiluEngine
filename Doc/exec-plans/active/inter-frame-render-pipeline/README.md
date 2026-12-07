@@ -1,6 +1,6 @@
 # AiluEngine — Inter-frame Render Pipeline ExecPlan
 
-Status: M1/M2 PASSED; M3 implementation · Baseline: local master `058eebf9` + user-authorized streaming prerequisite import (see progress.md) · Owner: implementation agent
+Status: M1–M3 PASSED; M4 not started · Baseline: local master `058eebf9` + user-authorized streaming prerequisite import (see progress.md) · Owner: implementation agent
 
 ## Purpose
 
@@ -100,7 +100,7 @@ Use actual `git status`, repository build docs, tests and automation commands in
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries / Validation
 
-See [progress.md](progress.md), the single mutable source of execution state. Each milestone file is authoritative only for that milestone. M1/M2 PASSED with scoped evidence recorded in progress.md. M3 is current; M4–M5 remain locked.
+See [progress.md](progress.md), the single mutable source of execution state. Each milestone file is authoritative only for that milestone. M1–M3 PASSED with scoped evidence recorded in progress.md. M4 is next at capacity1; M5 remains locked.
 
 ## Global implementation rules
 

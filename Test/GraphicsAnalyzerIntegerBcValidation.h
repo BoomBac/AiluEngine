@@ -420,11 +420,13 @@ namespace Ailu::Tests
             RenderGraphTextureDebugger before, after;
             before.SetDebugTexturePreviewRequest(view_id, "Integer BC source", 1u, "Integer BC overwrite", 0u, 0u, false, entry._mip, entry._layer);
             after.SetDebugTexturePreviewRequest(view_id, "Integer BC source", 1u, "Integer BC overwrite", 0u, 0u, true, entry._mip, entry._layer);
-            before.Record(camera, view_id, graph, context, 0u);
-                        after.Record(camera, view_id, graph, context, 0u);
+            before.Record(camera, view_id, graph, context, frame);
+            after.Record(camera, view_id, graph, context, frame);
             const auto before_preview = before.GetDebugTexturePreview(), after_preview = after.GetDebugTexturePreview();
             RequirePool(before_preview && after_preview, "Typed integer/BC live preview was rejected");
-            RenderPassContext pass_context{}; pass_context._view._view_id = view_id;
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = frame;
+            pass_context._view._view_id = view_id;
             RequirePool(graph.Execute(context, pass_context), "Typed integer/BC graph failed"); graph.EndFrame();
             CapturedTextureNativeDetail::EndFrame(false);
             const auto capture = FrameCaptureService::LatestCapture();

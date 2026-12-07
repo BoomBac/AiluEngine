@@ -45,7 +45,8 @@ its event after the lifecycle path drains GPU/recording references; the allocati
 and timer queries to the context-owned timer. `GraphicsContext::ProcessPendingShaderUpdates` processes reload/preprocessing and Material changes
 on Main after an ordered CPU prefix drain at a joined frame/presentation boundary; backend EndFrame does not mutate authoring Materials.
 The no-pending path adds no drain. Returned service references and timer pointers must not outlive their context.
-Native Present records optional ImGui drawing only when a window, ImGui context and finalized DrawData exist; independent RHI presentation does not require a UI frame.
+Native Present records optional ImGui drawing from its explicit sealed terminal payload when a window exists; it does not query live Main DrawData.
+Independent RHI presentation does not require a UI frame.
 Packet decoding, readback and frame scheduling remain existing facade orchestration. RenderGraph and immediate recording continue to share
 `D3DCommandBuffer`, state tracking and the same submission path. Native FSR/Streamline and other SDK integrations retain backend escape hatches
 for native device/list and external state/fence handoff; native callbacks must preserve explicit resource access, state and lifetime contracts.
@@ -233,10 +234,20 @@ the Context producer owner that covers CPU index preparation before native recor
 that producer into the final native list; canceled packets release unexecuted ownership. Retirement is conservative and
 never scans the whole heap per draw. Application payloads must refresh explicitly released indices when changing versions.
 
-Legacy ImGui texture getters require an open main-thread UI frame and capture the exact native resource version.
-Render adopts reservations/resources into its primary command. The secondary-window backend executes private queues
-and waits its own Fence before returning; a separate submitted-and-waited state preparation publishes captured texture
-read states before those windows execute. No thread-local implicit command owner is used.
+Legacy ImGui texture getters require an open Main UI preparation and capture the exact native resource version. After ImGui::Render,
+ImGuiRenderer seals copied vertex/index/command buffers in standard containers, scalar draw metadata, an owned viewport description, a moved descriptor
+recording token and an opaque backend snapshot. ImVector headers only borrow those arrays and detach before destruction, so backend payload release
+never calls ImGui's global allocation-debug hooks. Borrowed viewport user data is cleared before its descriptor is destroyed. Present owns this payload; a later Begin cancels only its own untransferred preparation.
+
+The owned ImGuiBackendAdapter TU includes the unchanged vendor DX12 renderer exactly once. A scoped captured IO view supplies only its captured
+backend data/context identity, without changing the global ImGui context. PSO/root signature/font/descriptor heap and native IB/VB owners are retained
+to the actual submission fence. The vendor two-slot upload ring waits each slot's own previous fence before mapped overwrite. A recorded unsubmitted
+snapshot remains outstanding; safe cancellation or its actual post-submit callback releases that count. Device/font mutation rejects open production
+and outstanding snapshots, then drains CPU/GPU at the rare mutation boundary. Ready NewFrame does not drain.
+
+Custom draw callbacks use the Main terminal compatibility path; their opaque user data follows the existing contract through Seal/consumption.
+ResetRenderState stays asynchronous. Secondary windows retain the single-thread-only policy: their private queues wait their own Fence before return,
+and submitted-and-waited state preparation publishes captured texture read states before those windows execute. No implicit command owner is used.
 
 ## Debug validation probes
 
@@ -467,8 +478,15 @@ boundary. Retirement advances generation and permits slot reuse while the detach
 submission fence completes. Collection handles nonmonotonic fences; an unsubmitted/device-removal sentinel is not completion. Resource destruction
 runs outside registry locks and the quiescent writer gate. `PublishPendingAdds/Sync` are compatibility-only quiescent operations with finished producers,
 not concurrent publication APIs. Inventory borrows entries under ReadScope, releases the registry snapshot lock, then locks each resource's metadata.
-Async retirement stays at Main's joined RenderPipeline boundary. Single-thread offscreen EndFrame retires only after RunSync returns and its complete
-ReadScope has exited. Ordinary offscreen terminal admission does not force a prefix Flush; explicit immediate/rare update drains remain separate.
+Normal maintenance remains Main-owned and uses TryRetireAndCollect: busy readers skip the attempt without changing retirement lists. Admissions wait/retry
+only while a normal collection gate is held; strict teardown mutation still rejects illegal readers. Gate release/notification precedes owner destructors.
+Stats separate attempts/skips, pending releases/retirements, logical bytes and maintenance-attempt age. At 120 consecutive skips with a retirement backlog,
+one logged CPU prefix drain retries; readers that still cannot quiesce fail explicitly. No per-frame GPU idle is added.
+
+Recorded typed commands and asynchronous resource-create packets retain exact wrapper owners before enqueue. Handle generation therefore cannot retire
+between caller Ref release and later recording. Explicit destroy packets are rejected without a drained owner transaction; normal last-Ref release still
+retires through terminal actual-fence callbacks. Single-thread offscreen collection runs only after RunSync and its ReadScope exit. Ordinary offscreen
+terminal admission does not force a prefix Flush; explicit immediate/rare update drains remain separate.
 
 Creation readiness uses a single atomic fence: 0 is ready, the pending sentinel is not. `BeginCreation/CompleteCreation(revision, fence)` prevent an old
 submission callback from replacing newer pending creation. Upload/name/native inventory access shares the resource metadata lock; public Texture

@@ -520,6 +520,12 @@ RG pool handles may remain held across frames. Returning a live handle requires 
 available only after that release ticket completes on CPU and GPU. Each manager lease carries a nonzero identity, so an old handle copy cannot return a
 new lease after the same resource pointer is reused. Main performs pool maintenance; Worker cleanup requests it without mutating the pool.
 
+The separate legacy RenderTexturePool issues globally unique opaque lease IDs rather than physical Object IDs. Frame-owned leases retire only at
+that ticket's CPU completion and actual terminal fence. Standalone terminal admission seals an explicit lease list, so later acquisitions are untouched.
+Release requests and safe cancellation do not prove retirement. A started submit without its callback fence remains pending/pinned; stale lease returns
+cannot free a later lease of the same physical texture. Persistent registrations use a separate Object-ID index. Main periodically deletes only completed,
+inactive allocations, with Ref destruction outside the pool lock. No global unused-RT sweep or latest-CPU-fence inference authorizes reuse.
+
 
 
 `RenderingData.h` declares `RenderFrameContext`, `SceneRenderData`, `RenderViewContext`, `RenderGraphResources` and their composed

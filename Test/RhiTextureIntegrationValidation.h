@@ -278,7 +278,10 @@ namespace Ailu::Tests
         TextureDesc lease_desc(17, 7, ERenderTargetFormat::kDefault);
         lease_desc._format = EALGFormat::kALGFormatB8G8R8A8_UNORM_SRGB;
         auto lease = RenderTexture::GetTempRT(lease_desc, "TEX integration sRGB lease");
-        require(g_pRenderTexturePool->Get(lease)->sRGB(), "RenderTexture must derive BGRA sRGB state from resolved format metadata");
+        auto *original_lease_texture = g_pRenderTexturePool->Get(lease);
+        const auto original_lease_registry = original_lease_texture->Handle();
+        auto *original_lease_native = original_lease_texture->NativeResource().As<ID3D12Resource>();
+        require(original_lease_texture->sRGB(), "RenderTexture must derive BGRA sRGB state from resolved format metadata");
         RenderTexture::ReleaseTempRT(lease);
         context.EndFrame();
         context.WaitForGpu();
@@ -291,7 +294,11 @@ namespace Ailu::Tests
         const auto reused_lease = RenderTexture::GetTempRT(lease_desc, "TEX integration refreshed lease");
         auto *leased = g_pRenderTexturePool->Get(reused_lease);
         const auto attachment = leased->GetAttachmentDesc();
-        require(reused_lease._id == lease._id, "Pass/name/readability/authoring flags changed a completed physical texture pool key");
+        require(leased == original_lease_texture && leased->Handle() == original_lease_registry &&
+                    leased->NativeResource().As<ID3D12Resource>() == original_lease_native,
+                "Pass/name/readability/authoring flags changed a completed physical texture pool allocation");
+        require(reused_lease._id != lease._id && g_pRenderTexturePool->Get(lease) == nullptr,
+                "Physical texture reuse retained a stale temporary lease identity");
         require(leased->sRGB() && leased->Readble(), "Reused lease did not refresh readability or resolved sRGB state");
         require(attachment._load == lease_desc._load && attachment._store == lease_desc._store &&
                 attachment._clear_color == lease_desc._clear_color && attachment._clear_depth == lease_desc._clear_depth,

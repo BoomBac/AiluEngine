@@ -1,6 +1,6 @@
 # M3 — Shared State, Deferred Ownership & Retirement
 
-Status: LOCKED · Prerequisite: M2 PASSED · CPU submission capacity = 1
+Status: PASSED (scoped source/runtime/image acceptance; see m3-validation.md) · Prerequisite: M2 PASSED · CPU submission capacity = 1
 
 ## Purpose / Scope
 
@@ -108,13 +108,22 @@ SwapChain wrapper uses current native resource/RTV index at backend execution. A
 
 ## Validation / Acceptance Criteria
 
-- [ ] Registry reader/retire stress with asynchronous reader and publication: Try skips safely; admitted reader during normal mutation waits/retries, no spurious throw/deadlock; queued owner not retired; after drain backlog falls, no invalid resolve/generation mismatch. Teardown strict checks preserved.
-- [ ] Legacy RT N cleanup cannot release N+1 lease; stale release rejected, submitted fence exact, cancellation doesn't reuse uncertain work; transient/descriptor memory plateaus. No global fence inference.
-- [ ] ImGui snapshot + vendor access audit proven safe or explicit compatibility gate proven; editor rendering and descriptors correct under delay, native validation clean. Unsupported callbacks/features reported, not silently disabled.
-- [ ] Deferred callback audit complete: every crossing raw reference has captured owner/version or proven boundary; `SceneMgr` destructive release and shader/resize/capture mode paths explicitly classified. All ordinary rendering paths avoid unnecessary new drains.
-- [ ] Fixed camera temporal effects, multi-window, offscreen/UI-only, resize/minimize/restore, capture, play/stop, scene switch, resource hot reload, immediate commands and SDK paths available in checkout pass smoke/regression; unavailable functionality noted as blocker or explicitly approved scope limitation.
-- [ ] Existing capacity=1 behavior preserved; no changed queue order or broad duplicate renderer/resources. M3 PASSED only after evidence and no unresolved unsafe ownership boundary for M5 scope.
+- [x] Registry reader/retire stress with asynchronous reader and publication: Try skips safely; admitted reader during normal mutation waits/retries, no spurious throw/deadlock; queued owner not retired; after drain backlog falls, no invalid resolve/generation mismatch. Teardown strict checks preserved.
+- [x] Legacy RT N cleanup cannot release N+1 lease; stale release rejected, submitted fence exact, cancellation doesn't reuse uncertain work; transient/descriptor memory plateaus. No global fence inference.
+- [x] ImGui snapshot + vendor access audit proven safe or explicit compatibility gate proven; editor rendering and descriptors correct under delay, native validation clean. Unsupported callbacks/features reported, not silently disabled.
+- [x] Deferred callback audit complete: every crossing raw reference has captured owner/version or proven boundary; `SceneMgr` destructive release and shader/resize/capture mode paths explicitly classified. All ordinary rendering paths avoid unnecessary new drains.
+- [x] Fixed camera temporal effects, multi-window, offscreen/UI-only, resize/minimize/restore, capture, play/stop, scene switch, resource hot reload, immediate commands and SDK paths available in checkout pass smoke/regression; unavailable functionality noted as blocker or explicitly approved scope limitation.
+- [x] Existing capacity=1 behavior preserved; no changed queue order or broad duplicate renderer/resources. M3 PASSED only after evidence and no unresolved unsafe ownership boundary for M5 scope.
 
 ## Progress / Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 
 Use progress.md, attach audit matrix, ownership/fence examples, vendor findings and exact fallback conditions. Record intentional conservative drains; M4 locked until PASSED. No capacity=2 yet.
+
+
+## Acceptance Outcome
+
+M3 PASSED at capacity1. ART/M3-FINAL-ANALYSIS.json, m3-validation.md and visual-m3-02/analysis-streaming/VISUAL-REVIEW.json record exact cohort
+identities, actual SDK execution and scoped temporal review. Parent application/native evidence is retained only for unchanged paths after the final
+primary-window restore event fix; that changed path is directly verified with final runtime SDK/window/scene/capture gates. Warnings, short-window
+DDGI variation, no strict stochastic equivalence, unverified PIX event replay and the public-API Trim fixture limitation remain explicit. No performance
+gain or actual two-frame CPU overlap is claimed. M4 is unlocked; capacity stays1 until its own acceptance and M5 implementation.

@@ -1,5 +1,6 @@
 #pragma once
 #include "Render/RenderFrameTicket.h"
+#include "Render/Texture.h"
 #include <atomic>
 #include <stdexcept>
 
@@ -9,6 +10,7 @@ namespace Ailu::Render
     struct FrameSubmissionCompletion
     {
         explicit FrameSubmissionCompletion(FrameTicket ticket) : _ticket(ticket) {}
+        AILU_API ~FrameSubmissionCompletion();
         void PublishSubmittedFence(u64 fence)
         {
             if (fence == 0u || fence == ~u64(0))
@@ -19,5 +21,7 @@ namespace Ailu::Render
         }
         const FrameTicket _ticket;
         std::atomic<u64> _submitted_fence{0u};
+        Vector<RTHandle> _standalone_rts;
+        std::atomic<bool> _cpu_completed{false};
     };
 }

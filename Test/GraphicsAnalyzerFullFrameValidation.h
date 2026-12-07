@@ -186,7 +186,9 @@ namespace Ailu::Tests
                 { GraphicsAnalyzerVolumeDetail::Upload(*command, *volume, GraphicsAnalyzerVolumeDetail::kFormats[0], phase, false); });
             graph.AddPass("Full-frame internal observer", RDG::PassDesc{RDG::EPassType::kCompute, true}, [&](RDG::RenderGraphBuilder &builder)
             { builder.Read(handle); }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
-            RequirePool(graph.Execute(context, RenderPassContext{}), "Full-frame automatic 3D graph failed");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(graph.Execute(context, pass_context), "Full-frame automatic 3D graph failed");
             graph.EndFrame();
         }
         EndFrame(false);
@@ -253,7 +255,9 @@ namespace Ailu::Tests
             graph.AddPass("Full-frame after internal overwrite", RDG::PassDesc{}, [&](RDG::RenderGraphBuilder &builder)
             { builder.Read(texture); }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
             graph.AddVertexBufferReads({producer_token});
-            RequirePool(graph.Execute(context, RenderPassContext{}), "Full-frame reordered alias graph failed");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(graph.Execute(context, pass_context), "Full-frame reordered alias graph failed");
             graph.EndFrame();
         }
         EndFrame(false);
@@ -293,7 +297,9 @@ namespace Ailu::Tests
             graph.AddPass("Full-frame image-count limit", RDG::PassDesc{}, [&](RDG::RenderGraphBuilder &builder)
             { texture = builder.Write(texture, Render::EResourceUsage::kWriteRTV); },
                 [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
-            RequirePool(graph.Execute(context, RenderPassContext{}), "Full-frame image-count fixture failed to compile");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(graph.Execute(context, pass_context), "Full-frame image-count fixture failed to compile");
             graph.EndFrame();
         }
         EndFrame(false);

@@ -158,7 +158,7 @@ namespace Ailu::Render
             CommandPool::Get().DeAlloc(c);
         _cmds.clear();
         for (auto handle : _params._released_temp_rts)
-            RenderTexture::ReleaseTempRT(handle);
+            g_pRenderTexturePool->CancelUnsubmittedRT(handle);
         _params._released_temp_rts.clear();
         _params._backend_payload.reset();
     }
@@ -294,7 +294,7 @@ namespace Ailu::Render
             if (is_end_frame && admitted._params._frame_completion)
             {
                 const auto &ticket = admitted._params._frame_completion->_ticket;
-                if (!ticket.IsValid() || (_wake_state->_frame_ticket.IsValid() && _wake_state->_frame_ticket != ticket))
+                if (_wake_state->_frame_ticket.IsValid() && _wake_state->_frame_ticket != ticket)
                     throw std::logic_error("Terminal does not match the acquired frame slot");
                 _wake_state->_frame_ticket = ticket;
                 _wake_state->_frame_completion = admitted._params._frame_completion;
@@ -312,6 +312,7 @@ namespace Ailu::Render
             if (is_end_frame)
             {
                 _wake_state->_terminal_sequence = sequence;
+                _wake_state->_terminal_requires_owner = _wake_state->_ingress_queue.back()._params._requires_owner_thread;
                 if (!_wake_state->_explicit_frame)
                     SetFirstTimestampNs(_frame_seal_ns, now_ns);
             }
@@ -377,6 +378,7 @@ namespace Ailu::Render
             _wake_state->_uses_frame_protocol = true;
             _wake_state->_sealed = false;
             _wake_state->_terminal_completed = false;
+            _wake_state->_terminal_requires_owner = false;
             _wake_state->_waiting_for_seal = false;
             _wake_state->_terminal_sequence = 0u;
             _wake_state->_is_stop = false;
@@ -394,7 +396,24 @@ namespace Ailu::Render
 
     void GpuCommandWorker::SealFrame()
     {
-        if (!IsOwnerThread() || _pause_depth != 0u)
+        bool owner_terminal = false;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            owner_terminal = _wake_state->_terminal_requires_owner && _worker_thread != nullptr;
+        }
+        if (owner_terminal)
+            Pause();
+        struct OwnerTerminalGuard
+        {
+            GpuCommandWorker &_worker;
+            bool _paused;
+            ~OwnerTerminalGuard()
+            {
+                if (_paused)
+                    _worker.Resume();
+            }
+        } owner_guard{*this, owner_terminal};
+        if (!IsOwnerThread() || (_pause_depth != 0u && !owner_terminal))
             throw std::logic_error("Frame Seal requires the unpaused main owner");
         {
             std::lock_guard lock(_wake_state->_mutex);
@@ -411,8 +430,10 @@ namespace Ailu::Render
         }
         PROFILE_BLOCK_CPU(std::format("Frame_{}_Seal", _wake_state->_frame_id));
         _wake_state->_cv.notify_all();
-        if (_worker_thread == nullptr)
+        if (_worker_thread == nullptr || owner_terminal)
             RunSync();
+        if (owner_terminal)
+            _ctx->NotifyWorkerFrameComplete();
     }
 
     void GpuCommandWorker::WaitForFrame()
@@ -446,6 +467,18 @@ namespace Ailu::Render
         }
         // PumpFrame has returned: jobs, group owners, cleanup and registry read scopes are gone.
         // Never enter a slot lock while holding the worker protocol lock.
+        if (completion)
+        {
+            const u64 fence = completion->_submitted_fence.load(std::memory_order_acquire);
+            if (fence == 0u || fence == ~u64(0))
+                throw std::logic_error("CPU completion requires its actual terminal submission fence");
+            if (g_pRenderTexturePool != nullptr)
+            {
+                if (ticket.IsValid())
+                    g_pRenderTexturePool->RetireFrameRTs(ticket, fence);
+                g_pRenderTexturePool->RetireStandaloneRTs(completion->_standalone_rts, fence);
+            }
+        }
         if (ticket.IsValid())
         {
             if (!completion || completion->_ticket != ticket)
@@ -458,6 +491,8 @@ namespace Ailu::Render
             PROFILE_BLOCK_CPU(std::format("Frame_{}_Slot_{}_Epoch_{}_FinalFence_{}", ticket._frame_id, ticket._slot_index,
                                           ticket._slot_epoch, submitted_fence));
         }
+        if (completion)
+            completion->_cpu_completed.store(true, std::memory_order_release);
         PROFILE_BLOCK_CPU(std::format("Frame_{}_CPUComplete", _wake_state->_frame_id));
         {
             std::lock_guard lock(_wake_state->_mutex);
@@ -645,11 +680,12 @@ namespace Ailu::Render
     {
         std::deque<CommandGroup> drained;
         FrameTicket aborted_ticket;
+        Ref<FrameSubmissionCompletion> aborted_completion;
         {
             std::lock_guard lock(_wake_state->_mutex);
             aborted_ticket = _wake_state->_frame_ticket;
             _wake_state->_frame_ticket = {};
-            _wake_state->_frame_completion.reset();
+            aborted_completion = std::move(_wake_state->_frame_completion);
             drained.swap(_wake_state->_ingress_queue);
             _current_queue_depth.store(0u, std::memory_order_release);
             _wake_state->_outstanding_groups = 0u;
@@ -670,7 +706,10 @@ namespace Ailu::Render
         {
             if (auto *manager = FrameResourceManager::TryGet())
                 manager->FailFrameResources(aborted_ticket);
+            if (g_pRenderTexturePool != nullptr)
+                g_pRenderTexturePool->FailFrameRTs(aborted_ticket);
         }
+        aborted_completion.reset();
         _frame_submission_count = 0u;
         ResetFrameTelemetryAnchors(false);
     }
@@ -1148,7 +1187,9 @@ namespace Ailu::Render
                     }
                 }
                 _ctx->OnWorkerBeginFrame(false, _wake_state->_frame_id);
+                const u64 frame_generation = _wake_state->_frame_generation;
                 bool completed = false;
+                bool completed_on_owner = false;
                 while (!_is_stop.load(std::memory_order_acquire))
                 {
                     if (_defer_until_seal)
@@ -1185,13 +1226,22 @@ namespace Ailu::Render
                         _wake_state->_cv.notify_all();
                         _wake_state->_cv.wait(lock, [&]() { return !_wake_state->_pause_requested || _wake_state->_is_stop; });
                         _wake_state->_paused = false;
+                        if (_wake_state->_completed_generation >= frame_generation)
+                        {
+                            completed = true;
+                            completed_on_owner = true;
+                            break;
+                        }
                     }
                 }
                 if (!completed)
                     break;
                 // All raw borrowers and the CPU pump have retired before waking the next frontend frame.
-                CompleteFrame();
-                _ctx->NotifyWorkerFrameComplete();
+                if (!completed_on_owner)
+                {
+                    CompleteFrame();
+                    _ctx->NotifyWorkerFrameComplete();
+                }
             }
         }
         catch (const std::exception &error)
@@ -1396,6 +1446,11 @@ namespace Ailu::Render
                     throw std::logic_error("Next-frame prelude cannot be flushed before its Begin");
                 through_sequence = std::min(through_sequence, _wake_state->_terminal_sequence - 1u);
             }
+            // Stop/abort retires canceled CPU ownership without claiming those sequences were executed.
+            // The pump lock excludes active local groups. An unsealed terminal beyond this fixed prefix may remain queued.
+            const bool prefix_empty = _wake_state->_ingress_queue.empty() || _wake_state->_ingress_queue.front()._sequence > through_sequence;
+            if (prefix_empty && through_sequence <= _last_acknowledged_sequence)
+                return;
         }
         if (through_sequence <= _last_completed_sequence)
             return;

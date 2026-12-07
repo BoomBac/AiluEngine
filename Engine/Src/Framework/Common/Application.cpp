@@ -103,11 +103,23 @@ namespace Ailu
             it.Deserialize(&g_engine_config, ar);
     }
 
+    void Application::QueueRenderConfigUpdate(std::function<void()> update)
+    {
+        if (!IsMainThread())
+            throw std::logic_error("Render configuration updates require the application Main owner");
+        if (!update)
+            throw std::invalid_argument("Render configuration update requires a callback");
+        _render_config_updates.push_back(std::move(update));
+    }
+
     void Application::ReloadEngineConfig()
     {
-        LoadEngineConfig();
-        RequestMultiThreadRendering(g_engine_config.isMultiThreadRender);
-        LOG_INFO(L"Reloaded engine config: {}", s_engine_config_path);
+        QueueRenderConfigUpdate([this]
+        {
+            LoadEngineConfig();
+            _pending_render_mode = g_engine_config.isMultiThreadRender ? 1 : 0;
+            LOG_INFO(L"Reloaded engine config: {}", s_engine_config_path);
+        });
     }
 
     void Application::RequestMultiThreadRendering(bool enabled)
@@ -634,8 +646,6 @@ namespace Ailu
     {
         if (_ui_only_mode)
         {
-            if (Render::g_pRenderTexturePool != nullptr)
-                Render::g_pRenderTexturePool->RelesaeUnusedRT();
             Render::FrameResourceManager::Get().FrameCleanup();
         }
         else if (auto *pipeline = Render::RenderPipeline::Instance())
@@ -746,9 +756,13 @@ namespace Ailu
     }
     bool Application::OnWindowResize(WindowResizeEvent &e)
     {
-        //if (_state == EApplicationState::EApplicationState_Pause)
-        //	_state = EApplicationState::EApplicationState_Running;
-        //LogMgr::Get().LogWarningFormat("Application state: {}", EApplicationState::ToString(_state));
+        if (_p_window != nullptr && e._window == _p_window.get() && e.GetWidth() > 0.0f && e.GetHeight() > 0.0f)
+        {
+            // Native restore may deliberately avoid activation, so resize must resume a minimized Main window without a focus event.
+            auto expected_state = EApplicationState::EApplicationState_Pause;
+            if (_state.compare_exchange_strong(expected_state, EApplicationState::EApplicationState_Running))
+                TimeMgr::Get().Reset();
+        }
         GraphicsContext::Get().ResizeSwapChain(e._handle,(u32)e.GetWidth(), (u32)e.GetHeight());
         LOG_INFO("Window resize: {}x{}", e.GetWidth(), e.GetHeight());
         _on_window_resize_delegate.Invoke(e._window,Vector2f{e.GetWidth(), e.GetHeight()});
@@ -997,7 +1011,7 @@ namespace Ailu
         const auto backbuffers = Render::RenderTexture::WindowBackBuffersSnapshot();
         if (backbuffers.empty())
             return;
-        Render::GpuResourceRegistry::Get().RetireAndCollect(Render::GraphicsContext::Get().GetFenceValueGPU());
+        Render::GraphicsContext::Get().CollectDeferredGpuResources();
         auto &context = Render::GraphicsContext::Get();
         const u64 frame_id = context.ReserveSubmissionFrame();
         Render::FrameResourceManager::Get().NewFrame(frame_id);
@@ -1218,6 +1232,24 @@ namespace Ailu
 
         if (g_pGfxContext != nullptr && g_pGfxContext->IsSubmissionFrameOpen())
             g_pGfxContext->SealSubmissionFrame();
+
+        if (!_render_config_updates.empty() &&
+            (g_pGfxContext == nullptr || g_pGfxContext->TryWaitForDestructiveRenderBoundary("render configuration update")))
+        {
+            const auto apply_updates = [this]
+            {
+                auto updates = std::exchange(_render_config_updates, {});
+                for (auto &update : updates)
+                    update();
+            };
+            if (g_pGfxContext != nullptr)
+            {
+                auto pause = g_pGfxContext->PauseSubmission();
+                apply_updates();
+            }
+            else
+                apply_updates();
+        }
 
         if (_pending_render_mode >= 0)
         {

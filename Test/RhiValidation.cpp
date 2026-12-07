@@ -11,6 +11,11 @@
 #include "Render/RenderingData.h"
 #include "Render/Shader.h"
 #include "RhiDescriptorValidation.h"
+#include "RhiLegacyRTLeaseValidation.h"
+#include "RhiSceneSubmissionBoundaryValidation.h"
+#include "RhiRenderConfigBoundaryValidation.h"
+#include "RhiImguiFramePayloadValidation.h"
+#include "RhiQueuedResourceOwnerValidation.h"
 #include "RhiBindlessLifetimeValidation.h"
 #include "RhiDescriptorWorkerValidation.h"
 #include "RhiDescriptorImguiValidation.h"
@@ -134,7 +139,8 @@ namespace
                 throw std::runtime_error("Unknown option");
         }
         Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" ||
-                        options._case == L"FRAME-SLOT" || options._case == L"BASE-01" ||
+                        options._case == L"FRAME-SLOT" || options._case == L"RT-LEASE" || options._case == L"SCENE-BOUNDARY" ||
+                        options._case == L"IMGUI-PAYLOAD" || options._case == L"QUEUED-OWNERS" || options._case == L"BASE-01" ||
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
                         options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
@@ -413,7 +419,18 @@ int wmain(int argc, wchar_t **argv)
                 native.GetDevice(), native.DebugMessagePreservation(), ValidationLog::OnMessage, &validation);
         callback_registered = message_capture->UsesCallback();
         message_transport = message_capture->Transport();
-        if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
+        if (options._case == L"RT-LEASE")
+            Tests::RunLegacyRTLeaseValidation(options._output);
+        else if (options._case == L"SCENE-BOUNDARY")
+        {
+            Tests::RunSceneSubmissionBoundaryValidation(app, options._output);
+            Tests::RunRenderConfigBoundaryValidation(app, options._output);
+        }
+        else if (options._case == L"IMGUI-PAYLOAD")
+            Tests::RunImguiFramePayloadValidation(app, options._output);
+        else if (options._case == L"QUEUED-OWNERS")
+            Tests::RunQueuedResourceOwnerValidation(app, options._output);
+        else if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
         else if (options._case == L"GRAPHICS-CAPTURE") Tests::RunGraphicsAnalyzerCaptureValidation(options._output);
         else if (options._case == L"CAPTURED-TEXTURE") Tests::RunCapturedTextureNativeValidation(options._output);
         else if (options._case == L"GRAPHICS-FULL-FRAME") Tests::RunGraphicsAnalyzerFullFrameValidation(options._output);
