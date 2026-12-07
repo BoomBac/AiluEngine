@@ -108,7 +108,7 @@ namespace Ailu::RHI::DX12
                 if (context.HasProducingFrame() && context.GetProducingFrameId() != ticket._frame_id)
                     throw std::logic_error("Terminal frame identity differs from the acquired slot");
                 manager->CloseFrontendUploadPhase();
-                if (!context.IsSubmissionFrameOpen())
+                if (!context.IsSubmissionFrameAdmitted(ticket._frame_id))
                     manager->SealFrameResources(ticket);
             }
             if (g_pRenderTexturePool != nullptr)
@@ -867,7 +867,7 @@ namespace Ailu::RHI::DX12
         AL_ASSERT(Application::IsMainThread());
         // 资产预览/初始化使用即时录制，也可能带有尚未发布的临时 RT。
         FlushPendingCommands();
-        if (!IsSubmissionFrameOpen())
+        if (!HasOutstandingSubmissionFrames())
             CollectDeferredGpuResources();
     }
 
@@ -1574,7 +1574,7 @@ namespace Ailu::RHI::DX12
         FrameResourceManager::Get().CloseFrontendUploadPhase();
         SubmitWorkerCommands(std::move(cmds), std::move(params));
         RunWorkerSyncIfSingleThread();
-        if (!IsWorkerMultiThreadRendering() && !IsSubmissionFrameOpen())
+        if (!IsWorkerMultiThreadRendering() && !HasOutstandingSubmissionFrames())
             CollectDeferredGpuResources();
         if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }

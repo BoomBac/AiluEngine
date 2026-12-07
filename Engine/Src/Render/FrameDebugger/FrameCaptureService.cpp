@@ -19,13 +19,14 @@ bool DrainCaptureRecorders()
         return true;
     if (!context->IsFrontendOwnerThread())
         return false;
-    if (context->IsSubmissionFrameOpen())
+    if (context->HasProducingFrame())
     {
-        // Waiting on an unsealed producer cannot establish completion and can wait on the caller itself.
-        if (!context->IsSubmissionFrameSealed())
+        const u64 frame_id = context->GetProducingFrameId();
+        // A reserved identity is not admitted yet. An admitted unsealed producer must defer rather than wait for its own Seal.
+        if (context->IsSubmissionFrameAdmitted(frame_id) && !context->IsSubmissionFrameSealed(frame_id))
             return false;
-        context->WaitForSubmissionFrame();
     }
+    context->DrainSubmissionFrames();
     // BeginFrame runs after Reserve but before Begin. The reserved frontend identity does not own backend borrowers yet.
     // Prefix drain also joins standalone capture writers; it neither seals the new frame nor waits for GPU idle.
     context->FlushPendingCommands();

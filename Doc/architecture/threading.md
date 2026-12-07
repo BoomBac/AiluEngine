@@ -263,23 +263,34 @@ frame slot reuse
 
 “CPU 逻辑已经不再使用”不等于“render thread/GPU 已经不再使用”。
 
-`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains share the same PumpFrame and ordered ingress sequence.
-The current source implements Begin/Seal/CPU Complete per frame generation. Begin opens consumption after Main has selected a safe frame slot;
-ordinary groups stream while Main produces, but a Present/EndFrame terminal may execute only after Main seals the frame. `WaitForSubmissionFrame`
-waits the captured generation; CPU Complete does not imply GPU completion. Direct context users without explicit Begin retain the legacy terminal path.
+`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains share one ordered ingress and PumpFrame. Worker owns its
+CV predicates and frame outcomes; Application no longer counts normal completions with finished booleans. Two stable CPU records are separate from
+the three GPU lifetime slots. Production CPU capacity remains one; capacity two is restricted to running, nondeferred async protocol diagnostics.
 
-`FlushPendingCommands` remains owner-thread only. During an active async frame, immediate work pauses at an admitted sequence: Worker drains the
-prefix, joins recording, exits its pump and Registry ReadScope, then acknowledges Main ownership. Main may perform the immediate operation while
-Worker is paused; resume admits later sequences. If terminal is already queued, pause stops before it. A sealed frame must complete before exclusive
-mutation. Foreign-thread/reentrant operations are rejected; this is not a blocking API for arbitrary JobSystem jobs. Stop/failure wakes waiters,
-and cleanup joins dispatched jobs before releasing captured state.
+Main reserves CPU credit before NewFrame/setup. Reservation is not consumable; Begin binds the exact source ID/ticket and adopts only owned unbound
+resource-upload packets. Worker consumes the oldest admitted frame only. Ordinary work streams before Seal; one Present/EndFrame terminal waits for
+that frame's Seal. CPU credit returns after terminal processing, jobs/readers/owners, actual-fence retirement and M2 CPU publication finish.
 
-Ingress credits cover queued groups, Worker-local groups, accumulating batches and ready-but-blocked recording batches. Current source constants are
-256 active-frame groups with 128 low-watermark, and 4096 prelude groups. Main may block only at a safe owner-thread admission point; background and
-JobSystem producers fail explicitly at capacity and must defer/retry. Terminal and control notifications bypass ordinary admission. Native command
-lists have a separate bound of 128 outstanding lists; throttling waits on actual GPU completion outside ingress/resource locks.
-M3 runtime validation covers these limits and handoff rules with controlled CPU jobs, real DX12/GBV gates and native pool exhaustion;
-the evidence and remaining performance gate are recorded in the Streaming Render Submission ExecPlan.
+WaitForSubmissionFrame(id) is thread-safe and checks that exact admitted outcome. Old success survives a later failure; skipped, canceled and failed
+IDs never become success through a completed watermark. Sparse POD outcome ranges preserve gaps caused by standalone allocation epochs.
+DrainSubmissionFrames captures a finite begun set, excludes unbegun reservations and rejects unsealed targets. Neither operation implies GPU completion.
+Direct context users retain a separate legacy terminal lifecycle; compatibility no-argument waits prioritize that selected lifecycle over old normal success.
+
+FlushPendingCommands and scoped pauses require the nonreentrant Main owner. They capture a fixed admitted sequence, complete older sealed heads,
+join recording, and release pump/Registry readers before acknowledging ownership. An unsealed current terminal is left untouched; a requested future
+suffix beyond it is rejected until Seal. Nested pause does not expand the cutoff. Main may perform approved immediate work while paused; foreign
+queued producers defer/retry and Resume releases later sequences. Owner-only terminal callbacks obtain this boundary before Seal and execute on Main.
+
+Ingress credits include queued, Worker-local, accumulating and ready-but-blocked groups. Ordinary credit is bounded per frame at 256 with low-watermark
+128; total Prelude credit is 4096 including adopted packets. A frame has one bypass terminal. Main blocks only where Worker can progress; synchronous,
+deferred and paused cases use the existing owner prefix pump or reject rather than waiting on their own Seal. Recording still uses at most six batches,
+eight groups per batch, target cost 1024 and a 200 us coalescing deadline. Native command lists retain their separate 128-list actual-fence throttle.
+
+Stop advances cancellation epoch, wakes all waiter kinds, joins recording/consumer completion, detaches queued work and destroys owners outside the
+protocol mutex. Errors are sticky until an explicit lifecycle reset. Error delivery can precede cancellation cleanup; it is not a resource-release join.
+Normal mode changes drain sealed frames and legal resource Prelude before Stop. If that boundary fails, Application disables the mode, Stop/joins and
+rethrows; it never reports successful recovery by clearing an error in Begin. Stop restores synchronous capacity one. Shutdown completes its normal
+Application teardown before rethrowing a captured boundary failure. Gate evidence remains in the inter-frame-render-pipeline ExecPlan.
 
 `GpuResourceRegistry` uses stable 256-slot pages behind a fixed 4096-entry atomic directory; new pages/initialized slots publish with release/acquire,
 and Resolve takes no global lock. Add is staged; a producer explicitly publishes its completed wrapper before admitting dependent commands.

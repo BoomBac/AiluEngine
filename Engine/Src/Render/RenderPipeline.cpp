@@ -169,19 +169,24 @@ namespace Ailu::Render
 
     void RenderPipeline::Render()
     {
-        if (Application::Get()._is_multi_thread_rendering.load())
-        {
-            if (GraphicsContext::Get().IsSubmissionFrameOpen())
-                Application::Get().WaitForRender();
-            SetRenderThreadFramePending(false);
-            SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
-        }
-        else
-            SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
+        SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
+
         // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
         GraphicsContext::Get().ProcessPendingShaderUpdates();
         GraphicsContext::Get().CollectDeferredGpuResources();
-        const u64 frame_index = GraphicsContext::Get().ReserveSubmissionFrame();
+        auto &context = GraphicsContext::Get();
+        const u64 frame_index = context.ReserveSubmissionFrame();
+        struct FrameReservationGuard
+        {
+            GraphicsContext &_context;
+            u64 _frame_id;
+            bool _begun = false;
+            ~FrameReservationGuard()
+            {
+                if (!_begun)
+                    _context.CancelSubmissionFrameReservation(_frame_id);
+            }
+        } reservation_guard{context, frame_index};
         const u64 logic_frame_index = Application::Get().GetFrameCount();
 #if AILU_ENABLE_FRAME_DEBUGGER
         FrameDebugger::FrameCaptureService::BeginFrame(frame_index);
@@ -195,7 +200,8 @@ namespace Ailu::Render
         _frame_res_manager->NewFrame(frame_index);
         GraphicsContext::Get().BindSubmissionFrameResource(nullptr);
         Setup();
-        GraphicsContext::Get().BeginSubmissionFrame(frame_index);
+        context.BeginSubmissionFrame(frame_index);
+        reservation_guard._begun = true;
         for (auto *camera : _cameras)
             if (camera != nullptr)
             {

@@ -100,7 +100,7 @@ Use actual `git status`, repository build docs, tests and automation commands in
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries / Validation
 
-See [progress.md](progress.md), the single mutable source of execution state. Each milestone file is authoritative only for that milestone. M1–M3 PASSED with scoped evidence recorded in progress.md. M4 is next at capacity1; M5 remains locked.
+See [progress.md](progress.md), the single mutable source of execution state. Each milestone file is authoritative only for that milestone. M1–M4 PASSED with scoped evidence recorded in progress.md and m4-validation.md. Real capacity remains1; M5 is next.
 
 ## Global implementation rules
 

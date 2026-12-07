@@ -22,6 +22,7 @@
 #include "Ext/imgui/imgui.h"
 #endif
 #include <Render/CommandBuffer.h>
+#include <algorithm>
 
 namespace Ailu::Render
 {
@@ -210,9 +211,9 @@ namespace Ailu::Render
 
     u64 GraphicsContext::ReserveSubmissionFrame()
     {
-        if (HasProducingFrame() || _cmd_worker->IsFrameOpen())
-            throw std::logic_error("Previous render frame must be sealed and CPU complete before admission");
-        // Standalone rendering uses explicit allocation epochs too; later admitted frames cannot reuse those cache keys.
+        if (HasProducingFrame())
+            throw std::logic_error("A render frame is already being produced");
+        // Standalone allocation epochs share this identity domain, but CPU credit is acquired before any new slot/setup work.
         if (auto *manager = FrameResourceManager::TryGet())
         {
             const u64 allocation_frame_id = manager->GetActiveFrameId();
@@ -221,10 +222,52 @@ namespace Ailu::Render
         }
         if (_next_submission_frame_id == kInvalidRenderingFrameId)
             throw std::overflow_error("Render frame identity exhausted");
+        const u64 frame_id = _next_submission_frame_id;
+        _cmd_worker->ReserveFrame(frame_id);
+        _next_submission_frame_id = frame_id + 1u;
         _producing_frame = {};
-        _producing_frame._frame_index = _next_submission_frame_id++;
+        _producing_frame._frame_index = frame_id;
         _has_producing_frame = true;
-        return _producing_frame._frame_index;
+        return frame_id;
+    }
+
+    void GraphicsContext::CancelSubmissionFrameReservation(u64 frame_id) noexcept
+    {
+        if (!IsFrontendOwnerThread() || !_has_producing_frame || _producing_frame._frame_index != frame_id ||
+            _cmd_worker->IsFrameAdmitted(frame_id))
+            return;
+        _cmd_worker->CancelFrameReservation(frame_id);
+        // Preparation might already have submitted standalone native work; retain uncertain slot resources instead of inventing a safe zero fence.
+        if (auto *manager = FrameResourceManager::TryGet())
+        {
+            const auto ticket = manager->TryCaptureActiveProducingTicket();
+            if (ticket.IsValid() && ticket._frame_id == frame_id)
+            {
+                manager->FailFrameResources(ticket);
+                if (g_pRenderTexturePool != nullptr)
+                    g_pRenderTexturePool->FailFrameRTs(ticket);
+            }
+        }
+        _has_producing_frame = false;
+        _producing_frame = {};
+        RenderingStates::DiscardFrontendData();
+    }
+
+    void GraphicsContext::SetSubmissionFrameCapacity(u32 capacity)
+    {
+        if (HasProducingFrame())
+            throw std::logic_error("Frame capacity can change only outside frontend production");
+        _cmd_worker->SetFrameCapacity(capacity);
+    }
+
+    u32 GraphicsContext::SubmissionFrameCapacity() const
+    {
+        return _cmd_worker->FrameCapacity();
+    }
+
+    SubmissionProtocolSnapshot GraphicsContext::CaptureSubmissionProtocolSnapshot() const
+    {
+        return _cmd_worker->CaptureProtocolSnapshot();
     }
 
     void GraphicsContext::BindSubmissionFrameResource(FrameResource *frame_resource)
@@ -250,46 +293,97 @@ namespace Ailu::Render
         }
         else
         {
-            // Explicit standalone protocol callers may supply an ID, but cannot reuse an admitted or aborted ID.
+            // CPU/standalone callers may supply a source ID; they still reserve bounded credit before Begin.
             if (frame_id == kInvalidRenderingFrameId || frame_id < _next_submission_frame_id)
                 throw std::invalid_argument("Submission frame IDs must be valid and strictly increasing");
+            _cmd_worker->ReserveFrame(frame_id);
             _producing_frame = {};
             _producing_frame._frame_index = frame_id;
             _next_submission_frame_id = frame_id + 1u;
             _has_producing_frame = true;
         }
-        FrameTicket ticket;
-        if (auto *manager = FrameResourceManager::TryGet())
+        try
         {
-            ticket = manager->TryCaptureActiveProducingTicket();
-            if (ticket._frame_id != frame_id)
-                ticket = {};
+            FrameTicket ticket;
+            if (auto *manager = FrameResourceManager::TryGet())
+            {
+                ticket = manager->TryCaptureActiveProducingTicket();
+                if (ticket._frame_id != frame_id)
+                    ticket = {};
+            }
+            _cmd_worker->BeginFrame(frame_id, ticket);
         }
-        _cmd_worker->BeginFrame(frame_id, ticket);
+        catch (...)
+        {
+            CancelSubmissionFrameReservation(frame_id);
+            throw;
+        }
     }
 
     void GraphicsContext::SealSubmissionFrame()
     {
         const u64 frame_id = GetProducingFrameId();
+        const auto protocol = _cmd_worker->CaptureProtocolSnapshot();
+        const auto frame = std::find_if(protocol._frames.begin(), protocol._frames.end(), [frame_id](const auto &candidate)
+        {
+            return candidate._frame_id == frame_id && candidate._begun;
+        });
+        if (frame == protocol._frames.end() || frame->_sealed || frame->_terminal_sequence == 0u)
+            throw std::logic_error("Frame Seal requires its admitted producer and exactly one queued terminal");
+        if (auto *manager = FrameResourceManager::TryGet())
+        {
+            const auto ticket = manager->TryCaptureActiveProducingTicket();
+            if (ticket.IsValid() && ticket._frame_id == frame_id)
+                manager->SealFrameResources(ticket);
+        }
         try
         {
-            if (auto *manager = FrameResourceManager::TryGet())
-            {
-                const auto ticket = manager->TryCaptureActiveProducingTicket();
-                if (ticket.IsValid() && ticket._frame_id == frame_id)
-                    manager->SealFrameResources(ticket);
-            }
-            _cmd_worker->SealFrame();
+            _cmd_worker->SealFrame(frame_id);
             _last_submission_frame_id = frame_id;
         }
         catch (...)
         {
-            _has_producing_frame = false;
-            _producing_frame = {};
+            // A validation failure must not erase a live Main producer. Stop/failure teardown owns admitted-frame cancellation.
+            if (!_cmd_worker->HasProducingFrame())
+            {
+                _has_producing_frame = false;
+                _producing_frame = {};
+            }
             throw;
         }
         _has_producing_frame = false;
         _producing_frame = {};
+    }
+
+    void GraphicsContext::WaitForSubmissionFrame(u64 frame_id)
+    {
+        _cmd_worker->WaitForFrame(frame_id);
+    }
+
+    void GraphicsContext::DrainSubmissionFrames()
+    {
+        _cmd_worker->DrainFrames();
+    }
+
+    bool GraphicsContext::HasOutstandingSubmissionFrames() const
+    {
+        return _cmd_worker && _cmd_worker->HasOutstandingFrames();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameAdmitted(u64 frame_id) const
+    {
+        return _cmd_worker && _cmd_worker->IsFrameAdmitted(frame_id);
+    }
+
+    bool GraphicsContext::IsSubmissionFrameSealed(u64 frame_id) const
+    {
+        return _cmd_worker && _cmd_worker->IsFrameSealed(frame_id);
+    }
+
+    void GraphicsContext::NotifyLegacyWorkerFrame()
+    {
+        if (_cmd_worker)
+            _cmd_worker->NotifyLegacyFrame();
     }
 
     void GraphicsContext::WaitForSubmissionFrame()
@@ -302,12 +396,10 @@ namespace Ailu::Render
         if (!IsFrontendOwnerThread())
             throw std::logic_error("Destructive render boundaries require the Main owner");
         (void) reason;
-        if (HasProducingFrame() || (IsSubmissionFrameOpen() && !IsSubmissionFrameSealed()))
+        if (HasProducingFrame())
             return false;
-        if (IsSubmissionFrameOpen())
-            WaitForSubmissionFrame();
-        // Main cannot enqueue more commands until its mutation finishes. Prefix drain retires queued raw borrowers,
-        // including standalone commands; GPU owners remain retained independently to their actual fence.
+        DrainSubmissionFrames();
+        // No producer can extend this finite drain while Main mutates. Native owners remain independently retained to their actual fence.
         auto pause = PauseSubmission();
         return true;
     }
@@ -378,7 +470,7 @@ namespace Ailu::Render
 
     void GraphicsContext::RunWorkerSyncIfSingleThread()
     {
-        if (!IsWorkerMultiThreadRendering() && !_cmd_worker->HasExplicitFrame())
+        if (!IsWorkerMultiThreadRendering() && !HasProducingFrame() && !HasOutstandingSubmissionFrames())
             _cmd_worker->RunSync();
     }
 
@@ -438,22 +530,14 @@ namespace Ailu::Render
         return app != nullptr && app->State() == EApplicationState::EApplicationState_Exit;
     }
 
-    void GraphicsContext::WaitForWorkerFrameStart()
-    {
-        if (auto *app = Application::Instance())
-            app->WaitForMain();
-    }
-
     void GraphicsContext::NotifyWorkerWake()
     {
-        if (auto *app = Application::Instance())
-            app->NotifyRender();
+        NotifyLegacyWorkerFrame();
     }
 
     void GraphicsContext::NotifyWorkerFrameComplete()
     {
-        if (auto *app = Application::Instance(); app != nullptr && app->_is_multi_thread_rendering.load())
-            app->NotifyMain();
+        // Worker publishes exact outcomes and wakes its own CV; this virtual hook remains for backend/test observation only.
     }
 
     void GraphicsContext::OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id)

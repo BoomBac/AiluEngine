@@ -2,9 +2,10 @@
 
 ## Current Milestone
 
-M4 — Bounded Submission Protocol · NOT STARTED. M1–M3 PASSED. M3 source/document checkpoint is being recorded locally; read M4 only after that
-checkpoint. CPU capacity remains1; M5 stays locked. Checkout: `C:/Users/BoomBac/.codex/worktrees/inter-frame-render-pipeline/AiluEngine`, branch
-`codex/inter-frame-render-pipeline`; baseline local master `058eebf9` plus the user-authorized Begin/Seal prerequisite import.
+M4 — Bounded Submission Protocol · PASSED. M1–M4 are accepted within their recorded scope. M4 source checkpoint is being recorded; next is M5.
+Real rendering remains CPU capacity1; capacity2 has only run in isolated CPU mocks. Checkout:
+`C:/Users/BoomBac/.codex/worktrees/inter-frame-render-pipeline/AiluEngine`, branch `codex/inter-frame-render-pipeline`;
+baseline master `058eebf9` plus user-authorized Begin/Seal prerequisites. M3 checkpoint `2d64340d` remains the M4 source baseline.
 
 ## Progress
 
@@ -12,9 +13,9 @@ checkpoint. CPU capacity remains1; M5 stays locked. Checkout: `C:/Users/BoomBac/
 | --- | --- | --- |
 | M1 | PASSED | `743b71c8`; M1-FINAL-ANALYSIS.json, native identity gates and480-frame scoped temporal evidence. |
 | M2 | PASSED | `a81b09c0`; M2-FINAL-ANALYSIS.json,17-run cohort and actual post-submit failure gate. |
-| M3 | PASSED | M3-FINAL-ANALYSIS.json;19 native result records, CPU stresses, actual SDK/Shader/application/240-frame image gates. Local checkpoint follows. |
-| M4 | NOT STARTED | Read m4-bounded-submission.md next; keep capacity1. |
-| M5 | LOCKED | Requires M4 PASSED; capacity2/overlap and matched performance gates are not started. |
+| M3 | PASSED | M3-FINAL-ANALYSIS.json;19 native result records, CPU stresses, actual SDK/Shader/application/240-frame image gates. Local checkpoint `2d64340d`. |
+| M4 | PASSED | M4-FINAL-ANALYSIS.json; full normal/deferred Worker suites,17 mock protocol cases,10 native results/errors0, scoped five-application parity. |
+| M5 | NEXT / NOT STARTED | Enter after M4 checkpoint/diff review; real capacity2, overlap, performance, memory and latency gates remain. |
 
 ## Decision Log
 
@@ -68,13 +69,13 @@ adjacent m3-*.md files. Historical setup and intermediate failures are in `histo
 
 ## Blockers
 
-No unresolved M3 ownership/runtime blocker within the recorded scope. M4/M5 have not been accepted. Current own build/Editor/native processes exited;
+No unresolved M1–M4 blocker within the recorded scopes. M4 is PASSED; M5 has not started. Current own build/Editor/native processes exited;
 ScenePassBatching ordered window was explicitly RELEASED before final validation. If another window is requested, record true current process state.
 
 ## Next Step
 
-Record local M3 source checkpoint (excluding CMakePresets), then read m4-bounded-submission.md and inspect Worker/GraphicsContext/Application protocol.
-Implement/test bounded multi-frame-capable ownership at capacity1. Only M4 PASSED unlocks capacity2. Do not repeat unaffected passing gates.
+Record the reviewed M4 local source checkpoint, then read m5-enable-cross-frame.md and the performance-profiling skill. Implement the opt-in real
+capacity2 path and verify actual overlap with matched correctness/performance evidence. Do not infer throughput or latency from M4 mock tests.
 
 ## Known Follow-ups / Scope Limits
 
@@ -85,11 +86,29 @@ on owner contracts; inspected production callers use the proper local/joined/loc
 
 ## Outcomes
 
-M1–M3 complete within their documented scopes; current production behavior still capacity1 with previous-frame waits. All changes are local to the
-independent checkout; source checkpoint is being recorded. Main checkout/push/merge are untouched. Overall objective awaits M4 and M5.
+M1–M4 complete within their documented scopes; real production capacity remains1 through bounded reservation. All changes are local to the independent
+checkout; M4 source checkpoint is being recorded. Main checkout/push/merge are untouched. Overall objective awaits M5.
 
 ## Resume Protocol
 
 Read README, this file and current milestone only. Inspect git status, final evidence paths and recorded source hashes before assuming drift-free state.
 Resume the first incomplete step above; update current state before compaction. Mark stages PASSED only after scoped implementation/validation/diff
 review. Preserve old failures/limits; never infer GPU completion from CPU acknowledgment or enable capacity2 before M4 acceptance.
+
+## M4 Validation / Outcomes
+
+- `m4-validation.md` is the current M4 evidence index; `history-m4-validation.md` retains intermediate fixture/build failures.
+- Final default Debug build: build-m4-native-header-fix.log Exit0. Exact final Engine SHA256:
+  `e7e41ee9692a6d2087f88786b2f731e34b234e33486757ebafa16c54d2abfb0e`.
+- m4-core-worker-04: normal/deferred full suites PASS;17 new mock cases in normal, all six failure/Stop waiter/restart scenarios, old prefix/owner-terminal/
+  200-restart checks retained. M4 is mock-only capacity2; real default remains1.
+- m4-core-native-04 plus m4-core-native-flush-01:10 PASS results/errors0, complete callback/message transport. Includes1000 actual slot frames,
+  typed upload Prelude64-word oracle,28 normal/cubemap identity rows, GBV queued owners, ImGui/capture/resize, scene/asset and uncertain-submit gates.
+- M4-APPLICATION-ANALYSIS.json: five real applications normal exit; single/streaming120 ordered unique snapshots, static scene pixel-identical to M3,
+  Player138 logic frames/source0 and matching first PNG. This cohort uses parent runtime-m4. The sole later production delta is the mode-boundary
+  exception catch, proven by exact reconstructed parent source hash and final native command-mode-failure.json. Preserve this binary-scope distinction.
+- Failure notification precedes cancellation cleanup; test or Main teardown must use the actual abort/join boundary before asserting released owners.
+  Mode-boundary failure now disables Main mode, Stop/joins and rethrows. Production/API allowlists were kept strict while old fixtures migrated.
+- Architecture rendering/threading docs describe bounded records, exact waits, fixed-prefix pause and explicit lifecycle recovery. No merge/push or
+  default capacity change. Local CMakePresets remains excluded. Global memory, real overlap/performance/input latency and full temporal/SDK visual
+  certification are not M4 claims; M5 still needs its own evidence.

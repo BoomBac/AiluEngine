@@ -32,6 +32,7 @@ namespace Ailu
         struct GfxCommand;
         struct ImGuiFramePayload;
         struct SubmitParams;
+        struct SubmissionProtocolSnapshot;
         struct UploadParams;
         class AILU_API GraphicsContext
         {
@@ -98,6 +99,10 @@ namespace Ailu
             void FlushPendingCommands();
             // Main owner reserves the identity before setup; Begin retains the existing streaming admission boundary.
             u64 ReserveSubmissionFrame();
+            void CancelSubmissionFrameReservation(u64 frame_id) noexcept;
+            void SetSubmissionFrameCapacity(u32 capacity);
+            u32 SubmissionFrameCapacity() const;
+            SubmissionProtocolSnapshot CaptureSubmissionProtocolSnapshot() const;
             void BindSubmissionFrameResource(FrameResource *frame_resource);
             bool IsFrontendOwnerThread() const;
             bool HasProducingFrame() const;
@@ -106,10 +111,18 @@ namespace Ailu
             u64 LastSubmissionFrameId() const;
             void BeginSubmissionFrame(u64 frame_id);
             void SealSubmissionFrame();
+            void WaitForSubmissionFrame(u64 frame_id);
+            void DrainSubmissionFrames();
+            bool HasOutstandingSubmissionFrames() const;
+            bool IsSubmissionFrameAdmitted(u64 frame_id) const;
+            bool IsSubmissionFrameSealed(u64 frame_id) const;
+            void NotifyLegacyWorkerFrame();
+            // Compatibility only: captures the last admitted ID or pending legacy lifecycle at call entry.
             void WaitForSubmissionFrame();
             // Destructive Main mutations reject open frontend frames; sealed consumers drain on CPU only.
             bool TryWaitForDestructiveRenderBoundary(const char *reason);
             void CollectDeferredGpuResources();
+            // Compatibility queries for old diagnostics; normal callers use producer/outstanding/exact-ID semantics.
             bool IsSubmissionFrameOpen() const;
             bool HasSubmissionFrameProtocol() const;
             bool IsSubmissionFrameSealed() const;
@@ -182,7 +195,6 @@ namespace Ailu
             virtual bool IsWorkerGraphicsJobsEnabled() const;
             virtual bool IsWorkerMultiThreadRendering() const;
             virtual bool IsWorkerExitRequested() const;
-            virtual void WaitForWorkerFrameStart();
             virtual void NotifyWorkerWake();
             virtual void NotifyWorkerFrameComplete();
             virtual void OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id);

@@ -124,7 +124,7 @@ namespace Ailu
 
     void Application::RequestMultiThreadRendering(bool enabled)
     {
-        if (g_pGfxContext != nullptr && g_pGfxContext->IsSubmissionFrameOpen() && !g_pGfxContext->IsSubmissionFrameSealed())
+        if (g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame())
         {
             _pending_render_mode = enabled == _is_multi_thread_rendering.load() ? -1 : (enabled ? 1 : 0);
             return;
@@ -135,68 +135,43 @@ namespace Ailu
     void Application::SetMultiThreadRendering(bool enabled)
     {
         const bool old_enabled = _is_multi_thread_rendering.load();
-        const bool frame_open = g_pGfxContext != nullptr && g_pGfxContext->IsSubmissionFrameOpen();
-        if (old_enabled == enabled && (enabled || !frame_open))
+        const bool has_producer = g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame();
+        const bool has_outstanding = g_pGfxContext != nullptr && g_pGfxContext->HasOutstandingSubmissionFrames();
+        if (old_enabled == enabled && (enabled || (!has_producer && !has_outstanding)))
         {
             _pending_render_mode = -1;
             return;
         }
-
-        const bool aborting_frame = frame_open && !g_pGfxContext->IsSubmissionFrameSealed();
-        if (aborting_frame && enabled)
+        if (has_producer && enabled)
+            throw std::logic_error("Cannot start the render worker during frontend production; request a frame-boundary mode change");
+        if (g_pGfxContext != nullptr && !has_producer)
         {
-            throw std::logic_error("Cannot start the render worker during an unsealed frame; request a frame-boundary mode change");
-        }
-        if (frame_open && !aborting_frame)
-        {
-            g_pGfxContext->WaitForSubmissionFrame();
+            try
+            {
+                // Capture the finite admitted set before Stop; legal resource Prelude must not be silently canceled by a mode change.
+                g_pGfxContext->DrainSubmissionFrames();
+                g_pGfxContext->FlushPendingCommands();
+            }
+            catch (...)
+            {
+                // Preserve the boundary failure after joining; an enable request must not restart and wash away sticky failure.
+                _pending_render_mode = -1;
+                _is_multi_thread_rendering.store(false);
+                g_pGfxContext->SetMultiThreadRendering(false);
+                throw;
+            }
         }
         _pending_render_mode = -1;
-
-        Render::RenderPipeline *pipeline = Render::RenderPipeline::Instance();
-        if (!aborting_frame && !enabled && pipeline && pipeline->NeedWaitForRenderThread() && GetFrameCount() > 0u &&
-            State() != EApplicationState::EApplicationState_Exit)
-        {
-            if (g_pGfxContext != nullptr && g_pGfxContext->IsSubmissionFrameOpen())
-                g_pGfxContext->WaitForSubmissionFrame();
-            else
-                WaitForRender();
-            pipeline->SetRenderThreadFramePending(false);
-        }
-
         if (g_pGfxContext == nullptr)
         {
             _is_multi_thread_rendering.store(enabled);
             return;
         }
-
         if (enabled)
-        {
-            // A stop notification/completion belongs to the old worker, never to the restarted one.
-            {
-                std::lock_guard lock(_mutex);
-                _main_finished = false;
-                _render_finished = false;
-                _render_notification_pending = false;
-                _render_failure = nullptr;
-            }
             g_pGfxContext->SetMultiThreadRendering(true);
-        }
-
         _is_multi_thread_rendering.store(enabled);
-
         if (!enabled)
-        {
             g_pGfxContext->SetMultiThreadRendering(false);
-            std::lock_guard lock(_mutex);
-            _main_finished = false;
-            _render_finished = false;
-            _render_notification_pending = false;
-            _render_failure = nullptr;
-        }
-
-        if (pipeline)
-            pipeline->SetRenderThreadFramePending(false);
     }
 
     WString Application::GetWorkingPath()
@@ -475,6 +450,7 @@ namespace Ailu
 
     void Application::Finalize()
     {
+        std::exception_ptr boundary_failure;
         bool can_save_engine_config = _can_persist_engine_config && !_is_batch_mode && !_ui_only_mode && !s_engine_config_path.empty();
         if (can_save_engine_config && ProjectManager::Get().HasOpenedProject())
             can_save_engine_config = !ProjectManager::Get().CurrentProject().IsReadOnly();
@@ -489,8 +465,22 @@ namespace Ailu
         _state.store(EApplicationState::kShuttingDown);
         if (_p_window != nullptr) _p_window->SetRelativeMouseMode(false);
         _is_handling_event.store(false);
-        if (_is_multi_thread_rendering.load() && g_pGfxContext != nullptr)
+        if (g_pGfxContext != nullptr)
         {
+            if (!g_pGfxContext->HasProducingFrame())
+            {
+                try
+                {
+                    g_pGfxContext->DrainSubmissionFrames();
+                    g_pGfxContext->FlushPendingCommands();
+                }
+                catch (...)
+                {
+                    boundary_failure = std::current_exception();
+                    LOG_ERROR("Render teardown boundary failed; stopping the worker before propagating the failure");
+                }
+            }
+            // A still-producing frame has no legal full drain; Stop explicitly aborts it and joins all recording owners.
             g_pGfxContext->SetMultiThreadRendering(false);
             _is_multi_thread_rendering.store(false);
         }
@@ -517,6 +507,8 @@ namespace Ailu
         Allocator::Shutdown();
         s_focus_window = nullptr;
         sp_instance = nullptr;
+        if (boundary_failure)
+            std::rethrow_exception(boundary_failure);
     }
 
     void Application::Tick(f32 delta_time)
@@ -601,45 +593,20 @@ namespace Ailu
     void Application::WaitForRender()
     {
         PROFILE_BLOCK_CPU("Application::WaitForRender")
-        auto *context = g_pGfxContext;
-        if (context != nullptr && context->HasSubmissionFrameProtocol())
-        {
-            context->WaitForSubmissionFrame();
-            std::lock_guard<std::mutex> lock(_mutex);
-            _render_finished = false;
-            if (_render_failure)
-                std::rethrow_exception(_render_failure);
-            return;
-        }
-        std::unique_lock<std::mutex> lock(_mutex);
-        _main_wait.wait(lock, [this]
-                        { return _render_finished; });
-        _render_finished = false;
-        if (_render_failure)
-            std::rethrow_exception(_render_failure);
+        // Compatibility entrypoint only; ordinary production uses frame credit or explicit-ID/finite drain operations.
+        // The facade selects a pending legacy lifecycle before a prior normal frame's already-completed identity.
+        if (g_pGfxContext != nullptr)
+            g_pGfxContext->WaitForSubmissionFrame();
     }
 
     void Application::WaitForPendingRenderFrame()
     {
-        auto *pipeline = Render::RenderPipeline::Instance();
         auto *context = g_pGfxContext;
-        if (context != nullptr && context->IsSubmissionFrameOpen())
-        {
-            if (!context->IsSubmissionFrameSealed())
-                return;
-            context->WaitForSubmissionFrame();
-            if (pipeline != nullptr)
-                pipeline->SetRenderThreadFramePending(false);
+        if (context == nullptr || context->HasProducingFrame())
             return;
-        }
-        if (_is_multi_thread_rendering.load() && pipeline != nullptr && pipeline->NeedWaitForRenderThread())
-        {
-            // A Main callback may request an ordered drain after Present but before the normal EndFrame notification.
-            if (std::exchange(_render_notification_pending, false))
-                NotifyRender();
-            WaitForRender();
-            pipeline->SetRenderThreadFramePending(false);
-        }
+        // An unsealed producer keeps its immutable authoring/prefix contract; waiting here must never wait for Main's own Seal.
+        context->DrainSubmissionFrames();
+        context->FlushPendingCommands();
     }
 
     void Application::CleanupSubmittedRenderFrame()
@@ -652,42 +619,17 @@ namespace Ailu
             pipeline->FrameCleanup();
     }
 
-    void Application::WaitForMain()
-    {
-        std::unique_lock<std::mutex> lock(_mutex);
-        _render_wait.wait(lock, [this]
-                          { return _main_finished || State() == EApplicationState::EApplicationState_Exit; });
-        _main_finished = false;
-    }
-
-    void Application::NotifyMain()
-    {
-        //LOG_INFO("Application::NotifyMain");
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _render_finished = true;
-        }
-        _main_wait.notify_one();
-    }
-
     void Application::NotifyRender()
     {
-        //LOG_INFO("Application::NotifyRender");
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _main_finished = true;
-        }
-        _render_wait.notify_one();
+        if (g_pGfxContext != nullptr)
+            g_pGfxContext->NotifyLegacyWorkerFrame();
     }
 
     void Application::NotifyRenderFailure(const char *reason)
     {
-        {
-            std::lock_guard lock(_mutex);
-            _render_failure = std::make_exception_ptr(std::runtime_error(reason));
-            _render_finished = true;
-        }
-        _main_wait.notify_all();
+        // Worker owns exact failure outcomes and wakes its own waiters; Application only requests the lifecycle exit.
+        (void) reason;
+        RequestExit();
     }
 
     void Application::SetCursor(ECursorType type, ECursorPriority priority)
@@ -715,7 +657,6 @@ namespace Ailu
         if (e._window == _p_window.get())
         {
             _state.store(EApplicationState::EApplicationState_Exit);
-            _main_finished = true;
             _is_handling_event.store(false);
             NotifyRender();
         }
@@ -999,12 +940,6 @@ namespace Ailu
 
     void Application::RenderUIOnly()
     {
-        if (_is_multi_thread_rendering.load() && Render::GraphicsContext::Get().IsSubmissionFrameOpen())
-        {
-            WaitForRender();
-            if (auto *pipeline = Render::RenderPipeline::Instance())
-                pipeline->SetRenderThreadFramePending(false);
-        }
         if (_p_window == nullptr || _p_window->GetWidth() == 0u || _p_window->GetHeight() == 0u)
             return;
         Render::GraphicsContext::Get().ApplyPendingSwapChainResizes();
@@ -1014,9 +949,21 @@ namespace Ailu
         Render::GraphicsContext::Get().CollectDeferredGpuResources();
         auto &context = Render::GraphicsContext::Get();
         const u64 frame_id = context.ReserveSubmissionFrame();
+        struct FrameReservationGuard
+        {
+            Render::GraphicsContext &_context;
+            u64 _frame_id;
+            bool _begun = false;
+            ~FrameReservationGuard()
+            {
+                if (!_begun)
+                    _context.CancelSubmissionFrameReservation(_frame_id);
+            }
+        } reservation_guard{context, frame_id};
         Render::FrameResourceManager::Get().NewFrame(frame_id);
         context.BindSubmissionFrameResource(nullptr);
         context.BeginSubmissionFrame(frame_id);
+        reservation_guard._begun = true;
         UI::UIRenderer::Get()->Prepare();
         auto command_buffer = Render::CommandBufferPool::Get("UIOnly");
         for (auto *backbuffer : backbuffers)
@@ -1210,18 +1157,12 @@ namespace Ailu
         PROFILE_BLOCK_CPU("Application::Present")
         if (IsCpuOnly())
             return;
-        if (_ui_only_mode && !g_pGfxContext->IsSubmissionFrameOpen())
+        if (!g_pGfxContext->HasProducingFrame())
             return;
         if (IsOffscreen())
             g_pGfxContext->EndFrame();
         else
             g_pGfxContext->Present();
-        if (_is_multi_thread_rendering.load())
-        {
-            _render_notification_pending = true;
-            if (!_ui_only_mode)
-                Render::RenderPipeline::Get().SetRenderThreadFramePending(true);
-        }
         _render_lag -= s_target_lag;
     }
 
@@ -1230,7 +1171,7 @@ namespace Ailu
         PROFILE_BLOCK_CPU("Application::EndFrame")
         _after_update_delegate.Invoke();
 
-        if (g_pGfxContext != nullptr && g_pGfxContext->IsSubmissionFrameOpen())
+        if (g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame())
             g_pGfxContext->SealSubmissionFrame();
 
         if (!_render_config_updates.empty() &&
@@ -1255,14 +1196,8 @@ namespace Ailu
         {
             const bool requested_mode = _pending_render_mode != 0;
             _pending_render_mode = -1;
-            if (g_pGfxContext != nullptr && g_pGfxContext->IsSubmissionFrameOpen())
-                g_pGfxContext->WaitForSubmissionFrame();
-            if (auto *pipeline = Render::RenderPipeline::Instance())
-                pipeline->SetRenderThreadFramePending(false);
             SetMultiThreadRendering(requested_mode);
         }
-
-        _render_notification_pending = false;
 
     #if defined(TRACY_ENABLE)
         FrameMark;

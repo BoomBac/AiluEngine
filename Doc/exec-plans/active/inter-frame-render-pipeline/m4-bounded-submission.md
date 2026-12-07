@@ -1,6 +1,6 @@
 # M4 — Bounded Multi-frame Submission Protocol
 
-Status: LOCKED · Prerequisite: M3 PASSED · Production CPU submission capacity = 1
+Status: PASSED · Prerequisite: M3 PASSED · Production CPU submission capacity = 1
 
 ## Purpose / Scope
 
@@ -153,13 +153,16 @@ Pause algorithm (reuse existing nested scope/pump mutex):
 
 ## Validation / Acceptance Criteria
 
-- [ ] Production capacity=1 single-thread and streaming behavior matches M3: same legal submission order, same rendering output, before-Seal prefix still submits, no unnecessary GPU idle or delayed full-frame buffering.
-- [ ] Deterministic protocol test: Begin N -> groups -> terminal -> next Prelude before Seal -> Seal N -> Begin N+1 -> groups; consumer blocked/delayed on N; N+1 groups never recorded/submitted before N terminal; wait N succeeds before N+1 completes; exact credits bounded; no second terminal or stale ID.
-- [ ] Backpressure test at high/low watermark, full Prelude allowance, terminal bypass and Seal, async background rejection/defer, deferred-until-seal and sync prefix pump; no cyclic wait. Queue credit accounting zero after completion/cancel.
-- [ ] Pause with two admitted mock frames drains older sealed terminal, partial current prefix, leaves unsealed terminal untouched; nested pause/resume; immediate resource-only bootstrap/flush; illegal future prefix rejected; no premature slot completion or lost wakeup.
-- [ ] Stop/failure while waiting frame credit/group credit/pause/terminal; all waiters awaken with correct result, jobs joined, no fake fence, no stale completed watermark after restart. Runtime normal mode switch with capacity=1 preserves Prelude and frame identity.
-- [ ] Per-frame trace/telemetry independent; group submission indices reset for each consumed frame, captures target correct frame. No remaining ambiguous global open/sealed wait use on normal path. Build/smoke and DX12 debug validation pass; production cap=1 confirmed. M5 locked until PASSED.
+- [x] Production capacity=1 single-thread and streaming behavior matches M3: same legal submission order, same rendering output, before-Seal prefix still submits, no unnecessary GPU idle or delayed full-frame buffering.
+- [x] Deterministic protocol test: Begin N -> groups -> terminal -> next Prelude before Seal -> Seal N -> Begin N+1 -> groups; consumer blocked/delayed on N; N+1 groups never recorded/submitted before N terminal; wait N succeeds before N+1 completes; exact credits bounded; no second terminal or stale ID.
+- [x] Backpressure test at high/low watermark, full Prelude allowance, terminal bypass and Seal, async background rejection/defer, deferred-until-seal and sync prefix pump; no cyclic wait. Queue credit accounting zero after completion/cancel.
+- [x] Pause with two admitted mock frames drains older sealed terminal, partial current prefix, leaves unsealed terminal untouched; nested pause/resume; immediate resource-only bootstrap/flush; illegal future prefix rejected; no premature slot completion or lost wakeup.
+- [x] Stop/failure while waiting frame credit/group credit/pause/terminal; all waiters awaken with correct result, jobs joined, no fake fence, no stale completed watermark after restart. Runtime normal mode switch with capacity=1 preserves Prelude and frame identity.
+- [x] Per-frame trace/telemetry independent; group submission indices reset for each consumed frame, captures target correct frame. No remaining ambiguous global open/sealed wait use on normal path. Build/smoke and DX12 debug validation pass; production cap=1 confirmed. M5 locked until PASSED.
 
 ## Progress / Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 
 Use progress.md; include protocol state diagram if implementation differs, exact test traces, lock order and callsite mapping. Do not enable actual multi-frame rendering before gates.
+
+
+Implementation interfaces/ownership are recorded in m4-protocol-contract.md. Completed build/runtime evidence is indexed in m4-validation.md; real capacity2 remains M5.

@@ -3,6 +3,8 @@
 #include "RhiFramePoolValidation.h"
 #include "RhiFrameTicketValidation.h"
 #include "Render/RenderingStates.h"
+#include "Render/Buffer.h"
+#include "Render/GpuCommandWorker.h"
 #include "Render/FrameAllocator.h"
 #include "Render/Features/RenderFeature.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -132,11 +134,6 @@ namespace Ailu::Tests
         {
             if (restored)
                 return;
-            if (context.HasProducingFrame() && !context.IsSubmissionFrameOpen())
-            {
-                context.SetMultiThreadRendering(false);
-                pipeline.SetRenderThreadFramePending(false);
-            }
             StopRenderWorkerForValidation(app, context);
             context.WaitForGpu();
             if (attached)
@@ -211,7 +208,7 @@ namespace Ailu::Tests
                 const u32 frame_slot = context.GetProducingFrameContext()._frame_slot;
                 context.EndFrame();
                 context.SealSubmissionFrame();
-                context.WaitForSubmissionFrame();
+                context.WaitForSubmissionFrame(frame_id);
                 context.WaitForGpu();
                 RequirePool(normal_recorded && cube_recorded && state->_frontend.size() == 7u && state->_native.size() == 7u,
                             "Real SubmitCapture did not record one normal view and all six cubemap faces on Main and native recording");
@@ -299,11 +296,13 @@ namespace Ailu::Tests
         auto second_readback = CreateCpuBuffer(device, D3D12_HEAP_TYPE_READBACK);
         FillUpload(first_upload.Get(), kFirstSeed);
         FillUpload(second_upload.Get(), kSecondSeed);
-        auto prelude_upload = CreateCpuBuffer(device, D3D12_HEAP_TYPE_UPLOAD);
         auto prelude_readback = CreateCpuBuffer(device, D3D12_HEAP_TYPE_READBACK);
         constexpr u32 kPreludeSeed = 0x73e5u;
-        FillUpload(prelude_upload.Get(), kPreludeSeed);
+        std::array<u32, 64u> prelude_words{};
+        for (u32 index = 0u; index < prelude_words.size(); ++index)
+            prelude_words[index] = kPreludeSeed + index;
         std::atomic<bool> prelude_recorded{false};
+        std::atomic<u64> prelude_creation_fence{0u};
 
         QueueGate queue_gate(device, native_context.GetValidationQueue());
         const u64 frame_before = context.GetFrameCount();
@@ -334,7 +333,8 @@ namespace Ailu::Tests
             RequirePool(first_fence > fence_before, "Worker did not submit the first group before Main produced the second");
             RequirePool(context.GetFenceValueGPU() < first_fence && !queue_gate.Expired(),
                         "Streaming submission waited for GPU completion or its queue gate expired");
-            RequirePool(context.IsSubmissionFrameOpen() && context.GetFrameCount() == frame_before,
+            RequirePool(context.IsSubmissionFrameAdmitted(first_submission_frame) && context.HasOutstandingSubmissionFrames() &&
+                            context.GetFrameCount() == frame_before,
                         "First streaming submit completed the frame before terminal admission");
 
             auto second = CommandBufferPool::Get("CMD-STREAMING second admitted group");
@@ -357,34 +357,54 @@ namespace Ailu::Tests
             RequirePool(second_fence > first_fence && context.GetFrameCount() == frame_before,
                         "The second group was not submitted before Seal or the terminal completed early");
 
-            auto prelude = CommandBufferPool::Get("CMD-STREAMING terminal-following resource prelude");
-            prelude->RecordNativeCallback([&prelude_recorded, prelude_upload, prelude_readback](RHICommandBuffer *recording)
-            {
-                auto *native = static_cast<D3DCommandBuffer *>(recording);
-                native->RetainResource(prelude_upload.Get());
-                native->RetainResource(prelude_readback.Get());
-                native->NativeCmdList()->CopyBufferRegion(prelude_readback.Get(), 0u, prelude_upload.Get(), 0u, 256u);
-                prelude_recorded.store(true, std::memory_order_release);
-            });
-            context.ExecuteCommandBuffer(prelude);
-            CommandBufferPool::Release(prelude);
+            // This queues kResourceUpload itself. No Custom/copy callback is admitted into the unbound suffix.
+            const RHI::BufferDesc prelude_desc{256u, RHI::EBufferUsage::kCopySource | RHI::EBufferUsage::kCopyDestination,
+                                              RHI::EMemoryUsage::kGpuOnly};
+            auto prelude_buffer = GPUBuffer::Create(prelude_desc, "CMD-STREAMING actual deferred resource upload");
+            RequirePool(prelude_buffer != nullptr, "Prelude GPU buffer authoring owner was not created");
+            prelude_buffer->SetData(reinterpret_cast<const u8 *>(prelude_words.data()), static_cast<u32>(sizeof(prelude_words)));
+            RequirePool(prelude_buffer->CreationFence() == ~u64(0) && context.GetFenceValueCPU() == second_fence &&
+                            context.CaptureSubmissionProtocolSnapshot()._prelude_groups != 0u && !queue_gate.Expired(),
+                        "Resource Prelude was submitted before its next-frame admission or blocked on GPU completion");
 
             context.SealSubmissionFrame();
-            context.WaitForSubmissionFrame();
-            RequirePool(!context.IsSubmissionFrameOpen() && !context.HasProducingFrame() && context.GetFrameCount() == frame_before + 1u &&
+            context.WaitForSubmissionFrame(first_submission_frame);
+            RequirePool(!context.HasOutstandingSubmissionFrames() && !context.HasProducingFrame() && context.GetFrameCount() == frame_before + 1u &&
                             context.LastSubmissionFrameId() == first_submission_frame &&
                             RenderingStates::DisplayData()._frame_id == first_submission_frame,
                         "Sealed streaming frame did not complete exactly once with its explicit submission identity");
             const u64 terminal_fence = context.GetFenceValueCPU();
             RequirePool(terminal_fence >= second_fence, "Terminal submission fence preceded an earlier group");
-            RequirePool(!prelude_recorded.load(std::memory_order_acquire), "Future prelude was recorded before its frame Begin");
+            RequirePool(!prelude_recorded.load(std::memory_order_acquire) && prelude_buffer->CreationFence() == ~u64(0) &&
+                            context.GetFenceValueGPU() < terminal_fence && !queue_gate.Expired(),
+                        "Future resource Prelude submitted before Begin or the previous terminal waited for GPU completion");
             const u64 prelude_submission_frame = context.ReserveSubmissionFrame();
             context.BeginSubmissionFrame(prelude_submission_frame);
+            // Only after Begin may this ordinary consumer record a copy/readback of the adopted resource upload.
+            auto prelude_copy = CommandBufferPool::Get("CMD-STREAMING adopted resource upload readback");
+            prelude_copy->RequireState(prelude_buffer.get(), EResourceState::kCopySource);
+            prelude_copy->RecordNativeCallback([&prelude_recorded, &prelude_creation_fence, prelude_buffer, prelude_readback,
+                                               terminal_fence](RHICommandBuffer *recording)
+            {
+                auto *native = static_cast<D3DCommandBuffer *>(recording);
+                const u64 creation_fence = prelude_buffer->CreationFence();
+                auto *source = prelude_buffer->NativeResource().As<ID3D12Resource>();
+                RequirePool(source != nullptr && creation_fence != ~u64(0) && creation_fence > terminal_fence,
+                            "Adopted resource did not publish its own real upload fence before the next-frame consumer");
+                native->RetainResource(source);
+                native->RetainResource(prelude_readback.Get());
+                native->NativeCmdList()->CopyBufferRegion(prelude_readback.Get(), 0u, source, 0u, 256u);
+                prelude_creation_fence.store(creation_fence, std::memory_order_release);
+                prelude_recorded.store(true, std::memory_order_release);
+            });
+            context.ExecuteCommandBuffer(prelude_copy);
+            CommandBufferPool::Release(prelude_copy);
             context.EndFrame();
             context.SealSubmissionFrame();
-            context.WaitForSubmissionFrame();
+            context.WaitForSubmissionFrame(prelude_submission_frame);
             const u64 prelude_fence = context.GetFenceValueCPU();
-            RequirePool(prelude_recorded.load(std::memory_order_acquire) && prelude_fence > terminal_fence &&
+            RequirePool(prelude_recorded.load(std::memory_order_acquire) && prelude_fence > prelude_creation_fence.load(std::memory_order_acquire) &&
+                            context.GetFenceValueGPU() < prelude_fence &&
                             context.GetFrameCount() == frame_before + 2u && prelude_submission_frame > first_submission_frame &&
                             RenderingStates::DisplayData()._frame_id == prelude_submission_frame,
                         "Next frame did not admit and submit its deferred prelude exactly once with the new identity");
@@ -412,7 +432,8 @@ namespace Ailu::Tests
             const u64 immediate_frame = context.GetFrameCount();
             const u64 immediate_fence_before = context.GetFenceValueCPU();
             std::atomic<bool> after_immediate_recorded{false};
-            context.BeginSubmissionFrame(context.ReserveSubmissionFrame());
+            const u64 immediate_submission_frame = context.ReserveSubmissionFrame();
+            context.BeginSubmissionFrame(immediate_submission_frame);
             auto before_immediate = CommandBufferPool::Get("CMD-STREAMING pause prefix");
             before_immediate->RecordNativeCallback([before_immediate_upload, before_immediate_readback](RHICommandBuffer *recording)
             {
@@ -473,7 +494,7 @@ namespace Ailu::Tests
             RequirePool(after_immediate_fence > immediate_submit_fence && context.GetFrameCount() == immediate_frame,
                         "Deferred ingress did not submit after the immediate command or terminal completed before Seal");
             context.SealSubmissionFrame();
-            context.WaitForSubmissionFrame();
+            context.WaitForSubmissionFrame(immediate_submission_frame);
             const u64 immediate_terminal_fence = context.GetFenceValueCPU();
             immediate_gate.Release();
             context.WaitForFence(immediate_terminal_fence);
@@ -487,7 +508,8 @@ namespace Ailu::Tests
                 << ",\"first_submission_frame\":" << first_submission_frame
                 << ",\"prelude_submission_frame\":" << prelude_submission_frame
                 << ",\"second_group_fence\":" << second_fence << ",\"terminal_fence\":" << terminal_fence
-                << ",\"prelude_fence\":" << prelude_fence << ",\"next_frame_prelude_readback\":true"
+                << ",\"prelude_fence\":" << prelude_fence << ",\"prelude_creation_fence\":" << prelude_creation_fence.load()
+                << ",\"actual_resource_upload_prelude\":true,\"prelude_words_checked\":64,\"next_frame_prelude_readback\":true"
                 << ",\"first_readback\":true,\"second_readback\":true,\"pause_immediate_fence\":" << immediate_submit_fence
                 << ",\"deferred_after_pause_fence\":" << after_immediate_fence
                 << ",\"pause_immediate_readbacks\":true,\"gpu_wait_deferred_until_after_submit_checks\":true}\n";
@@ -495,10 +517,7 @@ namespace Ailu::Tests
         catch (...)
         {
             queue_gate.Release();
-            if (context.IsSubmissionFrameOpen())
-                StopRenderWorkerForValidation(app, context);
-            else
-                app.SetMultiThreadRendering(false);
+            StopRenderWorkerForValidation(app, context);
             context.WaitForGpu();
             throw;
         }

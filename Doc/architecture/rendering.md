@@ -504,8 +504,11 @@ separately, including when source and progress values differ. ViewCapture retain
 
 FrameResource Active/SetActive are Engine-owned exported functions, so native consumers share the same Main-only borrow. Destruction clears that borrow.
 
-CPU submission capacity is still one, with previous-frame CPU waits and three GPU lifetime slots. `LastSubmissionFrameId` means the last successful
-Seal, not CPU/GPU completion. Cross-frame overlap is not enabled.
+CPU submission capacity remains one, acquired through bounded reservation before slot/setup work. Worker keeps two stable CPU records for its
+multi-frame-capable protocol; only isolated async diagnostics configure two credits. CPU record indices do not select any of the three GPU lifetime slots.
+The Main producer and oldest backend consumer have separate identities; next-frame resource Prelude cannot cross an earlier terminal. Exact-ID waits
+and finite admitted-frame drains replace the normal previous-frame completion boolean. `LastSubmissionFrameId` means the last successful Seal,
+not CPU/GPU completion. Real cross-frame overlap is not enabled.
 
 Each slot occupation has a FrameTicket (submission/allocation ID, slot index, monotonically increasing slot epoch). NewFrame waits for matching prior
 CPU completion and that ticket's actual submitted queue fence before returning transient handles or resetting allocator/upload/constant-buffer storage.

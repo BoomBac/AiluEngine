@@ -226,11 +226,11 @@ namespace Ailu
         void PushLayer(Layer *layer);
         void PushOverLayer(Layer *layer);
 
+        // Compatibility only: the facade captures pending legacy completion or the last admitted exact ID.
         void WaitForRender();
+        // Do not wait for Main's own unsealed producer; immutable authoring callers keep their ordered-prefix contract.
         void WaitForPendingRenderFrame();
         void CleanupSubmittedRenderFrame();
-        void WaitForMain();
-        void NotifyMain();
         void NotifyRender();
         void NotifyRenderFailure(const char *reason);
 
@@ -348,13 +348,7 @@ namespace Ailu
         EApplicationGraphicsMode _graphics_mode = EApplicationGraphicsMode::kWindowed;
         f32 _fixed_delta_seconds = 0.0f;
     private:
-        std::mutex _mutex;
-        std::condition_variable _main_wait;
-        std::condition_variable _render_wait;
-        bool _render_finished = false;
-        bool _main_finished = false;
-        bool _render_notification_pending = false;
-        std::exception_ptr _render_failure;
+
         i32 _pending_render_mode = -1;
         Vector<std::function<void()>> _render_config_updates;
         u64 _frame_count = 0u;

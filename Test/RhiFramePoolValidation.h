@@ -21,12 +21,10 @@ namespace Ailu::Tests
 {
     inline void StopRenderWorkerForValidation(Application &app, Render::GraphicsContext &context)
     {
-        if (context.IsSubmissionFrameOpen())
-        {
-            context.SetMultiThreadRendering(false);
-            if (auto *pipeline = Render::RenderPipeline::Instance())
-                pipeline->SetRenderThreadFramePending(false);
-        }
+        // This is an explicit fixture abort boundary, including prefix-only failures with no open frame record.
+        context.SetMultiThreadRendering(false);
+        if (auto *pipeline = Render::RenderPipeline::Instance())
+            pipeline->SetRenderThreadFramePending(false);
         app.SetMultiThreadRendering(false);
     }
 

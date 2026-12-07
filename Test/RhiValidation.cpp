@@ -582,18 +582,43 @@ int wmain(int argc, wchar_t **argv)
         std::ofstream(options._output / "failure.txt") << error.what() << '\n';
         failed = true;
     }
+    const auto report_cleanup_failure = [&](const std::exception &error)
+    {
+        std::cerr << "Validation cleanup: " << error.what() << '\n';
+        std::ofstream(options._output / "cleanup-failure.txt", std::ios::app) << error.what() << '\n';
+        if (!failed)
+            std::ofstream(options._output / "failure.txt") << error.what() << '\n';
+        failed = true;
+    };
     if (initialized)
     {
-        // Also drain initialization/exception-path packets before CommandPool is destroyed by Application::Finalize.
+        auto &context = GraphicsContext::Get();
         bool drain_packets = true;
 #if defined(_DEBUG)
-        drain_packets = !static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).ValidationSubmissionStopped();
+        drain_packets = !static_cast<RHI::DX12::D3DContext &>(context).ValidationSubmissionStopped();
 #endif
-        if (drain_packets) GraphicsContext::Get().EndFrame();
-        GraphicsContext::Get().WaitForGpu();
-        if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization begin" << std::endl;
-        app.Finalize();
-        if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization end" << std::endl;
+        try
+        {
+            // A failed Worker is sticky: abort/join it instead of appending a second throwing terminal during cleanup.
+            if (failed || !drain_packets)
+                context.SetMultiThreadRendering(false);
+            else
+                context.EndFrame(); // Keep the normal successful-path packet drain oracle.
+        }
+        catch (const std::exception &error)
+        {
+            report_cleanup_failure(error);
+            try { context.SetMultiThreadRendering(false); }
+            catch (const std::exception &stop_error) { report_cleanup_failure(stop_error); }
+        }
+        try { context.WaitForGpu(); }
+        catch (const std::exception &error) { report_cleanup_failure(error); }
+        if (is_render_cpu_fixture)
+            std::cout << "[CPU_RENDER_FIXTURE] finalization begin" << std::endl;
+        try { app.Finalize(); }
+        catch (const std::exception &error) { report_cleanup_failure(error); }
+        if (is_render_cpu_fixture)
+            std::cout << "[CPU_RENDER_FIXTURE] finalization end" << std::endl;
     }
     if (options._case == L"UPLOAD-PAGE")
     {
@@ -606,9 +631,7 @@ int wmain(int argc, wchar_t **argv)
         try { message_capture->Finish(); complete_message_evidence = true; }
         catch (const std::exception &error)
         {
-            std::cerr << error.what() << '\n';
-            std::ofstream(options._output / "failure.txt") << error.what() << '\n';
-            failed = true;
+            report_cleanup_failure(error);
         }
     }
     failed |= validation._errors.load() != 0u;

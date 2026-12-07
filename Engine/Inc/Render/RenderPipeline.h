@@ -45,6 +45,7 @@ namespace Ailu::Render
         // The image a view should display: HUD-composited when game UI is active, otherwise camera 0.
         RenderTexture *GetGameViewTarget();
         void FrameCleanup();
+        // Compatibility diagnostics only; production admission/completion is tracked by explicit submission records.
         bool NeedWaitForRenderThread() const { return _is_need_wait_for_render_thread.load(); }
         void SetRenderThreadFramePending(bool is_pending) { _is_need_wait_for_render_thread.store(is_pending); }
     private:

@@ -2,6 +2,7 @@
 #include "RhiFramePoolValidation.h"
 #include "RhiDescriptorWorkerValidation.h"
 #include "Framework/Common/JobSystem.h"
+#include "Render/GpuCommandWorker.h"
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #endif
@@ -254,6 +255,8 @@ namespace Ailu::Tests
         }
         if (later_data_command)
             CommandBufferPool::Release(later_data_command);
+        // The injected prefix failure was verified above; only an explicit Stop acknowledges its sticky Worker outcome.
+        context.SetMultiThreadRendering(false);
         context.EndFrame();
         context.WaitForGpu();
 #else
@@ -433,6 +436,9 @@ namespace Ailu::Tests
             } release_stop{app, state};
             const auto before = allocator.ReadValidationStatistics();
             app.SetMultiThreadRendering(true);
+            // Stream recorders before the terminal, then abort the still-unsealed frame without a Main self-wait.
+            const u64 frame_id = context.ReserveSubmissionFrame();
+            context.BeginSubmissionFrame(frame_id);
             for (u32 index = 0u; index < 6u; ++index)
             {
                 auto command = CommandBufferPool::Get("CMD09 active recording");
@@ -447,8 +453,6 @@ namespace Ailu::Tests
                 context.ExecuteCommandBuffer(command);
                 CommandBufferPool::Release(command);
             }
-            context.EndFrame();
-            app.NotifyRender();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             while (state->_entered.load() != 6u && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
             RequirePool(state->_entered.load() == 6u && state->_destroyed.load() == 0u, "CMD09 did not pause six live Packet owners");
@@ -460,6 +464,7 @@ namespace Ailu::Tests
                 context.ExecuteCommandBuffer(command);
                 CommandBufferPool::Release(command);
             }
+            context.EndFrame(); // Queued cancellation packets belong before this unsealed terminal.
             const u32 destroyed_before = state->_destroyed.load();
             const auto start = std::chrono::steady_clock::now();
             std::jthread release_jobs([state] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); state->_release.store(true); });
@@ -495,6 +500,8 @@ namespace Ailu::Tests
         const u64 after_failure = context.GetFenceValueCPU();
         RequirePool(rejected && exception_state->_entered.load() == 3u && exception_state->_destroyed.load() == 3u && before_failure == after_failure,
             "CMD09 recording exception did not join/cancel the entire unsubmitted batch");
+        // Recording failure stays sticky until an explicit Stop resets the Worker lifecycle; a later Begin must not erase it.
+        context.SetMultiThreadRendering(false);
         auto recovery = CommandBufferPool::Get("CMD09 retry healthy recording");
         recovery->RecordNativeCallback([exception_state](RHICommandBuffer *) { ++exception_state->_recovered; });
         context.ExecuteCommandBuffer(recovery);
@@ -760,6 +767,7 @@ namespace Ailu::Tests
         const bool abort_idle = FrameCaptureService::State() == EFrameCaptureState::kIdle;
         RequirePool(capture_rejected && abort_idle && FrameCaptureService::ActiveSession() == nullptr && !FrameCaptureService::LatestCapture(),
             "Failed recording did not automatically discard its joined FrameDebugger session");
+        context.SetMultiThreadRendering(false); // Reset the failed Worker lifecycle before arming a fresh capture.
         auto recovered_capture_callbacks = MakeRef<std::atomic<u32>>(0u);
         FrameCaptureService::RequestCapture(FrameCaptureOptions{});
         FrameCaptureService::BeginFrame(context.GetFrameCount());
@@ -826,6 +834,46 @@ namespace Ailu::Tests
                     async_stats._peak_in_flight_batches, async_stats._head_of_line_wait_count);
                 RequirePool(false, msg.c_str());
             }
+        }
+        {
+            // Exercise the real Application boundary: no terminal/Notify exists, so its finite prefix drain encounters the failure.
+            std::atomic<u32> destroyed{0u}, entered{0u}, recovered{0u};
+            constexpr const char *kModeFailure = "CMD09 mode boundary injected prefix failure";
+            app.SetMultiThreadRendering(true);
+            const u64 before_fence = context.GetFenceValueCPU();
+            auto command = CommandBufferPool::Get("CMD09 Application mode boundary failure");
+            auto probe = MakeRef<CommandCaptureProbe>(destroyed);
+            command->RecordNativeCallback([probe, &entered](RHICommandBuffer *)
+            {
+                entered.fetch_add(1u, std::memory_order_release);
+                throw std::runtime_error("CMD09 mode boundary injected prefix failure");
+            });
+            context.ExecuteCommandBuffer(command);
+            CommandBufferPool::Release(command);
+            command.reset();
+            probe.reset();
+            bool original_failure = false;
+            try { app.SetMultiThreadRendering(false); }
+            catch (const std::runtime_error &error) { original_failure = String(error.what()) == kModeFailure; }
+            const auto stopped = context.CaptureSubmissionProtocolSnapshot();
+            const u64 failure_fence = context.GetFenceValueCPU();
+            RequirePool(original_failure && !app._is_multi_thread_rendering.load(std::memory_order_acquire) && entered.load(std::memory_order_acquire) == 1u &&
+                            destroyed.load(std::memory_order_acquire) == 1u && failure_fence == before_fence &&
+                            !native_context.ValidationSubmissionStopped() && stopped._admitted_frames == 0u && stopped._ordinary_groups == 0u &&
+                            stopped._prelude_groups == 0u && stopped._terminal_groups == 0u,
+                        "Application mode failure did not preserve the original error after Stop/join without a native submission");
+            auto retry = CommandBufferPool::Get("CMD09 healthy sync retry after Application mode failure");
+            retry->RecordNativeCallback([&recovered](RHICommandBuffer *) { recovered.fetch_add(1u, std::memory_order_release); });
+            context.ExecuteCommandBuffer(retry);
+            CommandBufferPool::Release(retry);
+            context.EndFrame();
+            context.WaitForGpu();
+            RequirePool(recovered.load(std::memory_order_acquire) == 1u && !app._is_multi_thread_rendering.load(std::memory_order_acquire) &&
+                            !native_context.ValidationSubmissionStopped(), "Application mode failure prevented a healthy synchronous retry");
+            std::ofstream(directory / "command-mode-failure.json")
+                << "{\"passed\":true,\"original_failure_preserved\":true,\"mode_disabled\":true,\"joined_owners\":" << destroyed.load()
+                << ",\"before_fence\":" << before_fence << ",\"failure_fence\":" << failure_fence
+                << ",\"healthy_sync_retry\":true,\"queue_stopped\":false}\n";
         }
 #endif
     }
@@ -965,6 +1013,8 @@ namespace Ailu::Tests
             } release_jobs{app, context, state};
             g_engine_config.enable_graphics_job = true;
             app.SetMultiThreadRendering(true);
+            const u64 frame_id = context.ReserveSubmissionFrame();
+            context.BeginSubmissionFrame(frame_id);
             for (u32 index = 0u; index < 6u; ++index)
             {
                 auto command = CommandBufferPool::Get("CMD resize/Stop active old-backbuffer recorder");
@@ -980,8 +1030,6 @@ namespace Ailu::Tests
                 context.ExecuteCommandBuffer(command);
                 CommandBufferPool::Release(command);
             }
-            context.EndFrame();
-            app.NotifyRender();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             while (state->_entered.load() != 6u && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
             RequirePool(state->_entered.load() == 6u && state->_destroyed.load() == 0u, "CMD resize/Stop did not hold six active Packet owners");
@@ -993,6 +1041,7 @@ namespace Ailu::Tests
             CommandBufferPool::Release(queued);
             queued.reset();
             queued_probe.reset();
+            context.EndFrame(); // Stop cancels this terminal and its preceding queued owner; it is deliberately not sealed.
             std::jthread release_recorders([state] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); state->_release.store(true); });
             StopRenderWorkerForValidation(app, context);
             const u64 stop_completed = context.GetFenceValueGPU();
