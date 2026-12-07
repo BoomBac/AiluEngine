@@ -514,12 +514,23 @@ namespace Ailu::Editor
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "kind must be vfx");
         const auto path_it = arguments.find("asset_path");
         const auto vfx_it = arguments.find("vfx");
-        if (path_it == arguments.end() || !path_it->second.IsString() || vfx_it == arguments.end() || !vfx_it->second.IsObject())
-            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "asset_path and vfx object are required");
-        const String body = AutomationJson::Write(vfx_it->second);
+        if (path_it == arguments.end() || !path_it->second.IsString() || (vfx_it != arguments.end() && !vfx_it->second.IsObject()))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "asset_path is required; vfx must be an object when provided");
         VfxEffectDesc description;
-        VfxCodecResult codec;
-        if (!DecodeVfxEffect(body, description, &codec)) return CodecFailure(codec);
+        if (vfx_it == arguments.end())
+        {
+            const auto default_asset = ResourceMgr::Get().LoadSnapshot<VfxAsset>(VfxAsset::kDefaultTemplatePath);
+            if (default_asset == nullptr)
+                return AutomationResult::Fail("vfx_template_missing", "Default particle template could not be loaded");
+            description = default_asset->GetDescription();
+        }
+        else
+        {
+            const String body = AutomationJson::Write(vfx_it->second);
+            VfxCodecResult codec;
+            if (!DecodeVfxEffect(body, description, &codec))
+                return CodecFailure(codec);
+        }
         String reference_error;
         if (!VfxAuthoring::ValidateResourceReferences(description, reference_error)) return ReferenceFailure(reference_error);
         String uri;

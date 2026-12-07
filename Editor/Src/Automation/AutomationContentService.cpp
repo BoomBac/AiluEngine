@@ -2033,7 +2033,8 @@ return script
                                            "animation_clip", "animation_controller", "blend_space"};
                 desc._input_schema.AddParam("animation", "Animation body: sprite sequence, named controller or existing blend samples.",
                                             EAutomationValueType::kObject);
-                desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; no asset Header or runtime state.", EAutomationValueType::kObject);
+                desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; omit for the default upward particle template.",
+                                            EAutomationValueType::kObject);
                 desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
                                             EAutomationValueType::kObject);
                 desc._input_schema.AddParam("register_existing", "For kind=widget: register a valid existing .alasset at asset_path, preserving its GUID.",

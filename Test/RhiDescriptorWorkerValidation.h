@@ -1,4 +1,5 @@
 #pragma once
+#include "RhiFramePoolValidation.h"
 #include "RhiDescriptorValidation.h"
 #include "Framework/Common/EngineConfig.h"
 
@@ -19,15 +20,16 @@ namespace Ailu::Tests
         struct RestoreRendering
         {
             Application &_app;
+            GraphicsContext &_context;
             std::atomic<bool> &_release;
             bool _jobs;
             ~RestoreRendering()
             {
                 _release.store(true);
-                _app.SetMultiThreadRendering(false);
+                StopRenderWorkerForValidation(_app, _context);
                 g_engine_config.enable_graphics_job = _jobs;
             }
-        } restore{app, release, g_engine_config.enable_graphics_job};
+        } restore{app, context, release, g_engine_config.enable_graphics_job};
         g_engine_config.enable_graphics_job = true;
         auto staging = allocator.Allocate();
         D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
@@ -47,9 +49,14 @@ namespace Ailu::Tests
             struct StopIteration
             {
                 Application &_app;
+                GraphicsContext &_context;
                 std::atomic<bool> &_release;
-                ~StopIteration() { _release.store(true); _app.SetMultiThreadRendering(false); }
-            } stop_iteration{app, release};
+                ~StopIteration()
+                {
+                    _release.store(true);
+                    StopRenderWorkerForValidation(_app, _context);
+                }
+            } stop_iteration{app, context, release};
             const auto before = allocator.ReadValidationStatistics();
             app.SetMultiThreadRendering(true);
             for (u32 index = 0u; index < kRecordings; ++index)
@@ -74,7 +81,7 @@ namespace Ailu::Tests
             if (entered.load() != kRecordings)
             {
                 release.store(true);
-                app.SetMultiThreadRendering(false);
+                StopRenderWorkerForValidation(app, context);
                 throw std::runtime_error("DESC-08 did not reach all native recording owners before Stop");
             }
             const auto paused = allocator.ReadValidationStatistics();
@@ -84,7 +91,7 @@ namespace Ailu::Tests
             const auto start = std::chrono::steady_clock::now();
             // Release the jobs only after Stop has had time to request cancellation and join the render worker.
             std::jthread release_jobs([&] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); release.store(true); });
-            app.SetMultiThreadRendering(false);
+            StopRenderWorkerForValidation(app, context);
             const double stop_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             allocator.CollectCompleted();
             const auto after = allocator.ReadValidationStatistics();

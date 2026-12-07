@@ -460,6 +460,9 @@ namespace Ailu::Render
         }
         if (!_reference_job.IsReady())
             return;
+        std::optional<GraphicsContext::ScopedSubmissionPause> submission_pause;
+        if (g_pGfxContext != nullptr)
+            submission_pause.emplace(*g_pGfxContext);
         if (auto *app = Application::Instance())
             app->WaitForPendingRenderFrame();
         LightTransport::SurfelReferenceFillResult candidate;

@@ -1,0 +1,10 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "92879439-aed7-4aa5-bff2-cd0597de285e",
+        "_asset_type": "Ailu::VfxAsset",
+        "_asset_name": "DefaultParticle",
+        "_dependencies": []
+    },
+    "_body": "{\"seed\":1,\"emitters\":[{\"id\":\"c1ef4186-e3ef-4f06-9338-28c76a4be1d5\",\"name\":\"Upward Cone\",\"enabled\":true,\"backend\":\"cpu\",\"space\":\"local\",\"capacity\":256,\"start_delay\":0,\"duration\":2,\"loop\":true,\"emission\":{\"rate\":30,\"bursts\":[]},\"initialize\":{\"shape\":{\"type\":\"cone\",\"distribution\":\"volume\",\"radius\":0.15,\"angle_degrees\":15},\"lifetime\":{\"range\":[1.5,2]},\"speed\":{\"range\":[2,3]},\"size\":[0.12,0.12],\"rotation\":{\"range\":[0,360]},\"color\":[1,1,1,1],\"direction\":[0,1,0]},\"update\":{\"size_over_lifetime\":[{\"t\":0,\"value\":1},{\"t\":1,\"value\":0.2}],\"color_over_lifetime\":[{\"t\":0,\"color\":[1,1,1,1]},{\"t\":1,\"color\":[1,1,1,0]}]},\"renderers\":[{\"id\":\"6cdfa137-782b-4ea2-ae22-5426dd22ad4e\",\"type\":\"billboard\",\"blend\":\"alpha\",\"sort\":\"back_to_front\"}]}]}"
+}

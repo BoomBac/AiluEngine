@@ -86,6 +86,7 @@ namespace Ailu
         [[nodiscard]] Vector<AssetDependency> GetDependents(const Guid &guid) const;
         [[nodiscard]] std::optional<AssetEditState> GetEditState(const Guid &guid) const;
         [[nodiscard]] u64 Size() const;
+        [[nodiscard]] u64 Revision() const { CheckOwner(); return _revision; }
         [[nodiscard]] bool IsOwnerThread() const noexcept;
 
         AssetDatabaseResult Register(AssetRecord record);
@@ -110,6 +111,7 @@ namespace Ailu
         const String &RecordUri(const AssetRecord &record) const;
 
         std::thread::id _owner_thread;
+        u64 _revision = 0u;
         std::map<Guid, AssetRecord> _records;
         std::map<String, Guid> _uri_to_guid;
         std::map<Guid, Guid> _aliases;

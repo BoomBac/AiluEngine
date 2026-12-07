@@ -171,7 +171,7 @@ namespace Ailu
                         .Size({0.0f, kEntryHeight});
                 }
                 const i32 entry_index = static_cast<i32>(i);
-                const auto icon = entry._category == "Lighting" ? EEditorIcon::Light :
+                const auto icon = entry._category == "VFX" ? EEditorIcon::Particles : entry._category == "Lighting" ? EEditorIcon::Light :
                     entry._id == "basic.cube" ? EEditorIcon::Cube : entry._id == "basic.plane" ? EEditorIcon::Plane :
                     entry._id == "basic.cylinder" ? EEditorIcon::Cylinder : EEditorIcon::Sphere;
                 auto *button = entry_row->AddChild<EditorIconButton>(icon, entry._display_name);

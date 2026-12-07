@@ -11,6 +11,11 @@ Implementation entry points are `Engine/{Inc,Src}/Vfx`, `Editor/{Inc,Src}/Assets
 
 ## Ownership and data flow
 
+The built-in `engine://Vfx/DefaultParticle.alasset` is the default creation template: a looping upward cone of white CPU billboards,
+with size and alpha fading over lifetime. `asset.create(kind=vfx)` copies this description when `vfx` is omitted; an explicit body
+retains its existing codec defaults. Place Actor exposes `VFX / Particle System`, assigns the built-in asset GUID and explicitly starts
+Edit-mode playback through VfxSystem. The component retains ordinary Play on Awake for runtime; manual preview state is not serialized.
+
 `VfxAsset` is an Object containing a `VfxEffectDesc` value. `VfxAssetDocument` uses the existing `.alasset` Header and stores
 canonical JSON in `_body`. The codec owns encoding, decoding, numeric constraints and machine-readable schema; the stored JSON and
 Automation body map to the same typed description. Runtime instances never parse JSON in the simulation loop.

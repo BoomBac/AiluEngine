@@ -1167,7 +1167,7 @@ namespace Ailu
                 if (pass == nullptr)
                     continue;
                 {
-                    PROFILE_BLOCK_CPU(pass->_name)
+                    PROFILE_BLOCK_CPU(std::format("Frame_{}_FrontendPass_{}", data._frame._frame_index, pass->_name))
                     RecordBoundaryTextureObservers(context, compiled_pass, false);
                     auto cmd = CommandBufferPool::Get(pass->_name);
                     cmd->SetRenderGraph(this);

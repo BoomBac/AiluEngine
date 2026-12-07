@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::VfxAsset>();
 //Class VfxAsset end...........................
 
 //Class VfxAssetDocument begin...........................
-#define VFXASSET_GEN_H_29_GENERATED_BODY \
+#define VFXASSET_GEN_H_31_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_VfxAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

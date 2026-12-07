@@ -1,8 +1,13 @@
 # AiluEngine — Streaming Render Submission ExecPlan
 
-> 状态：M2 PASSED（M2-01～06 正确性门禁闭环）；M3 NOT STARTED / USER-DEFERRED（用户先不进行M3）；性能 USER-DEFERRED，前台窗口诊断 USER-SKIPPED · 2026-12-04
+> 状态：M2 功能 PASSED；M3 功能/正确性已有 PASS，性能诊断 REGRESSION（同机冻结M1对照，Debug与Develop分别验证），整体未放行；M4 NOT STARTED · 2026-12-07
+> M3 隔离工作区：`F:\AiluEngine\Worktrees\streaming-render-m3`，基线 `c1d7e972`；已三方合入含 VFX 的主干 `974fa4a2`，保留双方内容。本轮三项审查问题及 Stop 恢复缺陷已修复，最终 `build-debug-final` PASS；验收索引为 `F:/AiluEngine/TestArtifacts/StreamingRenderSubmission_M3_20261205_fix01/acceptance-summary.json`，历史失败及证据边界见 progress。
 > 落库路径：`Doc/exec-plans/active/AiluEngine_Streaming_Render_Submission_ExecPlan/`
+> 最新历史对照：`F:/AiluEngine/TestArtifacts/StreamingRenderSubmission_Historical_20261206_01/RESULT.md`；18进程/5400样本，4K/Empty/16K P50分别退化46.64%/82.08%/12.99%。此前同一当前binary的内部开关A/B不代表整体无回退，且其idle误标实际为Baseline3D，已更正。细节、旧程序身份与限制见 progress。
+> 最新Develop对照与VS：`F:/AiluEngine/TestArtifacts/StreamingRenderSubmission_Develop_VS_20261207_01/RESULT.md`；有效18进程/5400帧，4K/Empty/16K P50退化60.13%/186.85%/14.87%。两侧30秒VS、私有PDB及校正调用栈完成；当前Gizmo SetData→ApplySync→CreateResourceSync有真实资源创建/驱动分配，精确等待份额仍未测量。本轮未改性能实现，M4未开始。
 > 执行顺序：按 M0 → M1 → M2 → M3 → M4 顺序执行，当前阶段通过后才进入下一阶段。
+
+> 最新修复（2026-12-07，用户授权直接修改）：Gizmo 世界线/屏幕线/纹理四边形采用 UI 式 dynamic UPLOAD、关闭 vertex bindless SRV、按安全 frame-slot 和帧内 Submit 分组复用。Debug/Develop 构建、原生几何 normal/GBV、同帧双提交隔离通过；实际 native allocation 稳定。对修复前 c0d8d5d8 的 Develop 18进程/5400帧对照，4K P50 27.5233→19.6768ms（-28.51%）、Empty 3.9623→1.3448ms（-66.06%），16K -4.34% 为 NO_CLEAR_CHANGE。屏幕轴图像为 PASS_WITH_TEMPORAL_BASELINE，非逐像素相等。证据 `F:/AiluEngine/TestArtifacts/GizmoDynamicGeometry_20261207_01/RESULT.md`；未重新证明整版达到 M1/M3 全部门槛，M4 未开始。此前“未修改性能实现”仅描述前序诊断。
 
 ## Purpose
 

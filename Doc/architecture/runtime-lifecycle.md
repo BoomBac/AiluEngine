@@ -62,6 +62,10 @@ would leave the derived feature's property blocks allocated through allocator sh
 owners, including ImGui and asset previews. This boundary also applies to batch mode, which can own ImGui GPU buffers
 without creating an EditorLayer; the wait must not depend on that layer's existence.
 
+`Application::SetMultiThreadRendering(false)` is synchronous: it waits for a sealed submission generation, or cancels an unsealed frame, then joins
+the worker before returning. Dock and teardown callers can subsequently wait for GPU completion and release owners. Configuration reload uses
+`RequestMultiThreadRendering`, which defers unsealed-frame mode changes until Application seals the frame; it is not a teardown synchronization API.
+
 The Editor manager scans Engine/Project Plugins roots after base initialization and explicitly loads autoload
 manifests. Each module owns an Engine-side registration scope. Shutdown stops Tick/new registration entry,
 releases host records, calls OnUnload (including worker/job drain), destroys the plugin instance, clears exports
@@ -83,6 +87,8 @@ and finally unloads the DLL. Scope metadata contains no plugin-owned cleanup clo
 - frame/fixed update state；
 - shutdown orchestration。
 
+渲染帧交接由 Application 与 GraphicsContext/GpuCommandWorker 共同完成。渲染安全帧界先等待上一代 CPU Complete，再完成帧槽/resize/Setup 并 Begin；Application 的 Present/EndFrame 入队 terminal，`_after_update` 完成后 Seal。Worker 只有在 Seal 后执行 terminal、frame cleanup 并发布带 generation 的 CPU Complete；这不代表 GPU fence 已完成。Immediate 操作可请求 sequence pause，由 Worker 在释放 pump 与 Registry ReadScope 后交 Main 独占，操作完成后恢复消费。M3 的真实 DX12/GBV、Editor Dock、UI-only 与 offscreen 生命周期证据见 Streaming Render Submission ExecPlan；正式性能 A/B 尚未验收。
+
 `ApplicationInitContext::_require_project=false` selects the no-project base path: Application still creates its window/input
 and global initialization state, configures Engine/Editor resource roots, and calls `EngineRuntime::InitializeBase` without opening
 a Project. It loads the configured global EngineConfig when a path is supplied. In this path EngineRuntime receives
@@ -94,8 +100,8 @@ After `InitializeBase`, `EngineRuntime::InitializeUIOnly()` creates `UIManager` 
 Audio, Gizmo, GameUIService or SceneMgr. `Application::LogicLoop` still updates input, resources and layers, then uses
 `RenderUIOnly` to advance the existing GPU frame slot, prepare/record `UIRenderer` into the current window backbuffers,
 submit through GraphicsContext and Present; it skips scene update and RenderPipeline. UI-only mode forces serialized
-render submission and does not create ImGui. Present completion is followed by the same frame-resource and temporary
-render-target cleanup responsibilities normally reached through RenderPipeline. UIManager shuts down after the Application
+render submission and does not create ImGui. It uses the same Begin/terminal/Seal/CPU Complete lifecycle; frame-resource
+and temporary render-target cleanup runs at CPU Complete, not when Main merely enqueues Present. UIManager shuts down after the Application
 GPU wait and before ResourceMgr/GraphicsContext teardown. This path is opt-in and does not change normal Editor or Player startup.
 
 `ApplicationInitContext::_ui_only_capture_directory` optionally starts a one-frame PNG sequence against the main window

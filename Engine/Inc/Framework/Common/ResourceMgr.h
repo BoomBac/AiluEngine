@@ -277,6 +277,10 @@ namespace Ailu
         AssetResidencyBudget _residency_budget;
         HashMap<Guid, AssetResidencyPin, GuidHasher> _dirty_pins;
         HashMap<Guid, std::chrono::steady_clock::time_point, GuidHasher> _unused_since;
+        u64 _observed_residency_epoch = UINT64_MAX;
+        u64 _observed_catalog_revision = UINT64_MAX;
+        std::chrono::steady_clock::time_point _earliest_unused_observation = std::chrono::steady_clock::time_point::max();
+        u64 _trim_scan_count = 0u;
         Vector<Weak<Object>> _retired_versions;
         u64 _evicted_groups = 0u;
         u64 _retirement_tracking_failures = 0u;

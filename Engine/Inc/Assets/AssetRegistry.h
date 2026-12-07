@@ -174,6 +174,7 @@ namespace Ailu
         [[nodiscard]] AssetCurrentIdentity FindCurrent(ObjectId object_id) const;
         [[nodiscard]] Ref<const AssetRegistryLifetime> GetLifetime() const { return _lifetime; }
         [[nodiscard]] AssetRegistryOperationCounts OperationCounts() const;
+        [[nodiscard]] u64 ResidencyEpoch() const noexcept { return _residency_epoch->load(std::memory_order_acquire); }
         // The facade supplies the canonical owner handle for aliases and children.
         [[nodiscard]] AssetResidencyPin AcquirePin(const AssetHandleBase &canonical_owner, EAssetPinReason reason = EAssetPinReason::kConsumer);
         [[nodiscard]] AssetResidencyState QueryResidency(const AssetHandleBase &canonical_owner) const;
@@ -218,6 +219,8 @@ namespace Ailu
                                              std::span<const AssetDependencyUpdate> dependency_updates, EAssetUpdateReason reason,
                                              std::span<const Guid> identities = {});
         Ref<AssetRegistryLifetime> _lifetime;
+        // Standard allocation survives the Registry when escaped pins are released on other threads or after shutdown.
+        std::shared_ptr<std::atomic<u64>> _residency_epoch = std::make_shared<std::atomic<u64>>(0u);
         std::thread::id _owner_thread;
         Vector<Scope<AssetSlot>> _slots;
         Vector<u32> _free_slots;

@@ -494,6 +494,12 @@ Shadow-patched Scene constants and area-light buffers are separate per Scene/Vie
 View identity combines Scene identity, Camera RuntimeId, purpose and cubemap face. Output, culling and feature history owners use that identity or validate it
 alongside camera-local storage. Graph handles are invalidated at Graph end; histories retain actual owned resources, never handles from another Graph.
 
+Gizmo world/screen lines and texture quads use dynamic CPU-visible vertex buffers with vertex bindless SRVs disabled: their shaders consume input-assembler
+attributes. Gizmo owns geometry groups indexed by the active FrameResource slot and by Submit order within the frame. NewFrame waits for the slot fence and
+releases completed native readers before reuse; each Submit in one frame takes a separate group, preserving snapshots from earlier Views. Frame identity comes
+from RenderPassContext. Texture quad buffers are created lazily. SetData retains its ordinary ownership/capacity checks and copy-on-write fallback; this does not
+authorize overwriting live geometry or bypassing actual GPU fences. Mesh/instanced-mesh buffers and texture SRVs retain their existing paths.
+
 Global Shader/ComputeShader bindings remain sequential recording state. Renderer explicitly rebinds Scene/View buffers before each View; commands capture bindings
 at dispatch/draw recording. This does not authorize parallel scene recording or deferred requests borrowing stack Cameras; Pipeline owns capture scheduling.
 

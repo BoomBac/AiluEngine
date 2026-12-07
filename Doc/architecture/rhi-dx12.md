@@ -439,7 +439,7 @@ GPU memory/resource maintenance
 
 这仍是较宽的接口，但它是当前上层与 backend 的主要边界。
 
-`GraphicsContext` 唯一持有 `Render::GpuCommandWorker`（`Engine/Inc/Render/GpuCommandWorker.h`、`Engine/Src/Render/GpuCommandWorker.cpp`），承担 MPSC ingress 队列、统一单唤醒协议（`WakeState` + `JobSystem` post-promise hook）、有界动态合批与连续就绪前缀按序提交，以及 `RunAsync`/`RunSync` 共用的 `PumpFrame` 调度核心。`D3DContext` 不再拥有独立 worker 调度器，而是通过窄 backend hooks（`BeginCommandGroupRecording`、`EndCommandGroupRecording`、`OnWorkerEndFrame`、`OnWorkerAbortFrame`）及 `IBackendSubmissionPayload` 保留 DX12 descriptor/native list/Present 细节，并在 `D3DContext::Destroy()` 顶部优先调用 `ShutdownCommandWorker()`。
+`GraphicsContext` 唯一持有 `Render::GpuCommandWorker`（`Engine/Inc/Render/GpuCommandWorker.h`、`Engine/Src/Render/GpuCommandWorker.cpp`），承担 MPSC ingress、统一唤醒、有界动态合批、连续就绪前缀按序提交，以及共用的 `PumpFrame` 调度核心。当前源码加入 generation-based Begin/Seal/CPU Complete：Main 在安全帧槽和 Setup 后 Begin，Worker 同帧消费；terminal 到达队首可等待 Seal，之后才执行 Present/EndFrame 并 Complete。Immediate pause 以 ingress sequence 为界，Worker 排空前缀、释放 `ReadScope` 后交出 Main 独占权。活动帧资源 retirement 延后到安全边界；资源 GPU owner 仍按真实提交 fence 退休。活动 group credits 为 256/128 high/low watermark，prelude 为 4096；native command-list outstanding 上限 128，节流在锁外基于实际 GPU fence。`D3DContext` 不拥有通用 scheduler，通过窄 backend hooks 与 `IBackendSubmissionPayload` 保留 DX12 descriptor/native list/Present 细节。以上 M3 源码边界当前均待运行验收。
 
 ## GpuResource ownership
 
@@ -467,8 +467,10 @@ boundary. Retirement advances generation and permits slot reuse while the detach
 submission fence completes. Collection handles nonmonotonic fences; an unsubmitted/device-removal sentinel is not completion. Resource destruction
 runs outside registry locks and the quiescent writer gate. `PublishPendingAdds/Sync` are compatibility-only quiescent operations with finished producers,
 not concurrent publication APIs. Inventory borrows entries under ReadScope, releases the registry snapshot lock, then locks each resource's metadata.
-Async retirement stays at Main's joined RenderPipeline boundary. Single-thread offscreen EndFrame retires only after RunSync returns and its complete
-ReadScope has exited. Ordinary offscreen terminal admission does not force a prefix Flush; explicit immediate/rare update drains remain separate.
+During an explicit streaming frame, Main defers Registry retirement until the active CPU reader/pump has exited at a safe frame boundary.
+Single-thread/offscreen retirement follows synchronous CPU completion and ReadScope exit. Ordinary terminal admission does not force a prefix Flush;
+an Immediate operation requests the Worker sequence pause, waits for the pump and ReadScope handoff, then mutates/records on Main. Detached native
+owners still retire on their actual submission fence. The M3 source behavior has not yet passed runtime validation.
 
 Creation readiness uses a single atomic fence: 0 is ready, the pending sentinel is not. `BeginCreation/CompleteCreation(revision, fence)` prevent an old
 submission callback from replacing newer pending creation. Upload/name/native inventory access shares the resource metadata lock; public Texture
@@ -512,12 +514,13 @@ GPU completion
 
 提交函数返回或 command list record 完成不意味着 GPU 已完成。
 
-`GraphicsContext::FlushPendingCommands` is owner-only (Application Main when present). It joins a previous pending frame, then the worker's constructing
-thread serializes with the CPU pump and drains through the ingress sequence captured under the queue lock. It does not need a terminal packet or wait
-for the current producer to seal the whole frame, and does not imply GPU idle. Immediate APIs drain this prefix before quiescent registry retirement
-and hold ReadScope while recording/submitting. Native Graphics PSO/RenderTexture creation has its allocation-only inline path without nested retirement.
-Reentrant/foreign-thread drains are rejected. Stop changes the cancellation epoch; an incomplete/cancelled flush propagates failure. Failure cleanup
-joins dispatched record jobs before cancelling lists/groups and discards the aborted frame statistics rather than returning successful completion.
+`GraphicsContext::FlushPendingCommands` is owner-only (Application Main when present). In an active async frame, Worker drains through the requested
+sequence and acknowledges only after dispatched jobs join and its `ReadScope` is released; Main then performs exclusive Immediate work while the
+Worker is paused. A sealed frame must complete first, and a queued terminal is excluded from an earlier pause prefix. Flush/CPU completion does not
+imply GPU idle. Native Graphics PSO/RenderTexture creation retains its allocation-only inline path without nested retirement. Reentrant/foreign-thread
+drains are rejected. Stop changes the cancellation epoch; an incomplete/cancelled operation propagates failure. Failure cleanup joins dispatched
+record jobs before cancelling lists/groups and discards aborted frame statistics rather than returning successful completion. This implementation
+awaits M3 runtime validation.
 Frontend terminal packets capture their release set; actual post-submit callbacks retire it, while cancellation returns unsubmitted releases.
 
 `CommandBuffer` 的暂存 viewport 是一次性状态：绑定 render target 时消费；`Clear()` 必须重置未消费值，避免池化复用把旧尺寸带到下一个目标。

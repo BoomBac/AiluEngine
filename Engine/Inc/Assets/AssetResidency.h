@@ -25,6 +25,7 @@ namespace Ailu
         bool _rhi_telemetry_available = false;
         u64 _rhi_native_live_bytes = 0u, _rhi_native_retiring_bytes = 0u, _rhi_pending_retire_count = 0u, _rhi_retiring_resource_count = 0u;
         u64 _resident_groups = 0u, _evictable_groups = 0u, _pinned_groups = 0u, _pin_count = 0u, _evicted_groups = 0u;
+        u64 _trim_scan_count = 0u;
         u64 _cpu_payload_bytes = 0u, _gpu_payload_bytes = 0u, _blocked_cpu_payload_bytes = 0u, _blocked_gpu_payload_bytes = 0u;
         u64 _retired_cpu_payload_bytes = 0u, _retired_gpu_payload_bytes = 0u, _unknown_cpu_payloads = 0u, _retirement_tracking_failures = 0u, _dirty_pin_failures = 0u;
     };
@@ -45,6 +46,7 @@ namespace Ailu
         std::atomic<bool> _active{true};
         std::atomic<u64> _pin_count{0u};
         std::array<std::atomic<u64>, kAssetPinReasonCount> _counts{};
+        std::shared_ptr<std::atomic<u64>> _residency_epoch;
         friend class AssetResidencyPin;
         friend class AssetRegistry;
     };
@@ -80,9 +82,12 @@ namespace Ailu
             if (!_control)
                 return;
             const auto index = static_cast<size_t>(_reason);
-            if (_control->_counts[index].fetch_sub(1u, std::memory_order_acq_rel) == 0u ||
-                _control->_pin_count.fetch_sub(1u, std::memory_order_acq_rel) == 0u)
+            const u64 previous_reason_count = _control->_counts[index].fetch_sub(1u, std::memory_order_acq_rel);
+            const u64 previous_count = _control->_pin_count.fetch_sub(1u, std::memory_order_acq_rel);
+            if (previous_reason_count == 0u || previous_count == 0u)
                 std::terminate();
+            if (previous_count == 1u && _control->_residency_epoch)
+                _control->_residency_epoch->fetch_add(1u, std::memory_order_release);
             _control.reset();
         }
         void Swap(AssetResidencyPin &other) noexcept
@@ -114,9 +119,14 @@ namespace Ailu
             if (!_control)
                 return;
             const auto index = static_cast<size_t>(_reason);
-            if (index >= kAssetPinReasonCount || _control->_pin_count.fetch_add(1u, std::memory_order_acq_rel) == std::numeric_limits<u64>::max() ||
+            if (index >= kAssetPinReasonCount)
+                std::terminate();
+            const u64 previous_count = _control->_pin_count.fetch_add(1u, std::memory_order_acq_rel);
+            if (previous_count == std::numeric_limits<u64>::max() ||
                 _control->_counts[index].fetch_add(1u, std::memory_order_acq_rel) == std::numeric_limits<u64>::max())
                 std::terminate();
+            if (previous_count == 0u && _control->_residency_epoch)
+                _control->_residency_epoch->fetch_add(1u, std::memory_order_release);
         }
         std::shared_ptr<AssetResidencyControl> _control;
         EAssetPinReason _reason = EAssetPinReason::kConsumer;

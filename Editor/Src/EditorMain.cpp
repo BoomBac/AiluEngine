@@ -1110,6 +1110,8 @@ int WINAPI WinMain(
     bool drain_frame_pending = false;
     Vector<UI::UIRenderStats> ui_stats;
     Vector<SubmissionProfileFrame> submission_stats;
+    Vector<SubmissionProfileFrame> pending_submission_stats;
+    u32 queued_profile_frames = 0u;
     auto previous_profile_frame = std::chrono::steady_clock::now();
     u64 observed_profile_frame_id = 0u;
     Delegate<>::Handle submission_frame_handle = Delegate<>::kInvalidHandle;
@@ -1127,6 +1129,7 @@ int WINAPI WinMain(
             widget_draw_stats.reserve(cpu_capture->_sample_frames);
         }
         submission_stats.reserve(cpu_capture->_sample_frames);
+        pending_submission_stats.reserve(2u);
         submission_frame_handle = app._before_update.Subscribe([&] { observed_profile_frame_id = app.GetFrameCount(); });
         profile_capture_handle = app._after_update.Subscribe([&]
         {
@@ -1143,18 +1146,102 @@ int WINAPI WinMain(
                 }
                 return;
             }
-            if (recorded_frames < cpu_capture->_sample_frames)
+
+            const auto completed_stats = Render::RenderingStates::DisplayData();
+            if (completed_stats._frame_id != Render::kInvalidRenderingFrameId)
             {
-                if (++recorded_frames == cpu_capture->_sample_frames)
-                    drain_frame_pending = true;
-                // M1 admission: RenderPipeline joined the previous frame; NotifyRender follows this delegate.
-                // DisplayData is stable: previous frame in async mode, current frame in sync mode.
-                // M3 streaming must move this observation to a synchronized CPU-complete publication point.
+                auto completed = std::find_if(pending_submission_stats.begin(), pending_submission_stats.end(),
+                    [&](const SubmissionProfileFrame &sample)
+                    {
+                        return sample._snapshot_frame_id == completed_stats._frame_id;
+                    });
+                if (completed != pending_submission_stats.end())
+                {
+                    if (completed != pending_submission_stats.begin())
+                    {
+                        profile_capture_passed = false;
+                        LogEditorStartupError(L"Submission profile completed Main frames out of order.");
+                        PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                        return;
+                    }
+                    completed->_snapshot_frame_id = completed_stats._frame_id;
+                    completed->_stats = completed_stats;
+                    submission_stats.push_back(std::move(*completed));
+                    pending_submission_stats.erase(completed);
+                    ++recorded_frames;
+                }
+                else if (!pending_submission_stats.empty() &&
+                         completed_stats._frame_id > pending_submission_stats.front()._snapshot_frame_id)
+                {
+                    profile_capture_passed = false;
+                    LogEditorStartupError(L"Submission profile skipped a pending Main frame while pairing completion statistics.");
+                    PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                    return;
+                }
+            }
+
+            if (recorded_frames == cpu_capture->_sample_frames && drain_frame_pending)
+            {
+                drain_frame_pending = false;
+                if (submission_profile_capture)
+                {
+                    profile_capture_passed = submission_stats.size() == cpu_capture->_sample_frames &&
+                        WriteSubmissionProfileCsv(cpu_capture->_output_path, submission_stats);
+                    LOG_INFO("[SubmissionProfile] Capture completed: requested_frames={} stored_frames={} result={}",
+                             cpu_capture->_sample_frames, submission_stats.size(), profile_capture_passed ? "PASS" : "FAIL");
+                    if (!profile_capture_passed)
+                        LogEditorStartupError(L"Submission profile capture produced incomplete CPU submission statistics.");
+                    PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                    return;
+                }
+                Profiler::Get().StopRecord();
+                const auto &frames = Profiler::Get().GetFrameData();
+                profile_capture_passed = WriteProfileCaptureCsv(profile_capture->_output_path, frames,
+                                                                profile_capture->_sample_frames) &&
+                                         ui_stats.size() == profile_capture->_sample_frames &&
+                                         WriteUIRenderStatsCsv(profile_capture->_output_path, ui_stats) &&
+                                         widget_draw_stats.size() == profile_capture->_sample_frames &&
+                                         WriteUIWidgetDrawStatsCsv(profile_capture->_output_path, widget_draw_stats) &&
+                                         submission_stats.size() == profile_capture->_sample_frames &&
+                                         WriteSubmissionProfileCsv(profile_capture->_output_path, submission_stats);
+#if defined(_DEBUG)
+                if (rhi_baseline)
+                {
+                    const bool rhi_passed = CaptureRhiProfileScene(std::filesystem::path(profile_capture->_output_path)) && rhi_capture->ErrorCount() == 0u;
+                    if (!rhi_passed) LogEditorStartupError(L"RHI baseline scene capture or D3D12 validation failed.");
+                    profile_capture_passed &= rhi_passed;
+                }
+#endif
+                LOG_INFO("[Profiler] Capture completed: requested_frames={} stored_frames={} result={}",
+                         cpu_capture->_sample_frames, frames.size(), profile_capture_passed ? "PASS" : "FAIL");
+                if (!profile_capture_passed)
+                    LogEditorStartupError(L"Profile capture produced incomplete CPU blocks or UI render stats.");
+                PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                return;
+            }
+
+            if (queued_profile_frames < cpu_capture->_sample_frames)
+            {
                 SubmissionProfileFrame submission;
                 submission._observed_main_frame_id = observed_profile_frame_id;
+                submission._snapshot_frame_id = Render::GraphicsContext::Get().GetFrameCount();
+                const bool duplicate_frame = std::any_of(pending_submission_stats.begin(), pending_submission_stats.end(),
+                    [&](const SubmissionProfileFrame &sample)
+                    {
+                        return sample._snapshot_frame_id == submission._snapshot_frame_id;
+                    }) || std::any_of(submission_stats.begin(), submission_stats.end(),
+                    [&](const SubmissionProfileFrame &sample)
+                    {
+                        return sample._snapshot_frame_id == submission._snapshot_frame_id;
+                    });
+                if (duplicate_frame)
+                {
+                    profile_capture_passed = false;
+                    LogEditorStartupError(L"Submission profile observed the same render frame more than once.");
+                    PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                    return;
+                }
                 submission._async_rendering = app._is_multi_thread_rendering.load();
-                submission._snapshot_frame_id = submission._observed_main_frame_id -
-                    (submission._async_rendering && submission._observed_main_frame_id > 0u ? 1u : 0u);
                 submission._graphics_jobs = g_engine_config.enable_graphics_job;
                 submission._vsync = g_engine_config._enable_vsync;
                 auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
@@ -1164,7 +1251,6 @@ int WINAPI WinMain(
                 submission._render_width = target ? target->Width() : 0u;
                 submission._render_height = target ? target->Height() : 0u;
                 submission._frame_interval_ms = frame_interval_ms;
-                submission._stats = Render::RenderingStates::DisplayData();
                 PROCESS_MEMORY_COUNTERS_EX memory{};
                 memory.cb = sizeof(memory);
                 submission._memory_available = GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&memory), sizeof(memory));
@@ -1174,52 +1260,22 @@ int WINAPI WinMain(
                     submission._peak_working_set_bytes = memory.PeakWorkingSetSize;
                     submission._private_commit_bytes = memory.PrivateUsage;
                 }
-                submission_stats.push_back(std::move(submission));
+                if (pending_submission_stats.size() >= 2u)
+                {
+                    profile_capture_passed = false;
+                    LogEditorStartupError(L"Submission profile could not pair completed render statistics with Main frames.");
+                    PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+                    return;
+                }
+                pending_submission_stats.push_back(std::move(submission));
+                if (++queued_profile_frames == cpu_capture->_sample_frames)
+                    drain_frame_pending = true;
                 if (auto *ui_renderer = profile_capture ? UI::UIRenderer::Get() : nullptr; ui_renderer != nullptr)
                 {
                     ui_stats.push_back(ui_renderer->GetFrameStats());
                     widget_draw_stats.push_back(ui_renderer->GetWidgetDrawStats());
                 }
-                return;
             }
-            if (!drain_frame_pending)
-                return;
-
-            drain_frame_pending = false;
-            if (submission_profile_capture)
-            {
-                profile_capture_passed = submission_stats.size() == cpu_capture->_sample_frames &&
-                    WriteSubmissionProfileCsv(cpu_capture->_output_path, submission_stats);
-                LOG_INFO("[SubmissionProfile] Capture completed: requested_frames={} stored_frames={} result={}",
-                         cpu_capture->_sample_frames, submission_stats.size(), profile_capture_passed ? "PASS" : "FAIL");
-                if (!profile_capture_passed)
-                    LogEditorStartupError(L"Submission profile capture produced incomplete CPU submission statistics.");
-                PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
-                return;
-            }
-            Profiler::Get().StopRecord();
-            const auto &frames = Profiler::Get().GetFrameData();
-            profile_capture_passed = WriteProfileCaptureCsv(profile_capture->_output_path, frames,
-                                                            profile_capture->_sample_frames) &&
-                                     ui_stats.size() == profile_capture->_sample_frames &&
-                                     WriteUIRenderStatsCsv(profile_capture->_output_path, ui_stats) &&
-                                     widget_draw_stats.size() == profile_capture->_sample_frames &&
-                                     WriteUIWidgetDrawStatsCsv(profile_capture->_output_path, widget_draw_stats) &&
-                                     submission_stats.size() == profile_capture->_sample_frames &&
-                                     WriteSubmissionProfileCsv(profile_capture->_output_path, submission_stats);
-#if defined(_DEBUG)
-            if (rhi_baseline)
-            {
-                const bool rhi_passed = CaptureRhiProfileScene(std::filesystem::path(profile_capture->_output_path)) && rhi_capture->ErrorCount() == 0u;
-                if (!rhi_passed) LogEditorStartupError(L"RHI baseline scene capture or D3D12 validation failed.");
-                profile_capture_passed &= rhi_passed;
-            }
-#endif
-            LOG_INFO("[Profiler] Capture completed: requested_frames={} stored_frames={} result={}",
-                     profile_capture->_sample_frames, frames.size(), profile_capture_passed ? "PASS" : "FAIL");
-            if (!profile_capture_passed)
-                LogEditorStartupError(L"Profile capture produced incomplete CPU blocks or UI render stats.");
-            PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
         });
     }
 
