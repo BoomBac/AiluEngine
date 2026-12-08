@@ -923,15 +923,26 @@ contiguous-table adapter; the current legacy adapter rejects them rather than bi
 
 Capacity-invariant SetData on an existing dynamic mapped CPU-upload VB/IB can run on its authoring job. The fast path uses the existing metadata lock,
 cached flags/bounds and the shared native-backing owner's reference count; it does not query heap properties, scan command pools, wait for GPU work,
-allocate a replacement vector or recreate the resource. It updates the mapped bytes and CPU shadow together. GPU-buffer-backed vertex streams and
-bindless aliases remain on the legacy mutation boundary because their consumers are outside the tracked CPU-geometry backing.
+allocate a replacement vector or recreate the resource. It updates the mapped bytes and CPU shadow together. Bindless aliases retain the legacy
+mutation boundary because their consumers are outside the tracked CPU-geometry backing. GPU-buffer-backed streams use their captured data versions
+instead of this mapped-CPU mutation fast path.
 
 Each physical geometry backing has one cached owner. Command snapshots retain it, and native recording retains that same owner through the actual
 submission fence, including BLAS and legacy Index binding. An authoring-only snapshot cache can be dropped before the exclusivity check; changing a
 binding snapshot's topology/count does not give it a different physical owner. Main may use the existing COW resource path on conflict; a job rejects it.
 FrameResource NewFrame waits for the reused slot and releases completed native owners once before UI preparation, so SetData never performs that scan.
+The command-list pool collector snapshots candidate references without reserving the whole free set. Before each cleanup it rechecks availability and
+GPU readiness under the pool mutex, claims only that list, destroys retained owners outside the mutex, then returns the successful claim. Concurrent
+NewFrame/queue collectors and recorders arbitrate each current claim; a failed cleanup leaves only its own list pinned. The fixed128-list capacity
+still rejects genuine checked-out exhaustion without a safely waitable submitted fence; retirement does not enlarge the pool or add a frame wait.
 This protection covers the snapshot/retain protocol. Raw NativeResource()/Resource() borrowing still requires the existing externally synchronized contract.
 No frame-upload arena is borrowed by this path, so its lifetime proof uses backing ownership/fences rather than an upload-phase token.
+
+Gizmo world/screen line and texture-quad streams use fixed-capacity vertex-only GPU buffers with no bindless/SRV/UAV aliases. Startup creates the
+GPU buffers before attaching and synchronously creating each VertexBuffer wrapper. Per draw, SetData copies only the active byte range into an owned
+upload generation, and SetGpuStream sets the actual vertex count. Captured geometry retains that generation and stream owner. Native recording copies
+the captured bytes before its draw on the existing ordered DIRECT queue; later authoring data cannot replace earlier queued draw data. Ordinary Gizmo
+Submit does not re-Apply the legacy vertex resource or flush the worker prefix. This changes neither CPU frame credits nor GPU frame-slot count.
 
 DX12 input slots use the shader reflection register / VertexBufferLayoutDesc::Stream. Reflection enumeration order is
 not the binding slot: system-value inputs such as SV_INSTANCEID can make them differ. Compiled and hydrated layouts
@@ -980,6 +991,27 @@ remain shared across aliases. Content-identical snapshots may share an entry; co
 the currently captured snapshot rather than the canonical entry's original request. Aliases live until manager
 destruction, matching the canonical cache lifetime; shutdown rejects new runtime lookups and registrations.
 
+
+## Submission diagnostics and native capture
+
+Submission profiling is opt-in. `RenderingStates` publishes a bounded per-source CPU-complete history only after ticket CPU publication and before
+returning frame credit. Main drains it without asking the Worker to complete each sampled frame. Separate preallocated event/GPU rings expose overflow;
+overflow or missing identities invalidate diagnostic completeness. Latest display data and the legacy profiler are not an exhaustive submission history.
+
+The DX12 submission timer uses six timestamp queries and three independent 16-byte readbacks indexed by actual ticket slot/epoch. Begin precedes the
+first submitted queue prologue barriers; end/resolve is recorded at the terminal list's tail. Bound Main immediate submissions also carry
+timing-only attribution, without changing their recording context or resource ownership. Unbound/pre-slot work is outside this interval. Only the actual terminal queue fence authorizes readback.
+A pending prior generation cannot be overwritten; missing/failed/unfenced samples remain explicitly invalid or pinned. Tail collection may wait once
+for the maximum pending fence after finite CPU drain. Disabled timing uses an atomic fast gate and allocates no per-frame timing state.
+
+This DIRECT timestamp interval includes queue holes and external waits; it is not GPU busy time and is not aligned to the CPU steady clock. External
+queue waits are reported. The legacy `GpuLatency` value measures a CPU window-fence wait; logic-to-terminal-return is a CPU latency proxy, neither is
+physical input-to-display latency. Sparse pool capacities, shared backing and DXGI residency are separate memory domains.
+
+Active PIX and RenderDoc capture state is touched only by the ordered native consumer or after recorder retirement. Main snapshots request parameters and publishes
+a pending/ready handshake; capacity two cannot trigger capture before serialization admission. RenderDoc uses explicit Start/End rather than an
+uncancellable queued trigger. Abort atomically claims active captures, ends/discards them when supported, resets local latches and never launches UI.
+A failed SDK cleanup result is reported; resetting local admission state alone does not prove SDK cancellation.
 
 ## Scoped debug message capture
 

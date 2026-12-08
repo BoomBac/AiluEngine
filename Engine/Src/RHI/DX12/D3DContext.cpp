@@ -873,7 +873,7 @@ namespace Ailu::RHI::DX12
 
     void D3DContext::ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd)
     {
-        auto pause = PauseSubmission();
+        auto pause = PauseSubmission(9u);
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         auto rhi_cmd = RHICommandBufferPool::Get(cmd->Name());
@@ -937,6 +937,7 @@ namespace Ailu::RHI::DX12
         GpuResourceRegistry::Get().Sync(_p_cmd_buffer_fence->GetCompletedValue());
         GpuResourceRegistry::Get().Clear();
         _render_windows.clear();
+        _submission_gpu_timing_enabled.store(false, std::memory_order_release);
         _p_gpu_timer.reset();
         D3DRootSignaturePool::Get().Clear();
         m_commandQueue.Reset();
@@ -1585,6 +1586,7 @@ namespace Ailu::RHI::DX12
         PROFILE_BLOCK_CPU("OffscreenEndFrame")
         ExecuteRHICommandBuffer(cmd);
         ImageCaptureService::Tick();
+        EndNativeCaptureFrame();
 
         if (_frame_count % kResourceCleanupIntervalTick == 0u)
         {
@@ -1619,9 +1621,55 @@ namespace Ailu::RHI::DX12
         if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }
 
+    void D3DContext::SetSubmissionGpuTimingEnabled(bool enabled)
+    {
+        if (!IsFrontendOwnerThread() || HasProducingFrame())
+            throw std::logic_error("GPU submission timing changes require Main outside frontend production");
+        DrainSubmissionFrames();
+        auto *timer = static_cast<D3DGPUTimer *>(_p_gpu_timer.get());
+        if (timer == nullptr)
+        {
+            if (enabled)
+                throw std::logic_error("GPU timer is not initialized");
+            return;
+        }
+        if (timer->SubmissionTimingEnabled())
+            CollectSubmissionGpuTimings(true);
+        // Bootstrap/standalone borrowers are outside DrainSubmissionFrames; retire their fixed prefix before publishing timing state.
+        auto pause = PauseSubmission(10u);
+        timer->SetSubmissionTimingEnabled(enabled, m_device.Get(), m_commandQueue.Get());
+        _submission_gpu_timing_enabled.store(enabled, std::memory_order_release);
+    }
+    void D3DContext::CollectSubmissionGpuTimings(bool wait_for_pending)
+    {
+        if (!_submission_gpu_timing_enabled.load(std::memory_order_acquire))
+            return;
+        auto *timer = static_cast<D3DGPUTimer *>(_p_gpu_timer.get());
+        if (timer == nullptr || !timer->SubmissionTimingEnabled())
+            return;
+        if (wait_for_pending)
+        {
+            if (!IsFrontendOwnerThread() || HasProducingFrame())
+                throw std::logic_error("GPU timing tail collection requires Main outside frontend production");
+            DrainSubmissionFrames();
+            const u64 fence = timer->PendingSubmissionTimingFence();
+            const u64 completed = GetFenceValueGPU();
+            if (fence != 0u && completed != ~u64(0) && completed < fence)
+                WaitForFence(fence);
+        }
+        timer->CollectSubmissionTimings(GetFenceValueGPU(), wait_for_pending);
+    }
+
     void D3DContext::BeginCommandGroupRecording(Render::RHICommandBuffer *cmd_buffer, Render::SubmitParams &params, u64 submission_index)
     {
         auto *d3dcmd = static_cast<D3DCommandBuffer *>(cmd_buffer);
+        if (_submission_gpu_timing_enabled.load(std::memory_order_acquire) && params._is_explicit_frame)
+        {
+            auto ticket = params._frame_ticket;
+            if (!ticket.IsValid())
+                ticket._frame_id = params._frame_id; // Keep the source ID when missing slot metadata makes this timing sample invalid.
+            d3dcmd->SetSubmissionGpuFrame(ticket, params._is_end_frame);
+        }
         if (auto *payload = dynamic_cast<D3DSubmissionPayload *>(params._backend_payload.get()))
         {
             if (auto prep = payload->TakeDescriptorPreparation())
@@ -1683,6 +1731,10 @@ namespace Ailu::RHI::DX12
 
     void D3DContext::OnWorkerAbortFrame(bool is_async_error, const char *reason)
     {
+        // Failure unwinds and joins recording jobs first; Stop invokes this hook only after its consumer joined.
+        CancelNativeCaptureAfterRecorderRetirement();
+        if (_submission_gpu_timing_enabled.load(std::memory_order_acquire))
+            static_cast<D3DGPUTimer *>(_p_gpu_timer.get())->AbortIncompleteSubmissionTimings();
         if (is_async_error)
             ReportDeviceRemoved(S_OK, reason);
         GraphicsContext::OnWorkerAbortFrame(is_async_error, reason);
@@ -1803,59 +1855,158 @@ namespace Ailu::RHI::DX12
         TakePixCapture();
     }
 
+    bool D3DContext::RequiresSerializedSubmission() const
+    {
+        return _capture_serialization_required.load(std::memory_order_acquire);
+    }
+    void D3DContext::NotifySubmissionSerializationReady()
+    {
+        if (_capture_serialization_required.load(std::memory_order_acquire))
+            _capture_serialization_ready.store(true, std::memory_order_release);
+    }
+    void D3DContext::PrepareCaptureSerialization()
+    {
+        if (SubmissionFrameCapacity() == 1u)
+            NotifySubmissionSerializationReady();
+        else if (!HasProducingFrame())
+            ApplyRequestedSubmissionCapacity();
+        // A request during an inter-frame producer remains pending. The next Reserve drains it before publishing ready.
+    }
+    void D3DContext::FinishCaptureSerialization()
+    {
+        _capture_serialization_ready.store(false, std::memory_order_release);
+        _capture_window.store(nullptr, std::memory_order_release);
+        _capture_serialization_required.store(false, std::memory_order_release);
+    }
+    void D3DContext::OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id)
+    {
+        GraphicsContext::OnWorkerBeginFrame(is_sync_mode, frame_id);
+        TryBeginBackendCapture();
+    }
     void D3DContext::RequestPixCaptureImpl(bool open_ui)
     {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("PIX capture requests require the Main owner");
         if (!g_engine_config._enable_pix)
         {
             LOG_WARNING("PIX capture is disabled.");
             return;
         }
-        if (_is_renderdoc_capture_pending || (s_rdc_api != nullptr && s_rdc_api->IsFrameCapturing()))
+        if (_capture_serialization_required.load(std::memory_order_acquire))
         {
-            LOG_WARNING("RenderDoc capture is active or pending; PIX capture was ignored.");
+            LOG_WARNING("A native capture is already active or pending.");
             return;
         }
-        if (_is_pix_capture_pending || _is_pix_frame_capturing)
+        auto *window = Application::FocusedWindow();
+        if (auto *app = Application::Instance(); window == nullptr && app != nullptr)
+            window = app->GetWindowPtr();
+        if (window == nullptr || window->GetNativeWindowPtr() == nullptr)
         {
-            LOG_WARNING("PIX capture is already active or pending.");
+            LOG_WARNING("PIX capture requires an available application window.");
             return;
         }
-        _pix_capture_open_ui = open_ui;
-        _is_pix_capture_pending = true;
+        _capture_serialization_ready.store(false, std::memory_order_relaxed);
+        _capture_window.store(window->GetNativeWindowPtr(), std::memory_order_relaxed);
+        _pix_capture_open_ui.store(open_ui, std::memory_order_relaxed);
+        _is_pix_capture_pending.store(true, std::memory_order_relaxed);
+        _capture_serialization_required.store(true, std::memory_order_release);
+        try
+        {
+            PrepareCaptureSerialization();
+        }
+        catch (...)
+        {
+            _is_pix_capture_pending.store(false, std::memory_order_release);
+            FinishCaptureSerialization();
+            throw;
+        }
     }
-
     void D3DContext::RequestRenderDocCaptureImpl()
     {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("RenderDoc capture requests require the Main owner");
+        if (_capture_serialization_required.load(std::memory_order_acquire))
+        {
+            LOG_WARNING("A native capture is already active or pending.");
+            return;
+        }
         if (s_rdc_api == nullptr && !RdcLoadLatestRdcGpuCapturerLibrary())
         {
             LOG_WARNING("RenderDoc is not available. Launch the Editor through RenderDoc or install RenderDoc first.");
             return;
         }
-        if (_is_pix_capture_pending || _is_pix_frame_capturing)
-        {
-            LOG_WARNING("PIX capture is active or pending; RenderDoc capture was ignored.");
-            return;
-        }
-        if (_is_renderdoc_capture_pending || s_rdc_api->IsFrameCapturing())
-        {
-            LOG_WARNING("RenderDoc capture is already active or pending.");
-            return;
-        }
-
         auto *window = Application::FocusedWindow();
-        if (auto *app = Application::Instance(); window == nullptr && app != nullptr) window = app->GetWindowPtr();
+        if (auto *app = Application::Instance(); window == nullptr && app != nullptr)
+            window = app->GetWindowPtr();
         if (window == nullptr || window->GetNativeWindowPtr() == nullptr)
         {
             LOG_WARNING("RenderDoc capture requires an available application window.");
             return;
         }
-
-        s_rdc_api->SetActiveWindow(reinterpret_cast<RENDERDOC_DevicePointer>(m_device.Get()),
-                                   reinterpret_cast<RENDERDOC_WindowHandle>(window->GetNativeWindowPtr()));
-        _renderdoc_capture_count_before = s_rdc_api->GetNumCaptures();
-        s_rdc_api->TriggerCapture();
-        _is_renderdoc_capture_pending = true;
-        LOG_INFO("RenderDoc capture requested for the next frame.");
+        _capture_serialization_ready.store(false, std::memory_order_relaxed);
+        _capture_window.store(window->GetNativeWindowPtr(), std::memory_order_relaxed);
+        _renderdoc_capture_triggered.store(false, std::memory_order_relaxed);
+        _is_renderdoc_frame_capturing.store(false, std::memory_order_relaxed);
+        _is_renderdoc_capture_pending.store(true, std::memory_order_relaxed);
+        _capture_serialization_required.store(true, std::memory_order_release);
+        try
+        {
+            PrepareCaptureSerialization();
+        }
+        catch (...)
+        {
+            _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+            FinishCaptureSerialization();
+            throw;
+        }
+        LOG_INFO("RenderDoc capture requested; waiting for serialized native submission.");
+    }
+    void D3DContext::TryBeginBackendCapture()
+    {
+        if (!_capture_serialization_required.load(std::memory_order_acquire) ||
+            !_capture_serialization_ready.load(std::memory_order_acquire))
+            return;
+        if (_is_pix_capture_pending.exchange(false, std::memory_order_acq_rel))
+        {
+            const bool started = BeginPixCapture();
+            _is_pix_frame_capturing.store(started, std::memory_order_release);
+            if (!started)
+                FinishCaptureSerialization();
+        }
+        if (_is_renderdoc_capture_pending.load(std::memory_order_acquire) &&
+            !_renderdoc_capture_triggered.load(std::memory_order_acquire))
+        {
+            void *window = _capture_window.load(std::memory_order_acquire);
+            if (s_rdc_api == nullptr || window == nullptr)
+            {
+                _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+                FinishCaptureSerialization();
+                return;
+            }
+            // Only the ordered native consumer touches the SDK's mutable capture state.
+            s_rdc_api->SetActiveWindow(reinterpret_cast<RENDERDOC_DevicePointer>(m_device.Get()),
+                                      reinterpret_cast<RENDERDOC_WindowHandle>(window));
+            _renderdoc_capture_count_before.store(s_rdc_api->GetNumCaptures(), std::memory_order_release);
+            if (s_rdc_api->IsFrameCapturing() != 0u)
+            {
+                LOG_ERROR("RenderDoc capture could not start: another SDK capture is already active.");
+                _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+                FinishCaptureSerialization();
+                return;
+            }
+            // Explicit start/end avoids an SDK-owned next-frame trigger that cannot be cancelled before it starts.
+            s_rdc_api->StartFrameCapture(reinterpret_cast<RENDERDOC_DevicePointer>(m_device.Get()),
+                                         reinterpret_cast<RENDERDOC_WindowHandle>(window));
+            if (s_rdc_api->IsFrameCapturing() == 0u)
+            {
+                LOG_ERROR("RenderDoc StartFrameCapture did not establish an active SDK capture.");
+                _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+                FinishCaptureSerialization();
+                return;
+            }
+            _is_renderdoc_frame_capturing.store(true, std::memory_order_release);
+            _renderdoc_capture_triggered.store(true, std::memory_order_release);
+        }
     }
 
     void D3DContext::RequestResizeImpl(void *window_handle, const u32 width, const u32 height)
@@ -1944,7 +2095,7 @@ namespace Ailu::RHI::DX12
                     Render::RenderingStates::RenderData().GpuLatency = s_timer.GetElapsedSinceLastLocalMark();
                 }
             }
-            if (_is_pix_frame_capturing) { EndPixCapture(); }
+            EndNativeCaptureFrame();
         }
 
 #ifdef _DIRECT_WRITE
@@ -2009,11 +2160,6 @@ namespace Ailu::RHI::DX12
         //         }
         // #endif
         //CommandBufferPool::ReleaseAll();
-        if (_is_pix_capture_pending)
-        {
-            _is_pix_capture_pending = false;
-            _is_pix_frame_capturing = BeginPixCapture();
-        }
         TryOpenRenderDocCapture();
         //if (Application::Get().GetFrameCount() % 60 == 0)
         {
@@ -2033,14 +2179,13 @@ namespace Ailu::RHI::DX12
 
         LOG_WARNING("Begin PIX capture...");
         static PIXCaptureParameters s_params{};
-        auto *window = Application::FocusedWindow();
-        if (auto *app = Application::Instance(); window == nullptr && app != nullptr) window = app->GetWindowPtr();
-        if (window == nullptr || window->GetNativeWindowPtr() == nullptr)
+        void *window = _capture_window.load(std::memory_order_acquire);
+        if (window == nullptr)
         {
-            LOG_WARNING("PIX capture requires an available application window.");
+            LOG_WARNING("PIX capture requires its captured application window.");
             return false;
         }
-        PIXSetTargetWindow((HWND) window->GetNativeWindowPtr());
+        PIXSetTargetWindow(static_cast<HWND>(window));
         _pix_capture_name = std::format(L"{}_{}{}", L"NewCapture", ToWChar(TimeMgr::CurrentTime("%Y-%m-%d_%H%M%S")), L".wpix");
         s_params.GpuCaptureParameters.FileName = _pix_capture_name.data();
         HRESULT result = PIXBeginCapture(PIX_CAPTURE_GPU, &s_params);
@@ -2052,27 +2197,97 @@ namespace Ailu::RHI::DX12
         return true;
     }
 
-    void D3DContext::EndPixCapture()
+    void D3DContext::EndPixCapture(bool allow_ui)
     {
-        if (g_engine_config._enable_pix)
+        if (!_is_pix_frame_capturing.exchange(false, std::memory_order_acq_rel))
+            return;
+        const bool open_ui = allow_ui && _pix_capture_open_ui.load(std::memory_order_acquire);
+        const HRESULT result = PIXEndCapture(false);
+        FinishCaptureSerialization();
+        if (FAILED(result) && result != E_PENDING)
         {
-            const bool open_ui = _pix_capture_open_ui.load();
-            HRESULT result = PIXEndCapture(false);
-            _is_pix_frame_capturing = false;
-            if (FAILED(result) && result != E_PENDING)
-            {
-                LOG_ERROR("PIXEndCapture failed: {}", result);
-                return;
-            }
-            LOG_INFO("PIX capture ended: {} (result={})", ToChar(_pix_capture_name), result);
-            if (open_ui)
-                PIXOpenCaptureInUI(_pix_capture_name.data());
+            LOG_ERROR("PIXEndCapture failed: {}", result);
+            return;
         }
+        LOG_INFO("PIX capture ended: {} (result={})", ToChar(_pix_capture_name), result);
+        if (open_ui)
+            PIXOpenCaptureInUI(_pix_capture_name.data());
     }
 
+    void D3DContext::EndNativeCaptureFrame()
+    {
+        if (_is_pix_frame_capturing.load(std::memory_order_acquire))
+            EndPixCapture();
+        if (_is_renderdoc_frame_capturing.exchange(false, std::memory_order_acq_rel))
+        {
+            void *window = _capture_window.load(std::memory_order_acquire);
+            const bool ended = s_rdc_api != nullptr && s_rdc_api->IsFrameCapturing() != 0u &&
+                s_rdc_api->EndFrameCapture(reinterpret_cast<RENDERDOC_DevicePointer>(m_device.Get()),
+                                           reinterpret_cast<RENDERDOC_WindowHandle>(window)) != 0u;
+            if (!ended)
+            {
+                LOG_ERROR("RenderDoc EndFrameCapture failed; no successful native capture is claimed.");
+                _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+                _renderdoc_capture_triggered.store(false, std::memory_order_release);
+                FinishCaptureSerialization();
+            }
+        }
+        TryOpenRenderDocCapture();
+    }
+    void D3DContext::CancelNativeCaptureAfterRecorderRetirement() noexcept
+    {
+        // The ordered consumer owns SDK state. Atomic claims make a later Stop hook harmless after failure cleanup.
+        _capture_serialization_ready.store(false, std::memory_order_release);
+        const bool pix_active = _is_pix_frame_capturing.exchange(false, std::memory_order_acq_rel);
+        const bool renderdoc_active = _is_renderdoc_frame_capturing.exchange(false, std::memory_order_acq_rel);
+        _is_pix_capture_pending.store(false, std::memory_order_release);
+        _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+        _renderdoc_capture_triggered.store(false, std::memory_order_release);
+        _pix_capture_open_ui.store(false, std::memory_order_release);
+        void *window = _capture_window.load(std::memory_order_acquire);
+        if (pix_active)
+        {
+            const HRESULT result = PIXEndCapture(false);
+            if (FAILED(result) && result != E_PENDING)
+            {
+                LOG_ERROR("PIX abort cleanup failed (result={}); local capture admission is reset.", result);
+            }
+            else
+            {
+                LOG_INFO("PIX capture ended during abort; Replay UI was not opened (result={}).", result);
+            }
+        }
+        if (renderdoc_active && s_rdc_api != nullptr)
+        {
+            if (s_rdc_api->IsFrameCapturing() != 0u)
+            {
+                int major = 0, minor = 0, patch = 0;
+                s_rdc_api->GetAPIVersion(&major, &minor, &patch);
+                const bool can_discard = (major > 1 || (major == 1 && minor >= 4)) && s_rdc_api->DiscardFrameCapture != nullptr;
+                const auto device = reinterpret_cast<RENDERDOC_DevicePointer>(m_device.Get());
+                const auto native_window = reinterpret_cast<RENDERDOC_WindowHandle>(window);
+                const u32 result = can_discard ? s_rdc_api->DiscardFrameCapture(device, native_window)
+                                               : s_rdc_api->EndFrameCapture(device, native_window);
+                if (result == 0u)
+                {
+                    LOG_ERROR("RenderDoc abort cleanup failed (API {}.{}.{}, discard={}); SDK cancellation is not established.",
+                              major, minor, patch, can_discard);
+                }
+                else
+                {
+                    LOG_INFO("RenderDoc abort cleanup completed (API {}.{}.{}, discard={}); Replay UI was not opened.",
+                             major, minor, patch, can_discard);
+                }
+            }
+            else
+                LOG_WARNING("RenderDoc abort observed no active SDK capture; no SDK cancellation is claimed.");
+        }
+        FinishCaptureSerialization();
+    }
     void D3DContext::TryOpenRenderDocCapture()
     {
-        if (!_is_renderdoc_capture_pending || s_rdc_api == nullptr)
+        if (!_is_renderdoc_capture_pending.load(std::memory_order_acquire) ||
+            !_renderdoc_capture_triggered.load(std::memory_order_acquire) || s_rdc_api == nullptr)
             return;
 
         const u32 capture_count = s_rdc_api->GetNumCaptures();
@@ -2084,7 +2299,9 @@ namespace Ailu::RHI::DX12
         if (s_rdc_api->GetCapture(capture_index, nullptr, &path_length, nullptr) == 0u || path_length == 0u)
         {
             LOG_ERROR("RenderDoc capture completed, but its file path could not be queried.");
-            _is_renderdoc_capture_pending = false;
+            _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+            _renderdoc_capture_triggered.store(false, std::memory_order_release);
+            FinishCaptureSerialization();
             return;
         }
 
@@ -2092,7 +2309,9 @@ namespace Ailu::RHI::DX12
         if (s_rdc_api->GetCapture(capture_index, capture_path.data(), &path_length, nullptr) == 0u)
         {
             LOG_ERROR("RenderDoc capture completed, but its file path could not be read.");
-            _is_renderdoc_capture_pending = false;
+            _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+            _renderdoc_capture_triggered.store(false, std::memory_order_release);
+            FinishCaptureSerialization();
             return;
         }
 
@@ -2106,7 +2325,9 @@ namespace Ailu::RHI::DX12
             if (replay_pid == 0u)
                 LOG_WARNING("RenderDoc capture saved, but its Replay UI could not be launched.");
         }
-        _is_renderdoc_capture_pending = false;
+        _is_renderdoc_capture_pending.store(false, std::memory_order_release);
+        _renderdoc_capture_triggered.store(false, std::memory_order_release);
+        FinishCaptureSerialization();
     }
 
     void D3DContext::ResizeSwapChainImpl(const u32 width, const u32 height)
@@ -2215,7 +2436,7 @@ namespace Ailu::RHI::DX12
     {
         if (res == nullptr || res->GetResourceType() != EGpuResType::kBuffer || data == nullptr)
             throw std::invalid_argument("Buffer readback requires a valid resource, destination and byte range");
-        auto pause = PauseSubmission();
+        auto pause = PauseSubmission(11u);
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         const auto version = res->CurrentBufferDataVersion() != nullptr ? *res->CurrentBufferDataVersion() : BufferDataVersion{};
@@ -2309,7 +2530,7 @@ namespace Ailu::RHI::DX12
     {
         if (res == nullptr || res->GetResourceType() != EGpuResType::kBuffer || !callback)
             throw std::invalid_argument("Buffer readback requires a valid resource and callback");
-        auto pause = PauseSubmission();
+        auto pause = PauseSubmission(12u);
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         const auto version = res->CurrentBufferDataVersion() != nullptr ? *res->CurrentBufferDataVersion() : BufferDataVersion{};
@@ -2394,7 +2615,7 @@ namespace Ailu::RHI::DX12
             return;
         }
 
-        auto pause = PauseSubmission();
+        auto pause = PauseSubmission(13u);
         SyncGpuResourcesForImmediateRecording();
         auto rhi_cmd = RHICommandBufferPool::Get("SyncTask");
         ImmediateRecordingGuard recording_guard{rhi_cmd};
@@ -3538,7 +3759,7 @@ namespace Ailu::RHI::DX12
     }
     void D3DContext::SubmitGpuCommandSync(GfxCommand *cmd)
     {
-        auto pause = PauseSubmission();
+        auto pause = PauseSubmission(14u);
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         auto rhi_cmd = RHICommandBufferPool::Get("SyncTask");

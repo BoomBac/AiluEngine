@@ -1969,53 +1969,50 @@ namespace Ailu::Render
         auto &pool = *s_pRHICommandBufferPool;
         Vector<Ref<RHICommandBuffer>> ready_buffers;
         {
-            std::unique_lock<std::mutex> lock(pool._mutex);
+            std::lock_guard lock(pool._mutex);
             for (auto &[available, cmd_buf] : pool._cmd_buffers)
             {
                 if (available && cmd_buf->IsReady())
-                {
-                    available = false;
                     ready_buffers.emplace_back(cmd_buf);
-                }
             }
         }
 
-        const auto restore_availability = [&](size_t begin_index)
+        // NewFrame and queue submission can collect concurrently. Snapshotting candidates must not reserve every free list
+        // and make another recorder mistake temporary retirement for a genuinely exhausted pool.
+        for (const auto &cmd_buf : ready_buffers)
         {
-            std::lock_guard<std::mutex> lock(pool._mutex);
-            for (size_t index = begin_index; index < ready_buffers.size(); ++index)
+            bool claimed = false;
             {
-                auto &cmd_buf = ready_buffers[index];
+                std::lock_guard lock(pool._mutex);
                 for (auto &[available, candidate] : pool._cmd_buffers)
+                {
+                    if (candidate == cmd_buf)
+                    {
+                        // Another recorder/collector may have used this candidate since the snapshot.
+                        if (available && candidate->IsReady())
+                        {
+                            available = false;
+                            claimed = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (!claimed)
+                continue;
+            // No pool lock spans owner destruction. A failed cleanup pins only this claimed list, as before.
+            cmd_buf->ReleaseTrackedResources();
+            {
+                std::lock_guard lock(pool._mutex);
+                for (auto &[available, candidate] : pool._cmd_buffers)
+                {
                     if (candidate == cmd_buf)
                     {
                         available = true;
                         break;
                     }
-            }
-        };
-        const auto restore_one = [&](size_t index)
-        {
-            std::lock_guard<std::mutex> lock(pool._mutex);
-            for (auto &[available, candidate] : pool._cmd_buffers)
-                if (candidate == ready_buffers[index])
-                {
-                    available = true;
-                    break;
                 }
-        };
-        for (size_t index = 0u; index < ready_buffers.size(); ++index)
-        {
-            try
-            {
-                ready_buffers[index]->ReleaseTrackedResources();
             }
-            catch (...)
-            {
-                restore_availability(index + 1u);
-                throw;
-            }
-            restore_one(index);
         }
     }
 }// namespace Ailu

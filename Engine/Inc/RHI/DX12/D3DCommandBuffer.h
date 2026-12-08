@@ -1,4 +1,5 @@
 #pragma once
+#include "Render/RenderFrameTicket.h"
 #include "RHI/DX12/DescriptorManager.h"
 #ifndef __D3D_COMMAND_BUF_H__
 #define __D3D_COMMAND_BUF_H__
@@ -193,6 +194,22 @@ namespace Ailu
                 FlushResourceBarriers();
             }
             ID3D12GraphicsCommandList4 *NativeCmdList() { return _p_cmd.Get(); };
+            void SetSubmissionGpuFrame(const Render::FrameTicket &ticket, bool terminal)
+            {
+                if (_submission_gpu_explicit && _submission_gpu_ticket != ticket)
+                {
+                    _submission_gpu_ticket._slot_index = ~u32(0);
+                    _submission_gpu_ticket._slot_epoch = 0u;
+                }
+                else
+                    _submission_gpu_ticket = ticket;
+                _submission_gpu_explicit = true;
+                _submission_gpu_terminal |= terminal;
+            }
+            bool HasSubmissionGpuFrame() const { return _submission_gpu_explicit; }
+            bool IsSubmissionGpuTerminal() const { return _submission_gpu_terminal; }
+            const Render::FrameTicket &SubmissionGpuTicket() const { return _submission_gpu_ticket; }
+            bool IsClosedForSubmission() const { return _is_cmd_closed; }
             void BeginRecordingGroup(const String& name, u32 submission_index)
             {
                 if (!_has_recorded_group)
@@ -637,6 +654,9 @@ namespace Ailu
             u32 _last_group_submission_index = 0u;
             bool _has_recorded_group = false;
             bool _is_cmd_closed;
+            Render::FrameTicket _submission_gpu_ticket;
+            bool _submission_gpu_explicit = false;
+            bool _submission_gpu_terminal = false;
             bool _is_submitted;
             bool _submission_started = false;
             Ref<DescriptorRecording> _default_descriptor_recording;

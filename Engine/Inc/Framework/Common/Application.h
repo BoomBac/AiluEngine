@@ -11,6 +11,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Render/RenderPipeline.h"
 #include <thread>
+#include <atomic>
 #include <exception>
 #include <functional>
 #include "Framework/Common/Container.hpp"
@@ -222,6 +223,8 @@ namespace Ailu
         // Configuration changes defer until Seal; explicit disabling drains/cancels and joins before returning.
         void RequestMultiThreadRendering(bool enabled);
         void SetMultiThreadRendering(bool enabled);
+        void RequestInterFrameStreaming(bool enabled);
+        void SetInterFrameStreaming(bool enabled);
 
         void PushLayer(Layer *layer);
         void PushOverLayer(Layer *layer);
@@ -260,7 +263,8 @@ namespace Ailu
         bool IsAutomaticSceneUpdateEnabled() const { return _automatic_scene_update.load(); }
         /// @brief 返回逻辑帧
         /// @return 
-        u64 GetFrameCount() const {return _frame_count;}
+        u64 GetFrameCount() const { return _frame_count.load(std::memory_order_relaxed); }
+        i64 GetLogicFrameBeginNs() const { return _logic_frame_begin_ns; }
         const Array<ObjectLayer,32>& GetObjectLayers() const {return _object_layers;}
         const ObjectLayer& NameToLayer(const String& name);
         const EApplicationState State() const {return _state.load();}
@@ -351,7 +355,8 @@ namespace Ailu
 
         i32 _pending_render_mode = -1;
         Vector<std::function<void()>> _render_config_updates;
-        u64 _frame_count = 0u;
+        std::atomic<u64> _frame_count{0u};
+        i64 _logic_frame_begin_ns = 0; // Main-only submission latency proxy origin, not physical input time.
         Scope<Core::RawEventQueue> _raw_event_queue;
         Scope<EngineRuntime> _runtime;
         //maybe editor

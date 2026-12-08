@@ -49,6 +49,8 @@ namespace Ailu::Render
         bool _is_render_graph_pass = false;
         u32 _frame_submission_index = 0u;
         u64 _frame_id = kInvalidRenderingFrameId;
+        FrameTicket _frame_ticket;
+        bool _is_explicit_frame = false;
         Ref<FrameSubmissionCompletion> _frame_completion;
         Ref<FrameAllocator> _snapshot_allocator;
         Scope<IBackendSubmissionPayload> _backend_payload;
@@ -110,6 +112,7 @@ namespace Ailu::Render
         u64 Push(Vector<GfxCommand *> &&cmds, SubmitParams &&params);
         void SetFrameCapacity(u32 capacity);
         u32 FrameCapacity() const;
+        bool IsDeferredUntilSeal() const { return _defer_until_seal; }
         void ReserveFrame(u64 frame_id);
         void CancelFrameReservation(u64 frame_id) noexcept;
         void SealFrame(u64 frame_id);
@@ -121,7 +124,7 @@ namespace Ailu::Render
         bool IsFrameSealed(u64 frame_id) const;
         void NotifyLegacyFrame();
         SubmissionProtocolSnapshot CaptureProtocolSnapshot() const;
-        void BeginFrame(u64 frame_id, FrameTicket ticket = {});
+        void BeginFrame(u64 frame_id, FrameTicket ticket = {}, SubmissionFrameTelemetry frontend = {});
         void SealFrame();
         void WaitForFrame();
         bool IsFrameOpen() const;
@@ -164,6 +167,8 @@ namespace Ailu::Render
             u64 _first_sequence = 0u;
             u64 _terminal_sequence = 0u;
             FrameTicket _ticket;
+            SubmissionFrameTelemetry _telemetry;
+            RenderingStatesData _completed_stats;
             Ref<FrameSubmissionCompletion> _completion;
             CreditCounts _groups;
             u32 _submission_count = 0u;

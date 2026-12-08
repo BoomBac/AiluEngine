@@ -1,5 +1,6 @@
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Application.h"
 #include "Render/FrameDebugger/FrameCaptureSession.h"
 #include "Render/FrameDebugger/FrameCaptureWriter.h"
 #include "Render/FrameDebugger/FrameCaptureFinalizer.h"
@@ -35,6 +36,9 @@ bool DrainCaptureRecorders()
 }
 void FrameCaptureService::RequestCapture(const FrameCaptureOptions &options)
 {
+    if ((g_pGfxContext != nullptr && !g_pGfxContext->IsFrontendOwnerThread()) ||
+        (Application::Instance() != nullptr && !Application::IsMainThread()))
+        throw std::logic_error("Frame capture requests require the Main owner");
     Ref<FrameCapture> previous;
     {
         std::lock_guard lock(s_mutex);
@@ -87,6 +91,13 @@ void FrameCaptureService::CancelCaptureAfterRecorderRetirement()
 void FrameCaptureService::RequestCancelCapture()
 {
     s_cancel_requested.store(true, std::memory_order_release);
+}
+
+bool FrameCaptureService::NeedsSerializedSubmission()
+{
+    const auto state = s_state.load(std::memory_order_acquire);
+    return s_capture_requested.load(std::memory_order_acquire) || s_cancel_requested.load(std::memory_order_acquire) ||
+           state == EFrameCaptureState::kArmed || state == EFrameCaptureState::kCapturing || state == EFrameCaptureState::kFinalizing;
 }
 
 void FrameCaptureService::BeginFrame(u64 frame_index)

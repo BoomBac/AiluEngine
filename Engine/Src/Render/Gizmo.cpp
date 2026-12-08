@@ -27,12 +27,23 @@ namespace Ailu::Render
                 {EVertexSemantic::kPosition, EShaderDateType::kFloat3, 0},
                 {EVertexSemantic::kColor, EShaderDateType::kFloat4, 1},
         };
+        // Draw snapshots retain each upload generation; changing next-frame authoring data must not drain prior recording.
+        const auto initialize_stream = [](VertexBuffer *vertex_buffer, u8 stream_index, u32 vertex_capacity, const String &name)
+        {
+            const u32 stride = vertex_buffer->GetLayout().GetStride(stream_index);
+            const RHI::BufferDesc desc{vertex_capacity * stride, RHI::EBufferUsage::kVertex | RHI::EBufferUsage::kCopyDestination,
+                                      RHI::EMemoryUsage::kGpuOnly};
+            auto stream = GPUBuffer::CreateSync(desc, name);
+            vertex_buffer->SetGpuStream(stream.get(), vertex_capacity * stride, stream_index);
+        };
         _world_vbuf = VertexBuffer::Create(layout);
         _screen_vbuf = VertexBuffer::Create(layout);
-        _world_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector3f), 0, true);
-        _world_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector4f), 1, true);
-        _screen_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector3f), 0, true);
-        _screen_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector4f), 1, true);
+        _world_vbuf->EnableBindlessSRV(false);
+        _screen_vbuf->EnableBindlessSRV(false);
+        initialize_stream(_world_vbuf.get(), 0u, kMaxVertexNum, "GizmoWorldPositionStream");
+        initialize_stream(_world_vbuf.get(), 1u, kMaxVertexNum, "GizmoWorldColorStream");
+        initialize_stream(_screen_vbuf.get(), 0u, kMaxVertexNum, "GizmoScreenPositionStream");
+        initialize_stream(_screen_vbuf.get(), 1u, kMaxVertexNum, "GizmoScreenColorStream");
         _world_pos.resize(kMaxVertexNum);
         _world_color.resize(kMaxVertexNum);
         _screen_pos.resize(kMaxVertexNum);
@@ -40,16 +51,17 @@ namespace Ailu::Render
         _tex_screen_vbufs.resize(kMaxDrawTextureNum);
         _world_vbuf->Name("GizmoWolrdBuffer");
         _screen_vbuf->Name("GizmoScreenBuffer");
-        GraphicsContext::Get().CreateResource(_world_vbuf.get());
-        GraphicsContext::Get().CreateResource(_screen_vbuf.get());
+        _world_vbuf->ApplySync();
+        _screen_vbuf->ApplySync();
         for(u32 i = 0; i < kMaxDrawTextureNum;i++)
         {
             _tex_screen_vbufs[i] = VertexBuffer::Create({
                 {EVertexSemantic::kPosition, EShaderDateType::kFloat2, 0},
             });
-            _tex_screen_vbufs[i]->SetStream(nullptr, 6 * sizeof(Vector2f), 0, true);
+            _tex_screen_vbufs[i]->EnableBindlessSRV(false);
+            initialize_stream(_tex_screen_vbufs[i].get(), 0u, 6u, std::format("GizmoTextureStream{}", i));
             _tex_screen_vbufs[i]->Name("GizmoTextureBuffer");
-            GraphicsContext::Get().CreateResource(_tex_screen_vbufs[i].get());
+            _tex_screen_vbufs[i]->ApplySync();
         }
 
         _draw_tex_items.resize(kMaxDrawTextureNum);
@@ -415,6 +427,12 @@ namespace Ailu::Render
 
     void Gizmo::Submit(CommandBuffer *cmd, const RenderPassContext *data)
     {
+        const auto upload_stream = [](VertexBuffer *vertex_buffer, const void *source, u32 size, u8 stream_index)
+        {
+            auto *stream = vertex_buffer->GetGpuStream(stream_index);
+            stream->SetData(static_cast<const u8 *>(source), size);
+            vertex_buffer->SetGpuStream(stream, size, stream_index);
+        };
         //auto line_pso = GraphicsPipelineStateMgr::Get().GetLineGizmoPSO();
         //line_pso->BindImpl(cmd);
         //u8 camera_buf_slot = line_pso->NameToSlot(RenderConstants::kCBufNamePerCamera);
@@ -441,8 +459,8 @@ namespace Ailu::Render
                 auto &f = std::get<0>(it);
                 f();
             }
-            s_pInstance->_world_vbuf->SetData((u8 *) s_pInstance->_world_pos.data(), s_pInstance->_world_vertex_num * sizeof(Vector3f), 0u, 0);
-            s_pInstance->_world_vbuf->SetData((u8 *) s_pInstance->_world_color.data(), s_pInstance->_world_vertex_num * sizeof(Color), 1u, 0);
+            upload_stream(s_pInstance->_world_vbuf.get(), s_pInstance->_world_pos.data(), s_pInstance->_world_vertex_num * sizeof(Vector3f), 0u);
+            upload_stream(s_pInstance->_world_vbuf.get(), s_pInstance->_world_color.data(), s_pInstance->_world_vertex_num * sizeof(Color), 1u);
             cmd->DrawInstanced(s_pInstance->_world_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
             s_pInstance->_world_vertex_num = 0u;
         }
@@ -527,8 +545,8 @@ namespace Ailu::Render
         if (s_pInstance->_screen_vertex_num > 0)
         {
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &s_screen_camera_cb, sizeof(CBufferPerCameraData));
-            s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_pos.data(), s_pInstance->_screen_vertex_num * sizeof(Vector3f), 0u, 0);
-            s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_color.data(), s_pInstance->_screen_vertex_num * sizeof(Color), 1u, 0);
+            upload_stream(s_pInstance->_screen_vbuf.get(), s_pInstance->_screen_pos.data(), s_pInstance->_screen_vertex_num * sizeof(Vector3f), 0u);
+            upload_stream(s_pInstance->_screen_vbuf.get(), s_pInstance->_screen_color.data(), s_pInstance->_screen_vertex_num * sizeof(Color), 1u);
             Matrix4x4f view, proj;
             f32 w = (f32) data->_view._width, h = (f32) data->_view._height;
             f32 half_width = w * 0.5f, half_height = h * 0.5f;
@@ -562,7 +580,7 @@ namespace Ailu::Render
                 buf[3] = rt;
                 buf[4] = rb;
                 buf[5] = lb;
-                s_pInstance->_tex_screen_vbufs[i]->SetData((u8 *) buf, sizeof(buf), 0u, 0);
+                upload_stream(s_pInstance->_tex_screen_vbufs[i].get(), buf, sizeof(buf), 0u);
                 s_pInstance->_line_drawer->SetTexture("_MainTex",item._tex);
                 cmd->DrawInstanced(s_pInstance->_tex_screen_vbufs[i].get(), nullptr, s_pInstance->_line_drawer.get(), 1, 1);
             }

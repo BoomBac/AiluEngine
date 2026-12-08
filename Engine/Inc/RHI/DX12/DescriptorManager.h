@@ -366,6 +366,8 @@ namespace Ailu::RHI::DX12
         void ReleaseBindless(BindlessTableHandle handle);
 		D3D12_GPU_DESCRIPTOR_HANDLE GetMainHeapGpuHandle(u32 heap_index) const;
 	private:
+        // Caller owns _mutex; Allocate may reclaim staging descriptors without recursively taking that mutex.
+        u32 ReleaseSpaceUnlocked();
         D3D12_CPU_DESCRIPTOR_HANDLE GetMainHeapCpuHandle(u32 heap_index) const;
         u32 AllocateBindless(bool uav, u32 count);
         void RetireBindless(bool uav, u32 index);

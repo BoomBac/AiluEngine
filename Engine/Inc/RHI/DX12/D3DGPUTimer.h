@@ -4,6 +4,8 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Render/RenderConstants.h"
 #include <d3dx12.h>
+#include "Render/RenderFrameTicket.h"
+#include <memory>
 
 namespace Ailu::RHI::DX12
 {
@@ -54,12 +56,25 @@ namespace Ailu::RHI::DX12
             return (timerid < Render::RenderConstants::kMaxGpuTimerNum) ? m_avg[timerid] : 0.f;
         }
 
+        // Opt-in queue interval timing. Three physical ticket slots, independent readbacks, no legacy profiler timestamp reuse.
+        void SetSubmissionTimingEnabled(bool enabled, ID3D12Device *device, ID3D12CommandQueue *queue);
+        bool SubmissionTimingEnabled() const noexcept;
+        bool RecordSubmissionBegin(ID3D12GraphicsCommandList *command, const Render::FrameTicket &ticket, u64 completed);
+        void RecordSubmissionEnd(ID3D12GraphicsCommandList *command, const Render::FrameTicket &ticket, u64 completed);
+        void SubmissionTimingSubmitted(const Render::FrameTicket &ticket, bool terminal, u32 external_wait_count, u64 fence);
+        void SubmissionTimingFailed(const Render::FrameTicket &ticket, u64 fence = 0u);
+        void AbortIncompleteSubmissionTimings();
+        u64 PendingSubmissionTimingFence() const;
+        void CollectSubmissionTimings(u64 completed, bool final_collection = false);
+
         // Device management
         void ReleaseDevice() final;
 
         void RestoreDevice(ID3D12Device* device,ID3D12CommandQueue* commandQueue, UINT maxFrameCount);
 
     private:
+        struct SubmissionTimingState;
+        std::shared_ptr<SubmissionTimingState> _submission_timing;
         //kMaxGpuTimerNum * kBakcBufferCount
         static const size_t c_timerSlots = Render::RenderConstants::kMaxGpuTimerNum * Render::RenderConstants::kFrameCount;
 

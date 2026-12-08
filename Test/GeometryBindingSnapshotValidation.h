@@ -12,6 +12,10 @@
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include <array>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -263,6 +267,319 @@ float4 PSMain() : SV_TARGET { return float4(1, 0, 0, 1); }
         frames.CloseFrontendUploadPhase();
     }
 
+    inline void RunGpuOnlyGeometryStreamVersionOracle(const std::filesystem::path &directory)
+    {
+        using namespace Render;
+        using namespace RHI::DX12;
+        auto &context = GraphicsContext::Get();
+        auto &frames = FrameResourceManager::Get();
+        AdvanceStandaloneFrameForValidation(frames);
+        const auto source = directory / "GpuOnlyGeometryStreams.hlsl";
+        std::ofstream(source) << R"(//info begin
+//pass begin::
+//name: GpuOnlyGeometryStreams
+//vert: VSMain
+//pixel: PSMain
+//Cull: Off
+//ZTest: Always
+//ZWrite: Off
+//pass end::
+//info end
+struct Varyings { float4 position : SV_POSITION; float4 color : COLOR0; };
+Varyings VSMain(float3 position : POSITION, float3 color : NORMAL)
+{
+    Varyings result;
+    result.position = float4(position, 1);
+    result.color = float4(color, 1);
+    return result;
+}
+float4 PSMain(Varyings input) : SV_TARGET { return input.color; }
+)";
+        auto shader = Shader::Create(source.wstring());
+        RequirePool(shader && shader->Compile(EShaderCompilePolicy::kForceCompile), "GPUOnly geometry stream shader must compile");
+        auto material = MakeRef<Material>(shader.get(), "GPUOnly two-stream versions");
+        // Reuse a production layout: its out-of-line constructors are not exported across the Engine DLL boundary.
+        const auto layout_owner = Mesh::s_cube.lock();
+        RequirePool(layout_owner && layout_owner->GetVertexBuffer(), "Production geometry layout must exist");
+        const auto layout = layout_owner->GetVertexBuffer()->GetLayout();
+        RequirePool(layout.GetStride(0u) == 3u * sizeof(float) && layout.GetStride(1u) == 3u * sizeof(float),
+                    "The two-stream oracle requires the production position/normal float3 layout");
+        // Old six vertices: an outside triangle, then a fullscreen red triangle. New prefix: a fullscreen green triangle.
+        // Replaying six instead of three new vertices would draw the retained old red tail over the expected green pixels.
+        const std::array<float, 18> old_positions{7.f, -1.f, .5f, 7.f, 3.f, .5f, 11.f, -1.f, .5f,
+                                                 -1.f, -1.f, .5f, -1.f, 3.f, .5f, 3.f, -1.f, .5f};
+        const std::array<float, 9> new_positions{-1.f, -1.f, .5f, -1.f, 3.f, .5f, 3.f, -1.f, .5f};
+        const std::array<float, 18> old_colors{1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+        const std::array<float, 9> new_colors{0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f};
+        std::ofstream samples(directory / "gpu-only-geometry-stream-versions.csv");
+        samples << "old_submitted,old_vertices,new_vertices,old_position_generation,new_position_generation,old_color_generation,"
+                   "new_color_generation,old_draw_list_count,new_draw_list_count,old_gpu_pixels,new_gpu_pixels,gpu_bytes_match,"
+                   "native_resources_stable,set_data_fence_stable,old_submission_fence,final_submission_fence\n";
+        for (const bool submit_old : {false, true})
+        {
+            const auto usage = RHI::EBufferUsage::kVertex | RHI::EBufferUsage::kCopyDestination;
+            auto positions = GPUBuffer::CreateSync(RHI::BufferDesc{sizeof(old_positions), usage, RHI::EMemoryUsage::kGpuOnly}, "Two-stream positions");
+            auto colors = GPUBuffer::CreateSync(RHI::BufferDesc{sizeof(old_colors), usage, RHI::EMemoryUsage::kGpuOnly}, "Two-stream colors");
+            RequirePool(!positions->GetDefaultBufferViewDesc() && !positions->GetDefaultBufferViewDesc(true) &&
+                        !colors->GetDefaultBufferViewDesc() && !colors->GetDefaultBufferViewDesc(true),
+                        "GPUOnly vertex streams must not create default SRV/UAV views");
+            auto vertices = VertexBuffer::Create(layout, "GPUOnly fixed-capacity two-stream vertices");
+            vertices->EnableBindlessSRV(false);
+            positions->SetData(reinterpret_cast<const u8 *>(old_positions.data()), sizeof(old_positions));
+            colors->SetData(reinterpret_cast<const u8 *>(old_colors.data()), sizeof(old_colors));
+            vertices->SetGpuStream(positions.get(), sizeof(old_positions), 0u);
+            vertices->SetGpuStream(colors.get(), sizeof(old_colors), 1u);
+            vertices->ApplySync();
+            const auto old_snapshot = vertices->CaptureBindingSnapshot();
+            auto first_target = RenderTexture::Create(8, 8, "GPUOnly old geometry", ERenderTargetFormat::kRGBAFloat, false, true, false);
+            auto second_target = RenderTexture::Create(8, 8, "GPUOnly new geometry", ERenderTargetFormat::kRGBAFloat, false, true, false);
+            context.CreateResourceSync(first_target.get());
+            context.CreateResourceSync(second_target.get());
+            auto &native_context = static_cast<D3DContext &>(context);
+            auto readback = CreateCpuBuffer(native_context.GetDevice(), D3D12_HEAP_TYPE_READBACK);
+            auto second_readback = CreateCpuBuffer(native_context.GetDevice(), D3D12_HEAP_TYPE_READBACK);
+            context.WaitForGpu();
+            auto *const position_native = positions->NativeResource()._res;
+            auto *const color_native = colors->NativeResource()._res;
+            auto recorded_draws = MakeRef<std::array<u32, 2>>();
+            auto command = CommandBufferPool::Get("GPUOnly old/new stream versions");
+            try
+            {
+                const auto record_bytes = [&](u32 version_index, u32 position_bytes, u32 color_bytes)
+                {
+                    const auto destination = version_index == 0u ? readback : second_readback;
+                    command->RecordNativeCallback([positions, colors, destination, version_index, position_bytes, color_bytes, recorded_draws]
+                                                  (RHICommandBuffer *recording)
+                    {
+                        auto *native = static_cast<D3DCommandBuffer *>(recording);
+                        (*recorded_draws)[version_index] = native->Statistics()._draw_call;
+                        // Observe what Draw actually consumed: do not EnsureBufferVersion here and hide a missing geometry upload.
+                        const auto position_resource = static_cast<D3DGPUBuffer *>(positions.get())->Resource();
+                        const auto color_resource = static_cast<D3DGPUBuffer *>(colors.get())->Resource();
+                        native->RequireState(position_resource, EResourceState::kCopySource);
+                        native->RequireState(color_resource, EResourceState::kCopySource);
+                        native->RetainResource(destination.Get());
+                        native->NativeCmdList()->CopyBufferRegion(destination.Get(), 0u, position_resource.Get(), 0u, position_bytes);
+                        native->NativeCmdList()->CopyBufferRegion(destination.Get(), 128u, color_resource.Get(), 0u, color_bytes);
+                    });
+                };
+                command->SetRenderTarget(first_target.get());
+                command->ClearRenderTarget(Color(0.f, 0.f, 0.f, 1.f));
+                command->DrawInstanced(vertices.get(), nullptr, material.get(), 0u, 1u);
+                record_bytes(0u, sizeof(old_positions), sizeof(old_colors));
+                QueueGate gate(native_context.GetDevice(), native_context.GetValidationQueue());
+                u64 old_submission_fence = 0u;
+                if (submit_old)
+                {
+                    context.ExecuteCommandBufferSync(command);
+                    old_submission_fence = context.GetFenceValueCPU();
+                    RequirePool(context.GetFenceValueGPU() < old_submission_fence && (*recorded_draws)[0] == 1u,
+                                "GPUOnly old geometry must be recorded/submitted but still GPU-inflight");
+                    command->Clear();
+                }
+                const u64 fence_before_update = context.GetFenceValueCPU();
+                positions->SetData(reinterpret_cast<const u8 *>(new_positions.data()), sizeof(new_positions));
+                colors->SetData(reinterpret_cast<const u8 *>(new_colors.data()), sizeof(new_colors));
+                vertices->SetGpuStream(positions.get(), sizeof(new_positions), 0u);
+                vertices->SetGpuStream(colors.get(), sizeof(new_colors), 1u);
+                const auto new_snapshot = vertices->CaptureBindingSnapshot();
+                const bool stable_resources = positions->NativeResource()._res == position_native && colors->NativeResource()._res == color_native;
+                const bool stable_fence = context.GetFenceValueCPU() == fence_before_update;
+                RequirePool(stable_resources && stable_fence && !gate.Expired(), "GPUOnly SetData/stream-size changes must not recreate, wait or submit");
+                RequirePool(old_snapshot->_vertex_count == 6u && new_snapshot->_vertex_count == 3u && old_snapshot != new_snapshot,
+                            "GPUOnly geometry snapshots must retain their distinct active vertex counts");
+                for (u32 stream = 0u; stream < 2u; ++stream)
+                {
+                    const auto &old_stream = old_snapshot->_streams[stream];
+                    const auto &new_stream = new_snapshot->_streams[stream];
+                    RequirePool(old_stream._gpu_buffer == new_stream._gpu_buffer &&
+                                old_stream._data_version._generation != new_stream._data_version._generation &&
+                                old_stream._size == new_stream._size * 2u && old_stream._stride == new_stream._stride &&
+                                old_stream._data_version._size == old_stream._size && new_stream._data_version._size == new_stream._size,
+                                "Two GPUOnly streams must pin distinct upload generations and actual-prefix sizes on the same owners");
+                }
+                RequirePool(std::memcmp(old_snapshot->_streams[0]._data_version._upload._cpu_ptr, old_positions.data(), sizeof(old_positions)) == 0 &&
+                            std::memcmp(old_snapshot->_streams[1]._data_version._upload._cpu_ptr, old_colors.data(), sizeof(old_colors)) == 0,
+                            "Later prefix updates must preserve both earlier snapshot upload payloads");
+                command->SetRenderTarget(second_target.get());
+                command->ClearRenderTarget(Color(0.f, 0.f, 0.f, 1.f));
+                command->DrawInstanced(vertices.get(), nullptr, material.get(), 0u, 1u);
+                record_bytes(1u, sizeof(new_positions), sizeof(new_colors));
+                context.ExecuteCommandBufferSync(command);
+                const u64 final_submission_fence = context.GetFenceValueCPU();
+                RequirePool((*recorded_draws)[0] == 1u && (*recorded_draws)[1] == (submit_old ? 1u : 2u),
+                            "Both captured GPUOnly geometry draws must execute in their expected native command lists");
+                RequirePool(context.GetFenceValueGPU() < final_submission_fence && !gate.Expired(),
+                            "GPUOnly geometry versions must remain queue-gated until the explicit release");
+                gate.Release();
+                const String scenario = submit_old ? "submitted" : "pending";
+                const bool old_pixels = ReadBindingRaster(first_target.get(), {1.f, 0.f, 0.f, 1.f}, directory / ("gpu-only-" + scenario + "-old.csv"));
+                const bool new_pixels = ReadBindingRaster(second_target.get(), {0.f, 1.f, 0.f, 1.f}, directory / ("gpu-only-" + scenario + "-new.csv"));
+                const auto verify_bytes = [&](ID3D12Resource *buffer, const auto &expected_positions, const auto &expected_colors)
+                {
+                    const D3D12_RANGE range{0u, 256u}, no_write{0u, 0u};
+                    void *mapped = nullptr;
+                    RequirePool(SUCCEEDED(buffer->Map(0u, &range, &mapped)), "GPUOnly geometry byte oracle map failed");
+                    const bool matches = std::memcmp(mapped, expected_positions.data(), sizeof(expected_positions)) == 0 &&
+                        std::memcmp(static_cast<const u8 *>(mapped) + 128u, expected_colors.data(), sizeof(expected_colors)) == 0;
+                    buffer->Unmap(0u, &no_write);
+                    return matches;
+                };
+                const bool bytes_match = verify_bytes(readback.Get(), old_positions, old_colors) &&
+                    verify_bytes(second_readback.Get(), new_positions, new_colors);
+                samples << submit_old << ',' << old_snapshot->_vertex_count << ',' << new_snapshot->_vertex_count << ','
+                        << old_snapshot->_streams[0]._data_version._generation << ',' << new_snapshot->_streams[0]._data_version._generation << ','
+                        << old_snapshot->_streams[1]._data_version._generation << ',' << new_snapshot->_streams[1]._data_version._generation << ','
+                        << (*recorded_draws)[0] << ',' << (*recorded_draws)[1] << ',' << old_pixels << ',' << new_pixels << ',' << bytes_match << ','
+                        << stable_resources << ',' << stable_fence << ',' << old_submission_fence << ',' << final_submission_fence << '\n' << std::flush;
+                RequirePool(old_pixels && new_pixels && bytes_match, "GPUOnly two-stream versions require old red/new green pixels and exact GPU bytes");
+            }
+            catch (...)
+            {
+                CommandBufferPool::Release(command);
+                throw;
+            }
+            command->Clear();
+            CommandBufferPool::Release(command);
+        }
+        frames.CloseFrontendUploadPhase();
+    }
+
+    inline void RunCommandPoolCleanupConcurrencyOracle(const std::filesystem::path &directory)
+    {
+        using namespace Render;
+        using namespace RHI::DX12;
+        constexpr u32 kPoolCapacity = 128u;
+        struct CleanupGate
+        {
+            std::mutex _mutex;
+            std::condition_variable _condition;
+            bool _entered = false;
+            bool _release = false;
+            bool _watchdog_expired = false;
+            bool _get_done = false;
+        };
+        auto gate = MakeRef<CleanupGate>();
+        Ref<void> cleanup_owner;
+        Ref<RHICommandBuffer> retired, borrowed;
+        std::vector<Ref<RHICommandBuffer>> held;
+        std::thread cleaner, getter;
+        std::exception_ptr cleaner_failure, get_failure;
+        struct LeaseCleanup
+        {
+            Ref<CleanupGate> _gate;
+            std::thread &_cleaner;
+            std::thread &_getter;
+            std::vector<Ref<RHICommandBuffer>> &_held;
+            Ref<RHICommandBuffer> &_retired;
+            Ref<RHICommandBuffer> &_borrowed;
+            ~LeaseCleanup()
+            {
+                {
+                    std::lock_guard lock(_gate->_mutex);
+                    _gate->_release = true;
+                }
+                _gate->_condition.notify_all();
+                if (_cleaner.joinable())
+                    _cleaner.join();
+                if (_getter.joinable())
+                    _getter.join();
+                for (auto &command : _held)
+                {
+                    try { RHICommandBufferPool::Release(command); }
+                    catch (...) {}
+                }
+                try { RHICommandBufferPool::Release(_borrowed); }
+                catch (...) {}
+                try { RHICommandBufferPool::Release(_retired); }
+                catch (...) {}
+            }
+        } cleanup{gate, cleaner, getter, held, retired, borrowed};
+        auto &context = GraphicsContext::Get();
+        context.WaitForGpu();
+        retired = RHICommandBufferPool::Get("Completed list with gated owner cleanup");
+        // Submit before filling the pool: queue prologue recording needs its own lease.
+        const u64 retired_fence = context.ExecuteRHICommandBuffers({retired.get()});
+        context.WaitForFence(retired_fence);
+        RequirePool(retired->IsReady(), "Cleanup race fixture requires a completed submitted command list");
+        held.reserve(kPoolCapacity - 1u);
+        for (u32 index = 0u; index < kPoolCapacity - 1u; ++index)
+            held.emplace_back(RHICommandBufferPool::Get("Cleanup race checked-out capacity"));
+        bool real_capacity_rejected = false;
+        try
+        {
+            auto overflow = RHICommandBufferPool::Get("Cleanup race genuine overflow");
+            RHICommandBufferPool::Release(overflow);
+        }
+        catch (const std::runtime_error &)
+        {
+            real_capacity_rejected = true;
+        }
+        RequirePool(real_capacity_rejected, "All checked-out lists must still reject genuine pool exhaustion");
+        cleanup_owner = Ref<void>(new u8(0u), [gate](void *value)
+        {
+            delete static_cast<u8 *>(value);
+            std::unique_lock lock(gate->_mutex);
+            gate->_entered = true;
+            gate->_condition.notify_all();
+            if (!gate->_condition.wait_for(lock, std::chrono::seconds(8), [&] { return gate->_release; }))
+                gate->_watchdog_expired = true;
+        });
+        // Attach after submission and GPU completion while the list is checked out, so submission-side collection cannot destroy it early.
+        static_cast<D3DCommandBuffer *>(retired.get())->RetainSubmissionOwner(cleanup_owner);
+        const auto *const retired_identity = retired.get();
+        RHICommandBufferPool::Release(retired);
+        retired.reset();
+        cleanup_owner.reset();
+        for (auto &command : held)
+            RHICommandBufferPool::Release(command);
+        held.clear();
+        cleaner = std::thread([&]
+        {
+            try { RHICommandBufferPool::ReleaseCompletedTrackedResources(); }
+            catch (...) { cleaner_failure = std::current_exception(); }
+        });
+        bool cleanup_entered = false;
+        {
+            std::unique_lock lock(gate->_mutex);
+            cleanup_entered = gate->_condition.wait_for(lock, std::chrono::seconds(2), [&] { return gate->_entered; });
+        }
+        RequirePool(cleanup_entered, "Completed submission owner did not enter the cleanup gate");
+        const u64 fence_before_get = context.GetFenceValueCPU();
+        getter = std::thread([&]
+        {
+            try { borrowed = RHICommandBufferPool::Get("Ready list borrowed during another list cleanup"); }
+            catch (...) { get_failure = std::current_exception(); }
+            {
+                std::lock_guard lock(gate->_mutex);
+                gate->_get_done = true;
+            }
+            gate->_condition.notify_all();
+        });
+        bool returned_during_cleanup = false;
+        {
+            std::unique_lock lock(gate->_mutex);
+            returned_during_cleanup = gate->_condition.wait_for(lock, std::chrono::seconds(2), [&] { return gate->_get_done; });
+            gate->_release = true;
+        }
+        gate->_condition.notify_all();
+        cleaner.join();
+        getter.join();
+        if (cleaner_failure)
+            std::rethrow_exception(cleaner_failure);
+        if (get_failure)
+            std::rethrow_exception(get_failure);
+        RequirePool(returned_during_cleanup && borrowed && borrowed.get() != retired_identity && !gate->_watchdog_expired,
+                    "Cleaning one completed list must leave other ready lists borrowable without waiting for cleanup");
+        RequirePool(context.GetFenceValueCPU() == fence_before_get && context.GetFenceValueGPU() >= retired_fence,
+                    "Cleanup concurrency must reuse a ready list without submitting work or requiring a new GPU fence");
+        std::ofstream(directory / "command-pool-cleanup-concurrency.csv")
+            << "pool_capacity,checked_out_capacity_rejected,cleanup_gate_entered,get_returned_before_cleanup_release,"
+               "watchdog_expired,retired_fence,cpu_fence_before_get,cpu_fence_after_get\n"
+            << kPoolCapacity << ',' << real_capacity_rejected << ',' << cleanup_entered << ',' << returned_during_cleanup << ','
+            << gate->_watchdog_expired << ',' << retired_fence << ',' << fence_before_get << ',' << context.GetFenceValueCPU() << '\n';
+    }
+
     // Run on Main after graphics initialization. Oracles compare owned input bytes and old native allocations independently of replay.
     inline void RunGeometryBindingSnapshotValidation(const std::filesystem::path &directory)
     {
@@ -429,6 +746,8 @@ float4 PSMain() : SV_TARGET { return float4(1, 0, 0, 1); }
         }
         RHICommandBufferPool::Release(phase_command);
         RunGeometryRasterVersionOracle(directory, layout);
+        RunGpuOnlyGeometryStreamVersionOracle(directory);
+        RunCommandPoolCleanupConcurrencyOracle(directory);
         std::ofstream(directory / "geometry-binding-snapshot-validation.json")
             << "{\"passed\":true,\"cached_snapshot_reuse\":true,\"cpu_vertex_cow\":true,\"cpu_index_cow\":true,"
                "\"gpu_stream_owner_snapshot\":true,\"gpu_stream_data_versions\":true,\"persistent_owner\":true,"
@@ -438,6 +757,9 @@ float4 PSMain() : SV_TARGET { return float4(1, 0, 0, 1); }
                "\"native_raster_interleaved_vertex_versions\":true,\"native_raster_interleaved_index_versions\":true,"
                "\"worker_upload_prefill_before_draw\":true,\"pending_draw_set_data_cow\":true,"
                "\"submitted_inflight_worker_mutation_rejected\":true,\"completed_owner_worker_reuse\":true,"
-               "\"cpu_only_geometry_ready_under_gpu_gate\":true,\"cpu_only_set_data_does_not_signal_fence\":true}\n";
+               "\"cpu_only_geometry_ready_under_gpu_gate\":true,\"cpu_only_set_data_does_not_signal_fence\":true,"
+               "\"gpu_only_two_stream_pending_and_inflight\":true,\"gpu_only_actual_prefix_vertex_counts\":true,"
+               "\"gpu_only_two_stream_raster_and_gpu_bytes\":true,"
+               "\"command_pool_cleanup_keeps_other_ready_lists_available\":true,\"command_pool_checked_out_capacity_still_rejected\":true}\n";
     }
 }

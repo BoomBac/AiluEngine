@@ -240,6 +240,8 @@ namespace Ailu::Render
         frame._frame_id = kInvalidRenderingFrameId;
         frame._generation = frame._first_sequence = frame._terminal_sequence = 0u;
         frame._ticket = {};
+        frame._telemetry = {};
+        frame._completed_stats = {};
         frame._completion.reset();
         frame._groups = {};
         frame._submission_count = 0u;
@@ -283,12 +285,54 @@ namespace Ailu::Render
     {
         if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active || (capacity != 1u && capacity != 2u))
             throw std::logic_error("Frame capacity requires the quiescent unpaused owner and capacity one or two");
-        std::lock_guard lock(_wake_state->_mutex);
-        if (ProducerLocked() || _wake_state->_frame_count != 0u || _wake_state->_consumer_busy || !_wake_state->_ingress_queue.empty())
-            throw std::logic_error("Frame capacity cannot change while submission work is owned");
-        if (capacity == 2u && (!IsRunning() || _defer_until_seal))
-            throw std::logic_error("Capacity two requires the asynchronous nondeferred worker");
-        _wake_state->_frame_capacity = capacity;
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        u64 through;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (ProducerLocked() || _wake_state->_frame_count != 0u)
+                throw std::logic_error("Frame capacity cannot change while a producer or admitted frame exists");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_is_stop.load(std::memory_order_acquire))
+                throw std::runtime_error("Frame capacity transition cannot enter during Stop");
+            if (capacity == 2u && (!IsRunning() || _defer_until_seal))
+                throw std::logic_error("Capacity two requires the asynchronous nondeferred worker");
+            if (_wake_state->_frame_capacity == capacity)
+                return;
+            // Capturing the prefix and closing foreign admission share a lock: no future suffix can slip between them.
+            through = CapturePrefixLocked();
+            _wake_state->_pause_sequence = through;
+            _wake_state->_pause_requested = true;
+            ++_wake_state->_wake_epoch;
+        }
+        _wake_state->_cv.notify_all();
+        try
+        {
+            PauseThrough(through);
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                if (_stop_epoch.load(std::memory_order_acquire) != epoch || _is_stop.load(std::memory_order_acquire))
+                    throw std::runtime_error("Frame capacity transition canceled by Stop");
+                if (ProducerLocked() || _wake_state->_frame_count != 0u || _wake_state->_consumer_busy ||
+                    !_wake_state->_ingress_queue.empty() || (IsRunning() && !_wake_state->_paused))
+                    throw std::logic_error("Frame capacity transition did not reach an empty paused CPU boundary");
+                _wake_state->_frame_capacity = capacity;
+            }
+            Resume();
+        }
+        catch (...)
+        {
+            if (_pause_depth != 0u)
+                Resume();
+            else
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                _wake_state->_pause_requested = false;
+                ++_wake_state->_wake_epoch;
+                _wake_state->_cv.notify_all();
+            }
+            throw;
+        }
     }
     u32 GpuCommandWorker::FrameCapacity() const
     {
@@ -300,6 +344,8 @@ namespace Ailu::Render
         if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active || id == kInvalidRenderingFrameId)
             throw std::logic_error("Frame reservation requires a valid ID and the unpaused non-reentrant owner");
         const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+        i64 wait_ns = 0;
         std::unique_lock lock(_wake_state->_mutex);
         if (_is_stop.load(std::memory_order_acquire))
             throw std::runtime_error("Frame reservation is stopped; retry after the lifecycle boundary");
@@ -319,12 +365,16 @@ namespace Ailu::Render
             if (!IsRunning())
                 throw std::logic_error("Synchronous frame credit cannot wait on its own unfinished frame");
             ++_wake_state->_waiting_frame_credit;
+            const i64 wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+            SubmissionTraceScope wait_trace(id, ESubmissionTracePhase::kFrameCreditWait);
             _wake_state->_cv.wait(lock, [&]()
             {
                 return occupied() < _wake_state->_frame_capacity || _wake_state->_failure ||
                        _stop_epoch.load(std::memory_order_acquire) != epoch;
             });
             --_wake_state->_waiting_frame_credit;
+            if (capture)
+                wait_ns += RenderingStates::SubmissionClockNs() - wait_begin;
             if (_stop_epoch.load(std::memory_order_acquire) != epoch)
                 throw std::runtime_error("Frame reservation canceled by Stop");
             if (_wake_state->_failure)
@@ -345,9 +395,19 @@ namespace Ailu::Render
             frame._reserved = true;
             frame._frame_id = id;
             frame._generation = ++_wake_state->_record_generation;
+            if (capture)
+            {
+                frame._telemetry._frame_credit_wait_ns = static_cast<u64>(wait_ns);
+                frame._telemetry._frontend_begin_ns = RenderingStates::SubmissionClockNs();
+                frame._telemetry._effective_capacity = _wake_state->_frame_capacity;
+            }
             _wake_state->_producer_index = index;
             break;
         }
+        if (capture)
+            for (auto &frame : _wake_state->_frames)
+                if (frame._reserved)
+                    frame._telemetry._peak_cpu_occupied = std::max(frame._telemetry._peak_cpu_occupied, occupied());
         if (_wake_state->_first_accepted_id == kInvalidRenderingFrameId)
             _wake_state->_first_accepted_id = id;
         _wake_state->_last_accepted_id = id;
@@ -376,7 +436,7 @@ namespace Ailu::Render
             _wake_state->_cv.notify_all();
         }
     }
-    void GpuCommandWorker::BeginFrame(u64 id, FrameTicket ticket)
+    void GpuCommandWorker::BeginFrame(u64 id, FrameTicket ticket, SubmissionFrameTelemetry frontend)
     {
         if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active)
             throw std::logic_error("Frame Begin requires the unpaused owner");
@@ -413,6 +473,17 @@ namespace Ailu::Render
                     throw std::logic_error("Normal Begin cannot adopt legacy commands or slot-dependent upload storage");
             }
             frame->_ticket = ticket;
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+            {
+                frontend._frame_credit_wait_ns = frame->_telemetry._frame_credit_wait_ns;
+                frontend._frontend_begin_ns = frame->_telemetry._frontend_begin_ns;
+                frontend._peak_cpu_occupied = frame->_telemetry._peak_cpu_occupied;
+                frontend._effective_capacity = _wake_state->_frame_capacity;
+                frontend._explicit_frame = true;
+                frontend._slot_index = ticket._slot_index;
+                frontend._slot_epoch = ticket._slot_epoch;
+                frame->_telemetry = frontend;
+            }
             for (auto &group : _wake_state->_ingress_queue)
             {
                 if (group._params._frame_id != kInvalidRenderingFrameId)
@@ -529,12 +600,17 @@ namespace Ailu::Render
                 if (!IsOwnerThread() || _pause_depth != 0u || !IsRunning())
                     throw std::overflow_error("Ordinary command credits exhausted; producer must defer");
                 ++_wake_state->_waiting_group_credit;
+                const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+                const i64 wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+                SubmissionTraceScope wait_trace(owner->_frame_id, ESubmissionTracePhase::kGroupCreditWait);
                 _wake_state->_cv.wait(lock, [&]()
                 {
                     return (owner->_groups._ordinary <= 128u && _wake_state->_groups._ordinary < _wake_state->_frame_capacity * 256u) ||
                            _wake_state->_failure || _stop_epoch.load(std::memory_order_acquire) != epoch;
                 });
                 --_wake_state->_waiting_group_credit;
+                if (capture)
+                    owner->_telemetry._group_credit_wait_ns += static_cast<u64>(RenderingStates::SubmissionClockNs() - wait_begin);
             }
             if (_stop_epoch.load(std::memory_order_acquire) != epoch)
                 throw std::runtime_error("Command credit wait canceled by Stop");
@@ -873,6 +949,8 @@ namespace Ailu::Render
                 _stop_epoch.load(std::memory_order_acquire) != epoch)
                 throw std::runtime_error("Producer changed while its owner terminal was preparing");
             frame->_sealed = true;
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+                frame->_telemetry._frontend_end_ns = RenderingStates::SubmissionClockNs();
             frame->_waiting_for_seal = false;
             SetFirstTimestampNs(frame->_seal_ns, SteadyNowNs());
             _wake_state->_producer_index = ~u32(0);
@@ -913,6 +991,9 @@ namespace Ailu::Render
     {
         PROFILE_BLOCK_CPU(std::format("Frame_{}_RecordGroup_{}", group._params._frame_id, group._params._name))
         NoteFirstRecordBegin();
+        SubmissionTraceScope record_trace(group._params._frame_id, ESubmissionTracePhase::kWorkerRecord);
+        group._params._frame_ticket = _consumer_frame->_ticket;
+        group._params._is_explicit_frame = !_consumer_frame->_legacy;
         auto begin_time = std::chrono::high_resolution_clock::now();
         _ctx->BeginCommandGroupRecording(cmd.get(), group._params, group._sequence);
         auto &stats = cmd->RecordingContext().RenderingStatesData();
@@ -940,7 +1021,18 @@ namespace Ailu::Render
             {
                 capture_writer->IncrementCommandIndex();
                 capture_writer->ResetSubEventIndex();
-                _ctx->ProcessGpuCommand(task, cmd.get());
+                if (task->GetCmdType() == EGpuCommandType::kPresent || task->GetCmdType() == EGpuCommandType::kEndFrame)
+                {
+                    SubmissionTraceScope terminal_trace(group._params._frame_id, ESubmissionTracePhase::kTerminal);
+                    _ctx->ProcessGpuCommand(task, cmd.get());
+                    if (RenderingStates::IsSubmissionCaptureEnabled())
+                    {
+                        _consumer_frame->_telemetry._terminal_return_ns = RenderingStates::SubmissionClockNs();
+                        _consumer_frame->_telemetry._terminal_kind = task->GetCmdType() == EGpuCommandType::kPresent ? 1u : 2u;
+                    }
+                }
+                else
+                    _ctx->ProcessGpuCommand(task, cmd.get());
             }
             capture_writer->EndEvent(cg_event, FrameDebugger::EFrameEventExecutionResult::kExecuted);
             capture_writer->SetCurrentParentEventId(FrameDebugger::kInvalidFrameEventId);
@@ -949,7 +1041,20 @@ namespace Ailu::Render
 #endif
         {
             for (auto *task : group._cmds)
-                _ctx->ProcessGpuCommand(task, cmd.get());
+            {
+                if (task->GetCmdType() == EGpuCommandType::kPresent || task->GetCmdType() == EGpuCommandType::kEndFrame)
+                {
+                    SubmissionTraceScope terminal_trace(group._params._frame_id, ESubmissionTracePhase::kTerminal);
+                    _ctx->ProcessGpuCommand(task, cmd.get());
+                    if (RenderingStates::IsSubmissionCaptureEnabled())
+                    {
+                        _consumer_frame->_telemetry._terminal_return_ns = RenderingStates::SubmissionClockNs();
+                        _consumer_frame->_telemetry._terminal_kind = task->GetCmdType() == EGpuCommandType::kPresent ? 1u : 2u;
+                    }
+                }
+                else
+                    _ctx->ProcessGpuCommand(task, cmd.get());
+            }
         }
 
         _ctx->EndCommandGroupRecording(cmd.get(), group._params);
@@ -1077,6 +1182,17 @@ namespace Ailu::Render
         }
         if (completion)
             completion->_cpu_completed.store(true, std::memory_order_release);
+        if (RenderingStates::IsSubmissionCaptureEnabled() && !legacy)
+        {
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                frame._completed_stats._submission = frame._telemetry;
+            }
+            frame._completed_stats._submission._cpu_complete_ns = RenderingStates::SubmissionClockNs();
+            frame._completed_stats._submission._final_fence =
+                completion ? completion->_submitted_fence.load(std::memory_order_acquire) : 0u;
+            RenderingStates::PublishCompletedSubmission(frame._completed_stats);
+        }
         {
             std::lock_guard lock(_wake_state->_mutex);
             if (frame._frame_id != id || frame._generation != generation || !frame._terminal_completed)
@@ -1231,7 +1347,11 @@ namespace Ailu::Render
                     _wake_state->_consumer_frame_id = frame->_legacy ? kInvalidRenderingFrameId : frame->_frame_id;
                 }
                 if (begin)
+                {
+                    if (RenderingStates::IsSubmissionCaptureEnabled())
+                        frame->_telemetry._worker_begin_ns = RenderingStates::SubmissionClockNs();
                     _ctx->OnWorkerBeginFrame(is_sync_mode, frame->_frame_id);
+                }
                 bool progressed;
                 {
                     std::lock_guard pump_lock(_pump_mutex);
@@ -1384,7 +1504,11 @@ namespace Ailu::Render
                 raw_cmds.emplace_back(in_flight_batches[index]._command_buffer.get());
             check_flush_stop();
             const u64 previous_fence = _ctx->GetFenceValueCPU();
-            const u64 submitted_fence = _ctx->ExecuteRHICommandBuffers(raw_cmds);
+            u64 submitted_fence;
+            {
+                SubmissionTraceScope submit_trace(frame._frame_id, ESubmissionTracePhase::kWorkerSubmit);
+                submitted_fence = _ctx->ExecuteRHICommandBuffers(raw_cmds);
+            }
             if (submitted_fence > previous_fence)
                 NoteSubmissionDispatched();
             _last_completed_sequence = in_flight_batches[ready_count - 1u]._last_sequence;
@@ -1516,7 +1640,10 @@ namespace Ailu::Render
                     RecordCommandGroup(serial_group, cmd);
                     PROFILE_BLOCK_CPU(serial_group._params._name + "_Execute")
                     check_flush_stop();
+                    {
+                    SubmissionTraceScope submit_trace(frame._frame_id, ESubmissionTracePhase::kWorkerSubmit);
                     _ctx->ExecuteRHICommandBuffer(cmd.get());
+                }
                     if (_ctx->GetFenceValueCPU() > previous_fence)
                         NoteSubmissionDispatched();
                     _last_completed_sequence = serial_group._sequence;
@@ -1631,7 +1758,10 @@ namespace Ailu::Render
                 RecordCommandGroup(boundary, cmd);
                 PROFILE_BLOCK_CPU(boundary._params._name + "_Execute")
                 check_flush_stop();
-                _ctx->ExecuteRHICommandBuffer(cmd.get());
+                {
+                    SubmissionTraceScope submit_trace(frame._frame_id, ESubmissionTracePhase::kWorkerSubmit);
+                    _ctx->ExecuteRHICommandBuffer(cmd.get());
+                }
                 if (_ctx->GetFenceValueCPU() > previous_fence)
                     NoteSubmissionDispatched();
                 _last_completed_sequence = boundary._sequence;
@@ -1797,6 +1927,14 @@ namespace Ailu::Render
         render_stats._peak_outstanding_groups = frame._peak_outstanding_groups.load(std::memory_order_relaxed);
         render_stats._peak_in_flight_batches = frame._peak_in_flight_batches.load(std::memory_order_relaxed);
         render_stats._head_of_line_wait_count = frame._head_of_line_wait_count.load(std::memory_order_relaxed);
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+            {
+                frame._completed_stats = render_stats;
+                frame._completed_stats._submission = frame._telemetry;
+            }
+        }
         RenderingStates::Reset();
 #if AILU_ENABLE_FRAME_DEBUGGER
         FrameDebugger::FrameCaptureService::FinalizeFrame();

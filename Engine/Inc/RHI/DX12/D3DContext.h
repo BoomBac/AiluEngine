@@ -90,6 +90,8 @@ namespace Ailu::RHI::DX12
         /// @brief 在帧边界（无命令缓冲在录制）应用待处理的交换链 resize 请求
         void ApplyPendingSwapChainResizes() final;
         virtual u64 GetFrameCount() const final { return _frame_count.load(std::memory_order_acquire); };
+        void SetSubmissionGpuTimingEnabled(bool enabled) final;
+        void CollectSubmissionGpuTimings(bool wait_for_pending = false) final;
         IGPUTimer* GetTimer() final { return _graphics_services.Timer(); }
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
@@ -229,6 +231,14 @@ namespace Ailu::RHI::DX12
         void RequestCaptureImpl();
         void RequestPixCaptureImpl(bool open_ui);
         void RequestRenderDocCaptureImpl();
+        void PrepareCaptureSerialization();
+        void TryBeginBackendCapture();
+        void FinishCaptureSerialization();
+        void EndNativeCaptureFrame();
+        void CancelNativeCaptureAfterRecorderRetirement() noexcept;
+        bool RequiresSerializedSubmission() const final;
+        void NotifySubmissionSerializationReady() final;
+        void OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id) final;
         void RequireActiveDevice() const;
         Ref<Render::Texture> BackbufferImpl(Window &window) const;
         void Destroy();
@@ -236,7 +246,7 @@ namespace Ailu::RHI::DX12
         void LoadPipeline();
         void LoadAssets();
         bool BeginPixCapture();
-        void EndPixCapture();
+        void EndPixCapture(bool allow_ui = true);
         void TryOpenRenderDocCapture();
         void ResizeSwapChainImpl(const u32 width, const u32 height);
         void PresentImpl(D3DCommandBuffer *cmd, const Ref<Render::ImGuiFramePayload> &payload);
@@ -287,6 +297,7 @@ namespace Ailu::RHI::DX12
         DXGI_QUERY_VIDEO_MEMORY_INFO _local_video_memory_info;
         DXGI_QUERY_VIDEO_MEMORY_INFO _non_local_video_memory_info;
         Scope<IGPUTimer> _p_gpu_timer;
+        std::atomic<bool> _submission_gpu_timing_enabled{false};
 #ifdef _DIRECT_WRITE
         IDWriteFactory * _dw_factory;
         IDWriteTextFormat * _dw_textformat;
@@ -323,6 +334,11 @@ namespace Ailu::RHI::DX12
         std::multimap<u64, ComPtr<ID3D12Resource>> _global_tracked_resource;
         std::mutex _resource_task_lock;
         float m_aspectRatio;
+        std::atomic<bool> _capture_serialization_required{false};
+        std::atomic<bool> _capture_serialization_ready{false};
+        std::atomic<void *> _capture_window{nullptr};
+        std::atomic<bool> _renderdoc_capture_triggered{false};
+        std::atomic<bool> _is_renderdoc_frame_capturing{false};
         std::atomic<bool> _is_pix_capture_pending = false;
         std::atomic<bool> _pix_capture_open_ui = true;
         std::atomic<bool> _is_pix_frame_capturing = false;

@@ -1,12 +1,12 @@
 # AiluEngine — Inter-frame Render Pipeline ExecPlan
 
-Status: M1–M3 PASSED; M4 not started · Baseline: local master `058eebf9` + user-authorized streaming prerequisite import (see progress.md) · Owner: implementation agent
+Status: M1–M5 PASSED within documented scopes; default inter-frame opt-in false · Baseline: master058eebf9 plus authorized streaming prerequisites · Local isolated branch codex/inter-frame-render-pipeline
 
 ## Purpose
 
 让渲染前端（Main/Logic owner）在后端仍消费 Frame N 时构建并发布 Frame N+1，延续当前 CommandGroup 同帧 streaming、Graphics Jobs 并行录制与有序 GPU 提交。此任务是帧身份、所有权、资源生命周期与提交协议解耦，不是另写一套渲染器。
 
-用户可观察结果：在 CPU 提交/录制压力场景中，Tracy 出现真实的 `Frontend N+1` / `Backend N` 重叠；常规 `RenderPipeline::Render` 不再强制等上一帧 CPU 完成；编辑器、Player、offscreen、UI-only 保持正确。GPU-bound 场景不承诺 FPS 增长。
+用户可观察结果：在 CPU 提交/录制压力场景中，原生时间线出现真实的 `Frontend N+1` / `Backend N` 重叠；常规 `RenderPipeline::Render` 不再强制等上一帧 CPU 完成；编辑器、Player、offscreen、UI-only 保持正确。GPU-bound 场景不承诺 FPS 增长。
 
 ## Scope
 
@@ -100,7 +100,7 @@ Use actual `git status`, repository build docs, tests and automation commands in
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries / Validation
 
-See [progress.md](progress.md), the single mutable source of execution state. Each milestone file is authoritative only for that milestone. M1–M4 PASSED with scoped evidence recorded in progress.md and m4-validation.md. Real capacity remains1; M5 is next.
+See [progress.md](progress.md), the single mutable source of execution state. Each milestone file is authoritative only for that milestone. M1–M5 PASSED within recorded scopes. Real capacity2 is opt-in; default capacity remains1. Final correctness, performance/costs and limits are indexed in m5-validation.md and m5-performance.md.
 
 ## Global implementation rules
 
@@ -108,7 +108,7 @@ See [progress.md](progress.md), the single mutable source of execution state. Ea
 - Prefer extending existing objects and APIs. Proposed declarations are semantic contracts, not permission to introduce duplicate wrappers/classes; reuse names that already have exactly the required semantics.
 - First inventory affected callsites and write ownership changes, then implement minimal end-to-end path. Do not leave old ambiguous wait or frame-global path silently reachable.
 - Do not weaken validation; assertions for illegal state, generation mismatch, unsealed terminal, invalid fence and unsafe reuse remain in debug. Release failures must also be safe, not rely on asserts.
-- Keep data-plane hot path allocation-free where current architecture permits. No new per-command heap allocation solely for frame metadata; bounded frame records (at most two plus pending Prelude metadata). Add instrumentation once, reuse existing Tracy/automation.
+- Keep data-plane hot path allocation-free where current architecture permits. No new per-command heap allocation solely for frame metadata; bounded frame records (at most two plus pending Prelude metadata). Add instrumentation once, reuse the native timeline/automation; do not enable a Tracy toolchain.
 - No uncontrolled changes across other subsystems; changes to vendor code must be narrow, isolated, and justified. Use existing test framework; if missing, add minimal focused regression checks without creating large harness.
 - Build/test once per completed milestone (and targeted builds where needed), then record exact command/result. Do not skip compile or runtime gates merely to save time. If gate cannot run, status BLOCKED, do not advance. Fix failures in current milestone first.
 
@@ -118,7 +118,7 @@ After M5 only: profile whether more than three slots ever useful, whether UI bac
 
 ## Outcomes
 
-Pending. At completion record commit/diff summary, compatibility, final mode default and benchmark evidence in progress.md; report unresolved limitations explicitly. Implementation is active in the isolated checkout; see progress.md for source scope and evidence.
+Completed opt-in inter-frame rendering, exact lifetimes/bounded protocol, native/SDK/image/stress gates and matched Release evidence. The default remains false because benefits vary and GPU-bound CPU-return proxy worsens. Read progress.md, m5-validation.md and m5-performance.md for precise scopes, preserved failures and local checkpoint. Main-workspace updates were not imported; no merge/push.
 
 ## Resume Protocol
 

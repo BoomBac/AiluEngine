@@ -1,3 +1,4 @@
+#include "Render/RenderingStates.h"
 #include "Framework/Common/Application.h"
 #include "Audio/Audio.h"
 #include "Framework/Common/Allocator.hpp"
@@ -40,6 +41,9 @@
 #include "Render/Texture.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
+#if AILU_ENABLE_FRAME_DEBUGGER
+#include "Render/FrameDebugger/FrameCaptureService.h"
+#endif
 #include "Project/ProjectManager.h"
 #include <cmath>
 
@@ -94,6 +98,7 @@ namespace Ailu
     void Application::LoadEngineConfig()
     {
         JsonArchive ar;
+        g_engine_config._enable_inter_frame_streaming = false; // Missing legacy fields retain the opt-in default on reload too.
         const WString &load_path = std::filesystem::exists(s_engine_config_path) || s_engine_config_fallback_path.empty()
                                        ? s_engine_config_path
                                        : s_engine_config_fallback_path;
@@ -126,37 +131,69 @@ namespace Ailu
     {
         if (g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame())
         {
-            _pending_render_mode = enabled == _is_multi_thread_rendering.load() ? -1 : (enabled ? 1 : 0);
+            _pending_render_mode = enabled ? 1 : 0;
             return;
         }
         SetMultiThreadRendering(enabled);
     }
 
+    void Application::RequestInterFrameStreaming(bool enabled)
+    {
+        QueueRenderConfigUpdate([this, enabled]
+        {
+            g_engine_config._enable_inter_frame_streaming = enabled;
+            _pending_render_mode = _is_multi_thread_rendering.load(std::memory_order_acquire) ? 1 : 0;
+        });
+    }
+    void Application::SetInterFrameStreaming(bool enabled)
+    {
+        if (!IsMainThread())
+            throw std::logic_error("Inter-frame mode changes require the Main owner");
+        if (g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame())
+        {
+            RequestInterFrameStreaming(enabled);
+            return;
+        }
+        const bool previous = g_engine_config._enable_inter_frame_streaming;
+        g_engine_config._enable_inter_frame_streaming = enabled;
+        try
+        {
+            SetMultiThreadRendering(_is_multi_thread_rendering.load(std::memory_order_acquire));
+        }
+        catch (...)
+        {
+            g_engine_config._enable_inter_frame_streaming = previous;
+            throw;
+        }
+    }
     void Application::SetMultiThreadRendering(bool enabled)
     {
-        const bool old_enabled = _is_multi_thread_rendering.load();
+        if (!IsMainThread())
+            throw std::logic_error("Render mode changes require the Main owner");
+        enabled = enabled && !IsCpuOnly();
+        const bool old_enabled = _is_multi_thread_rendering.load(std::memory_order_acquire);
         const bool has_producer = g_pGfxContext != nullptr && g_pGfxContext->HasProducingFrame();
         const bool has_outstanding = g_pGfxContext != nullptr && g_pGfxContext->HasOutstandingSubmissionFrames();
-        if (old_enabled == enabled && (enabled || (!has_producer && !has_outstanding)))
+        const u32 requested_capacity = enabled && g_engine_config._enable_inter_frame_streaming ? 2u : 1u;
+        const bool capacity_matches = g_pGfxContext == nullptr || g_pGfxContext->RequestedSubmissionFrameCapacity() == requested_capacity;
+        if (old_enabled == enabled && capacity_matches && (enabled || (!has_producer && !has_outstanding)))
         {
             _pending_render_mode = -1;
             return;
         }
         if (has_producer && enabled)
-            throw std::logic_error("Cannot start the render worker during frontend production; request a frame-boundary mode change");
+            throw std::logic_error("Cannot start/change the render worker during frontend production; request a frame-boundary mode change");
         if (g_pGfxContext != nullptr && !has_producer)
         {
             try
             {
-                // Capture the finite admitted set before Stop; legal resource Prelude must not be silently canceled by a mode change.
                 g_pGfxContext->DrainSubmissionFrames();
                 g_pGfxContext->FlushPendingCommands();
             }
             catch (...)
             {
-                // Preserve the boundary failure after joining; an enable request must not restart and wash away sticky failure.
                 _pending_render_mode = -1;
-                _is_multi_thread_rendering.store(false);
+                _is_multi_thread_rendering.store(false, std::memory_order_release);
                 g_pGfxContext->SetMultiThreadRendering(false);
                 throw;
             }
@@ -164,12 +201,24 @@ namespace Ailu
         _pending_render_mode = -1;
         if (g_pGfxContext == nullptr)
         {
-            _is_multi_thread_rendering.store(enabled);
+            _is_multi_thread_rendering.store(enabled, std::memory_order_release);
             return;
         }
         if (enabled)
-            g_pGfxContext->SetMultiThreadRendering(true);
-        _is_multi_thread_rendering.store(enabled);
+        {
+            try
+            {
+                g_pGfxContext->SetMultiThreadRendering(true);
+                g_pGfxContext->SetSubmissionFrameCapacity(requested_capacity);
+            }
+            catch (...)
+            {
+                _is_multi_thread_rendering.store(false, std::memory_order_release);
+                g_pGfxContext->SetMultiThreadRendering(false);
+                throw;
+            }
+        }
+        _is_multi_thread_rendering.store(enabled, std::memory_order_release);
         if (!enabled)
             g_pGfxContext->SetMultiThreadRendering(false);
     }
@@ -306,8 +355,6 @@ namespace Ailu
                     LoadEngineConfig();
             }
             _is_multi_thread_rendering.store(g_engine_config.isMultiThreadRender);
-            if (_ui_only_mode)
-                _is_multi_thread_rendering.store(false);
             if (_graphics_mode == EApplicationGraphicsMode::kNone)
                 _is_multi_thread_rendering.store(false);
         }
@@ -365,6 +412,20 @@ namespace Ailu
             if (_ui_only_capture_session == 0u)
                 return -1;
         }
+        if (g_pGfxContext != nullptr)
+        {
+            try
+            {
+                g_pGfxContext->SetSubmissionFrameCapacity(_is_multi_thread_rendering.load(std::memory_order_acquire) &&
+                                                         g_engine_config._enable_inter_frame_streaming ? 2u : 1u);
+            }
+            catch (...)
+            {
+                _is_multi_thread_rendering.store(false, std::memory_order_release);
+                g_pGfxContext->SetMultiThreadRendering(false);
+                throw;
+            }
+        }
         log_initialize_stage("engine_runtime");
 #ifdef DEAR_IMGUI
         if (_p_imgui_layer != nullptr)
@@ -387,7 +448,7 @@ namespace Ailu
         {
             Profiler::Get().EndFrame();
             Core::ThreadPool::Get().ClearRecords();
-            _frame_count++;
+            _frame_count.fetch_add(1u, std::memory_order_relaxed);
         };
         return 0;
     }
@@ -960,6 +1021,10 @@ namespace Ailu
                     _context.CancelSubmissionFrameReservation(_frame_id);
             }
         } reservation_guard{context, frame_id};
+#if AILU_ENABLE_FRAME_DEBUGGER
+        Render::FrameDebugger::FrameCaptureService::BeginFrame(frame_id);
+#endif
+        Render::SubmissionTraceScope ui_trace(frame_id, Render::ESubmissionTracePhase::kUI);
         Render::FrameResourceManager::Get().NewFrame(frame_id);
         context.BindSubmissionFrameResource(nullptr);
         context.BeginSubmissionFrame(frame_id);
@@ -972,7 +1037,7 @@ namespace Ailu
             command_buffer->ClearRenderTarget(Color(0.075f, 0.078f, 0.09f, 1.0f));
         }
         UI::UIRenderer::Get()->Record(command_buffer.get(), nullptr, nullptr);
-        if (_ui_only_capture_session != 0u && _frame_count >= _ui_only_capture_warmup_frames)
+        if (_ui_only_capture_session != 0u && _frame_count.load(std::memory_order_relaxed) >= _ui_only_capture_warmup_frames)
         {
             const auto status = Render::ImageCaptureService::GetStatus(_ui_only_capture_session);
             if (status._state == Render::EImageCaptureState::kPending ||
@@ -994,6 +1059,7 @@ namespace Ailu
     void Application::BeginFrame()
     {
         PROFILE_BLOCK_CPU("Application::BeginFrame")
+        _logic_frame_begin_ns = Render::RenderingStates::IsSubmissionCaptureEnabled() ? Render::RenderingStates::SubmissionClockNs() : 0;
         _before_update_delegate.Invoke();
         const auto last_mark = TimeMgr::Get().GetElapsedSinceLastMark();
         TimeMgr::Get().Tick(last_mark);
@@ -1145,6 +1211,8 @@ namespace Ailu
 #endif
         if (_ui_only_mode || _p_imgui_layer == nullptr)
             return;
+        Render::SubmissionTraceScope ui_trace(g_pGfxContext->HasProducingFrame() ? g_pGfxContext->GetProducingFrameId() :
+                                                  Render::kInvalidRenderingFrameId, Render::ESubmissionTracePhase::kUI);
         _p_imgui_layer->Begin();
         for (Layer *layer: *_layer_stack)
             layer->OnImguiRender();

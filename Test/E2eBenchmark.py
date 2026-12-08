@@ -614,20 +614,21 @@ def Build(options, case):
                 engine_project_sha256=Hash(build / "Engine/Engine.vcxproj"))
 
 
-def Stage(directory, options, case, build):
+def Stage(directory, options, case, build, runtime_copy=None):
     from RunBenchmark import kRepo, Hash
+    runtime_copy = shutil.copy2 if runtime_copy is None else runtime_copy
     fixture = Path(options.fixture_root).resolve(strict=True)
     runtime, project = directory / "runtime", directory / "project"
     runtime.mkdir()
     host = case["host"]
-    shutil.copy2(options.executable, runtime / (host + ".exe"))
-    for dll in Path(options.executable).parent.glob("*.dll"): shutil.copy2(dll, runtime / dll.name)
-    shutil.copy2(build["engine"], runtime / Path(build["engine"]).name)
+    runtime_copy(options.executable, runtime / (host + ".exe"))
+    for dll in Path(options.executable).parent.glob("*.dll"): runtime_copy(dll, runtime / dll.name)
+    runtime_copy(build["engine"], runtime / Path(build["engine"]).name)
     if Hash(runtime / (host + ".exe")) != build["executable_sha256"] or Hash(runtime / Path(build["engine"]).name) != build["engine_sha256"]:
         raise ValueError("Selected build binary changed before runtime staging")
     for dll in ("dxcompiler.dll", "dxil.dll"):
-        shutil.copy2(kRepo / "Engine/Ext/Packages/dxc/bin/x64" / dll, runtime / dll)
-    shutil.copy2(kRepo / ("Engine/Ext/Packages/fbxsdk/lib/vs2019/x64/" + case["configuration"].lower() + "/libfbxsdk.dll"),
+        runtime_copy(kRepo / "Engine/Ext/Packages/dxc/bin/x64" / dll, runtime / dll)
+    runtime_copy(kRepo / ("Engine/Ext/Packages/fbxsdk/lib/vs2019/x64/" + case["configuration"].lower() + "/libfbxsdk.dll"),
                  runtime / "libfbxsdk.dll")
     for name in ("Assets", "Library", "Engine"):
         shutil.copytree(fixture / name, project / name)

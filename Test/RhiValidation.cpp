@@ -139,7 +139,8 @@ namespace
                 throw std::runtime_error("Unknown option");
         }
         Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" ||
-                        options._case == L"FRAME-SLOT" || options._case == L"RT-LEASE" || options._case == L"SCENE-BOUNDARY" ||
+                        options._case == L"FRAME-SLOT" || options._case == L"FRAME-INTER" || options._case == L"RT-LEASE" ||
+                        options._case == L"SCENE-BOUNDARY" ||
                         options._case == L"IMGUI-PAYLOAD" || options._case == L"QUEUED-OWNERS" || options._case == L"BASE-01" ||
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
@@ -330,7 +331,7 @@ int wmain(int argc, wchar_t **argv)
 #endif
     if (argc == 2 && std::wstring(argv[1]) == L"--help")
     {
-        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|FRAME-SLOT|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
+        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|FRAME-SLOT|FRAME-INTER|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
                      "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS; packets: CMD-WORKER\n"
                      "  Graphics Analyzer metadata gate: GRAPHICS-CAPTURE\n"
                      "  Captured texture pixel/lifetime gate: CAPTURED-TEXTURE\n"
@@ -483,6 +484,7 @@ int wmain(int argc, wchar_t **argv)
         }
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
         else if (options._case == L"FRAME-SLOT") Tests::RunFrameSlotValidation(app, options._output);
+        else if (options._case == L"FRAME-INTER") Tests::RunFrameInterValidation(app, options._output);
         else if (options._case == L"BASE-01")
             Tests::RunSubmissionBaseline(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-02" || options._case == L"BASE-03")

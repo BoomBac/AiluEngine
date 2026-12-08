@@ -144,6 +144,9 @@ namespace Ailu::RHI::DX12
         ThrowIfFailed(_p_cmd->Reset(_p_alloc.Get(), nullptr));
         _cur_cbv_heap_id = -1;
         _is_cmd_closed = false;
+        _submission_gpu_ticket = {};
+        _submission_gpu_explicit = false;
+        _submission_gpu_terminal = false;
         _allocations.clear();
         _temp_allocs.clear();
         _upload_buf->Reset();

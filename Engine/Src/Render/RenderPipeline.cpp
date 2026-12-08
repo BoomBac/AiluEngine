@@ -1,3 +1,4 @@
+#include "Render/RenderingStates.h"
 #include "Render/RenderPipeline.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -124,6 +125,7 @@ namespace Ailu::Render
     }
     void RenderPipeline::Setup()
     {
+        SubmissionTraceScope setup_trace(GraphicsContext::Get().GetProducingFrameId(), ESubmissionTracePhase::kFrontendSetup);
         const u32 cur_slot = _frame_res_manager->GetActiveFrameSlot();
         const u32 prev_slot = _frame_res_manager->GetPreviousFrameSlot();
         _cur_frame_res = &_frame_res[cur_slot];
@@ -257,8 +259,9 @@ namespace Ailu::Render
         } ui_cleanup{ui_cmd, ui_job, ui_submitted};
         if (render_ui)
             UI::UIRenderer::Get()->Prepare();
-        auto record_ui = [this, ui_cmd]() mutable
+        auto record_ui = [this, ui_cmd, frame_index]() mutable
         {
+            SubmissionTraceScope ui_trace(frame_index, ESubmissionTracePhase::kUI);
             PROFILE_BLOCK_CPU("UIRender")
             // The window backbuffer is composited over the game output so the packaged Player and the
             // editor GameView show the same scene + HUD layer.
@@ -425,6 +428,7 @@ namespace Ailu::Render
     RenderTexture *RenderPipeline::RenderCameraViews(const Camera &camera, const Scene &scene, const RenderRequest &settings,
                                                     u64 sequence, const CaptureGraphCompletion &completion)
     {
+        SubmissionTraceScope views_trace(GraphicsContext::Get().GetProducingFrameId(), ESubmissionTracePhase::kViews);
         auto request = MakeRenderViewRequest(scene, camera, settings);
         request._sequence = sequence;
         request._camera->PrepareRenderFrame(GraphicsContext::Get().GetProducingFrameId(), _renderer->GetTextureMipBias());

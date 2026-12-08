@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "Render/RenderingStates.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
 #include "Render/Renderer.h"
@@ -608,6 +609,7 @@ namespace Ailu::Render
 
     void Renderer::PrepareFrameViews(const Scene &s, const Vector<Camera *> &cameras)
     {
+        SubmissionTraceScope prepare_trace(GraphicsContext::Get().GetProducingFrameId(), ESubmissionTracePhase::kPrepareViews);
         auto &preparation = PrepareSceneRenderData(s);
         const u32 first_view_index = static_cast<u32>(_view_data.size());
         for (const auto *camera : cameras)

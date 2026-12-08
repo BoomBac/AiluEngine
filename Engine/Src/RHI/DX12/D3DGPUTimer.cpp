@@ -2,6 +2,12 @@
 #include "Render/GraphicsContext.h"
 #include "RHI/DX12/D3DGPUTimer.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include "Render/RenderingStates.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <mutex>
 //放到最后，否则编译有报错
 #include "RHI/DX12/dxhelper.h"
 
@@ -95,6 +101,282 @@ namespace Ailu::RHI::DX12
         //resolveToFrameID = readBackFrameID;
     }
 
+    struct D3DGPUTimer::SubmissionTimingState
+    {
+        // Invalid reasons:1 identity,2 occupied slot,3 missing terminal,4 submission failure,5 map failure,
+        //6 missing/reversed ticks,7 missing begin,8 device removal. Nonzero external wait count is a flag, not invalidation.
+        struct Slot
+        {
+            Microsoft::WRL::ComPtr<ID3D12Resource> _readback;
+            Render::SubmissionGpuSample _sample;
+            Render::FrameTicket _ticket;
+            u64 _last_fence = 0u;
+            bool _occupied = false, _begin_recorded = false, _end_recorded = false, _invalid_published = false, _unfenced_failure = false;
+        };
+        std::atomic<bool> _enabled{false};
+        std::mutex _mutex;
+        Microsoft::WRL::ComPtr<ID3D12QueryHeap> _queries;
+        std::array<Slot, 3u> _slots;
+        u64 _frequency = 0u;
+        u64 _last_invalid_frame = Render::kInvalidRenderingFrameId;
+        bool _has_invalid_frame = false;
+
+        void Reset(Slot &slot)
+        {
+            slot._sample = {};
+            slot._ticket = {};
+            slot._last_fence = 0u;
+            slot._occupied = slot._begin_recorded = slot._end_recorded = slot._invalid_published = slot._unfenced_failure = false;
+        }
+        void Invalid(Slot &slot, u32 reason)
+        {
+            if (slot._invalid_published)
+                return;
+            slot._sample._valid = false;
+            slot._sample._reason = reason;
+            Render::RenderingStates::PublishSubmissionGpuSample(slot._sample);
+            slot._invalid_published = true;
+        }
+        void Rejected(const Render::FrameTicket &ticket, u32 reason)
+        {
+            if (_has_invalid_frame && _last_invalid_frame == ticket._frame_id)
+                return;
+            Render::SubmissionGpuSample sample;
+            sample._frame_id = ticket._frame_id;
+            sample._slot_index = ticket._slot_index;
+            sample._slot_epoch = ticket._slot_epoch;
+            sample._frequency = _frequency;
+            sample._reason = reason;
+            Render::RenderingStates::PublishSubmissionGpuSample(sample);
+            _last_invalid_frame = ticket._frame_id;
+            _has_invalid_frame = true;
+        }
+        void Collect(Slot &slot, u64 completed, bool final_collection)
+        {
+            if (!slot._occupied)
+                return;
+            slot._sample._completed_fence = completed;
+            if (slot._unfenced_failure)
+                return; // A previous prefix fence does not cover a later executed-but-unfenced timestamp write.
+            if (completed == ~u64(0))
+            {
+                Invalid(slot, 8u);
+                return; // Unknown completion remains pinned; do not map or overwrite its query pair.
+            }
+            if (slot._sample._fence == 0u && !slot._invalid_published)
+            {
+                if (!final_collection)
+                    return;
+                Invalid(slot, 3u); // Missing terminal stays fence0 in the invalid sample; a prefix is not a terminal fence.
+            }
+            const u64 retirement_fence = slot._sample._fence != 0u ? slot._sample._fence : slot._last_fence;
+            if (retirement_fence == 0u || completed < retirement_fence)
+                return;
+            if (!slot._invalid_published)
+            {
+                if (!slot._begin_recorded || !slot._end_recorded)
+                    Invalid(slot, !slot._begin_recorded ? 7u : 3u);
+                else
+                {
+                    const D3D12_RANGE read{0u, sizeof(u64) * 2u}, no_write{0u, 0u};
+                    void *mapped = nullptr;
+                    if (FAILED(slot._readback->Map(0u, &read, &mapped)) || mapped == nullptr)
+                        Invalid(slot, 5u);
+                    else
+                    {
+                        std::array<u64, 2u> ticks{};
+                        std::memcpy(ticks.data(), mapped, sizeof(ticks));
+                        slot._readback->Unmap(0u, &no_write);
+                        slot._sample._begin_tick = ticks[0];
+                        slot._sample._end_tick = ticks[1];
+                        if (ticks[0] == 0u || ticks[1] < ticks[0] || _frequency == 0u)
+                            Invalid(slot, 6u);
+                        else
+                        {
+                            slot._sample._valid = true;
+                            Render::RenderingStates::PublishSubmissionGpuSample(slot._sample);
+                        }
+                    }
+                }
+            }
+            Reset(slot);
+        }
+        Slot *Prepare(const Render::FrameTicket &ticket, u64 completed)
+        {
+            if (!ticket.IsValid() || ticket._slot_index >= _slots.size())
+            {
+                Rejected(ticket, 1u);
+                return nullptr;
+            }
+            auto &slot = _slots[ticket._slot_index];
+            if (slot._occupied && slot._ticket != ticket)
+            {
+                Collect(slot, completed, false);
+                if (slot._occupied)
+                {
+                    Rejected(ticket, 2u);
+                    return nullptr;
+                }
+            }
+            if (!slot._occupied)
+            {
+                slot._occupied = true;
+                slot._ticket = ticket;
+                slot._sample._frame_id = ticket._frame_id;
+                slot._sample._slot_index = ticket._slot_index;
+                slot._sample._slot_epoch = ticket._slot_epoch;
+                slot._sample._query_pair = ticket._slot_index * 2u;
+                slot._sample._frequency = _frequency;
+            }
+            return slot._invalid_published ? nullptr : &slot;
+        }
+    };
+
+    void D3DGPUTimer::SetSubmissionTimingEnabled(bool enabled, ID3D12Device *device, ID3D12CommandQueue *queue)
+    {
+        if (enabled && !_submission_timing)
+        {
+            auto state = std::make_shared<SubmissionTimingState>();
+            ThrowIfFailed(queue->GetTimestampFrequency(&state->_frequency));
+            if (state->_frequency == 0u || queue->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
+                throw std::runtime_error("Submission GPU timing requires a DIRECT queue with a nonzero timestamp frequency");
+            D3D12_QUERY_HEAP_DESC query{};
+            query.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+            query.Count = 6u;
+            ThrowIfFailed(device->CreateQueryHeap(&query, IID_PPV_ARGS(&state->_queries)));
+            const auto heap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+            const auto buffer = CD3DX12_RESOURCE_DESC::Buffer(sizeof(u64) * 2u);
+            for (auto &slot : state->_slots)
+                ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                              nullptr, IID_PPV_ARGS(&slot._readback)));
+            _submission_timing = std::move(state);
+        }
+        if (_submission_timing)
+            _submission_timing->_enabled.store(enabled, std::memory_order_release);
+    }
+    bool D3DGPUTimer::SubmissionTimingEnabled() const noexcept
+    {
+        return _submission_timing && _submission_timing->_enabled.load(std::memory_order_acquire);
+    }
+    bool D3DGPUTimer::RecordSubmissionBegin(ID3D12GraphicsCommandList *command, const Render::FrameTicket &ticket, u64 completed)
+    {
+        if (!SubmissionTimingEnabled())
+            return false;
+        std::lock_guard lock(_submission_timing->_mutex);
+        auto *slot = _submission_timing->Prepare(ticket, completed);
+        if (slot == nullptr || slot->_begin_recorded)
+            return false;
+        command->EndQuery(_submission_timing->_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, ticket._slot_index * 2u);
+        slot->_begin_recorded = true;
+        return true;
+    }
+    void D3DGPUTimer::RecordSubmissionEnd(ID3D12GraphicsCommandList *command, const Render::FrameTicket &ticket, u64 completed)
+    {
+        if (!SubmissionTimingEnabled())
+            return;
+        std::lock_guard lock(_submission_timing->_mutex);
+        auto *slot = _submission_timing->Prepare(ticket, completed);
+        if (slot == nullptr)
+            return;
+        if (slot->_end_recorded)
+        {
+            _submission_timing->Invalid(*slot, 4u);
+            return;
+        }
+        command->EndQuery(_submission_timing->_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, ticket._slot_index * 2u + 1u);
+        command->ResolveQueryData(_submission_timing->_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, ticket._slot_index * 2u, 2u,
+                                  slot->_readback.Get(), 0u);
+        slot->_end_recorded = true;
+    }
+    void D3DGPUTimer::SubmissionTimingSubmitted(const Render::FrameTicket &ticket, bool terminal, u32 external_wait_count, u64 fence)
+    {
+        if (!SubmissionTimingEnabled())
+            return;
+        std::lock_guard lock(_submission_timing->_mutex);
+        if (!ticket.IsValid() || ticket._slot_index >= _submission_timing->_slots.size())
+            return;
+        auto &slot = _submission_timing->_slots[ticket._slot_index];
+        if (!slot._occupied || slot._ticket != ticket)
+            return;
+        if (fence == 0u || fence == ~u64(0))
+        {
+            slot._unfenced_failure = true;
+            _submission_timing->Invalid(slot, 4u);
+            return;
+        }
+        slot._last_fence = std::max(slot._last_fence, fence);
+        slot._sample._external_wait_count += external_wait_count;
+        if (terminal)
+        {
+            slot._sample._fence = fence;
+            if (!slot._begin_recorded || !slot._end_recorded)
+                _submission_timing->Invalid(slot, !slot._begin_recorded ? 7u : 3u);
+        }
+    }
+    void D3DGPUTimer::SubmissionTimingFailed(const Render::FrameTicket &ticket, u64 fence)
+    {
+        if (!SubmissionTimingEnabled())
+            return;
+        std::lock_guard lock(_submission_timing->_mutex);
+        if (!ticket.IsValid() || ticket._slot_index >= _submission_timing->_slots.size())
+        {
+            _submission_timing->Rejected(ticket, 1u);
+            return;
+        }
+        auto &slot = _submission_timing->_slots[ticket._slot_index];
+        if (slot._occupied && slot._ticket != ticket)
+        {
+            _submission_timing->Rejected(ticket, 4u);
+            return;
+        }
+        if (!slot._occupied)
+        {
+            slot._occupied = true;
+            slot._ticket = ticket;
+            slot._sample._frame_id = ticket._frame_id;
+            slot._sample._slot_index = ticket._slot_index;
+            slot._sample._slot_epoch = ticket._slot_epoch;
+            slot._sample._query_pair = ticket._slot_index * 2u;
+            slot._sample._frequency = _submission_timing->_frequency;
+        }
+        slot._sample._fence = fence; // Unknown submission cannot be replaced by an earlier prefix fence.
+        slot._unfenced_failure = fence == 0u || fence == ~u64(0);
+        _submission_timing->Invalid(slot, 4u);
+    }
+    void D3DGPUTimer::AbortIncompleteSubmissionTimings()
+    {
+        if (!SubmissionTimingEnabled())
+            return;
+        std::lock_guard lock(_submission_timing->_mutex);
+        for (auto &slot : _submission_timing->_slots)
+        {
+            // A later frame's abort cannot revoke an older frame's successful terminal/fence sample.
+            if (slot._occupied && slot._sample._fence == 0u)
+                _submission_timing->Invalid(slot, 4u);
+        }
+    }
+    u64 D3DGPUTimer::PendingSubmissionTimingFence() const
+    {
+        if (!SubmissionTimingEnabled())
+            return 0u;
+        std::lock_guard lock(_submission_timing->_mutex);
+        u64 fence = 0u;
+        for (const auto &slot : _submission_timing->_slots)
+        {
+            if (slot._occupied)
+                fence = std::max(fence, std::max(slot._sample._fence, slot._last_fence));
+        }
+        return fence;
+    }
+    void D3DGPUTimer::CollectSubmissionTimings(u64 completed, bool final_collection)
+    {
+        if (!SubmissionTimingEnabled())
+            return;
+        std::lock_guard lock(_submission_timing->_mutex);
+        for (auto &slot : _submission_timing->_slots)
+            _submission_timing->Collect(slot, completed, final_collection);
+    }
+
     void D3DGPUTimer::Start(RHICommandBuffer * cmd, u32 timerid)
     {
         auto commandList = static_cast<D3DCommandBuffer*>(cmd)->NativeCmdList();
@@ -147,6 +429,7 @@ namespace Ailu::RHI::DX12
 
     void D3DGPUTimer::ReleaseDevice()
     {
+        _submission_timing.reset();
         m_heap.Reset();
         m_buffer.Reset();
     }

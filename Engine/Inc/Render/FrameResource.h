@@ -127,6 +127,8 @@ namespace Ailu::Render
         FrameResourceManager();
         ~FrameResourceManager();
         void NewFrame(u64 frame_id);
+        u64 LastSlotCpuWaitNs() const { return _slot_cpu_wait_ns; }
+        u64 LastSlotGpuWaitNs() const { return _slot_gpu_wait_ns; }
         // NewFrame opens the slot after reset. Main closes it before enqueueing the frame terminal, after frontend jobs have joined.
         void CloseFrontendUploadPhase();
         void CloseFrontendUploadPhase(const FrameTicket &ticket);
@@ -194,6 +196,7 @@ namespace Ailu::Render
         u32 _active_slot = 0u;
         u32 _prev_slot = 0u;
         bool _has_active_slot = false;
+        u64 _slot_cpu_wait_ns = 0u, _slot_gpu_wait_ns = 0u; // Main-only last acquisition measurements.
         std::atomic<bool> _frontend_upload_phase_open{false};
     };
 

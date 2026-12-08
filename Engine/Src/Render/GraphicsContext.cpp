@@ -23,6 +23,7 @@
 #endif
 #include <Render/CommandBuffer.h>
 #include <algorithm>
+#include <chrono>
 
 namespace Ailu::Render
 {
@@ -124,6 +125,9 @@ namespace Ailu::Render
         ShutdownCommandWorker();
     }
 
+    void GraphicsContext::SetSubmissionGpuTimingEnabled(bool enabled) { (void) enabled; }
+    void GraphicsContext::CollectSubmissionGpuTimings(bool wait_for_pending) { (void) wait_for_pending; }
+
     void GraphicsContext::StartCommandWorker()
     {
         if (_cmd_worker)
@@ -132,6 +136,8 @@ namespace Ailu::Render
 
     void GraphicsContext::StopCommandWorker()
     {
+        const u32 previous_capacity = _cmd_worker ? _cmd_worker->FrameCapacity() : 1u;
+        const auto started = std::chrono::steady_clock::now();
         if (_cmd_worker)
             _cmd_worker->Stop();
         if (_cmd_worker && _cmd_worker->IsOwnerThread())
@@ -147,6 +153,14 @@ namespace Ailu::Render
             }
             _has_producing_frame = false;
             _producing_frame = {};
+            _requested_submission_frame_capacity = 1u;
+            _submission_serialization_reason = ESubmissionSerializationReason::kSingleThread;
+            if (previous_capacity != 1u)
+            {
+                ++_submission_capacity_transition_count;
+                _submission_capacity_drain_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - started).count());
+            }
             RenderingStates::DiscardFrontendData();
             if (FrameResourceManager::IsFrontendUploadPhaseOpen())
                 FrameResourceManager::Get().CloseFrontendUploadPhase();
@@ -213,6 +227,7 @@ namespace Ailu::Render
     {
         if (HasProducingFrame())
             throw std::logic_error("A render frame is already being produced");
+        ApplyRequestedSubmissionCapacity();
         // Standalone allocation epochs share this identity domain, but CPU credit is acquired before any new slot/setup work.
         if (auto *manager = FrameResourceManager::TryGet())
         {
@@ -255,16 +270,73 @@ namespace Ailu::Render
 
     void GraphicsContext::SetSubmissionFrameCapacity(u32 capacity)
     {
-        if (HasProducingFrame())
-            throw std::logic_error("Frame capacity can change only outside frontend production");
-        _cmd_worker->SetFrameCapacity(capacity);
+        if (!IsFrontendOwnerThread() || HasProducingFrame() || (capacity != 1u && capacity != 2u))
+            throw std::logic_error("Requested frame capacity requires Main outside frontend production and capacity one or two");
+        const u32 previous = _requested_submission_frame_capacity;
+        _requested_submission_frame_capacity = capacity;
+        try
+        {
+            ApplyRequestedSubmissionCapacity();
+        }
+        catch (...)
+        {
+            _requested_submission_frame_capacity = previous;
+            throw;
+        }
     }
-
     u32 GraphicsContext::SubmissionFrameCapacity() const
     {
         return _cmd_worker->FrameCapacity();
     }
-
+    u32 GraphicsContext::RequestedSubmissionFrameCapacity() const
+    {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("Requested submission mode belongs to the Main owner");
+        return _requested_submission_frame_capacity;
+    }
+    SubmissionModeState GraphicsContext::CaptureSubmissionModeState() const
+    {
+        if (!IsFrontendOwnerThread())
+            throw std::logic_error("Submission mode snapshots require the Main owner");
+        return {_requested_submission_frame_capacity, SubmissionFrameCapacity(), _submission_serialization_reason,
+                _submission_capacity_transition_count, _submission_capacity_drain_ns,
+                _submission_special_drain_count, _submission_special_drain_ns};
+    }
+    void GraphicsContext::ApplyRequestedSubmissionCapacity()
+    {
+        if (!IsFrontendOwnerThread() || HasProducingFrame())
+            throw std::logic_error("Submission capacity is applied before Main reserves its producer");
+        if (_requested_submission_frame_capacity == 2u && (!_cmd_worker->IsRunning() || _cmd_worker->IsDeferredUntilSeal()))
+            throw std::logic_error("Inter-frame streaming requires an asynchronous worker and is incompatible with defer-until-Seal diagnostics");
+        ESubmissionSerializationReason reason = ESubmissionSerializationReason::kNone;
+        const bool backend_capture = RequiresSerializedSubmission();
+        if (!_cmd_worker->IsRunning())
+            reason = ESubmissionSerializationReason::kSingleThread;
+#if AILU_ENABLE_FRAME_DEBUGGER
+        else if (FrameDebugger::FrameCaptureService::NeedsSerializedSubmission())
+            reason = ESubmissionSerializationReason::kFrameDebugger;
+#endif
+        else if (backend_capture)
+            reason = ESubmissionSerializationReason::kBackendCapture;
+        const u32 target = reason == ESubmissionSerializationReason::kNone ? _requested_submission_frame_capacity : 1u;
+        if (target != SubmissionFrameCapacity())
+        {
+            const auto started = std::chrono::steady_clock::now();
+            SubmissionTraceScope drain_trace(kInvalidRenderingFrameId, ESubmissionTracePhase::kSpecialDrain, static_cast<u32>(reason));
+            DrainSubmissionFrames();
+            FlushPendingCommands();
+            // SetFrameCapacity closes foreign admission while draining any resource suffix that raced the earlier flush.
+            _cmd_worker->SetFrameCapacity(target);
+            _submission_capacity_drain_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - started).count());
+            ++_submission_capacity_transition_count;
+            LOG_INFO("Submission capacity: requested={}, effective={}, reason={}", _requested_submission_frame_capacity, target,
+                     static_cast<u32>(reason));
+        }
+        _submission_serialization_reason = reason;
+        if (backend_capture && target == 1u)
+            NotifySubmissionSerializationReady();
+    }
     SubmissionProtocolSnapshot GraphicsContext::CaptureSubmissionProtocolSnapshot() const
     {
         return _cmd_worker->CaptureProtocolSnapshot();
@@ -311,7 +383,26 @@ namespace Ailu::Render
                 if (ticket._frame_id != frame_id)
                     ticket = {};
             }
-            _cmd_worker->BeginFrame(frame_id, ticket);
+            SubmissionFrameTelemetry frontend;
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+            {
+                if (auto *app = Application::Instance())
+                {
+                    frontend._logic_frame_id = app->GetFrameCount();
+                    frontend._logic_begin_ns = app->GetLogicFrameBeginNs();
+                }
+                const auto mode = CaptureSubmissionModeState();
+                frontend._requested_capacity = mode._requested_capacity;
+                frontend._compatibility_reason = static_cast<u32>(mode._serialization_reason);
+                frontend._special_drain_count = mode._special_drain_count;
+                frontend._special_drain_ns = mode._special_drain_ns;
+                if (auto *manager = FrameResourceManager::TryGet(); manager != nullptr && ticket.IsValid())
+                {
+                    frontend._slot_cpu_wait_ns = manager->LastSlotCpuWaitNs();
+                    frontend._slot_gpu_wait_ns = manager->LastSlotGpuWaitNs();
+                }
+            }
+            _cmd_worker->BeginFrame(frame_id, ticket, frontend);
         }
         catch (...)
         {
@@ -360,9 +451,18 @@ namespace Ailu::Render
         _cmd_worker->WaitForFrame(frame_id);
     }
 
-    void GraphicsContext::DrainSubmissionFrames()
+    void GraphicsContext::DrainSubmissionFrames(u32 diagnostic_reason)
     {
+        const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+        const i64 begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+        SubmissionTraceScope drain_trace(kInvalidRenderingFrameId, ESubmissionTracePhase::kSpecialDrain,
+                                         diagnostic_reason, _last_submission_frame_id);
         _cmd_worker->DrainFrames();
+        if (capture)
+        {
+            ++_submission_special_drain_count;
+            _submission_special_drain_ns += static_cast<u64>(RenderingStates::SubmissionClockNs() - begin);
+        }
     }
 
     bool GraphicsContext::HasOutstandingSubmissionFrames() const
@@ -395,10 +495,10 @@ namespace Ailu::Render
     {
         if (!IsFrontendOwnerThread())
             throw std::logic_error("Destructive render boundaries require the Main owner");
-        (void) reason;
+        (void) reason; // Call-site text identifies the operation; trace reason 5 denotes a destructive boundary.
         if (HasProducingFrame())
             return false;
-        DrainSubmissionFrames();
+        DrainSubmissionFrames(5u);
         // No producer can extend this finite drain while Main mutates. Native owners remain independently retained to their actual fence.
         auto pause = PauseSubmission();
         return true;
@@ -419,7 +519,7 @@ namespace Ailu::Render
                 LOG_WARNING("[GpuResourceMaintenance] CPU drain after {} skipped collections; pending={} retired={} age={}",
                             stats._consecutive_skip_count, stats._pending_retire_count, stats._retired_resource_count,
                             stats._oldest_pending_collect_age);
-                auto pause = PauseSubmission();
+                auto pause = PauseSubmission(8u);
                 if (!registry.TryRetireAndCollect(GetFenceValueGPU()))
                     throw std::runtime_error("GPU registry readers did not quiesce after bounded CPU maintenance drain");
             }
@@ -448,9 +548,18 @@ namespace Ailu::Render
         return _cmd_worker && _cmd_worker->IsWaitingForSeal();
     }
 
-    GraphicsContext::ScopedSubmissionPause::ScopedSubmissionPause(GraphicsContext &context) : _context(context)
+    GraphicsContext::ScopedSubmissionPause::ScopedSubmissionPause(GraphicsContext &context, u32 diagnostic_reason) : _context(context)
     {
+        const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+        const i64 begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+        const u64 source = _context.HasProducingFrame() ? _context.GetProducingFrameId() : kInvalidRenderingFrameId;
+        SubmissionTraceScope pause_trace(source, ESubmissionTracePhase::kSpecialDrain, diagnostic_reason, _context._last_submission_frame_id);
         _context._cmd_worker->Pause();
+        if (capture)
+        {
+            ++_context._submission_special_drain_count;
+            _context._submission_special_drain_ns += static_cast<u64>(RenderingStates::SubmissionClockNs() - begin);
+        }
     }
 
     GraphicsContext::ScopedSubmissionPause::~ScopedSubmissionPause()
@@ -463,7 +572,7 @@ namespace Ailu::Render
         if (!_cmd_worker->HasPendingShaderUpdates() && !GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles())
             return;
         // Reload can modify authoring materials; jobs joined on the backend is insufficient while Main advances logic.
-        auto pause = PauseSubmission();
+        auto pause = PauseSubmission(7u);
         _cmd_worker->ProcessPendingShaderUpdates();
         GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
     }

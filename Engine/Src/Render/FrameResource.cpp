@@ -1,3 +1,4 @@
+#include "Render/RenderingStates.h"
 //
 // Created by 22292 on 2024/11/7.
 //
@@ -350,6 +351,8 @@ namespace Ailu::Render
         if (_acquiring_slot)
             throw std::logic_error("Frame slot acquisition cannot be reentered");
         _acquiring_slot = true;
+        _slot_cpu_wait_ns = _slot_gpu_wait_ns = 0u;
+        const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
         struct AcquisitionGuard
         {
             bool &_active;
@@ -367,11 +370,15 @@ namespace Ailu::Render
                     throw std::runtime_error("A failed frame slot remains pinned until device/runtime teardown");
                 if (!previous._sealed)
                     throw std::logic_error("Cannot reuse a slot whose previous frame was never sealed");
+                const i64 cpu_wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+                SubmissionTraceScope cpu_wait_trace(frame_id, ESubmissionTracePhase::kSlotCpuWait, 0u, previous._ticket._frame_id);
                 _slot_cv.wait(lock, [&]()
                 {
                     const auto &state = _slot_states[target_slot];
                     return state._ticket != previous._ticket || state._cpu_complete || state._failed;
                 });
+                if (capture)
+                    _slot_cpu_wait_ns = static_cast<u64>(RenderingStates::SubmissionClockNs() - cpu_wait_begin);
                 const auto &state = _slot_states[target_slot];
                 if (state._ticket != previous._ticket)
                     throw std::logic_error("Frame slot generation changed while waiting for CPU completion");
@@ -392,7 +399,14 @@ namespace Ailu::Render
                 if (completed_fence == ~u64(0))
                     throw std::runtime_error("Device removal is not frame slot GPU completion");
                 if (completed_fence < previous._submitted_fence)
+                {
+                    const i64 gpu_wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+                    SubmissionTraceScope gpu_wait_trace(frame_id, ESubmissionTracePhase::kSlotGpuWait, 0u,
+                                                         previous._ticket._frame_id, previous._submitted_fence);
                     gfx.WaitForFence(previous._submitted_fence);
+                    if (capture)
+                        _slot_gpu_wait_ns = static_cast<u64>(RenderingStates::SubmissionClockNs() - gpu_wait_begin);
+                }
                 completed_fence = gfx.GetFenceValueGPU();
                 if (completed_fence == ~u64(0) || completed_fence < previous._submitted_fence)
                     throw std::runtime_error("Frame slot fence wait did not prove GPU completion");

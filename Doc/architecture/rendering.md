@@ -245,7 +245,7 @@ purpose/feature settings、提交序号和目标 array slice。值快照由 `Cam
 不比较每次快照的地址。临时 Camera 不会以栈指针进入延迟队列。
 
 `LightingSystem` 在 Scene RenderData/main thread 调用 `SubmitCapture`，只收集 CaptureJob。
-Pipeline 等待上一轮 render recording、建立当前 FrameResource slot 并准备 Scene 后，先处理仍匹配 active Scene identity 与有效性谓词的
+Pipeline 先取得有界 CPU frame credit、建立当前 FrameResource slot 并准备 Scene，再处理仍匹配 active Scene identity 与有效性谓词的
 捕获，再处理主 Camera 与 dirty Preview。旧 Scene 请求被丢弃；输出 wrapper 由请求持有，native GPU resource 的在途生存期由 RHI packet/fence 管理。
 
 Cubemap request 展开为六个 View：每面使用独立透视 Camera 快照、ViewId、View CB 和目标子资源，关闭后处理/AA/SR，
@@ -504,10 +504,13 @@ separately, including when source and progress values differ. ViewCapture retain
 
 FrameResource Active/SetActive are Engine-owned exported functions, so native consumers share the same Main-only borrow. Destruction clears that borrow.
 
-CPU submission capacity remains one, acquired through bounded reservation before slot/setup work. Worker keeps two stable CPU records for its
-multi-frame-capable protocol; only isolated async diagnostics configure two credits. CPU record indices do not select any of the three GPU lifetime slots.
+CPU submission capacity defaults to one. `EngineConfig::_enable_inter_frame_streaming` is opt-in and requires a running, nondeferred async Worker;
+when enabled it admits at most two CPU frames through the same protocol. Single-thread and intra-frame modes retain capacity one; Graphics Jobs is
+independent. Scene, offscreen and UI-only use the shared reservation before slot/setup work. CPU record indices never select the three GPU lifetime slots.
+M5 acceptance of the opt-in path is recorded separately from the default behavior; the setting remains disabled by default.
 The Main producer and oldest backend consumer have separate identities; next-frame resource Prelude cannot cross an earlier terminal. Exact-ID waits
-and finite admitted-frame drains replace the normal previous-frame completion boolean. `LastSubmissionFrameId` means the last successful Seal,
+and finite admitted-frame drains replace the normal previous-frame completion boolean. Main may prepare N+1 while Worker consumes N; N completion
+never clears Main's producing context. `LastSubmissionFrameId` means the last successful Seal,
 not CPU/GPU completion. Real cross-frame overlap is not enabled.
 
 Each slot occupation has a FrameTicket (submission/allocation ID, slot index, monotonically increasing slot epoch). NewFrame waits for matching prior

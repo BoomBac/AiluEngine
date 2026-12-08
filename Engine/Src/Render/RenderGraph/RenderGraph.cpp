@@ -963,6 +963,7 @@ namespace Ailu
 
         bool RenderGraph::Execute(GraphicsContext& context, const RenderPassContext &data)
         {
+            SubmissionTraceScope graph_trace(data._frame._frame_index, ESubmissionTracePhase::kGraph);
             const u64 execution_id = s_next_execution_id.fetch_add(1u, std::memory_order_relaxed) + 1u;
 #if AILU_ENABLE_FRAME_DEBUGGER
             auto *capture_session = FrameDebugger::FrameCaptureService::ActiveSession();

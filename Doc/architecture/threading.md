@@ -265,7 +265,9 @@ frame slot reuse
 
 `GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains share one ordered ingress and PumpFrame. Worker owns its
 CV predicates and frame outcomes; Application no longer counts normal completions with finished booleans. Two stable CPU records are separate from
-the three GPU lifetime slots. Production CPU capacity remains one; capacity two is restricted to running, nondeferred async protocol diagnostics.
+the three GPU lifetime slots. Default CPU capacity is one. The opt-in inter-frame setting admits two only with a running, nondeferred async Worker;
+SingleThread, IntraFrameStreaming and InterFrameStreaming share this pump, sequence order and retirement path. Graphics Jobs remains independent.
+The Application logic tick is atomic for native retirement readers; it remains a different identity domain from the submission ID.
 
 Main reserves CPU credit before NewFrame/setup. Reservation is not consumable; Begin binds the exact source ID/ticket and adopts only owned unbound
 resource-upload packets. Worker consumes the oldest admitted frame only. Ordinary work streams before Seal; one Present/EndFrame terminal waits for
@@ -288,6 +290,10 @@ eight groups per batch, target cost 1024 and a 200 us coalescing deadline. Nativ
 
 Stop advances cancellation epoch, wakes all waiter kinds, joins recording/consumer completion, detaches queued work and destroys owners outside the
 protocol mutex. Errors are sticky until an explicit lifecycle reset. Error delivery can precede cancellation cleanup; it is not a resource-release join.
+Requested mode and effective capacity are Main-owned. Capacity changes close foreign admission and retire a fixed prefix at a legal pre-reservation
+boundary; no unchanged-mode drain is added to the normal frame. FrameDebugger and native PIX/RenderDoc requests hold explicit serialization latches;
+pre-reservation admission drains older sealed frames, temporarily applies capacity one, then authorizes the native consumer to start capture. The
+requested setting survives this override and restores on a later admission. Resize and scene mutation retain their explicit destructive boundaries.
 Normal mode changes drain sealed frames and legal resource Prelude before Stop. If that boundary fails, Application disables the mode, Stop/joins and
 rethrows; it never reports successful recovery by clearing an error in Begin. Stop restores synchronous capacity one. Shutdown completes its normal
 Application teardown before rethrowing a captured boundary failure. Gate evidence remains in the inter-frame-render-pipeline ExecPlan.

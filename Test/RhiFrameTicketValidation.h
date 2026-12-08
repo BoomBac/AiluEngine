@@ -1,6 +1,9 @@
 #pragma once
 
 #include "RhiFramePoolValidation.h"
+#include "Framework/Common/EngineConfig.h"
+#include "Render/GpuCommandWorker.h"
+#include "Render/GraphicsPipelineStateObject.h"
 #include "Render/RenderFrameCompletion.h"
 #include "Render/FrameAllocator.h"
 #include "Render/Shader.h"
@@ -11,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 namespace Ailu::Tests
 {
@@ -25,7 +29,8 @@ namespace Ailu::Tests
         return manager.GetActiveFrameTicket();
     }
 
-    inline void RecordTicketUploadForValidation(const Render::FrameTicket &ticket, ID3D12Resource *readback, bool large = false)
+    inline void RecordTicketUploadForValidation(const Render::FrameTicket &ticket, ID3D12Resource *readback, bool large = false,
+                                               std::function<void()> before_record = {})
     {
         using namespace Render;
         const u32 size = large ? 4u * 1024u * 1024u : 256u;
@@ -43,8 +48,15 @@ namespace Ailu::Tests
         cpu_key[0] = ticket._frame_id;
         cpu_key[1] = ticket._slot_epoch;
         auto commands = CommandBufferPool::Get("M2 ticket-owned upload head and tail");
-        commands->RecordNativeCallback([upload, readback, size, ticket, cpu_key](RHICommandBuffer *recording)
+        const auto frame = commands->FrameContext();
+        commands->RecordNativeCallback([upload, readback, size, ticket, cpu_key, frame, before_record = std::move(before_record)]
+                                      (RHICommandBuffer *recording)
         {
+            if (before_record)
+                before_record();
+            RequirePool(frame._frame_index == ticket._frame_id && frame._frame_slot == ticket._slot_index &&
+                            frame._slot_epoch == ticket._slot_epoch && frame._frame_allocator != nullptr,
+                        "Native upload consumed a different immutable frame/slot/epoch context");
             RequirePool(cpu_key[0] == ticket._frame_id && cpu_key[1] == ticket._slot_epoch,
                         "Frame allocator storage was reset before its recording consumer finished");
             auto *native = static_cast<RHI::DX12::D3DCommandBuffer *>(recording);
@@ -79,7 +91,7 @@ namespace Ailu::Tests
         else
             context.EndFrame();
         context.SealSubmissionFrame();
-        context.WaitForSubmissionFrame();
+        context.WaitForSubmissionFrame(ticket._frame_id);
         const auto state = Render::FrameResourceManager::Get().CaptureSlotState(ticket);
         RequirePool(state._ticket == ticket && state._occupied && state._sealed && state._upload_closed && state._cpu_complete &&
                         !state._failed && state._terminal_sequence != 0u && state._submitted_fence != 0u && state._submitted_fence != ~u64(0),
@@ -615,6 +627,352 @@ namespace Ailu::Tests
             << "{\"passed\":true,\"verified_frames\":1000,\"warmup_frames\":3,\"sync_verified\":500,\"async_verified\":500,"
                "\"actual_upload_readbacks\":1003,\"duplicate_and_wrong_generation_rejected\":true,\"allocator_plateau\":true}\n";
     }
+    inline void RunInterFrameTicketDelayValidation(Application &app, const std::filesystem::path &directory)
+    {
+        using namespace Render;
+        auto &context = GraphicsContext::Get();
+        auto &manager = FrameResourceManager::Get();
+        auto &native = static_cast<RHI::DX12::D3DContext &>(context);
+        (void) app;
+        // Startup shader publication is a legitimate destructive boundary. Retire it before installing either artificial gate.
+        context.ProcessPendingShaderUpdates();
+        RequirePool(!GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles(), "Startup shader notifications were not drained before the delay fixture");
+        std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 2u> readbacks;
+        for (auto &readback : readbacks)
+            readback = CreateCpuBuffer(native.GetDevice(), D3D12_HEAP_TYPE_READBACK);
+        struct CpuGate
+        {
+            std::mutex _mutex;
+            std::condition_variable _condition;
+            bool _entered = false;
+            bool _released = false;
+            void Open()
+            {
+                std::lock_guard lock(_mutex);
+                _released = true;
+                _condition.notify_all();
+            }
+        };
+        auto cpu_gate = MakeRef<CpuGate>();
+        QueueGate gpu_gate(native.GetDevice(), native.GetValidationQueue());
+        struct ReleaseCpuGate
+        {
+            Ref<CpuGate> _gate;
+            ~ReleaseCpuGate() { _gate->Open(); }
+        } release_cpu{cpu_gate};
+        try
+        {
+            const auto first = BeginTicketFrameForValidation();
+            RecordTicketUploadForValidation(first, readbacks[0].Get(), true, [cpu_gate]
+            {
+                std::unique_lock lock(cpu_gate->_mutex);
+                cpu_gate->_entered = true;
+                cpu_gate->_condition.notify_all();
+                RequirePool(cpu_gate->_condition.wait_for(lock, std::chrono::seconds(10), [&] { return cpu_gate->_released; }),
+                            "Inter-frame immutable payload gate watchdog expired");
+            });
+            {
+                std::unique_lock lock(cpu_gate->_mutex);
+                RequirePool(cpu_gate->_condition.wait_for(lock, std::chrono::seconds(5), [&] { return cpu_gate->_entered; }),
+                            "Native frame did not enter its controlled immutable-payload consumer");
+            }
+            context.EndFrame();
+            context.SealSubmissionFrame();
+            const auto delayed = manager.CaptureSlotState(first);
+            RequirePool(delayed._sealed && !delayed._cpu_complete && !delayed._failed && delayed._submitted_fence == 0u,
+                        "Delayed real ticket fabricated completion or its terminal queue fence");
+
+            // This is another real slot/allocation epoch, not a mock frame with an invalid CPU/GPU ticket.
+            const auto second = BeginTicketFrameForValidation();
+            const auto second_context = context.GetProducingFrameContext();
+            const auto second_upload_canary = manager.AllocFrameUpload(second, 16u, 16u);
+            auto *second_mapped_canary = static_cast<u64 *>(second_upload_canary._cpu_ptr);
+            auto *second_cpu_canary = manager.GetActiveFrameAllocator()->Allocate<u64>(2u);
+            RequirePool(second_mapped_canary != nullptr && second_cpu_canary != nullptr, "Producing slot canary allocation failed");
+            second_mapped_canary[0] = second_cpu_canary[0] = second._frame_id;
+            second_mapped_canary[1] = second_cpu_canary[1] = second._slot_epoch;
+            RecordTicketUploadForValidation(second, readbacks[1].Get());
+            const auto overlap = context.CaptureSubmissionProtocolSnapshot();
+            RequirePool(first.IsValid() && second.IsValid() && first._slot_index != second._slot_index &&
+                            first._slot_epoch != 0u && second._slot_epoch != 0u && second._frame_id > first._frame_id &&
+                            overlap._frame_capacity == 2u && overlap._admitted_frames == 2u && overlap._reserved_frames == 0u &&
+                            overlap._consumer_frame_id == first._frame_id && overlap._producer_frame_id == second._frame_id,
+                        "Actual capacity two did not retain the delayed native N consumer while Main produced N+1");
+            RequirePool(!manager.CaptureSlotState(first)._cpu_complete && manager.IsFrameUploadPhaseOpen(second),
+                        "Preparing N+1 completed N or closed the new producing upload window");
+            cpu_gate->Open();
+            context.WaitForSubmissionFrame(first._frame_id);
+            const auto first_done = manager.CaptureSlotState(first);
+            const auto after_cleanup = context.GetProducingFrameContext();
+            RequirePool(first_done._cpu_complete && !first_done._failed && first_done._submitted_fence != 0u &&
+                            context.GetFenceValueGPU() < first_done._submitted_fence && !gpu_gate.Expired(),
+                        "CPU completion did not precede the actual gated GPU completion");
+            RequirePool(after_cleanup._frame_index == second._frame_id && after_cleanup._frame_slot == second._slot_index &&
+                            after_cleanup._slot_epoch == second._slot_epoch &&
+                            after_cleanup._frame_allocator == second_context._frame_allocator &&
+                            after_cleanup._frame_resource == second_context._frame_resource && manager.IsFrameUploadPhaseOpen(second),
+                        "Worker N cleanup changed Main N+1 context or its still-producing upload window");
+            const auto late_upload = manager.AllocFrameUpload(second, 16u, 16u);
+            RequirePool(late_upload._cpu_ptr != nullptr && late_upload._frame_slot == second._slot_index,
+                        "N+1 could not continue real upload production after N cleanup");
+            auto *late_mapped = static_cast<u64 *>(late_upload._cpu_ptr);
+            auto *late_cpu = manager.GetActiveFrameAllocator()->Allocate<u64>(2u);
+            RequirePool(late_cpu != nullptr, "N+1 could not continue CPU snapshot allocation after N cleanup");
+            late_mapped[0] = late_cpu[0] = ~second._frame_id;
+            late_mapped[1] = late_cpu[1] = ~second._slot_epoch;
+            RequirePool(second_mapped_canary[0] == second._frame_id && second_mapped_canary[1] == second._slot_epoch &&
+                            second_cpu_canary[0] == second._frame_id && second_cpu_canary[1] == second._slot_epoch,
+                        "Worker N cleanup reset or reused Main N+1 mapped/CPU allocation storage");
+            context.EndFrame();
+            context.SealSubmissionFrame();
+            context.WaitForSubmissionFrame(second._frame_id);
+            const auto second_done = manager.CaptureSlotState(second);
+            RequirePool(second_done._cpu_complete && !second_done._failed && second_done._terminal_sequence > first_done._terminal_sequence &&
+                            second_done._submitted_fence > first_done._submitted_fence &&
+                            context.GetFenceValueGPU() < second_done._submitted_fence && !gpu_gate.Expired(),
+                        "Actual N/N+1 terminal sequence/fence ordering or independent GPU lifetime was lost");
+            gpu_gate.Release();
+            context.WaitForFence(second_done._submitted_fence);
+            RequirePool(!gpu_gate.Expired(), "Inter-frame GPU queue gate watchdog expired");
+            CheckTicketUploadForValidation(readbacks[0].Get(), first);
+            CheckTicketUploadForValidation(readbacks[1].Get(), second);
+            std::ofstream(directory / "frame-inter-delay.json")
+                << "{\"passed\":true,\"actual_capacity\":2,\"real_tickets\":2,\"peak_admitted\":2,\"gpu_words_checked\":128,"
+                   "\"producer_canary_words_checked\":4,\"diagnostic_delay_not_performance\":true,"
+                   "\"main_n_plus_1_prepared_before_n_cpu_complete\":true,\"n_cleanup_preserved_producer\":true,"
+                   "\"first_frame\":" << first._frame_id << ",\"second_frame\":" << second._frame_id
+                << ",\"first_slot\":" << first._slot_index << ",\"second_slot\":" << second._slot_index
+                << ",\"first_epoch\":" << first._slot_epoch << ",\"second_epoch\":" << second._slot_epoch
+                << ",\"first_terminal_fence\":" << first_done._submitted_fence
+                << ",\"second_terminal_fence\":" << second_done._submitted_fence << "}\n";
+        }
+        catch (...)
+        {
+            cpu_gate->Open();
+            gpu_gate.Release();
+            context.SetMultiThreadRendering(false);
+            throw;
+        }
+    }
+
+    inline void RunInterFrameTicketStressValidation(const std::filesystem::path &directory)
+    {
+        using namespace Render;
+        auto &context = GraphicsContext::Get();
+        auto &manager = FrameResourceManager::Get();
+        auto &native = static_cast<RHI::DX12::D3DContext &>(context);
+        constexpr u32 kWarmupFrames = FrameResourceManager::kFrameResourceSlotCount;
+        constexpr u32 kVerifiedFrames = 1000u;
+        std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, FrameResourceManager::kFrameResourceSlotCount> readbacks;
+        std::array<FrameTicket, FrameResourceManager::kFrameResourceSlotCount> tickets{};
+        std::array<u64, FrameResourceManager::kFrameResourceSlotCount> capacities{}, warm_capacities{}, last_epochs{};
+        for (auto &readback : readbacks)
+            readback = CreateCpuBuffer(native.GetDevice(), D3D12_HEAP_TYPE_READBACK);
+        u64 previous_frame = kInvalidRenderingFrameId, previous_terminal = 0u, previous_fence = 0u;
+        u64 checked_frames = 0u, warm_upload_peak = 0u;
+        u32 peak_occupied = 0u;
+        std::ofstream rows(directory / "frame-inter-stress.csv");
+        rows << "frame_id,slot,epoch,terminal_sequence,terminal_fence,gpu_completed_at_read,phase\n";
+        const auto observe_bound = [&]
+        {
+            const auto snapshot = context.CaptureSubmissionProtocolSnapshot();
+            const u32 occupied = snapshot._reserved_frames + snapshot._admitted_frames;
+            RequirePool(snapshot._frame_capacity == 2u && occupied <= 2u && snapshot._ordinary_groups <= 512u &&
+                            snapshot._prelude_groups <= 4096u && snapshot._terminal_groups <= 2u,
+                        "Native inter-frame stress exceeded its CPU/group/Prelude/terminal bounds");
+            peak_occupied = std::max(peak_occupied, occupied);
+        };
+        const auto verify_retired = [&](const FrameTicket &ticket, const FrameSlotState &state, u64 completed, const char *phase)
+        {
+            RequirePool(state._ticket == ticket && state._sealed && state._upload_closed && state._cpu_complete && !state._failed &&
+                            state._terminal_sequence > previous_terminal && state._submitted_fence > previous_fence &&
+                            state._submitted_fence != ~u64(0) && completed != ~u64(0) && completed >= state._submitted_fence &&
+                            (previous_frame == kInvalidRenderingFrameId || ticket._frame_id > previous_frame),
+                        "Real slot retirement/readback did not follow exact CPU completion and terminal fence order");
+            CheckTicketUploadForValidation(readbacks[ticket._slot_index].Get(), ticket);
+            previous_frame = ticket._frame_id;
+            previous_terminal = state._terminal_sequence;
+            previous_fence = state._submitted_fence;
+            ++checked_frames;
+            rows << ticket._frame_id << ',' << ticket._slot_index << ',' << ticket._slot_epoch << ',' << state._terminal_sequence << ','
+                 << state._submitted_fence << ',' << completed << ',' << phase << std::endl;
+        };
+        for (u32 iteration = 0u; iteration < kWarmupFrames + kVerifiedFrames; ++iteration)
+        {
+            const auto active = manager.GetActiveFrameTicket();
+            const u32 target_slot = active.IsValid() ? (active._slot_index + 1u) % FrameResourceManager::kFrameResourceSlotCount : 0u;
+            const auto old_ticket = tickets[target_slot];
+            FrameSlotState old_state;
+            if (old_ticket.IsValid())
+                old_state = manager.CaptureSlotState(old_ticket);
+            // Reserve may wait CPU credit; NewFrame may wait this slot's exact GPU fence. No unconditional per-frame wait is added.
+            const auto ticket = BeginTicketFrameForValidation();
+            observe_bound();
+            const u64 completed = context.GetFenceValueGPU();
+            if (old_ticket.IsValid())
+            {
+                RequirePool(ticket._slot_index == old_ticket._slot_index && ticket._slot_epoch == old_ticket._slot_epoch + 1u,
+                            "Slot wrap did not advance the actual occupied generation");
+                verify_retired(old_ticket, old_state, completed, "before_slot_overwrite");
+            }
+            RequirePool(ticket.IsValid() && ticket._slot_index < tickets.size() && ticket._slot_epoch > last_epochs[ticket._slot_index],
+                        "Inter-frame stress did not acquire a real unique slot generation");
+            last_epochs[ticket._slot_index] = ticket._slot_epoch;
+            RecordTicketUploadForValidation(ticket, readbacks[ticket._slot_index].Get(), iteration % 64u == 0u);
+            context.EndFrame();
+            context.SealSubmissionFrame();
+            observe_bound();
+            tickets[ticket._slot_index] = ticket;
+            capacities[ticket._slot_index] = manager.GetActiveFrameAllocator()->TotalSize();
+            Vector<MemoryPoolStats> pools;
+            manager.CapturePoolStats(pools);
+            u64 upload_capacity = 0u;
+            for (const auto &pool : pools)
+            {
+                if (pool._domain == EMemoryPoolDomain::kGpuUpload && pool._name.find("FrameUploadBuffer.Slot") == 0u)
+                    upload_capacity += pool._capacity_bytes;
+            }
+            RequirePool(capacities[ticket._slot_index] != 0u && upload_capacity != 0u, "Real slot/upload backing was absent from telemetry");
+            if (iteration <= 386u)
+                warm_upload_peak = std::max(warm_upload_peak, upload_capacity);
+            else
+            {
+                RequirePool(upload_capacity <= warm_upload_peak && capacities == warm_capacities,
+                            "Inter-frame CPU/upload storage exceeded its warmed three-slot plateau");
+            }
+            if (iteration == 386u)
+                warm_capacities = capacities;
+        }
+        context.DrainSubmissionFrames();
+        std::sort(tickets.begin(), tickets.end(), [](const auto &left, const auto &right) { return left._frame_id < right._frame_id; });
+        const auto last = manager.CaptureSlotState(tickets.back());
+        context.WaitForFence(last._submitted_fence);
+        for (const auto &ticket : tickets)
+            verify_retired(ticket, manager.CaptureSlotState(ticket), context.GetFenceValueGPU(), "final_tail");
+        RequirePool(checked_frames == kWarmupFrames + kVerifiedFrames &&
+                        std::all_of(last_epochs.begin(), last_epochs.end(), [](u64 epoch) { return epoch > 300u; }),
+                    "Continuous stress omitted a real upload readback or one of the three slots");
+        std::ofstream(directory / "frame-inter-stress.json")
+            << "{\"passed\":true,\"actual_capacity\":2,\"gpu_slots\":3,\"verified_frames\":1000,\"warmup_frames\":3,"
+               "\"actual_upload_readbacks\":" << checked_frames << ",\"gpu_words_checked\":" << checked_frames * 64u
+            << ",\"peak_cpu_occupied\":" << peak_occupied << ",\"per_frame_explicit_cpu_gpu_wait\":false,"
+               "\"allocator_upload_plateau\":true,\"special_mode_resize_cycles\":0}\n";
+    }
+
+    inline void RunInterFrameModeCycleValidation(Application &app, const std::filesystem::path &directory)
+    {
+        using namespace Render;
+        auto &context = GraphicsContext::Get();
+        auto &manager = FrameResourceManager::Get();
+        auto &native = static_cast<RHI::DX12::D3DContext &>(context);
+        RequirePool(FrameResourceManager::kFrameResourceSlotCount == 3u && !context.HasProducingFrame(),
+                    "Mode cycle requires the unchanged three GPU slots and a post-Seal boundary");
+        auto readback = CreateCpuBuffer(native.GetDevice(), D3D12_HEAP_TYPE_READBACK);
+        std::array<u64, FrameResourceManager::kFrameResourceSlotCount> epochs{};
+        u64 previous_frame = kInvalidRenderingFrameId, previous_sequence = 0u, previous_fence = 0u;
+        u32 checked_frames = 0u;
+        std::ofstream rows(directory / "frame-inter-mode-cycles.csv");
+        rows << "cycle,mode,requested,effective,multi_thread,frame_id,slot,epoch,terminal_sequence,final_fence,completed_fence\n";
+        const auto verify_frame = [&](u32 cycle, const char *mode, bool multi_thread, u32 capacity)
+        {
+            const auto before = context.CaptureSubmissionModeState();
+            RequirePool(!context.HasProducingFrame() && before._requested_capacity == capacity && before._effective_capacity == capacity &&
+                            app._is_multi_thread_rendering.load(std::memory_order_acquire) == multi_thread,
+                        "Application mode API did not establish the requested/effective frame capacity");
+            const auto ticket = BeginTicketFrameForValidation();
+            RequirePool(ticket.IsValid() && ticket._slot_index < epochs.size() && ticket._slot_epoch > epochs[ticket._slot_index] &&
+                            (previous_frame == kInvalidRenderingFrameId || ticket._frame_id > previous_frame),
+                        "Mode switch reused a frame identity or stale slot generation");
+            RecordTicketUploadForValidation(ticket, readback.Get());
+            context.EndFrame();
+            context.SealSubmissionFrame();
+            context.WaitForSubmissionFrame(ticket._frame_id);
+            const auto state = manager.CaptureSlotState(ticket);
+            RequirePool(state._ticket == ticket && state._sealed && state._upload_closed && state._cpu_complete && !state._failed &&
+                            state._terminal_sequence > previous_sequence && state._submitted_fence > previous_fence &&
+                            state._submitted_fence != ~u64(0), "Mode cycle did not publish exact CPU completion and actual terminal fence");
+            context.WaitForFence(state._submitted_fence); // Exact per-mode readback oracle; this is not a performance workload.
+            CheckTicketUploadForValidation(readback.Get(), ticket);
+            const auto after = context.CaptureSubmissionModeState();
+            const auto completed = context.GetFenceValueGPU();
+            RequirePool(after._requested_capacity == capacity && after._effective_capacity == capacity && completed != ~u64(0) &&
+                            completed >= state._submitted_fence && manager.CaptureSlotState(ticket)._gpu_complete,
+                        "Mode cycle lost its mode or exact GPU completion after the readback");
+            epochs[ticket._slot_index] = ticket._slot_epoch;
+            previous_frame = ticket._frame_id;
+            previous_sequence = state._terminal_sequence;
+            previous_fence = state._submitted_fence;
+            ++checked_frames;
+            rows << cycle << ',' << mode << ',' << after._requested_capacity << ',' << after._effective_capacity << ',' << multi_thread << ','
+                 << ticket._frame_id << ',' << ticket._slot_index << ',' << ticket._slot_epoch << ',' << state._terminal_sequence << ','
+                 << state._submitted_fence << ',' << completed << std::endl;
+        };
+        for (u32 cycle = 0u; cycle < 20u; ++cycle)
+        {
+            verify_frame(cycle, "inter2-before", true, 2u);
+            app.SetInterFrameStreaming(false);
+            verify_frame(cycle, "intra1", true, 1u);
+            app.SetMultiThreadRendering(false);
+            verify_frame(cycle, "single1", false, 1u);
+            app.SetInterFrameStreaming(true);
+            RequirePool(context.RequestedSubmissionFrameCapacity() == 1u && context.SubmissionFrameCapacity() == 1u &&
+                            !app._is_multi_thread_rendering.load(std::memory_order_acquire),
+                        "A latent inter-frame request incorrectly started an asynchronous worker in SingleThread mode");
+            app.SetMultiThreadRendering(true);
+            verify_frame(cycle, "inter2-after", true, 2u);
+        }
+        RequirePool(checked_frames == 80u && std::all_of(epochs.begin(), epochs.end(), [](u64 epoch) { return epoch != 0u; }),
+                    "Mode cycles omitted a requested readback or one of the three GPU slots");
+        std::ofstream(directory / "frame-inter-mode-cycles.json")
+            << "{\"passed\":true,\"cycles\":20,\"mode_transitions\":60,\"ticket_frames\":" << checked_frames
+            << ",\"gpu_words_checked\":" << checked_frames * 64u << ",\"gpu_slots\":3,\"requested_effective_match\":true,"
+               "\"scope\":\"Application mode APIs and exact ticket upload readbacks; no scene or resize acceptance\"}\n";
+    }
+
+    inline void RunFrameInterValidation(Application &app, const std::filesystem::path &directory)
+    {
+#if defined(_DEBUG)
+        using namespace Render;
+        auto &context = GraphicsContext::Get();
+        const bool previous_multi_thread = app._is_multi_thread_rendering.load();
+        const bool previous_inter_frame = g_engine_config._enable_inter_frame_streaming;
+        const bool previous_graphics_jobs = g_engine_config.enable_graphics_job;
+        StopRenderWorkerForValidation(app, context);
+        context.WaitForGpu();
+        g_engine_config._enable_inter_frame_streaming = true;
+        g_engine_config.enable_graphics_job = true;
+        try
+        {
+            app.SetMultiThreadRendering(true);
+            RequirePool(context.SubmissionFrameCapacity() == 2u,
+                        "FRAME-INTER requires actual opt-in capacity two; deferred/single-thread fallback is not this test");
+            RunInterFrameTicketDelayValidation(app, directory);
+            RunInterFrameTicketStressValidation(directory);
+            RunInterFrameModeCycleValidation(app, directory);
+            context.DrainSubmissionFrames();
+            context.FlushPendingCommands();
+            app.SetMultiThreadRendering(false);
+            context.WaitForGpu();
+            g_engine_config._enable_inter_frame_streaming = previous_inter_frame;
+            g_engine_config.enable_graphics_job = previous_graphics_jobs;
+            app.SetMultiThreadRendering(previous_multi_thread);
+        }
+        catch (...)
+        {
+            // Controlled delay helpers open their gates before this abort/join, so a failure cannot strand the recording owner.
+            context.SetMultiThreadRendering(false);
+            app.SetMultiThreadRendering(false);
+            context.WaitForGpu();
+            g_engine_config._enable_inter_frame_streaming = previous_inter_frame;
+            g_engine_config.enable_graphics_job = previous_graphics_jobs;
+            throw;
+        }
+#else
+        (void) app;
+        (void) directory;
+#endif
+    }
+
     inline void RunFrameSlotValidation(Application &app, const std::filesystem::path &directory)
     {
         try

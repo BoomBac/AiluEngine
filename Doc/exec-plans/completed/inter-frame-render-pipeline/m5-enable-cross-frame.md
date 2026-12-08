@@ -1,6 +1,12 @@
 # M5 — Enable & Validate Inter-frame Streaming
 
-Status: LOCKED · Prerequisite: M4 PASSED · First actual production-rendering capacity=2 (opt-in)
+Status: PASSED within documented acceptance scopes · Prerequisite: M4 PASSED (`033494b8`) · First actual production-rendering capacity=2 (opt-in)
+
+Final Debug12/Release06, scoped normal/GBV/application/image/RT/PIX/SDK gates and the26-process matched optimized matrix pass.
+Release cap2 actual work overlap is635/999 positive pairs; CPU gains vary and GPU throughput is near flat with a4.03..4.73ms p50 CPU-return proxy cost.
+Finite observed pool capacities remain bounded; physical input latency/global leak freedom/full SDK quality are not certified. Default remains false.
+Full evidence, binary boundaries, controller-only version audit, original failures and external OTA limits remain below and in the validation/performance indexes.
+Detailed scopes are in [m5-validation.md](m5-validation.md); current interfaces are in [m5-implementation-contract.md](m5-implementation-contract.md).
 
 ## Purpose / Scope
 
@@ -56,7 +62,7 @@ LogicLoop:
 
 ### 3. Instrumentation — show real overlap, not just queued work
 
-Reuse Tracy, RenderingStates, memory panel, automation. Add per-frame trace zones/timestamps with explicit ID and slot, using existing trace infrastructure (avoid heavy log per command in release):
+Reuse the native submission timeline, RenderingStates, memory panel and automation; existing VS/ETW may supplement it. No Tracy toolchain. Add per-frame trace zones/timestamps with explicit ID and slot, using existing trace infrastructure (avoid heavy log per command in release):
 
 | Trace/metric | Definition |
 | --- | --- |
@@ -70,7 +76,7 @@ Reuse Tracy, RenderingStates, memory panel, automation. Add per-frame trace zone
 | `SlotAcquire/Reset/FinalFence` | ticket and actual queue fence |
 | `Present/OffscreenTerminal`, GPU time | consume/present correlation, existing GPU profiler |
 
-Real overlap sample: intersection of `[FrontendBegin(N+1), FrontendEnd(N+1)]` with `[WorkerBegin(N), CPUComplete(N)]`, subtract waits inside frontend if possible; show actual frontend work zone overlapping backend activity or jobs, not merely two admitted records or Main stalled. Record `overlap_ms`, distribution and representative Tracy capture. Keep logic overlap separate from new rendering overlap. Do not count GPU overlap alone as success. Log mode, credits, slot counts, peak queue depth; no diagnostic forced delay in performance measurements.
+Real overlap sample: intersection of `[FrontendBegin(N+1), FrontendEnd(N+1)]` with `[WorkerBegin(N), CPUComplete(N)]`, subtract waits inside frontend if possible; show actual frontend work zone overlapping backend activity or jobs, not merely two admitted records or Main stalled. Record `overlap_ms`, distribution and representative native timeline capture. Keep logic overlap separate from new rendering overlap. Do not count GPU overlap alone as success. Log mode, credits, slot counts, peak queue depth; no diagnostic forced delay in performance measurements.
 
 ### 4. Correctness tests (before performance tests)
 
@@ -101,22 +107,21 @@ Use same engine revision with only mode changed; same hardware, build configurat
 - Baseline modes: SingleThread optional reference, IntraFrameStreaming cap 1 required. Candidate InterFrameStreaming cap 2. Graphics Jobs setting matched; optional second paired series off. `AILU_RENDER_SUBMISSION_DEFER_UNTIL_SEAL` only separate diagnostic, not baseline replacement.
 - Warm up >=120 frames (or longer until shader/PSO/resource state stable), measure >=1000 frames or >=20 s per run, >=3 paired repetitions where practical, alternate mode order. Report median, p95/p99 and variation (not single best FPS). Disable vsync/frame cap for throughput test if supported; also measure normal presentation settings separately. No artificial delays.
 
-Report table (fill actual values; no guessed gains):
+Current bounded queue is four main optimized series plus one trace-on diagnostic. Optional trace-off Release Graphics Jobs-off performance is NOT_RUN;
+its Debug correctness/overlap is already PASS. Keep strict live CheckDisk and8GiB reserve with opt-in new-destination runtime links. Historical copy-only estimates are superseded; cache/evidence growth is not a measured upper bound.
 
-| Metric | Intra (cap 1) | Inter (cap 2) | Delta / notes |
-| --- | ---: | ---: | --- |
-| CPU frame throughput / median & p95 interval | TBD | TBD | |
-| Main frontend work ms, logic ms | TBD | TBD | |
-| previous-frame wait / frame-credit wait ms | TBD | TBD | |
-| slot CPU wait, slot GPU wait ms | TBD | TBD | |
-| group backpressure, recording time, terminal/Present time | TBD | TBD | |
-| N+1 frontend vs N backend overlap median/peak | TBD | TBD | |
-| GPU frame ms, submit count, idle bubbles | TBD | TBD | |
-| CPU private commit / working set, peak allocator/heap usage | TBD | TBD | |
-| GPU local memory, upload/descriptor/pool peak & steady state | TBD | TBD | |
-| queue depth, outstanding frames, special drain count/duration | TBD | TBD | |
-| input->present latency proxy (if measurable) | TBD | TBD | |
+Final results are in [m5-performance.md](m5-performance.md); the full per-run JSON/MD records mean/p50/p95/p99, waits, recording/submission,
+separate process/DXGI/logical/backing memory domains, special-drain adjacent deltas and exact source/slot/epoch/fences. No template values remain.
 
+| Required observation | Final result / limitation |
+| --- | --- |
+| Three paired CPU-present / offscreen repetitions | Mean CPU-completion throughput change+2.9034% / +3.9431%; both series include negative pairs. |
+| GPU pressure / normal foreground VSync | Mean throughput change-0.3635% / +5.2712%; GPU-pressure proxy/tail cost is retained. |
+| Real work overlap | Release cap1=0, cap2=635/999 positive different-TID pairs; cap2 p50/mean/max0.0005/0.038993/1.3118ms. |
+| Waits / recording / submission / Present | Per-run distributions in final JSON; DIRECT interval is not GPU busy, CPU return is not physical Present. |
+| Memory / occupancy |17 observations/run;546 pool capacity series stable throughout; CPU peaks1/2,3 GPU slots unchanged. Finite window only. |
+| Latency | GPU-pressure CPU-return proxy p50+4.0284..4.7305ms/p95+3.3456..5.0134ms; physical input-to-photon unmeasured. |
+| Logic work / GPU idle bubbles | No independent logic CPU execution or GPU-busy/bubble utilization measurement; trace wall scopes and DIRECT bounds only. |
 Performance interpretation: old wait after Logic is roughly `max(0, backend residual after Seal - next Logic duration)`. Only portion overlapped with actual next frontend is direct opportunity; queue backpressure and GPU slot waits may shift it elsewhere. Main speed-up does not prove FPS speed-up if backend/GPU/present pacing limits. Compare steady-state end-to-end throughput and tail latency, not only WaitForRender zone disappearance. Additional CPU lead can add input latency; if possible correlate input/logic tick to present frame ID with existing instrumentation, explicitly distinguish proxy from physical motion-to-photon. Don't promise zero cost or FPS target. Memory growth bounded by additional queued command payloads and slot residency; no increase to slot count; investigate unbounded per-frame growth.
 
 ### 6. Final release decision
@@ -128,17 +133,17 @@ M5 can pass correctness and architecture even if a GPU-bound scene has no FPS be
 1. Add scoped mode/credit configuration; integrate common admission and remove previous-frame waits only from normal scene/UI-only paths. Preserve mode=1 and correct special paths.
 2. Add/verify trace markers, frame/slot/queue diagnostics; run smoke cap=2, then deterministic delay tests; fix correctness before measuring.
 3. Execute full correctness matrix and DX12 validation. Test rollback mode; ensure no hidden drains every frame except reported compatibility limitation.
-4. Run paired benchmarks, collect Tracy traces, memory and latency proxy. Inspect actual overlap and wait breakdown. Evaluate whether benefit is worth default on; leave opt-in unless approved.
+4. Run paired benchmarks, collect native timeline traces, memory and latency proxy. Inspect actual overlap and wait breakdown. Evaluate whether benefit is worth default on; leave opt-in unless approved.
 5. Update progress with outcome, exact commands/artifacts and code diff/commit. Summarize unresolved follow-ups and explicit limitations. No new milestone in this task.
 
 ## Validation / Acceptance Criteria
 
-- [ ] In InterFrameStreaming production path, CPU outstanding <=2; N+1 frontend and N backend overlap in actual Tracy work zones; N+2 admission blocks only on proper credit/slot, not old unconditional prior-frame wait. Same-frame streaming preserved.
-- [ ] Exact frame IDs, slot epoch, terminal, actual fence and completion on both modes; no cross-frame recording batch or out-of-order submit; no invalid reuse, leaked owners, DX12 debug layer errors or visual regression in supported correctness matrix.
-- [ ] All special paths and repeated mode switch/stop exercised; fallback reason/duration visible. Editor supported without unsafe ImGui state; any compatibility limit explicitly documented and not conflated with measured editor overlap.
-- [ ] Paired baseline/candidate benchmark artifacts include median/tails, CPU/GPU timing, overlap, waits, peak and steady memory, queue depths and latency proxy/limitation. Memory bounded after warm-up, no silent drops.
-- [ ] Capacity=1 and SingleThread still work via same Pump. No increase in slot count, new RHI thread, multi-queue or broad architecture changes. Initial default mode explicitly documented and not changed without evidence/approval.
-- [ ] Final progress marked PASSED only with all evidence and scope limitations approved. Otherwise FAILED/BLOCKED, capacity=1 safe fallback, record next concrete action.
+- [x] In InterFrameStreaming production path, CPU outstanding <=2; N+1 frontend and N backend overlap in actual native timeline work zones; N+2 admission blocks only on proper credit/slot, not old unconditional prior-frame wait. Same-frame streaming preserved.
+- [x] Exact frame IDs, slot epoch, terminal, actual fence and completion on both modes; no cross-frame recording batch or out-of-order submit; no invalid reuse, leaked owners, DX12 debug layer errors or visual regression in supported correctness matrix.
+- [x] All special paths and repeated mode switch/stop exercised; fallback reason/duration visible. Editor supported without unsafe ImGui state; any compatibility limit explicitly documented and not conflated with measured editor overlap.
+- [x] Paired baseline/candidate benchmark artifacts include median/tails, CPU/GPU timing, overlap, waits, peak and steady memory, queue depths and latency proxy/limitation. Memory bounded after warm-up, no silent drops.
+- [x] Capacity=1 and SingleThread still work via same Pump. No increase in slot count, new RHI thread, multi-queue or broad architecture changes. Initial default mode explicitly documented and not changed without evidence/approval.
+- [x] Final progress marked PASSED only with all evidence and scope limitations approved. Otherwise FAILED/BLOCKED, capacity=1 safe fallback, record next concrete action.
 
 ## Progress / Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 
