@@ -35,6 +35,8 @@ kSourceSuffixes = {".cpp", ".c", ".h", ".hpp", ".inl", ".py", ".ps1", ".cmake", 
 kWaitPhases = {"FrameCreditWait", "SlotCpuWait", "SlotGpuWait", "GroupCreditWait", "SpecialDrain"}
 kFrontendPhases = {"FrontendSetup", "PrepareViews", "Graph", "Views", "UI"}
 kBackendPhases = {"WorkerRecord", "WorkerSubmit"}
+kSubmissionBatchFields = ("draw_sort_item_count", "draw_state_bucket_count", "draw_batch_count",
+                         "draw_instanced_batch_count", "draw_instanced_primitive_count")
 
 
 def Require(condition, message):
@@ -316,6 +318,37 @@ def ValidateForegroundMeasurement(run, polls, telemetry_rows):
     return dict(first_observed_ns=observed, first_measured_frontend_ns=begins[0], measured_polls=len(active_polls),
                 scope="Owned primary window observed during1Hz polls; no claim about unobserved intervals between polls")
 
+def ValidateSubmissionWorkload(frame, workload, visible, draws):
+    if not any(name in frame for name in kSubmissionBatchFields):
+        Require(draws >= visible, "Real submission scene recorded fewer draws than its frozen visible-primitive oracle")
+        result = dict(schema="legacy_unbatched_draw_count", logical_primitive_coverage=None)
+    else:
+        fields = kSubmissionBatchFields + ("view_count", "visible_primitive_count")
+        Require(all(name in frame for name in fields), "Incomplete logical submission counter schema")
+        counts = {name: Integer(frame, name) for name in fields}
+        Require(counts["view_count"] == workload["view_count"] and counts["visible_primitive_count"] == visible,
+                "Actual submission view/visibility counters differ from the frozen fixture")
+        items, buckets, batches = (counts[name] for name in kSubmissionBatchFields[:3])
+        instanced_batches, instanced_primitives = (counts[name] for name in kSubmissionBatchFields[3:])
+        minimum_buckets, minimum_batches = (workload.get(name) for name in
+                                            ("minimum_draw_state_bucket_count", "minimum_draw_batch_count"))
+        Require(all(isinstance(value, int) and not isinstance(value, bool) and value > 0
+                    for value in (minimum_buckets, minimum_batches)), "Missing/invalid frozen submission distribution minima")
+        Require(items >= visible, "Logical submission items do not cover the frozen visible primitives")
+        Require(buckets == batches and buckets >= minimum_buckets and batches >= minimum_batches,
+                "Submission state buckets/batches violate the frozen distribution oracle")
+        Require(instanced_batches <= batches and 2 * instanced_batches <= instanced_primitives and
+                (instanced_batches != 0 or instanced_primitives == 0), "Invalid instanced batch/primitive accounting")
+        coverage = instanced_primitives + (batches - instanced_batches)
+        Require(coverage == items, "Logical submission primitive coverage is not conserved")
+        Require(draws >= batches, "Recorded SceneDraw count is below the completed submission batch count")
+        result = dict(schema="logical_batch_counters", logical_primitive_coverage=coverage, **counts)
+    draw_range = workload.get("scene_draw_count_range")
+    if draw_range:
+        Require(draw_range[0] <= draws <= draw_range[1], "Scene draw count is outside the frozen workload range")
+    return result
+
+
 def AnalyzeRun(directory):
     directory = Path(directory).resolve()
     run = ReadJson(directory / "run.json")
@@ -372,7 +405,7 @@ def AnalyzeRun(directory):
     Require(all(right > left for left, right in zip(ids, ids[1:])), "Duplicate/nonmonotonic admitted source IDs")
     Require([Integer(row, "source_frame_id") for row in telemetry_rows] == ids, "CPU metadata/source order mismatch")
     telemetry, last_epochs, last_fence = {}, {}, 0
-    workload, scene_draws = run.get("workload"), []
+    workload, scene_draws, submission_oracles = run.get("workload"), [], []
     for frame, row, source in zip(frames, telemetry_rows, ids):
         Require(frame["build_configuration"] == run["configuration"] and Integer(frame, "async_rendering") == 1 and
                 Integer(frame, "graphics_jobs") == int(run["jobs"]) and Integer(frame, "vsync") == int(run["vsync"]), "Wrong runtime control/build mode")
@@ -403,10 +436,7 @@ def AnalyzeRun(directory):
         if workload:
             visible = workload.get("expected_visible_primitive_count_total", workload["expected_visible_primitive_count"])
             if workload["kind"] == "submission":
-                Require(draws >= visible, "Real submission scene recorded fewer draws than its frozen visible-primitive oracle")
-                draw_range = workload.get("scene_draw_count_range")
-                if draw_range:
-                    Require(draw_range[0] <= draws <= draw_range[1], "Scene draw count is outside the frozen workload range")
+                submission_oracles.append(ValidateSubmissionWorkload(frame, workload, visible, draws))
             for field, expected in (("scene_primitive_count", workload["primitive_count"]), ("visible_primitive_count", visible),
                                     ("view_count", workload["view_count"])):
                 if field in frame:
@@ -495,7 +525,14 @@ def AnalyzeRun(directory):
                 memory=AnalyzeMemory(directory / "profile.submission-memory.csv"), tail_collection=dict(
                     cpu_drain_ns=status.get("cpu_tail_drain_ns"), gpu_collect_ns=status.get("gpu_tail_collect_ns")),
                 workload_oracle=dict(manifest_verified=bool(workload), scene_entity_count=run["expected_entities"],
-                    runtime_primitive_view_counters="checked_if_exported; not present in the base collector", image_acceptance="separate_unmeasured_gate"),
+                    runtime_primitive_view_counters="required_and_strict_for_logical_schema; checked_if_exported_for_legacy",
+                    submission_accounting=dict(schemas=sorted({item["schema"] for item in submission_oracles}),
+                        validated_frames=len(submission_oracles),
+                        logical_primitive_coverage=Summary(item["logical_primitive_coverage"] for item in submission_oracles
+                                                           if item["logical_primitive_coverage"] is not None),
+                        completed_counters={name: Summary(item[name] for item in submission_oracles if name in item)
+                                            for name in kSubmissionBatchFields + ("view_count", "visible_primitive_count")}),
+                    image_acceptance="separate_unmeasured_gate"),
                 process_monitor=dict(polls=len(polls), poll_cost_ns=Summary(row["poll_cost_ns"] for row in polls),
                                      scope=run["process_monitor_scope"], idle_node_count=len(idle_proof["nodes"]),
                                      idle_node_proof_cost_ns=idle_proof["cost_ns"]),
@@ -1010,7 +1047,8 @@ def StageRun(directory, options, case, fixture, freeze, capacity, pair):
     config.update(isMultiThreadRender=True, _enable_inter_frame_streaming=capacity == 2, enable_graphics_job=options.graphics_jobs == "on",
                   _enable_vsync=options.vsync == "on", _enable_pix=False, _enable_rdc=False, _enable_async_pso_compilation=False,
                   _enable_d3d12_debug_layer=options.configuration == "Debug", CaptureRecipe=False, PrewarmRecipe=False)
-    # This avoids hidden batching of the individual-draw submission case, identically for both capacities.
+    # Retain the legacy request identically for both capacities. Current EmitQueuedDraws batches independently of this field;
+    # its completed logical/batch counters and actual view visibility, not physical draw count alone, validate workload coverage.
     if original_case.get("render_cpu", {}).get("kind") == "submission":
         config["EnableCpuStateBatchedSubmission"] = False
     WriteJson(runtime / "EngineConfig.json", config)

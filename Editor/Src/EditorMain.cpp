@@ -22,6 +22,7 @@
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include "Render/RenderingStates.h"
 
 #include <shellapi.h>
@@ -207,6 +208,8 @@ namespace
         u64 _entity_count = 0u;
         u32 _render_width = 0u;
         u32 _render_height = 0u;
+        u32 _view_count = 0u;
+        u32 _visible_primitive_count = 0u;
     };
 
     bool WriteSubmissionProfileCsv(const WString &output_path, const Vector<SubmissionProfileFrame> &frames)
@@ -224,7 +227,9 @@ namespace
                   "first_record_begin_ms,first_submit_ms,seal_ms,end_frame_ms,submit_before_seal_count,"
                   "peak_ingress_queue_depth,peak_in_flight_batches,head_of_line_wait_count,draw_count,scene_draw_count,dispatch_count,"
                   "pso_miss_count,pso_skip_count,gpu_latency_legacy_ms,working_set_bytes,peak_working_set_bytes,private_commit_bytes,"
-                  "build_configuration,vsync,entity_count,render_width,render_height\r\n";
+                  "build_configuration,vsync,entity_count,render_width,render_height,view_count,visible_primitive_count,"
+                  "draw_sort_item_count,draw_state_bucket_count,"
+                  "draw_batch_count,draw_instanced_batch_count,draw_instanced_primitive_count\r\n";
         output << std::setprecision(9);
         for (const auto &frame : frames)
         {
@@ -243,7 +248,9 @@ namespace
             else
                 output << ",,";
             output << ',' << QuoteCsv(GetEngineBuildIdentity()._configuration) << ',' << frame._vsync << ',' << frame._entity_count << ','
-                   << frame._render_width << ',' << frame._render_height << "\r\n";
+                   << frame._render_width << ',' << frame._render_height << ',' << frame._view_count << ',' << frame._visible_primitive_count << ','
+                   << stats.DrawSortItemCount << ',' << stats.DrawStateBucketCount << ','
+                   << stats.DrawBatchCount << ',' << stats.DrawInstancedBatchCount << ',' << stats.DrawInstancedPrimitiveCount << "\r\n";
         }
         output.flush();
         return output.good();
@@ -352,6 +359,22 @@ namespace
             auto *target = pipeline ? pipeline->GetTarget(0u) : nullptr;
             row._render_width = target ? target->Width() : 0u;
             row._render_height = target ? target->Height() : 0u;
+            const auto *renderer = pipeline ? pipeline->GetRenderer() : nullptr;
+            if (scene != nullptr && renderer != nullptr)
+            {
+                // Snapshot Main-owned views for this producer; completed command counters join by the exact source ID below.
+                for (const auto &view : renderer->FrameViews())
+                {
+                    if (view._scene_id != scene->ID() || view._frame_index != row._snapshot_frame_id)
+                        continue;
+                    ++row._view_count;
+                    for (const auto &[queue, objects] : view._cull_result)
+                    {
+                        (void) queue;
+                        row._visible_primitive_count += static_cast<u32>(objects.size());
+                    }
+                }
+            }
             PROCESS_MEMORY_COUNTERS_EX memory{};
             memory.cb = sizeof(memory);
             row._memory_available = GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&memory), sizeof(memory));
