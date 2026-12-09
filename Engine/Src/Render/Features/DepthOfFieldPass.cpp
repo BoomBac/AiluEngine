@@ -1,6 +1,6 @@
 #include "Render/Features/DepthOfFieldPass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
@@ -10,7 +10,7 @@ namespace Ailu::Render
 {
     DepthOfFieldPass::DepthOfFieldPass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/PostProcess/depth_of_field.alasset");
+        _shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/PostProcess/depth_of_field.alasset");
         const auto shader_snapshot = _shader.Get();
         if (_shader != nullptr && shader_snapshot->Compile())
             for (u32 i = 0; i < 6u; ++i)

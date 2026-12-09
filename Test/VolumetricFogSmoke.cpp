@@ -8,7 +8,7 @@
 #include <DirectXTex.h>
 #include "Render/ImageCapture/DdsCaptureEncoder.h"
 #include "Scene/Scene.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/PrefabSystem.h"
 #include "Assets/PrefabAsset.h"
@@ -102,7 +102,7 @@ static bool CheckNativeVolumeCapture()
 
 static bool CheckEntityClone()
 {
-    ResourceMgr resource_manager;
+    AssetSystem resource_manager;
     SceneManagement::Scene scene("LocalFogSmoke", false);
     const auto source = scene.AddObject("Fog");
     auto &registry = scene.GetRegister();

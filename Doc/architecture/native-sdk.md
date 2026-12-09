@@ -4,7 +4,7 @@ The Engine DLL and import library are built as one suite. A native game uses mat
 Debug/Release configuration and MSVC runtime; mixing previously built DLLs with changed C++ layouts is unsupported.
 The standalone fixture at `Test/NativeSdkConsumer` imports the Engine DLL/library explicitly and compiles against only
 `Engine/Inc`. It does not inherit the repository's test include paths, FBX SDK headers, FBX compile definitions or FBX link
-library. ResourceMgr's public header includes importer interfaces/settings; concrete parser factories remain implementation
+library. AssetSystem's public header includes importer interfaces/settings; concrete parser factories remain implementation
 includes. FBX is still a runtime dependency of the current all-in-one Engine DLL. This change does not produce a stripped
 runtime or a relocatable, versioned binary SDK distribution.
 
@@ -35,7 +35,7 @@ contract in the diagnostic, before ownership transfer. Release clients must stil
 ```cpp
 auto clip = MakeRef<AudioClip>();
 clip->_runtime_path = generated_wav_utf8;
-auto registered = ResourceMgr::Get().RegisterRuntimeResource("runtime://game/shot", clip);
+auto registered = AssetSystem::Get().RegisterRuntimeResource("runtime://game/shot", clip);
 if (!registered._success)
     throw std::runtime_error(registered._message);
 AudioPlayOptions options;
@@ -44,10 +44,10 @@ options._position = shot_position;
 auto voice = Audio::Play(registered._guid, options);
 // At round teardown: stop playback, release identity, then delete any caller-owned source file.
 Audio::Stop(voice);
-ResourceMgr::Get().ReleaseRuntimeResource(registered._guid);
+AssetSystem::Get().ReleaseRuntimeResource(registered._guid);
 ```
 
-The call requires the main thread of an active Application. An independent ResourceMgr must be used serially on its owner
+The call requires the main thread of an active Application. An independent AssetSystem must be used serially on its owner
 thread. There are no document/database writes. A retained shared reference remains usable after release, but the released
 GUID cannot start another voice. Reopening the same ID/GUID yields a fresh handle generation. Detailed ownership and
 failure behavior are in [asset-system.md](asset-system.md#transient-runtime-resources).

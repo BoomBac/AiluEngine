@@ -5,7 +5,7 @@
 #include "Common/Undo.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Objects/JsonArchive.h"
@@ -1284,9 +1284,9 @@ namespace Ailu
                 _publication_lifetime->_owner = nullptr;
                 _publication_lifetime.reset();
             }
-            if (_asset_publication_listener_id != 0u && ResourceMgr::TryGet() != nullptr)
+            if (_asset_publication_listener_id != 0u && AssetSystem::TryGet() != nullptr)
             {
-                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_publication_listener_id);
+                AssetSystem::Get().RemovePublishedListener(_asset_publication_listener_id);
             }
             _asset_publication_listener_id = 0u;
         }
@@ -1305,7 +1305,7 @@ namespace Ailu
             _publication_lifetime = MakeRef<PublicationLifetime>();
             _publication_lifetime->_owner = this;
             const Weak<PublicationLifetime> lifetime = _publication_lifetime;
-            _asset_publication_listener_id = ResourceMgr::Get().GetMutableAssetRegistry().AddPublishedListener([lifetime](const AssetPublishedEvent &event)
+            _asset_publication_listener_id = AssetSystem::Get().AddPublishedListener([lifetime](const AssetPublishedEvent &event)
             {
                 const auto observation = lifetime.lock();
                 WidgetEditor *owner = observation == nullptr ? nullptr : observation->_owner;
@@ -1313,7 +1313,7 @@ namespace Ailu
                 {
                     return;
                 }
-                const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(owner->GetAssetGuid());
+                const auto handle = AssetSystem::Get().GetHandle<Object>(owner->GetAssetGuid());
                 if (handle._index == event._asset._index && handle._slot_generation == event._asset._slot_generation)
                 {
                     owner->RefreshPublishedAsset();
@@ -1427,7 +1427,7 @@ namespace Ailu
                         RefreshDirtyState();
                         return;
                     }
-                    ResourceMgr::Get().Authoring().RestoreRevision(GetAssetGuid(), EditState()._saved_revision);
+                    AssetSystem::Get().Authoring().RestoreRevision(GetAssetGuid(), EditState()._saved_revision);
                     GetEditSession()->_edit_revision = EditState()._saved_revision;
                 }
             }

@@ -3,7 +3,8 @@
 #include "Animation/SkinningSystem.h"
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/EngineConfig.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Mesh.h"
@@ -303,15 +304,15 @@ namespace Ailu::Tests
         void Initialize()
         {
             Require(_observations.is_open() && _mesh.GetVertexCount() == 4u, "tiny-fixture-output-and-known-four-vertex-source");
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const String shader_uri = "Shaders/hlsl/Compute/compute_skinning.alasset";
             _original_shader = resources.LoadSnapshot<Render::ComputeShader>(shader_uri);
-            const auto original_record = resources.Database().Find(ResourceMgr::NormalizeAssetPath(shader_uri));
+            const auto original_record = resources.Database().Find(AssetSystem::NormalizeAssetPath(shader_uri));
             Require(_original_shader != nullptr && original_record, "normal-real-native-compute-shader-asset-loaded");
             _shader_guid = original_record->_guid;
             _shader_pin = resources.PinAsset(_shader_guid);
             Require(bool(_shader_pin), "retain-original-shader-registered-demand-during-native-publication-fixture");
-            _deferred_shader = Render::ComputeShader::Create(ResourceMgr::GetResSysPath("Shaders/hlsl/Compute/compute_skinning.hlsl").wstring(), true);
+            _deferred_shader = Render::ComputeShader::Create(AssetSystem::GetResSysPath("Shaders/hlsl/Compute/compute_skinning.hlsl").wstring(), true);
             const auto kernel = _deferred_shader->FindKernel("Skinning");
             Require(_deferred_shader->IsKernelValid(kernel) &&
                     _deferred_shader->GetKernelVariantState(kernel, _deferred_shader->ActiveVariant(kernel)) != Render::EShaderVariantState::kReady,
@@ -350,8 +351,8 @@ namespace Ailu::Tests
 
         void PublishShader(const Ref<Render::ComputeShader> &shader)
         {
-            auto &registry = ResourceMgr::Get().GetMutableAssetRegistry();
-            const auto handle = ResourceMgr::Get().GetAssetHandle<Render::ComputeShader>(_shader_guid);
+            auto &registry = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
+            const auto handle = AssetSystem::Get().GetHandle<Render::ComputeShader>(_shader_guid);
             Require(registry.Publish(handle, shader, registry.GetArtifactKey(handle)),
                     "ordinary-typed-shader-publication-without-source-file-edits");
         }
@@ -359,7 +360,7 @@ namespace Ailu::Tests
         void PublishNotReadyShader()
         {
             auto candidate = Render::ComputeShader::Create(
-                ResourceMgr::GetResSysPath("Shaders/hlsl/Compute/compute_skinning.hlsl").wstring(), true);
+                AssetSystem::GetResSysPath("Shaders/hlsl/Compute/compute_skinning.hlsl").wstring(), true);
             const auto kernel = candidate->FindKernel("Skinning");
             Require(candidate->IsKernelValid(kernel) &&
                     candidate->GetKernelVariantState(kernel, candidate->ActiveVariant(kernel)) != Render::EShaderVariantState::kReady,
@@ -473,7 +474,7 @@ namespace Ailu::Tests
             if (_original_shader != nullptr)
             {
                 PublishShader(_original_shader);
-                Require(ResourceMgr::Get().GetRef<Render::ComputeShader>(_shader_guid) == _original_shader,
+                Require(AssetSystem::Get().GetHandle<Render::ComputeShader>(_shader_guid).ResolveMutableSnapshot() == _original_shader,
                         "original-compute-shader-object-restored-without-saving-any-source-asset");
                 _original_shader.reset();
                 _shader_pin.Reset();

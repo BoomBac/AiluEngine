@@ -4,7 +4,7 @@
 
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Project/ProjectManager.h"
 
@@ -40,7 +40,7 @@ namespace Ailu
                     }
                 }
 
-                roots.push_back({EAssetDomain::kEngine, "EngineAssets", fs::path(ResourceMgr::Get().EngineResRootPath())});
+                roots.push_back({EAssetDomain::kEngine, "EngineAssets", fs::path(AssetSystem::Get().EngineResRootPath())});
                 return roots;
             }
 
@@ -63,7 +63,7 @@ namespace Ailu
 
             String GetRelativeAssetDirectory(const Path &path)
             {
-                return ResourceMgr::GetAssetUri(path);
+                return AssetSystem::GetAssetUri(path);
             }
 
             String ExtractLogicalAssetDirectory(const String &path)
@@ -72,7 +72,7 @@ namespace Ailu
                 const size_t slash_pos = normalized.find_last_of('/');
                 if (slash_pos == String::npos)
                     return "";
-                for (const auto &scheme: ResourceMgr::kPathScheme)
+                for (const auto &scheme: AssetSystem::kPathScheme)
                 {
                     if (normalized.starts_with(scheme) && slash_pos < scheme.size())
                         return scheme;
@@ -114,7 +114,7 @@ namespace Ailu
         {
             String normalized = FormatLogicalAssetPath(path);
             size_t min_size = 0u;
-            for (const auto &scheme: ResourceMgr::kPathScheme)
+            for (const auto &scheme: AssetSystem::kPathScheme)
             {
                 if (normalized.starts_with(scheme))
                 {
@@ -138,7 +138,7 @@ namespace Ailu
         String StripLogicalAssetPathScheme(const String &path)
         {
             String normalized = FormatLogicalAssetPath(path);
-            for (const auto &scheme: ResourceMgr::kPathScheme)
+            for (const auto &scheme: AssetSystem::kPathScheme)
             {
                 if (normalized.starts_with(scheme))
                     return normalized.substr(scheme.size());
@@ -186,7 +186,7 @@ namespace Ailu
             AssetQuery query;
             query._domain = domain;
             Vector<AssetRecord> assets;
-            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
             {
                 if (record._sub_asset)
                 {
@@ -210,7 +210,7 @@ namespace Ailu
                 AssetBrowserEntry entry;
                 entry._type = AssetBrowserEntry::EType::kAsset;
                 entry._display_name = record._name;
-                entry._sys_path = fs::path(ResourceMgr::GetResSysPath(record._uri));
+                entry._sys_path = fs::path(AssetSystem::GetResSysPath(record._uri));
                 entry._record = record;
                 entries.push_back(std::move(entry));
             }
@@ -220,10 +220,10 @@ namespace Ailu
         Vector<AssetBrowserEntry> AssetBrowserContent::GetSubAssets(const AssetRecord &owner) const
         {
             Vector<AssetBrowserEntry> entries;
-            const fs::path owner_system_path = ResourceMgr::GetResSysPath(owner._uri);
-            for (const Guid &guid : ResourceMgr::Get().Database().Children(owner._guid))
+            const fs::path owner_system_path = AssetSystem::GetResSysPath(owner._uri);
+            for (const Guid &guid : AssetSystem::Get().Database().Children(owner._guid))
             {
-                const auto record = ResourceMgr::Get().Database().Find(guid);
+                const auto record = AssetSystem::Get().Database().Find(guid);
                 if (!record || !record->_sub_asset)
                 {
                     continue;
@@ -276,7 +276,7 @@ namespace Ailu
             const String normalized_prefix = NormalizeLogicalDirectoryPath(normalized_dir);
             AssetQuery query;
             query._uri_prefix = normalized_prefix;
-            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
             {
                 if (record._sub_asset)
                 {

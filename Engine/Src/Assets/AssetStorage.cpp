@@ -17,7 +17,7 @@ namespace Ailu
     AssetStorage::AssetStorage() = default;
     AssetStorage::~AssetStorage() = default;
 
-    bool AssetStorage::Configure(const ResourceMgrInitConfig &config, String &error)
+    bool AssetStorage::Configure(const AssetSystemInitConfig &config, String &error)
     {
         error.clear();
         if (config._engine_root.empty())
@@ -92,7 +92,7 @@ namespace Ailu
         return true;
     }
 
-    bool AssetStorage::MountProject(const ResourceMgrProjectMountConfig &config, String &error)
+    bool AssetStorage::MountProject(const AssetSystemProjectMountConfig &config, String &error)
     {
         error.clear();
         if (FindMount(EAssetDomain::kProject) != nullptr)

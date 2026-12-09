@@ -2,7 +2,7 @@
 #include "Render/Material.h"
 #include "UI/Basic.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Shader.h"
 #include "UI/TextRenderer.h"
 #include "UI/UIRenderer.h"
@@ -480,10 +480,10 @@ namespace Ailu
         {
             if (!_sv_material)
             {
-                auto *shader = ResourceMgr::Get().Get<Render::Shader>("Shaders/hlsl/color_picker_sv.alasset");
+                auto shader = AssetSystem::Get().GetHandle<Render::Shader>("Shaders/hlsl/color_picker_sv.alasset").ResolveMutableSnapshot();
                 if (shader != nullptr)
                 {
-                    _sv_material = MakeRef<Render::Material>(shader, "ColorPicker_SVMaterial");
+                    _sv_material = MakeRef<Render::Material>(shader.get(), "ColorPicker_SVMaterial");
                     _sv_material->SetFloat("_Hue", _hsv.x);
                 }
             }

@@ -4,7 +4,7 @@
 #include "Common/EditorPopup.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "UI/Container.h"
 #include "UI/Menu.h"
@@ -29,12 +29,12 @@ namespace Ailu
         {
             // Dispatchers copy callbacks. Expire their guards before unregistering, including Close during another callback.
             _asset_listener_lifetime.reset();
-            if (auto *resources = ResourceMgr::TryGet())
+            if (auto *resources = AssetSystem::TryGet())
             {
                 if (_asset_reload_listener_id != 0u)
                     resources->RemoveAssetReloadedListener(_asset_reload_listener_id);
                 if (_asset_published_listener_id != 0u)
-                    resources->GetMutableAssetRegistry().RemovePublishedListener(_asset_published_listener_id);
+                    resources->RemovePublishedListener(_asset_published_listener_id);
             }
             _asset_reload_listener_id = 0u;
             _asset_published_listener_id = 0u;
@@ -51,7 +51,7 @@ namespace Ailu
             if (_session && _session->_guid == guid)
                 return true;
             Close();
-            _session = ResourceMgr::Get().Authoring().BeginEdit(guid);
+            _session = AssetSystem::Get().Authoring().BeginEdit(guid);
             if (!_session || !OnOpen())
             {
                 _session.reset();
@@ -59,15 +59,15 @@ namespace Ailu
             }
             _asset_listener_lifetime = std::make_shared<u8>(0u);
             const std::weak_ptr<u8> lifetime = _asset_listener_lifetime;
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const auto record = resources.Database().Find(guid);
             const String type = record && record->_type != nullptr ? record->_type->FullName() : String{};
             // Animation editors cache evaluation snapshots and follow external publications through the existing edit session boundary.
             if (type == "Ailu::AnimationClip" || type == "Ailu::AnimationControllerAsset" || type == "Ailu::BlendSpaceAsset")
             {
-                _publication_handle = resources.GetAssetHandle<Object>(guid);
+                _publication_handle = resources.GetHandle<Object>(guid);
                 _publication_revision = _publication_handle.GetRevision();
-                _asset_published_listener_id = resources.GetMutableAssetRegistry().AddPublishedListener(
+                _asset_published_listener_id = resources.AddPublishedListener(
                     [this, lifetime](const AssetPublishedEvent &event)
                     {
                         if (lifetime.expired())
@@ -92,12 +92,12 @@ namespace Ailu
 
         std::optional<AssetRecord> AssetEditor::GetAssetRecord() const
         {
-            return ResourceMgr::Get().Database().Find(GetAssetGuid());
+            return AssetSystem::Get().Database().Find(GetAssetGuid());
         }
 
         AssetEditState AssetEditor::EditState() const
         {
-            return ResourceMgr::Get().Authoring().EditState(GetAssetGuid());
+            return AssetSystem::Get().Authoring().EditState(GetAssetGuid());
         }
 
         bool AssetEditor::PublishChanges()
@@ -111,7 +111,7 @@ namespace Ailu
             bool published = false;
             try
             {
-                published = ResourceMgr::Get().Authoring().PublishEdit(*_session, error);
+                published = AssetSystem::Get().Authoring().PublishEdit(*_session, error);
             }
             catch (...)
             {
@@ -138,7 +138,7 @@ namespace Ailu
             }
             else if (!IsDirty())
             {
-                _session->_edit_revision = ResourceMgr::Get().Authoring().MarkModified(_session->_guid);
+                _session->_edit_revision = AssetSystem::Get().Authoring().MarkModified(_session->_guid);
             }
         }
 
@@ -214,12 +214,12 @@ namespace Ailu
 
             OnBeforeSave();
             if (const ImportSetting *setting = GetEditorImportSetting())
-                ResourceMgr::Get().Authoring().SetImportSetting(GetAssetGuid(), *setting);
+                AssetSystem::Get().Authoring().SetImportSetting(GetAssetGuid(), *setting);
             _publishing_changes = true;
             bool saved = false;
             try
             {
-                saved = _session->_working ? ResourceMgr::Get().Authoring().Save(*_session) : ResourceMgr::Get().Authoring().Save(GetAssetGuid());
+                saved = _session->_working ? AssetSystem::Get().Authoring().Save(*_session) : AssetSystem::Get().Authoring().Save(GetAssetGuid());
             }
             catch (...)
             {
@@ -243,7 +243,7 @@ namespace Ailu
             if (!IsDirty())
                 return true;
 
-            if (!ResourceMgr::Get().ReloadAsset(GetAssetGuid()))
+            if (!AssetSystem::Get().ReloadAsset(GetAssetGuid()))
                 return false;
 
             return true;
@@ -303,7 +303,7 @@ namespace Ailu
             {
                 return;
             }
-            const auto current = ResourceMgr::Get().GetAssetHandle<Object>(guid);
+            const auto current = AssetSystem::Get().GetHandle<Object>(guid);
             if (current.GetRevision() == _session->_snapshot_revision)
                 return;
             if (_publication_handle.IsValid())
@@ -314,7 +314,7 @@ namespace Ailu
                 // Publication precedes legacy reload notification; update before invoking reentrant UI callbacks.
                 _publication_revision = revision;
             }
-            auto replacement = ResourceMgr::Get().Authoring().BeginEdit(guid);
+            auto replacement = AssetSystem::Get().Authoring().BeginEdit(guid);
             if (!replacement)
             {
                 return;

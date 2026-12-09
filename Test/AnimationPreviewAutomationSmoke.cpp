@@ -74,7 +74,7 @@ namespace
         request._intermediate_root = (fs::current_path() / "public-cook-intermediate").wstring();
         request._platform = graph._profile._platform;
         request._configuration = graph._profile._configuration;
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         auto sentinel = MakeRef<AnimationClip>();
         sentinel->Name("AnimationPreviewAutomationSmoke.CookCallerSentinel");
         sentinel->Duration(1.0f);
@@ -90,7 +90,7 @@ namespace
         {
             std::map<Guid, Ref<AnimationClip>> snapshots;
             for (const auto &entry : resources.GetAssetRegistry().QueryResident(AnimationClip::StaticType()))
-                snapshots.emplace(entry._guid, resources.GetRef<AnimationClip>(entry._guid));
+                snapshots.emplace(entry._guid, resources.GetHandle<AnimationClip>(entry._guid).ResolveMutableSnapshot());
             return snapshots;
         };
         const auto callers_before = snapshot_callers();
@@ -107,7 +107,7 @@ namespace
                             !after->second.owner_before(clip) && !clip.owner_before(after->second);
         }
         Check(same_callers, "Cook preserves every registered caller Clip and shared owner without publishing raw parser Clips or changing Catalog");
-        const auto sentinel_after = resources.GetRef<AnimationClip>(sentinel_guid);
+        const auto sentinel_after = resources.GetHandle<AnimationClip>(sentinel_guid).ResolveMutableSnapshot();
         Check(sentinel_after != nullptr && sentinel_after.get() == sentinel.get() && !sentinel_after.owner_before(sentinel) &&
               !sentinel.owner_before(sentinel_after) && sentinel_after->Events().size() == 1u &&
               sentinel_after->Events().front()._event_id == 0x53434f50u,
@@ -204,13 +204,13 @@ namespace
         EditorAutomationContext context;
         context._policy = &grants;
         context._registry = &registry;
-        auto &resources = ResourceMgr::Get();
-        const auto source = resources.GetRef<AnimationClip>(assets._skeleton_clip);
+        auto &resources = AssetSystem::Get();
+        const auto source = resources.GetHandle<AnimationClip>(assets._skeleton_clip).ResolveMutableSnapshot();
         const u64 source_revision = resources.Authoring().EditState(assets._skeleton_clip)._revision;
         const auto source_bytes = Ailu::Tests::AnimationPreviewFixture::ClipBytes(*source);
         const String target = "project://Runtime/PublicTrim.alasset";
         Body arguments{{"source_guid", Value(assets._skeleton_clip.ToString())}, {"expected_revision", Value(source_revision)},
-            {"expected_snapshot_revision", Value(resources.GetAssetHandle<Object>(assets._skeleton_clip).GetRevision())},
+            {"expected_snapshot_revision", Value(resources.GetHandle<Object>(assets._skeleton_clip).GetRevision())},
             {"start_seconds", Value(0.15f)}, {"end_seconds", Value(0.85f)}, {"target_uri", Value(target)}, {"loop", Value(false)}};
         EditorAutomationContext read_only = context;
         const auto read_grants = AutomationPermissionSet::ReadOnly();
@@ -230,7 +230,7 @@ namespace
         const auto created = registry.Invoke("animation.trim", context, arguments);
         Check(created._success && created._data.IsObject(), "public animation.trim creates an actual saved native asset");
         const auto trimmed_record = resources.Database().Find(target);
-        const auto trimmed = resources.GetRef<AnimationClip>(target);
+        const auto trimmed = resources.GetHandle<AnimationClip>(target).ResolveMutableSnapshot();
         Check(trimmed != nullptr && !resources.Authoring().EditState(trimmed_record->_guid).IsDirty() && trimmed != nullptr &&
               Near(trimmed->Duration(), 0.7f), "public trim result is a real clean persisted Clip");
         Check(resources.Authoring().EditState(assets._skeleton_clip)._revision == source_revision &&
@@ -245,7 +245,7 @@ namespace
               std::any_of(node._references.begin(), node._references.end(), [&](const auto &reference) { return reference._guid == assets._skeleton; }),
               "persisted trimmed Clip enters the existing BuildAssetGraph Skeleton dependency closure");
         const auto repeated = registry.Invoke("animation.trim", context, arguments);
-        Check(!repeated._success && resources.GetRef<AnimationClip>(target) == trimmed, "public trim never overwrites an existing target");
+        Check(!repeated._success && resources.GetHandle<AnimationClip>(target).ResolveMutableSnapshot() == trimmed, "public trim never overwrites an existing target");
         for (const char *name : {"animation.preview", "animation.preview_status", "animation.preview_read", "animation.preview_cancel"})
         {
             const auto *description = registry.Find(name);

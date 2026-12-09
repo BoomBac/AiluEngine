@@ -4,7 +4,7 @@
 
 #include "Assets/AssetDatabase.h"
 #include "Animation/BlendSpace.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/2D/Sprite.h"
 #include "Render/AssetPreviewGenerator.h"
 #include "Render/Material.h"
@@ -184,7 +184,7 @@ namespace Ailu
             if (guid.IsEmpty() || type == nullptr)
                 return GetStaticIcon(type);
 
-            const u64 revision = ResourceMgr::Get().GetAssetHandle<Object>(guid).GetRevision();
+            const u64 revision = AssetSystem::Get().GetHandle<Object>(guid).GetRevision();
             if (_preview_revisions[guid] != revision)
             {
                 if (auto it = _sub_asset_preview_cache.find(guid); it != _sub_asset_preview_cache.end())
@@ -263,13 +263,13 @@ namespace Ailu
                     continue;
                 }
 
-                if (ResourceMgr::Get().GetAssetHandle<Object>(it->first).GetRevision() != pending._revision)
+                if (AssetSystem::Get().GetHandle<Object>(it->first).GetRevision() != pending._revision)
                 {
                     it = _pending_sub_previews.erase(it);
                     continue;
                 }
                 if (!pending._object)
-                    pending._object = ResourceMgr::Get().Load(it->first.IsEmpty() ? String{} : ResourceMgr::Get().GuidToAssetPath(it->first), nullptr, pending._type);
+                    pending._object = AssetSystem::Get().Load(it->first.IsEmpty() ? String{} : AssetSystem::Get().GuidToAssetPath(it->first), nullptr, pending._type);
                 const Type *type = pending._type;
                 auto provider_it = (pending._object != nullptr && type != nullptr)
                                            ? _preview_providers.find(type)
@@ -319,7 +319,7 @@ namespace Ailu
                 _icon_cache[cache_type] = nullptr;
                 return nullptr;
             }
-            Ref<Render::Texture2D> icon = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(icon_path);
+            Ref<Render::Texture2D> icon = AssetSystem::Get().LoadSnapshot<Render::Texture2D>(icon_path);
             _icon_cache[cache_type] = icon;
             return icon.get();
         }
@@ -328,11 +328,11 @@ namespace Ailu
         {
             const String type_name = type == nullptr ? "" : type->Name();
             const String type_path = String(kAssetIconDirectory) + type_name + ".alasset";
-            if (!type_name.empty() && std::filesystem::exists(ResourceMgr::GetResSysPath(type_path)))
+            if (!type_name.empty() && std::filesystem::exists(AssetSystem::GetResSysPath(type_path)))
                 return type_path;
 
             const String default_path = String(kAssetIconDirectory) + kDefaultAssetIconName;
-            return std::filesystem::exists(ResourceMgr::GetResSysPath(default_path)) ? default_path : String{};
+            return std::filesystem::exists(AssetSystem::GetResSysPath(default_path)) ? default_path : String{};
         }
 
         void AssetTypeRegistry::RetirePreview(const Ref<Render::Texture> &preview)

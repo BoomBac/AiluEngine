@@ -8,7 +8,7 @@
 #include "Common/Undo.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Render/Camera.h"
 #include "Render/Material.h"
@@ -111,7 +111,7 @@ namespace
 
     void Run()
     {
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         auto &scenes = SceneMgr::Get();
         auto &commands = EditorCommandManager::Get();
         Require(!resources.IsCpuOnly(), "real Application owns graphics-capable authored Scene loading; no CPU guard bypass");

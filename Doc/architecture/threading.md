@@ -80,11 +80,11 @@ GPU queues
 
 ## Asset owner thread
 
-`AssetDatabase` restricts every query/mutation to its constructing owner thread. Runtime uses the ResourceMgr owner; CPU Build may construct a local
+`AssetDatabase` restricts every query/mutation to its constructing owner thread. Runtime uses the AssetSystem owner; CPU Build may construct a local
 Catalog/Storage on its own calling thread. Workers consume immutable record copies and prepared values, never Catalog URI/alias queries.
 `AssetStorage` owns path/DDC/manifest locations; access does not grant mutation permission on metadata or runtime payloads.
 
-`ResourceMgr` owns one concrete `AssetLoader`. Runtime `Load`/`LoadAsync`/`RequestLoad` and reload/reimport share its canonical-owner single-flight pipeline.
+`AssetSystem` owns one concrete `AssetLoader`. Runtime `Load`/`LoadAsync`/`RequestLoad` and reload/reimport share its canonical-owner single-flight pipeline.
 Owner code alone creates requests, resolves Catalog/alias/child metadata, schedules Required dependencies, integrates candidates, commits and dispatches callbacks.
 Runtime URI discovery uses owner-only `ResolveLoadRecord`: read/validate an existing document, then install the metadata-only Catalog/Registry batch.
 It does not invoke authoring or write the asset/database, including readonly domains; unknown-URI discovery requires a stable point outside notification/shutdown.
@@ -105,7 +105,7 @@ Missing OnDemand/build GUID edges remain metadata without waiting/preloading. Sc
 Only the documented transient fallback edges permit unresolved snapshots; Scene mesh-material fallback must find a real embedded child for nonempty authored GUIDs.
 CPU-only graphics rejection runs for both direct requests and dependency flights before worker preparation/integration, so a CPU parent cannot bypass the guard.
 Those operations are not preemptible; the default owner soft budget is 1 ms / maximum 8 integrates, with at most 8 concurrent preparation tasks and overrun diagnostics.
-Authoring `ImportAsync` remains copied-setting synchronous authoring work/callback queued on ResourceMgr `_sync_tasks`; it is distinct from runtime `LoadAsync`.
+Authoring `ImportAsync` remains copied-setting synchronous authoring work/callback queued on AssetSystem `_sync_tasks`; it is distinct from runtime `LoadAsync`.
 
 Before domain integration, Application joins previous CPU render readers. Uploaded candidates remain unpublished until their Texture/VB/IB `IsReady()` checks succeed.
 Owner `FlushPendingCommands` submits the captured upload prefix; it is not GPU completion. Async ticks poll readiness; synchronous Load waits for CPU completions
@@ -122,11 +122,11 @@ it joins old CPU render readers but never equates that join, upload submission o
 BeginShutdown rejects new pins and inactivates controls before draining/clearing; escaped late destructors touch only their still-owned control record.
 M3 retains normal multithread rendering, Graphics Jobs and async native PSO compilation; background asset tasks do not change their ownership or disable them.
 Registry handle/group reads use a shared lifetime read gate. `CommitGroup` and metadata-only batches install their complete changes under that gate; retired
-Refs and notifications leave the gate before callbacks/destructors run. ResourceMgr stages affected Catalog nodes on the owner before Registry installation,
+Refs and notifications leave the gate before callbacks/destructors run. AssetSystem stages affected Catalog nodes on the owner before Registry installation,
 restoring them if Registry rejects/fails. Load/reload/unregister defer listener-triggered calls to the owner queue. AssetEditor Create/Save/Publish/Move/Delete reject notification-time calls;
 callers can explicitly queue authoring operations through `SubmitTaskSync`. Completed-state queries are permitted; commit reentry is forbidden.
 
-`GetAssetHandle` on workers only calls noncreating `FindHandle` by prepared GUID. Owner lookup may canonicalize a Catalog alias; URI overloads remain owner-only.
+`GetHandle` on workers only calls noncreating `FindHandle` by prepared GUID. Owner lookup may canonicalize a Catalog alias; URI overloads remain owner-only.
 Shader factories retain the owner's exact document URI for compiler/PSO Recipe workers, including distinct documents sharing one source. RenderDefaults also
 prepares GraphicsContext's typed mipmap ComputeShader handle on the owner; DX12 upload/recording resolves that handle without consulting Catalog.
 A mutable snapshot accessor changes the C++ view, not the payload's thread/mutation contract. Consumers retain exact Refs across borrows; existing CPU joins
@@ -263,20 +263,32 @@ frame slot reuse
 
 “CPU 逻辑已经不再使用”不等于“render thread/GPU 已经不再使用”。
 
-`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains use the same PumpFrame and ordered ingress sequence.
-`FlushPendingCommands` is restricted to the constructing thread (Application Main when present), joins a previous pending frame, then serializes
-with the CPU pump and drains the captured ingress prefix without requiring a current-frame terminal/Seal. It completes CPU recording/submission,
-not GPU work. Foreign-thread and reentrant drains are rejected; this is not a blocking API for arbitrary JobSystem jobs. Stop/cancellation or a
-recording failure propagates failure from an incomplete drain. Cleanup joins dispatched jobs before cancelling lists and releasing captured state.
+`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains share the same PumpFrame and ordered ingress sequence.
+The current source implements Begin/Seal/CPU Complete per frame generation. Begin opens consumption after Main has selected a safe frame slot;
+ordinary groups stream while Main produces, but a Present/EndFrame terminal may execute only after Main seals the frame. `WaitForSubmissionFrame`
+waits the captured generation; CPU Complete does not imply GPU completion. Direct context users without explicit Begin retain the legacy terminal path.
+
+`FlushPendingCommands` remains owner-thread only. During an active async frame, immediate work pauses at an admitted sequence: Worker drains the
+prefix, joins recording, exits its pump and Registry ReadScope, then acknowledges Main ownership. Main may perform the immediate operation while
+Worker is paused; resume admits later sequences. If terminal is already queued, pause stops before it. A sealed frame must complete before exclusive
+mutation. Foreign-thread/reentrant operations are rejected; this is not a blocking API for arbitrary JobSystem jobs. Stop/failure wakes waiters,
+and cleanup joins dispatched jobs before releasing captured state.
+
+Ingress credits cover queued groups, Worker-local groups, accumulating batches and ready-but-blocked recording batches. Current source constants are
+256 active-frame groups with 128 low-watermark, and 4096 prelude groups. Main may block only at a safe owner-thread admission point; background and
+JobSystem producers fail explicitly at capacity and must defer/retry. Terminal and control notifications bypass ordinary admission. Native command
+lists have a separate bound of 128 outstanding lists; throttling waits on actual GPU completion outside ingress/resource locks.
+M3 runtime validation covers these limits and handoff rules with controlled CPU jobs, real DX12/GBV gates and native pool exhaustion;
+the evidence and remaining performance gate are recorded in the Streaming Render Submission ExecPlan.
 
 `GpuResourceRegistry` uses stable 256-slot pages behind a fixed 4096-entry atomic directory; new pages/initialized slots publish with release/acquire,
 and Resolve takes no global lock. Add is staged; a producer explicitly publishes its completed wrapper before admitting dependent commands.
-`ReadScope` spans the complete raw-resource borrow. The worker holds it across PumpFrame, all record jobs and their failure join; immediate recording
-and shader-notification consumption hold their own scopes. Concurrent publication is allowed, but RetireAndCollect/Clear reject active readers.
-Main joins/drains CPU work before generation invalidation and slot reuse. The old GPU owner remains separately retained until its actual fence
-completes; CPU quiescence alone cannot destroy it. Bulk PublishPendingAdds/Sync require finished producers and full quiescence.
-Async retirement occurs at Main's joined pipeline boundary; single-thread offscreen retirement runs after RunSync returns and its whole ReadScope
-has exited. Ordinary EndFrame does not force a prefix Flush merely to retire resources, preserving the scheduler's terminal/whole-batch semantics.
+`ReadScope` spans each complete raw-resource borrow. The async worker releases its scope when it acknowledges a sequence pause or completes a frame;
+immediate Main recording takes its own scope only while it owns the pump boundary. Concurrent publication is allowed, but RetireAndCollect/Clear
+reject active readers. Main joins/drains CPU work before generation invalidation and slot reuse. The old GPU owner remains separately retained until
+its actual fence completes; CPU quiescence alone cannot destroy it. Bulk PublishPendingAdds/Sync require finished producers and full quiescence.
+Retirement is deferred while an explicit frame is active and is applied only after the corresponding CPU reader/pump boundary is safe. Actual GPU
+retirement continues to use real submission fences. M3 real-DX12 readback tests cover terminal-following prelude ownership and frame-boundary behavior.
 
 Draw/dispatch packets select owned VB/IB/Buffer data versions on Main. POD binding/version payloads use packet/group owner sidecars for persistent
 upload wrappers, and native recording retains exact native versions. TLAS build and scene-binding snapshots likewise pin their native resources
@@ -297,7 +309,7 @@ joining. Required rendering may wait for its specific pipeline. Shutdown cancels
 before releasing device/cache state; running driver compilation is not interruptible. See `rhi-dx12.md` for the
 configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
 
-当前 ResourceMgr handler 路径在 asset owner 线程创建 Shader，在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
+当前 AssetSystem handler 路径在 asset owner 线程创建 Shader，在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
 未注册的 cooked/default 临时 Shader 不参与注销。集合锁不替代完整 resource borrow、构造/销毁顺序或 Material/Scene 的 owner 契约。
 
 Shader reload requests retain Ref owners. Main's `ProcessPendingShaderUpdates` checks reload and PSO notifications, drains the CPU prefix only when
@@ -412,17 +424,19 @@ stop accepting work
 
 ## Render worker pause/restart
 
-Application clears the main/render completion flags when starting a new render worker and after joining a stopped one.
-The worker checks its stop flag immediately after WaitForMain: the notification used to stop/join it must not begin
-another frame or signal completion for a nonexistent frame. Registry retirement belongs to Main's joined/drained safe points, not worker BeginFrame.
-Pause/restart during native Dock host changes preserves the same CPU borrow and frame-completion contract.
-Backend recording failures publish an exception through Application::NotifyRenderFailure and wake Main; WaitForRender propagates that failure.
-Starting a new worker clears the prior completion/failure state, so a previous worker's terminal notification or exception cannot satisfy the new frame.
-
+Application clears legacy main/render completion flags when starting a new worker and after joining a stopped one. Explicit submission frames use a
+generation and a frame-active/sealed distinction. Stop wakeups do not admit a phantom frame; an unsealed frame is aborted and its waiters receive
+failure, while a sealed frame drains its terminal and reports CPU completion. Backend recording failures publish an exception and wake Main.
+Explicit Application disabling waits for sealed-frame CPU completion or cancels an unsealed frame and joins; configuration requests defer through
+RequestMultiThreadRendering instead. A nested Flush during Pause leaves newly admitted groups deferred until Resume. A synchronous active-frame
+owner drains its admitted prefix outside the ingress lock when group credits are exhausted, without executing an unsealed terminal.
+Pause/restart during native Dock host changes preserves the CPU borrow and frame-completion contract. Registry retirement is performed at Main's
+safe frame boundary after active readers have left, never merely because Begin or a terminal enqueue occurred. The M3 ExecPlan records
+the corresponding sequence, stop/restart, native Dock, UI-only and offscreen runtime evidence; it does not certify all optional SDK paths.
 
 ## Scene entity restoration stable point
 
-SceneMgr eager preparation uses ResourceMgr's existing requests/WaitLoad, not a new IO/upload path. A later dependency wait can publish an earlier group's
+SceneMgr eager preparation uses AssetSystem's existing requests/WaitLoad, not a new IO/upload path. A later dependency wait can publish an earlier group's
 reload; whole-batch revision/object checks reject that mixture before ECS mutation. The Scene document is rechecked before activation as well.
 Scene::BeginEntityMutation joins prior render recording and Scene jobs, batches Scene dirty/edit/structure updates, and allows no system update during restore.
 Failure unlinks/destroys only newly created shells, releases failed transaction ownership and restores Scene revision/dirty state; it does not flush unrelated

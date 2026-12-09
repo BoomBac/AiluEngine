@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/FrameResource.h"
 #include "Render/Material.h"
@@ -37,7 +37,7 @@ namespace Ailu::Tests
             Vector4f _color_intensity;
         };
         static_assert(sizeof(LensFlareElementGpuData) == 48u);
-        const auto shader_path = ResourceMgr::EngineResRootPath() / "Shaders/hlsl/PostProcess/lens_flare.hlsl";
+        const auto shader_path = AssetSystem::EngineResRootPath() / "Shaders/hlsl/PostProcess/lens_flare.hlsl";
         auto shader = Shader::Create(shader_path.wstring());
         check(shader && shader->Compile(EShaderCompilePolicy::kForceCompile), "production lens flare shader compiles");
         const u16 pass = static_cast<u16>(shader->FindPass("LensFlare"));

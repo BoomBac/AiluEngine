@@ -11,7 +11,7 @@
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Events/Event.h"
 #include "Render/Camera.h"
 #include "Scene/PrefabSystem.h"
@@ -905,14 +905,14 @@ namespace Ailu
             if (scene != nullptr && scene_mgr.HasTemporarySceneEdits())
             {
                 const Guid &asset_guid = scene_mgr.TemporaryPrefabAssetGuid();
-                const String &asset_path = ResourceMgr::Get().GuidToAssetPath(asset_guid);
-                auto session = ResourceMgr::Get().Authoring().BeginEdit(asset_guid);
+                const String &asset_path = AssetSystem::Get().GuidToAssetPath(asset_guid);
+                auto session = AssetSystem::Get().Authoring().BeginEdit(asset_guid);
                 auto prefab = session ? std::dynamic_pointer_cast<PrefabAssetDocument>(session->_working) : nullptr;
                 if (!prefab || !SceneManagement::PrefabSystem::UpdatePrefabDocument(*scene, scene_mgr.TemporaryPrefabRootEntity(), *prefab))
                 {
                     LOG_ERROR("WorldOutline: failed to update prefab document before leaving prefab edit mode");
                 }
-                else if (!ResourceMgr::Get().Authoring().Save(*session))
+                else if (!AssetSystem::Get().Authoring().Save(*session))
                 {
                     LOG_ERROR("WorldOutline: failed to save prefab asset {}", asset_path);
                 }

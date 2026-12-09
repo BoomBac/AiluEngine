@@ -6,7 +6,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/ShaderInterop.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include <cmath>
 #include <iterator>
 #include "Scene/Scene.h"
@@ -76,7 +76,7 @@ namespace Ailu
         {
             _event = ERenderPassEvent::kAfterDeferedLighting;
             _debug_material =
-                    MakeRef<Material>(ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/voxel_drawer.alasset").get(),
+                    MakeRef<Material>(AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/voxel_drawer.alasset").get(),
                                       "VolumeRayDebugLineMat");
             _debug_material->SetVector("_GridNum", Vector4Int(8,8,8,0));
             _debug_material->SetFloat("_DebugExtinction", 0.0f);
@@ -131,10 +131,10 @@ namespace Ailu
                 auto *volumes = graph.Resolve<GPUBuffer>(volume_handle);
                 if (volumes == nullptr || !volumes->IsReady())
                     return;
-                auto *blue_noise = ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
+                auto blue_noise = AssetSystem::Get().GetHandle<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset").ResolveMutableSnapshot();
                 if (blue_noise == nullptr || !blue_noise->IsReady())
                     return;
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_BlueNoise", blue_noise);
+                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_BlueNoise", blue_noise.get());
                 volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, "_LocalFogVolumes", volumes);
                 volumetric_fog_snapshot->SetInt("_local_fog_count", _local_fog_count);
                 const Camera *cam = data._view._camera;
@@ -211,7 +211,7 @@ namespace Ailu
                 volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_FogMedium", medium_texture);
                 volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_VolumetricLight", cur_light);
                 volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_BlueNoise",
-                    blue_noise);
+                    blue_noise.get());
                 if (spot_shadow_handle.IsValid())
                     volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_AddLightShadowMaps",
                         graph.Resolve<Texture>(spot_shadow_handle));
@@ -339,7 +339,7 @@ namespace Ailu
         VolumetricFogCompositePass::VolumetricFogCompositePass() : RenderPass("VolumetricFog_Composite")
         {
             _event = ERenderPassEvent::kAfterSkybox;
-            auto shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/volumetric_fog_composite.alasset");
+            auto shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/volumetric_fog_composite.alasset");
             _composite_material = MakeRef<Material>(shader.get(), "VolumetricFogComposite");
         }
 
@@ -386,7 +386,7 @@ namespace Ailu
             _scratch_light_a = CreateLightTexture(_voxel_num, "VolumetricLightScratchA");
             _scratch_light_b = CreateLightTexture(_voxel_num, "VolumetricLightScratchB");
             _volumetric_fog_cs =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/volumetric_light.alasset");
+                    AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/volumetric_light.alasset");
             _accum_texture = CreateAccumTexture(_voxel_num);
             _medium_texture = CreateLightTexture(_voxel_num, "VolumetricFogMedium");
             const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
@@ -404,8 +404,8 @@ namespace Ailu
             _volumetric_fog_pass->_temporal_kernel = volumetric_fog_cs_snapshot->FindKernel("TemporalLighting");
             _volumetric_fog_pass->_light_integration_kernel = volumetric_fog_cs_snapshot->FindKernel("LightIntegration");
             const auto blue_noise_path = EnginePath::kEngineTexturePath + "blue_noise.alasset";
-            auto *blue_noise = ResourceMgr::Get().Get<Texture2D>(blue_noise_path);
-            volumetric_fog_cs_snapshot->SetTexture(_volumetric_fog_pass->_light_injection_kernel, "_BlueNoise", blue_noise);
+            auto blue_noise = AssetSystem::Get().GetHandle<Texture2D>(blue_noise_path).ResolveMutableSnapshot();
+            volumetric_fog_cs_snapshot->SetTexture(_volumetric_fog_pass->_light_injection_kernel, "_BlueNoise", blue_noise.get());
             _volumetric_fog_pass->_voxel_num = _voxel_num;
         }
         

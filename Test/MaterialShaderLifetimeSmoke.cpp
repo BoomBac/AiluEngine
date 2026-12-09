@@ -1,4 +1,5 @@
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/Log.h"
 #include "Render/Material.h"
 #include "Render/Shader.h"
@@ -30,8 +31,8 @@ int main()
             LogScope() { LogMgr::Init(); LogMgr::Get().SetOutputLevel(ELogLevel::kFatal); }
             ~LogScope() { LogMgr::Shutdown(); }
         } log_scope;
-        ResourceMgr resources;
-        auto &registry = resources.GetMutableAssetRegistry();
+        AssetSystem resources;
+        auto &registry = Ailu::AssetSystemTestAccess::Registry(resources);
         const Guid shader_guid = Guid::Generate();
         auto handle = registry.GetOrCreateHandle<Shader>(shader_guid);
         for (u32 iteration = 0; iteration < 32; ++iteration)

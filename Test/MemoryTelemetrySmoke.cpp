@@ -3,7 +3,8 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Render/Buffer.h"
 #include "Render/FrameAllocator.h"
 #include "Render/FrameResource.h"
@@ -100,22 +101,22 @@ namespace
 
     std::map<String, Guid> s_payload_fixture_ids;
 
-    void RegisterPayloadFixture(ResourceMgr &resources, const String &uri, Ref<Object> object)
+    void RegisterPayloadFixture(AssetSystem &resources, const String &uri, Ref<Object> object)
     {
         const Guid guid = Guid::Generate();
         AssetCommitEntry candidate;
         candidate._guid = guid;
         candidate._object = std::move(object);
-        auto result = resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad);
+        auto result = Ailu::AssetSystemTestAccess::Registry(resources).CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad);
         Check(result._success, "Payload fixture publishes solely into Registry current ownership");
         s_payload_fixture_ids.emplace(uri, guid);
     }
 
-    void UnregisterPayloadFixture(ResourceMgr &resources, const String &uri)
+    void UnregisterPayloadFixture(AssetSystem &resources, const String &uri)
     {
         const auto asset = s_payload_fixture_ids.find(uri);
         Check(asset != s_payload_fixture_ids.end(), "Payload fixture identity remains available until cleanup");
-        resources.GetMutableAssetRegistry().Unregister(asset->second);
+        Ailu::AssetSystemTestAccess::Registry(resources).Unregister(asset->second);
         s_payload_fixture_ids.erase(asset);
     }
 
@@ -151,7 +152,7 @@ namespace
         auto compute = MakeRef<ComputeShader>();
         const u64 compute_bytes = 2u * ComputeShader::kCBufferSize;
         Check(compute->GetCpuPayloadUsage()._used_bytes == compute_bytes, "Compute CPU constant arrays are counted");
-        auto compiled_compute = ResourceMgr::Get().LoadSnapshot<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
+        auto compiled_compute = AssetSystem::Get().LoadSnapshot<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
         Check(compiled_compute != nullptr && compiled_compute->GetCpuPayloadUsage()._used_bytes > compute_bytes,
               "DX12 Compute payload includes compiled bytecode and root-signature bytes");
         auto material = Material::CreateStandard("TelemetryMaterialPayload");
@@ -180,7 +181,7 @@ namespace
             }
         Check(bytecode_bytes > 0u && shader->GetCpuPayloadUsage()._used_bytes == bytecode_bytes,
               "Graphics payload matches unique retained stage bytecode");
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const auto before = service.CaptureEngineStats(false)._cpu_assets;
         const String material_type = material->GetType()->FullName(), compute_type = compute->GetType()->FullName();
         const auto before_material = FindPayloadType(before, material_type), before_compute = FindPayloadType(before, compute_type);

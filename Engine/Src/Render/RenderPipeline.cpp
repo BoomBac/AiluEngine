@@ -167,13 +167,14 @@ namespace Ailu::Render
 
     void RenderPipeline::Render()
     {
-        if (Application::Get()._is_multi_thread_rendering.load() && NeedWaitForRenderThread() && Application::Get().GetFrameCount() > 0u)
+        if (Application::Get()._is_multi_thread_rendering.load())
         {
-            Application::Get().WaitForRender();
+            if (GraphicsContext::Get().IsSubmissionFrameOpen())
+                Application::Get().WaitForRender();
             SetRenderThreadFramePending(false);
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         }
-        else if (!Application::Get()._is_multi_thread_rendering.load() || !NeedWaitForRenderThread())
+        else
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
         GraphicsContext::Get().ProcessPendingShaderUpdates();
@@ -189,6 +190,7 @@ namespace Ailu::Render
         GpuResourceRegistry::Get().RetireAndCollect(GraphicsContext::Get().GetFenceValueGPU());
         _frame_res_manager->NewFrame();
         Setup();
+        GraphicsContext::Get().BeginSubmissionFrame(frame_index);
         for (auto *camera : _cameras)
             if (camera != nullptr)
             {

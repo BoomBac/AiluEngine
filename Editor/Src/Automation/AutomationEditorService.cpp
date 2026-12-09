@@ -10,7 +10,7 @@
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/MemoryDebugService.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "Project/ProjectManager.h"
 #include "Scene/Component.h"
@@ -709,11 +709,11 @@ namespace Ailu
                         {"monospace_font_ttf_uri", AutomationValue(g_editor_style._ui_monospace_font_ttf)},
                         {"dynamic_fonts", AutomationValue(font != nullptr && font->_raster_face != nullptr)},
                         {"font_atlas_uri", AutomationValue(font && !font->_pages.empty() ?
-                            ResourceMgr::GetAssetUri(Path(font->_pages[0]._file)) : String{})},
+                            AssetSystem::GetAssetUri(Path(font->_pages[0]._file)) : String{})},
                         {"emphasis_font_atlas_uri", AutomationValue(emphasis_font && !emphasis_font->_pages.empty() ?
-                            ResourceMgr::GetAssetUri(Path(emphasis_font->_pages[0]._file)) : String{})},
+                            AssetSystem::GetAssetUri(Path(emphasis_font->_pages[0]._file)) : String{})},
                         {"monospace_font_atlas_uri", AutomationValue(monospace_font && !monospace_font->_pages.empty() ?
-                            ResourceMgr::GetAssetUri(Path(monospace_font->_pages[0]._file)) : String{})},
+                            AssetSystem::GetAssetUri(Path(monospace_font->_pages[0]._file)) : String{})},
                         {"monospace_narrow_advance", AutomationValue(monospace_font ?
                             (double)monospace_font->GetChar('1')._xadvance : 0.0)},
                         {"monospace_wide_advance", AutomationValue(monospace_font ?

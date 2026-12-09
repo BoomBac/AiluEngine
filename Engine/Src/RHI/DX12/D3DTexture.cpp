@@ -3,7 +3,7 @@
 #include "Render/LegacyFormat.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "RHI/DX12/D3DTextureFactory.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"

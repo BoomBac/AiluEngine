@@ -174,9 +174,9 @@ namespace Ailu
         const auto record = Find(guid);
         if (!record)
         {
-            return {EAssetDependencyState::kError, {}, "asset_not_found"};
+            return {EAssetDependencyState::kError, {}, {}, "asset_not_found"};
         }
-        return {record->_dependency_state, record->_dependencies, record->_dependency_error};
+        return {record->_dependency_state, record->_dependencies, record->_dependency_origins, record->_dependency_error};
     }
 
     Vector<AssetDependency> AssetDatabase::GetDependents(const Guid &guid) const
@@ -233,6 +233,20 @@ namespace Ailu
         for (const auto &[guid, type] : merged)
         {
             dependencies.emplace_back(guid, type);
+        }
+        return true;
+    }
+
+    bool AssetDatabase::NormalizeDependencyOrigins(Vector<AssetDependencyOrigin> &origins) const
+    {
+        for (auto &origin : origins)
+        {
+            if ((origin._guid.IsEmpty() && origin._uri.empty()) ||
+                (origin._type != EAssetDependencyType::kRuntime && origin._type != EAssetDependencyType::kBuild &&
+                 origin._type != EAssetDependencyType::kBuildAndRuntime))
+                return false;
+            if (!origin._guid.IsEmpty())
+                origin._guid = ResolveAlias(origin._guid);
         }
         return true;
     }
@@ -318,6 +332,8 @@ namespace Ailu
         {
             return Failure(record._guid, "invalid_dependencies", "Invalid dependency type");
         }
+        if (!NormalizeDependencyOrigins(record._dependency_origins))
+            return Failure(record._guid, "invalid_dependencies", "Invalid dependency source origin");
         if (record._dependency_state != EAssetDependencyState::kError)
         {
             record._dependency_error.clear();
@@ -370,6 +386,7 @@ namespace Ailu
         const auto registered = _records.emplace(guid, std::move(record)).first;
         _edit_states.emplace(guid, AssetEditState{});
         AddOutgoingDependencies(registered->second);
+        ++_revision;
         return result;
     }
 
@@ -397,6 +414,7 @@ namespace Ailu
             }
         }
         AddOutgoingDependencies(previous);
+        ++_revision;
         return result;
     }
 
@@ -432,6 +450,7 @@ namespace Ailu
         }
         _edit_states.erase(guid);
         _records.erase(found);
+        ++_revision;
     }
 
     AssetDatabaseResult AssetDatabase::Unregister(const Guid &guid)
@@ -493,9 +512,13 @@ namespace Ailu
                 auto &dependent = _records.at(owner);
                 RemoveOutgoingDependencies(owner);
                 NormalizeDependencies(dependent._dependencies);
+                for (auto &origin : dependent._dependency_origins)
+                    if (origin._guid == alias)
+                        origin._guid = target;
                 AddOutgoingDependencies(dependent);
             }
         }
+        ++_revision;
         return {true, target, {}, {}};
     }
 
@@ -513,10 +536,12 @@ namespace Ailu
                 _aliases_by_child.erase(reverse);
         }
         _aliases.erase(found);
+        ++_revision;
         return {true, alias, {}, {}};
     }
 
-    AssetDatabaseResult AssetDatabase::SetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error)
+    AssetDatabaseResult AssetDatabase::SetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error,
+                                                       Vector<AssetDependencyOrigin> origins)
     {
         auto record = Find(guid);
         if (!record)
@@ -524,6 +549,7 @@ namespace Ailu
             return Failure(guid, "asset_not_found", "The GUID is not registered");
         }
         record->_dependencies = std::move(dependencies);
+        record->_dependency_origins = std::move(origins);
         record->_dependency_state = state;
         record->_dependency_error = std::move(error);
         return Update(std::move(*record));
@@ -539,12 +565,14 @@ namespace Ailu
         }
         state._next_revision = std::max({state._next_revision, state._revision, state._saved_revision});
         _edit_states[canonical] = state;
+        ++_revision;
         return {true, canonical, {}, {}};
     }
 
     void AssetDatabase::Clear()
     {
         CheckOwner();
+        ++_revision;
         _records.clear();
         _uri_to_guid.clear();
         _aliases.clear();

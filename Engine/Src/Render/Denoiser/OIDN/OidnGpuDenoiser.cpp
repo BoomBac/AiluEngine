@@ -1,5 +1,5 @@
 #include "../../../RHI/DX12/OidnGpuInteropD3D12.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/ThreadPool.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
@@ -307,7 +307,7 @@ namespace Ailu::Render
                 session->_generation.store(_generation);
                 context->RegisterExternalGpuLifetime([session] { session->Stop(); },
                                                      [session] { return session->Retired(session); });
-                const auto shader = (std::filesystem::path(ResourceMgr::EngineResRootPath()) /
+                const auto shader = (std::filesystem::path(AssetSystem::EngineResRootPath()) /
                                      L"Shaders/hlsl/ray_trace/oidn_pack.hlsl")
                                             .wstring();
                 const auto runtime = std::filesystem::path(AILU_OIDN_RUNTIME_DIRECTORY).wstring();

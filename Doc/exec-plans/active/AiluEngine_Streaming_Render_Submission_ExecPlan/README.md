@@ -1,10 +1,23 @@
 # AiluEngine — Streaming Render Submission ExecPlan
 
-> 状态：M2 PASSED（M2-01～06 正确性门禁闭环）；M3 NOT STARTED / USER-DEFERRED（用户先不进行M3）；性能 USER-DEFERRED，前台窗口诊断 USER-SKIPPED · 2026-12-04
+> 状态：M2 功能 PASSED；M3 功能/正确性已有 PASS，性能诊断 REGRESSION（同机冻结M1对照，Debug与Develop分别验证），整体未放行；M4 NOT STARTED · 2026-12-07
+> M3 隔离工作区：`F:\AiluEngine\Worktrees\streaming-render-m3`，基线 `c1d7e972`；已三方合入含 VFX 的主干 `974fa4a2`，保留双方内容。本轮三项审查问题及 Stop 恢复缺陷已修复，最终 `build-debug-final` PASS；验收索引为 `F:/AiluEngine/TestArtifacts/StreamingRenderSubmission_M3_20261205_fix01/acceptance-summary.json`，历史失败及证据边界见 progress。
 > 落库路径：`Doc/exec-plans/active/AiluEngine_Streaming_Render_Submission_ExecPlan/`
+> 最新历史对照：`F:/AiluEngine/TestArtifacts/StreamingRenderSubmission_Historical_20261206_01/RESULT.md`；18进程/5400样本，4K/Empty/16K P50分别退化46.64%/82.08%/12.99%。此前同一当前binary的内部开关A/B不代表整体无回退，且其idle误标实际为Baseline3D，已更正。细节、旧程序身份与限制见 progress。
+> 最新Develop对照与VS：`F:/AiluEngine/TestArtifacts/StreamingRenderSubmission_Develop_VS_20261207_01/RESULT.md`；有效18进程/5400帧，4K/Empty/16K P50退化60.13%/186.85%/14.87%。两侧30秒VS、私有PDB及校正调用栈完成；当前Gizmo SetData→ApplySync→CreateResourceSync有真实资源创建/驱动分配，精确等待份额仍未测量。本轮未改性能实现，M4未开始。
 > 执行顺序：按 M0 → M1 → M2 → M3 → M4 顺序执行，当前阶段通过后才进入下一阶段。
 
+> 最新修复（2026-12-07，用户授权直接修改）：Gizmo 世界线/屏幕线/纹理四边形采用 UI 式 dynamic UPLOAD、关闭 vertex bindless SRV、按安全 frame-slot 和帧内 Submit 分组复用。Debug/Develop 构建、原生几何 normal/GBV、同帧双提交隔离通过；实际 native allocation 稳定。对修复前 c0d8d5d8 的 Develop 18进程/5400帧对照，4K P50 27.5233→19.6768ms（-28.51%）、Empty 3.9623→1.3448ms（-66.06%），16K -4.34% 为 NO_CLEAR_CHANGE。屏幕轴图像为 PASS_WITH_TEMPORAL_BASELINE，非逐像素相等。证据 `F:/AiluEngine/TestArtifacts/GizmoDynamicGeometry_20261207_01/RESULT.md`；未重新证明整版达到 M1/M3 全部门槛，M4 未开始。此前“未修改性能实现”仅描述前序诊断。
+
+> 后续修复与诊断（2026-12-07）：ResourceMgr驻留维护已改为事件/deadline驱动，保留预算与显式驱逐的完整路径；限定验收见 `F:/AiluEngine/TestArtifacts/ResourceResidency_20261207_01/RESULT.md`。六轮受控Debug完成帧对照确认DynamicMotion +3.16ms、PickBuffer +2.91ms；真实阶段计时定位共有封包/geometry捕获，persistent upload owner扫描未命中，调度负对照只使PickBuffer下降约0.44ms。阶段总成本不等于各项净增量，详见 `F:/AiluEngine/TestArtifacts/PassRemainder_20261207_01/RESULT.md` 与 progress。临时计时代码已精确恢复，默认Debug恢复构建通过，M3整体仍未放行。
+
+> P2剩余归因（2026-12-07）：同DLL开关六轮确认两Pass几何阶段均约节约0.87–0.88ms，无缓存冲突/版本回退。真正M1源码复原与当前缓存版再做六轮匹配诊断，draw/绑定/变体计数一致；插桩总Pass均值增量DynamicMotion+2.514ms、PickBuffer+2.016ms，分布于构造、几何、材质及追加阶段。IsReady仅解释约0.10–0.11ms。匹配VS两侧各30秒/900完成样本、精确PDB和栈审计通过，看到新增owner构造与geometry owner vector的Debug迭代器成本；材质余项和未改查找阶段的增量机制仍未因果隔离。详见[m3-regression-attribution.md](m3-regression-attribution.md)与`F:/AiluEngine/TestArtifacts/GeometryRegressionAttribution_20261207_01/RESULT.md`。生产源码已恢复，CPU/GPU时段已归还，不替代P1真实收益或M3性能验收。
+
+> P3合批/缓存（2026-12-07）限定验收通过：Pick只合并原顺序相邻兼容项，DynamicMotion复用原queued实例提交；MotionVector pass/刚体与CPU_DEFORM variant结果有界缓存。Debug构建、原生cache/batch/errors0、24份DDS精确数值与六进程1800完成帧通过。DynamicMotion P50 20.09575→2.72490ms（-86.44%）、PickBuffer7.20910→5.36520ms（-25.58%），SceneDraw8064→2944、primitive覆盖不变；初版Pick全排序127像素ID变化已拒收，最终保序版本整数ID精确匹配。详见[m3-scene-pass-batching.md](m3-scene-pass-batching.md)及`F:/AiluEngine/TestArtifacts/ScenePassBatching_20261207_01/RESULT.md`。这是Debug Profiler ON局部组合收益，不替代Develop/Release或全M3验收；M3仍PARTIAL、M4未开始，轻量封包仍暂缓。
+
 ## Purpose
+
+> 2026-12-07 快照缓存已获授权迁入生产，轻量封包暂缓。Debug构建/两CPU smoke/normal与GBV版本安全门禁通过；真实六轮同条件A/B中PickBuffer P50 7.9260→7.2310ms（-8.77%，IMPROVEMENT），DynamicMotion 20.39475→20.0360ms（-1.76%，NO_CLEAR_CHANGE），draw计数不变。见[m3-geometry-snapshot-cache.md](m3-geometry-snapshot-cache.md)；[P0原型](m3-draw-capture-prototype.md)保留历史局部结果。M3仍PARTIAL，M4未开始。
 
 将现有整帧式 CPU 渲染命令生产、录制与提交，改造成同一帧内流式生产、并行原生录制、有序提前提交的流水线；同时纠正 `GpuCommandWorker`、`CommandGroup` 等通用调度设施位于 DX12 后端的架构问题。
 

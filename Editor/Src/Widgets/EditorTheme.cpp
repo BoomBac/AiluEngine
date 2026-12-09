@@ -2,7 +2,7 @@
 #include "Common/EditorStyle.h"
 #include "EditorApp.h"
 #include "Framework/Common/FileManager.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Font.h"
 #include "Render/Texture.h"
 #include "Objects/JsonArchive.h"
@@ -174,7 +174,7 @@ namespace Ailu::Editor
                 {
                     auto *manager = UI::UIManager::Get();
                     Path path;
-                    if (!manager || ttf_uri.empty() || !ResourceMgr::TryResolveAssetUri(ttf_uri, path))
+                    if (!manager || ttf_uri.empty() || !AssetSystem::TryResolveAssetUri(ttf_uri, path))
                         throw std::runtime_error("Invalid dynamic UI font resource URI");
                     auto font = MakeRef<Render::Font>();
                     const auto revision = static_cast<u64>(std::filesystem::last_write_time(path).time_since_epoch().count());
@@ -189,8 +189,8 @@ namespace Ailu::Editor
                 }
                 if (atlas_uri.empty() && metrics_uri.empty()) return {};
                 Path atlas_path, metrics_path;
-                if (!ResourceMgr::TryResolveAssetUri(atlas_uri, atlas_path) ||
-                    !ResourceMgr::TryResolveAssetUri(metrics_uri, metrics_path))
+                if (!AssetSystem::TryResolveAssetUri(atlas_uri, atlas_path) ||
+                    !AssetSystem::TryResolveAssetUri(metrics_uri, metrics_path))
                     throw std::runtime_error("Invalid UI font resource URI");
                 auto font = Render::Font::Create(atlas_path, metrics_path);
                 if (!font || font->_pages.empty() || font->_char_list.empty() || font->_size == 0 ||
@@ -199,14 +199,14 @@ namespace Ailu::Editor
                     throw std::runtime_error("Cannot load valid UI font metrics");
                 for (auto &page : font->_pages)
                 {
-                    const auto uri = ResourceMgr::GetAssetUri(Path(page._file));
-                    page._texture = ResourceMgr::Get().GetRef<Render::Texture2D>(uri);
+                    const auto uri = AssetSystem::GetAssetUri(Path(page._file));
+                    page._texture = AssetSystem::Get().GetHandle<Render::Texture2D>(uri).ResolveMutableSnapshot();
                     if (!page._texture)
                     {
                         auto settings = TextureImportSetting::Default();
                         settings._is_srgb = false;
                         settings._generate_mipmap = false;
-                        page._texture = ResourceMgr::Get().LoadExternalTexture(page._file, settings);
+                        page._texture = AssetSystem::Get().LoadExternalTexture(page._file, settings);
                         if (!page._texture) throw std::runtime_error("Cannot load UI font atlas");
                     }
                 }

@@ -15,7 +15,7 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
 
 #include <stdexcept>
@@ -494,14 +494,14 @@ namespace Ailu
         const Type *expected_type = ResolveType(asset_type);
         if (expected_type == nullptr) throw std::invalid_argument("Unsupported script asset type: " + asset_type);
         if (reference.empty()) return value;
-        auto *resources = ResourceMgr::TryGet();
+        auto *resources = AssetSystem::TryGet();
         if (resources == nullptr || reference.find('\0') != String::npos)
             throw std::invalid_argument("Script asset reference cannot be resolved: " + reference);
 
         if (reference.find("://") != String::npos)
         {
             String uri;
-            if (ResourceMgr::TryNormalizeAssetUri(reference, uri))
+            if (AssetSystem::TryNormalizeAssetUri(reference, uri))
             {
                 const auto record = resources->Database().Find(uri);
                 if (record && IsTypeCompatible(asset_type, record->_type))
@@ -521,7 +521,7 @@ namespace Ailu
 
     bool ScriptAssetValue::IsValid() const
     {
-        if (_guid.IsEmpty() || ResourceMgr::TryGet() == nullptr) return false;
+        if (_guid.IsEmpty() || AssetSystem::TryGet() == nullptr) return false;
         try { return !FromReference(_asset_type, _guid.ToString())._guid.IsEmpty(); }
         catch (const std::invalid_argument &) { return false; }
     }

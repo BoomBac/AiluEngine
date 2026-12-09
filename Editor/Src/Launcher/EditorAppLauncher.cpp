@@ -3,7 +3,7 @@
 #include <exception>
 #include <format>
 #include "EditorApp.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Path.h"
@@ -676,7 +676,7 @@ namespace Ailu
                 _launcher_load_stage = EProjectLoadStage::kNone;
                 _launcher_theme_overridden = (init_ctx._ui_only_theme_preset != "Dark");
                 _launcher_template_root = init_ctx._ui_only_template_root.empty()
-                    ? fs::path(ResourceMgr::EngineResRootPath()) / L"ProjTemplate"
+                    ? fs::path(AssetSystem::EngineResRootPath()) / L"ProjTemplate"
                     : fs::path(init_ctx._ui_only_template_root);
                 _launcher_template_close_smoke_mode = init_ctx._ui_only_template_close_smoke;
                 _launcher_template_close_smoke_parent = init_ctx._ui_only_template_create_parent;

@@ -849,11 +849,13 @@ namespace Ailu::RHI::DX12
         AL_ASSERT(Application::IsMainThread());
         // 资产预览/初始化使用即时录制，也可能带有尚未发布的临时 RT。
         FlushPendingCommands();
-        GpuResourceRegistry::Get().RetireAndCollect(GetFenceValueGPU());
+        if (!IsSubmissionFrameOpen())
+            GpuResourceRegistry::Get().RetireAndCollect(GetFenceValueGPU());
     }
 
     void D3DContext::ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd)
     {
+        auto pause = PauseSubmission();
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         auto rhi_cmd = RHICommandBufferPool::Get(cmd->Name());
@@ -1537,7 +1539,7 @@ namespace Ailu::RHI::DX12
         FrameResourceManager::Get().CloseFrontendUploadPhase();
         SubmitWorkerCommands(std::move(cmds), std::move(params));
         RunWorkerSyncIfSingleThread();
-        if (!IsWorkerMultiThreadRendering())
+        if (!IsWorkerMultiThreadRendering() && !IsSubmissionFrameOpen())
             GpuResourceRegistry::Get().RetireAndCollect(GetFenceValueGPU());
         if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }
@@ -2156,6 +2158,7 @@ namespace Ailu::RHI::DX12
     {
         if (res == nullptr || res->GetResourceType() != EGpuResType::kBuffer || data == nullptr)
             throw std::invalid_argument("Buffer readback requires a valid resource, destination and byte range");
+        auto pause = PauseSubmission();
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         const auto version = res->CurrentBufferDataVersion() != nullptr ? *res->CurrentBufferDataVersion() : BufferDataVersion{};
@@ -2249,6 +2252,7 @@ namespace Ailu::RHI::DX12
     {
         if (res == nullptr || res->GetResourceType() != EGpuResType::kBuffer || !callback)
             throw std::invalid_argument("Buffer readback requires a valid resource and callback");
+        auto pause = PauseSubmission();
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         const auto version = res->CurrentBufferDataVersion() != nullptr ? *res->CurrentBufferDataVersion() : BufferDataVersion{};
@@ -2328,6 +2332,7 @@ namespace Ailu::RHI::DX12
             return;
         }
 
+        auto pause = PauseSubmission();
         SyncGpuResourcesForImmediateRecording();
         auto rhi_cmd = RHICommandBufferPool::Get("SyncTask");
         ImmediateRecordingGuard recording_guard{rhi_cmd};
@@ -3446,6 +3451,7 @@ namespace Ailu::RHI::DX12
     }
     void D3DContext::SubmitGpuCommandSync(GfxCommand *cmd)
     {
+        auto pause = PauseSubmission();
         SyncGpuResourcesForImmediateRecording();
         GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
         auto rhi_cmd = RHICommandBufferPool::Get("SyncTask");

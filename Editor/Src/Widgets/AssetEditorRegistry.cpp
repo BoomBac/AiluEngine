@@ -18,7 +18,7 @@
 #include "Editors/InputActionAssetEditor.h"
 #include "Editors/SpriteAssetEditor.h"
 #include "Editors/Widget/WidgetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Graph/GraphAsset.h"
 #include "Graph/GraphDocument.h"
@@ -67,12 +67,12 @@ namespace Ailu
             {
                 // 切换场景前清理 Selection，避免另一 Scene 中相同运行时句柄被误认为原对象。
                 Selection::RemoveSlection();
-                SceneManagement::SceneMgr::Get().OpenScene(ResourceMgr::Get().Database().Find(guid)->_uri);
+                SceneManagement::SceneMgr::Get().OpenScene(AssetSystem::Get().Database().Find(guid)->_uri);
             });
 
             RegisterOpenHandler(PrefabAssetDocument::StaticType(), [](const Guid &guid)
             {
-                auto prefab = ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(guid);
+                auto prefab = AssetSystem::Get().LoadSnapshot<PrefabAssetDocument>(guid);
                 if (prefab == nullptr)
                     return;
 
@@ -91,10 +91,10 @@ namespace Ailu
 
             RegisterOpenHandler(ScriptAsset::StaticType(), [](const Guid &guid)
             {
-                auto script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(guid);
+                auto script = AssetSystem::Get().LoadSnapshot<ScriptAsset>(guid);
                 if (script == nullptr)
                     return;
-                const WString script_sys_path = ResourceMgr::GetResSysPath(script->SourceFile());
+                const WString script_sys_path = AssetSystem::GetResSysPath(script->SourceFile());
                 if (!fs::exists(script_sys_path))
                 {
                     LOG_WARNING(L"AssetBrowser: script source file does not exist, {}", script_sys_path);
@@ -127,7 +127,7 @@ namespace Ailu
 
         Ref<DockWindow> AssetEditorRegistry::CreateEditor(const Guid &guid) const
         {
-            const auto record = ResourceMgr::Get().Database().Find(guid);
+            const auto record = AssetSystem::Get().Database().Find(guid);
             if (!record || record->_type == nullptr)
                 return nullptr;
             auto iter = _editors.find(record->_type);
@@ -160,7 +160,7 @@ namespace Ailu
 
         bool AssetEditorRegistry::Open(const Guid &guid)
         {
-            const auto record = ResourceMgr::Get().Database().Find(guid);
+            const auto record = AssetSystem::Get().Database().Find(guid);
             if (!record || record->_type == nullptr)
                 return false;
             if (auto iter = _open_handlers.find(record->_type); iter != _open_handlers.end())

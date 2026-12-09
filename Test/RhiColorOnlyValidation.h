@@ -2,7 +2,7 @@
 
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "RHI/Device.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -60,7 +60,7 @@ namespace Ailu::Tests
         };
         const auto compile = [&](const ShaderCase &test, const String &label, Ref<Shader> &shader, u16 &pass)
         {
-            shader = Shader::Create((ResourceMgr::EngineResRootPath() / "Shaders/hlsl" / test._file).wstring());
+            shader = Shader::Create((AssetSystem::EngineResRootPath() / "Shaders/hlsl" / test._file).wstring());
             check(shader != nullptr, label + "/shader-created");
             const i16 named_pass = shader->FindPass(test._pass);
             check(named_pass >= 0, label + "/named-pass-found");

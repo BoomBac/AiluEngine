@@ -164,6 +164,7 @@ namespace Ailu
             // Layout is immutable shader metadata; the set is borrowed only during this call. Native references use the existing recording/Fence owners.
             AILU_API void BindBindingSet(const Render::ShaderBindingLayout &layout, const BindingSetDesc &set, bool compute);
             bool IsReady() const final;
+            u64 GetCompletionFenceValue() const final { return _is_submitted ? _fence_value : 0u; }
             void UavBarrier() final;
             AILU_API void UavBarrier(const D3DResource &resource);
             AILU_API void AliasingBarrier(const D3DResource &before, const D3DResource &after);

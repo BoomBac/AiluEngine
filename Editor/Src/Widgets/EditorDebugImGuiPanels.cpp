@@ -15,7 +15,7 @@
 
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Features/VolumetricClouds.h"
 #include "Render/Features/RayTraceGI.h"

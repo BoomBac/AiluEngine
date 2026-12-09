@@ -1,7 +1,7 @@
 #include "pch.h"
 
 #include "Render/Environment.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -38,13 +38,13 @@ namespace Ailu::Render
     EnvironmentSystem::EnvironmentSystem()
     {
         _fallback_cubemap = RenderTexture::Create(1u, "EnvironmentFallback", ERenderTargetFormat::kDefaultHDR, true, true, true);
-        _procedural_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/skybox.alasset"),
+        _procedural_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/skybox.alasset").ResolveMutableSnapshot().get(),
                                                   "ProceduralSkyIBL");
-        _debug_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/cubemap_debug.alasset"),
+        _debug_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/cubemap_debug.alasset").ResolveMutableSnapshot().get(),
                                             "EnvironmentDebug");
         _runtime._debug_material = _debug_material.get();
         _lut_generator =
-                ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/atmosphere_lut_gen.alasset");
+                AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/atmosphere_lut_gen.alasset");
         const auto lut_generator_snapshot = _lut_generator.Get();
         _transmittance_lut_kernel = lut_generator_snapshot->FindKernel("TransmittanceGen");
         _mult_scatter_lut_kernel = lut_generator_snapshot->FindKernel("MultiScattGen");
@@ -85,17 +85,17 @@ namespace Ailu::Render
         if (guid.IsEmpty())
             return nullptr;
 
-        ResourceMgr::Get().LoadSnapshot<Texture2D>(guid);
-        if (Ref<Texture2D> texture = ResourceMgr::Get().GetRef<Texture2D>(guid))
+        AssetSystem::Get().LoadSnapshot<Texture2D>(guid);
+        if (Ref<Texture2D> texture = AssetSystem::Get().GetHandle<Texture2D>(guid).ResolveMutableSnapshot())
         {
-            revision = ResourceMgr::Get().GetAssetHandle<Texture2D>(guid).GetRevision();
+            revision = AssetSystem::Get().GetHandle<Texture2D>(guid).GetRevision();
             return texture;
         }
 
-        ResourceMgr::Get().LoadSnapshot<CubeMap>(guid);
-        if (Ref<CubeMap> texture = ResourceMgr::Get().GetRef<CubeMap>(guid))
+        AssetSystem::Get().LoadSnapshot<CubeMap>(guid);
+        if (Ref<CubeMap> texture = AssetSystem::Get().GetHandle<CubeMap>(guid).ResolveMutableSnapshot())
         {
-            revision = ResourceMgr::Get().GetAssetHandle<CubeMap>(guid).GetRevision();
+            revision = AssetSystem::Get().GetHandle<CubeMap>(guid).GetRevision();
             return texture;
         }
         return nullptr;

@@ -4,7 +4,7 @@
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "UI/WidgetEditing.h"
 #include "UI/WidgetObservation.h"
 #include "UI/Basic.h"
@@ -62,7 +62,7 @@ namespace Ailu::Editor
             const auto path = arguments.find("asset_path");
             if ((guid == arguments.end()) == (path == arguments.end()))
                 return std::nullopt;
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             std::optional<AssetRecord> asset;
             if (guid != arguments.end() && guid->second.IsString() && Guid(guid->second.AsString()).IsValid())
                 asset = resources.Database().Find(Guid(guid->second.AsString()));
@@ -92,7 +92,7 @@ namespace Ailu::Editor
             {
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Select one registered project WidgetAsset GUID or path");
             }
-            const auto state = ResourceMgr::Get().Authoring().EditState(asset->_guid);
+            const auto state = AssetSystem::Get().Authoring().EditState(asset->_guid);
             if (state._revision != revision->second.AsUInt() || state.IsDirty())
             {
                 return AutomationResult::Fail("asset_revision_conflict",
@@ -101,7 +101,7 @@ namespace Ailu::Editor
             String uri;
             std::filesystem::path path;
             String error;
-            if (!ResourceMgr::Get().Authoring().ResolveWritablePath(asset->_uri, uri, path, error))
+            if (!AssetSystem::Get().Authoring().ResolveWritablePath(asset->_uri, uri, path, error))
             {
                 return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, error);
             }
@@ -110,11 +110,11 @@ namespace Ailu::Editor
 
         AutomationObject UIAssetResult(const AssetRecord &asset)
         {
-            const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(asset._guid);
+            const auto handle = AssetSystem::Get().GetHandle<Object>(asset._guid);
             return {{"source", AutomationValue("authored")}, {"asset_guid", AutomationValue(asset._guid.ToString())},
-                {"asset_path", AutomationValue(asset._uri)}, {"revision", AutomationValue(ResourceMgr::Get().Authoring().EditState(asset._guid)._revision)},
-                {"snapshot_revision", AutomationValue(handle.GetRevision())}, {"dirty", AutomationValue(ResourceMgr::Get().Authoring().EditState(asset._guid).IsDirty())},
-                {"widget", ReadUIJson(SerializeWidgetAuthoringBody(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid)))}};
+                {"asset_path", AutomationValue(asset._uri)}, {"revision", AutomationValue(AssetSystem::Get().Authoring().EditState(asset._guid)._revision)},
+                {"snapshot_revision", AutomationValue(handle.GetRevision())}, {"dirty", AutomationValue(AssetSystem::Get().Authoring().EditState(asset._guid).IsDirty())},
+                {"widget", ReadUIJson(SerializeWidgetAuthoringBody(*AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot()))}};
         }
 
         void CollectUINodes(const AutomationValue &node, std::map<String, String> &nodes)
@@ -167,25 +167,25 @@ namespace Ailu::Editor
         {
         public:
             WidgetPatchCommand(const AssetRecord &asset, Ref<WidgetAsset> after)
-                : _guid(asset._guid), _asset_pin(ResourceMgr::Get().PinAsset(_guid, EAssetPinReason::kEditSession)),
-                  _before(ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid)), _after(std::move(after)),
-                  _expected_revision(ResourceMgr::Get().Authoring().EditState(asset._guid)._revision),
-                  _expected_snapshot(ResourceMgr::Get().GetAssetHandle<Object>(_guid).GetRevision())
+                : _guid(asset._guid), _asset_pin(AssetSystem::Get().PinAsset(_guid, EAssetPinReason::kEditSession)),
+                  _before(AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot()), _after(std::move(after)),
+                  _expected_revision(AssetSystem::Get().Authoring().EditState(asset._guid)._revision),
+                  _expected_snapshot(AssetSystem::Get().GetHandle<Object>(_guid).GetRevision())
             {
             }
 
             EditorCommandResult Validate(EditorCommandContext &) override
             {
-                const auto asset = ResourceMgr::Get().Database().Find(_guid);
+                const auto asset = AssetSystem::Get().Database().Find(_guid);
                 if (!asset || asset->_type != WidgetAsset::StaticType())
                 {
                     return {false, AutomationErrors::kAssetNotFound, "Widget no longer exists"};
                 }
                 const auto &expected = _undone ? _before : _after;
-                const auto current = ResourceMgr::Get().GetRef<WidgetAsset>(_guid);
-                const auto state = ResourceMgr::Get().Authoring().EditState(_guid);
+                const auto current = AssetSystem::Get().GetHandle<WidgetAsset>(_guid).ResolveMutableSnapshot();
+                const auto state = AssetSystem::Get().Authoring().EditState(_guid);
                 if (!current || !expected || (!_executed && (state.IsDirty() || state._revision != _expected_revision ||
-                     ResourceMgr::Get().GetAssetHandle<Object>(_guid).GetRevision() != _expected_snapshot)) ||
+                     AssetSystem::Get().GetHandle<Object>(_guid).GetRevision() != _expected_snapshot)) ||
                     (_executed && SerializeWidgetAuthoringBody(*current) != SerializeWidgetAuthoringBody(*expected)))
                 {
                     return {false, "asset_revision_conflict", "Widget changed outside this command"};
@@ -216,8 +216,8 @@ namespace Ailu::Editor
                 candidate->SetDesignSize(snapshot->DesignSize());
                 candidate->SetRoot(CloneUIElementTree(snapshot->RootRef()));
                 String error;
-                if (!ResourceMgr::Get().Authoring().PublishEditedAsset(_guid, candidate, ResourceMgr::Get().Authoring().EditState(_guid)._revision,
-                    ResourceMgr::Get().GetAssetHandle<Object>(_guid).GetRevision(), error))
+                if (!AssetSystem::Get().Authoring().PublishEditedAsset(_guid, candidate, AssetSystem::Get().Authoring().EditState(_guid)._revision,
+                    AssetSystem::Get().GetHandle<Object>(_guid).GetRevision(), error))
                 {
                     return {false, "asset_revision_conflict", error};
                 }
@@ -437,14 +437,14 @@ namespace Ailu::Editor
         {
             return checked;
         }
-        auto candidate = PrepareWidgetAssetPatch(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid), AutomationJson::Write(arguments.at("operations")), diagnostics);
+        auto candidate = PrepareWidgetAssetPatch(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot(), AutomationJson::Write(arguments.at("operations")), diagnostics);
         if (candidate == nullptr)
         {
             return UIFailure(diagnostics);
         }
         auto result = UIAssetResult(*asset);
         result.emplace("valid", AutomationValue(true));
-        result.emplace("diff", UIDiff(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid), *candidate));
+        result.emplace("diff", UIDiff(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot(), *candidate));
         result["widget"] = ReadUIJson(SerializeWidgetAuthoringBody(*candidate));
         return AutomationResult::Ok(AutomationValue(std::move(result)));
     }
@@ -458,13 +458,13 @@ namespace Ailu::Editor
             return checked;
         }
         Vector<WidgetValidationDiagnostic> diagnostics;
-        auto candidate = PrepareWidgetAssetPatch(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid), AutomationJson::Write(arguments.at("operations")), diagnostics);
+        auto candidate = PrepareWidgetAssetPatch(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot(), AutomationJson::Write(arguments.at("operations")), diagnostics);
         if (candidate == nullptr)
         {
             return UIFailure(diagnostics);
         }
-        const AutomationValue diff = UIDiff(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid), *candidate);
-        if (SerializeWidgetAuthoringBody(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid)) == SerializeWidgetAuthoringBody(*candidate))
+        const AutomationValue diff = UIDiff(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot(), *candidate);
+        if (SerializeWidgetAuthoringBody(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot()) == SerializeWidgetAuthoringBody(*candidate))
         {
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Patch does not change the Widget");
         }
@@ -474,7 +474,7 @@ namespace Ailu::Editor
         {
             return CommandResultToAutomation(applied);
         }
-        asset = ResourceMgr::Get().Database().Find(guid);
+        asset = AssetSystem::Get().Database().Find(guid);
         if (!asset)
         {
             return AutomationResult::Ok(AutomationValue(AutomationObject{{"committed", AutomationValue(true)}, {"saved", AutomationValue(false)},
@@ -932,7 +932,7 @@ namespace Ailu::Editor
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Each layout profile must be an object");
             }
             Ref<UI::Widget> preview;
-            auto prepared = PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid), profile.AsObject(), preview, true);
+            auto prepared = PreparePreview(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot(), profile.AsObject(), preview, true);
             if (!prepared._success)
             {
                 return prepared;
@@ -949,7 +949,7 @@ namespace Ailu::Editor
             profiles.emplace_back(Value(std::move(result)));
         }
         return AutomationResult::Ok(Value(ObjectValue{{"asset_guid", Value(asset->_guid.ToString())},
-            {"asset_revision", Value(std::to_string(ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision))}, {"valid", Value(valid)}, {"profiles", Value(std::move(profiles))}}));
+            {"asset_revision", Value(std::to_string(AssetSystem::Get().Authoring().EditState(asset->_guid)._revision))}, {"valid", Value(valid)}, {"profiles", Value(std::move(profiles))}}));
     }
 }
 
@@ -1438,14 +1438,14 @@ namespace Ailu::Editor
             return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Widget style source is unavailable");
         }
         Vector<WidgetValidationDiagnostic> diagnostics;
-        const String style = InspectWidgetStyle(*ResourceMgr::Get().GetRef<WidgetAsset>(asset->_guid), Guid(arguments.at("element_guid").AsString()), diagnostics);
+        const String style = InspectWidgetStyle(*AssetSystem::Get().GetHandle<WidgetAsset>(asset->_guid).ResolveMutableSnapshot(), Guid(arguments.at("element_guid").AsString()), diagnostics);
         if (style.empty())
         {
             return UIFailure(diagnostics);
         }
         auto result = ReadUIJson(style).AsObject();
         result.emplace("asset_guid", AutomationValue(asset->_guid.ToString()));
-        result.emplace("asset_revision", AutomationValue(std::to_string(ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision)));
+        result.emplace("asset_revision", AutomationValue(std::to_string(AssetSystem::Get().Authoring().EditState(asset->_guid)._revision)));
         result.emplace("source", AutomationValue("authored"));
         return AutomationResult::Ok(AutomationValue(std::move(result)));
     }
@@ -1496,8 +1496,8 @@ namespace Ailu::Editor
             return checked;
         }
         const Guid destination_guid = destination->_guid;
-        const auto destination_object = std::dynamic_pointer_cast<WidgetAsset>(ResourceMgr::Get().GetRef<WidgetAsset>(destination->_guid));
-        const auto destination_snapshot = ResourceMgr::Get().GetAssetHandle<Object>(destination_guid).GetRevision();
+        const auto destination_object = std::dynamic_pointer_cast<WidgetAsset>(AssetSystem::Get().GetHandle<WidgetAsset>(destination->_guid).ResolveMutableSnapshot());
+        const auto destination_snapshot = AssetSystem::Get().GetHandle<Object>(destination_guid).GetRevision();
         const Guid source_guid(arguments.at("source_asset_guid").AsString());
         if (source_guid == destination_guid)
         {
@@ -1508,13 +1508,13 @@ namespace Ailu::Editor
         {
             return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Source WidgetAsset is unavailable");
         }
-        const auto source_state = ResourceMgr::Get().Authoring().EditState(source->_guid);
+        const auto source_state = AssetSystem::Get().Authoring().EditState(source->_guid);
         if (source_state._revision != source_revision || source_state.IsDirty())
         {
             return AutomationResult::Fail("asset_revision_conflict", "Copy source revision changed or has an unsaved editor copy");
         }
-        const auto source_object = std::dynamic_pointer_cast<WidgetAsset>(ResourceMgr::Get().GetRef<WidgetAsset>(source->_guid));
-        const auto source_snapshot = ResourceMgr::Get().GetAssetHandle<Object>(source_guid).GetRevision();
+        const auto source_object = std::dynamic_pointer_cast<WidgetAsset>(AssetSystem::Get().GetHandle<WidgetAsset>(source->_guid).ResolveMutableSnapshot());
+        const auto source_snapshot = AssetSystem::Get().GetHandle<Object>(source_guid).GetRevision();
         const Guid source_element(arguments.at("source_element_guid").AsString());
         Vector<WidgetValidationDiagnostic> diagnostics;
         String operations, mapping;
@@ -1526,17 +1526,17 @@ namespace Ailu::Editor
         {
             return UIFailure(diagnostics);
         }
-        source = ResourceMgr::Get().Database().Find(source_guid);
-        const auto refreshed_source_state = ResourceMgr::Get().Authoring().EditState(source_guid);
-        if (!source || ResourceMgr::Get().GetRef<WidgetAsset>(source_guid) != source_object ||
+        source = AssetSystem::Get().Database().Find(source_guid);
+        const auto refreshed_source_state = AssetSystem::Get().Authoring().EditState(source_guid);
+        if (!source || AssetSystem::Get().GetHandle<WidgetAsset>(source_guid).ResolveMutableSnapshot() != source_object ||
             refreshed_source_state._revision != source_revision || refreshed_source_state.IsDirty() ||
-            ResourceMgr::Get().GetAssetHandle<Object>(source_guid).GetRevision() != source_snapshot)
+            AssetSystem::Get().GetHandle<Object>(source_guid).GetRevision() != source_snapshot)
         {
             return AutomationResult::Fail("asset_revision_conflict", "Copy source changed while preparing the immutable snapshot");
         }
-        destination = ResourceMgr::Get().Database().Find(destination_guid);
-        if (!destination || ResourceMgr::Get().GetRef<WidgetAsset>(destination->_guid) != destination_object ||
-            ResourceMgr::Get().GetAssetHandle<Object>(destination_guid).GetRevision() != destination_snapshot)
+        destination = AssetSystem::Get().Database().Find(destination_guid);
+        if (!destination || AssetSystem::Get().GetHandle<WidgetAsset>(destination->_guid).ResolveMutableSnapshot() != destination_object ||
+            AssetSystem::Get().GetHandle<Object>(destination_guid).GetRevision() != destination_snapshot)
         {
             return AutomationResult::Fail("asset_revision_conflict", "Copy destination snapshot changed while preparing the operation");
         }

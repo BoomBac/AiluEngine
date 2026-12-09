@@ -18,7 +18,7 @@ namespace
     {
         return [](const Guid &guid) -> Ref<Object>
         {
-            return ResourceMgr::Get().GetRef<Object>(guid);
+            return AssetSystem::Get().GetHandle<Object>(guid).ResolveMutableSnapshot();
         };
     }
 
@@ -61,7 +61,7 @@ namespace
     void RunTrimChecks(const Assets &assets)
     {
         auto source = MakeRef<AnimationClip>();
-        source->CopyFrom(*ResourceMgr::Get().GetRef<AnimationClip>(assets._skeleton_clip));
+        source->CopyFrom(*AssetSystem::Get().GetHandle<AnimationClip>(assets._skeleton_clip).ResolveMutableSnapshot());
         auto &track = (*source)[0u];
         auto &rotation = track.GetRotationTrack();
         rotation.Resize(2u);
@@ -126,7 +126,7 @@ namespace
         graph._success = true;
         for (const Guid &guid : {trimmed_guid, assets._skeleton})
         {
-            const auto saved = ResourceMgr::Get().Database().Find(guid);
+            const auto saved = AssetSystem::Get().Database().Find(guid);
             Check(saved && saved->_type != nullptr, "Cook closure resolves real persisted native identities");
             Build::BuildAssetNode node;
             node._guid = guid;
@@ -134,7 +134,7 @@ namespace
             node._type = AssetTypeName(saved->_type);
             node._logical_path = ToWChar(saved->_uri);
             Vector<Build::BuildDiagnostic> diagnostics;
-            Check(Build::BuildAssetGraphCollector::CollectDocumentReferences(ResourceMgr::GetResSysPath(saved->_uri).wstring(), node, diagnostics),
+            Check(Build::BuildAssetGraphCollector::CollectDocumentReferences(AssetSystem::GetResSysPath(saved->_uri).wstring(), node, diagnostics),
                   "production graph extractor reads real trimmed Clip/Skeleton documents");
             if (guid == trimmed_guid)
                 Check(std::any_of(node._references.begin(), node._references.end(), [&](const auto &reference)
@@ -189,7 +189,7 @@ namespace
                 { return value._code == "unsupported_interpolation"; }),
             "nonlinear channel is explicitly unsupported rather than silently damaged by the linear artifact");
         rotation.SetInterpolation(EInterpolationType::kLinear);
-        const auto sprite = ResourceMgr::Get().GetRef<AnimationClip>(assets._idle);
+        const auto sprite = AssetSystem::Get().GetHandle<AnimationClip>(assets._idle).ResolveMutableSnapshot();
         options = {0.25f, 0.75f, false, Authoring::ETrimEventRule::kKeepWindow};
         Ref<AnimationClip> flipbook;
         Authoring::ClipTrimReport sprite_report;

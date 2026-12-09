@@ -24,7 +24,7 @@ Application
 └── EngineRuntime
     ├── Core::ThreadPool
     ├── JobSystem
-    ├── ResourceSystem / ResourceMgr
+    ├── AssetSystem
     ├── RenderDefaults
     ├── ScriptSystem
     ├── Physics3DRuntime
@@ -37,7 +37,7 @@ Application
 `EngineRuntime` 集中管理主要 runtime subsystem 的生命周期。
 
 `EngineRuntime::Initialize()` 仍是完整 Editor/Player 兼容入口，并串联基础服务与工程服务初始化。
-`InitializeBase(context, window, desc, resource_config)` 可单独创建 ThreadPool、JobSystem、GraphicsContext 和 ResourceMgr；
+`InitializeBase(context, window, desc, resource_config)` 可单独创建 ThreadPool、JobSystem、GraphicsContext 和 AssetSystem；
 它不会创建 Physics3DRuntime、ScriptSystem、Audio、Gizmo、UIManager、GameUIService 或 SceneMgr。
 `InitializeProjectServices(context)` 在基础阶段成功后创建这些服务。旧完整入口保留 Physics3DRuntime 在图形/资源前初始化的顺序；
 单独调用工程服务入口时，Physics3DRuntime 在该阶段创建。
@@ -55,12 +55,16 @@ Editor 通过 `EditorApp : Application` 在基础 runtime 上增加 Editor-only 
 
 `RenderPipeline` has a virtual destructor. Editor owns `CommonRenderPipeline` through a `RenderPipeline*` and destroys
 it before Application/runtime teardown; its embedded PickFeature, PickPass and SpriteBatcher must release their
-materials while ResourceMgr, the graphics context and Allocator are still alive. Destroying only the base subobject
+materials while AssetSystem, the graphics context and Allocator are still alive. Destroying only the base subobject
 would leave the derived feature's property blocks allocated through allocator shutdown.
 
 `EditorApp::ShutdownEditorServices` stops render-thread work and waits for the GPU before releasing Editor rendering
 owners, including ImGui and asset previews. This boundary also applies to batch mode, which can own ImGui GPU buffers
 without creating an EditorLayer; the wait must not depend on that layer's existence.
+
+`Application::SetMultiThreadRendering(false)` is synchronous: it waits for a sealed submission generation, or cancels an unsealed frame, then joins
+the worker before returning. Dock and teardown callers can subsequently wait for GPU completion and release owners. Configuration reload uses
+`RequestMultiThreadRendering`, which defers unsealed-frame mode changes until Application seals the frame; it is not a teardown synchronization API.
 
 The Editor manager scans Engine/Project Plugins roots after base initialization and explicitly loads autoload
 manifests. Each module owns an Engine-side registration scope. Shutdown stops Tick/new registration entry,
@@ -83,6 +87,15 @@ and finally unloads the DLL. Scope metadata contains no plugin-owned cleanup clo
 - frame/fixed update state；
 - shutdown orchestration。
 
+渲染帧交接由 Application 与 GraphicsContext/GpuCommandWorker 共同完成。渲染安全帧界先等待上一代 CPU Complete，再完成帧槽/resize/Setup 并 Begin；Application 的 Present/EndFrame 入队 terminal，`_after_update` 完成后 Seal。Worker 只有在 Seal 后执行 terminal、frame cleanup 并发布带 generation 的 CPU Complete；这不代表 GPU fence 已完成。Immediate 操作可请求 sequence pause，由 Worker 在释放 pump 与 Registry ReadScope 后交 Main 独占，操作完成后恢复消费。M3 的真实 DX12/GBV、Editor Dock、UI-only 与 offscreen 生命周期证据见 Streaming Render Submission ExecPlan；正式性能 A/B 尚未验收。
+
+手动驱动帧的 standalone/test host 同样使用 BeginSubmissionFrame、terminal、Application::EndFrame Seal 和 generation wait。
+BeginSubmissionFrame 已通知 worker；其完成后再次发送旧式 NotifyRender 会开启没有 terminal 的额外隐式帧。
+Physics3DRetirementSmoke 的 borrowed-callback 帧和随后 production Render 帧均遵循这个边界。
+
+Editor 的显式 `--graphics`、`--fixed-delta` 和 render-size 参数写入普通启动及 batch 共用的 ApplicationInitContext。
+未显式选择 graphics 的 batch 仍默认 hidden-compat；专用 lifecycle harness 的模式覆盖在公共参数之后应用。
+
 `ApplicationInitContext::_require_project=false` selects the no-project base path: Application still creates its window/input
 and global initialization state, configures Engine/Editor resource roots, and calls `EngineRuntime::InitializeBase` without opening
 a Project. It loads the configured global EngineConfig when a path is supplied. In this path EngineRuntime receives
@@ -94,9 +107,9 @@ After `InitializeBase`, `EngineRuntime::InitializeUIOnly()` creates `UIManager` 
 Audio, Gizmo, GameUIService or SceneMgr. `Application::LogicLoop` still updates input, resources and layers, then uses
 `RenderUIOnly` to advance the existing GPU frame slot, prepare/record `UIRenderer` into the current window backbuffers,
 submit through GraphicsContext and Present; it skips scene update and RenderPipeline. UI-only mode forces serialized
-render submission and does not create ImGui. Present completion is followed by the same frame-resource and temporary
-render-target cleanup responsibilities normally reached through RenderPipeline. UIManager shuts down after the Application
-GPU wait and before ResourceMgr/GraphicsContext teardown. This path is opt-in and does not change normal Editor or Player startup.
+render submission and does not create ImGui. It uses the same Begin/terminal/Seal/CPU Complete lifecycle; frame-resource
+and temporary render-target cleanup runs at CPU Complete, not when Main merely enqueues Present. UIManager shuts down after the Application
+GPU wait and before AssetSystem/GraphicsContext teardown. This path is opt-in and does not change normal Editor or Player startup.
 
 `ApplicationInitContext::_ui_only_capture_directory` optionally starts a one-frame PNG sequence against the main window
 backbuffer after UIRenderer records UI-only commands. The service warms up for 60 application frames, or 120 when the
@@ -114,7 +127,7 @@ AutomationPipeServer or Scene/RenderPipeline services.
 3. 谁 tick 它？
 4. shutdown 前需要 drain 什么？
 5. 是否需要 main thread？
-6. 是否依赖 GraphicsContext/Scene/ResourceMgr？
+6. 是否依赖 GraphicsContext/Scene/AssetSystem？
 7. Editor 和 Player 是否都需要？
 
 ## Deterministic gameplay run
@@ -199,7 +212,7 @@ Play → Stop → Play 之后跳跃（按钮 rising edge）失效，而连续值
 ```text
 Core::ThreadPool
 JobSystem
-ResourceSystem
+AssetSystem
 ScriptSystem
 Physics3DRuntime
 SceneMgr
@@ -225,20 +238,20 @@ Drain
 Shutdown
 ```
 
-ResourceMgr owns Catalog (`AssetDatabase`), Storage, Registry and its concrete Engine `AssetEditor`. Registry is the sole registered-current cache;
+AssetSystem owns Catalog (`AssetDatabase`), Storage, Registry and its concrete Engine `AssetEditor`. Registry is the sole registered-current cache;
 there are no Asset payload adapters or parallel global/subasset owning pools. Catalog owns persistent metadata/edit state; Storage owns roots/DDC/locators.
 Explicit init/project-mount configuration supplies paths. Unmount drains the owner queue/watcher and removes only project-domain Catalog/Registry identities,
-retaining Engine/Editor domains. Runtime `LoadAsync` uses the ResourceMgr-owned AssetLoader with ThreadPool immutable preparation and owner integration/publication.
+retaining Engine/Editor domains. Runtime `LoadAsync` uses the AssetSystem-owned AssetLoader with ThreadPool immutable preparation and owner integration/publication.
 `AssetRef` pins registered canonical owner groups, while `Ref` snapshots retain concrete versions. BeginShutdown rejects new requests/pins and inactivates pin
 controls before worker drain; Scene/Editor/default owners release before Registry/graphics destruction. Late pin destructors touch only independent standard storage.
 Owner trim joins CPU render readers and clears current cache, while existing RHI fence retirement independently protects submitted native backing.
 See [asset-system.md](asset-system.md) for the current candidate/session/group-commit contracts; validation status remains in ExecPlan.
 
-In graphical base initialization, EngineRuntime creates GraphicsContext, initializes ResourceMgr metadata, then constructs and initializes its `RenderDefaults`.
+In graphical base initialization, EngineRuntime creates GraphicsContext, initializes AssetSystem metadata, then constructs and initializes its `RenderDefaults`.
 Defaults serially load the existing builtin shader/mesh assets and own generated textures/materials/fullscreen geometry/Font. Project services, Gizmo and UI
 consumers initialize afterwards; UIManager receives the default Font through its existing setter. CPU-only base initialization does not create RenderDefaults.
 Full shutdown stops/drains resources/jobs/GPU, shuts down project services (including scenes, scripts, Gizmo, GameUI, UI and audio), then releases remaining
-UIManager state. It destroys RenderDefaults before clearing ResourceMgr's Registry and before graphics teardown, so generated defaults release while their
+UIManager state. It destroys RenderDefaults before clearing AssetSystem's Registry and before graphics teardown, so generated defaults release while their
 asset handles and graphics services still exist. JobSystem/ThreadPool and Allocator outlive these resource owners. Project unmount does not destroy defaults.
 GraphicsContext PSO-cache paths and window icon root still come from explicit startup configuration before Storage exists.
 
@@ -428,9 +441,9 @@ handled C++ exceptions run EditorApp::Finalize before Application/EngineRuntime 
 retried after partial teardown failure. Partial initialization and fatal native exceptions remain separate failure paths.
 
 When `Editor.exe` starts in UI-only launcher mode (`_require_project=false`, `_ui_only=true`), `Application` keeps base
-`GraphicsContext`, `ResourceMgr` (Engine/Editor domains), `JobSystem`, `InputSystem`, and `UI::UIManager`
+`GraphicsContext`, `AssetSystem` (Engine/Editor domains), `JobSystem`, `InputSystem`, and `UI::UIManager`
 (`_ui_only_manager_owned`) alive across project load failures. Launcher handoff mounts the project via
-`ResourceMgr::MountProject` / `UnmountProject` and starts/stops per-project runtime subsystems through
+`AssetSystem::MountProject` / `UnmountProject` and starts/stops per-project runtime subsystems through
 `EngineRuntime::InitializeProjectServices` / `ShutdownProjectServices` (skipping `UIManager` re-init/teardown when
 launcher-owned) plus `Application::CreateAndPushImGuiLayerForHandoff` / `DestroyImGuiLayerForRollback`. While `_ui_only_mode`
 is true, `Application::RenderEditor()` skips ImGui frame recording even if `ImGUILayer` has been constructed during an
@@ -476,13 +489,13 @@ ImageCaptureService::ReleaseSession requests retirement of either file or memory
 terminal state, no in-flight readbacks and ready encoding futures. VFX capture owners copy final metadata before release; read APIs use only
 their bounded retained manifest and internally generated artifact paths. ReleaseMemorySession keeps its memory-sink-only compatibility behavior.
 
-AnimationClipLibrary was removed by asset-system convergence. ResourceMgr still drains work before releasing runtime/Registry owners and allocator teardown;
+AnimationClipLibrary was removed by asset-system convergence. AssetSystem still drains work before releasing runtime/Registry owners and allocator teardown;
 there is no legacy static Clip owning cache to clear or preserve.
 
 
 ## Scene documents and runtime owners
 
-ResourceMgr/Registry own published SceneAssetDocument versions, not active ECS Scene instances. SceneMgr owns editing, Play and temporary instances and
+AssetSystem/Registry own published SceneAssetDocument versions, not active ECS Scene instances. SceneMgr owns editing, Play and temporary instances and
 retains the appropriate document identity pin/snapshot for opened assets. Open prepares and validates a complete replacement before changing mode/active Scene;
 load failure preserves the previous scene and Play/Simulate state. Play clones its editing snapshot with independent runtime systems and GPU caches, and Ref
 retirement retains the previous instance through the existing render recording join. ShutdownScenes clears worlds/scripts and owned prepared resource bundles

@@ -494,6 +494,12 @@ Shadow-patched Scene constants and area-light buffers are separate per Scene/Vie
 View identity combines Scene identity, Camera RuntimeId, purpose and cubemap face. Output, culling and feature history owners use that identity or validate it
 alongside camera-local storage. Graph handles are invalidated at Graph end; histories retain actual owned resources, never handles from another Graph.
 
+Gizmo world/screen lines and texture quads use dynamic CPU-visible vertex buffers with vertex bindless SRVs disabled: their shaders consume input-assembler
+attributes. Gizmo owns geometry groups indexed by the active FrameResource slot and by Submit order within the frame. NewFrame waits for the slot fence and
+releases completed native readers before reuse; each Submit in one frame takes a separate group, preserving snapshots from earlier Views. Frame identity comes
+from RenderPassContext. Texture quad buffers are created lazily. SetData retains its ordinary ownership/capacity checks and copy-on-write fallback; this does not
+authorize overwriting live geometry or bypassing actual GPU fences. Mesh/instanced-mesh buffers and texture SRVs retain their existing paths.
+
 Global Shader/ComputeShader bindings remain sequential recording state. Renderer explicitly rebinds Scene/View buffers before each View; commands capture bindings
 at dispatch/draw recording. This does not authorize parallel scene recording or deferred requests borrowing stack Cameras; Pipeline owns capture scheduling.
 
@@ -820,6 +826,18 @@ Debug authoring provides medium selection/extinction, transformed volume bounds 
 prefab property overrides/revert and native volume DDS capture. GPU timings include `VolumetricFog_LocalLights` separately from total injection.
 
 ## MotionVector deformation and variant contracts
+
+SceneDrawSubmission exposes the existing queued draw producer/emitter from DrawSubmission.cpp to Engine and Editor passes.
+GBuffer and opaque DynamicMotion use state-compatible instancing with the existing primitive indirection table. PickBuffer uses
+kSubmissionOrder and merges only adjacent compatible opaque draws, preserving the original object order and depth-tie picking result.
+Transparent items carry PreserveOrder and cannot instance; DynamicMotion retains transparent depth ordering. Pick's fixed 64-slot geometry
+template cache borrows pointers only during the current queue recording and validates geometry ID, buffers, submesh and material.
+All indirection indices are uploaded before the first draw snapshot; subsequent uploads retain normal buffer-version/COW ownership and fence retirement.
+
+Shader caches MotionVector pass lookup including a missing pass and resets it during PreProcessShader. Material caches motion variant hashes
+per pass in two bounded slots for rigid and CPU_DEFORM layouts; active keyword hash changes invalidate a hit, and ConstructKeywords recreates
+the cache when shader metadata is rebuilt. Layout is inspected on each lookup. These caches are runtime state, use existing shader publication
+and material ownership boundaries, and add no serialized asset fields.
 
 MotionVector UV0 is TEXCOORD0; previous local positions are TEXCOORD1 (float3). Its alpha clip uses material alpha
 multiplied by sampled albedo alpha, matching GBuffer. The draw selects CPU_DEFORM from the vertex layout without

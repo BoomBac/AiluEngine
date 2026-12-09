@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CapturedTextureNativeValidation.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/Material.h"
 #include "Render/RenderDefaults.h"

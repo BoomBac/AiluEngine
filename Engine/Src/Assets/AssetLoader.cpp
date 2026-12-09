@@ -5,7 +5,7 @@
 #include "Assets/ScriptAsset.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TaskGroup.h"
 #include "Framework/Script/ScriptAssetValue.h"
 #include "Objects/Type.h"
@@ -17,6 +17,7 @@
 #include "Render/Shader.h"
 #include <Ext/rapidjson/inc/document.h>
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <map>
 #include <set>
@@ -47,6 +48,9 @@ namespace Ailu
             i32 _priority = 0;
             bool _running = false, _abandoned = false, _force_reimport = false, _payload_prepared = false, _defer_shader_compile = false;
             EAssetUpdateReason _reason = EAssetUpdateReason::kInitialLoad;
+            EAssetUpdateReason _load_reason = EAssetUpdateReason::kInitialLoad;
+            std::chrono::steady_clock::time_point _accepted_at;
+            std::optional<f64> _cancelled_duration_ms;
             std::set<u64> _waiters;
             std::set<Guid> _parents;
             Vector<AssetReference> _references;
@@ -66,7 +70,7 @@ namespace Ailu
             Ref<AssetPreparedData> _prepared;
             AssetReferenceExtraction _extracted;
         };
-        ResourceMgr &_system;
+        AssetSystem &_system;
         TaskGroup _tasks;
         std::map<Guid, Ref<Flight>> _flights;
         std::map<u64, Waiter> _waiters;
@@ -77,9 +81,17 @@ namespace Ailu
         AssetLoadDiagnostics _diagnostics;
         u64 _next_request_id = 0u, _next_sequence = 0u;
         bool _stopping = false, _pumping = false;
-        explicit Impl(ResourceMgr &system) : _system(system) {}
+        explicit Impl(AssetSystem &system) : _system(system) {}
 
-        Ref<Flight> Ensure(const AssetRecord &record, i32 priority)
+        void StartAttempt(const Ref<Flight> &flight, EAssetUpdateReason reason)
+        {
+            flight->_accepted_at = std::chrono::steady_clock::now();
+            flight->_load_reason = reason;
+            flight->_cancelled_duration_ms.reset();
+            if (!_system._is_notifying)
+                _system._asset_registry.BeginLoadMetrics(flight->_handle, flight->_requested_revision, reason);
+        }
+        Ref<Flight> Ensure(const AssetRecord &record, i32 priority, EAssetUpdateReason reason = EAssetUpdateReason::kInitialLoad)
         {
             if (const auto found = _flights.find(record._guid); found != _flights.end())
             {
@@ -99,6 +111,7 @@ namespace Ailu
                     flight->_base_revision = flight->_handle.GetRevision();
                     flight->_requested_revision = _system._is_notifying ? 0u : _system._asset_registry.MarkUpdating(flight->_handle);
                     flight->_epoch = _system._storage.MountEpoch();
+                    StartAttempt(flight, reason);
                 }
                 return flight;
             }
@@ -111,13 +124,14 @@ namespace Ailu
             flight->_epoch = _system._storage.MountEpoch();
             flight->_priority = priority;
             flight->_sequence = ++_next_sequence;
+            StartAttempt(flight, reason);
             _flights.emplace(record._guid, flight);
             return flight;
         }
         bool HasDemand(const Flight &flight) const { return !flight._waiters.empty() || !flight._parents.empty(); }
         bool RequiresGraphics(const Type *type) const
         {
-            return ResourceMgr::IsTypeCompatible(Render::Texture::StaticType(), type) || ResourceMgr::IsTypeCompatible(Render::Mesh::StaticType(), type) ||
+            return AssetSystem::IsTypeCompatible(Render::Texture::StaticType(), type) || AssetSystem::IsTypeCompatible(Render::Mesh::StaticType(), type) ||
                    type == Render::Shader::StaticType() || type == Render::ComputeShader::StaticType() || type == Render::RayTracingShader::StaticType() ||
                    type == Render::Material::StaticType();
         }
@@ -139,18 +153,24 @@ namespace Ailu
             if (flight->_abandoned)
                 return;
             flight->_abandoned = true;
+            flight->_cancelled_duration_ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - flight->_accepted_at).count();
             flight->_in_flight_pin.Reset();
             ++flight->_generation;
             flight->_prepared.reset();
             flight->_candidate = {};
             if (!_system._is_notifying)
+            {
                 _system._asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
+                _system._asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, *flight->_cancelled_duration_ms);
+            }
             DropDependencies(flight);
         }
         void Finish(const Ref<Flight> &flight, String error = {})
         {
             if (!error.empty())
                 _system._asset_registry.MarkUpdateFailed(flight->_handle, error, flight->_requested_revision);
+            const auto duration_ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - flight->_accepted_at).count();
+            _system._asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, duration_ms);
             for (const auto id: flight->_waiters)
             {
                 const auto found = _waiters.find(id);
@@ -164,7 +184,7 @@ namespace Ailu
                     auto handle = _system._asset_registry.FindHandle(waiter._target);
                     waiter._status._object = handle.ResolveMutableSnapshot();
                     waiter._status._revision = handle.GetRevision();
-                    if (!waiter._status._object || !ResourceMgr::IsTypeCompatible(waiter._type, waiter._status._object->GetType()))
+                    if (!waiter._status._object || !AssetSystem::IsTypeCompatible(waiter._type, waiter._status._object->GetType()))
                     {
                         waiter._status._state = EAssetRequestState::kFailed;
                         waiter._status._error = "Published group has no compatible requested child";
@@ -225,7 +245,7 @@ namespace Ailu
                 const auto add_registered = [&](const String &uri, const char *origin, const Type *expected)
                 {
                     const auto record = _system._database.Find(uri);
-                    if (record && ResourceMgr::IsTypeCompatible(expected, record->_type))
+                    if (record && AssetSystem::IsTypeCompatible(expected, record->_type))
                     {
                         AssetReference reference;
                         reference._guid = record->_guid;
@@ -357,6 +377,13 @@ namespace Ailu
             flight->_record._dependencies.clear();
             for (const auto &[guid, kind]: merged)
                 flight->_record._dependencies.emplace_back(guid, kind);
+            flight->_record._dependency_origins.clear();
+            flight->_record._dependency_origins.reserve(references.size());
+            for (const auto &reference : references)
+            {
+                if (!reference._guid.IsEmpty() || !reference._uri.empty())
+                    flight->_record._dependency_origins.push_back({reference._guid, reference._uri, reference._dependency_type, reference._origin_field});
+            }
             flight->_record._dependency_state = EAssetDependencyState::kComplete;
             flight->_references = std::move(references);
         }
@@ -371,11 +398,16 @@ namespace Ailu
             for (auto &[guid, flight]: _flights)
             {
                 if (flight->_abandoned)
+                {
                     _system._asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
+                    if (flight->_cancelled_duration_ms)
+                        _system._asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, *flight->_cancelled_duration_ms);
+                }
                 else if (!flight->_requested_revision && !_stopping)
                 {
                     flight->_base_revision = flight->_handle.GetRevision();
                     flight->_requested_revision = _system._asset_registry.MarkUpdating(flight->_handle);
+                    _system._asset_registry.BeginLoadMetrics(flight->_handle, flight->_requested_revision, flight->_load_reason);
                     if (!flight->_requested_revision)
                         flight->_error = "Queued asset identity was invalidated before dispatch";
                 }
@@ -422,6 +454,8 @@ namespace Ailu
                 }
                 flight->_prepared = std::move(result._prepared);
                 flight->_payload_prepared = result._payload;
+                if (flight->_prepared)
+                    _system._asset_registry.RecordArtifactLookup(flight->_handle, flight->_requested_revision, flight->_prepared->_artifact_lookup);
                 if (!flight->_prepared)
                     flight->_error = "Handler produced no preparation result";
                 else if (!flight->_prepared->_error.empty())
@@ -838,10 +872,12 @@ namespace Ailu
                     }
                     ++_system._handler_load_count;
                     auto candidate = _system.FindAssetHandler(flight->_record._type)->Load(context);
+                    _system._asset_registry.RecordArtifactLookup(flight->_handle, flight->_requested_revision, candidate._artifact_lookup);
                     ++_diagnostics._integrate_count;
                     if (!candidate)
                         throw std::runtime_error(candidate._error.empty() ? "Asset integration returned no candidate" : candidate._error);
                     candidate._dependencies = flight->_record._dependencies;
+                    candidate._dependency_origins = flight->_record._dependency_origins;
                     candidate._dependency_state = EAssetDependencyState::kComplete;
                     flight->_candidate = std::move(candidate);
                     if (!Uploads(*flight).empty())
@@ -863,7 +899,7 @@ namespace Ailu
         }
     };
 
-    AssetLoader::AssetLoader(ResourceMgr &system) : _impl(std::make_unique<Impl>(system)) {}
+    AssetLoader::AssetLoader(AssetSystem &system) : _impl(std::make_unique<Impl>(system)) {}
     AssetLoader::~AssetLoader()
     {
         BeginShutdown();
@@ -889,7 +925,7 @@ namespace Ailu
         auto &state = *_impl;
         state._system.RequireOwner();
         const auto record = state._system._database.Find(guid);
-        if (state._stopping || state._system._is_shutting_down || !record || !type || !ResourceMgr::IsTypeCompatible(type, record->_type))
+        if (state._stopping || state._system._is_shutting_down || !record || !type || !AssetSystem::IsTypeCompatible(type, record->_type))
             return Reject(guid, "Asset request rejected: shutdown, missing identity or incompatible type", std::move(callback), auto_release);
         const auto owner = record->_sub_asset ? state._system._database.Find(record->_sub_asset->_owner_guid) : record;
         if (!owner)
@@ -925,7 +961,7 @@ namespace Ailu
         else
         {
             const auto existed = state._flights.contains(owner->_guid);
-            auto flight = state.Ensure(*owner, options._priority);
+            auto flight = state.Ensure(*owner, options._priority, reason);
             if (reload && existed)
             {
                 ++flight->_generation;
@@ -935,6 +971,7 @@ namespace Ailu
                 state.DropDependencies(flight);
                 flight->_requested_revision = state._system._is_notifying ? 0u : state._system._asset_registry.MarkUpdating(flight->_handle);
                 flight->_base_revision = flight->_handle.GetRevision();
+                state.StartAttempt(flight, reason);
             }
             flight->_force_reimport = force_reimport || flight->_force_reimport;
             flight->_defer_shader_compile = options._defer_shader_compile;
@@ -1087,6 +1124,8 @@ namespace Ailu
     AssetLoadDiagnostics AssetLoader::Diagnostics() const
     {
         _impl->_system.RequireOwner();
-        return _impl->_diagnostics;
+        auto diagnostics = _impl->_diagnostics;
+        diagnostics._in_flight_count = static_cast<u32>(_impl->_flights.size());
+        return diagnostics;
     }
 }// namespace Ailu

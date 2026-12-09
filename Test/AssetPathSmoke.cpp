@@ -1,4 +1,4 @@
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include <iostream>
 
 // UTF-8 URI identity, strict validation and native mount-resolution regression.
@@ -33,7 +33,7 @@ int main()
     String uri;
     Path native;
     AssetStorage storage;
-    ResourceMgrInitConfig config;
+    AssetSystemInitConfig config;
     config._engine_root = L"C:/AiluKeyBaseline/Engine/";
     config._editor_root = L"C:/AiluKeyBaseline/Editor/";
     config._cpu_only = true;
@@ -49,23 +49,23 @@ int main()
     {
         uri = "stale";
         native = L"stale";
-        if (ResourceMgr::TryNormalizeAssetUri(input, uri) || !uri.empty() ||
+        if (AssetSystem::TryNormalizeAssetUri(input, uri) || !uri.empty() ||
             storage.Resolve(input, native) || !native.empty())
         {
             std::cerr << "FAIL strict logical URI rejection\n";
             ++failures;
         }
     }
-    if (!ResourceMgr::TryNormalizeAssetUri("project://中文/日本語_😀/../item/", uri) ||
+    if (!AssetSystem::TryNormalizeAssetUri("project://中文/日本語_😀/../item/", uri) ||
         uri != "project://中文/item/")
         ++failures;
     for (size_t index = 0; index < std::size(kCases); ++index)
     {
         const auto &key_case = kCases[index];
-        const auto normalized = ResourceMgr::NormalizeAssetPath(key_case._input, key_case._default_domain);
+        const auto normalized = AssetSystem::NormalizeAssetPath(key_case._input, key_case._default_domain);
         if (normalized != key_case._expected ||
-            ResourceMgr::GetAssetPathDomain(normalized, key_case._default_domain) != key_case._expected_domain ||
-            ResourceMgr::NormalizeAssetPath(normalized, key_case._default_domain) != normalized)
+            AssetSystem::GetAssetPathDomain(normalized, key_case._default_domain) != key_case._expected_domain ||
+            AssetSystem::NormalizeAssetPath(normalized, key_case._default_domain) != normalized)
         {
             std::cerr << "FAIL URI case " << index << '\n';
             ++failures;
@@ -85,12 +85,12 @@ int main()
     const u64 initial_epoch = storage.MountEpoch();
     if (initial_epoch == 0u || !storage.Configure(config, storage_error) || storage.MountEpoch() != initial_epoch ||
         !storage.IsReadOnly(EAssetDomain::kEngine) || !storage.IsReadOnly(EAssetDomain::kEditor) || storage.Cache() != nullptr ||
-        ResourceMgr::TryGet() != nullptr)
+        AssetSystem::TryGet() != nullptr)
     {
         std::cerr << "FAIL pure storage configuration and unchanged mount epoch\n";
         ++failures;
     }
-    ResourceMgrProjectMountConfig mount;
+    AssetSystemProjectMountConfig mount;
     if (storage.MountProject(mount, storage_error) || storage_error.empty() || storage.MountEpoch() != initial_epoch)
     {
         std::cerr << "FAIL invalid mount preserves storage\n";
@@ -131,7 +131,7 @@ int main()
     config._read_only = true;
     if (!storage.Configure(config, storage_error) || storage.ManifestPath() != config._runtime_manifest_path ||
         storage.ResolvePath("engine://Shaders/default.hlsl") != config._engine_root / L"Shaders/default.hlsl" ||
-        storage.FindMount(EAssetDomain::kEditor) != nullptr || storage.Cache() != nullptr || ResourceMgr::TryGet() != nullptr)
+        storage.FindMount(EAssetDomain::kEditor) != nullptr || storage.Cache() != nullptr || AssetSystem::TryGet() != nullptr)
     {
         std::cerr << "FAIL source-independent strict package location\n";
         ++failures;

@@ -1,7 +1,7 @@
 #include "BuildPipeline/ShaderCook.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/GraphicsContext.h"
 #include "Render/ShaderArtifact.h"
@@ -52,7 +52,7 @@ int wmain(int argc, wchar_t **argv)
     int exit_code = 0;
     try
     {
-        Require(ResourceMgr::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "cook starts without project mounts or graphics");
+        Require(AssetSystem::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "cook starts without project mounts or graphics");
         const fs::path engine_root = root / L"Engine";
         const fs::path project_root = root / L"Project";
         const fs::path output_root = root / L"Cook/Data";
@@ -128,7 +128,7 @@ int wmain(int argc, wchar_t **argv)
                     "rejection comes from URI/root validation before shader compilation");
             ++rejected_count;
         }
-        Require(ResourceMgr::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "cook does not create project mounts or graphics");
+        Require(AssetSystem::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "cook does not create project mounts or graphics");
         std::cout << "ShaderCookUriSmoke PASS shaders=" << shaders.size() << " rejected=" << rejected_count << '\n';
     }
     catch (const std::exception &exception)

@@ -2,7 +2,7 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Script/ScriptSystem.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/ScriptAsset.h"
 #include "UI/Container.h"
@@ -106,7 +106,7 @@ namespace Ailu
             };
             drop_handler._on_drop = [assign_script_asset](const DragPayload &payload, f32, f32)
             {
-                const auto asset = ResourceMgr::Get().Database().Find(payload._asset_guid);
+                const auto asset = AssetSystem::Get().Database().Find(payload._asset_guid);
                 if (!asset || asset->_type != ScriptAsset::StaticType())
                     return;
                 assign_script_asset(asset->_guid);

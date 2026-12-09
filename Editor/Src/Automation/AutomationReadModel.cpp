@@ -1,7 +1,7 @@
 #include "Automation/AutomationReadModel.h"
 
 #include "Assets/ScriptAsset.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
@@ -772,7 +772,7 @@ namespace Ailu
                         }
                         if (!guid.IsValid())
                             return false;
-                        Ref<Render::Sprite> sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(guid);
+                        Ref<Render::Sprite> sprite = AssetSystem::Get().LoadSnapshot<Render::Sprite>(guid);
                         if (sprite == nullptr)
                             return false;
                         c.SetSprite(guid, sprite);
@@ -790,7 +790,7 @@ namespace Ailu
                         }
                         if (!guid.IsValid())
                             return false;
-                        Ref<Render::Material> material = ResourceMgr::Get().LoadSnapshot<Render::Material>(guid);
+                        Ref<Render::Material> material = AssetSystem::Get().LoadSnapshot<Render::Material>(guid);
                         if (material == nullptr)
                             return false;
                         c.SetMaterial(guid, material);
@@ -880,7 +880,7 @@ namespace Ailu
                             c._script_asset = Guid::EmptyGuid();
                             return true;
                         }
-                        if (!guid.IsValid() || ResourceMgr::Get().LoadSnapshot<ScriptAsset>(guid) == nullptr)
+                        if (!guid.IsValid() || AssetSystem::Get().LoadSnapshot<ScriptAsset>(guid) == nullptr)
                             return false;
                         c._script_asset = guid;
                         return true;

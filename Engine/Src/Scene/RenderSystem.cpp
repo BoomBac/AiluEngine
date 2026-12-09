@@ -11,7 +11,7 @@
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #endif
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
 #include "pch.h"
 #include <Render/Gizmo.h>
@@ -51,7 +51,7 @@ namespace Ailu
         Ailu::ECS::LightingSystem::LightingSystem() : _static_probe_projector(MakeRef<Render::SphericalHarmonicsProjector>())
         {
             _light_probe_debug_mat = MakeRef<Material>(
-                    ResourceMgr::Get().Get<Shader>("Shaders/hlsl/cubemap_debug.alasset"), "lightprobe_debug");
+                    AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/cubemap_debug.alasset").ResolveMutableSnapshot().get(), "lightprobe_debug");
             //TODO: 似乎存在额外的对齐原因导致读写大小不匹配，后续在看看
             //auto [probe_data, data_size] = FileManager::ReadFile(ResourceMgr::GetResSysPath("ScreenGrab/light_probe.data"));
             //LightProbeHeadInfo head;
@@ -352,7 +352,7 @@ namespace Ailu
             bake_data->_revision = NextProbeBakeRevision();
             auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
             const String asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", scene->GetEntityGuid(state->_group).ToString());
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             // Persist the independent bake before replacing current; a failed save preserves the previous asset and scene revision.
             const auto saved = resources.Authoring().CreateAndSave(asset_path, bake_data, true);
             if (!saved)
@@ -431,7 +431,7 @@ namespace Ailu
                     _static_probe_bake_index = 0u;
                     u64 previous_revision = 0u;
                     if (!group._baked_data.IsEmpty())
-                        if (const auto previous_data = ResourceMgr::Get().LoadSnapshot<Render::StaticDiffuseProbeData>(group._baked_data); previous_data != nullptr)
+                        if (const auto previous_data = AssetSystem::Get().LoadSnapshot<Render::StaticDiffuseProbeData>(group._baked_data); previous_data != nullptr)
                             previous_revision = previous_data->_revision;
                     _static_probe_bake_data = MakeRef<Render::StaticDiffuseProbeData>("StaticDiffuseProbeData");
                     _static_probe_bake_data->_revision = NextProbeBakeRevision(previous_revision);

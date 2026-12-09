@@ -7,7 +7,7 @@
 #include "Automation/EditorTestHarness.h"
 #include "EditorApp.h"
 #include "Framework/Common/JobSystem.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Project/ProjectManager.h"
 #include "Render/Camera.h"
@@ -262,7 +262,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             _project_b_file = _project_b_root / fs::path(_project_a_file).filename();
             Require(fs::is_regular_file(_project_b_file), "second lifecycle fixture project file was not copied");
 
-            ResourceMgr &resources = ResourceMgr::Get();
+            AssetSystem &resources = AssetSystem::Get();
             Require(resources.HasMountedDomain(EAssetDomain::kEngine), "Engine resources are not mounted before project handoff");
             Require(resources.HasMountedDomain(EAssetDomain::kProject), "first project asset domain is not mounted");
             AssetOperationResult registered = resources.Authoring().RegisterDocument(kFixtureVfxUri, VfxAsset::StaticType());
@@ -272,7 +272,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             {
                 const Ref<VfxAsset> asset = resources.LoadSnapshot<VfxAsset>(_asset_guid);
                 Require(asset != nullptr, "projection regression fixture asset did not load");
-                const auto handle = resources.GetAssetHandle<VfxAsset>(_asset_guid);
+                const auto handle = resources.GetHandle<VfxAsset>(_asset_guid);
                 VfxPreviewSettings settings;
                 settings._width = settings._height = 256u;
                 settings._camera_auto_fit = false;
@@ -305,7 +305,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
                         registry.Contains("vfx.capture_read") && registry.Contains("vfx.capture_cancel"),
                     "Editor Registry does not contain the production VFX preview/capture tools");
 
-            const auto &engine_root = ResourceMgr::EngineResRootPath();
+            const auto &engine_root = AssetSystem::EngineResRootPath();
             _report.emplace("engine_resource_root_before", AutomationValue(PathUtils::ToUtf8(engine_root)));
             _report.emplace("project_a_root", AutomationValue(PathUtils::ToUtf8(_project_a_root)));
             _report.emplace("project_b_root", AutomationValue(PathUtils::ToUtf8(_project_b_root)));
@@ -446,9 +446,9 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
 
         void MountProjectB()
         {
-            ResourceMgr &resources = ResourceMgr::Get();
+            AssetSystem &resources = AssetSystem::Get();
             Require(resources.HasMountedDomain(EAssetDomain::kEngine), "Engine asset mount disappeared during project switch");
-            const Path engine_root_before = ResourceMgr::EngineResRootPath();
+            const Path engine_root_before = AssetSystem::EngineResRootPath();
             const auto old_scene = SceneManagement::SceneMgr::Get().ActiveScene();
             if (old_scene != nullptr)
             {
@@ -465,7 +465,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             Render::Camera::sCurrent = nullptr;
             resources.Drain();
             resources.UnmountProject(_output_root / "cache-fallback");
-            ResourceMgrProjectMountConfig mount;
+            AssetSystemProjectMountConfig mount;
             const Project &project = ProjectManager::Get().CurrentProject();
             mount._project_root = project.RootDirectory();
             mount._project_asset_root = project.AssetDirectory();
@@ -475,7 +475,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             mount._fallback_cache_root = _output_root / "cache-fallback";
             mount._read_only = project.IsReadOnly();
             Require(resources.MountProject(mount) == 0, "could not mount project B while retaining engine/editor resource domains");
-            Require(ResourceMgr::EngineResRootPath() == engine_root_before && resources.HasMountedDomain(EAssetDomain::kEngine) &&
+            Require(AssetSystem::EngineResRootPath() == engine_root_before && resources.HasMountedDomain(EAssetDomain::kEngine) &&
                         resources.HasMountedDomain(EAssetDomain::kProject),
                     "project switch changed the engine resource root or failed to restore project mounting");
             const auto opened_scene = SceneManagement::SceneMgr::Get().OpenScene(kFixtureSceneUri);
@@ -490,7 +490,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
                     "project B did not load its own copy of the same fixture VFX identity");
             Record("project_b_scene_guid", AutomationValue(opened_scene->AssetGuid().ToString()));
             Record("project_b_scene_edit_revision", AutomationValue(opened_scene->EditRevision()));
-            Record("engine_resource_root_after", AutomationValue(PathUtils::ToUtf8(ResourceMgr::EngineResRootPath())));
+            Record("engine_resource_root_after", AutomationValue(PathUtils::ToUtf8(AssetSystem::EngineResRootPath())));
             Record("project_b_mounted", AutomationValue(true));
         }
 
@@ -619,10 +619,10 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             SceneManagement::SceneShutdownContext scene_shutdown;
             scene_shutdown._scripts = ScriptSystem::TryGet();
             SceneManagement::SceneMgr::Get().ShutdownScenes(scene_shutdown);
-            ResourceMgr::Get().Drain();
-            ResourceMgr::Get().UnmountProject(_output_root / "cache-fallback");
+            AssetSystem::Get().Drain();
+            AssetSystem::Get().UnmountProject(_output_root / "cache-fallback");
             Require(ProjectManager::Get().OpenProject(_project_b_file.wstring()), "could not leave Editor on the final private project after close smoke");
-            ResourceMgrProjectMountConfig mount;
+            AssetSystemProjectMountConfig mount;
             const Project &project = ProjectManager::Get().CurrentProject();
             mount._project_root = project.RootDirectory();
             mount._project_asset_root = project.AssetDirectory();
@@ -631,7 +631,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             mount._cache_root = project.LibraryDirectory();
             mount._fallback_cache_root = _output_root / "cache-fallback";
             mount._read_only = project.IsReadOnly();
-            Require(ResourceMgr::Get().MountProject(mount) == 0, "could not restore project B after final root-close probe");
+            Require(AssetSystem::Get().MountProject(mount) == 0, "could not restore project B after final root-close probe");
             Require(SceneManagement::SceneMgr::Get().OpenScene(kFixtureSceneUri) != nullptr,
                     "could not restore a private project scene after the shutdown probe");
             SceneManagement::SceneMgr::Get().Tick(0.0f);
@@ -745,12 +745,12 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
             try
             {
                 WaitForGpuAndJobs();
-                if (ResourceMgr::TryGet() != nullptr && ResourceMgr::Get().HasMountedDomain(EAssetDomain::kProject))
-                    ResourceMgr::Get().UnmountProject(_output_root / "cache-fallback");
+                if (AssetSystem::TryGet() != nullptr && AssetSystem::Get().HasMountedDomain(EAssetDomain::kProject))
+                    AssetSystem::Get().UnmountProject(_output_root / "cache-fallback");
                 if (!ProjectManager::Get().HasOpenedProject())
                 {
                     Require(ProjectManager::Get().OpenProject(_project_b_file.wstring()), "failed to restore a private project after lifecycle failure");
-                    ResourceMgrProjectMountConfig mount;
+                    AssetSystemProjectMountConfig mount;
                     const Project &project = ProjectManager::Get().CurrentProject();
                     mount._project_root = project.RootDirectory();
                     mount._project_asset_root = project.AssetDirectory();
@@ -759,7 +759,7 @@ namespace Ailu::Tests::VfxPreviewLifecycleSmoke
                     mount._cache_root = project.LibraryDirectory();
                     mount._fallback_cache_root = _output_root / "cache-fallback";
                     mount._read_only = project.IsReadOnly();
-                    ResourceMgr::Get().MountProject(mount);
+                    AssetSystem::Get().MountProject(mount);
                     SceneManagement::SceneMgr::Get().OpenScene(kFixtureSceneUri);
                 }
             }

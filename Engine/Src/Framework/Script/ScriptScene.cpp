@@ -1,7 +1,7 @@
 #include "Framework/Script/ScriptScene.h"
 
 #include "Assets/PrefabAsset.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
@@ -55,8 +55,8 @@ namespace Ailu
         if (!IsValid() || prefab._guid.IsEmpty())
             return {};
 
-        ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(prefab._guid);
-        const Ref<PrefabAssetDocument> prefab_asset = ResourceMgr::Get().GetRef<PrefabAssetDocument>(prefab._guid);
+        AssetSystem::Get().LoadSnapshot<PrefabAssetDocument>(prefab._guid);
+        const Ref<PrefabAssetDocument> prefab_asset = AssetSystem::Get().GetHandle<PrefabAssetDocument>(prefab._guid).ResolveMutableSnapshot();
         if (prefab_asset == nullptr)
             return {};
 

@@ -4,7 +4,7 @@
 #include "Render/AssetPreviewMaterial.h"
 
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Shader.h"
 
@@ -20,8 +20,8 @@ namespace Ailu::Editor
             return nullptr;
 
         //标准 Lit 切到 forwardlit；自定义 shader 保留原 shader，并使用其提供的 per-object 预览变体。
-        auto forward_lit_shader = ResourceMgr::Get().Get<Render::Shader>("Shaders/hlsl/forwardlit.alasset");
-        if (!source_material->IsStandardLit() && source_material->GetShader() != forward_lit_shader)
+        const auto forward_lit_shader = AssetSystem::Get().GetHandle<Render::Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot();
+        if (!source_material->IsStandardLit() && source_material->GetShader() != forward_lit_shader.get())
         {
             const auto *shader = source_material->GetShader();
             if (shader != nullptr && shader->PassCount() > 0 && shader->IsKeywordValid(0, kPerObjectCBKeyword))
@@ -34,7 +34,7 @@ namespace Ailu::Editor
             return nullptr;
         }
 
-        preview_material->SetActiveShader(forward_lit_shader);
+        preview_material->SetActiveShader(forward_lit_shader.get());
         preview_material->EnableKeyword(kPerObjectCBKeyword);
         preview_material->SetCullMode(source_material->GetCullMode());
         return preview_material;

@@ -1,6 +1,6 @@
 #include "Render/Features/ToneMappingPass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -10,7 +10,7 @@ namespace Ailu::Render
 {
     ToneMappingPass::ToneMappingPass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/PostProcess/tone_mapping.alasset");
+        _shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/PostProcess/tone_mapping.alasset");
         const auto shader_snapshot = _shader.Get();
         if (_shader != nullptr)
             shader_snapshot->Compile();

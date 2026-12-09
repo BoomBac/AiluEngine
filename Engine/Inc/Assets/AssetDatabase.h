@@ -28,6 +28,7 @@ namespace Ailu
         EAssetDomain _domain = EAssetDomain::kProject;
         String _source_reference;
         Vector<AssetDependency> _dependencies;
+        Vector<AssetDependencyOrigin> _dependency_origins;
         EAssetDependencyState _dependency_state = EAssetDependencyState::kUnknown;
         String _dependency_error;
         std::optional<SubAssetLocation> _sub_asset;
@@ -56,6 +57,7 @@ namespace Ailu
     {
         EAssetDependencyState _state = EAssetDependencyState::kUnknown;
         Vector<AssetDependency> _dependencies;
+        Vector<AssetDependencyOrigin> _origins;
         String _error;
     };
 
@@ -86,6 +88,7 @@ namespace Ailu
         [[nodiscard]] Vector<AssetDependency> GetDependents(const Guid &guid) const;
         [[nodiscard]] std::optional<AssetEditState> GetEditState(const Guid &guid) const;
         [[nodiscard]] u64 Size() const;
+        [[nodiscard]] u64 Revision() const { CheckOwner(); return _revision; }
         [[nodiscard]] bool IsOwnerThread() const noexcept;
 
         AssetDatabaseResult Register(AssetRecord record);
@@ -93,23 +96,26 @@ namespace Ailu
         AssetDatabaseResult Unregister(const Guid &guid);
         AssetDatabaseResult RegisterAlias(const Guid &alias, const Guid &canonical, const Guid &owner_guid, const Type *type);
         AssetDatabaseResult RemoveAlias(const Guid &alias);
-        AssetDatabaseResult SetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error = {});
+        AssetDatabaseResult SetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state,
+                                            String error = {}, Vector<AssetDependencyOrigin> origins = {});
         AssetDatabaseResult SetEditState(const Guid &guid, AssetEditState state);
         void Clear();
 
     private:
-        friend class ResourceMgr;
+        friend class AssetSystem;
         friend class AssetEditor;
         void CheckOwner() const;
         Guid ResolveAlias(const Guid &guid) const;
         AssetDatabaseResult Validate(AssetRecord &record, bool updating) const;
         bool NormalizeDependencies(Vector<AssetDependency> &dependencies) const;
+        bool NormalizeDependencyOrigins(Vector<AssetDependencyOrigin> &origins) const;
         void RemoveOutgoingDependencies(const Guid &guid);
         void AddOutgoingDependencies(const AssetRecord &record);
         void RemoveRecord(const Guid &guid);
         const String &RecordUri(const AssetRecord &record) const;
 
         std::thread::id _owner_thread;
+        u64 _revision = 0u;
         std::map<Guid, AssetRecord> _records;
         std::map<String, Guid> _uri_to_guid;
         std::map<Guid, Guid> _aliases;

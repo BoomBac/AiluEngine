@@ -1,6 +1,6 @@
 #include "Render/Vfx/VfxRenderPass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Math/TransformMath.h"
 #include "Render/Buffer.h"
 #include "Render/Camera.h"
@@ -209,7 +209,7 @@ namespace Ailu::Render
     VfxRenderPass::VfxRenderPass() : RenderPass("VfxRenderPass")
     {
         _event = static_cast<ERenderPassEvent>(kVfxPassOrder);
-        AssetRef<Shader> shader_ref = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/vfx_particle.alasset");
+        AssetRef<Shader> shader_ref = AssetSystem::Get().Load<Shader>("Shaders/hlsl/vfx_particle.alasset");
         _default_shader = shader_ref.Get();
         if (_default_shader != nullptr && _default_shader->Compile())
         {

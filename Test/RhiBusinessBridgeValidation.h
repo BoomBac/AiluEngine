@@ -3,7 +3,8 @@
 #include "RhiBindingRasterValidation.h"
 #include "MaterialCaptureValidation.h"
 #include "BindingReplayValidation.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "RHI/Device.h"
 #include "RHI/DX12/D3DShader.h"
 #include "Render/Material.h"
@@ -179,7 +180,7 @@ RWStructuredBuffer<float4> _BridgeOutput : register(u1);
             return shader;
         };
         auto old_shader = make_shader("BusinessOld.hlsl", "1,0,0,1");
-        auto &registry = ResourceMgr::Get().GetMutableAssetRegistry();
+        auto &registry = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
         const auto shader_guid = Guid::Generate();
         const auto shader_handle = registry.GetOrCreateHandle<Shader>(shader_guid);
         check(registry.Publish(shader_handle, old_shader, {}), "RG-07 old real Shader revision publishes");

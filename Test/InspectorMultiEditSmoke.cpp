@@ -14,7 +14,7 @@
 #include "Physics/2D/Physics2DComponents.h"
 #include "Render/Material.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
 #include "Render/LightTransport/CpuTransportSceneAccess.h"
 #include "Scene/TransformSystem.h"

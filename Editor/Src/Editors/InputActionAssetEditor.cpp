@@ -5,7 +5,7 @@
 #include "Dock/DockManager.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Input/InputTypes.h"
 #include "UI/Basic.h"

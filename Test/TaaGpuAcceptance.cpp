@@ -1,3 +1,4 @@
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/Features/TemporalAA.h"
@@ -468,7 +469,7 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
     raytrace->_accumulation_mode = EPathTracerAccumulationMode::kDisabled;
     camera._anti_aliasing = EAntiAliasing::kNone;
     camera._is_scene_camera = true;
-    const auto grid_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/plane_grid.alasset");
+    const auto grid_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/plane_grid.alasset");
     if (!grid_shader)
         return false;
     const auto defaults = Application::Get().GetRenderDefaults();
@@ -483,11 +484,12 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
     volume._probe_count = raster_only_diagnostic ? Vector3UInt(1u, 1u, 1u) : Vector3UInt(2u, 2u, 2u);
     volume._draw_probes = false;
     scene.AddObject(CreateTaaSceneMesh(true), Material::CreateStandard("Feature policy opaque"));
-    auto transparent = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset"), "Feature policy transparent");
+    auto transparent = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot(),
+                                         "Feature policy transparent");
     transparent->SetCullMode(ECullMode::kNone);
     scene.AddObject(CreateTaaSceneMesh(false), transparent);
 
-    auto &assets = ResourceMgr::Get().GetMutableAssetRegistry();
+    auto &assets = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
     auto texture = Texture2D::Create(8u, 8u, ETextureFormat::kRGBA32);
     Vector<u8> pixels(8u * 8u * 4u, 255u);
     texture->SetPixelData(pixels.data(), 0u, 0u);

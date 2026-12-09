@@ -2,6 +2,10 @@
 
 > 前置：M5 PASS。A 阶段独立交付，不提前实现 Entity Streaming。完成后才允许 M7。
 
+> 2026-12-08 最新授权：用户明确放行 M6，进入 M7 实现。状态为 USER RELEASED WITH GAPS，不将未通过项改写为 PASS。
+> 原 M6 验证记录和 GBV device hung 问题保留；M7 仍只运行必要后台测试，禁止前台测试。
+> B1 Light/Dark 原生输入、真实 GPU retirement 与完整交付回归若未运行，必须保持未验收，不能据此声明 A PHASE PASSED。
+
 ## Purpose / Scope / Non-goals
 
 清除旧接口/适配，建立可观测且可自动化验收的 AssetSystem。复用现有 Editor UI/Automation/Memory Debug；不做新的性能分析器框架、图编辑器、全量重写 UI。
@@ -75,3 +79,27 @@ Bark_Normal       Evictable   0         ...           2      ...
 ## Outcomes / Next
 
 A 阶段完成后可以停在此处。若继续 M7，不能把资产系统尚未通过的驱逐/并发/Scene 缺陷转交 Streaming 层兜底。
+
+## Current implementation — 2026-12-08
+
+- 在 current master `058eebf9` 及原有 WIP 上实施，不覆盖原有修改；原始文件与本轮类型迁移前快照保存在
+  `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M6_20261208_01/`。
+- 唯一 facade 已迁为 `AssetSystem`，EngineRuntime 仍持有同一实例；旧 header/implementation 文件和 ResourceSystem 别名退出。
+  Engine/Editor/Player/Plugins/Test 的旧 GetRef/raw Get/LoadAssetRef/GetAssetHandle 调用已迁移为显式 Handle/Ref 或 Load。
+- 移除公共 mutable Registry accessor；生产订阅经 facade，故障注入测试经 Test-only friend。Registry current 仍是唯一当前版本 cache。
+- 一个 AssetDiagnosticSnapshot 供 Agent 与 Memory Insights Assets tab 复用；metadata 查询无 IO/load/pin/GPU API。
+  显式 payload capture 保留原 CPU-reader join 与 RHI retirement 边界；逐资产加载原因、端到端尝试耗时及真实 Asset DDC 查询计数已接入。
+  没有实际 DDC 查询时仍显示 unavailable；子资产共享 canonical owner 统计，驱逐保留、注销重置。
+- Agent load/await/release 有 caller/session/request ownership、有界数量、ExplicitKeep pin、timeout/TTL/project shutdown cleanup。
+  面板只保留值快照和 GUID；Retry 有界 ticket 在完成/关闭时释放，Trim 沿用 pin/dirty 保护。
+- 依赖字段来源保存在 Catalog 的 transient value metadata 中，保留同目标的多个字段、类型及未解析 URI；注册、加载和 Authoring 保存同步更新，
+  alias 规范化与既有边一致。Agent inspect 和 Assets 详情只读取现有 metadata，不为补来源读取文档或加载 payload；尚未发现的来源保持 unknown。
+- 显式重导入统一为 AssetEditor::Reimport；Editor 和 Automation 共用该入口，再进入原有强制 source import 的统一 loader。
+  AssetSystem 不再公开 ReimportAsset，失败仍保留最后发布版本及其 exact readers。
+- 当前验证状态、失败及复现命令维护于 m6-validation.md；未获得前台 UI/真实 GPU/完整交付回归证据时保持 M6 IN PROGRESS，不声明 A PHASE PASSED。
+
+## Resume Protocol
+
+读取 README.md、progress.md、本文件及 m6-validation.md，核对当前 HEAD/status 与最新 F-root 证据。
+先处理当前实际失败，不重跑历史大套件或覆盖旧证据；只有源码修复/具体失败才追加必要编译和后台回归。
+用户当前禁止前台测试；B1 Light/Dark 与未运行的 GPU/Player 交付门槛不得记为 PASS。M6 独立通过前不进入 M7。

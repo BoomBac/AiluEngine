@@ -59,7 +59,10 @@ namespace Ailu
         if (!slot || _residency_stopping)
             return {};
         if (!slot->_residency)
+        {
             slot->_residency = std::make_shared<AssetResidencyControl>();
+            slot->_residency->_residency_epoch = _residency_epoch;
+        }
         if (!slot->_residency->_active.load(std::memory_order_acquire))
             return {};
         return AssetResidencyPin(slot->_residency, reason);
@@ -188,6 +191,7 @@ namespace Ailu
             {
                 ++_batch_revision;
                 _lifetime->_publication_epoch.fetch_add(1u, std::memory_order_release);
+                _residency_epoch->fetch_add(1u, std::memory_order_release);
             }
             result._success = true;
         }
@@ -291,6 +295,50 @@ namespace Ailu
         const auto *slot = TryGetSlotLocked(handle);
         return slot == nullptr ? AssetRegistryReadState{} : static_cast<const AssetRegistryReadState &>(*slot);
     }
+    AssetLoadMetrics AssetRegistry::GetLoadMetrics(const AssetHandleBase &handle) const
+    {
+        std::lock_guard lock(_lifetime->_read_gate);
+        const auto *slot = TryGetSlotLocked(handle);
+        return slot ? slot->_load_metrics : AssetLoadMetrics{};
+    }
+    void AssetRegistry::BeginLoadMetrics(const AssetHandleBase &handle, u64 requested_revision, EAssetUpdateReason reason)
+    {
+        RequireOwner();
+        if (_notifying)
+            throw std::logic_error("Asset load metrics require an owner stable point");
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(handle);
+        if (!slot || requested_revision == 0u || requested_revision != slot->_requested_revision)
+            return;
+        slot->_load_metrics._last_load_reason = reason;
+        slot->_load_metrics._last_load_duration_ms.reset();
+    }
+    void AssetRegistry::FinishLoadMetrics(const AssetHandleBase &handle, u64 requested_revision, f64 duration_ms)
+    {
+        RequireOwner();
+        if (_notifying)
+            throw std::logic_error("Asset load metrics require an owner stable point");
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(handle);
+        if (!slot || requested_revision == 0u || requested_revision != slot->_requested_revision)
+            return;
+        slot->_load_metrics._last_load_duration_ms = duration_ms;
+    }
+    void AssetRegistry::RecordArtifactLookup(const AssetHandleBase &handle, u64 requested_revision, EAssetArtifactLookupResult result)
+    {
+        if (result == EAssetArtifactLookupResult::kNotAttempted)
+            return;
+        RequireOwner();
+        if (_notifying)
+            throw std::logic_error("Asset load metrics require an owner stable point");
+        std::lock_guard lock(_lifetime->_read_gate);
+        auto *slot = TryGetSlotLocked(handle);
+        if (!slot || requested_revision == 0u || requested_revision != slot->_requested_revision)
+            return;
+        auto &metrics = slot->_load_metrics;
+        metrics._artifact_hit_count = metrics._artifact_hit_count.value_or(0u) + (result == EAssetArtifactLookupResult::kHit ? 1u : 0u);
+        metrics._artifact_miss_count = metrics._artifact_miss_count.value_or(0u) + (result == EAssetArtifactLookupResult::kMiss ? 1u : 0u);
+    }
     Vector<AssetResolvedSnapshot> AssetRegistry::ResolveGroup(std::span<const AssetHandleBase> handles) const
     {
         Vector<AssetResolvedSnapshot> result;
@@ -367,6 +415,7 @@ namespace Ailu
             return 0u;
         }
         slot->_state = slot->_current ? EAssetLoadState::kReloading : EAssetLoadState::kQueued;
+        _residency_epoch->fetch_add(1u, std::memory_order_release);
         return ++slot->_requested_revision;
     }
     void AssetRegistry::MarkLoading(const AssetHandleBase &handle, u64 requested_revision)
@@ -385,6 +434,7 @@ namespace Ailu
         if (slot->_state == EAssetLoadState::kQueued)
         {
             slot->_state = EAssetLoadState::kLoading;
+            _residency_epoch->fetch_add(1u, std::memory_order_release);
         }
     }
     void AssetRegistry::MarkLoadCancelled(const AssetHandleBase &handle, u64 requested_revision)
@@ -401,6 +451,7 @@ namespace Ailu
             return;
         }
         slot->_state = slot->_current ? EAssetLoadState::kReady : EAssetLoadState::kUnloaded;
+        _residency_epoch->fetch_add(1u, std::memory_order_release);
     }
     void AssetRegistry::MarkSourceChanged(const AssetHandleBase &handle)
     {
@@ -419,6 +470,7 @@ namespace Ailu
         slot->_state = slot->_current ? EAssetLoadState::kReady : EAssetLoadState::kUnloaded;
         slot->_last_update_failed = false;
         slot->_last_error.clear();
+        _residency_epoch->fetch_add(1u, std::memory_order_release);
     }
     void AssetRegistry::MarkUpdateFailed(const AssetHandleBase &handle, String error, u64 requested_revision)
     {
@@ -436,6 +488,7 @@ namespace Ailu
         slot->_last_update_failed = true;
         slot->_last_error = std::move(error);
         slot->_state = slot->_current ? EAssetLoadState::kReady : EAssetLoadState::kFailed;
+        _residency_epoch->fetch_add(1u, std::memory_order_release);
     }
     void AssetRegistry::SetDependencies(const AssetHandleBase &handle, const Vector<AssetDependency> &dependencies)
     {
@@ -813,6 +866,7 @@ namespace Ailu
             _operation_counts = operations;
             if (!entries.empty() || removed_count != 0u)
                 _lifetime->_publication_epoch.fetch_add(1u, std::memory_order_release);
+            _residency_epoch->fetch_add(1u, std::memory_order_release);
             result._success = true;
         }
         // Old slot refs, metadata and uninstalled candidates are destroyed after releasing the read gate.
@@ -1014,6 +1068,7 @@ namespace Ailu
             _published_group_listeners.swap(groups);
             _operation_counts = operations;
             _lifetime->_publication_epoch.fetch_add(1u, std::memory_order_release);
+            _residency_epoch->fetch_add(1u, std::memory_order_release);
         }
     }
     void AssetRegistry::Stop()
@@ -1031,6 +1086,7 @@ namespace Ailu
             }
             _lifetime->_owner = nullptr;
             _lifetime->_publication_epoch.fetch_add(1u, std::memory_order_release);
+            _residency_epoch->fetch_add(1u, std::memory_order_release);
         }
         // Every synchronized read now exits before accessing storage. Owner shutdown already drained writers.
         // Clearing directly after invalidation requires no retirement allocations in the destructor.

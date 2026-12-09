@@ -6,7 +6,7 @@
 #include "UI/Widget.h"
 #include "UI/Menu.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Input.h"
 
 #include "Platform/Clipboard.h"
@@ -2022,7 +2022,7 @@ namespace Ailu
                 return;
             const auto snapshot = tex ? std::dynamic_pointer_cast<Render::Texture>(tex->SharedFromThis()) : nullptr;
             AssetResidencyPin pin;
-            if (auto *resources = ResourceMgr::TryGet(); resources && snapshot)
+            if (auto *resources = AssetSystem::TryGet(); resources && snapshot)
                 pin = resources->PinAsset(resources->GetAssetGuid(snapshot.get()));
             _texture_snapshot = snapshot;
             _texture_pin = std::move(pin);
@@ -2045,8 +2045,8 @@ namespace Ailu
             if (!_texture_guid.empty())
             {
                 const Guid guid(_texture_guid);
-                auto &resources = ResourceMgr::Get();
-                Ref<Texture2D> texture = guid.IsEmpty() ? nullptr : resources.GetRef<Texture2D>(guid);
+                auto &resources = AssetSystem::Get();
+                Ref<Texture2D> texture = guid.IsEmpty() ? nullptr : resources.GetHandle<Texture2D>(guid).ResolveMutableSnapshot();
                 // Asset integration plans this as Required; direct authoring deserialization may still load on the owner.
                 if (!texture && !guid.IsEmpty())
                     texture = resources.LoadSnapshot<Texture2D>(guid);
@@ -2112,9 +2112,9 @@ namespace Ailu
             brush._texture = nullptr;
             if (brush._type == EUIBrushType::kColor || brush._type == EUIBrushType::kNone || brush._texture_guid.empty())
                 return;
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const Guid guid(brush._texture_guid);
-            texture_ref = resources.GetRef<Render::Texture2D>(guid);
+            texture_ref = resources.GetHandle<Render::Texture2D>(guid).ResolveMutableSnapshot();
             // Widget integration receives prepared dependencies; dynamic brush setters retain their normal owner load.
             if (!texture_ref)
                 texture_ref = resources.LoadSnapshot<Render::Texture2D>(guid);

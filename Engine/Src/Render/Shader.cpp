@@ -3,7 +3,7 @@
 #include "Render/ShaderArtifactCache.h"
 
 #include "Framework/Common/Hash.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Common/SystemInfo.h"
@@ -276,7 +276,7 @@ namespace Ailu::Render
             case RendererAPI::ERenderAPI::kDirectX12:
             {
                 auto shader = PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DShader(sys_path, nullptr,
-                    RHI::DX12::GetEngineShaderIncludePaths(ResourceMgr::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri))));
+                    RHI::DX12::GetEngineShaderIncludePaths(AssetSystem::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri))));
                 // Constructor-time compilation has no registry owner yet. Queue only after full construction/publication.
                 for (u16 pass_index = 0u; pass_index < shader->_variant_state.size(); ++pass_index)
                 {
@@ -644,6 +644,13 @@ namespace Ailu::Render
         return _shadow_caster_pass_index;
     }
 
+    i16 Shader::MotionVectorPassIndex()
+    {
+        if (_motion_vector_pass_index == -2)
+            _motion_vector_pass_index = FindPass("MotionVector");
+        return _motion_vector_pass_index;
+    }
+
     ShaderVariantHash Shader::ConstructVariantHash(u16 pass_index, const std::set<String> &kw_seq) const
     {
         std::set<String> active_kw_seq;
@@ -841,6 +848,7 @@ namespace Ailu::Render
         // pass 列表即将重建，索引缓存必须失效，否则会给出过期/越界的 pass index。
         _pass_name_to_index.clear();
         _shadow_caster_pass_index = -2;
+        _motion_vector_pass_index = -2;
         List<String> lines{};
         String line{};
         u32 line_count = 0;
@@ -1213,7 +1221,7 @@ namespace Ailu::Render
             case RendererAPI::ERenderAPI::kDirectX12:
             {
                 auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path, nullptr, defer_compile,
-                    RHI::DX12::GetEngineShaderIncludePaths(ResourceMgr::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri)));
+                    RHI::DX12::GetEngineShaderIncludePaths(AssetSystem::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri)));
                 s_global_variant_update_map[shader->ID()] = true;
                 return PublishGpuResource(shader);
             }

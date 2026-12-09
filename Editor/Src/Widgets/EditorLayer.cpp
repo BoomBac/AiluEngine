@@ -11,7 +11,7 @@
 #include "EditorApp.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Features/VolumetricClouds.h"
 #include "Render/Features/RayTraceGI.h"
@@ -292,7 +292,7 @@ namespace Ailu
 
             auto p = EditorApp::GetUserStateDirectory() / L"main_widget.json";
             if (!fs::is_regular_file(p))
-                p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
+                p = AssetSystem::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
             JsonArchive ar;
             ar.Load(p);
             ar >> *_main_widget;
@@ -579,7 +579,7 @@ namespace Ailu
                         LOG_INFO("Save dirty assets...");
                         //只保存被修改过的 Asset，且在主线程直接序列化，避免 worker 线程修改正在编辑的 live Object。
                         if (SceneManagement::SceneMgr::Get().SaveAllScenes())
-                            ResourceMgr::Get().Authoring().SaveAllDirty();
+                            AssetSystem::Get().Authoring().SaveAllDirty();
                     }
                 }
                 if (key_e.GetKeyCode() == EKey::kZ)
@@ -1377,7 +1377,7 @@ namespace Ailu
                 _editor_status_message = "Scene save failed; see log";
                 return;
             }
-            _editor_status_message = ResourceMgr::Get().Authoring().SaveAllUnsaved() ? "Assets saved" : "Asset save failed; see log";
+            _editor_status_message = AssetSystem::Get().Authoring().SaveAllUnsaved() ? "Assets saved" : "Asset save failed; see log";
         }
 
 

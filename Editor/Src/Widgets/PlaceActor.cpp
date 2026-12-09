@@ -3,7 +3,7 @@
 #include "Common/EditorIconButton.h"
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "PlaceActor/PlaceActorRegistry.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
@@ -171,7 +171,7 @@ namespace Ailu
                         .Size({0.0f, kEntryHeight});
                 }
                 const i32 entry_index = static_cast<i32>(i);
-                const auto icon = entry._category == "Lighting" ? EEditorIcon::Light :
+                const auto icon = entry._category == "VFX" ? EEditorIcon::Particles : entry._category == "Lighting" ? EEditorIcon::Light :
                     entry._id == "basic.cube" ? EEditorIcon::Cube : entry._id == "basic.plane" ? EEditorIcon::Plane :
                     entry._id == "basic.cylinder" ? EEditorIcon::Cylinder : EEditorIcon::Sphere;
                 auto *button = entry_row->AddChild<EditorIconButton>(icon, entry._display_name);
@@ -236,13 +236,13 @@ namespace Ailu
                     continue;
                 if (entry._mesh == nullptr)
                 {
-                    entry._mesh = ResourceMgr::Get().GetRef<Render::Mesh>(entry._asset_path);
+                    entry._mesh = AssetSystem::Get().GetHandle<Render::Mesh>(entry._asset_path).ResolveMutableSnapshot();
                     if (entry._mesh == nullptr)
-                        entry._mesh = ResourceMgr::Get().LoadSnapshot<Render::Mesh>(entry._asset_path);
+                        entry._mesh = AssetSystem::Get().LoadSnapshot<Render::Mesh>(entry._asset_path);
                 }
                 if (entry._asset.IsEmpty())
                 {
-                    const auto record = ResourceMgr::Get().Database().Find(entry._asset_path);
+                    const auto record = AssetSystem::Get().Database().Find(entry._asset_path);
                     entry._asset = record ? record->_guid : Guid::EmptyGuid();
                 }
             }

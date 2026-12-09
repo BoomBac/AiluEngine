@@ -6,13 +6,14 @@
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneStreamingSystem.h"
 
 #include <document.h>
 #include <system_error>
@@ -147,7 +148,7 @@ namespace Ailu
 
         log_stage("ApplicationInitialize");
         if (_run_probe != nullptr) _run_probe->BindScriptEvents();
-        const Path scene_system_path = ResourceMgr::GetResSysPath(_startup_scene_path);
+        const Path scene_system_path = AssetSystem::GetResSysPath(_startup_scene_path);
         if (!FileManager::Exist(scene_system_path))
         {
             LOG_ERROR("Player startup scene does not exist: {}", PathUtils::ToUtf8(scene_system_path));
@@ -159,19 +160,27 @@ namespace Ailu
         log_stage("RenderPipelineConstruct");
         _pipeline->SetWindowPresentation(true);
         Render::RenderPipeline::Register(_pipeline);
-        auto scene = SceneManagement::SceneMgr::Get().OpenScene(_startup_scene_path);
-        if (scene == nullptr)
+        auto &scenes = SceneManagement::SceneMgr::Get();
+        String scene_error;
+        if (!scenes.OpenPlayerScene(_startup_scene_path, &scene_error))
         {
-            LOG_ERROR("Player failed to load startup scene: {}", _startup_scene_path);
+            LOG_ERROR("Player failed to load startup scene: {}: {}", _startup_scene_path, scene_error);
             Finalize();
             return 1;
         }
         log_stage("OpenScene");
-        LOG_INFO("Player startup scene loaded: {}", _startup_scene_path);
-        // Packaged gameplay uses the same SceneMgr mode that drives scripts and fixed-step physics.
-        SceneManagement::SceneMgr::Get().EnterPlayMode();
-        SceneManagement::SceneMgr::Get().Tick(0.0f);
+        scenes.Tick(0.0f);
+        UpdateStreamingSource();
+        if (!scenes.WaitForStreamingReady(30.0f, &scene_error))
+        {
+            LOG_ERROR("Player initial streaming region failed: {}", scene_error);
+            Finalize();
+            return 1;
+        }
+        scenes.Tick(0.0f);
         BindActiveSceneCamera();
+        _streaming_source_subscription = _before_update.Subscribe([this] { UpdateStreamingSource(); });
+        LOG_INFO("Player startup scene loaded: {}", _startup_scene_path);
         log_stage("SceneTickAndCamera");
         return 0;
     }
@@ -181,6 +190,8 @@ namespace Ailu
         if (_run_probe != nullptr) _run_probe->Detach();
         if (_finalization_started) return;
         _finalization_started = true;
+        _before_update.Unsubscribe(_streaming_source_subscription);
+        _streaming_source_subscription = 0u;
         if (_pipeline != nullptr)
         {
             SetMultiThreadRendering(false);
@@ -329,6 +340,21 @@ namespace Ailu
         LOG_INFO(L"Player project root: {}", _project_root_path);
         LOG_INFO("Player startup scene: {}", _startup_scene_path);
         return true;
+    }
+
+    void PlayerApp::UpdateStreamingSource() const
+    {
+        auto &scenes = SceneManagement::SceneMgr::Get();
+        if (auto *streaming = scenes.Streaming())
+        {
+            // Player deliberately uses the authored MainCamera, never an arbitrary camera or the world origin.
+            auto *scene = scenes.ActiveScene();
+            auto *camera = scene != nullptr ? scene->FindMainCamera() : nullptr;
+            if (camera != nullptr)
+                streaming->SetSourcePosition(camera->Position());
+            else
+                streaming->ClearSource();
+        }
     }
 
     void PlayerApp::BindActiveSceneCamera() const

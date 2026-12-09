@@ -3,7 +3,7 @@
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/WidgetEditing.h"
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
     try
     {
         Core::ThreadPool workers(2u, "GameUIReuseFixture");
-        ResourceMgr resources;
+        AssetSystem resources;
         auto source = MakeRef<WidgetAsset>("ReusableControls");
         auto *source_button = source->Root()->AddChild<UI::Button>("Inventory row");
         auto *source_label = source->Root()->AddChild<UI::Text>("Title preset");

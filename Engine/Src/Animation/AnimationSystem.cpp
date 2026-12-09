@@ -3,7 +3,7 @@
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
 #include "pch.h"
 
@@ -206,8 +206,8 @@ namespace Ailu::ECS
         if (clip_id.IsEmpty())
             return nullptr;
 
-        ResourceMgr &resource_mgr = ResourceMgr::Get();
-        AssetHandle<AnimationClip> handle = resource_mgr.GetAssetHandle<AnimationClip>(clip_id);
+        AssetSystem &resource_mgr = AssetSystem::Get();
+        AssetHandle<AnimationClip> handle = resource_mgr.GetHandle<AnimationClip>(clip_id);
         Ref<const AnimationClip> loaded_clip = handle.Resolve();
         if (loaded_clip == nullptr)
         {
@@ -231,8 +231,8 @@ namespace Ailu::ECS
             auto blend_space_iter = blend_space_assets.find(asset_id);
             if (blend_space_iter == blend_space_assets.end())
             {
-                ResourceMgr &resource_mgr = ResourceMgr::Get();
-                Ref<BlendSpaceAsset> blend_space = resource_mgr.GetRef<BlendSpaceAsset>(asset_id);
+                AssetSystem &resource_mgr = AssetSystem::Get();
+                Ref<BlendSpaceAsset> blend_space = resource_mgr.GetHandle<BlendSpaceAsset>(asset_id).ResolveMutableSnapshot();
                 if (blend_space == nullptr)
                     blend_space = resource_mgr.LoadSnapshot<BlendSpaceAsset>(asset_id);
                 if (blend_space == nullptr)
@@ -311,9 +311,9 @@ namespace Ailu::ECS
             {
                 if (use_direct_clip)
                 {
-                    ResourceMgr &resource_mgr = ResourceMgr::Get();
+                    AssetSystem &resource_mgr = AssetSystem::Get();
                     const String &asset_path = resource_mgr.GuidToAssetPath(source_id);
-                    const Path system_path = asset_path.empty() ? Path{} : ResourceMgr::GetResSysPath(asset_path);
+                    const Path system_path = asset_path.empty() ? Path{} : AssetSystem::GetResSysPath(asset_path);
                     const bool file_exists = !system_path.empty() && FileManager::Exist(system_path);
                     auto failed_iter = _failed_direct_clips.find(entity);
                     if (failed_iter != _failed_direct_clips.end() && failed_iter->second._guid == source_id)
@@ -352,8 +352,8 @@ namespace Ailu::ECS
                 }
                 else
                 {
-                    ResourceMgr::Get().LoadSnapshot<AnimationControllerAsset>(source_id);
-                    _controller_assets[entity] = ResourceMgr::Get().GetRef<AnimationControllerAsset>(source_id);
+                    AssetSystem::Get().LoadSnapshot<AnimationControllerAsset>(source_id);
+                    _controller_assets[entity] = AssetSystem::Get().GetHandle<AnimationControllerAsset>(source_id).ResolveMutableSnapshot();
                 }
             }
             if (_controller_assets[entity] == nullptr)
@@ -361,9 +361,9 @@ namespace Ailu::ECS
 
             if (runtime._source_snapshot == nullptr)
             {
-                const auto source_handle = ResourceMgr::Get().GetAssetHandle<Object>(source_id);
+                const auto source_handle = AssetSystem::Get().GetHandle<Object>(source_id);
                 runtime._source_snapshot = source_handle.Resolve();
-                runtime._bound_asset_revision = ResourceMgr::Get().Authoring().EditState(source_id)._revision;
+                runtime._bound_asset_revision = AssetSystem::Get().Authoring().EditState(source_id)._revision;
                 runtime._source = source_id;
             }
             const AnimationControllerAsset &controller_asset = *_controller_assets[entity];
@@ -496,7 +496,7 @@ namespace Ailu::ECS
                 {
                     const Guid &guid = runtime._evaluation._samples[sample_index]._clip;
                     runtime._evaluated_clips[sample_index] = ResolveClipSnapshot(guid);
-                    runtime._clip_revisions[sample_index] = ResourceMgr::Get().Authoring().EditState(guid)._revision;
+                    runtime._clip_revisions[sample_index] = AssetSystem::Get().Authoring().EditState(guid)._revision;
                 }
             }
 
@@ -866,16 +866,16 @@ namespace Ailu::ECS
         if (runtime._source != out._source || runtime._evaluation_serial == 0u || runtime._evaluation_serial != _update_serial)
             return unavailable("evaluation_stale");
         out._bound_asset_revision = runtime._bound_asset_revision;
-        const auto source_handle = ResourceMgr::Get().GetAssetHandle<Object>(out._source);
-        out._current_asset_revision = ResourceMgr::Get().Authoring().EditState(out._source)._revision;
+        const auto source_handle = AssetSystem::Get().GetHandle<Object>(out._source);
+        out._current_asset_revision = AssetSystem::Get().Authoring().EditState(out._source)._revision;
         out._stale_asset = source_handle.Resolve().get() != runtime._source_snapshot.get() ||
             out._current_asset_revision != runtime._bound_asset_revision;
         for (const auto &blend : runtime._evaluated_blends)
         {
-            const auto handle = ResourceMgr::Get().GetAssetHandle<BlendSpaceAsset>(blend._guid);
+            const auto handle = AssetSystem::Get().GetHandle<BlendSpaceAsset>(blend._guid);
             out._stale_asset = out._stale_asset || blend._snapshot == nullptr ||
                 handle.Resolve().get() != blend._snapshot.get() ||
-                ResourceMgr::Get().Authoring().EditState(blend._guid)._revision != blend._revision;
+                AssetSystem::Get().Authoring().EditState(blend._guid)._revision != blend._revision;
         }
         if (instance->_current_state >= controller.States().size())
             return unavailable("invalid_state");
@@ -983,8 +983,8 @@ namespace Ailu::ECS
                     return unavailable("invalid_runtime_numeric");
                 requires_sprite = requires_sprite || motion._sprite_track;
                 requires_skeleton = requires_skeleton || clip->Size() != 0u;
-                const auto handle = ResourceMgr::Get().GetAssetHandle<AnimationClip>(motion._sample._clip);
-                motion._current_asset_revision = ResourceMgr::Get().Authoring().EditState(motion._sample._clip)._revision;
+                const auto handle = AssetSystem::Get().GetHandle<AnimationClip>(motion._sample._clip);
+                motion._current_asset_revision = AssetSystem::Get().Authoring().EditState(motion._sample._clip)._revision;
                 out._stale_asset = out._stale_asset || handle.Resolve().get() != clip.get() ||
                     motion._current_asset_revision != motion._evaluated_asset_revision;
             }
@@ -1003,7 +1003,7 @@ namespace Ailu::ECS
             AnimationBindingSnapshot binding;
             if (group._skeleton_asset != nullptr)
             {
-                binding._skeleton = ResourceMgr::Get().GetAssetRegistry().FindCurrent(group._skeleton_asset->ID())._guid;
+                binding._skeleton = AssetSystem::Get().GetAssetRegistry().FindCurrent(group._skeleton_asset->ID())._guid;
                 binding._joint_count = group._skeleton_asset->GetSkeleton().JointNum();
             }
             for (const Entity consumer : group._consumers)

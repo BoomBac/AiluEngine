@@ -6,7 +6,7 @@
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
@@ -239,7 +239,7 @@ namespace Ailu
             auto *scene = manager.ActiveScene();
             const Guid guid = scene != nullptr ? scene->AssetGuid() : Guid::EmptyGuid();
             AddString(document, "scene_guid", guid.ToString());
-            AddString(document, "scene_uri", ResourceMgr::TryGet() != nullptr ? ResourceMgr::Get().GuidToAssetPath(guid) : String{});
+            AddString(document, "scene_uri", AssetSystem::TryGet() != nullptr ? AssetSystem::Get().GuidToAssetPath(guid) : String{});
             document.AddMember("playing", manager.IsPlaying(), document.GetAllocator());
         }
 

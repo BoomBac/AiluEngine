@@ -105,12 +105,20 @@ namespace Ailu::Render
     class AILU_API Material : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
-        friend class ::Ailu::ResourceMgr;
+        friend class ::Ailu::AssetSystem;
         struct PassVariantInfo
         {
+            struct MotionVariant
+            {
+                ShaderVariantHash _active_hash = 0u;
+                ShaderVariantHash _hash = 0u;
+                bool _valid = false;
+            };
             String _pass_name;
             ShaderVariantHash _variant_hash;
             std::set<String> _keywords;
+            // Recreated with pass metadata; rigid and CPU-deformed draws may share this material.
+            mutable Array<MotionVariant, 2u> _motion_variants{};
         };
 
     public:

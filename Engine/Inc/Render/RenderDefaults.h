@@ -7,7 +7,7 @@
 
 namespace Ailu
 {
-    class ResourceMgr;
+    class AssetSystem;
     namespace Render
     {
         class Texture2D;
@@ -23,7 +23,7 @@ namespace Ailu
             RenderDefaults(const RenderDefaults &) = delete;
             RenderDefaults &operator=(const RenderDefaults &) = delete;
             ~RenderDefaults();
-            bool Initialize(ResourceMgr &resources);
+            bool Initialize(AssetSystem &resources);
             void Shutdown();
             const Ref<Texture2D> &WhiteTexture() const { return _white_texture; }
             const Ref<Texture2D> &BlackTexture() const { return _black_texture; }

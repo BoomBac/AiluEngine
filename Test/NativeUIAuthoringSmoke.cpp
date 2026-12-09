@@ -9,7 +9,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
 #include "UI/WidgetEditing.h"
@@ -118,16 +118,16 @@ int main(int argc, char **argv)
     String failure;
     try
     {
-        Require(!ResourceMgr::Get().IsCpuOnly(), "real Application owns graphics-capable Scene loading");
+        Require(!AssetSystem::Get().IsCpuOnly(), "real Application owns graphics-capable Scene loading");
         EditorAutomationService automation;
         automation.Initialize();
         AutomationWriteService::Register(automation.Registry());
         AutomationUIService::Register(automation.Registry());
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const auto widget_result = resources.Authoring().CreateAndSave("project://UI/HUD.alasset", MakeRef<WidgetAsset>("HUD"));
         Require(widget_result._success, "normal Widget authoring fixture creation");
         const Guid widget_guid = widget_result._guid;
-        const auto widget_before = resources.GetRef<WidgetAsset>(widget_guid);
+        const auto widget_before = resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot();
         auto isolated_instance = widget_before->CreateInstance();
         const String original_root_name = widget_before->Root()->Name();
         AutomationObject rename{{"op", AutomationValue("rename")}, {"guid", AutomationValue(widget_before->Root()->GuidValue().ToString())},
@@ -138,13 +138,13 @@ int main(int argc, char **argv)
         const auto history_before_patch = EditorCommandManager::Get().UndoCount();
         const auto denied_patch = Invoke(automation, "ui.patch", patch, false);
         Require(!denied_patch._success && denied_patch._error._code == AutomationErrors::kPermissionDenied &&
-                resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->Name() == original_root_name, "read-only policy rejects the real destructive UI patch");
+                resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->Name() == original_root_name, "read-only policy rejects the real destructive UI patch");
         const auto preview = Invoke(automation, "ui.validate", patch, false);
         Require(preview._success && EditorCommandManager::Get().UndoCount() == history_before_patch &&
-                resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->Name() == original_root_name, "read-only preview creates no command or source edit");
+                resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->Name() == original_root_name, "read-only preview creates no command or source edit");
         const String source_before_invalid = SerializeWidgetAuthoringBody(*widget_before);
         const u64 revision_before_invalid = resources.Authoring().EditState(widget_guid)._revision;
-        const auto snapshot_before_invalid = resources.GetAssetHandle<Object>(widget_guid).GetRevision();
+        const auto snapshot_before_invalid = resources.GetHandle<Object>(widget_guid).GetRevision();
         const auto ui_schema = Invoke(automation, "ui.describe", {});
         Require(ui_schema._success, "actual UI schema supplies complete Canvas defaults and parent-owned slot");
         const auto &canvas_schema = ui_schema._data.AsObject().at("controls").AsArray()[0].AsObject();
@@ -161,21 +161,21 @@ int main(int argc, char **argv)
             auto invalid_patch = patch;
             invalid_patch["operations"] = AutomationValue(AutomationArray{AutomationValue(anonymous_canvas), AutomationValue(invalid_text)});
             const auto rejected = Invoke(automation, "ui.patch", invalid_patch);
-            Require(!rejected._success && rejected._error._code == "ui_validation_failed" && resources.GetRef<WidgetAsset>(widget_guid) == widget_before &&
-                    SerializeWidgetAuthoringBody(*resources.GetRef<WidgetAsset>(widget_guid).get()) == source_before_invalid &&
+            Require(!rejected._success && rejected._error._code == "ui_validation_failed" && resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot() == widget_before &&
+                    SerializeWidgetAuthoringBody(*resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()) == source_before_invalid &&
                     resources.Authoring().EditState(widget_guid)._revision == revision_before_invalid &&
-                    resources.GetAssetHandle<Object>(widget_guid).GetRevision() == snapshot_before_invalid &&
+                    resources.GetHandle<Object>(widget_guid).GetRevision() == snapshot_before_invalid &&
                     EditorCommandManager::Get().UndoCount() == history_before_patch,
                     "two-operation anonymous Canvas/invalid parent rejects without source, edit/published revision or history changes");
         }
-        Require(Invoke(automation, "ui.patch", patch)._success && resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->Name() == "PatchedRoot" &&
+        Require(Invoke(automation, "ui.patch", patch)._success && resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->Name() == "PatchedRoot" &&
                 isolated_instance->Root()->Name() == original_root_name, "real UI command publishes a new source while existing instance stays isolated");
         auto dirty_patch = patch;
         dirty_patch["expected_revision"] = AutomationValue(resources.Authoring().EditState(widget_guid)._revision);
         Require(!Invoke(automation, "ui.patch", dirty_patch)._success, "dirty authoring source rejects another patch");
-        Require(EditorCommandManager::Get().Undo()._success && resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->Name() == original_root_name,
+        Require(EditorCommandManager::Get().Undo()._success && resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->Name() == original_root_name,
                 "actual UI command Undo restores authored root");
-        Require(EditorCommandManager::Get().Redo()._success && resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->Name() == "PatchedRoot",
+        Require(EditorCommandManager::Get().Redo()._success && resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->Name() == "PatchedRoot",
                 "actual UI command Redo restores candidate root");
         Require(resources.Authoring().Save(widget_guid), "UI candidate persists through the normal asset handler");
         EditorCommandManager::Get().Clear();
@@ -250,11 +250,11 @@ int main(int argc, char **argv)
         Render::Camera::sCurrent = Render::Camera::sMain = &camera;
         const auto live_hud = game_ui->GetSceneHudHandle();
         auto *live_widget = game_ui->GetWidget(live_hud);
-        Require(live_hud.IsValid() && live_widget != nullptr && live_widget->Root() != resources.GetRef<WidgetAsset>(widget_guid).get()->Root() &&
-                live_widget->Root()->GuidValue() == resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->GuidValue(),
+        Require(live_hud.IsValid() && live_widget != nullptr && live_widget->Root() != resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root() &&
+                live_widget->Root()->GuidValue() == resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->GuidValue(),
                 "public authored HUD binding creates a separate real Play instance with preserved element GUIDs");
         live_widget->Root()->Name("LiveOnly");
-        Require(resources.GetRef<WidgetAsset>(widget_guid).get()->Root()->Name() == "PatchedRoot", "live instance mutation does not edit the source asset");
+        Require(resources.GetHandle<WidgetAsset>(widget_guid).ResolveMutableSnapshot().get()->Root()->Name() == "PatchedRoot", "live instance mutation does not edit the source asset");
         SceneMgr::Get().ExitPlayMode();
         game_ui->Tick();
         Require(game_ui->GetWidget(live_hud) == nullptr, "leaving Play invalidates its actual HUD instance");

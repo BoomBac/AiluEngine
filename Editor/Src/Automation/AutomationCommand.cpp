@@ -1,7 +1,7 @@
 #include "Automation/AutomationCommand.h"
 
 #include "Assets/AssetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
 
 namespace Ailu
@@ -51,7 +51,7 @@ namespace Ailu
                 }
                 case EAutomationTargetKind::kAsset:
                 {
-                    resolved._asset_session = ResourceMgr::Get().Authoring().BeginEdit(target._asset_guid);
+                    resolved._asset_session = AssetSystem::Get().Authoring().BeginEdit(target._asset_guid);
                     if (resolved._asset_session)
                     {
                         const auto object = resolved._asset_session->_working;
@@ -311,7 +311,7 @@ namespace Ailu
             if (resolved._asset_session)
             {
                 String error;
-                if (!ResourceMgr::Get().Authoring().PublishEdit(*resolved._asset_session, error))
+                if (!AssetSystem::Get().Authoring().PublishEdit(*resolved._asset_session, error))
                     return {false, "asset_revision_conflict", error};
             }
             else if (resolved._scene != nullptr)

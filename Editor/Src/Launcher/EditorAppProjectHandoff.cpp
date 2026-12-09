@@ -41,7 +41,7 @@
 #include "Framework/Common/Path.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Plugin/PluginManager.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/Type.h"
 #include "Render/Camera.h"
 #include "Render/AssetPreviewGenerator.h"
@@ -125,11 +125,11 @@ namespace Ailu
                 return {};
 
             if (startup_scene.starts_with("project://"))
-                return ResourceMgr::NormalizeAssetPath(startup_scene, EAssetDomain::kProject);
+                return AssetSystem::NormalizeAssetPath(startup_scene, EAssetDomain::kProject);
 
             startup_scene = PathUtils::FormatFilePath(startup_scene);
             if (PathUtils::IsSystemPath(startup_scene))
-                return ResourceMgr::NormalizeAssetPath(startup_scene, EAssetDomain::kProject);
+                return AssetSystem::NormalizeAssetPath(startup_scene, EAssetDomain::kProject);
 
             const String asset_directory =
                     PathUtils::NormalizeRelativeDirectory(ToChar(project.Descriptor()._asset_directory));
@@ -137,7 +137,7 @@ namespace Ailu
             if (!asset_prefix.empty() && startup_scene.starts_with(asset_prefix))
                 startup_scene = startup_scene.substr(asset_prefix.size());
 
-            return ResourceMgr::NormalizeAssetPath("project://" + startup_scene, EAssetDomain::kProject);
+            return AssetSystem::NormalizeAssetPath("project://" + startup_scene, EAssetDomain::kProject);
         }
 
 
@@ -536,7 +536,7 @@ namespace Ailu
             }
 
             const Project &project = ProjectManager::Get().CurrentProject();
-            ResourceMgrProjectMountConfig mount_cfg;
+            AssetSystemProjectMountConfig mount_cfg;
             mount_cfg._project_root = project.RootDirectory();
             mount_cfg._project_asset_root = project.AssetDirectory();
             mount_cfg._project_library_root = project.LibraryDirectory();
@@ -547,7 +547,7 @@ namespace Ailu
                 : Path(Application::GetAppCachePath());
             mount_cfg._read_only = project.IsReadOnly();
 
-            if (ResourceMgr::Get().MountProject(mount_cfg) != 0)
+            if (AssetSystem::Get().MountProject(mount_cfg) != 0)
             {
                 out_error_code = "mount_assets_failed";
                 out_error_message = std::format("Failed to mount project assets under '{}'.",
@@ -670,7 +670,7 @@ namespace Ailu
                     {
                         Path resolved_scene_path;
                         std::error_code fs_error;
-                        if (!ResourceMgr::TryResolveAssetUri(_opened_scene_path, resolved_scene_path) ||
+                        if (!AssetSystem::TryResolveAssetUri(_opened_scene_path, resolved_scene_path) ||
                             !fs::exists(resolved_scene_path, fs_error) || fs_error)
                         {
                             if (!startup_scene.empty())
@@ -809,6 +809,7 @@ namespace Ailu
             {
                 if (_automation_service)
                     _automation_service->Tick();
+                AutomationAssetService::Tick();
             });
 
             _agent_dock_service = MakeScope<AgentDockService>();
@@ -1026,6 +1027,7 @@ namespace Ailu
             if (_automation_service)
             {
                 _automation_service->Finalize();
+                AutomationAssetService::Shutdown();
                 // Owning Undo snapshots must release project resources before ResourceMgr/graphics teardown.
                 EditorCommandManager::Get().Clear();
                 _automation_service.reset();
@@ -1039,7 +1041,7 @@ namespace Ailu
             }
             if (_is_resource_reload_configured)
             {
-                ResourceMgr::SetFileWatchService(nullptr);
+                AssetSystem::SetFileWatchService(nullptr);
                 _resource_reload_service.Clear();
                 _file_change_dispatcher.Clear();
                 _file_watch_service.Clear();
@@ -1093,7 +1095,7 @@ namespace Ailu
                 const Path fallback_cache = _launcher_baseline._captured
                     ? Path(_launcher_baseline._app_cache_path)
                     : Path{};
-                ResourceMgr::Get().UnmountProject(fallback_cache);
+                AssetSystem::Get().UnmountProject(fallback_cache);
                 _stage_assets_mounted = false;
             }
             if (_stage_project_opened)

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Framework/Common/JobSystem.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/StaticDiffuseProbeData.h"
 #include "Scene/RenderSystem.h"
 #include <fstream>
@@ -43,7 +43,7 @@ namespace
                                const std::filesystem::path &directory)
     {
         const auto evidence_root = std::filesystem::weakly_canonical("F:/AiluEngine/TestArtifacts");
-        const auto project_root = std::filesystem::weakly_canonical(ResourceMgr::ProjectRootPath());
+        const auto project_root = std::filesystem::weakly_canonical(AssetSystem::ProjectRootPath());
         const auto relative_project = project_root.lexically_relative(evidence_root);
         const auto relative_output = std::filesystem::weakly_canonical(directory).lexically_relative(evidence_root);
         if (relative_project.empty() || relative_project.is_absolute() || relative_output.empty() || relative_output.is_absolute() ||
@@ -97,10 +97,11 @@ namespace
         Ref<StaticDiffuseProbeData> data_before_failure;
         u64 scene_revision_before_failure = 0u;
         String bytes_before_failure;
-        const auto baked_data = [](Scene &owner, ECS::Entity entity) -> StaticDiffuseProbeData *
+        const auto baked_data = [](Scene &owner, ECS::Entity entity) -> Ref<StaticDiffuseProbeData>
         {
             const auto *group = owner.GetRegister().GetComponent<ECS::CLightProbeGroup>(entity);
-            return group != nullptr && !group->_baked_data.IsEmpty() ? ResourceMgr::Get().Get<StaticDiffuseProbeData>(group->_baked_data) : nullptr;
+            return group != nullptr && !group->_baked_data.IsEmpty() ?
+                AssetSystem::Get().GetHandle<StaticDiffuseProbeData>(group->_baked_data).ResolveMutableSnapshot() : nullptr;
         };
         const auto check_sh = [&](const StaticDiffuseProbeData *data)
         {
@@ -158,7 +159,7 @@ namespace
                     group->_bake_requested = group->_capture_bake_requested = false;
                     app._dispatcher.PumpTasks();
                     const String first_asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", scene.GetEntityGuid(source_group).ToString());
-                    first_clear_rejected = group->_baked_data.IsEmpty() && !ResourceMgr::Get().Database().Find(first_asset_path);
+                    first_clear_rejected = group->_baked_data.IsEmpty() && !AssetSystem::Get().Database().Find(first_asset_path);
                     passed &= first_clear_rejected;
                     group->_bake_requested = true;
                     stage = 1u;
@@ -166,9 +167,9 @@ namespace
                 else if (stage == 8u)
                 {
                     app._dispatcher.PumpTasks();
-                    const auto *data = baked_data(scene, source_group);
+                    const auto data = baked_data(scene, source_group);
                     save_failure_preserved = read_only_file != nullptr && group->_baked_data == source_asset_guid &&
-                        data == data_before_failure.get() && data != nullptr && data->_revision == baseline_revision &&
+                        data == data_before_failure && data != nullptr && data->_revision == baseline_revision &&
                         data_before_failure->_revision == baseline_revision && scene.EditRevision() == scene_revision_before_failure &&
                         !bytes_before_failure.empty() && ReadStaticProbeFile(read_only_file->_path) == bytes_before_failure;
                     handle_publication_consistent &= source_handle.Resolve().get() == data_before_failure.get() &&
@@ -184,7 +185,7 @@ namespace
                     // The old GPU result exists, but re-requesting this group invalidates its bake token before publication.
                     group->_bake_requested = true;
                     app._dispatcher.PumpTasks();
-                    const auto *data = baked_data(scene, source_group);
+                    const auto data = baked_data(scene, source_group);
                     restart_rejected = data != nullptr && data->_revision == baseline_revision;
                     passed &= restart_rejected;
                     stage = 3u;
@@ -197,7 +198,7 @@ namespace
                     SceneMgr::Get().Tick(0.0f);
                     Camera::sCurrent = Camera::sScene = Camera::sMain = &main_camera;
                     app._dispatcher.PumpTasks();
-                    const auto *data = baked_data(scene, source_group);
+                    const auto data = baked_data(scene, source_group);
                     source_rejected = destination->GetRegister().GetComponent<ECS::CLightProbeGroup>(destination_group)->_baked_data.IsEmpty() &&
                                       data != nullptr && data->_revision == restart_revision;
                     passed &= source_rejected;
@@ -209,28 +210,28 @@ namespace
                     app._dispatcher.PumpTasks();
                     auto *active_scene = SceneMgr::Get().ActiveScene();
                     const auto entity = stage == 5u ? destination_group : source_group;
-                    const auto *data = baked_data(*active_scene, entity);
-                    passed &= check_sh(data);
+                    const auto data = baked_data(*active_scene, entity);
+                    passed &= check_sh(data.get());
                     if (stage == 1u && data != nullptr)
                     {
                         initial_revisions.insert(data->_revision);
                         if (initial_revisions.size() == 2u)
                         {
                             // Simulate loading a persisted bake from an earlier process with a revision ahead of this run's counter.
-                            auto *seed_data = baked_data(scene, source_group);
+                            auto seed_data = baked_data(scene, source_group);
                             seed_data->_revision = kSeededRevision;
-                            const Guid seed_asset = ResourceMgr::Get().GetAssetGuid(seed_data);
-                            passed &= !seed_asset.IsEmpty() && ResourceMgr::Get().Authoring().Save(seed_asset);
+                            const Guid seed_asset = AssetSystem::Get().GetAssetGuid(seed_data.get());
+                            passed &= !seed_asset.IsEmpty() && AssetSystem::Get().Authoring().Save(seed_asset);
                             baseline_revision = kSeededRevision;
                             source_asset_guid = group->_baked_data;
-                            source_handle = ResourceMgr::Get().GetAssetHandle<StaticDiffuseProbeData>(source_asset_guid);
+                            source_handle = AssetSystem::Get().GetHandle<StaticDiffuseProbeData>(source_asset_guid);
                             handle_revision_before_failure = source_handle.GetRevision();
-                            handle_publication_consistent = source_handle.Resolve().get() == seed_data && handle_revision_before_failure > 0u;
+                            handle_publication_consistent = source_handle.Resolve().get() == seed_data.get() && handle_revision_before_failure > 0u;
                             passed &= handle_publication_consistent;
                             QuailtySetting::s_static_probe_bake_pass_count = 1u;
-                            data_before_failure = ResourceMgr::Get().GetRef<StaticDiffuseProbeData>(source_asset_guid);
+                            data_before_failure = AssetSystem::Get().GetHandle<StaticDiffuseProbeData>(source_asset_guid).ResolveMutableSnapshot();
                             scene_revision_before_failure = scene.EditRevision();
-                            const auto path = std::filesystem::path(ResourceMgr::GetResSysPath(ResourceMgr::Get().GuidToAssetPath(source_asset_guid)));
+                            const auto path = std::filesystem::path(AssetSystem::GetResSysPath(AssetSystem::Get().GuidToAssetPath(source_asset_guid)));
                             bytes_before_failure = ReadStaticProbeFile(path);
                             read_only_file = MakeScope<StaticProbeReadOnlyFile>(path);
                             passed &= read_only_file->_armed && data_before_failure != nullptr && !bytes_before_failure.empty();
@@ -249,13 +250,13 @@ namespace
                     }
                     else if (stage == 5u && data != nullptr)
                     {
-                        destination_completed = check_sh(data) && data->_revision > restart_revision;
+                        destination_completed = check_sh(data.get()) && data->_revision > restart_revision;
                         const auto &destination_guid = destination->GetRegister().GetComponent<ECS::CLightProbeGroup>(destination_group)->_baked_data;
                         distinct_assets = !destination_guid.IsEmpty() && destination_guid != source_asset_guid;
-                        const auto *source_data = baked_data(scene, source_group);
+                        const auto source_data = baked_data(scene, source_group);
                         source_revision_preserved = group->_baked_data == source_asset_guid && source_data != nullptr &&
                                                     source_data->_revision == restart_revision;
-                        const String database = ReadStaticProbeFile(ResourceMgr::ProjectLibraryRootPath() / "AssetDatabase.json");
+                        const String database = ReadStaticProbeFile(AssetSystem::ProjectLibraryRootPath() / "AssetDatabase.json");
                         const auto has_record = [&database](const Guid &guid, const String &uri)
                         {
                             const size_t guid_position = database.find('"' + guid.ToString() + '"');
@@ -265,14 +266,14 @@ namespace
                             return begin != String::npos && end != String::npos &&
                                    database.substr(begin, end - begin).find('"' + uri + '"') != String::npos;
                         };
-                        database_persisted = has_record(source_asset_guid, ResourceMgr::Get().GuidToAssetPath(source_asset_guid)) &&
-                                             has_record(destination_guid, ResourceMgr::Get().GuidToAssetPath(destination_guid));
+                        database_persisted = has_record(source_asset_guid, AssetSystem::Get().GuidToAssetPath(source_asset_guid)) &&
+                                             has_record(destination_guid, AssetSystem::Get().GuidToAssetPath(destination_guid));
                         passed &= destination_completed && distinct_assets && source_revision_preserved && database_persisted;
                         stage = 6u;
                         app.Stop();
                     }
                 }
-                const auto *data = baked_data(*SceneMgr::Get().ActiveScene(), stage == 5u || stage == 6u ? destination_group : source_group);
+                const auto data = baked_data(*SceneMgr::Get().ActiveScene(), stage == 5u || stage == 6u ? destination_group : source_group);
                 observations << frame << ',' << stage << ',' << pending_scene << ',' << pending_sequence << ',' << pending_face_mask << ','
                              << (data != nullptr ? data->_revision : 0u) << '\n';
                 if (!passed)

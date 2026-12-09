@@ -10,7 +10,7 @@
 #include "BuildPipeline/CookPipeline.h"
 #include "Assets/TextureImporter.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Parser/FbxParser.h"
 #include "Project/ProjectManager.h"
@@ -66,7 +66,7 @@ namespace
         }
     }
 
-    void CheckPersistentIdentities(ResourceMgr &resources, const Ref<Render::Mesh> &mesh, const Path &source,
+    void CheckPersistentIdentities(AssetSystem &resources, const Ref<Render::Mesh> &mesh, const Path &source,
                                    const Path &output)
     {
         const auto original = mesh->GetCacheMaterials().front();
@@ -221,7 +221,7 @@ namespace
         node._build_inputs.emplace_back(L"源材质_😀.fbx");
         Build::CookRequest cook;
         cook._project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
-        cook._engine_asset_root = ResourceMgr::EngineResRootPath();
+        cook._engine_asset_root = AssetSystem::EngineResRootPath();
         cook._intermediate_root = (output / L"CookIdentity").wstring();
         cook._platform = "windows";
         cook._configuration = "Development";
@@ -323,7 +323,7 @@ int main(int argc, char **argv)
     try
     {
         Require(ProjectManager::Get().CreateProject(output.wstring(), "导入工程_日本_😀"), "create project");
-        ResourceMgrInitConfig resource_config;
+        AssetSystemInitConfig resource_config;
         resource_config._engine_root = source_root / L"Engine/Res";
         resource_config._editor_root = source_root / L"Editor/Res";
         resource_config._project_root = ProjectManager::Get().CurrentProject().RootDirectory();
@@ -334,7 +334,7 @@ int main(int argc, char **argv)
         resource_config._mount_project = true;
         resource_config._cpu_only = true;
         resource_config._validate_builtin_roots = false;
-        ResourceMgr resources;
+        AssetSystem resources;
         Require(resources.Initialize(resource_config) == 0, "load all asset databases without GPU");
         std::ofstream inventory(output / L"inventory.tsv", std::ios::binary);
         inventory << "guid\turi\ttype\tnative_path\n";

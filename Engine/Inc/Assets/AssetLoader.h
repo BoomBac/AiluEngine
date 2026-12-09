@@ -5,7 +5,7 @@
 
 namespace Ailu
 {
-    class ResourceMgr;
+    class AssetSystem;
     struct AssetLoadOptions
     {
         i32 _priority = 0;
@@ -55,6 +55,7 @@ namespace Ailu
         u64 _artifact_hydration_prepares = 0u;
         u32 _running = 0u;
         u32 _peak_running = 0u;
+        u32 _in_flight_count = 0u;
         f64 _last_integration_ms = 0.0;
         String _last_integration_type;
     };
@@ -63,7 +64,7 @@ namespace Ailu
     {
     public:
         using Completion = std::function<void(const AssetLoadStatus &)>;
-        explicit AssetLoader(ResourceMgr &system);
+        explicit AssetLoader(AssetSystem &system);
         ~AssetLoader();
         AssetLoadTicket Request(const Guid &guid, const Type *type, AssetLoadOptions options = {}, Completion callback = {}, bool reload = false,
                                 bool force_reimport = false, EAssetUpdateReason reason = EAssetUpdateReason::kInitialLoad, bool auto_release = false);

@@ -1,12 +1,13 @@
 #include "Render/RenderDefaults.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/PickPass.h"
+#include "Render/SceneDrawSubmission.h"
 #include "Common/Selection.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/CommandBuffer.h"
 #include "Render/ShaderInterop.h"
-#include <Framework/Common/ResourceMgr.h>
+#include <Framework/Common/AssetSystem.h>
 #include <Render/Gizmo.h>
 #include <Render/GraphicsContext.h>
 #include <Render/Material.h>
@@ -148,16 +149,16 @@ namespace Ailu
 
         PickPass::PickPass() : RenderPass("PickPass")
         {
-            _pick_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/pick_buffer.alasset"),
+            _pick_gen = MakeScope<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/pick_buffer.alasset").ResolveMutableSnapshot().get(),
                                             "Runtime/PickGen");
-            _select_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/select_buffer.alasset"),
+            _select_gen = MakeScope<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/select_buffer.alasset").ResolveMutableSnapshot().get(),
                                               "Runtime/SelectGen");
             _sprite_pick_gen = MakeScope<Material>(
-                    ResourceMgr::Get().Get<Shader>("Shaders/hlsl/sprite_pick_buffer.alasset"), "Runtime/SpritePickGen");
+                    AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/sprite_pick_buffer.alasset").ResolveMutableSnapshot().get(), "Runtime/SpritePickGen");
             _sprite_select_gen =
-                    MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/sprite_select_buffer.alasset"),
+                    MakeScope<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/sprite_select_buffer.alasset").ResolveMutableSnapshot().get(),
                                         "Runtime/SpriteSelectGen");
-            _editor_outline = MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/editor_outline.alasset"),
+            _editor_outline = MakeScope<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/editor_outline.alasset").ResolveMutableSnapshot().get(),
                                                   "Runtime/EditorOutline");
             _sprite_batcher = MakeScope<SpriteBatcher>();
             _sprite_batcher->Initialize();
@@ -349,14 +350,30 @@ namespace Ailu
                     }
                 }
                 cmd->SetRenderTarget(_color_handle, _depth_handle);
-             for (const auto &queue_data: *rendering_data._view._cull_results)
+                for (const auto &[queue, objects] : *rendering_data._view._cull_results)
                 {
-                    auto &[queue, objs] = queue_data;
-                    for (auto &obj: objs)
+                    Vector<QueuedDrawItem> draw_items;
+                    draw_items.reserve(objects.size());
+                    Array<QueuedDrawItem, 64u> geometry_templates{};
+                    for (const auto &object : objects)
                     {
-                        cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, _pick_gen.get(), obj._submesh_index, 0u,
-                                           CBufferPrimitiveDrawData{obj._primitive_index}, 1u);
+                        auto &cached = geometry_templates[object._geometry_id % geometry_templates.size()];
+                        const auto &command = cached._command;
+                        const bool cache_hit = object._geometry_id != 0u && command._material == _pick_gen.get() &&
+                            command._geometry_id == object._geometry_id && command._vertex_buffer == object._vertex_buffer &&
+                            command._index_buffer == object._index_buffer && command._submesh_index == object._submesh_index;
+                        if (!cache_hit)
+                        {
+                            cached = MakeQueuedDrawItem(queue, object, _pick_gen.get(), 0u, false, UINT32_MAX, 0u);
+                        }
+                        auto item = cached;
+                        item._submission_cache_hit |= cache_hit;
+                        item._primitive_draw_data._primitive_base = object._primitive_index;
+                        item._view_depth = object._distance_to_cam;
+                        draw_items.push_back(item);
                     }
+                    // Equal-depth picking is order-sensitive: only adjacent compatible objects may share a draw.
+                    EmitQueuedDraws(cmd, draw_items, EDrawSortPolicy::kSubmissionOrder);
                 }
                 RecordSpritePick(cmd, rendering_data);
                 u16 entity_index = 0;
@@ -631,7 +648,7 @@ namespace Ailu
         PickFeature::PickFeature() : RenderFeature("Pick")
         {
             _read_pickbuf =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/pick_buffer_reader.alasset");
+                    AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/pick_buffer_reader.alasset");
             const auto read_pickbuf_snapshot = _read_pickbuf.Get();
             _read_pickbuf_kernel = read_pickbuf_snapshot->FindKernel("cs_main");
             BufferDesc desc{};

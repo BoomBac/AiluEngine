@@ -2,7 +2,7 @@
 #include "Render/ShaderInterop.h"
 
 #include "Render/RenderingData.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Material.h"
@@ -90,7 +90,7 @@ namespace Ailu::Render
         {
             if (_overlay_depth_material == nullptr)
             {
-                _overlay_depth_shader = Shader::Create(ResourceMgr::GetResSysPath(
+                _overlay_depth_shader = Shader::Create(AssetSystem::GetResSysPath(
                     "Shaders/hlsl/postprocess_overlay_depth.hlsl"));
                 if (!_overlay_depth_shader->Compile())
                     return;

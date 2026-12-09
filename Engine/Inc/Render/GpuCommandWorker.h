@@ -18,6 +18,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <thread>
 
@@ -68,6 +69,16 @@ namespace Ailu::Render
         GpuCommandWorker &operator=(const GpuCommandWorker &) = delete;
 
         u64 Push(Vector<GfxCommand *> &&cmds, SubmitParams &&params);
+        void BeginFrame(u64 frame_id);
+        void SealFrame();
+        void WaitForFrame();
+        bool IsFrameOpen() const;
+        bool IsWaitingForSeal() const;
+        bool IsFrameSealed() const;
+        bool HasExplicitFrame() const;
+        bool HasFrameProtocol() const;
+        void Pause();
+        void Resume() noexcept;
         // Main owner only: drain the admitted prefix without sealing/completing the frame or waiting for GPU idle.
         void FlushPending();
         void RunSync();
@@ -124,6 +135,21 @@ namespace Ailu::Render
             u64 _next_sequence = 1u;
             u64 _wake_epoch = 0u;
             bool _is_stop = false;
+            u64 _frame_id = 0u;
+            u64 _frame_generation = 0u;
+            u64 _completed_generation = 0u;
+            u64 _terminal_sequence = 0u;
+            u64 _pause_sequence = 0u;
+            u32 _outstanding_groups = 0u;
+            bool _frame_active = false;
+            bool _explicit_frame = false;
+            bool _uses_frame_protocol = false;
+            bool _sealed = false;
+            bool _terminal_completed = false;
+            bool _waiting_for_seal = false;
+            bool _pause_requested = false;
+            bool _paused = false;
+            std::exception_ptr _failure;
         };
 
         void RecordCommandGroup(CommandGroup &group, Ref<RHICommandBuffer> &cmd);
@@ -138,6 +164,8 @@ namespace Ailu::Render
         void NoteFirstRecordBegin();
         void NoteSubmissionDispatched();
         void ResetFrameTelemetryAnchors(bool preserve_pending_enqueue);
+        void CompleteFrame();
+        void AcknowledgeGroups(u64 through_sequence);
 
     private:
         std::deque<Ref<Object>> _pending_update_shaders;
@@ -147,8 +175,11 @@ namespace Ailu::Render
         std::mutex _pump_mutex;
         std::thread::id _owner_thread = std::this_thread::get_id();
         bool _owner_pump_active = false;
+        bool _defer_until_seal = false; // Temporary paired-diagnostic control; never hot-switched.
         std::atomic<u64> _stop_epoch{0u};
         u64 _last_completed_sequence = 0u;
+        u64 _last_acknowledged_sequence = 0u;
+        u32 _pause_depth = 0u;
         u64 _frame_submission_count = 0u;
         std::atomic<bool> _is_stop{false};
         std::atomic<i64> _frame_first_enqueue_ns{0};
@@ -157,6 +188,7 @@ namespace Ailu::Render
         std::atomic<i64> _frame_seal_ns{0};
         std::atomic<u32> _current_queue_depth{0u};
         std::atomic<u32> _peak_ingress_queue_depth{0u};
+        std::atomic<u32> _peak_outstanding_groups{0u};
         std::atomic<u32> _peak_in_flight_batches{0u};
         std::atomic<u32> _submit_before_seal_count{0u};
         std::atomic<u32> _head_of_line_wait_count{0u};

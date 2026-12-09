@@ -1,7 +1,8 @@
 #include "pch.h"
 #include "Assets/AssetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Assets/AssetDocument.h"
+#include "Assets/AssetReferences.h"
 #include "Assets/AssetPersistence.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/DerivedDataCache.h"
@@ -48,6 +49,19 @@ namespace Ailu
     namespace
     {
         constexpr StringView kWindowsInvalidFileNameChars = "<>:\"/\\|?*";
+
+        Vector<AssetDependencyOrigin> ExtractDependencyOrigins(const Type *type, StringView document)
+        {
+            Vector<AssetDependencyOrigin> origins;
+            const auto extracted = ExtractAssetDocumentReferences(AssetTypeName(type), document);
+            origins.reserve(extracted._references.size());
+            for (const auto &reference : extracted._references)
+            {
+                if (!reference._guid.IsEmpty() || !reference._uri.empty())
+                    origins.push_back({reference._guid, reference._uri, reference._dependency_type, reference._origin_field});
+            }
+            return origins;
+        }
 		String SanitizeAssetFileName(const String &file_name)
 		{
 			String sanitized;
@@ -216,8 +230,8 @@ namespace Ailu
             error = "A writable mounted project is required";
             return false;
         }
-        if (!input.starts_with("project://") || !ResourceMgr::TryNormalizeAssetUri(input, asset_uri, EAssetDomain::kProject) ||
-            !asset_uri.starts_with("project://") || !ResourceMgr::TryResolveAssetUri(asset_uri, system_path, EAssetDomain::kProject))
+        if (!input.starts_with("project://") || !AssetSystem::TryNormalizeAssetUri(input, asset_uri, EAssetDomain::kProject) ||
+            !asset_uri.starts_with("project://") || !AssetSystem::TryResolveAssetUri(asset_uri, system_path, EAssetDomain::kProject))
         {
             error = "Expected a project:// asset document URI";
             return false;
@@ -726,14 +740,14 @@ namespace Ailu
         };
     }
 
-    AssetEditor::AssetEditor(ResourceMgr &system) : _system(system) {}
+    AssetEditor::AssetEditor(AssetSystem &system) : _system(system) {}
 
     bool AssetEditor::PrepareChildren(const AssetRecord &record, AssetLoadResult &candidate, bool create_missing)
     {
         if (auto *mesh = dynamic_cast<Mesh *>(candidate._object.get()))
         {
             String error;
-            if (create_missing && candidate._object != _system.GetRef<Object>(record._guid) &&
+            if (create_missing && candidate._object != _system.GetHandle<Object>(record._guid).ResolveMutableSnapshot() &&
                 !ResolveEmbeddedMaterialIdentitiesForDocument(*mesh, _system._storage.ResolvePath(record._uri), error))
                 return false;
             candidate._sub_assets = _system.BuildEmbeddedMaterialCandidates(record, std::dynamic_pointer_cast<Mesh>(candidate._object));
@@ -821,7 +835,7 @@ namespace Ailu
         }
         if (const auto scene_document = std::dynamic_pointer_cast<SceneAssetDocument>(candidate._object))
         {
-            auto published = candidate._object == _system.GetRef<Object>(record._guid)
+            auto published = candidate._object == _system.GetHandle<Object>(record._guid).ResolveMutableSnapshot()
                 ? MakeRef<SceneAssetDocument>(*scene_document) : scene_document;
             published->_header._guid = record._guid.ToString();
             if (FindAssetType(published->_header._asset_type) != SceneAssetDocument::StaticType())
@@ -836,6 +850,7 @@ namespace Ailu
         if (!candidate._residency)
             return false;
         candidate._dependencies = description._dependencies;
+        candidate._dependency_origins = ExtractDependencyOrigins(record._type, description._document);
         candidate._dependency_state = description._dependency_state;
         candidate._source_reference = description._mesh_sidecar ? record._uri + ".almesh" : description._source_reference;
         return true;
@@ -977,7 +992,7 @@ namespace Ailu
             return false;
         if (const auto scene_document = std::dynamic_pointer_cast<SceneAssetDocument>(candidate._object))
         {
-            auto published = candidate._object == _system.GetRef<Object>(record._guid)
+            auto published = candidate._object == _system.GetHandle<Object>(record._guid).ResolveMutableSnapshot()
                 ? MakeRef<SceneAssetDocument>(*scene_document) : scene_document;
             published->_header._guid = record._guid.ToString();
             if (FindAssetType(published->_header._asset_type) != SceneAssetDocument::StaticType())
@@ -994,9 +1009,26 @@ namespace Ailu
             return false;
         candidate._residency = _system.SpecializeVersionResidency(candidate._object, candidate._residency);
         candidate._dependencies = saved._dependencies;
+        candidate._dependency_origins = ExtractDependencyOrigins(record._type, saved._document);
+        for (auto &origin : candidate._dependency_origins)
+        {
+            if (origin._guid.IsEmpty() && !origin._uri.empty())
+            {
+                const auto target = _system._database.Find(origin._uri);
+                if (target)
+                    origin._guid = target->_guid;
+            }
+            if (!origin._guid.IsEmpty())
+            {
+                const Guid canonical = _system._database.CanonicalGuid(origin._guid);
+                if (!canonical.IsEmpty())
+                    origin._guid = canonical;
+            }
+        }
         candidate._dependency_state = saved._dependency_state;
         candidate._source_reference = saved._mesh_sidecar ? uri + ".almesh" : saved._source_reference;
         record._dependencies = saved._dependencies;
+        record._dependency_origins = candidate._dependency_origins;
         record._dependency_state = saved._dependency_state;
         record._source_reference = candidate._source_reference;
         const auto *mount = _system._storage.FindMount(record._domain);
@@ -1102,7 +1134,7 @@ namespace Ailu
             *publication = {saved_state._revision, events.empty() ? expected_snapshot_revision : events.front()._new_revision};
         try
         {
-            if (auto *watcher = ResourceMgr::GetFileWatchService())
+            if (auto *watcher = AssetSystem::GetFileWatchService())
             {
                 watcher->AcknowledgeWrite(path);
                 if (saved._mesh_sidecar)
@@ -1127,7 +1159,7 @@ namespace Ailu
         if (!record || record->_sub_asset || (record->_type == SceneAssetDocument::StaticType() && EditState(record->_guid).IsDirty()))
             return false; // Runtime edits require an explicit capture; the published document may be the last saved version.
         AssetLoadResult candidate;
-        candidate._object = _system.GetRef<Object>(guid);
+        candidate._object = _system.GetHandle<Object>(guid).ResolveMutableSnapshot();
         candidate._document_guid = record->_guid;
         candidate._document_type = AssetTypeName(record->_type);
         candidate._name = record->_name;
@@ -1476,7 +1508,7 @@ namespace Ailu
 
     const ImportSetting *AssetEditor::GetImportSetting(StringView uri) const
     {
-        const auto record = _system._database.Find(ResourceMgr::NormalizeAssetPath(String(uri)));
+        const auto record = _system._database.Find(AssetSystem::NormalizeAssetPath(String(uri)));
         return record ? GetImportSetting(record->_guid) : nullptr;
     }
 
@@ -1495,7 +1527,7 @@ namespace Ailu
 
     void AssetEditor::SetImportSetting(StringView uri, const ImportSetting &setting)
     {
-        const auto record = _system._database.Find(ResourceMgr::NormalizeAssetPath(String(uri)));
+        const auto record = _system._database.Find(AssetSystem::NormalizeAssetPath(String(uri)));
         if (record)
             SetImportSetting(record->_guid, setting);
     }
@@ -1531,6 +1563,11 @@ namespace Ailu
             return false;
         const auto filename = PathUtils::FromUtf8(record->_uri.substr(record->_uri.find_last_of('/') + 1u));
         return Move(guid, record->_uri.substr(0u, record->_uri.find_last_of('/') + 1u) + name + PathUtils::ToUtf8(filename.extension()));
+    }
+
+    bool AssetEditor::Reimport(const Guid &guid)
+    {
+        return _system.Reload(guid, EAssetUpdateReason::kManualReimport, true);
     }
 
     Ref<void> AssetEditor::Import(const Path &source, const Path &target, const ImportSetting &setting)
@@ -1583,14 +1620,14 @@ namespace Ailu
             return nullptr;
 		}
 		auto ext = p.extension().string();
-        if (ext.empty() || (!ResourceMgr::kHDRImageExt.contains(ext) && !ResourceMgr::kLDRImageExt.contains(ext) &&
-                            !ResourceMgr::kMeshExt.contains(ext) && !ResourceMgr::kAudioExt.contains(ext)))
+        if (ext.empty() || (!AssetSystem::kHDRImageExt.contains(ext) && !AssetSystem::kLDRImageExt.contains(ext) &&
+                            !AssetSystem::kMeshExt.contains(ext) && !AssetSystem::kAudioExt.contains(ext)))
 		{
 			LOG_ERROR("Path {} is not a supported file!", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
 		auto res_copy_path = dir / p.filename();
-        if (ResourceMgr::kHDRImageExt.contains(ext) || ResourceMgr::kLDRImageExt.contains(ext) || ResourceMgr::kAudioExt.contains(ext))
+        if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext) || AssetSystem::kAudioExt.contains(ext))
         {
             const String destination_uri = _system.GetAssetUri(dir / Path(p.stem().wstring() + L".alasset"));
             String normalized, error;
@@ -1724,7 +1761,7 @@ namespace Ailu
 				queue_asset(imported_asset_path, clip);
 			}
 		}
-        else if (ResourceMgr::kHDRImageExt.contains(ext) || ResourceMgr::kLDRImageExt.contains(ext))
+        else if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext))
         {
             auto tex_import_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
             tex_import_setting = tex_import_setting ? tex_import_setting : &TextureImportSetting::Default();
@@ -1741,11 +1778,11 @@ namespace Ailu
 				queue_asset(imported_asset_path, tex);
             }
 		}
-		else if (ResourceMgr::kAudioExt.contains(ext))
+		else if (AssetSystem::kAudioExt.contains(ext))
 		{
             auto clip = MakeRef<AudioClip>();
             clip->Name(PathUtils::ToUtf8(p.stem()));
-			clip->_runtime_path = PathUtils::ToUtf8(ResourceMgr::GetResSysPath(external_asset_path));
+			clip->_runtime_path = PathUtils::ToUtf8(AssetSystem::GetResSysPath(external_asset_path));
 			clip->_load_mode = EAudioLoadMode::kMemory;
 			String imported_asset_path = created_asset_dir;
 			imported_asset_path.append(std::format("{}.alasset", clip->Name().c_str()));

@@ -4,7 +4,7 @@
 #include "pch.h"
 
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/Renderer.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -92,7 +92,7 @@ namespace Ailu::Render
 
     TAAExecutePass::TAAExecutePass() : RenderPass("TAAExecutePass")
     {
-        _taa_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/taa.alasset");
+        _taa_gen = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/taa.alasset");
         if (_taa_gen)
         {
             const auto taa_gen_snapshot = _taa_gen.Get();

@@ -11,6 +11,11 @@ Implementation entry points are `Engine/{Inc,Src}/Vfx`, `Editor/{Inc,Src}/Assets
 
 ## Ownership and data flow
 
+The built-in `engine://Vfx/DefaultParticle.alasset` is the default creation template: a looping upward cone of white CPU billboards,
+with size and alpha fading over lifetime. `asset.create(kind=vfx)` copies this description when `vfx` is omitted; an explicit body
+retains its existing codec defaults. Place Actor exposes `VFX / Particle System`, assigns the built-in asset GUID and explicitly starts
+Edit-mode playback through VfxSystem. The component retains ordinary Play on Awake for runtime; manual preview state is not serialized.
+
 `VfxAsset` is an Object containing a `VfxEffectDesc` value. `VfxAssetDocument` uses the existing `.alasset` Header and stores
 canonical JSON in `_body`. The codec owns encoding, decoding, numeric constraints and machine-readable schema; the stored JSON and
 Automation body map to the same typed description. Runtime instances never parse JSON in the simulation loop.
@@ -21,14 +26,14 @@ only. Private particle age uses double precision. Particles are neither ECS enti
 Samples are copied on demand; the API exposes no borrowed particle pointers. The mutable particle representation stays private to the CPU simulator.
 
 `VfxAuthoring` validates a complete working copy before creating a command. Create delegates writable path validation, non-overwriting document
-persistence and registration to ResourceMgr. An existing asset is edited by publishing a fresh VfxAsset snapshot; previous consumers retain their
+persistence and registration to AssetSystem. An existing asset is edited by publishing a fresh VfxAsset snapshot; previous consumers retain their
 old Ref. Directly mutating a published VfxAsset is outside the authoring contract.
 
 ## Publication, revisions and threading
 
 Authoring and publication run on the main thread. Asset::GetRevision is the editing token; AssetHandle::GetRevision is the published snapshot
 token. Reload can advance the snapshot token while retaining the editing revision. Both are required when applying a VFX patch.
-`ResourceMgr::PublishEditedAsset` verifies ownership, writable project domain, type, fresh object identity and both tokens before replacing a snapshot.
+`AssetSystem::PublishEditedAsset` verifies ownership, writable project domain, type, fresh object identity and both tokens before replacing a snapshot.
 It installs dependencies, marks the asset modified once and returns committed tokens before notifying observers outside the asset DB lock.
 Observers may unregister an asset; callers must use cached GUIDs and publication tokens rather than dereferencing borrowed metadata after notification.
 
@@ -151,7 +156,7 @@ dark/black/light backgrounds; existing ToneMapping does not preserve transparent
 
 An edit or published snapshot change marks the pinned session stale. All old-session controls except close are rejected; restart resets time on a
 current pinned version. Close/create binds the latest version, while completed old captures retain their original metadata. Existing explicit asset.reimport
-uses the ordinary ResourceMgr reload/publish route; independent previews do not add a document file watcher.
+uses the ordinary AssetSystem reload/publish route; independent previews do not add a document file watcher.
 
 Capture status copies the real ImageCaptureService state and requested/completed/in-flight counts. Finalizing can still contain native work in flight.
 VfxRenderFeature pending_materials reports shader/texture/buffer readiness rather than a native PSO state; DX12 drawing retains its existing

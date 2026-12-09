@@ -1,6 +1,6 @@
 #include "Graph/GraphDocument.h"
 #include "Assets/AssetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Graph/Flow/FlowGraphNodes.h"
 #include "Graph/GraphNodeRegistry.h"
 #include <algorithm>
@@ -528,7 +528,7 @@ namespace Ailu
         _editing_comments = _original_comments;
         SyncAssetFromEditing();
         if (_session != nullptr)
-            RestoreEditRevision(ResourceMgr::Get().Authoring().EditState(_session->_guid)._saved_revision);
+            RestoreEditRevision(AssetSystem::Get().Authoring().EditState(_session->_guid)._saved_revision);
         _command_stack.Clear();
         RebuildIndices();
         Validate();
@@ -1128,7 +1128,7 @@ namespace Ailu
         if (_session)
         {
             _session->_edit_revision = revision;
-            ResourceMgr::Get().Authoring().RestoreRevision(_session->_guid, revision);
+            AssetSystem::Get().Authoring().RestoreRevision(_session->_guid, revision);
         }
     }
 
@@ -1137,12 +1137,12 @@ namespace Ailu
         SyncAssetFromEditing();
         if (_session)
         {
-            _session->_edit_revision = ResourceMgr::Get().Authoring().MarkModified(_session->_guid);
+            _session->_edit_revision = AssetSystem::Get().Authoring().MarkModified(_session->_guid);
         }
     }
 
     bool GraphDocument::IsDirty() const
     {
-        return _session && ResourceMgr::Get().Authoring().EditState(_session->_guid).IsDirty();
+        return _session && AssetSystem::Get().Authoring().EditState(_session->_guid).IsDirty();
     }
 } // namespace Ailu

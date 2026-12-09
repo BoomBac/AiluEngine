@@ -84,17 +84,17 @@ namespace
         return entity;
     }
 
-    void FinishFrame(Application &application, RenderPipeline &pipeline)
+    void FinishFrame(RetirementApplication &application, RenderPipeline &pipeline)
     {
         GraphicsContext::Get().EndFrame();
+        application.EndFrame(); // Seal the submission frame before joining the streaming render worker.
         pipeline.SetRenderThreadFramePending(true);
-        application.NotifyRender();
         application.WaitForRender();
         pipeline.SetRenderThreadFramePending(false);
         Require(application.State() == EApplicationState::EApplicationState_Running, "Render worker stopped unexpectedly");
     }
 
-    void ExerciseRetirement(Application &application, RetirementPipeline &pipeline, Physics3DRuntime &runtime,
+    void ExerciseRetirement(RetirementApplication &application, RetirementPipeline &pipeline, Physics3DRuntime &runtime,
                             Scene *borrowed_scene, ECS::Entity entity, const std::function<void()> &retire,
                             const char *kind, u32 iteration, std::ofstream &report)
     {
@@ -110,6 +110,7 @@ namespace
         // EndFrame normally drains initial shader notifications. Settle them before inserting an intentionally blocked callback.
         GraphicsContext::Get().ProcessPendingShaderUpdates();
         Require(!GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles(), "Initial shader notifications must settle before the retirement gate");
+        GraphicsContext::Get().BeginSubmissionFrame(GraphicsContext::Get().GetFrameCount());
         auto command = CommandBufferPool::Get("Physics3D retired Scene borrow");
         command->RecordNativeCallback([state, borrowed_scene, entity, &runtime, main_thread](RHICommandBuffer *)
         {
@@ -140,8 +141,8 @@ namespace
         GraphicsContext::Get().ExecuteCommandBuffer(command);
         CommandBufferPool::Release(command);
         GraphicsContext::Get().EndFrame();
+        application.EndFrame();
         pipeline.SetRenderThreadFramePending(true);
-        application.NotifyRender();
         const auto enter_deadline = Clock::now() + std::chrono::seconds(5);
         while (!state->_entered.load() && Clock::now() < enter_deadline) std::this_thread::yield();
         Require(state->_entered.load() && state->_worker_thread.load() && state->_valid_before.load() && !state->_finished.load(),

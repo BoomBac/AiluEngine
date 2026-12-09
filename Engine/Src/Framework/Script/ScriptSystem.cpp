@@ -12,7 +12,7 @@
 #include "Framework/Core/StringEncoding.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/StackTrace.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Assets/ScriptAsset.h"
@@ -200,7 +200,7 @@ namespace Ailu
             WString wide_path;
             if (path.find('\0') != String::npos || !Utf8ToWide(path, wide_path))
                 return std::nullopt;
-            const Path resource_path(ResourceMgr::GetResSysPath(path));
+            const Path resource_path(AssetSystem::GetResSysPath(path));
             if (fs::exists(resource_path))
                 return fs::weakly_canonical(resource_path);
 
@@ -236,9 +236,9 @@ namespace Ailu
         {
             if (script_asset == Guid::EmptyGuid())
                 return std::nullopt;
-            if (const auto asset = ResourceMgr::Get().GetRef<ScriptAsset>(script_asset))
+            if (const auto asset = AssetSystem::Get().GetHandle<ScriptAsset>(script_asset).ResolveMutableSnapshot())
                 return ResolveScriptPath(asset->SourceFile());
-            Ref<ScriptAsset> loaded_asset = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script_asset);
+            Ref<ScriptAsset> loaded_asset = AssetSystem::Get().LoadSnapshot<ScriptAsset>(script_asset);
             return loaded_asset == nullptr ? std::nullopt : ResolveScriptPath(loaded_asset->SourceFile());
         }
 

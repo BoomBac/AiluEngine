@@ -4,7 +4,7 @@
 #include "Assets/PrefabAsset.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Project/ProjectManager.h"
@@ -120,7 +120,7 @@ namespace
             if (!scene.IsSceneRoot(entity)) document._entities.emplace_back(EntitySerializer::BuildEntityDocument(scene, entity));
         return document;
     }
-    AssetLoadResult LoadScene(ResourceMgr &resources, const Path &path)
+    AssetLoadResult LoadScene(AssetSystem &resources, const Path &path)
     {
         SceneAssetHandler implementation;
         IAssetHandler &handler = implementation;
@@ -142,7 +142,7 @@ namespace
         }
         return result;
     }
-    void SaveScene(ResourceMgr &resources, const AssetLoadResult &asset, const Path &path)
+    void SaveScene(AssetSystem &resources, const AssetLoadResult &asset, const Path &path)
     {
         AssetRecord record;
         record._guid = asset._document_guid;
@@ -234,7 +234,7 @@ namespace
         }
         std::cout << "METRIC missing_schema=0 legacy_half_extents=1,2,3 new_friction=" << col._friction << '\n';
     }
-    void SceneRoundTrip(ResourceMgr &resources, Physics3DRuntime &runtime, const Path &root)
+    void SceneRoundTrip(AssetSystem &resources, Physics3DRuntime &runtime, const Path &root)
     {
         Scene source("RoundTrip", false);
         const auto moving = Configured(source);
@@ -319,7 +319,7 @@ namespace
         std::cout << "METRIC loaded_gravity_velocity=" << RigidOf(loaded, moved)._velocity.y << " bodies=" << physics.GetBodyCount()
                   << " scale_round_trips=2 scaled_surface_rays=2\n";
     }
-    void LegacyAndTriggers(ResourceMgr &resources, Physics3DRuntime &runtime, const Path &root)
+    void LegacyAndTriggers(AssetSystem &resources, Physics3DRuntime &runtime, const Path &root)
     {
         for (u32 shape = 0; shape < 5; ++shape)
         {
@@ -391,7 +391,7 @@ namespace
         Check(std::abs(TransformOf(loaded, entity).GetLocalPosition().y - 0.5f) < 0.035f, "runtime trigger change rebuilds response");
         std::cout << "METRIC sensor_fall_through=PASS restored_solid_y=" << TransformOf(loaded, entity).GetLocalPosition().y << '\n';
     }
-    void Prefabs(ResourceMgr &resources, const Path &root)
+    void Prefabs(AssetSystem &resources, const Path &root)
     {
         auto scene_ref = MakeRef<Scene>("Prefab", false);
         Scene &scene = *scene_ref;
@@ -470,7 +470,7 @@ namespace
         save._storage = &resources.Storage();
         save._database = &resources.Database();
         save._registry = &resources.GetAssetRegistry();
-        save._system_path = ResourceMgr::GetResSysPath(prefab_record._uri);
+        save._system_path = AssetSystem::GetResSysPath(prefab_record._uri);
         Check(Test::WriteFixtureDocument(save._system_path, handler.Save(save)), "production Prefab Save");
         const auto registered_prefab = resources.Authoring().RegisterDocument(prefab_record._uri, PrefabAssetDocument::StaticType());
         Check(registered_prefab._success && registered_prefab._guid == prefab_record._guid,
@@ -529,7 +529,7 @@ namespace
         std::cout << "METRIC prefab_fields=all override_and_sibling_refresh=PASS apply_guid=preserved\n";
         std::cout << "METRIC prefab_scene_reload=2 local_identity=preserved post_reload_override_revert=PASS legacy_missing_identity=empty\n";
     }
-    void PrefabComponentRestoration(ResourceMgr &resources)
+    void PrefabComponentRestoration(AssetSystem &resources)
     {
         Guid first_material_guid = Guid::Generate();
         Guid second_material_guid = Guid::Generate();
@@ -661,7 +661,7 @@ namespace
         Check(physics.HasBody(source) && !copy_physics.HasBody(source), "copy body removal independent");
         std::cout << "METRIC clone_worlds=2 original_bodies=" << physics.GetBodyCount() << " copied_bodies=" << copy_physics.GetBodyCount() << '\n';
     }
-    void InvalidDocuments(ResourceMgr &resources, Physics3DRuntime &runtime, const Path &root)
+    void InvalidDocuments(AssetSystem &resources, Physics3DRuntime &runtime, const Path &root)
     {
         Scene source("Invalid", false);
         Configured(source);
@@ -781,7 +781,7 @@ int main(int argc, char **argv)
         auto &project = ProjectManager::Get().CurrentProject();
         std::filesystem::create_directories(root / "Engine");
         std::filesystem::create_directories(root / "Editor");
-        ResourceMgrInitConfig resource_config;
+        AssetSystemInitConfig resource_config;
         resource_config._engine_root = root / "Engine";
         resource_config._editor_root = root / "Editor";
         resource_config._project_root = project.RootDirectory();
@@ -792,7 +792,7 @@ int main(int argc, char **argv)
         resource_config._mount_project = true;
         resource_config._cpu_only = true;
         resource_config._validate_builtin_roots = false;
-        ResourceMgr resources;
+        AssetSystem resources;
         Check(resources.Initialize(resource_config) == 0, "isolated CPU ResourceMgr Initialize");
         Physics3DRuntime runtime;
         Require(runtime.Initialize());

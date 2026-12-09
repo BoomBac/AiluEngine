@@ -27,7 +27,8 @@ namespace Ailu::Render
         kOpaque,
         kShadow,
         kTransparent,
-        kDepthOnly
+        kDepthOnly,
+        kSubmissionOrder
     };
 
     enum EPreparedDrawFlags : u16

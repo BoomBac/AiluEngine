@@ -62,6 +62,8 @@ namespace Ailu
         // Explicitly abandon an unsubmitted recording when returning it to the pool.
         virtual void CancelRecording() {};
         virtual bool IsReady() const { return true; }
+        // Actual submitted fence required before reuse, or zero when no GPU completion is pending.
+        virtual u64 GetCompletionFenceValue() const { return 0u; }
         virtual void UavBarrier() {}
         [[nodiscard]] ECommandBufferType GetCommandBufferType() const { return _cmd_type; }
         [[nodiscard]] bool IsExecuted() const { return _is_executed; }
@@ -94,7 +96,7 @@ namespace Ailu
 
     private:
         inline static const u16 kInitialPoolSize = 10u;
-        u16 _cur_pool_size = kInitialPoolSize;
+        inline static const u16 kMaximumPoolSize = 128u;
         Vector<std::tuple<bool, Ref<RHICommandBuffer>>> _cmd_buffers{};
         std::mutex _mutex;
     };

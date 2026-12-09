@@ -13,7 +13,7 @@
 #include "Render/Material.h"
 #include "Render/ShaderInterop.h"
 #include <Framework/Common/Allocator.hpp>
-#include <Framework/Common/ResourceMgr.h>
+#include <Framework/Common/AssetSystem.h>
 #include "Render/Shader.h"
 #include "Render/GraphicsContext.h"
 #include <algorithm>
@@ -111,14 +111,14 @@ namespace Ailu
         UIRenderer::UIRenderer()
         {
             _obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
-            _default_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_ui.alasset"),
+            _default_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_ui.alasset").ResolveMutableSnapshot().get(),
                                                   "DefaultUIMaterial");
             _default_material->SetTexture("_MainTex", Render::Texture::s_p_default_white);
-            _shadow_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/ui_shadow.alasset"),
+            _shadow_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/ui_shadow.alasset").ResolveMutableSnapshot().get(),
                                                  "UIShadowMaterial");
             _shadow_material->SetFloat("_ShadowSpread", kWindowShadowSpread);
             _shadow_material->SetVector("_Color", Colors::kWhite);
-            _backdrop_blur_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
+            _backdrop_blur_cs = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
             const auto backdrop_blur_cs_snapshot = _backdrop_blur_cs.Get();
             _backdrop_blur_x_kernel = backdrop_blur_cs_snapshot->FindKernel("blur_x");
             _backdrop_blur_y_kernel = backdrop_blur_cs_snapshot->FindKernel("blur_y");
@@ -127,7 +127,7 @@ namespace Ailu
                 frame_blocks.push_back(AL_NEW(DrawerBlock, _default_material,9600u));
             }
             _text_block = AL_NEW(DrawerBlock,
-                                 MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
+                                 MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_text.alasset").ResolveMutableSnapshot().get(),
                                                    "DefaultTextMaterial"));
             for (auto &frame_blocks: _popup_backdrop_blocks)
                 frame_blocks.push_back(AL_NEW(DrawerBlock, _default_material, 8u));
@@ -484,15 +484,15 @@ namespace Ailu
                     ++required_backdrop_blocks;
                 if (is_texture_cache_supported && !use_cache_materials && _texture_cache_composite_material == nullptr)
                 {
-                    auto cache_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_opaque.alasset");
+                    auto cache_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_opaque.alasset");
                     if (cache_shader != nullptr)
                         _texture_cache_composite_material = MakeRef<Material>(cache_shader.get(), "UITextureCacheOpaque");
                 }
                 if (is_texture_cache_supported && use_cache_materials && _texture_cache_alpha_composite_material == nullptr)
                 {
-                    auto composite_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_alpha.alasset");
-                    auto ui_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_draw.alasset");
-                    auto text_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_text.alasset");
+                    auto composite_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_alpha.alasset");
+                    auto ui_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_draw.alasset");
+                    auto text_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_cache_text.alasset");
                     if (composite_shader != nullptr && ui_shader != nullptr && text_shader != nullptr)
                     {
                         _texture_cache_alpha_composite_material = MakeRef<Material>(composite_shader.get(), "UITextureCacheAlpha");

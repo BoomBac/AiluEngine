@@ -5,7 +5,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Project/ProjectManager.h"
@@ -51,7 +51,7 @@ namespace Ailu
     {
         if (!_is_initialized)
         {
-            ResourceMgrInitConfig resource_config;
+            AssetSystemInitConfig resource_config;
             resource_config._engine_root = context._runtime_engine_root.empty() ? Path(Application::GetAiluRoot()) / "Engine/Res" : Path(context._runtime_engine_root);
             resource_config._editor_root = context._runtime_mode == EApplicationRuntimeMode::kPackagedPlayer ? Path{} : Path(Application::GetAiluRoot()) / "Editor/Res";
             resource_config._cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
@@ -93,7 +93,7 @@ namespace Ailu
     }
 
     bool EngineRuntime::InitializeBase(const ApplicationInitContext &context, Window *window,
-                                       const ApplicationDesc &desc, const ResourceMgrInitConfig &resource_config)
+                                       const ApplicationDesc &desc, const AssetSystemInitConfig &resource_config)
     {
         if (_is_initialized)
             return _resources != nullptr;
@@ -151,8 +151,8 @@ namespace Ailu
         }
         log_initialize_stage("graphics_context");
 
-        _resources = MakeScope<ResourceSystem>();
-        ResourceMgrInitConfig configured_resources = resource_config;
+        _resources = MakeScope<AssetSystem>();
+        AssetSystemInitConfig configured_resources = resource_config;
         configured_resources._cpu_only = cpu_only;
         if (_resources->Initialize(configured_resources) != 0)
         {

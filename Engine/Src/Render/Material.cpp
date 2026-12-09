@@ -1,6 +1,6 @@
 #include "Render/Material.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Render/LegacySampler.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -37,7 +37,7 @@ namespace Ailu::Render
         _shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
         _active_shader_ref = _shader_ref;
         _p_active_shader = _p_shader;
-        const Guid shader_guid = ResourceMgr::Get().GetAssetGuid(_p_shader);
+        const Guid shader_guid = AssetSystem::Get().GetAssetGuid(_p_shader);
         if (!shader_guid.IsEmpty())
         {
             _shader_guid = shader_guid;
@@ -253,21 +253,21 @@ namespace Ailu::Render
     {
         if (guid.IsEmpty() && exact == nullptr)
             return;
-        auto *resources = ResourceMgr::TryGet();
+        auto *resources = AssetSystem::TryGet();
         if (resources && resources->Database().IsOwnerThread())
             resources->ValidateResidencyBinding(*this, guid, exact);
     }
 
     void Material::CaptureRegistryLifetime()
     {
-        _asset_registry_lifetime = ResourceMgr::Get().GetAssetRegistry().GetLifetime();
+        _asset_registry_lifetime = AssetSystem::Get().GetAssetRegistry().GetLifetime();
     }
 
     void Material::UpdateShaderHandle(bool acquire_residency)
     {
         CaptureRegistryLifetime();
         MarkAssetReferencesDirty();
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const bool same_identity = _shader_pin_guid == _shader_guid;
         if (_shader_guid.IsEmpty())
         {
@@ -291,7 +291,7 @@ namespace Ailu::Render
             _shader_pin_guid = _shader_guid;
         }
         if (!same_identity || !_shader_handle.IsValid())
-            _shader_handle = resources.GetAssetHandle<Shader>(_shader_guid);
+            _shader_handle = resources.GetHandle<Shader>(_shader_guid);
     }
 
     void Material::UpdateTextureHandle(ShaderPropertyId property_id, const Guid &guid, bool mark_changed)
@@ -306,7 +306,7 @@ namespace Ailu::Render
             _texture_pin_guids.erase(property_id);
             return;
         }
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const auto previous = _texture_pin_guids.find(property_id);
         const bool same_identity = previous != _texture_pin_guids.end() && previous->second == guid;
         if (!same_identity || !_texture_pins.contains(property_id) || !_texture_pins.at(property_id))
@@ -323,13 +323,13 @@ namespace Ailu::Render
             _texture_pin_guids[property_id] = guid;
         }
         if (!same_identity || !_texture_handles_by_id.contains(property_id) || !_texture_handles_by_id.at(property_id).IsValid())
-            _texture_handles_by_id[property_id] = resources.GetAssetHandle<Texture>(guid);
+            _texture_handles_by_id[property_id] = resources.GetHandle<Texture>(guid);
     }
 
     Material::AssetSnapshot Material::CaptureAssetSnapshots() const
     {
         AssetSnapshot snapshot;
-        auto *resources = ResourceMgr::TryGet();
+        auto *resources = AssetSystem::TryGet();
         if (resources == nullptr)
         {
             return snapshot;
@@ -678,7 +678,7 @@ namespace Ailu::Render
     {
         if (_p_shader == shader && _p_active_shader == shader)
             return;
-        const Guid shader_guid = ResourceMgr::Get().GetAssetGuid(shader);
+        const Guid shader_guid = AssetSystem::Get().GetAssetGuid(shader);
         ValidateAssetBinding(shader_guid, shader);
         Ref<Shader> shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
         Shader *old_active_shader = _p_active_shader;
@@ -1047,7 +1047,7 @@ namespace Ailu::Render
         {
             throw std::invalid_argument("Material texture binding requires an owned texture snapshot");
         }
-        Guid texture_guid = ResourceMgr::Get().GetAssetGuid(texture);
+        Guid texture_guid = AssetSystem::Get().GetAssetGuid(texture);
         if (const auto previous = _texture_pin_guids.find(property_id);
             previous != _texture_pin_guids.end() && _texture_handles_by_id.contains(property_id) &&
             _texture_handles_by_id.at(property_id).ReadState()._guid == texture_guid)
@@ -1061,7 +1061,7 @@ namespace Ailu::Render
             if (_properties.find(name) != _properties.end())
                 _properties[name]._value_ptr = reinterpret_cast<void *>(texture);
         }
-        _texture_guids[name] = ResourceMgr::Get().GetAssetGuid(texture);
+        _texture_guids[name] = AssetSystem::Get().GetAssetGuid(texture);
         if (_is_standard_lit)
         {
             if (name == StandardMaterialProperty::kAlbedo._tex_name)
@@ -1120,7 +1120,7 @@ namespace Ailu::Render
 
     void Material::SetTexture(const String &name, const String &texture_path)
     {
-        auto texture = ResourceMgr::Get().Get<Texture2D>(texture_path);
+        auto texture = AssetSystem::Get().GetHandle<Texture2D>(texture_path).ResolveMutableSnapshot().get();
         if (texture == nullptr)
         {
             LOG_ERROR("Cann't find texture: {} when set material {} texture{}!", texture_path, _name, name);
@@ -1151,17 +1151,25 @@ namespace Ailu::Render
 
     ShaderVariantHash Material::GetMotionVectorVariantHash(u16 pass_index, const VertexBuffer *vertex_buffer) const
     {
-        auto keywords = ActiveKeywords(pass_index);
+        if (_p_active_shader == nullptr || vertex_buffer == nullptr || pass_index >= _pass_variants.size())
+            return 0u;
         const auto &elements = vertex_buffer->GetLayout().GetBufferDesc();
         const bool deform = std::any_of(elements.begin(), elements.end(), [](const auto &element)
         {
             return element._semantic == EVertexSemantic::kTexcoord1 && element.Type == EShaderDateType::kFloat3;
         });
+        const auto &pass = _pass_variants[pass_index];
+        auto &cached = pass._motion_variants[deform ? 1u : 0u];
+        if (cached._valid && cached._active_hash == pass._variant_hash)
+            return cached._hash;
+        auto keywords = pass._keywords;
         if (deform)
             keywords.insert("CPU_DEFORM");
         else
             keywords.erase("CPU_DEFORM");
-        return _p_active_shader->ConstructVariantHash(pass_index, keywords);
+        const auto hash = _p_active_shader->ConstructVariantHash(pass_index, keywords);
+        cached = {pass._variant_hash, hash, true};
+        return hash;
     }
 
     void Material::EnableKeyword(const String &keyword)
@@ -1932,7 +1940,7 @@ namespace Ailu::Render
             return;
         Shader *new_active_shader = _p_shader;
         if (value == ESurfaceType::kTransparent)
-            new_active_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset");
+            new_active_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot().get();
         if (new_active_shader == nullptr)
         {
             LOG_ERROR("Material {} cannot switch surface: forwardlit shader is unavailable!", _name);

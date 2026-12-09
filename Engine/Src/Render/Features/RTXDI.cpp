@@ -1,6 +1,6 @@
 #include "Render/Features/RTXDI.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
@@ -12,7 +12,7 @@ namespace Ailu::Render
     RTXDI::RTXDI() : RenderFeature("RTXDI")
     {
         _rtxdi_compute_shader =
-                ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/RTXDI/rtxdi.alasset");
+                AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/ray_trace/RTXDI/rtxdi.alasset");
         _rtxdi_pass = MakeScope<RTXDIPass>(_rtxdi_compute_shader);
         const auto rtxdi_compute_shader_snapshot = _rtxdi_compute_shader.Get();
         rtxdi_compute_shader_snapshot->SetInt("_light_sample_count", static_cast<i32>(_light_sample_count));

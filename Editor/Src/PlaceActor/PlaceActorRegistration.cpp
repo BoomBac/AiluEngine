@@ -1,9 +1,12 @@
 #include "PlaceActor/PlaceActorRegistration.h"
 
 #include "Framework/Math/Color.h"
+#include "Framework/Common/AssetSystem.h"
 #include "PlaceActor/PlaceActorRegistry.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "Vfx/VfxAsset.h"
+#include "Vfx/VfxSystem.h"
 
 #include <utility>
 
@@ -79,6 +82,41 @@ namespace Ailu
         void RegisterPlaceActors()
         {
             auto &registry = PlaceActorRegistry::Get();
+            registry.Register({
+                "vfx.default",
+                "Particle System",
+                "VFX",
+                0,
+                [](const PlaceActorSpawnContext &context)
+                {
+                    auto *resources = AssetSystem::TryGet();
+                    if (context._scene == nullptr || resources == nullptr)
+                        return ECS::kInvalidEntity;
+
+                    auto &scene_registry = context._scene->GetRegister();
+                    auto *vfx_system = scene_registry.GetSystem<ECS::VfxSystem>();
+                    if (vfx_system == nullptr)
+                        return ECS::kInvalidEntity;
+
+                    const auto default_asset = resources->Load<VfxAsset>(VfxAsset::kDefaultTemplatePath);
+                    if (default_asset == nullptr)
+                    {
+                        LOG_ERROR("PlaceActor: default particle template could not be loaded.");
+                        return ECS::kInvalidEntity;
+                    }
+                    const Guid asset_guid = default_asset.GetGuid();
+                    if (asset_guid.IsEmpty())
+                        return ECS::kInvalidEntity;
+
+                    const ECS::Entity entity = context._scene->AddObject("Particle System");
+                    scene_registry.AddComponent<ECS::VfxComponent>(entity)._asset_guid = asset_guid;
+                    SetSpawnPosition(context, entity);
+                    String error;
+                    if (!vfx_system->Control(scene_registry, entity, ECS::EVfxPlaybackAction::kPlay, error))
+                        LOG_WARNING("PlaceActor: particle preview could not start: {}", error);
+                    return entity;
+                }
+            });
             RegisterLightActor(registry, "light.directional", "Directional Light", 0, ECS::ELightType::kDirectional,
                                Vector4f(0.0f, 0.0f, 0.0f, 0.265f));
             RegisterLightActor(registry, "light.point", "Point Light", 1, ECS::ELightType::kPoint,

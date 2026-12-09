@@ -7,7 +7,7 @@
 #include "Dock/DockManager.h"
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Project/ProjectManager.h"
 #include "Render/Camera.h"
@@ -1085,7 +1085,7 @@ namespace Ailu
                     if (material)
                     {
                         const Vector4f base_color = material->GetVector("_AlbedoValue");
-                        const String asset_path = ResourceMgr::Get().GetAssetPath(material.get());
+                        const String asset_path = AssetSystem::Get().GetAssetPath(material.get());
                         const size_t asset_name_start = asset_path.find_last_of("/\\");
                         const size_t asset_extension = asset_path.rfind(".alasset");
                         String source_guid;
@@ -1097,7 +1097,7 @@ namespace Ailu
                         slot.emplace("name", AutomationValue(material->Name()));
                         slot.emplace("is_fallback", AutomationValue(material == Render::Material::s_checker.lock()));
                         slot.emplace("source_guid", AutomationValue(std::move(source_guid)));
-                        slot.emplace("asset_guid", AutomationValue(ResourceMgr::Get().GetAssetGuid(material.get()).ToString()));
+                        slot.emplace("asset_guid", AutomationValue(AssetSystem::Get().GetAssetGuid(material.get()).ToString()));
                         slot.emplace("base_color", AutomationValue(AutomationArray{
                             AutomationValue(base_color.x), AutomationValue(base_color.y),
                             AutomationValue(base_color.z), AutomationValue(base_color.w)}));
@@ -1107,7 +1107,7 @@ namespace Ailu
                     material_slots.emplace_back(AutomationValue(std::move(slot)));
                 }
                 const Guid &mesh_guid = static_mesh->_mesh_guid.IsEmpty()
-                    ? ResourceMgr::Get().GetAssetGuid(static_mesh->_p_mesh.get()) : static_mesh->_mesh_guid;
+                    ? AssetSystem::Get().GetAssetGuid(static_mesh->_p_mesh.get()) : static_mesh->_mesh_guid;
                 mesh_data.emplace("mesh_guid", AutomationValue(mesh_guid.ToString()));
                 mesh_data.emplace("vertex_count", AutomationValue(static_cast<i64>(mesh.GetVertexCount())));
                 mesh_data.emplace("triangle_count", AutomationValue(static_cast<i64>(mesh.GetTriangleCount())));

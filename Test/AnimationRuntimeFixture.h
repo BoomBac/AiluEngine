@@ -6,7 +6,7 @@
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Render/2D/Sprite.h"
@@ -81,8 +81,8 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             _jobs = true;
             Core::ThreadPool::Init(2u, "AnimationFixtureIO");
             _io = true;
-            ResourceMgr::Init();
-            ResourceMgrInitConfig config;
+            AssetSystem::Init();
+            AssetSystemInitConfig config;
             config._engine_root = _root / "Engine";
             config._project_root = _root / "project";
             config._project_asset_root = config._project_root / "Assets";
@@ -93,7 +93,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             config._mount_editor = false;
             config._cpu_only = true;
             config._validate_builtin_roots = true;
-            Check(ResourceMgr::Get().Initialize(config) == 0, "private CPU ResourceMgr initializes");
+            Check(AssetSystem::Get().Initialize(config) == 0, "private CPU ResourceMgr initializes");
             SceneManagement::SceneMgr::Init();
             _scenes = true;
             g_engine_config._enable_compute_skinning = false;
@@ -102,12 +102,12 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         {
             if (_scenes)
                 SceneManagement::SceneMgr::Shutdown();
-            if (ResourceMgr::TryGet() != nullptr)
+            if (AssetSystem::TryGet() != nullptr)
             {
-                ResourceMgr::Get().BeginShutdown();
-                ResourceMgr::Get().Drain();
-                ResourceMgr::Get().ReleaseRuntimeResources();
-                ResourceMgr::Shutdown();
+                AssetSystem::Get().BeginShutdown();
+                AssetSystem::Get().Drain();
+                AssetSystem::Get().ReleaseRuntimeResources();
+                AssetSystem::Shutdown();
             }
             if (_io)
                 Core::ThreadPool::Shutdown();
@@ -127,7 +127,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
 
     template<class T> Guid Save(StringView name, const Ref<T> &object)
     {
-        const auto saved = ResourceMgr::Get().Authoring().CreateAndSave("project://Runtime/" + String(name) + ".alasset", object);
+        const auto saved = AssetSystem::Get().Authoring().CreateAndSave("project://Runtime/" + String(name) + ".alasset", object);
         Check(saved._success && !saved._guid.IsEmpty(), "real handler saves runtime fixture asset");
         return saved._guid;
     }
@@ -148,7 +148,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
             for (u32 index = 0u; index < 3u; ++index)
             {
                 auto sprite = MakeRef<Render::Sprite>("Frame" + std::to_string(index));
-                sprite->SetTexture(texture, ResourceMgr::Get().GetRef<Render::Texture2D>(texture));
+                sprite->SetTexture(texture, AssetSystem::Get().GetHandle<Render::Texture2D>(texture).ResolveMutableSnapshot());
                 _sprites.push_back(Save("Frame" + std::to_string(index), sprite));
             }
             const auto clip = [&](const char *name, f32 duration, bool loop, u32 event_id)
@@ -297,9 +297,9 @@ namespace Ailu::Tests::AnimationRuntimeFixture
 
     inline void PublishChangedBlend(const Assets &assets)
     {
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const auto edit = resources.Authoring().EditState(assets._blend);
-        const auto handle = resources.GetAssetHandle<BlendSpaceAsset>(assets._blend);
+        const auto handle = resources.GetHandle<BlendSpaceAsset>(assets._blend);
         auto candidate = MakeRef<BlendSpaceAsset>("RevisedBlend");
         candidate->AddSample({assets._idle, {0.0f, 0.0f}});
         candidate->AddSample({assets._run, {2.0f, 0.0f}});
@@ -459,7 +459,7 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         Check(skeletal.Snapshot()._root_motion_applied && Near(registry.GetComponent<ECS::TransformComponent>(skeletal._entity)->GetLocalPosition().x, kStep),
             "observed Apply mode preserves actual owner transform motion rather than consuming it in snapshot");
         auto unbound_clip = MakeRef<AnimationClip>();
-        unbound_clip->CopyFrom(*ResourceMgr::Get().GetRef<AnimationClip>(assets._skeleton_clip));
+        unbound_clip->CopyFrom(*AssetSystem::Get().GetHandle<AnimationClip>(assets._skeleton_clip).ResolveMutableSnapshot());
         unbound_clip->SetIdAtIndex(0u, 999u);
         const Guid unbound_guid = Save("UnboundSkeletonClip", unbound_clip);
         registry.GetComponent<ECS::AnimatorComponent>(skeletal._entity)->_clip = unbound_guid;
@@ -495,8 +495,8 @@ namespace Ailu::Tests::AnimationRuntimeFixture
         blend.Tick();
         Check(blend.Snapshot()._current_state == "Idle" && Near(blend.Snapshot()._parameters[0u]._float_value, 0.0f),
             "replacement generation starts a fresh actual animation instance");
-        const auto source = ResourceMgr::Get().GetRef<AnimationControllerAsset>(assets._controller);
-        ResourceMgr::Get().Authoring().MarkModified(assets._controller);
+        const auto source = AssetSystem::Get().GetHandle<AnimationControllerAsset>(assets._controller).ResolveMutableSnapshot();
+        AssetSystem::Get().Authoring().MarkModified(assets._controller);
         Check(!blend.Snapshot()._available && blend.Snapshot()._stale_asset, "changed source revision is explicit stale, never a passing current snapshot");
         Actor repaired(assets._controller, false);
         repaired.Tick();

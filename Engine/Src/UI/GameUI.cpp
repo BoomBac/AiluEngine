@@ -8,7 +8,7 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Input/InputAction.h"
 #include "Input/InputActionMap.h"
 #include "Input/InputBinding.h"
@@ -317,7 +317,7 @@ namespace Ailu::UI
         if (_is_shutting_down)
             return {};
         EnsureAssetReloadListener();
-        auto asset = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(asset_path);
+        auto asset = AssetSystem::Get().LoadSnapshot<WidgetAsset>(asset_path);
         if (asset == nullptr)
         {
             LOG_ERROR("GameUIService: failed to load widget asset '{}'", asset_path);
@@ -363,7 +363,7 @@ namespace Ailu::UI
         widget->BindOutput(_view._output, nullptr);
 
         Guid asset_guid = Guid::EmptyGuid();
-        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+        if (auto *resources = AssetSystem::TryGet(); resources != nullptr)
             asset_guid = resources->GetAssetGuid(asset.get());
 
         SceneManagement::Scene *scene =
@@ -1298,7 +1298,7 @@ namespace Ailu::UI
             image->SetTexture(nullptr);
             return true;
         }
-        const auto texture = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(texture_asset_path);
+        const auto texture = AssetSystem::Get().LoadSnapshot<Render::Texture2D>(texture_asset_path);
         if (texture == nullptr)
         {
             LOG_ERROR("GameUIService::SetImageTexture: texture '{}' failed to load", texture_asset_path);
@@ -1453,12 +1453,12 @@ namespace Ailu::UI
         state->_row_size = row_template->DesignSize();
         state->_node_count = static_cast<u32>(template_nodes.size());
         state->_depth = template_depth;
-        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+        if (auto *resources = AssetSystem::TryGet(); resources != nullptr)
         {
             state->_source_guid = resources->GetAssetGuid(row_template.get());
             if (!state->_source_guid.IsEmpty())
                 state->_source_pin = resources->PinAsset(state->_source_guid);
-            const auto source = resources->GetAssetHandle<WidgetAsset>(state->_source_guid);
+            const auto source = resources->GetHandle<WidgetAsset>(state->_source_guid);
             if (resources->Database().Find(state->_source_guid) && source.Resolve().get() == row_template.get())
             {
                 state->_source_revision = resources->Authoring().EditState(state->_source_guid)._revision;
@@ -1502,8 +1502,8 @@ namespace Ailu::UI
         }
         if (list->_source_guid.IsValid())
         {
-            auto *resources = ResourceMgr::TryGet();
-            const auto source = resources != nullptr ? resources->GetAssetHandle<WidgetAsset>(list->_source_guid) : AssetHandle<WidgetAsset>{};
+            auto *resources = AssetSystem::TryGet();
+            const auto source = resources != nullptr ? resources->GetHandle<WidgetAsset>(list->_source_guid) : AssetHandle<WidgetAsset>{};
             if (resources == nullptr || !resources->Database().Find(list->_source_guid) || source.Resolve().get() != list->_source.get() ||
                 resources->Authoring().EditState(list->_source_guid)._revision != list->_source_revision ||
                 source.GetRevision() != list->_snapshot_revision)
@@ -2042,7 +2042,7 @@ namespace Ailu::UI
     {
         if (_asset_reload_listener_id != 0u || _is_shutting_down)
             return;
-        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+        if (auto *resources = AssetSystem::TryGet(); resources != nullptr)
         {
             _asset_reload_listener_id = resources->AddAssetReloadedListener([this](const Guid &guid)
             {
@@ -2055,7 +2055,7 @@ namespace Ailu::UI
     {
         if (_is_shutting_down || guid.IsEmpty())
             return;
-        const auto asset = ResourceMgr::Get().Database().Find(guid);
+        const auto asset = AssetSystem::Get().Database().Find(guid);
         if (!asset)
             return;
         if (asset->_type == Render::Texture2D::StaticType())
@@ -2096,7 +2096,7 @@ namespace Ailu::UI
         _is_shutting_down = true;
         if (_asset_reload_listener_id != 0u)
         {
-            if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+            if (auto *resources = AssetSystem::TryGet(); resources != nullptr)
                 resources->RemoveAssetReloadedListener(_asset_reload_listener_id);
             _asset_reload_listener_id = 0u;
         }
@@ -2320,10 +2320,10 @@ namespace Ailu::UI
         instance._origin_snapshot_revision = 0u;
         instance._has_origin_revision = false;
         instance._asset_pin.Reset();
-        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr && asset_guid.IsValid())
+        if (auto *resources = AssetSystem::TryGet(); resources != nullptr && asset_guid.IsValid())
         {
             instance._asset_pin = resources->PinAsset(asset_guid);
-            const auto source = resources->GetAssetHandle<WidgetAsset>(asset_guid);
+            const auto source = resources->GetHandle<WidgetAsset>(asset_guid);
             if (resources->Database().Find(asset_guid) && source.Resolve().get() == instance._asset.get())
             {
                 instance._origin_asset_revision = resources->Authoring().EditState(asset_guid)._revision;
@@ -2429,7 +2429,7 @@ namespace Ailu::UI
             _auto_hud = {};
             if (active_scene != nullptr && !active_scene->GameUIAssetGuid().IsEmpty())
             {
-                auto asset = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(active_scene->GameUIAssetGuid());
+                auto asset = AssetSystem::Get().LoadSnapshot<WidgetAsset>(active_scene->GameUIAssetGuid());
                 if (asset != nullptr)
                 {
                     _auto_hud = CreateWidget(asset, EGameUIOwnership::kScene, EGameUILayer::kHud);
@@ -2856,7 +2856,7 @@ namespace Ailu::UI
                 return;
             }
             const Guid guid(guid_text);
-            const auto *resources = ResourceMgr::TryGet();
+            const auto *resources = AssetSystem::TryGet();
             const auto reference = resources != nullptr && guid.IsValid() ? resources->Database().Find(guid) : std::nullopt;
             if (!reference || reference->_type != Render::Texture2D::StaticType())
             {

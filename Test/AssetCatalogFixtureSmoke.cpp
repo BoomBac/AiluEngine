@@ -6,7 +6,7 @@
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/GraphicsContext.h"
 
@@ -49,14 +49,14 @@ int wmain(int argc, wchar_t **argv)
         Vector<Guid> first_children;
         u64 first_count = 0u;
         Build::PackageManifest unknown_kind_manifest;
-        ResourceMgrInitConfig config;
+        AssetSystemInitConfig config;
         for (u32 iteration = 0u; iteration < 2u; ++iteration)
         {
             if (iteration == 1u)
                 fs::copy_file(project / "Variants/slot-reordered/Embedded.alasset", project / "Assets/Fixture/Meshes/Embedded.alasset",
                               fs::copy_options::overwrite_existing);
-            ResourceMgr::Init();
-            auto &resources = ResourceMgr::Get();
+            AssetSystem::Init();
+            auto &resources = AssetSystem::Get();
             config._engine_root = engine_root;
             config._project_root = project;
             config._project_asset_root = project / "Assets";
@@ -92,8 +92,8 @@ int wmain(int argc, wchar_t **argv)
                 const auto alias = resources.Database().Find(legacy);
                 Require(alias && alias->_guid != legacy && alias->_sub_asset && alias->_sub_asset->_owner_guid == mesh->_guid,
                         "unloaded legacy material aliases resolve to canonical child identities");
-                const auto alias_handle = resources.GetAssetHandle<Object>(legacy);
-                const auto canonical_handle = resources.GetAssetHandle<Object>(alias->_guid);
+                const auto alias_handle = resources.GetHandle<Object>(legacy);
+                const auto canonical_handle = resources.GetHandle<Object>(alias->_guid);
                 Require(alias_handle._index == canonical_handle._index && alias_handle._slot_generation == canonical_handle._slot_generation,
                         "legacy and canonical GUIDs acquire one stable handle slot without loading");
             }
@@ -140,27 +140,27 @@ int wmain(int argc, wchar_t **argv)
             resources.BeginShutdown();
             resources.Drain();
             resources.ReleaseRuntimeResources();
-            ResourceMgr::Shutdown();
+            AssetSystem::Shutdown();
         }
-        ResourceMgr::Init();
+        AssetSystem::Init();
         config._runtime_manifest_path = root / "unknown-kind-manifest.json";
         config._runtime_manifest = &unknown_kind_manifest;
         config._runtime_manifest_data_root = project / "Assets";
         bool unknown_kind_rejected = false;
         try
         {
-            ResourceMgr::Get().Initialize(config);
+            AssetSystem::Get().Initialize(config);
         }
         catch (const std::runtime_error &error)
         {
             unknown_kind_rejected = StringView(error.what()).starts_with("RUNTIME_MANIFEST_SUB_ASSET_CONFLICT:");
         }
-        Require(unknown_kind_rejected && ResourceMgr::Get().HandlerLoadCount() == 0u && Render::g_pGfxContext == nullptr,
+        Require(unknown_kind_rejected && AssetSystem::Get().HandlerLoadCount() == 0u && Render::g_pGfxContext == nullptr,
                 "unknown manifest child kind is rejected against the CPU index without reflection fallback or GPU handlers");
-        ResourceMgr::Get().BeginShutdown();
-        ResourceMgr::Get().Drain();
-        ResourceMgr::Get().ReleaseRuntimeResources();
-        ResourceMgr::Shutdown();
+        AssetSystem::Get().BeginShutdown();
+        AssetSystem::Get().Drain();
+        AssetSystem::Get().ReleaseRuntimeResources();
+        AssetSystem::Shutdown();
         std::cout << "AssetCatalogFixtureSmoke PASS records=" << first_count << " handlers=0 payloads=0 restart=2\n";
     }
     catch (const std::exception &error)
@@ -168,12 +168,12 @@ int wmain(int argc, wchar_t **argv)
         std::cerr << "AssetCatalogFixtureSmoke FAIL: " << error.what() << '\n';
         exit_code = 1;
     }
-    if (ResourceMgr::TryGet() != nullptr)
+    if (AssetSystem::TryGet() != nullptr)
     {
-        ResourceMgr::Get().BeginShutdown();
-        ResourceMgr::Get().Drain();
-        ResourceMgr::Get().ReleaseRuntimeResources();
-        ResourceMgr::Shutdown();
+        AssetSystem::Get().BeginShutdown();
+        AssetSystem::Get().Drain();
+        AssetSystem::Get().ReleaseRuntimeResources();
+        AssetSystem::Shutdown();
     }
     JobSystem::Shutdown();
     TimeMgr::Get().Finalize();

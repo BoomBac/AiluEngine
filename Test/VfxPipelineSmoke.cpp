@@ -7,7 +7,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -98,9 +98,9 @@ namespace
         Require(decoded, codec_result._message);
         auto effect = MakeRef<VfxAsset>(String(asset_uri));
         effect->SetDescription(std::move(description));
-        const auto created = ResourceMgr::Get().Authoring().CreateAndSave(String(asset_uri), effect);
+        const auto created = AssetSystem::Get().Authoring().CreateAndSave(String(asset_uri), effect);
         Require(created._success && !created._guid.IsEmpty(), created._message.empty() ? "could not save VFX fixture asset" : created._message);
-        return ResourceMgr::Get().GetRef<VfxAsset>(created._guid);
+        return AssetSystem::Get().GetHandle<VfxAsset>(created._guid).ResolveMutableSnapshot();
     }
 
     struct FixtureAssets
@@ -151,16 +151,16 @@ namespace
     {
         auto document = MakeRef<SceneAssetDocument>();
         Require(SceneManagement::EntitySerializer::BuildSceneDocument(scene, *document), "capture explicit VFX pipeline Scene");
-        const auto result = ResourceMgr::Get().Authoring().CreateAndSave("project://Scenes/VfxPipelineSmoke.almap", document);
+        const auto result = AssetSystem::Get().Authoring().CreateAndSave("project://Scenes/VfxPipelineSmoke.almap", document);
         Require(result._success && !result._guid.IsEmpty(), result._message.empty() ? "could not save VFX fixture scene" : result._message);
-        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "could not persist isolated VFX project asset index");
+        Require(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "could not persist isolated VFX project asset index");
     }
 
     void UnregisterFixtureAsset(StringView asset_uri)
     {
-        const auto asset = ResourceMgr::Get().Database().Find(asset_uri);
+        const auto asset = AssetSystem::Get().Database().Find(asset_uri);
         Require(asset.has_value(), "saved VFX pipeline fixture asset was not registered");
-        ResourceMgr::Get().Unregister(asset->_guid);
+        AssetSystem::Get().Unregister(asset->_guid);
     }
 
     CaptureResult Capture(RenderTexture *texture, const fs::path &output_dir, StringView name)
@@ -502,9 +502,9 @@ PipelineRunSummary RunPipelineCases(const fs::path &output)
         postprocess._settings._bloom._enabled = true;
         postprocess._settings._bloom._intensity = 0.8f;
         postprocess._settings._tone_mapping._mode = EToneMappingMode::kNone;
-        const ECS::Entity fountain_entity = AddEffect(*scene, "Fountain", ResourceMgr::Get().GetAssetGuid(assets._fountain.get()), Vector3f(-1.0f, 0.0f, 0.0f));
-        AddEffect(*scene, "Explosion", ResourceMgr::Get().GetAssetGuid(assets._explosion.get()), Vector3f(0.0f, 0.0f, 0.0f));
-        AddEffect(*scene, "Fire", ResourceMgr::Get().GetAssetGuid(assets._fire.get()), Vector3f(1.0f, 0.0f, 0.0f));
+        const ECS::Entity fountain_entity = AddEffect(*scene, "Fountain", AssetSystem::Get().GetAssetGuid(assets._fountain.get()), Vector3f(-1.0f, 0.0f, 0.0f));
+        AddEffect(*scene, "Explosion", AssetSystem::Get().GetAssetGuid(assets._explosion.get()), Vector3f(0.0f, 0.0f, 0.0f));
+        AddEffect(*scene, "Fire", AssetSystem::Get().GetAssetGuid(assets._fire.get()), Vector3f(1.0f, 0.0f, 0.0f));
         SaveScene(*scene);
         pipeline = std::make_unique<RenderPipeline>();
         RenderPipeline::Register(pipeline.get());
@@ -678,7 +678,7 @@ PipelineRunSummary RunPipelineCases(const fs::path &output)
         auto *runtime_after_cycles = SceneManagement::SceneMgr::Get().ActiveScene();
         Require(runtime_after_cycles == scene.get(), "scene lifecycle cycles did not restore the saved scene");
         const ECS::Entity no_view_effect =
-                AddEffect(*runtime_after_cycles, "NoViewCompletion", ResourceMgr::Get().GetAssetGuid(assets._explosion.get()), Vector3f(2.0f, 0.0f, 0.0f));
+                AddEffect(*runtime_after_cycles, "NoViewCompletion", AssetSystem::Get().GetAssetGuid(assets._explosion.get()), Vector3f(2.0f, 0.0f, 0.0f));
         SceneManagement::SceneMgr::Get().EnterSimulateMode();
         for (u32 frame = 0u; frame < 120u; ++frame) SceneManagement::SceneMgr::Get().LateUpdate(1.0f / 60.0f, 0.0f);
         auto *edit_mode_vfx = runtime_after_cycles->GetRegister().GetSystem<ECS::VfxSystem>();

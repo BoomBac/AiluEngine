@@ -1,7 +1,7 @@
 #include "Render/2D/Sprite.h"
 #include "Render/2D/SpriteRenderPass.h"
 #include "Render/Material.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"

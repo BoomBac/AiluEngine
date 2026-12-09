@@ -5,7 +5,7 @@
 #include "Automation/AutomationService.h"
 #include "Assets/ScriptAsset.h"
 #include "EditorApp.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Component.h"
@@ -1190,7 +1190,7 @@ namespace Ailu
         {
             const std::filesystem::path source_file =
                 _fixture._directory / "textures" / std::filesystem::path(String(source_uri)).filename();
-            const Path target_file = ResourceMgr::GetResSysPath(String(source_uri));
+            const Path target_file = AssetSystem::GetResSysPath(String(source_uri));
             std::error_code filesystem_error;
             if (!std::filesystem::is_regular_file(source_file, filesystem_error))
             {
@@ -1251,7 +1251,7 @@ namespace Ailu
                     }
                 }
                 ++_next_project_asset;
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value())
+                if (AssetSystem::Get().Database().Find(asset_path).has_value())
                     continue;
                 _phase = EPhase::kAwaitProjectAsset;
                 Submit("asset.create", object,
@@ -1460,7 +1460,7 @@ namespace Ailu
                 error = "score bar sprite reference was not resolved";
                 return false;
             }
-            if (ResourceMgr::Get().LoadSnapshot<ScriptAsset>(Guid(_asset_guids.at(_tracked._script_asset_id))) == nullptr)
+            if (AssetSystem::Get().LoadSnapshot<ScriptAsset>(Guid(_asset_guids.at(_tracked._script_asset_id))) == nullptr)
             {
                 error = "generated script asset could not be loaded";
                 return false;
@@ -1476,7 +1476,7 @@ namespace Ailu
                 error = "no active scene";
                 return false;
             }
-            if (!ResourceMgr::Get().Database().Find("project://Input/M6InputActions.alasset"))
+            if (!AssetSystem::Get().Database().Find("project://Input/M6InputActions.alasset"))
             {
                 error = "persisted project is missing project://Input/M6InputActions.alasset (play-mode input)";
                 return false;
@@ -1520,7 +1520,7 @@ namespace Ailu
             const auto *enemy_collider = registry.GetComponent<ECS::Collider2DComponent>(enemy);
             const auto *bar_sprite = registry.GetComponent<ECS::SpriteRendererComponent>(score_bar);
             if (player_script == nullptr || player_script->_script_asset.IsEmpty() ||
-                ResourceMgr::Get().LoadSnapshot<ScriptAsset>(player_script->_script_asset) == nullptr)
+                AssetSystem::Get().LoadSnapshot<ScriptAsset>(player_script->_script_asset) == nullptr)
             {
                 error = "persisted player script reference was not resolved";
                 return false;

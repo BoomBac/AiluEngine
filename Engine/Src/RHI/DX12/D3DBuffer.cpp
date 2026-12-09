@@ -670,6 +670,7 @@ namespace Ailu::RHI::DX12
     
     void D3DVertexBuffer::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        InvalidateBindingSnapshotCache();
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto d3d_dev = d3d_ctx->GetDevice();
@@ -794,6 +795,7 @@ namespace Ailu::RHI::DX12
 
     void D3DIndexBuffer::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        InvalidateBindingSnapshotCache();
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_conetxt = dynamic_cast<D3DContext *>(ctx);
         const u8 *initial_data = _owned_data.empty() ? _data : _owned_data.data();
@@ -870,6 +872,7 @@ namespace Ailu::RHI::DX12
             _data = _owned_data.data();
             _capacity = new_size;
             _count = std::min<u32>(new_size, _count);
+            InvalidateBindingSnapshotCache();
             _mem_size = sizeof(u32) * new_size;
             ++_content_revision;
         }

@@ -7,7 +7,7 @@
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DDebugMessageCapture.h"
 #include "Render/Buffer.h"
@@ -386,7 +386,7 @@ namespace
                                   diagnostics._pending_materials, diagnostics._invalid_materials, diagnostics._missing_resources));
             if (diagnostics._draws == 0u)
             {
-                const auto shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/vfx_particle.alasset").Get();
+                const auto shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/vfx_particle.alasset").Get();
                 std::ofstream reflection(diagnostics_dir / std::format("shader-{}.txt", s_record_id));
                 if (shader != nullptr)
                     for (i16 index = 0; index < shader->PassCount(); ++index)
@@ -650,7 +650,7 @@ namespace
                 std::make_unique<D3DMessageProbe>(context, startup_messages, s_output_root / "D3D12StartupFlush.json", "fixture_startup_upload_flush");
         Ref<Texture2D> atlas = MakeAtlasTexture();
         GraphicsContext::Get().CreateResourceSync(atlas.get());
-        const auto atlas_asset = ResourceMgr::Get().Authoring().Create("project://Textures/VfxAtlas.altex", std::static_pointer_cast<Object>(atlas), false);
+        const auto atlas_asset = AssetSystem::Get().Authoring().Create("project://Textures/VfxAtlas.altex", std::static_pointer_cast<Object>(atlas), false);
         Require(atlas_asset._success, "could not register owned flipbook atlas fixture");
         const Guid atlas_guid = atlas_asset._guid;
         GraphicsContext::Get().EndFrame();

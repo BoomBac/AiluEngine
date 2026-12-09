@@ -16,7 +16,7 @@ namespace Ailu
         EAssetArtifactType _type = EAssetArtifactType::kUnknown;
     };
 
-    struct ResourceMgrProjectMountConfig
+    struct AssetSystemProjectMountConfig
     {
         Path _project_root;
         Path _project_asset_root;
@@ -27,7 +27,7 @@ namespace Ailu
         bool _read_only = false;
     };
 
-    struct ResourceMgrInitConfig
+    struct AssetSystemInitConfig
     {
         Path _engine_root;
         Path _editor_root;
@@ -63,8 +63,8 @@ namespace Ailu
         ~AssetStorage();
         AssetStorage(const AssetStorage &) = delete;
         AssetStorage &operator=(const AssetStorage &) = delete;
-        bool Configure(const ResourceMgrInitConfig &config, String &error);
-        bool MountProject(const ResourceMgrProjectMountConfig &config, String &error);
+        bool Configure(const AssetSystemInitConfig &config, String &error);
+        bool MountProject(const AssetSystemProjectMountConfig &config, String &error);
         void UnmountProject(const Path &fallback_cache_root = {});
         void Clear();
         const Vector<AssetMount> &Mounts() const { return _mounts; }

@@ -36,7 +36,7 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         const String type(ECS::CSkeletonMesh::StaticTypeName());
         const auto *adapter = AutomationAdapterRegistry::Get().Resolve(type);
         Check(adapter != nullptr, "material slots resolve the existing public skeletal component adapter");
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         auto original_material = MakeRef<Render::Material>();
         auto target_material = MakeRef<Render::Material>();
         const String original_uri = "project://Runtime/OriginalMaterialMetadata.alasset";
@@ -46,7 +46,7 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         const auto target_asset = resources.Authoring().Create("project://Runtime/TargetMaterialMetadata.alasset", target_material, false);
         Check(target_asset._success, "register target owning typed Material metadata");
         const Guid target_guid = target_asset._guid;
-        const auto target_handle = resources.GetAssetHandle<Render::Material>(target_guid);
+        const auto target_handle = resources.GetHandle<Render::Material>(target_guid);
         Check(resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady && target_handle.Resolve().get() == target_material.get(),
               "CPU metadata has an exact ready Material identity, without a shader or GPU draw claim");
         const auto ready_diagnostics = resources.LoadDiagnostics();
@@ -129,7 +129,7 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         auto replacement = MakeRef<Render::Material>();
         const auto replacement_asset = resources.Authoring().Create(original_uri, replacement, true);
         Check(replacement_asset._success && replacement_asset._guid == original_guid &&
-              resources.GetAssetHandle<Render::Material>(original_guid).Resolve().get() == replacement.get(),
+              resources.GetHandle<Render::Material>(original_guid).Resolve().get() == replacement.get(),
               "same-GUID Material publication replaces the current object while a consumer retains its original Ref");
         mesh() = original;
         SetPropertyCommand retained(target, "_material_guids", target_values);
@@ -224,10 +224,10 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         // Empty geometry supplies only registered type/reference metadata. No renderability or image acceptance is claimed by this CPU fixture.
         const Guid original_guid = Save("BindingOriginalMetadata", original_mesh);
         const Guid target_guid = Save("BindingTargetMetadata", target_mesh);
-        auto &resources = ResourceMgr::Get();
-        const auto target_handle = resources.GetAssetHandle<Render::SkeletonMesh>(target_guid);
+        auto &resources = AssetSystem::Get();
+        const auto target_handle = resources.GetHandle<Render::SkeletonMesh>(target_guid);
         Check(resources.GetAssetRegistry().GetState(target_handle) == EAssetLoadState::kReady && target_handle.Resolve().get() == target_mesh.get() &&
-              resources.GetRef<Render::SkeletonMesh>(target_guid).get() == target_mesh.get(),
+              resources.GetHandle<Render::SkeletonMesh>(target_guid).ResolveMutableSnapshot().get() == target_mesh.get(),
               "metadata fixture has an exact ready published owning mesh identity");
         const auto ready_diagnostics = resources.LoadDiagnostics();
         const auto ready_handler_count = resources.HandlerLoadCount();
@@ -288,7 +288,7 @@ namespace Ailu::Tests::AnimationMeshBindingFixture
         replacement_mesh->SetSkeletonAsset(assets._skeleton, assets._skeleton_object);
         const auto replacement_asset = resources.Authoring().Create(original_uri, replacement_mesh, true);
         Check(replacement_asset._success && replacement_asset._guid == original_guid &&
-              ResourceMgr::Get().GetAssetHandle<Render::SkeletonMesh>(original_guid).Resolve().get() == replacement_mesh.get(),
+              AssetSystem::Get().GetHandle<Render::SkeletonMesh>(original_guid).Resolve().get() == replacement_mesh.get(),
               "real same-GUID publication replaces the registry object independently from a retained consumer Ref");
         original._mesh_guid = original_guid;
         mesh() = original;

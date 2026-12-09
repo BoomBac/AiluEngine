@@ -15,7 +15,7 @@
 #include "Assets/AssetPersistence.h"
 #include "Assets/WidgetAuthoring.h"
 #include "Framework/Common/FileManager.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Interface/IParser.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Input/InputActionAsset.h"
@@ -140,9 +140,9 @@ namespace Ailu
             {
                 out_uri.clear();
                 String uri;
-                if (input.empty() || !ResourceMgr::TryNormalizeAssetUri(input, uri, EAssetDomain::kProject) ||
+                if (input.empty() || !AssetSystem::TryNormalizeAssetUri(input, uri, EAssetDomain::kProject) ||
                     !uri.starts_with("project://") ||
-                    ResourceMgr::GetAssetPathDomain(uri) != EAssetDomain::kProject)
+                    AssetSystem::GetAssetPathDomain(uri) != EAssetDomain::kProject)
                 {
                     error = std::format("'{}' must be a project:// asset path", input);
                     return false;
@@ -186,7 +186,7 @@ namespace Ailu
 
             Path ProjectSysPath(StringView uri)
             {
-                return ResourceMgr::GetResSysPath(String(uri));
+                return AssetSystem::GetResSysPath(String(uri));
             }
 
             bool EnsureParentDirectory(const Path &path)
@@ -213,10 +213,10 @@ namespace Ailu
 
             std::optional<AssetRecord> CreateAndSaveAsset(const String &asset_path, const Ref<Object> &object)
             {
-                const auto result = ResourceMgr::Get().Authoring().CreateAndSave(asset_path, object);
+                const auto result = AssetSystem::Get().Authoring().CreateAndSave(asset_path, object);
                 if (!result._success)
                     LOG_ERROR("Asset creation failed: {} [{}]: {}", asset_path, result._code, result._message);
-                return result._success ? ResourceMgr::Get().Database().Find(result._guid) : std::optional<AssetRecord>{};
+                return result._success ? AssetSystem::Get().Database().Find(result._guid) : std::optional<AssetRecord>{};
             }
 
             String UriStem(StringView uri)
@@ -283,7 +283,7 @@ return script
                 }
                 if (component_type == "Ailu.ECS.ScriptComponent")
                 {
-                    if (ResourceMgr::Get().LoadSnapshot<ScriptAsset>(guid) == nullptr)
+                    if (AssetSystem::Get().LoadSnapshot<ScriptAsset>(guid) == nullptr)
                     {
                         error = std::format("script asset {} could not be loaded", guid.ToString());
                         return false;
@@ -292,7 +292,7 @@ return script
                 }
                 if (component_type == "Ailu.ECS.SpriteRendererComponent" && property_path == "_sprite_guid")
                 {
-                    if (ResourceMgr::Get().LoadSnapshot<Render::Sprite>(guid) == nullptr)
+                    if (AssetSystem::Get().LoadSnapshot<Render::Sprite>(guid) == nullptr)
                     {
                         error = std::format("sprite asset {} could not be loaded", guid.ToString());
                         return false;
@@ -301,7 +301,7 @@ return script
                 }
                 if (component_type == "Ailu.ECS.SpriteRendererComponent" && property_path == "_material_guid")
                 {
-                    if (ResourceMgr::Get().LoadSnapshot<Render::Material>(guid) == nullptr)
+                    if (AssetSystem::Get().LoadSnapshot<Render::Material>(guid) == nullptr)
                     {
                         error = std::format("material asset {} could not be loaded", guid.ToString());
                         return false;
@@ -1202,7 +1202,7 @@ return script
                 if (!spec._texture_guid.empty())
                 {
                     const Guid guid(spec._texture_guid);
-                    if (guid.IsEmpty() || !guid.IsValid() || ResourceMgr::Get().LoadSnapshot<Texture2D>(guid) == nullptr)
+                    if (guid.IsEmpty() || !guid.IsValid() || AssetSystem::Get().LoadSnapshot<Texture2D>(guid) == nullptr)
                     {
                         error = std::format("texture guid '{}' could not be loaded", spec._texture_guid);
                         return false;
@@ -1227,7 +1227,7 @@ return script
                         return false;
                     }
                     const Guid guid(it->second);
-                    if (!guid.IsValid() || ResourceMgr::Get().LoadSnapshot<Texture2D>(guid) == nullptr)
+                    if (!guid.IsValid() || AssetSystem::Get().LoadSnapshot<Texture2D>(guid) == nullptr)
                     {
                         error = std::format("texture reference '{}' is not a Texture2D asset", reference);
                         return false;
@@ -1235,13 +1235,13 @@ return script
                     out_guid = it->second;
                     return true;
                 }
-                Ref<Texture2D> texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(reference);
+                Ref<Texture2D> texture = AssetSystem::Get().LoadSnapshot<Texture2D>(reference);
                 if (texture == nullptr)
                 {
                     error = std::format("texture '{}' could not be loaded", reference);
                     return false;
                 }
-                out_guid = ResourceMgr::Get().GetAssetGuid(texture.get()).ToString();
+                out_guid = AssetSystem::Get().GetAssetGuid(texture.get()).ToString();
                 return true;
             }
 
@@ -1254,9 +1254,9 @@ return script
                 {
                     std::optional<AssetRecord> asset;
                     if (LooksLikeGuid(reference))
-                        asset = ResourceMgr::Get().Database().Find(Guid(reference));
+                        asset = AssetSystem::Get().Database().Find(Guid(reference));
                     else
-                        asset = ResourceMgr::Get().Database().Find(reference);
+                        asset = AssetSystem::Get().Database().Find(reference);
                     if (!asset)
                     {
                         out._conflicts.emplace_back(MakeConflict(AutomationErrors::kAssetReferenceMissing, id,
@@ -1271,22 +1271,22 @@ return script
                 {
                     RecipeAssetResolution resolution;
                     resolution._spec = spec;
-                    auto existing = ResourceMgr::Get().Database().Find(spec._asset_path);
-                    if (existing.has_value() && !ResourceMgr::Get().GetRef<Object>(existing->_guid) && existing->_type != nullptr)
+                    auto existing = AssetSystem::Get().Database().Find(spec._asset_path);
+                    if (existing.has_value() && !AssetSystem::Get().GetHandle<Object>(existing->_guid).ResolveMutableSnapshot() && existing->_type != nullptr)
                     {
                         // An asset-database record alone carries no runtime object, so As<T>() below would
                         // report a bogus type conflict for an existing project asset. Materialize it first.
-                        (void) ResourceMgr::Get().Load(spec._asset_path, nullptr, existing->_type);
-                        existing = ResourceMgr::Get().Database().Find(spec._asset_path);
+                        (void) AssetSystem::Get().Load(spec._asset_path, nullptr, existing->_type);
+                        existing = AssetSystem::Get().Database().Find(spec._asset_path);
                     }
                     if (existing.has_value())
                     {
                         resolution._exists = true;
                         const String type_name = AssetTypeName(existing);
                         const bool type_matches =
-                            (spec._kind == "script" && ResourceMgr::Get().GetRef<ScriptAsset>(existing->_guid).get() != nullptr) ||
-                            (spec._kind == "sprite" && ResourceMgr::Get().GetRef<Render::Sprite>(existing->_guid).get() != nullptr) ||
-                            (spec._kind == "material" && ResourceMgr::Get().GetRef<Render::Material>(existing->_guid).get() != nullptr);
+                            (spec._kind == "script" && AssetSystem::Get().GetHandle<ScriptAsset>(existing->_guid).ResolveMutableSnapshot().get() != nullptr) ||
+                            (spec._kind == "sprite" && AssetSystem::Get().GetHandle<Render::Sprite>(existing->_guid).ResolveMutableSnapshot().get() != nullptr) ||
+                            (spec._kind == "material" && AssetSystem::Get().GetHandle<Render::Material>(existing->_guid).ResolveMutableSnapshot().get() != nullptr);
                         if (!type_matches)
                         {
                             out._conflicts.emplace_back(MakeConflict(
@@ -1296,7 +1296,7 @@ return script
                         }
                         else if (spec._kind == "script")
                         {
-                            const ScriptAsset *script = ResourceMgr::Get().GetRef<ScriptAsset>(existing->_guid).get();
+                            const auto script = AssetSystem::Get().GetHandle<ScriptAsset>(existing->_guid).ResolveMutableSnapshot();
                             String current_source;
                             const Path source_path = PathUtils::IsSystemPath(script->SourceFile())
                                                          ? Path(script->SourceFile())
@@ -1510,7 +1510,7 @@ return script
                 for (RecipeAssetRollback::CreatedAsset &record : rollback_token._created_assets)
                 {
                     if (!record._guid.IsEmpty())
-                        ResourceMgr::Get().Unregister(record._guid);
+                        AssetSystem::Get().Unregister(record._guid);
                     for (const Path &path : record._files)
                     {
                         std::error_code ec;
@@ -1531,7 +1531,7 @@ return script
                     }
                 }
                 rollback_token._updated_scripts.clear();
-                if (had_created_assets && !ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject))
+                if (had_created_assets && !AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject))
                     rollback_failures.emplace_back(MakeConflict("rollback_failed", "project://", "failed to persist the rolled-back asset index"));
             }
 
@@ -1577,7 +1577,7 @@ return script
                     {
                         String normalized_uri;
                         Path document_path;
-                        if (!ResourceMgr::Get().Authoring().ResolveWritablePath(spec._asset_path, normalized_uri, document_path, error))
+                        if (!AssetSystem::Get().Authoring().ResolveWritablePath(spec._asset_path, normalized_uri, document_path, error))
                         {
                             rollback();
                             return false;
@@ -1614,7 +1614,7 @@ return script
                             return false;
                         }
                         const Guid guid(texture_guid);
-                        Ref<Texture2D> texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(guid);
+                        Ref<Texture2D> texture = AssetSystem::Get().LoadSnapshot<Texture2D>(guid);
                         if (texture == nullptr)
                         {
                             error = std::format("texture '{}' could not be loaded", texture_guid);
@@ -1647,7 +1647,7 @@ return script
                         Ref<Render::Material> material;
                         if (!spec._shader_path.empty())
                         {
-                            Ref<Render::Shader> shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(spec._shader_path);
+                            Ref<Render::Shader> shader = AssetSystem::Get().LoadSnapshot<Render::Shader>(spec._shader_path);
                             if (shader == nullptr)
                             {
                                 error = std::format("shader '{}' could not be loaded", spec._shader_path);
@@ -2033,7 +2033,8 @@ return script
                                            "animation_clip", "animation_controller", "blend_space"};
                 desc._input_schema.AddParam("animation", "Animation body: sprite sequence, named controller or existing blend samples.",
                                             EAutomationValueType::kObject);
-                desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; no asset Header or runtime state.", EAutomationValueType::kObject);
+                desc._input_schema.AddParam("vfx", "VFX body described by vfx.describe; omit for the default upward particle template.",
+                                            EAutomationValueType::kObject);
                 desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
                                             EAutomationValueType::kObject);
                 desc._input_schema.AddParam("register_existing", "For kind=widget: register a valid existing .alasset at asset_path, preserving its GUID.",
@@ -2155,7 +2156,7 @@ return script
                 return AutomationResult::Ok(AutomationValue(AutomationObject{
                     {"asset_path", AutomationValue(asset_path)},
                     {"asset_guid", AutomationValue(authored._guid.ToString())},
-                    {"type", AutomationValue(AssetTypeName(ResourceMgr::Get().Database().Find(authored._guid)))},
+                    {"type", AutomationValue(AssetTypeName(AssetSystem::Get().Database().Find(authored._guid)))},
                     {"kind", AutomationValue(kind)},
                     {"created", AutomationValue(!authored._reused && !register_existing)},
                     {"reused", AutomationValue(authored._reused)},
@@ -2170,9 +2171,9 @@ return script
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 String normalized_uri;
                 Path document_path;
-                if (!ResourceMgr::Get().Authoring().ResolveWritablePath(asset_path, normalized_uri, document_path, error))
+                if (!AssetSystem::Get().Authoring().ResolveWritablePath(asset_path, normalized_uri, document_path, error))
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)) ||
+                if (AssetSystem::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)) ||
                     std::filesystem::exists(ProjectSysPath(source_path)))
                     return AutomationResult::Fail(AutomationErrors::kAssetExists,
                                                   std::format("script asset '{}' already exists", asset_path));
@@ -2231,7 +2232,7 @@ return script
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 if (!RequireAssetExtension(asset_path, ".alasset", error))
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
+                if (AssetSystem::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
                     return AutomationResult::Fail(AutomationErrors::kAssetExists,
                                                   std::format("asset '{}' already exists", asset_path));
                 Guid texture_guid;
@@ -2239,13 +2240,13 @@ return script
                 if (const auto guid_it = arguments.find("texture_guid"); guid_it != arguments.end())
                 {
                     texture_guid = Guid(guid_it->second.AsString());
-                    texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(texture_guid);
+                    texture = AssetSystem::Get().LoadSnapshot<Texture2D>(texture_guid);
                 }
                 else if (const auto path_it2 = arguments.find("texture_path"); path_it2 != arguments.end())
                 {
-                    texture = ResourceMgr::Get().LoadSnapshot<Texture2D>(path_it2->second.AsString());
+                    texture = AssetSystem::Get().LoadSnapshot<Texture2D>(path_it2->second.AsString());
                     if (texture != nullptr)
-                        texture_guid = ResourceMgr::Get().GetAssetGuid(texture.get());
+                        texture_guid = AssetSystem::Get().GetAssetGuid(texture.get());
                 }
                 if (texture == nullptr || texture_guid.IsEmpty())
                     return AutomationResult::Fail(AutomationErrors::kAssetReferenceMissing,
@@ -2287,13 +2288,13 @@ return script
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 if (!RequireAssetExtension(asset_path, ".alasset", error))
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
+                if (AssetSystem::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
                     return AutomationResult::Fail(AutomationErrors::kAssetExists,
                                                   std::format("asset '{}' already exists", asset_path));
                 Ref<Render::Material> material;
                 if (const auto shader_it = arguments.find("shader_path"); shader_it != arguments.end())
                 {
-                    Ref<Render::Shader> shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(shader_it->second.AsString());
+                    Ref<Render::Shader> shader = AssetSystem::Get().LoadSnapshot<Render::Shader>(shader_it->second.AsString());
                     if (shader == nullptr)
                         return AutomationResult::Fail(AutomationErrors::kAssetReferenceMissing,
                                                       "shader_path could not be loaded");
@@ -2327,7 +2328,7 @@ return script
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 if (!RequireAssetExtension(asset_path, ".alasset", error))
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
+                if (AssetSystem::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
                     return AutomationResult::Fail(AutomationErrors::kAssetExists,
                                                   std::format("asset '{}' already exists", asset_path));
                 Scene *scene = SceneMgr::Get().ActiveScene();
@@ -2387,7 +2388,7 @@ return script
                 }
                 if (!RequireAssetExtension(asset_path, ".alasset", error))
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
+                if (AssetSystem::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
                     return AutomationResult::Fail(AutomationErrors::kAssetExists,
                                                   std::format("asset '{}' already exists", asset_path));
                 const Path source_sys = ProjectSysPath(source_uri);
@@ -2400,12 +2401,12 @@ return script
                 TextureImportSetting setting = TextureImportSetting::Default();
                 setting._is_copy = source_sys.parent_path() != ProjectSysPath(asset_path).parent_path();
                 setting._name_id = stem;
-                Ref<void> imported = ResourceMgr::Get().Authoring().Import(source_sys, ProjectSysPath(asset_path).parent_path(),
+                Ref<void> imported = AssetSystem::Get().Authoring().Import(source_sys, ProjectSysPath(asset_path).parent_path(),
                                                                        setting);
                 if (imported == nullptr)
                     return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
                                                   std::format("failed to import texture '{}'", source_uri));
-                auto asset = ResourceMgr::Get().Database().Find(asset_path);
+                auto asset = AssetSystem::Get().Database().Find(asset_path);
                 if (!asset)
                     return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
                                                   std::format("texture import did not create '{}'", asset_path));
@@ -2425,7 +2426,7 @@ return script
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 if (!RequireAssetExtension(asset_path, ".alasset", error))
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
-                if (ResourceMgr::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
+                if (AssetSystem::Get().Database().Find(asset_path).has_value() || std::filesystem::exists(ProjectSysPath(asset_path)))
                     return AutomationResult::Fail(AutomationErrors::kAssetExists,
                                                   std::format("asset '{}' already exists", asset_path));
                 const auto maps_it = arguments.find("action_maps");
@@ -2541,11 +2542,11 @@ return script
                 const Guid guid(guid_it->second.AsString());
                 if (!guid.IsValid() || guid.IsEmpty())
                     return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "asset_guid is invalid");
-                asset = ResourceMgr::Get().Database().Find(guid);
+                asset = AssetSystem::Get().Database().Find(guid);
             }
             else if (const auto path_it = arguments.find("asset_path"); path_it != arguments.end())
             {
-                asset = ResourceMgr::Get().Database().Find(path_it->second.AsString());
+                asset = AssetSystem::Get().Database().Find(path_it->second.AsString());
             }
             else
             {
@@ -2554,22 +2555,22 @@ return script
             }
             if (!asset)
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "script asset not found");
-            if (!ResourceMgr::Get().GetRef<Object>(asset->_guid) && asset->_type == ScriptAsset::StaticType())
+            if (!AssetSystem::Get().GetHandle<Object>(asset->_guid).ResolveMutableSnapshot() && asset->_type == ScriptAsset::StaticType())
             {
                 // A reopened project initially has metadata records. Load through the owner before accessing the runtime object.
                 const String asset_path = asset->_uri;
                 AssetDocumentHeader header;
-                if (!LoadAssetDocumentHeader(ResourceMgr::GetResSysPath(asset_path).wstring(), header) ||
+                if (!LoadAssetDocumentHeader(AssetSystem::GetResSysPath(asset_path).wstring(), header) ||
                     header._guid != asset->_guid.ToString() || NormalizeTypeName(header._asset_type) != AssetTypeName(asset))
                     return AutomationResult::Fail(AutomationErrors::kAssetConflict,
                                                   "Script document identity differs from its registered asset; no changes were made");
-                if (ResourceMgr::Get().LoadSnapshot<ScriptAsset>(asset_path) == nullptr)
+                if (AssetSystem::Get().LoadSnapshot<ScriptAsset>(asset_path) == nullptr)
                     return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script asset could not be loaded; no changes were made");
-                asset = ResourceMgr::Get().Database().Find(asset_path);
+                asset = AssetSystem::Get().Database().Find(asset_path);
                 if (!asset)
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Script asset is unavailable after loading");
             }
-            const auto script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(asset->_guid);
+            const auto script = AssetSystem::Get().LoadSnapshot<ScriptAsset>(asset->_guid);
             if (script == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetConflict, "asset is not a ScriptAsset");
             if (script->SourceFile().empty())
@@ -2605,11 +2606,11 @@ return script
             if (!WriteTextAtomically(source_path, source_it->second.AsString()))
                 return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
                                               std::format("failed to write '{}'", PathUtils::ToUtf8(source_path)));
-            const auto previous_revision = ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision;
-            ResourceMgr::Get().Authoring().MarkModified(asset->_guid);
-            if (!ResourceMgr::Get().Authoring().Save(asset->_guid))
+            const auto previous_revision = AssetSystem::Get().Authoring().EditState(asset->_guid)._revision;
+            AssetSystem::Get().Authoring().MarkModified(asset->_guid);
+            if (!AssetSystem::Get().Authoring().Save(asset->_guid))
             {
-                ResourceMgr::Get().Authoring().RestoreRevision(asset->_guid, previous_revision);
+                AssetSystem::Get().Authoring().RestoreRevision(asset->_guid, previous_revision);
                 std::error_code restore_error;
                 const bool restored = had_previous ? WriteTextAtomically(source_path, previous)
                                                   : std::filesystem::remove(source_path, restore_error);

@@ -2,7 +2,7 @@
 #include "Audio/AudioClip.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 
 #include "miniaudio/miniaudio.h"
@@ -132,13 +132,13 @@ namespace Ailu
         String asset_path;
         if (!clip)
         {
-            auto *resources = ResourceMgr::TryGet();
+            auto *resources = AssetSystem::TryGet();
             if (resources == nullptr)
             {
                 LOG_ERROR("Audio: clip {} cannot be resolved before ResourceMgr initialization", create_info._clip.ToString());
                 return {};
             }
-            clip = resources->GetRef<AudioClip>(create_info._clip);
+            clip = resources->GetHandle<AudioClip>(create_info._clip).ResolveMutableSnapshot();
             asset_path = resources->GuidToAssetPath(create_info._clip);
             if (!clip && !asset_path.empty())
             {
@@ -156,7 +156,7 @@ namespace Ailu
         if (clip && !clip->_runtime_path.empty())
             sound_path = ToWChar(clip->_runtime_path);
         else if (!asset_path.empty() && !asset_path.starts_with("runtime://"))
-            sound_path = ResourceMgr::GetResSysPath(asset_path);
+            sound_path = AssetSystem::GetResSysPath(asset_path);
 
         if (sound_path.empty())
         {

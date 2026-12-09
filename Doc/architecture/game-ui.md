@@ -107,7 +107,7 @@ C++ control surface (`GameUIService`):
 | --- | --- |
 | Lookup | `FindElement`, `FindElementByName` (ambiguity reported), `FindElementHandle`, `FindElementHandleByName` |
 | Text | `SetText`, `GetText` (Text and Button labels) |
-| Image | `SetImageTexture` (ResourceMgr-resolved, service-pinned texture) |
+| Image | `SetImageTexture` (AssetSystem-resolved, service-pinned texture) |
 | Progress | `SetProgress`, `GetProgress` (normalized `[0,1]`) |
 | Visibility | `SetElementVisible`, `IsElementVisible`, `ShowWidget`, `IsWidgetVisible` |
 | Lifetime | `DestroyWidget`, `DestroySceneWidgets` |
@@ -115,7 +115,7 @@ C++ control surface (`GameUIService`):
 
 `UI::ProgressBar` is a minimal retained control: `SetValue` clamps to `[0,1]`, normalizes non-finite values to zero,
 supports four fill directions and background/fill `UIBrush` values, and calls only `InvalidatePaint()` on value change.
-It is non-hit-testable by default. Brush GUIDs are resolved through `ResourceMgr` and pinned by the element.
+It is non-hit-testable by default. Brush GUIDs are resolved through `AssetSystem` and pinned by the element.
 
 ## Button events, reload safety & diagnostics
 
@@ -127,7 +127,7 @@ reference retained during dispatch so a callback may destroy its own widget safe
 `Ref<Object>` self-guard during dispatch, and `GameUIService` snapshots `_sorted_indices` and retains `Ref<Widget>`
 while dispatching input/navigation/cancel handlers so callbacks that destroy or churn instances cannot invalidate loops.
 
-`GameUIService::EnsureAssetReloadListener` subscribes to `ResourceMgr::AddAssetReloadedListener`: reloading a `Texture2D`
+`GameUIService::EnsureAssetReloadListener` subscribes to `AssetSystem::AddAssetReloadedListener`: reloading a `Texture2D`
 drops `_bound_textures` so instances rebind safely, and reloading a `WidgetAsset` destroys stale runtime instances
 (bumping handle generations so old `GameUIHandle` values fail) and rebuilds the active Scene HUD when in play mode.
 `GameUIService::GetDiagnostics()` (`GameUIDiagnostics`) exposes active/total/free widget slots, click/cancel channel and

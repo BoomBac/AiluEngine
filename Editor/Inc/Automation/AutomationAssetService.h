@@ -8,13 +8,13 @@ namespace Ailu
 {
     namespace Editor
     {
-        // Registers the read-only asset tools:
-        //   asset.query
-        //   asset.inspect
+        // Registers asset metadata, residency and request lifecycle tools.
         class AutomationAssetService final : public NonCopyable
         {
         public:
             static void Register(EditorAutomationRegistry &registry);
+            static void Tick();
+            static void Shutdown();
 
         private:
             static AutomationResult HandleQuery(EditorAutomationContext &context, const AutomationObject &arguments);

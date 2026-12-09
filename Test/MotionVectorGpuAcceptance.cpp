@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <iostream>
 #include <windows.h>
+#include "SceneDrawSubmissionValidation.h"
 
 using namespace Ailu;
 using namespace Ailu::Render;
@@ -139,6 +140,10 @@ struct AcceptanceState
     u32 _resolution_test_index = 0u;
     Camera *_resolution_camera_a = nullptr;
     Camera *_resolution_camera_b = nullptr;
+    bool _submission_test = false;
+    bool _submission_test_done = false;
+    bool _submission_test_passed = false;
+    u32 _submission_test_frames = 0u;
 
     void Capture(CommandBuffer &cmd, Texture *texture, const String &suffix)
     {
@@ -271,6 +276,20 @@ public:
     void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
                          const ResolvedRenderViewConfig &view_config) override
     {
+        if (_state._submission_test && ++_state._submission_test_frames == 90u)
+        {
+            _state._submission_test_passed = false;
+            for (const auto &[queue, objects] : *rendering_data._view._cull_results)
+            {
+                if (!objects.empty())
+                {
+                    _state._submission_test_passed = Tests::ValidateSceneDrawBatches(objects.front());
+                    break;
+                }
+            }
+            _state._submission_test_done = true;
+            _state._app->Stop();
+        }
         if (_state._layer_test && _state._layer_test_index < kLayerMaskCases.size() &&
             rendering_data._view._camera != nullptr && _state._layer_test_camera != nullptr &&
             rendering_data._view._camera->RuntimeId() == _state._layer_test_camera->RuntimeId())
@@ -464,9 +483,23 @@ int wmain(int argc, wchar_t **argv)
     renderer->AddFeature(feature.get());
     std::cerr << "Capture feature registered\n" << std::flush;
 
-    if (argc == 5 && std::filesystem::path(argv[4]).string() == "skinning_readiness")
+    if (argc == 5 && (std::filesystem::path(argv[4]).string() == "skinning_readiness" ||
+                     std::filesystem::path(argv[4]).string() == "submission_batch"))
     {
-        bool passed = Tests::RunAnimationSkinningReadiness(app, *static_cast<SkeletonMesh *>(deform_mesh.get()), camera, argv[2]);
+        bool passed = false;
+        if (std::filesystem::path(argv[4]).string() == "submission_batch")
+        {
+            passed = Tests::ValidateMotionDrawCaches(argv[2], *material, *rigid_mesh->GetVertexBuffer(), *deform_mesh->GetVertexBuffer());
+            state._submission_test = true;
+            state._app = &app;
+            if (passed)
+                app.Run();
+            passed &= state._submission_test_done && state._submission_test_passed;
+        }
+        else
+        {
+            passed = Tests::RunAnimationSkinningReadiness(app, *static_cast<SkeletonMesh *>(deform_mesh.get()), camera, argv[2]);
+        }
         CheckValidationMessages();
         passed &= s_gpu_error_count == 0u;
         std::cout << "D3D12 errors=" << s_gpu_error_count << '\n' << std::flush;

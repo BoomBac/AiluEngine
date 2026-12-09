@@ -3,7 +3,7 @@
 #include "Render/RenderDefaults.h"
 #include "Animation/AssetPreviewViewport3D.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/AssetPreviewMaterial.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"

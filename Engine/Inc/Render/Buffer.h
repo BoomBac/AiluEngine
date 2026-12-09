@@ -272,6 +272,7 @@ namespace Ailu
             Ref<const GeometryNativeBindings> _native_bindings;
             u64 _revision = 0u;
             u64 _source_view_revision = 0u;
+            u64 _cache_revision = 0u;
             u32 _vertex_count = 0u;
         };
         static_assert(std::is_trivially_copyable_v<BufferDataVersion>);
@@ -309,6 +310,8 @@ namespace Ailu
             // An exclusive mapped CPU-upload backing can be filled by its authoring job; resource changes keep the owner boundary.
             AILU_API void SetData(const u8 *data, u32 size, u8 stream_index, u32 offset);
             AILU_API Ref<const VertexBufferBindingSnapshot> CaptureBindingSnapshot();
+            // Zero requires full capture (GPU stream data can change without mutating this wrapper).
+            [[nodiscard]] u64 BindingSnapshotCacheRevision() const { return _binding_cache_revision.load(std::memory_order_acquire); }
             virtual void BindSnapshot(RHICommandBuffer *command, const BindParams &params, const VertexBufferBindingSnapshot &snapshot)
             { Bind(command, params); }
             virtual void RequireStateSnapshot(RHICommandBuffer *command, EResourceState state,
@@ -353,6 +356,10 @@ namespace Ailu
             // One owner per physical backing; captured commands and native lists retain this through GPU completion.
             mutable Ref<const GeometryNativeBindings> _native_bindings;
             u64 _binding_snapshot_serial = 0u;
+            u64 _binding_cache_serial = 0u;
+            std::atomic<u64> _binding_cache_revision{0u};
+            // Mutation/upload callers hold LockMetadata; this token does not authorize concurrent authoring and recording.
+            AILU_API void InvalidateBindingSnapshotCache();
             AILU_API void PrepareLegacyMutation();
             virtual Ref<const GeometryNativeBindings> CaptureNativeBindings() const { return {}; }
         };
@@ -361,6 +368,7 @@ namespace Ailu
         {
             Ref<const GeometryNativeBindings> _native_bindings;
             u64 _view_revision = 0u;
+            u64 _cache_revision = 0u;
             u32 _index_count = 0u;
         };
 
@@ -378,6 +386,7 @@ namespace Ailu
             // Capacity-invariant, exclusive mapped updates do not drain commands or recreate the native resource.
             AILU_API void SetData(const u8 *data, u32 size);
             AILU_API Ref<const IndexBufferBindingSnapshot> CaptureBindingSnapshot();
+            [[nodiscard]] u64 BindingSnapshotCacheRevision() const { return _binding_cache_revision.load(std::memory_order_acquire); }
             virtual void BindSnapshot(RHICommandBuffer *command, const BindParams &params, const IndexBufferBindingSnapshot &snapshot)
             { Bind(command, params); }
             virtual void RequireStateSnapshot(RHICommandBuffer *command, EResourceState state, const IndexBufferBindingSnapshot &snapshot)
@@ -399,6 +408,9 @@ namespace Ailu
             u64 _content_revision = 0u;
             Vector<u8> _owned_data;
             Ref<const IndexBufferBindingSnapshot> _binding_snapshot;
+            u64 _binding_cache_serial = 0u;
+            std::atomic<u64> _binding_cache_revision{0u};
+            AILU_API void InvalidateBindingSnapshotCache();
             mutable Ref<const GeometryNativeBindings> _native_bindings;
             virtual Ref<const GeometryNativeBindings> CaptureNativeBindings() const { return {}; }
         };

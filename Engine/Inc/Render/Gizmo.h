@@ -82,12 +82,24 @@ namespace Ailu
             static void DrawHemisphere(const Vector3f &center, const Vector3f &axis, f32 radius, Color color = Gizmo::s_color);
 
         private:
+            struct GeometryBuffers
+            {
+                Ref<VertexBuffer> _world_vbuf;
+                Ref<VertexBuffer> _screen_vbuf;
+                Vector<Ref<VertexBuffer>> _tex_screen_vbufs;
+            };
+            struct FrameGeometry
+            {
+                Vector<GeometryBuffers> _buffers;
+                u64 _frame_index = UINT64_MAX;
+                u32 _next_buffers = 0u;
+            };
+            GeometryBuffers &AcquireGeometryBuffers(u64 frame_index);
+
             u32 _world_vertex_num = 0u;
             u32 _screen_vertex_num = 0u;
             u32 _tex_screen_item_num = 0u;
-            Ref<VertexBuffer> _world_vbuf = nullptr;
-            Ref<VertexBuffer> _screen_vbuf = nullptr;
-            Vector<Ref<VertexBuffer>> _tex_screen_vbufs;
+            Vector<FrameGeometry> _frame_geometry;
             Ref<Material> _line_drawer;
             Vector<Vector3f> _world_pos;
             Vector<Vector4f> _world_color;

@@ -17,7 +17,7 @@
 #include "Common/Selection.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Window.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "PlaceActor/PlaceActorRegistry.h"
 #include "Common/Undo.h"
 #include "Common/TransformGizmo.h"
@@ -511,7 +511,7 @@ namespace Ailu
                 }
                 if (payload._type == EDragType::kPrefab)
                 {
-                    Ref<PrefabAssetDocument> prefab = ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(payload._asset_guid);
+                    Ref<PrefabAssetDocument> prefab = AssetSystem::Get().LoadSnapshot<PrefabAssetDocument>(payload._asset_guid);
                     if (prefab == nullptr)
                         return;
                     const SceneManagement::PrefabInstantiateResult result = SceneManagement::PrefabSystem::Instantiate(*scene, *prefab);
@@ -524,7 +524,7 @@ namespace Ailu
                 }
                 if (payload._type != EDragType::kMesh)
                     return;
-                auto mesh = ResourceMgr::Get().LoadSnapshot<Render::Mesh>(payload._asset_guid);
+                auto mesh = AssetSystem::Get().LoadSnapshot<Render::Mesh>(payload._asset_guid);
                 if (mesh == nullptr)
                     return;
                 _drag_preview_mesh = mesh;
@@ -537,15 +537,15 @@ namespace Ailu
                         if (material_info._slot != i)
                             continue;
                         if (!material_info._asset_guid.IsEmpty())
-                            mat = ResourceMgr::Get().LoadSnapshot<Render::Material>(material_info._asset_guid);
+                            mat = AssetSystem::Get().LoadSnapshot<Render::Material>(material_info._asset_guid);
                         if (mat)
                             break;
                         const String local_id = Render::GetImportedMaterialLocalId(material_info);
-                        for (const Guid &child_guid : ResourceMgr::Get().Database().Children(payload._asset_guid))
+                        for (const Guid &child_guid : AssetSystem::Get().Database().Children(payload._asset_guid))
                         {
-                            const auto child = ResourceMgr::Get().Database().Find(child_guid);
+                            const auto child = AssetSystem::Get().Database().Find(child_guid);
                             if (child && child->_sub_asset && child->_sub_asset->_local_id == local_id)
-                                mat = ResourceMgr::Get().LoadSnapshot<Render::Material>(child_guid);
+                                mat = AssetSystem::Get().LoadSnapshot<Render::Material>(child_guid);
                         }
                     }
                     mats.push_back(mat? mat : Render::Material::s_checker.lock());
@@ -712,7 +712,7 @@ namespace Ailu
             }
 
             const Guid asset = is_mesh_drag && payload ? payload->_asset_guid : Guid::EmptyGuid();
-            _drag_preview_mesh = !asset.IsEmpty() ? ResourceMgr::Get().LoadSnapshot<Render::Mesh>(asset) : nullptr;
+            _drag_preview_mesh = !asset.IsEmpty() ? AssetSystem::Get().LoadSnapshot<Render::Mesh>(asset) : nullptr;
             if (is_mesh_drag && (asset != s_last_drag_asset || _drag_preview_mesh.get() != s_last_preview_mesh))
             {
                 auto *vertex_buffer = _drag_preview_mesh != nullptr ? _drag_preview_mesh->GetVertexBuffer().get() : nullptr;

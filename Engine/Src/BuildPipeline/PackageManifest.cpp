@@ -11,7 +11,7 @@
 #include "Assets/AssetDocument.h"
 
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
 #include "Project/Project.h"
@@ -236,7 +236,7 @@ namespace Ailu::Build
             if (input_text.find("://") != String::npos)
             {
                 String source_uri;
-                if (!ResourceMgr::TryNormalizeAssetUri(input_text, source_uri) ||
+                if (!AssetSystem::TryNormalizeAssetUri(input_text, source_uri) ||
                     (!source_uri.starts_with("engine://") && !source_uri.starts_with("project://")))
                     return {};
                 source_scheme = source_uri.starts_with("engine://") ? "engine://" : "project://";
@@ -1122,7 +1122,7 @@ namespace Ailu::Build
                         PathUtils::ToUtf8(PathUtils::FromUtf8(relative_document).parent_path() / input));
                 }
                 String normalized_uri, logical_source;
-                if (!ResourceMgr::TryNormalizeAssetUri(source_uri, normalized_uri) ||
+                if (!AssetSystem::TryNormalizeAssetUri(source_uri, normalized_uri) ||
                     !PathUtils::NormalizeLogicalAssetUri(normalized_uri, logical_source) ||
                     (!logical_source.starts_with("engine://") && !logical_source.starts_with("project://")))
                 {

@@ -19,7 +19,7 @@ namespace Ailu
     class AILU_API Object : public std::enable_shared_from_this<Object>
     {
         GENERATED_BODY();
-        friend class ResourceMgr;
+        friend class AssetSystem;
         friend class PropertyInfo;
 
     public:

@@ -1,5 +1,5 @@
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Core/StringEncoding.h"
 
@@ -143,7 +143,7 @@ int main()
               << " converted_units=" << embedded_nul_result.size() << " (current c_str boundary)\n";
 
     const String asset_uri = "project://Textures/" + kUtf8FileName;
-    const String normalized_asset_uri = ResourceMgr::NormalizeAssetPath(asset_uri, EAssetDomain::kProject);
+    const String normalized_asset_uri = AssetSystem::NormalizeAssetPath(asset_uri, EAssetDomain::kProject);
     Expect(normalized_asset_uri == asset_uri, "AUD-03", "logical asset URI remains UTF-8 stable");
     std::cerr << "AUD-03: uri=" << asset_uri << '\n';
 

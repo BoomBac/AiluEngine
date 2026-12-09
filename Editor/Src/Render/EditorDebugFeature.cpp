@@ -1,6 +1,6 @@
 #include "Render/EditorDebugFeature.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/DDGI/DDGIProbeLayout.h"
 #include "Render/Gizmo.h"
@@ -116,7 +116,7 @@ namespace Ailu::Render
     EditorDebugPass::EditorDebugPass() : RenderPass("EditorDebugPass")
     {
         _event = ERenderPassEvent::kAfterPostprocess;
-        _light_probe_preview_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
+        _light_probe_preview_shader = AssetSystem::Get().Load<Shader>(
             "Shaders/hlsl/light_probe_preview.alasset");
     }
 
@@ -153,8 +153,8 @@ namespace Ailu::Render
             Ref<StaticDiffuseProbeData> probe_data;
             if (!group._preview_cubemap && !group._baked_data.IsEmpty())
             {
-                ResourceMgr::Get().LoadSnapshot<StaticDiffuseProbeData>(group._baked_data);
-                probe_data = ResourceMgr::Get().GetRef<StaticDiffuseProbeData>(group._baked_data);
+                AssetSystem::Get().LoadSnapshot<StaticDiffuseProbeData>(group._baked_data);
+                probe_data = AssetSystem::Get().GetHandle<StaticDiffuseProbeData>(group._baked_data).ResolveMutableSnapshot();
             }
 
             Mesh *sphere = Mesh::s_sphere.lock().get();
@@ -162,7 +162,7 @@ namespace Ailu::Render
                 continue;
 
             if (_light_probe_preview_shader == nullptr)
-                _light_probe_preview_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
+                _light_probe_preview_shader = AssetSystem::Get().Load<Shader>(
                     "Shaders/hlsl/light_probe_preview.alasset");
             if (_light_probe_preview_shader == nullptr)
                 continue;
@@ -277,7 +277,7 @@ namespace Ailu::Render
             if (sphere == nullptr)
                 continue;
             if (_light_probe_preview_shader == nullptr)
-                _light_probe_preview_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
+                _light_probe_preview_shader = AssetSystem::Get().Load<Shader>(
                     "Shaders/hlsl/light_probe_preview.alasset");
             if (_light_probe_preview_shader == nullptr)
                 continue;

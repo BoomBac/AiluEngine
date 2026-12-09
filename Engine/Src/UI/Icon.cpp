@@ -1,5 +1,5 @@
 #include "UI/Icon.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "UI/TextRenderer.h"
 #include "UI/UIRenderer.h"
 #include <algorithm>
@@ -9,8 +9,8 @@ namespace Ailu::UI
     Ref<Render::Texture2D> LoadUIIconAtlas()
     {
         constexpr const char *kAtlasPath = "Icons/UIControls.alasset";
-        auto atlas = ResourceMgr::Get().GetRef<Render::Texture2D>(kAtlasPath);
-        return atlas ? atlas : ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
+        auto atlas = AssetSystem::Get().GetHandle<Render::Texture2D>(kAtlasPath).ResolveMutableSnapshot();
+        return atlas ? atlas : AssetSystem::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
     }
 
     void DrawUIIcon(UIRenderer &renderer, Render::Texture2D *atlas, EUIIcon icon, Vector4f rect, const Matrix4x4f &matrix, Color color)

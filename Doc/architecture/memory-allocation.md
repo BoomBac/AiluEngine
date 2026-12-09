@@ -194,7 +194,7 @@ groups render as a single labelled type block (vertical label for narrow strips)
 objects. Ordinary group/object totals and area weights remain unchanged. Native inset borders are painted after all category fills.
 
 Explicit snapshots request at most4096 CPU object records through the optional `cpu_asset_limit` in MemoryDebugService. Saved snapshots retain only
-bounded object summaries and GPU resource summaries; raw GPU allocation and heap vectors are released after aggregation. ResourceMgr emits these
+bounded object summaries and GPU resource summaries; raw GPU allocation and heap vectors are released after aggregation. AssetSystem emits these
 owned name/type/Object-ID/payload-byte values inside its existing deduplicated CPU payload calculation loop, with unchanged temporary-ref/lock
 ownership; ordinary stats requests keep the default zero limit and emit no object rows.
 
@@ -208,7 +208,7 @@ signature accounting; Material retains persistent pass blocks and value buffers.
 scripts, sprites, graph, prefab, authored Widget trees, Scene ECS/identity buffers and probe coefficients. Every provider returns its coverage exclusions.
 Audio backend PCM/decoder storage, Font shared raster caches, system/private/COM/driver data and reflected control internals remain separate owners/subsets.
 
-ResourceMgr performs one capability dispatch per deduplicated runtime Object. It also queries its default Font using an explicit non-Object owner key.
+AssetSystem performs one capability dispatch per deduplicated runtime Object. It also queries its default Font using an explicit non-Object owner key.
 `CpuPayloadContext` is local to one capture; Widget owners claim shared node identities once, and later aliases contribute only their independent data.
 Unknown types/data remain null+reason and count as unavailable; known zero remains available. Generic per-type rows carry object/measured/unavailable counts
 and known used/capacity totals. These rows drive Overview, snapshot metrics and automation JSON without adding per-type UI branches.

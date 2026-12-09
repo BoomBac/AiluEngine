@@ -4,7 +4,7 @@
 #include "UI/Basic.h"
 #include "Objects/Type.h"
 #include "UI/WidgetEditing.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Texture.h"
 
 #include <Ext/rapidjson/inc/document.h>
@@ -389,7 +389,7 @@ namespace Ailu
                     if (field == "_texture_guid" && !text.empty() && text != Guid::EmptyGuid().ToString())
                     {
                         const Guid guid(text);
-                        const auto *resources = ResourceMgr::TryGet();
+                        const auto *resources = AssetSystem::TryGet();
                         const auto asset = resources != nullptr && guid.IsValid() ? resources->Database().Find(guid) : std::nullopt;
                         if (text.size() != 36u || guid.ToString() != text || !asset || asset->_type != Render::Texture2D::StaticType())
                         {

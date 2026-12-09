@@ -13,7 +13,7 @@
 #include "Render/Material.h"
 #include "Render/ShaderInterop.h"
 #include <Framework/Common/Profiler.h>
-#include <Framework/Common/ResourceMgr.h>
+#include <Framework/Common/AssetSystem.h>
 #include <Framework/Common/Allocator.hpp>
 #include <limits>
 #include <map>
@@ -107,9 +107,9 @@ namespace Ailu
         {
             TIMER_BLOCK("TextRenderer::Init")
             Font *default_font = GetDefaultFont();
-            _bitmap_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
+            _bitmap_mat = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_text.alasset").ResolveMutableSnapshot().get(),
                                             "DefaultTextMaterial");
-            _msdf_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
+            _msdf_mat = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_text.alasset").ResolveMutableSnapshot().get(),
                                           "DefaultTextMaterial");
             if (default_font != nullptr && !default_font->_pages.empty())
             {

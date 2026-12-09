@@ -6,7 +6,7 @@
 #include <Framework/Common/Log.h>
 #include <Framework/Common/TimeMgr.h>
 #include <Framework/Math/Guid.h>
-#include <Framework/Common/ResourceMgr.h>
+#include <Framework/Common/AssetSystem.h>
 #include <Framework/Parser/FbxParser.h>
 #include <Render/Mesh.h>
 #include <fbxsdk.h>
@@ -1824,7 +1824,7 @@ namespace
     bool TestSpriteAtlasSubAssetGuidLookup()
     {
         Enum::InitTypeInfo();
-        ResourceMgr resource_mgr;
+        AssetSystem resource_mgr;
         const Guid owner_guid = Guid::Generate();
         const Guid sprite_guid = Guid::Generate();
         AssetRegistry registry;

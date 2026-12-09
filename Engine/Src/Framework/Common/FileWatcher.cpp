@@ -1,6 +1,6 @@
 #include "Framework/Common/FileWatcher.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Render/RayTracing/RayTracingShader.h"
@@ -213,10 +213,10 @@ namespace Ailu
     {
         u16 count = 0;
         const WString normalized_path = Render::NormalizeShaderDependencyPath(sys_path);
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         for (const auto &record : resources.Database().Query(AssetQuery{{}, Render::Shader::StaticType()}))
         {
-            auto shader = resources.GetAssetHandle<Render::Shader>(record._guid).Resolve();
+            auto shader = resources.GetHandle<Render::Shader>(record._guid).Resolve();
             if (!shader)
                 continue;
 
@@ -244,10 +244,10 @@ namespace Ailu
     u16 ResourceReloadService::ReloadComputeShaderDependencies(const WString &sys_path) const
     {
         u16 count = 0;
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         for (const auto &record : resources.Database().Query(AssetQuery{{}, Render::ComputeShader::StaticType()}))
         {
-            auto cs = resources.GetAssetHandle<Render::ComputeShader>(record._guid).Resolve();
+            auto cs = resources.GetHandle<Render::ComputeShader>(record._guid).Resolve();
             if (cs && cs->IsDependencyFile(sys_path))
             {
                 resources.MarkAssetForReload(record._guid, EAssetUpdateReason::kSourceChanged);
@@ -264,9 +264,9 @@ namespace Ailu
         {
             if (shader != nullptr && shader->IsDependencyFile(sys_path))
             {
-                const Guid guid = ResourceMgr::Get().GetAssetGuid(shader);
+                const Guid guid = AssetSystem::Get().GetAssetGuid(shader);
                 if (!guid.IsEmpty())
-                    ResourceMgr::Get().MarkAssetForReload(guid, EAssetUpdateReason::kSourceChanged);
+                    AssetSystem::Get().MarkAssetForReload(guid, EAssetUpdateReason::kSourceChanged);
                 else if (Render::g_pGfxContext != nullptr)
                     Render::g_pGfxContext->CompileShaderAsync(shader);
                 ++count;
@@ -279,10 +279,10 @@ namespace Ailu
     {
         u16 count = 0;
         const auto normalized_path = fs::path(sys_path).lexically_normal();
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         for (const auto &record : resources.Database().Query(AssetQuery{{}, Render::Texture2D::StaticType()}))
         {
-            auto tex = resources.GetAssetHandle<Render::Texture2D>(record._guid).Resolve();
+            auto tex = resources.GetHandle<Render::Texture2D>(record._guid).Resolve();
             if (!tex || record._source_reference.empty())
                 continue;
             String source = record._source_reference;

@@ -5,9 +5,9 @@
 #include "Render/Features/CommonPasses.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Buffer.h"
-#include "Render/DrawSubmission.h"
+#include "Render/SceneDrawSubmission.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -40,76 +40,6 @@ namespace Ailu::Render
 {
     namespace
     {
-        struct QueuedDrawItem
-        {
-            PreparedDrawCommand _command{};
-            CBufferPrimitiveDrawData _primitive_draw_data{};
-            u32 _render_queue = Shader::kRenderQueueOpaque;
-            f32 _view_depth = 0.0f;
-            bool _submission_cache_hit = false;
-        };
-
-        QueuedDrawItem MakeQueuedDrawItem(u32 render_queue, const RenderableObjectData &object, Material *material,
-                                          u16 pass_index, bool force_alpha_test = false,
-                                          u32 variant_override_hash = UINT32_MAX)
-        {
-            QueuedDrawItem item{};
-            AL_ASSERT(render_queue <= 0xffffu);
-            item._command._vertex_buffer = object._vertex_buffer;
-            item._command._index_buffer = object._index_buffer;
-            item._command._material = material;
-            item._primitive_draw_data._primitive_base = object._primitive_index;
-            item._command._submesh_index = object._submesh_index;
-            item._command._pass_index = pass_index;
-            item._render_queue = render_queue;
-            item._view_depth = object._distance_to_cam;
-            const auto *shader = material != nullptr ? material->GetActiveShader() : nullptr;
-            if (shader == nullptr || pass_index >= shader->PassCount())
-            {
-                item._command._material = nullptr;
-                return item;
-            }
-            item._command._variant_hash = variant_override_hash != UINT32_MAX
-                ? variant_override_hash : material->ActiveVariantHash(pass_index);
-            item._command._stencil_ref = (object._flags & kPrimitivePerObjectMotion) ? 1u : 0u;
-            item._command._flags = kPreparedDrawAllowInstancing;
-            if (render_queue >= Shader::kRenderQueueTransparent)
-                item._command._flags = kPreparedDrawPreserveOrder;
-            if (force_alpha_test)
-                item._command._flags |= kPreparedDrawForceAlphaTest;
-            if (force_alpha_test && variant_override_hash == UINT32_MAX)
-                item._command._variant_hash = material->GetShadowVariantHash(pass_index, false, true);
-            if (shader != nullptr)
-            {
-                auto raster_state = shader->PipelineRasterizerState(pass_index);
-                raster_state._cull_mode = material->GetCullMode();
-                raster_state.Hash(RasterizerState::_s_hash_obj.GenHash(raster_state));
-                const DrawPipelineStateKey pipeline_key{
-                    shader->ID(), item._command._variant_hash, pass_index,
-                    shader->PipelineBlendState(pass_index).Hash(), raster_state.Hash(),
-                    shader->PipelineDepthStencilState(pass_index).Hash(),
-                    static_cast<u8>(shader->PipelineTopology(pass_index))};
-                const MaterialStateKey material_key{material->ID(), material->DrawStateVersion(),
-                                                     item._command._variant_hash, pass_index};
-                const auto state_ids = material->GetDrawSubmissionStateIds(pipeline_key, material_key);
-                item._command._pipeline_state_id = state_ids._pipeline_state_id;
-                item._command._material_state_id = state_ids._material_state_id;
-                item._submission_cache_hit = state_ids._cache_hit;
-            }
-            else
-            {
-                const MaterialStateKey material_key{material->ID(), material->DrawStateVersion(),
-                                                     item._command._variant_hash, pass_index};
-                item._command._material_state_id = DrawSubmissionRegistry::Get().InternMaterial(material_key);
-            }
-            item._command._geometry_id = object._geometry_id;
-            const DrawStateBucketKey bucket_key{item._command._pipeline_state_id,
-                item._command._material_state_id, item._command._geometry_id,
-                render_queue, item._command._stencil_ref, static_cast<u16>(item._command._flags)};
-            item._command._state_bucket_id = DrawSubmissionRegistry::Get().InternBucket(bucket_key);
-            return item;
-        }
-
         void BindDDGILighting(Material *material, const RenderPassContext &data, Texture *irradiance_atlas,
                               Texture *distance_atlas)
         {
@@ -140,201 +70,6 @@ namespace Ailu::Render
             material->SetFloat("_DDGI_UseProbeRelocation", ddgi._use_probe_relocation ? 1.0f : 0.0f);
             material->SetFloat("_DDGI_DebugMode", static_cast<f32>(ddgi._debug_mode));
             material->SetFloat("_DDGI_Enabled", ddgi._enabled ? 1.0f : 0.0f);
-        }
-
-        void EmitQueuedDraws(CommandBuffer *cmd, Vector<QueuedDrawItem> &items,
-                             EDrawSortPolicy policy = EDrawSortPolicy::kOpaque)
-        {
-            // Each emitted pass captures its own uploaded buffer data version in its draw snapshots.
-            FrameResource::Active()->ResetPrimitiveIndices();
-            struct QueuedDrawBatch
-            {
-                u32 _item_index = 0u;
-                u32 _instance_count = 0u;
-                CBufferPrimitiveDrawData _primitive_draw_data{};
-            };
-
-            CommandRenderingStatesData submission_stats{};
-            submission_stats.DrawSortItemCount = items.size();
-            for (const auto &item : items)
-            {
-                if (item._submission_cache_hit)
-                    ++submission_stats.MaterialSubmissionCacheHitCount;
-                else
-                {
-                    ++submission_stats.MaterialSubmissionCacheMissCount;
-                    ++submission_stats.PipelineInternCount;
-                    ++submission_stats.MaterialInternCount;
-                }
-            }
-            if (items.size() > 1u)
-            {
-                struct SortedDrawRef
-                {
-                    DrawSortKey _sort_key{};
-                    u32 _item_index = 0u;
-                };
-                Vector<SortedDrawRef> sorted_refs;
-                sorted_refs.reserve(items.size());
-                for (u32 item_index = 0u; item_index < items.size(); ++item_index)
-                {
-                    const PreparedDrawCommand &command = items[item_index]._command;
-                    DrawSortInput sort_input{};
-                    sort_input._render_queue = items[item_index]._render_queue;
-                    sort_input._depth_bucket = policy == EDrawSortPolicy::kTransparent
-                        ? QuantizeTransparentDepth(items[item_index]._view_depth, 0.0f, 10000.0f)
-                        : QuantizeOpaqueDepth(items[item_index]._view_depth, 0.0f, 10000.0f);
-                    sort_input._pipeline_state_id = command._pipeline_state_id;
-                    sort_input._material_state_id = command._material_state_id;
-                    sort_input._state_bucket_id = command._state_bucket_id;
-                    sort_input._submission_index = item_index;
-                    sorted_refs.emplace_back(SortedDrawRef{BuildDrawSortKey(policy, sort_input), item_index});
-                }
-#if AILU_ENABLE_ENGINE_PROFILER || defined(TRACY_ENABLE)
-                std::sort(sorted_refs.begin(), sorted_refs.end(), [&submission_stats](const SortedDrawRef &lhs, const SortedDrawRef &rhs)
-                {
-                    ++submission_stats.DrawSortCompareCount;
-                    return lhs._sort_key < rhs._sort_key;
-                });
-#else
-                std::sort(sorted_refs.begin(), sorted_refs.end(), [](const SortedDrawRef &lhs, const SortedDrawRef &rhs)
-                {
-                    return lhs._sort_key < rhs._sort_key;
-                });
-#endif
-
-                Vector<QueuedDrawBatch> batches;
-                batches.reserve(items.size());
-                for (u32 begin = 0u; begin < sorted_refs.size();)
-                {
-                    u32 end = begin + 1u;
-                    while (end < sorted_refs.size())
-                    {
-#if AILU_ENABLE_ENGINE_PROFILER || defined(TRACY_ENABLE)
-                        ++submission_stats.DrawBatchCompareCount;
-#endif
-                        const PreparedDrawCommand &lhs = items[sorted_refs[begin]._item_index]._command;
-                        const PreparedDrawCommand &rhs = items[sorted_refs[end]._item_index]._command;
-                        if (lhs._state_bucket_id == 0u || lhs._state_bucket_id != rhs._state_bucket_id
-                            || (lhs._flags & kPreparedDrawAllowInstancing) == 0u
-                            || (lhs._flags & kPreparedDrawPreserveOrder) != 0u)
-                            break;
-                        ++end;
-                    }
-                    const u32 item_index = sorted_refs[begin]._item_index;
-                    const u32 instance_count = end - begin;
-                    CBufferPrimitiveDrawData draw_data = items[item_index]._primitive_draw_data;
-                    bool is_contiguous = true;
-                    for (u32 index = begin + 1u; index < end; ++index)
-                    {
-                        const u32 primitive_index = items[sorted_refs[index]._item_index]._primitive_draw_data._primitive_base;
-                        if (primitive_index != draw_data._primitive_base + index - begin)
-                        {
-                            is_contiguous = false;
-                            break;
-                        }
-                    }
-                    if (!is_contiguous)
-                    {
-                        ++submission_stats.DrawNonContiguousBatchCount;
-                        auto allocation = FrameResource::Active()->AllocatePrimitiveIndices(instance_count);
-                        for (u32 index = 0u; index < instance_count; ++index)
-                            allocation._cpu_ptr[index] = items[sorted_refs[begin + index]._item_index]
-                                ._primitive_draw_data._primitive_base;
-                        draw_data._instance_index_offset = allocation._offset;
-                        draw_data._flags |= kPrimitiveDrawUseInstanceIndex;
-                    }
-                    batches.emplace_back(QueuedDrawBatch{item_index, instance_count, draw_data});
-                    ++submission_stats.DrawStateBucketCount;
-                    ++submission_stats.DrawBatchCount;
-                    if (instance_count > 1u)
-                    {
-                        ++submission_stats.DrawInstancedBatchCount;
-                        submission_stats.DrawInstancedPrimitiveCount += instance_count;
-                    }
-                    begin = end;
-                }
-
-                FrameResource::Active()->UploadPrimitiveIndices();
-                for (const QueuedDrawBatch &batch : batches)
-                {
-                    const PreparedDrawCommand &command = items[batch._item_index]._command;
-                    if (command._material == nullptr)
-                        continue;
-                    cmd->SetStencilReference(static_cast<u8>(command._stencil_ref));
-                    cmd->DrawSceneMesh(command._vertex_buffer, command._index_buffer, command._material,
-                                       command._submesh_index, command._pass_index,
-                                       batch._primitive_draw_data, batch._instance_count, command._variant_hash);
-                }
-                cmd->AddDrawSubmissionStats(submission_stats);
-                return;
-            }
-
-            Vector<QueuedDrawBatch> batches;
-            batches.reserve(items.size());
-            for (u32 item_index = 0u; item_index < items.size();)
-            {
-                auto &item = items[item_index];
-                u32 batch_end = item_index + 1u;
-                while (batch_end < items.size())
-                {
-                    ++submission_stats.DrawBatchCompareCount;
-                    if (item._command._state_bucket_id != items[batch_end]._command._state_bucket_id)
-                        break;
-                    ++batch_end;
-                }
-                const u32 instance_count = batch_end - item_index;
-                ++submission_stats.DrawStateBucketCount;
-                ++submission_stats.DrawBatchCount;
-                if (instance_count > 1u)
-                {
-                    ++submission_stats.DrawInstancedBatchCount;
-                    submission_stats.DrawInstancedPrimitiveCount += instance_count;
-                }
-                CBufferPrimitiveDrawData draw_data = item._primitive_draw_data;
-                bool is_contiguous = true;
-                for (u32 index = item_index + 1u; index < batch_end; ++index)
-                {
-                    if (items[index]._primitive_draw_data._primitive_base != draw_data._primitive_base + index - item_index)
-                    {
-                        is_contiguous = false;
-                        break;
-                    }
-                }
-                if (!is_contiguous)
-                {
-                    ++submission_stats.DrawNonContiguousBatchCount;
-                    auto allocation = FrameResource::Active()->AllocatePrimitiveIndices(instance_count);
-                    for (u32 index = 0u; index < instance_count; ++index)
-                        allocation._cpu_ptr[index] = items[item_index + index]._primitive_draw_data._primitive_base;
-                    draw_data._instance_index_offset = allocation._offset;
-                    draw_data._flags |= kPrimitiveDrawUseInstanceIndex;
-                }
-                batches.emplace_back(QueuedDrawBatch{item_index, instance_count, draw_data});
-                item_index = batch_end;
-            }
-
-            // Draw snapshots capture a buffer data version.  Upload the complete indirection table before
-            // constructing any draw command so every batch binds this frame's version rather than the prior slot's.
-            FrameResource::Active()->UploadPrimitiveIndices();
-            for (const QueuedDrawBatch &batch: batches)
-            {
-                auto &item = items[batch._item_index];
-                PreparedDrawCommand &command = item._command;
-                if (command._material == nullptr)
-                    continue;
-                cmd->SetStencilReference(static_cast<u8>(command._stencil_ref));
-                cmd->DrawSceneMesh(command._vertex_buffer, command._index_buffer, command._material,
-                                   command._submesh_index, command._pass_index,
-                                   batch._primitive_draw_data, batch._instance_count, command._variant_hash);
-            }
-            cmd->AddDrawSubmissionStats(submission_stats);
-        }
-
-        void EmitQueuedDraws(const Ref<CommandBuffer> &cmd, Vector<QueuedDrawItem> &items,
-                             EDrawSortPolicy policy = EDrawSortPolicy::kOpaque)
-        {
-            EmitQueuedDraws(cmd.get(), items, policy);
         }
 
         void DrawShadowView(CommandBuffer *cmd, RenderTexture *shadow_map, const ShadowView &view)
@@ -387,12 +122,12 @@ namespace Ailu::Render
     ForwardPass::ForwardPass() : RenderPass("TransparentPass")
     {
         shader_state_mat =
-                MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/debug.alasset"), "ShaderStateDebug");
+                MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/debug.alasset").ResolveMutableSnapshot().get(), "ShaderStateDebug");
         _error_shader_pass_id = 0;
         _compiling_shader_pass_id = 1;
-        _forward_lit_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset");
-        AL_ASSERT(_forward_lit_shader != nullptr);
-        _brdf_lut = ResourceMgr::Get().LoadSnapshot<Texture2D>("Textures/ibl_brdf_lut.alasset");
+        const auto forward_lit_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot();
+        AL_ASSERT(forward_lit_shader != nullptr);
+        _brdf_lut = AssetSystem::Get().LoadSnapshot<Texture2D>("Textures/ibl_brdf_lut.alasset");
         TextureDesc shadow_desc(1u, 1u, ERenderTargetFormat::kShadowMap);
         shadow_desc._array_size = 1u;
         shadow_desc._dimension = ETextureDimension::kTex2DArray;
@@ -600,7 +335,7 @@ namespace Ailu::Render
 
     void CubeMapGenPass::Initialize(Texture *src_tex, Material *source_material, u16 size)
     {
-        _cube_mesh = ResourceMgr::Get().LoadSnapshot<Mesh>("Meshs/src_res/cube.alasset");
+        _cube_mesh = AssetSystem::Get().LoadSnapshot<Mesh>("Meshs/src_res/cube.alasset");
         if (_cube_mesh == nullptr)
             throw std::runtime_error("Cubemap generation requires the builtin cube mesh");
         _source_texture = src_tex != nullptr ? std::dynamic_pointer_cast<Texture>(src_tex->SharedFromThis()) : nullptr;
@@ -670,7 +405,7 @@ namespace Ailu::Render
         {
             u16 cur_mipmap_size = size >> (u16) i;
             _reflection_prefilter_mateirals.emplace_back(MakeRef<Material>(
-                    ResourceMgr::Get().Get<Shader>("Shaders/hlsl/filter_irradiance.alasset"), "ReflectionPrefilter"));
+                    AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/filter_irradiance.alasset").ResolveMutableSnapshot().get(), "ReflectionPrefilter"));
             _reflection_prefilter_mateirals.back()->SetFloat("_roughness", i / mipmap_level);
             _reflection_prefilter_mateirals.back()->SetFloat("_width", cur_mipmap_size);
             //_reflection_prefilter_mateirals.back()->SetTexture("SrcTex", ToWChar(src_texture_name));
@@ -851,9 +586,9 @@ namespace Ailu::Render
     DeferredLightingPass::DeferredLightingPass() : RenderPass("DeferredLightingPass")
     {
         _p_lighting_material = MakeRef<Material>(
-                ResourceMgr::Get().Get<Shader>("Shaders/hlsl/deferred_lighting.alasset"), "DeferedGbufferLighting");
+                AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/deferred_lighting.alasset").ResolveMutableSnapshot().get(), "DeferedGbufferLighting");
         _p_lighting_material->EnableKeyword("STATIC_DIFFUSE_PROBE_GPU");
-        _brdf_lut = ResourceMgr::Get().LoadSnapshot<Texture2D>("Textures/ibl_brdf_lut.alasset");
+        _brdf_lut = AssetSystem::Get().LoadSnapshot<Texture2D>("Textures/ibl_brdf_lut.alasset");
         TextureDesc shadow_desc(1u, 1u, ERenderTargetFormat::kShadowMap);
         shadow_desc._array_size = 1u;
         shadow_desc._dimension = ETextureDimension::kTex2DArray;
@@ -987,10 +722,10 @@ namespace Ailu::Render
     //-------------------------------------------------------------SkyboxPass-------------------------------------------------------------
     SkyPass::SkyPass() : RenderPass("SkyPass")
     {
-        _p_skybox_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/skybox.alasset"), "Skybox");
+        _p_skybox_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/skybox.alasset").ResolveMutableSnapshot().get(), "Skybox");
         _p_procedural_material = _p_skybox_material;
         // SkyPass is constructed on the owner; the Material retains the concrete Shader for later recording.
-        const auto texture_sky_shader = ResourceMgr::Get().LoadSnapshot<Shader>("engine://Shaders/hlsl/texture_sky.alasset");
+        const auto texture_sky_shader = AssetSystem::Get().LoadSnapshot<Shader>("engine://Shaders/hlsl/texture_sky.alasset");
         _p_texture_material = MakeRef<Material>(texture_sky_shader.get(), "TextureSky");
         _p_skybox_material->SetCullMode(ECullMode::kFront);
         _p_texture_material->SetCullMode(ECullMode::kFront);
@@ -1342,7 +1077,7 @@ namespace Ailu::Render
                                     if (!_wireframe_shaders.contains(shader_name))
                                     {
                                         auto wireframe_shader = Shader::Create(
-                                                ResourceMgr::GetResSysPath("Shaders/hlsl/wireframe.hlsl"));
+                                                AssetSystem::GetResSysPath("Shaders/hlsl/wireframe.hlsl"));
                                         auto &pass = obj._material->GetShader()->GetPassInfo(0);
                                         wireframe_shader->SetVertexShader(0, pass._vert_src_file, pass._vert_entry);
                                         wireframe_shader->Compile();
@@ -1366,9 +1101,9 @@ namespace Ailu::Render
     MotionVectorPass::MotionVectorPass() : RenderPass("MotionVectorPass")
     {
         _event = ERenderPassEvent::kBeforeTransparent;
-        auto *motion_vector_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/motion_vector.alasset");
-        _motion_vector_mat = MakeRef<Material>(motion_vector_shader, "Runtime/MotionVector");
-        _motion_vector_debug_mat = MakeRef<Material>(motion_vector_shader, "Runtime/MotionVectorDebug");
+        auto motion_vector_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/motion_vector.alasset").ResolveMutableSnapshot();
+        _motion_vector_mat = MakeRef<Material>(motion_vector_shader.get(), "Runtime/MotionVector");
+        _motion_vector_debug_mat = MakeRef<Material>(motion_vector_shader.get(), "Runtime/MotionVectorDebug");
     }
 
     MotionVectorPass::~MotionVectorPass()
@@ -1398,20 +1133,27 @@ namespace Ailu::Render
                         {
                             cmd->SetRenderTarget(rendering_data._rg_handles._motion_vector_tex,
                                                  rendering_data._rg_handles._depth_target);
-                          for (auto &it: *rendering_data._view._cull_results)
+                          for (const auto &[queue, objects] : *rendering_data._view._cull_results)
                           {
-                              auto &[queue, objs] = it;
-                              for (auto &obj: objs)
+                              Vector<QueuedDrawItem> draw_items;
+                              draw_items.reserve(objects.size());
+                              for (const auto &object : objects)
                               {
-                                  if ((obj._flags & kPrimitivePerObjectMotion) == 0u)
+                                  Material *material = object._material;
+                                  if ((object._flags & kPrimitivePerObjectMotion) == 0u || material == nullptr)
                                       continue;
-                                  //obj._material->GetShader()->_stencil_ref = ConstantBuffer::As<CBufferPerObjectData>(obj_cb)->_MotionVectorParam.x? 1 : 0;
-                                  i16 mv_pass = obj._material->GetActiveShader()->FindPass("MotionVector");
-                                  if (mv_pass != -1)
-                                      cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, obj._material, obj._submesh_index,
-                                                         mv_pass, CBufferPrimitiveDrawData{obj._primitive_index}, 1u,
-                                                         obj._material->GetMotionVectorVariantHash(mv_pass, obj._vertex_buffer));
+                                  material->RefreshAssetReferences();
+                                  Shader *shader = material->GetActiveShader();
+                                  const i16 motion_pass = shader != nullptr ? shader->MotionVectorPassIndex() : -1;
+                                  if (motion_pass < 0)
+                                      continue;
+                                  const auto pass_index = static_cast<u16>(motion_pass);
+                                  const auto variant = material->GetMotionVectorVariantHash(pass_index, object._vertex_buffer);
+                                  draw_items.emplace_back(MakeQueuedDrawItem(queue, object, material, pass_index, false, variant,
+                                      shader->PipelineDepthStencilState(pass_index)._stencil_ref_value));
                               }
+                              EmitQueuedDraws(cmd, draw_items,
+                                  queue >= Shader::kRenderQueueTransparent ? EDrawSortPolicy::kTransparent : EDrawSortPolicy::kOpaque);
                           }
                       });
         if (_is_debug_view_active)
@@ -1441,7 +1183,7 @@ namespace Ailu::Render
 #pragma region HZB
     HZBPass::HZBPass() : RenderPass("HZB")
     {
-        _hzb_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/hzb.alasset");
+        _hzb_gen = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/hzb.alasset");
         const auto hzb_gen_snapshot = _hzb_gen.Get();
         _hzb_kernel = hzb_gen_snapshot->FindKernel("CSMain");
         _event = ERenderPassEvent::kAfterGbuffer;

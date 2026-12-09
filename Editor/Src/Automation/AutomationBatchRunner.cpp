@@ -11,7 +11,7 @@
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Render/2D/Sprite.h"
@@ -1072,7 +1072,7 @@ return script
                     _m4_stage = 1u;
                     std::error_code directory_error;
                     std::filesystem::create_directories(
-                        ResourceMgr::GetResSysPath("project://Sprites/M4Blocked.alasset"), directory_error);
+                        AssetSystem::GetResSysPath("project://Sprites/M4Blocked.alasset"), directory_error);
                     if (directory_error)
                     {
                         TestResult result;
@@ -1134,7 +1134,7 @@ return script
                         fail("script_reference_missing", "persisted player has no serialized script reference");
                         break;
                     }
-                    Ref<ScriptAsset> script_asset = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script->_script_asset);
+                    Ref<ScriptAsset> script_asset = AssetSystem::Get().LoadSnapshot<ScriptAsset>(script->_script_asset);
                     if (script_asset == nullptr || script_asset->SourceFile().empty())
                     {
                         fail("script_asset_missing", "persisted script asset could not be loaded");
@@ -1142,7 +1142,7 @@ return script
                     }
                     const Path source_path = PathUtils::IsSystemPath(script_asset->SourceFile())
                                                  ? Path(script_asset->SourceFile())
-                                                 : ResourceMgr::GetResSysPath(script_asset->SourceFile());
+                                                 : AssetSystem::GetResSysPath(script_asset->SourceFile());
                     String source;
                     if (!FileManager::Exist(source_path) || !FileManager::ReadFile(source_path, source) ||
                         source.find("k_move_speed") == String::npos)
@@ -1565,7 +1565,7 @@ return script
                     TestResult result;
                     result._name = test._name;
                     const bool passed = _app.IsCpuOnly() && _app.GetWindowPtr() == nullptr &&
-                        Render::g_pGfxContext == nullptr && ResourceMgr::Get().IsCpuOnly();
+                        Render::g_pGfxContext == nullptr && AssetSystem::Get().IsCpuOnly();
                     result._status = passed ? "passed" : "failed";
                     if (!passed)
                     {
@@ -1579,9 +1579,9 @@ return script
                 {
                     TestResult result;
                     result._name = test._name;
-                    bool passed = ResourceMgr::Get().IsCpuOnly() && ResourceMgr::Get().AssetNum() > 0u;
+                    bool passed = AssetSystem::Get().IsCpuOnly() && AssetSystem::Get().AssetNum() > 0u;
                     u64 invalid_assets = 0u;
-                    for (const AssetRecord &record : ResourceMgr::Get().Database().Query())
+                    for (const AssetRecord &record : AssetSystem::Get().Database().Query())
                     {
                         if (!record._guid.IsValid() || (!record._sub_asset && record._uri.empty()) || record._type == nullptr)
                         {
@@ -1594,7 +1594,7 @@ return script
                     {
                         result._error_code = "asset_database_invalid";
                         result._error_message = std::format("asset_count={}, invalid_assets={}",
-                            ResourceMgr::Get().AssetNum(), invalid_assets);
+                            AssetSystem::Get().AssetNum(), invalid_assets);
                     }
                     FinishCurrentTest(std::move(result));
                     break;
@@ -1603,10 +1603,10 @@ return script
                 {
                     TestResult result;
                     result._name = test._name;
-                    bool passed = ResourceMgr::Get().IsCpuOnly();
+                    bool passed = AssetSystem::Get().IsCpuOnly();
                     u64 scene_count = 0u;
                     String failure;
-                    for (const AssetRecord &record : ResourceMgr::Get().Database().Query())
+                    for (const AssetRecord &record : AssetSystem::Get().Database().Query())
                     {
                         if (!passed)
                         {
@@ -1618,7 +1618,7 @@ return script
                         }
                         ++scene_count;
                         JsonArchive archive;
-                        archive.Load(ResourceMgr::Get().GetResSysPath(record._uri));
+                        archive.Load(AssetSystem::Get().GetResSysPath(record._uri));
                         if (!archive.IsLoaded())
                         {
                             passed = false;
@@ -1675,8 +1675,8 @@ return script
                 {
                     TestResult result;
                     result._name = test._name;
-                    const auto shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/default_ui.alasset");
-                    const bool passed = ResourceMgr::Get().IsCpuOnly() && shader == nullptr &&
+                    const auto shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/default_ui.alasset");
+                    const bool passed = AssetSystem::Get().IsCpuOnly() && shader == nullptr &&
                         Render::g_pGfxContext == nullptr;
                     result._status = passed ? "passed" : "failed";
                     if (!passed)
@@ -3234,14 +3234,14 @@ return script
                         return;
                     }
                     const Path script_asset_path =
-                        ResourceMgr::GetResSysPath("project://Scripts/M4Rollback.alasset");
+                        AssetSystem::GetResSysPath("project://Scripts/M4Rollback.alasset");
                     const Path script_source_path =
-                        ResourceMgr::GetResSysPath("project://Scripts/M4Rollback.lua");
+                        AssetSystem::GetResSysPath("project://Scripts/M4Rollback.lua");
                     const Path blocked_path =
-                        ResourceMgr::GetResSysPath("project://Sprites/M4Blocked.alasset");
+                        AssetSystem::GetResSysPath("project://Sprites/M4Blocked.alasset");
                     const bool leaked_asset = std::filesystem::exists(script_asset_path) ||
                                               std::filesystem::exists(script_source_path) ||
-                                              ResourceMgr::Get().Database().Find("project://Scripts/M4Rollback.alasset").has_value();
+                                              AssetSystem::Get().Database().Find("project://Scripts/M4Rollback.alasset").has_value();
                     const bool leaked_entity =
                         FindEntityGuidByName(BatchScene(), "Rollback Player").IsValid();
                     const bool blocked_preserved = std::filesystem::is_directory(blocked_path);

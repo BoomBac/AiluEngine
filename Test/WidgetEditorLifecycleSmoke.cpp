@@ -6,7 +6,8 @@
 #include "Automation/AutomationService.h"
 #include "Editors/Widget/WidgetEditor.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Project/ProjectManager.h"
 #include "UI/WidgetEditing.h"
 
@@ -81,23 +82,23 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             u64 _id = 0u;
             ~Subscription()
             {
-                ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_id);
+                AssetSystem::Get().RemovePublishedListener(_id);
             }
         };
 
         void Publish(Receipt &receipt, const Guid &asset, const String &name)
         {
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             Vector<WidgetValidationDiagnostic> diagnostics;
-            const auto source = resources.GetRef<WidgetAsset>(asset);
+            const auto source = resources.GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot();
             const Body rename{{"op", Value("rename")}, {"guid", Value(source->Root()->GuidValue().ToString())}, {"value", Value(name)}};
             auto candidate = PrepareWidgetAssetPatch(*source, AutomationJson::Write(Value(Array{Value(rename)})), diagnostics);
             receipt.Check(candidate != nullptr, "publication candidate is an isolated actual Widget snapshot");
-            const auto handle = resources.GetAssetHandle<Object>(asset);
+            const auto handle = resources.GetHandle<Object>(asset);
             String error;
             receipt.Check(resources.Authoring().PublishEditedAsset(asset, candidate, resources.Authoring().EditState(asset)._revision, handle.GetRevision(), error),
                           "real ResourceMgr publication completed: " + error);
-            receipt.Check(ResourceMgr::Get().GetRef<WidgetAsset>(asset).get() == candidate.get(), "registered source is the actual published candidate");
+            receipt.Check(AssetSystem::Get().GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot().get() == candidate.get(), "registered source is the actual published candidate");
         }
 
         void CopiedDispatch(Receipt &receipt, const Guid &asset, StringView mode)
@@ -105,8 +106,8 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             auto state = MakeRef<ProbeState>();
             Scope<Probe> owner;
             bool armed = false, earlier_ran = false, later_ran = false;
-            const auto target = ResourceMgr::Get().GetAssetHandle<Object>(asset);
-            auto &registry = ResourceMgr::Get().GetMutableAssetRegistry();
+            const auto target = AssetSystem::Get().GetHandle<Object>(asset);
+            auto &registry = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
             // Ordered listener IDs ensure the mutator runs before the production editor callback in the copied batch.
             Subscription earlier{registry.AddPublishedListener([&](const AssetPublishedEvent &event)
             {
@@ -153,10 +154,10 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             }
             else
             {
-                receipt.Check(state->_opens == 2u && owner->GetWidgetAsset() == owner->GetAssetObject<WidgetAsset>() && owner->GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<WidgetAsset>(asset),
+                receipt.Check(state->_opens == 2u && owner->GetWidgetAsset() == owner->GetAssetObject<WidgetAsset>() && owner->GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot(),
                               "reopen uses current source with exactly one fresh observation");
                 Publish(receipt, asset, "AfterReopen");
-                receipt.Check(state->_opens == 3u && owner->GetWidgetAsset() == owner->GetAssetObject<WidgetAsset>() && owner->GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<WidgetAsset>(asset),
+                receipt.Check(state->_opens == 3u && owner->GetWidgetAsset() == owner->GetAssetObject<WidgetAsset>() && owner->GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot(),
                               "subsequent publication refreshes reopened editor exactly once");
                 owner->Close();
             }
@@ -196,9 +197,9 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             receipt = MakeScope<Receipt>();
             receipt->_root = root;
             receipt->Check(app.GetAutomationService() != nullptr && app.GetAutomationService()->IsReady(), "initialized actual Editor harness owner");
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const String uri = "project://WidgetLifecycle/" + folder + "/Widget.alasset";
-            receipt->Check(!resources.Database().Find(uri) && !fs::exists(ResourceMgr::GetResSysPath(uri)), "fixture never overwrites existing asset");
+            receipt->Check(!resources.Database().Find(uri) && !fs::exists(AssetSystem::GetResSysPath(uri)), "fixture never overwrites existing asset");
             const auto created = resources.Authoring().CreateAndSave(uri, MakeRef<WidgetAsset>("Lifecycle"));
             receipt->Check(created._success, "create Widget through normal registered authoring handler");
             const Guid asset = created._guid;
@@ -213,7 +214,7 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
                 receipt->Check(editor.Open(asset), "paired repeated Open/Close opens real editor");
                 const u32 opens = state->_opens;
                 Publish(*receipt, asset, "Repeat-" + std::to_string(cycle));
-                receipt->Check(state->_opens == opens + 1u && editor.GetWidgetAsset() == editor.GetAssetObject<WidgetAsset>() && editor.GetEditSession()->_snapshot == resources.GetRef<WidgetAsset>(asset),
+                receipt->Check(state->_opens == opens + 1u && editor.GetWidgetAsset() == editor.GetAssetObject<WidgetAsset>() && editor.GetEditSession()->_snapshot == resources.GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot(),
                                "active publication refreshes exactly once after repeated open");
                 editor.Close();
                 Publish(*receipt, asset, "Closed-" + std::to_string(cycle));
@@ -222,19 +223,19 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             }
             receipt->Check(state->_closes == 4u, "all paired Close operations reach real WidgetEditor cleanup");
             receipt->Check(editor.Open(asset) && editor.Save(), "open and save actual Widget baseline for saved-tree restoration");
-            const auto saved_source = resources.GetRef<WidgetAsset>(asset);
+            const auto saved_source = resources.GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot();
             const String saved_name = saved_source->Root()->Name();
             editor.GetAssetObject<WidgetAsset>()->Root()->Name("DirtyCandidateBeforeTreeUndo");
             receipt->Check(editor.PublishChanges(), "publish a real dirty candidate while the editor tree is at its saved Undo baseline");
-            const auto dirty_source = resources.GetRef<WidgetAsset>(asset);
+            const auto dirty_source = resources.GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot();
             receipt->Check(dirty_source != saved_source && dirty_source->Root()->Name() == "DirtyCandidateBeforeTreeUndo" && editor.IsDirty(),
                            "dirty publication is independent from the retained exact saved source snapshot");
-            const auto before_restoration = resources.GetAssetHandle<WidgetAsset>(asset).GetRevision();
+            const auto before_restoration = resources.GetHandle<WidgetAsset>(asset).GetRevision();
             editor.MarkDirty();
-            const auto restored_source = resources.GetRef<WidgetAsset>(asset);
+            const auto restored_source = resources.GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot();
             receipt->Check(restored_source != dirty_source && restored_source->Root()->Name() == saved_name && !editor.IsDirty() &&
                                editor.GetEditSession()->_snapshot == restored_source && editor.GetAssetObject<WidgetAsset>() != restored_source.get() &&
-                               resources.GetAssetHandle<WidgetAsset>(asset).GetRevision() > before_restoration &&
+                               resources.GetHandle<WidgetAsset>(asset).GetRevision() > before_restoration &&
                                dirty_source->Root()->Name() == "DirtyCandidateBeforeTreeUndo",
                            "saved-tree Undo publishes restored content, keeps old snapshot exact and acknowledges only the business edit revision");
             editor.Close();

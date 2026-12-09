@@ -307,7 +307,7 @@ The observer temporarily reads only the selected mip and restores its compiled r
 It retains the preview color/depth owners through normal native command/fence ownership and never resolves transient pointers from Editor UI.
 The existing Texture3D full-volume SRV for one mip is bound explicitly, with shader LOD zero; W is a voxel coordinate, never an array layer.
 Typed float/uint/sint XYZ planes use Load and opaque presentation. Filterable float/normalized inputs additionally support orbit slices and a density volume.
-Their three programs live in a separate `blit_volume` shader asset, shared through ResourceMgr's existing asset cache. The original eight-pass Blit and
+Their three programs live in a separate `blit_volume` shader asset, shared through AssetSystem's existing asset cache. The original eight-pass Blit and
 packed shader/pass hash ABI remain unchanged; separate debugger instances reuse the same Shader identity and own private material instances.
 Volume integration requires the producer's explicit `EVolumeTextureAlphaInterpretation::kDensity` metadata; storage format and resource name do not
 establish that meaning. Unspecified data and accumulated radiance/transmittance can be inspected as raw slices but cannot be integrated as density.

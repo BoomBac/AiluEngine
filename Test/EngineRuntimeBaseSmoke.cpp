@@ -4,7 +4,7 @@
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "UI/UIFramework.h"
 #include "Render/Shader.h"
 #include "Render/RenderDefaults.h"
@@ -49,10 +49,20 @@ namespace
                 throw std::runtime_error(message);
             }
         };
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
+        const auto asset_diagnostic = [&](const Guid &guid)
+        {
+            const auto snapshot = resources.GetAssetDiagnostics(false);
+            const auto found = std::find_if(snapshot._assets.begin(), snapshot._assets.end(), [&](const AssetDiagnosticEntry &entry)
+            {
+                return entry._guid == guid;
+            });
+            require(found != snapshot._assets.end(), "GPU metrics oracle finds its registered asset in the metadata-only diagnostic snapshot");
+            return *found;
+        };
         require(g_engine_config._enable_d3d12_debug_layer && !g_engine_config._enable_pix && !g_engine_config._enable_rdc,
                 "GPU oracle uses the native debug layer and neither external capture backend");
-        ResourceMgrProjectMountConfig mount;
+        AssetSystemProjectMountConfig mount;
         mount._project_root = run_root / "asset-project";
         mount._project_asset_root = mount._project_root / "Assets";
         mount._project_library_root = mount._project_root / "Library";
@@ -64,7 +74,7 @@ namespace
         require(resources.MountProject(mount) == 0, "GPU oracle mounts only its fresh F-drive fixture");
         const auto read_document = [&](const String &uri, auto &document)
         {
-            const Path path = ResourceMgr::GetResSysPath(uri);
+            const Path path = AssetSystem::GetResSysPath(uri);
             JsonArchive archive;
             archive.Load(path);
             require(archive.IsLoaded(), "GPU oracle reads current Engine fixture document");
@@ -72,7 +82,7 @@ namespace
             Path source = PathUtils::FromUtf8(document._file);
             if (document._file.find("://") != String::npos)
             {
-                source = ResourceMgr::GetResSysPath(document._file);
+                source = AssetSystem::GetResSysPath(document._file);
             }
             else if (!source.is_absolute())
             {
@@ -90,7 +100,7 @@ namespace
             {
                 property.Serialize(&document, archive);
             }
-            require(archive.Save(ResourceMgr::GetResSysPath(uri)), "GPU oracle saves only copied fixture documents with fresh GUIDs");
+            require(archive.Save(AssetSystem::GetResSysPath(uri)), "GPU oracle saves only copied fixture documents with fresh GUIDs");
             const auto registered = resources.Authoring().RegisterDocument(uri, type);
             require(registered._success, "GPU oracle metadata registers without runtime payloads");
             return registered._guid;
@@ -101,7 +111,7 @@ namespace
         MeshAssetDocument mesh_document;
         read_document("engine://Meshs/src_res/cube.alasset", mesh_document);
         const auto mesh_guid = save_document("project://mesh.alasset", mesh_document, Mesh::StaticType());
-        require(!resources.GetRef<Object>(texture_guid) && !resources.GetRef<Object>(mesh_guid), "GPU fixture starts with two genuinely unloaded assets");
+        require(!resources.GetHandle<Object>(texture_guid).ResolveMutableSnapshot() && !resources.GetHandle<Object>(mesh_guid).ResolveMutableSnapshot(), "GPU fixture starts with two genuinely unloaded assets");
         const auto before = resources.LoadDiagnostics();
         auto texture = resources.LoadSnapshot<Texture2D>(texture_guid);
         // The first assertions precede every test-side Flush, Apply, fence wait or material/buffer capture.
@@ -121,12 +131,19 @@ namespace
                     "first Mesh Load returns usable native index backing for every submesh");
         }
         const auto cold = resources.LoadDiagnostics();
+        const auto cold_texture_metrics = asset_diagnostic(texture_guid);
+        const auto cold_mesh_metrics = asset_diagnostic(mesh_guid);
+        require(cold_texture_metrics._last_load_reason == EAssetUpdateReason::kInitialLoad && cold_texture_metrics._last_load_duration_ms &&
+                    cold_texture_metrics._artifact_hit_count == 0u && cold_texture_metrics._artifact_miss_count == 1u &&
+                    cold_mesh_metrics._last_load_reason == EAssetUpdateReason::kInitialLoad && cold_mesh_metrics._last_load_duration_ms &&
+                    cold_mesh_metrics._artifact_hit_count == 0u && cold_mesh_metrics._artifact_miss_count == 1u,
+                "real first-use Texture TGA and Mesh FBX record one DDC miss apiece in their canonical owner rows");
         const auto owner_thread = static_cast<u64>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
         require(cold._native_decode_prepares - before._native_decode_prepares >= 2u && cold._worker_payload_bytes > before._worker_payload_bytes &&
                     cold._texture_worker_prepares > before._texture_worker_prepares && cold._mesh_worker_prepares > before._mesh_worker_prepares &&
                     cold._last_worker_thread_id != 0u && cold._last_worker_thread_id != owner_thread,
                 "fresh Texture and Mesh perform real native decode with owned CPU bytes on background workers");
-        const auto blit_shader = resources.GetRef<Shader>(String("engine://Shaders/hlsl/blit.alasset"));
+        const auto blit_shader = resources.GetHandle<Shader>(String("engine://Shaders/hlsl/blit.alasset")).ResolveMutableSnapshot();
         require(blit_shader != nullptr, "normal draw-state oracle uses the actual loaded builtin blit Shader");
         Material material(blit_shader.get(), "M3 first-use texture");
         material.SetTexture("_BlitSourceTex", texture.get());
@@ -140,18 +157,41 @@ namespace
         require(draw._is_ready && contains_texture, "normal Material draw state immediately binds the newly loaded usable Texture");
         const auto old_texture = texture;
         const auto old_mesh = mesh;
-        const auto texture_revision = resources.GetAssetHandle<Texture2D>(texture_guid).GetRevision();
-        const auto mesh_revision = resources.GetAssetHandle<Mesh>(mesh_guid).GetRevision();
+        const auto texture_revision = resources.GetHandle<Texture2D>(texture_guid).GetRevision();
+        const auto mesh_revision = resources.GetHandle<Mesh>(mesh_guid).GetRevision();
         require(resources.ReloadAsset(texture_guid) && resources.ReloadAsset(mesh_guid), "warm same-GUID reloads use the unified load pipeline");
-        texture = resources.GetRef<Texture2D>(texture_guid);
-        mesh = resources.GetRef<Mesh>(mesh_guid);
+        texture = resources.GetHandle<Texture2D>(texture_guid).ResolveMutableSnapshot();
+        mesh = resources.GetHandle<Mesh>(mesh_guid).ResolveMutableSnapshot();
         const auto warm = resources.LoadDiagnostics();
         require(texture && mesh && texture != old_texture && mesh != old_mesh && texture->IsReady() && mesh->GetVertexBuffer()->IsReady() &&
-                    resources.GetAssetHandle<Texture2D>(texture_guid).GetRevision() == texture_revision + 1u &&
-                    resources.GetAssetHandle<Mesh>(mesh_guid).GetRevision() == mesh_revision + 1u && old_texture->IsReady() && old_mesh->GetVertexBuffer()->IsReady(),
+                    resources.GetHandle<Texture2D>(texture_guid).GetRevision() == texture_revision + 1u &&
+                    resources.GetHandle<Mesh>(mesh_guid).GetRevision() == mesh_revision + 1u && old_texture->IsReady() && old_mesh->GetVertexBuffer()->IsReady(),
                 "artifact reload publishes one new usable revision while retained old native snapshots remain alive");
         require(warm._artifact_hydration_prepares - cold._artifact_hydration_prepares >= 2u && warm._worker_payload_bytes > cold._worker_payload_bytes,
                 "warm Texture and Mesh hydrate real cached artifacts into owned worker CPU payloads");
+        const auto warm_texture_metrics = asset_diagnostic(texture_guid);
+        const auto warm_mesh_metrics = asset_diagnostic(mesh_guid);
+        require(warm_texture_metrics._artifact_hit_count == 1u && warm_texture_metrics._artifact_miss_count == 1u &&
+                    warm_mesh_metrics._artifact_hit_count == 1u && warm_mesh_metrics._artifact_miss_count == 1u,
+                "warm same-GUID Texture and FBX Mesh reloads report one validated Asset DDC hit each");
+        const u64 warm_texture_revision = resources.GetHandle<Texture2D>(texture_guid).GetRevision();
+        const u64 warm_mesh_revision = resources.GetHandle<Mesh>(mesh_guid).GetRevision();
+        const bool texture_reimported = resources.Authoring().Reimport(texture_guid);
+        const bool mesh_reimported = resources.Authoring().Reimport(mesh_guid);
+        const auto reimported_texture = resources.GetHandle<Texture2D>(texture_guid).ResolveMutableSnapshot();
+        const auto reimported_mesh = resources.GetHandle<Mesh>(mesh_guid).ResolveMutableSnapshot();
+        require(texture_reimported && mesh_reimported && reimported_texture && reimported_mesh && reimported_texture->IsReady() &&
+                    reimported_mesh->GetVertexBuffer() && reimported_mesh->GetVertexBuffer()->IsReady() &&
+                    resources.GetHandle<Texture2D>(texture_guid).GetRevision() == warm_texture_revision + 1u &&
+                    resources.GetHandle<Mesh>(mesh_guid).GetRevision() == warm_mesh_revision + 1u,
+                "AssetEditor force reimport publishes new same-GUID Texture and Mesh versions through the unified pipeline");
+        const auto reimported_texture_metrics = asset_diagnostic(texture_guid);
+        const auto reimported_mesh_metrics = asset_diagnostic(mesh_guid);
+        require(reimported_texture_metrics._last_load_reason == EAssetUpdateReason::kManualReimport &&
+                    reimported_texture_metrics._artifact_hit_count == 1u && reimported_texture_metrics._artifact_miss_count == 1u &&
+                    reimported_mesh_metrics._last_load_reason == EAssetUpdateReason::kManualReimport &&
+                    reimported_mesh_metrics._artifact_hit_count == 1u && reimported_mesh_metrics._artifact_miss_count == 1u,
+                "forced AssetEditor reimport reports its reason and duration without inventing DDC lookups");
         const Guid absent_shader = Guid::Generate(), absent_texture = Guid::Generate();
         MaterialAssetDocument unbound_document;
         unbound_document._header._guid = Guid::Generate().ToString();
@@ -178,7 +218,7 @@ namespace
         texture_document._header._guid = Guid::Generate().ToString();
         texture_document._file = "missing-embedded-source.jpg";
         const auto pending_texture = save_document("project://embedded-pending.alasset", texture_document, Texture2D::StaticType());
-        require(!resources.GetRef<Texture2D>(pending_texture), "embedded fallback fixture registers a real Texture document without materializing its payload");
+        require(!resources.GetHandle<Texture2D>(pending_texture).ResolveMutableSnapshot(), "embedded fallback fixture registers a real Texture document without materializing its payload");
         const auto owner_record = resources.Database().Find(mesh_guid);
         require(owner_record && !owner_record->_sub_asset, "embedded fallback uses the real top-level Mesh owner metadata");
         auto candidate_mesh = MakeRef<Mesh>("Embedded pending Texture fixture");
@@ -195,18 +235,18 @@ namespace
                     std::any_of(embedded.front()._dependencies.begin(), embedded.front()._dependencies.end(), [&](const auto &edge)
                     { return edge._guid == pending_texture && edge._type == EAssetDependencyType::kRuntime; }),
                 "actual embedded candidate construction retains standard Material and unresolved registered Texture dependency");
-        const auto pending_state = resources.GetAssetHandle<Texture2D>(pending_texture).ReadState();
-        require(!resources.GetRef<Texture2D>(pending_texture) && pending_state._state == EAssetLoadState::kUnloaded && pending_state._revision == 0u &&
+        const auto pending_state = resources.GetHandle<Texture2D>(pending_texture).ReadState();
+        require(!resources.GetHandle<Texture2D>(pending_texture).ResolveMutableSnapshot() && pending_state._state == EAssetLoadState::kUnloaded && pending_state._revision == 0u &&
                     resources.LoadDiagnostics()._prepare_count == embedded_before._prepare_count,
                 "embedded null-Texture fallback does not manufacture a current Texture or recursively schedule loading");
         const auto authoring_before = resources.LoadDiagnostics();
         const auto authoring_candidates = resources.BuildEmbeddedMaterialCandidates(*owner_record, candidate_mesh);
         const auto authoring_material = authoring_candidates.size() == 1u ? std::dynamic_pointer_cast<Material>(authoring_candidates.front()._object) : nullptr;
-        const auto attempted_state = resources.GetAssetHandle<Texture2D>(pending_texture).ReadState();
+        const auto attempted_state = resources.GetHandle<Texture2D>(pending_texture).ReadState();
         require(authoring_material && authoring_material->GetShader() == standard_shader.get() &&
                     std::any_of(authoring_candidates.front()._dependencies.begin(), authoring_candidates.front()._dependencies.end(), [&](const auto &edge)
                     { return edge._guid == pending_texture && edge._type == EAssetDependencyType::kRuntime; }) &&
-                    resources.LoadDiagnostics()._prepare_count > authoring_before._prepare_count && !resources.GetRef<Texture2D>(pending_texture) &&
+                    resources.LoadDiagnostics()._prepare_count > authoring_before._prepare_count && !resources.GetHandle<Texture2D>(pending_texture).ResolveMutableSnapshot() &&
                     attempted_state._state == EAssetLoadState::kFailed && !attempted_state._last_error.empty(),
                 "normal authoring really attempts unified Texture loading, then preserves standard Material and edge after the expected missing-source failure");
         std::ofstream report(run_root / "asset-load-gpu.json", std::ios::binary);
@@ -524,7 +564,7 @@ int main(int argc, char **argv)
     }
 
     {
-        ResourceMgr &resources = ResourceMgr::Get();
+        AssetSystem &resources = AssetSystem::Get();
         Path project_path;
         const auto defaults = app.GetRenderDefaults();
         const auto font = defaults ? defaults->DefaultFont() : nullptr;
@@ -533,9 +573,9 @@ int main(int argc, char **argv)
         if (!resources.HasMountedDomain(EAssetDomain::kEngine) ||
             !resources.HasMountedDomain(EAssetDomain::kEditor) ||
             resources.HasMountedDomain(EAssetDomain::kProject) ||
-            ResourceMgr::TryResolveAssetUri("project://Assets/Main.almap", project_path) || !project_path.empty() ||
+            AssetSystem::TryResolveAssetUri("project://Assets/Main.almap", project_path) || !project_path.empty() ||
             app.GetPhysics3DRuntime() != nullptr ||
-            resources.Get<Render::Shader>("engine://Shaders/hlsl/default_ui.alasset") == nullptr ||
+            resources.GetHandle<Render::Shader>("engine://Shaders/hlsl/default_ui.alasset").ResolveMutableSnapshot() == nullptr ||
             !font_ready || resources.Database().Find("engine://Fonts/msdf/Open_Sans/atlas.png").has_value() ||
             Render::Texture::s_p_default_white == nullptr || UI::UIManager::Get() != nullptr)
         {

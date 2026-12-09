@@ -3,7 +3,7 @@
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/AnimationSystem.h"
 #include "Animation/AnimationEvent.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include "Framework/Script/ScriptSystem.h"
@@ -24,13 +24,13 @@ namespace Ailu
             if (animator == nullptr || animator->_controller.IsEmpty())
                 return nullptr;
 
-            ResourceMgr &resource_mgr = ResourceMgr::Get();
+            AssetSystem &resource_mgr = AssetSystem::Get();
             Ref<AnimationControllerAsset> controller =
-                resource_mgr.GetRef<AnimationControllerAsset>(animator->_controller);
+                resource_mgr.GetHandle<AnimationControllerAsset>(animator->_controller).ResolveMutableSnapshot();
             if (controller == nullptr)
             {
                 resource_mgr.LoadSnapshot<AnimationControllerAsset>(animator->_controller);
-                controller = resource_mgr.GetRef<AnimationControllerAsset>(animator->_controller);
+                controller = resource_mgr.GetHandle<AnimationControllerAsset>(animator->_controller).ResolveMutableSnapshot();
             }
             return controller;
         }

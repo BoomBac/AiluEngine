@@ -1,6 +1,6 @@
 #include "Render/2D/SpriteBatcher.h"
 #include "Render/Material.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/PipelineState.h"
@@ -38,7 +38,7 @@ namespace Ailu::Render
         CreateStaticGeometry();
 
         _default_material = MakeRef<Material>(
-            ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_sprite.alasset"),
+            AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_sprite.alasset").ResolveMutableSnapshot().get(),
             "DefaultSpriteMaterial");
         _default_material->SetTexture("_MainTex", Texture2D::s_p_default_white);
 

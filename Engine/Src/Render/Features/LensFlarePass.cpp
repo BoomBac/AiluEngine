@@ -1,6 +1,6 @@
 #include "Render/Features/LensFlarePass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Math/TransformMath.h"
 #include "Render/Buffer.h"
 #include "Render/Camera.h"
@@ -49,7 +49,7 @@ namespace Ailu::Render
 
     LensFlarePass::LensFlarePass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/PostProcess/lens_flare.alasset");
+        _shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/PostProcess/lens_flare.alasset");
         const auto shader_snapshot = _shader.Get();
         if (shader_snapshot == nullptr)
         {

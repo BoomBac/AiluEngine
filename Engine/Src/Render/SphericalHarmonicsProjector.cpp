@@ -1,7 +1,7 @@
 #include "pch.h"
 
 #include "Render/SphericalHarmonicsProjector.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Shader.h"
@@ -35,7 +35,7 @@ namespace Ailu::Render
         if (_initialized)
             return;
 
-        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/environment_sh_project.alasset");
+        _shader = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/environment_sh_project.alasset");
         const auto shader_snapshot = _shader.Get();
         _project_kernel = _shader != nullptr ? shader_snapshot->FindKernel("SHProject") : kInvalidComputeShaderKernelId;
         _reduce_kernel = _shader != nullptr ? shader_snapshot->FindKernel("SHReduce") : kInvalidComputeShaderKernelId;

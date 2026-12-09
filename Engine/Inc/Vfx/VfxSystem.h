@@ -12,7 +12,7 @@
 
 namespace Ailu
 {
-    class ResourceMgr;
+    class AssetSystem;
     class VfxAsset;
     namespace SceneManagement { class Scene; }
     namespace Render
@@ -132,14 +132,14 @@ namespace Ailu
             };
 
             RuntimeEntry &GetOrCreateEntry(Entity entity);
-            bool ResolveAsset(RuntimeEntry &entry, const VfxComponent &component, ResourceMgr &resources);
-            bool BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, ResourceMgr &resources);
+            bool ResolveAsset(RuntimeEntry &entry, const VfxComponent &component, AssetSystem &resources);
+            bool BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, AssetSystem &resources);
             u32 DescriptionCapacity(const VfxAsset &asset) const;
             void ReleaseEntry(RuntimeEntry &entry);
-            void Reconcile(Register &registry, ResourceMgr &resources, f32 delta_time);
+            void Reconcile(Register &registry, AssetSystem &resources, f32 delta_time);
             void QueueAutoDestroy(Entity entity, RuntimeEntry &entry, bool auto_destroy);
             void ResolveRendererResources(RuntimeEntry &entry, Render::VfxCpuRenderSnapshot &snapshot, const VfxEffectDesc &description,
-                                          ResourceMgr &resources) const;
+                                          AssetSystem &resources) const;
             void PublishRenderSnapshots();
 
             std::unordered_map<Entity, RuntimeEntry> _runtime_entries;

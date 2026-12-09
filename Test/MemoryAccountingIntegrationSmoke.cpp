@@ -2,7 +2,8 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Mesh.h"
 #include "Render/GpuResource.h"
@@ -530,7 +531,7 @@ namespace
                 AssetCommitEntry mesh_candidate;
                 mesh_candidate._guid = registered_mesh;
                 mesh_candidate._object = mesh;
-                Check(ResourceMgr::Get().GetMutableAssetRegistry().CommitGroup(registered_mesh, {std::move(mesh_candidate)}, {},
+                Check(Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get()).CommitGroup(registered_mesh, {std::move(mesh_candidate)}, {},
                                                                             EAssetUpdateReason::kInitialLoad)._success,
                       "accounting fixture uses the single Registry current owner");
 
@@ -653,7 +654,7 @@ namespace
                 Check(service.TelemetrySnapshotCacheCount() == cache_before, "snapshot cache cleanup restores its prior bounded size");
 
                 WriteReport(out_dir, inventory, mesh_id, quick, detailed, inventory_without_objects, inventory_with_objects);
-                ResourceMgr::Get().GetMutableAssetRegistry().Unregister(registered_mesh);
+                Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get()).Unregister(registered_mesh);
                 mesh.reset();
                 GraphicsContext::Get().WaitForGpu();
                 GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());

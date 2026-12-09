@@ -8,6 +8,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/ShaderInterop.h"
 #include <optional>
+#include <limits>
 #include <unordered_set>
 #include <stdexcept>
 #include "Render/GfxCommand.h"
@@ -15,8 +16,9 @@
 #include "Render/GraphicsContext.h"
 #include "Render/Renderer.h"
 #include <atomic>
+#include <array>
 #include <Framework/Common/Application.h>
-#include <Framework/Common/ResourceMgr.h>
+#include <Framework/Common/AssetSystem.h>
 #include <Render/GraphicsPipelineStateObject.h>
 #include "Framework/Common/Profiler.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -48,6 +50,61 @@ namespace Ailu::Render
         {
             return resource != nullptr ? resource->TypedHandle<BufferTag>() : BufferHandle{};
         }
+
+        class GeometryBindingCache
+        {
+            template<typename snapshot_t>
+            struct Entry
+            {
+                BufferHandle _handle{};
+                u64 _revision = 0u;
+                u64 _epoch = 0u;
+                const Ref<const snapshot_t> *_owner = nullptr;
+            };
+            static constexpr u32 kEntryCount = 256u;
+            std::array<Entry<VertexBufferBindingSnapshot>, kEntryCount> _vertices{};
+            std::array<Entry<IndexBufferBindingSnapshot>, kEntryCount> _indices{};
+            u64 _epoch = 1u;
+
+            static u32 Slot(BufferHandle handle) { return (handle._index * 0x9e3779b9u) >> 24u; }
+
+            template<typename source_t, typename snapshot_t>
+            Ref<const snapshot_t> Capture(source_t *buffer, BufferHandle handle, const std::array<Entry<snapshot_t>, kEntryCount> &entries)
+            {
+                const u64 revision = buffer->BindingSnapshotCacheRevision();
+                const auto &entry = entries[Slot(handle)];
+                if (revision != 0u && entry._epoch == _epoch && entry._handle == handle && entry._revision == revision)
+                    return *entry._owner;
+                return buffer->CaptureBindingSnapshot();
+            }
+
+            template<typename snapshot_t>
+            void Commit(std::array<Entry<snapshot_t>, kEntryCount> &entries, BufferHandle handle, const Ref<const snapshot_t> &owner) noexcept
+            {
+                if (owner && owner->_cache_revision != 0u)
+                    entries[Slot(handle)] = {handle, owner->_cache_revision, _epoch, &owner};
+            }
+
+        public:
+            void Invalidate() noexcept
+            {
+                if (++_epoch == 0u)
+                {
+                    _vertices = {};
+                    _indices = {};
+                    _epoch = 1u;
+                }
+            }
+
+            Ref<const VertexBufferBindingSnapshot> Capture(VertexBuffer *buffer, BufferHandle handle) { return Capture(buffer, handle, _vertices); }
+            Ref<const IndexBufferBindingSnapshot> Capture(IndexBuffer *buffer, BufferHandle handle) { return Capture(buffer, handle, _indices); }
+            void Commit(const CommandDraw &command) noexcept
+            {
+                // Borrow only a committed packet's Ref. Adding an owning cache reader would change SetData exclusivity/COW.
+                Commit(_vertices, command._vb, command._vertex_bindings);
+                Commit(_indices, command._ib, command._index_bindings);
+            }
+        };
     }
 
     static CommandBufferPool *s_pCommandBufferPool = nullptr;
@@ -163,6 +220,7 @@ namespace Ailu::Render
         explicit Impl(String name): _name(std::move(name)), _commands(){}
         ~Impl()
         {
+            _geometry_binding_cache.Invalidate();
             // Frontend owners are destroyed before CommandPool shutdown; submitted packets have been moved out.
             for (auto *command: _commands) CommandPool::Get().DeAlloc(command);
             for (RTHandle handle: _leased_temp_rts) RenderTexture::ReleaseTempRT(handle);
@@ -210,13 +268,13 @@ namespace Ailu::Render
         {
             cmd->_vb = GetBufferHandle(buffer);
             if (buffer != nullptr)
-                cmd->_vertex_bindings = buffer->CaptureBindingSnapshot();
+                cmd->_vertex_bindings = _geometry_binding_cache.Capture(buffer, cmd->_vb);
         }
         void CaptureIndexBinding(CommandDraw *cmd, IndexBuffer *buffer)
         {
             cmd->_ib = GetBufferHandle(buffer);
             if (buffer != nullptr)
-                cmd->_index_bindings = buffer->CaptureBindingSnapshot();
+                cmd->_index_bindings = _geometry_binding_cache.Capture(buffer, cmd->_ib);
         }
         void PushMaterialState(CommandDraw *cmd, Material *mat, u32 variant_override_hash = UINT32_MAX,
                                ConstantBuffer *per_obj_cb = nullptr)
@@ -326,6 +384,7 @@ namespace Ailu::Render
 
         void Clear()
         {
+            _geometry_binding_cache.Invalidate();
             _stencil_reference.reset();
             _last_scene_draw = nullptr;
             _last_scene_material = nullptr;
@@ -556,6 +615,7 @@ namespace Ailu::Render
             cmd->_index_start = index_start;
             cmd->_index_num = index_num;
             _commands.push_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawInstanced(VertexBuffer *vb, ConstantBuffer *per_obj_cb, Material *mat, u16 pass_index, u16 instance_count)
@@ -569,6 +629,7 @@ namespace Ailu::Render
             cmd->_instance_count = instance_count;
             PushMaterialState(cmd, mat, UINT32_MAX, per_obj_cb);
             _commands.push_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawIndexedInstanced(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat,
@@ -587,6 +648,7 @@ namespace Ailu::Render
             cmd->_index_start = index_start;
             cmd->_index_num = index_num;
             _commands.push_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawSceneMesh(VertexBuffer *vb, IndexBuffer *ib, Material *material, u16 submesh_index, u16 pass_index,
@@ -623,6 +685,7 @@ namespace Ailu::Render
             _last_scene_draw_state_version = material != nullptr ? material->DrawStateVersion() : 0u;
             _last_scene_command_resources_version = resource_version;
             _commands.push_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void SetViewport(Rect viewport)
@@ -717,6 +780,7 @@ namespace Ailu::Render
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, mat);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void SetGlobalBuffer(const String &name, void *data, u64 data_size)
@@ -782,6 +846,7 @@ namespace Ailu::Render
             cmd->_pass_index = 0u;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u32 instance_count)
@@ -796,6 +861,7 @@ namespace Ailu::Render
             cmd->_pass_index = 0u;
             PushMaterialState(cmd, material, UINT32_MAX, per_obj_cb);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u16 sub_mesh, u32 instance_count)
@@ -810,6 +876,7 @@ namespace Ailu::Render
             cmd->_pass_index = 0u;
             PushMaterialState(cmd, material, UINT32_MAX, per_obj_cb);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u16 sub_mesh, u16 pass_index, u32 instance_count)
@@ -824,6 +891,7 @@ namespace Ailu::Render
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, material, UINT32_MAX, per_obj_cb);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, const Matrix4x4f &world_mat, u16 sub_mesh, u16 pass_index, u32 instance_count)
@@ -842,6 +910,7 @@ namespace Ailu::Render
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
         void DrawMesh(Mesh *mesh, Material *material, const CBufferPerObjectData &per_obj_data, u16 sub_mesh, u16 pass_index, u32 instance_count)
@@ -856,6 +925,7 @@ namespace Ailu::Render
             cmd->_pass_index = pass_index;
             PushMaterialState(cmd, material);
             _commands.emplace_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
 
@@ -1142,6 +1212,7 @@ namespace Ailu::Render
         String _name;
         ShaderGlobalResourceSnapshot _global_resource_snapshot;
         Vector<GfxCommand *> _commands;
+        GeometryBindingCache _geometry_binding_cache;
         Vector<Ref<GpuResource>> _resource_owners;
         std::unordered_set<const GpuResource *> _resource_owner_ids;
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
@@ -1555,6 +1626,7 @@ namespace Ailu::Render
         // Subsequent frontend recording is allowed; it owns a new packet list, independent of the queued group.
         _impl->_last_scene_draw = nullptr;
         _impl->_last_scene_material = nullptr;
+        _impl->_geometry_binding_cache.Invalidate();
         return std::exchange(_impl->_commands, {});
     }
 
@@ -1619,56 +1691,171 @@ namespace Ailu::Render
     }
     Ref<RHICommandBuffer> RHICommandBufferPool::Get(const String &name, ECommandBufferType type)
     {
-        std::unique_lock<std::mutex> lock(s_pRHICommandBufferPool->_mutex);
-        for (auto &cmd: s_pRHICommandBufferPool->_cmd_buffers)
+        auto &pool = *s_pRHICommandBufferPool;
+        for (;;)
         {
-            auto &[available, cmd_buf] = cmd;
-
-            if (available && cmd_buf->IsReady() && cmd_buf->GetCommandBufferType() == type)
+            Ref<RHICommandBuffer> cmd_buf;
+            u64 wait_fence = 0u;
             {
-                available = false;
-                cmd_buf->Clear();
-                cmd_buf->Name(name);
-                return cmd_buf;
+                std::unique_lock<std::mutex> lock(pool._mutex);
+                for (auto &entry : pool._cmd_buffers)
+                {
+                    auto &[available, candidate] = entry;
+                    if (available && candidate->GetCommandBufferType() == type && candidate->IsReady())
+                    {
+                        available = false;
+                        cmd_buf = candidate;
+                        break;
+                    }
+                }
+
+                if (!cmd_buf && pool._cmd_buffers.size() < pool.kMaximumPoolSize)
+                {
+                    if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
+                        cmd_buf = MakeRef<RHI::DX12::D3DCommandBuffer>(name, type);
+                    else
+                        AL_ASSERT(true);
+                    pool._cmd_buffers.emplace_back(false, cmd_buf);
+                }
+                else if (!cmd_buf)
+                {
+                    const u64 completed_fence = GraphicsContext::Get().GetFenceValueGPU();
+                    if (completed_fence == std::numeric_limits<u64>::max())
+                        throw std::runtime_error("GPU device removal is not command buffer completion");
+
+                    u64 oldest_fence = std::numeric_limits<u64>::max();
+                    size_t oldest_index = pool._cmd_buffers.size();
+                    for (size_t index = 0u; index < pool._cmd_buffers.size(); ++index)
+                    {
+                        auto &[available, candidate] = pool._cmd_buffers[index];
+                        if (!available || candidate->GetCommandBufferType() != type)
+                            continue;
+                        const u64 candidate_fence = candidate->GetCompletionFenceValue();
+                        if (candidate_fence > completed_fence && candidate_fence < oldest_fence)
+                        {
+                            oldest_fence = candidate_fence;
+                            oldest_index = index;
+                        }
+                    }
+                    if (oldest_index == pool._cmd_buffers.size())
+                    {
+                        throw std::runtime_error(
+                            "RHI command buffer pool is at capacity with no safely waitable submitted buffer");
+                    }
+
+                    auto &[available, candidate] = pool._cmd_buffers[oldest_index];
+                    available = false;
+                    cmd_buf = candidate;
+                    wait_fence = oldest_fence;
+                }
             }
+
+            if (wait_fence != 0u)
+            {
+                try
+                {
+                    GraphicsContext::Get().WaitForFence(wait_fence);
+                }
+                catch (...)
+                {
+                    std::lock_guard<std::mutex> lock(pool._mutex);
+                    for (auto &[available, candidate] : pool._cmd_buffers)
+                        if (candidate == cmd_buf)
+                        {
+                            available = true;
+                            break;
+                        }
+                    throw;
+                }
+                if (!cmd_buf->IsReady())
+                    throw std::runtime_error("RHI command buffer fence wait returned before the buffer became ready");
+            }
+
+            cmd_buf->Name(name);
+            cmd_buf->Clear();
+            return cmd_buf;
         }
-        Ref<RHICommandBuffer> cmd = nullptr;
-        if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
-            cmd = MakeRef<RHI::DX12::D3DCommandBuffer>(name,type);
-        else
-        {
-            AL_ASSERT(true);
-        }
-        s_pRHICommandBufferPool->_cmd_buffers.emplace_back(false, cmd);
-        ++s_pRHICommandBufferPool->_cur_pool_size;
-        if (s_pRHICommandBufferPool->_cur_pool_size > 100)
-            LOG_WARNING("Expand command buffer pool to {} with name {} at frame {}", s_pRHICommandBufferPool->_cur_pool_size, name, Application::Application::Get().GetFrameCount());
-        cmd->Name(name);
-        cmd->Clear();
-        return cmd;
     }
     void RHICommandBufferPool::Release(Ref<RHICommandBuffer> &cmd)
     {
-        std::unique_lock<std::mutex> lock(s_pRHICommandBufferPool->_mutex);
-        for (auto &it: s_pRHICommandBufferPool->_cmd_buffers)
+        if (!cmd)
+            return;
+        auto &pool = *s_pRHICommandBufferPool;
         {
-            auto &[available, cmd_buf] = it;
-            if (cmd_buf == cmd)
+            std::unique_lock<std::mutex> lock(pool._mutex);
+            const auto found = std::find_if(pool._cmd_buffers.begin(), pool._cmd_buffers.end(), [&cmd](const auto &entry)
             {
-                cmd_buf->CancelRecording();
-                available = true;
+                return std::get<1>(entry) == cmd;
+            });
+            if (found == pool._cmd_buffers.end())
                 return;
+            std::get<0>(*found) = false;
+        }
+        // If cancellation fails, leave the list unavailable so it cannot be recorded again.
+        cmd->CancelRecording();
+        {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            for (auto &[available, candidate] : pool._cmd_buffers)
+                if (candidate == cmd)
+                {
+                    available = true;
+                    break;
             }
         }
     }
 
     void RHICommandBufferPool::ReleaseCompletedTrackedResources()
     {
-        std::unique_lock<std::mutex> lock(s_pRHICommandBufferPool->_mutex);
-        for (auto &[available, cmd_buf]: s_pRHICommandBufferPool->_cmd_buffers)
+        auto &pool = *s_pRHICommandBufferPool;
+        Vector<Ref<RHICommandBuffer>> ready_buffers;
         {
-            if (available && cmd_buf->IsReady())
-                cmd_buf->ReleaseTrackedResources();
+            std::unique_lock<std::mutex> lock(pool._mutex);
+            for (auto &[available, cmd_buf] : pool._cmd_buffers)
+            {
+                if (available && cmd_buf->IsReady())
+                {
+                    available = false;
+                    ready_buffers.emplace_back(cmd_buf);
+                }
+            }
+        }
+
+        const auto restore_availability = [&](size_t begin_index)
+        {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            for (size_t index = begin_index; index < ready_buffers.size(); ++index)
+            {
+                auto &cmd_buf = ready_buffers[index];
+                for (auto &[available, candidate] : pool._cmd_buffers)
+                    if (candidate == cmd_buf)
+                    {
+                        available = true;
+                        break;
+                    }
+            }
+        };
+        const auto restore_one = [&](size_t index)
+        {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            for (auto &[available, candidate] : pool._cmd_buffers)
+                if (candidate == ready_buffers[index])
+                {
+                    available = true;
+                    break;
+                }
+        };
+        for (size_t index = 0u; index < ready_buffers.size(); ++index)
+        {
+            try
+            {
+                ready_buffers[index]->ReleaseTrackedResources();
+            }
+            catch (...)
+            {
+                restore_availability(index + 1u);
+                throw;
+            }
+            restore_one(index);
         }
     }
 }// namespace Ailu

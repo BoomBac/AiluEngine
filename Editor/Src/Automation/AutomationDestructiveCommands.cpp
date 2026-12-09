@@ -1,7 +1,7 @@
 #include "Automation/AutomationDestructiveCommands.h"
 
 #include "Assets/AssetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Scene.h"
 
 #include <filesystem>
@@ -87,17 +87,17 @@ namespace Ailu
         {
             if (!_asset_guid.IsValid() || _asset_guid.IsEmpty())
                 return {false, AutomationErrors::kInvalidGuid, "asset_guid is invalid"};
-            if (!ResourceMgr::Get().Database().Find(_asset_guid))
+            if (!AssetSystem::Get().Database().Find(_asset_guid))
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             return {true, "", ""};
         }
 
         EditorCommandResult AssetDeleteCommand::Execute(EditorCommandContext &)
         {
-            const auto asset = ResourceMgr::Get().Database().Find(_asset_guid);
+            const auto asset = AssetSystem::Get().Database().Find(_asset_guid);
             if (!asset)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
-            if (!ResourceMgr::Get().Authoring().Delete(_asset_guid))
+            if (!AssetSystem::Get().Authoring().Delete(_asset_guid))
                 return {false, AutomationErrors::kCommandFailed, "asset delete failed"};
             return {true, "", ""};
         }
@@ -115,18 +115,18 @@ namespace Ailu
         {
             if (!_asset_guid.IsValid() || _asset_guid.IsEmpty())
                 return {false, AutomationErrors::kInvalidGuid, "asset_guid is invalid"};
-            if (!ResourceMgr::Get().Database().Find(_asset_guid))
+            if (!AssetSystem::Get().Database().Find(_asset_guid))
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
             return {true, "", ""};
         }
 
         EditorCommandResult AssetReimportCommand::Execute(EditorCommandContext &)
         {
-            const auto asset = ResourceMgr::Get().Database().Find(_asset_guid);
+            const auto asset = AssetSystem::Get().Database().Find(_asset_guid);
             if (!asset)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
 
-            const bool succeeded = ResourceMgr::Get().ReimportAsset(_asset_guid);
+            const bool succeeded = AssetSystem::Get().Authoring().Reimport(_asset_guid);
             return succeeded ? EditorCommandResult{true, "", ""}
                              : EditorCommandResult{false, AutomationErrors::kCommandFailed, "asset reimport failed"};
         }

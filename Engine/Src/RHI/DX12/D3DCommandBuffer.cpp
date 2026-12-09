@@ -1,7 +1,7 @@
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Ext/pix/Include/WinPixEventRuntime/pix3.h"
 #include "Framework/Common/RenderDebugConfig.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DCommandAccess.h"
 #include "RHI/DX12/D3DContext.h"

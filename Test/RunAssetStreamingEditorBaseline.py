@@ -1,16 +1,22 @@
 """Run real, bounded M0 Editor scenarios; output remains in a fresh F-drive directory."""
 import argparse
+import ctypes
+import ctypes.wintypes
 import importlib.util
 import hashlib
 import json
 import os
 import re
+import struct
 from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import sys
 import time
+import zlib
+
+EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
 
 
 def Write(path, data):
@@ -27,6 +33,9 @@ def Main():
     parser.add_argument("--debugger", type=Path)
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--capture-recipe", action="store_true", help="Capture native PSO Recipe evidence; disabled by default")
+    parser.add_argument("--current-main-regression", action="store_true",
+                        help="Keep current render/job/async-PSO settings and exercise asset inspect/save/reimport plus FileWatch source reload in a hidden Editor")
+    parser.add_argument("--gbv", choices=("on", "off"), default="on", help="Native GPU validation for the current-main diagnostic run")
     args = parser.parse_args()
     root = args.output.resolve()
     if root.exists() or not root.is_relative_to(Path("F:/AiluEngine/TestArtifacts").resolve()):
@@ -37,6 +46,24 @@ def Main():
     ipc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ipc)
     records = []
+
+    def User32():
+        user32 = ctypes.windll.user32
+        user32.GetWindowThreadProcessId.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
+        user32.IsWindowVisible.argtypes = [ctypes.wintypes.HWND]
+        user32.IsWindowVisible.restype = ctypes.wintypes.BOOL
+        user32.GetForegroundWindow.restype = ctypes.wintypes.HWND
+        user32.PostMessageW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.UINT,
+                                        ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM]
+        user32.PostMessageW.restype = ctypes.wintypes.BOOL
+        user32.EnumWindows.argtypes = [EnumWindowsProc, ctypes.wintypes.LPARAM]
+        user32.EnumWindows.restype = ctypes.wintypes.BOOL
+        return user32
+
+    def HwndValue(hwnd):
+        return int(hwnd.value or 0) if hasattr(hwnd, "value") else int(hwnd or 0)
+
     for repetition in range(args.repetitions):
         project = root / f"project-{repetition + 1}"
         shutil.copytree(args.fixture, project)
@@ -52,19 +79,40 @@ def Main():
             user = run / "user"
             user.mkdir()
             engine_config = json.loads((repo / "Editor/EngineConfig.json").read_text(encoding="utf-8-sig"))
-            engine_config.update(_enable_vsync=False, _enable_async_pso_compilation=False, CaptureRecipe=args.capture_recipe, PrewarmRecipe=False)
+            if args.current_main_regression:
+                engine_config.update(_enable_vsync=False, CaptureRecipe=args.capture_recipe, PrewarmRecipe=False,
+                                     _enable_d3d12_debug_layer=True, _enable_rdc=False, _enable_pix=False)
+            else:
+                engine_config.update(_enable_vsync=False, CaptureRecipe=args.capture_recipe,
+                                     _enable_async_pso_compilation=False, PrewarmRecipe=False)
+            if args.current_main_regression:
+                required_features = ("isMultiThreadRender", "enable_graphics_job", "_enable_async_pso_compilation")
+                disabled_features = [name for name in required_features if engine_config.get(name) is not True]
+                if disabled_features:
+                    raise RuntimeError(f"Current-main regression requires enabled normal render features: {disabled_features}")
             editor_config = json.loads((repo / "Editor/EditorConfig.json").read_text(encoding="utf-8-sig"))
             editor_config.update(_window_size=[960, 540], _position=[0, 3, -10], _rotation=[0, 0, 0, 1],
                                  _controller_rot=[0, 0], _scene_path="project://Scenes/Main.almap")
             Write(user / "EngineConfig.json", engine_config)
             Write(user / "EditorConfig.json", editor_config)
             shutil.copy2(repo / "Editor/dock_layout.json", user / "dock_layout.json")
-            command = [str(args.editor.resolve()), str(project / "Sample.ailuproject"), "--graphics", "offscreen",
+            graphics_mode = "hidden-compat" if args.current_main_regression else "offscreen"
+            command = [str(args.editor.resolve()), str(project / "Sample.ailuproject"), "--graphics", graphics_mode,
                        "--scene", "project://Scenes/Main.almap", "--exit-after-frames", "600", "--fixed-delta", "0.016666667",
                        "--editor-user-dir", str(user), "--engine-res-root", str(repo / "Engine/Res"), "--automation-grant=all",
                        "--dock-layout", str(user / "dock_layout.json")]
             environment = dict(os.environ, TEMP=str(run / "temp"), TMP=str(run / "temp"), PYTHONDONTWRITEBYTECODE="1")
+            if args.current_main_regression:
+                environment["AILU_D3D12_GBV"] = "1" if args.gbv == "on" else "0"
+                environment["AILU_D3D12_VALIDATION_REPORT"] = str(run / "native-validation.json")
             record = {"repetition": repetition + 1, "temperature": temperature, "command": command, "steps": []}
+            record["current_main_regression"] = args.current_main_regression
+            record["gbv_requested"] = args.gbv == "on" if args.current_main_regression else None
+            record["graphics_mode"] = graphics_mode
+            record["process_wait_timeout_seconds"] = 240 if args.current_main_regression else 75
+            record["render_configuration"] = {key: engine_config.get(key) for key in (
+                "isMultiThreadRender", "enable_graphics_job", "_enable_async_pso_compilation",
+                "_enable_d3d12_debug_layer", "_enable_rdc", "_enable_pix")}
             record["configuration_sha256"] = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in user.iterdir()}
             artifact_directory = project / "Library/Artifacts"
             record["ddc_files_before"] = sum(path.is_file() for path in artifact_directory.rglob("*"))
@@ -133,7 +181,164 @@ def Main():
                             time.sleep(0.025)
                         raise TimeoutError(f"{label}: did not reach stable frame target")
 
+                    def VerifyHiddenWindows():
+                        user32 = User32()
+                        process_id = process.pid
+                        handles = []
+                        main_handles = []
+                        user32.GetClassNameW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+                        user32.GetClassNameW.restype = ctypes.c_int
+                        user32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+                        user32.GetWindowTextW.restype = ctypes.c_int
+
+                        @EnumWindowsProc
+                        def EnumWindow(hwnd, _):
+                            owner_pid = ctypes.wintypes.DWORD()
+                            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner_pid))
+                            if owner_pid.value == process_id:
+                                hwnd_value = HwndValue(hwnd)
+                                visible = bool(user32.IsWindowVisible(hwnd))
+                                class_name = ctypes.create_unicode_buffer(256)
+                                title = ctypes.create_unicode_buffer(256)
+                                user32.GetClassNameW(hwnd, class_name, len(class_name))
+                                user32.GetWindowTextW(hwnd, title, len(title))
+                                window = {"hwnd": hwnd_value, "visible": visible,
+                                          "class_name": class_name.value, "title": title.value}
+                                handles.append(window)
+                                if class_name.value == "AiluEngineClass":
+                                    main_handles.append(window)
+                            return True
+
+                        user32.EnumWindows(EnumWindow, 0)
+                        visible = [window["hwnd"] for window in handles if window["visible"]]
+                        if visible:
+                            raise RuntimeError(f"Editor process has visible HWNDs: {visible}")
+                        if len(main_handles) != 1:
+                            raise RuntimeError(f"Expected one hidden AiluEngineClass Editor HWND, got {main_handles}")
+                        return {"windows": handles, "main_hwnd": main_handles[0]["hwnd"]}
+
+                    def PostHiddenFocus(main_hwnd, user32):
+                        if not user32.PostMessageW(ctypes.wintypes.HWND(main_hwnd), 0x0007, 0, 0):
+                            raise RuntimeError("PostMessage(WM_SETFOCUS) failed for hidden AiluEngineClass HWND")
+
+                    def ForegroundProcessId(user32):
+                        foreground = user32.GetForegroundWindow()
+                        if not foreground:
+                            return 0
+                        owner_pid = ctypes.wintypes.DWORD()
+                        user32.GetWindowThreadProcessId(foreground, ctypes.byref(owner_pid))
+                        return int(owner_pid.value)
+
+                    def ExerciseAssetAuthoringAndFileWatch():
+                        user32 = User32()
+                        foreground_before = HwndValue(user32.GetForegroundWindow())
+                        foreground_pid_before = ForegroundProcessId(user32)
+                        if foreground_pid_before == process.pid:
+                            raise RuntimeError("Hidden Editor unexpectedly owns the foreground window")
+                        query = Invoke("asset-texture-query", "asset.query", {
+                            "path_prefix": "project://Fixture/Textures", "domain": "project", "limit": 16})
+                        textures = [item for item in query["items"] if item.get("type") == "Ailu.Render.Texture2D"]
+                        if len(textures) != 1:
+                            raise RuntimeError(f"Expected one fixture Texture2D, got {len(textures)}")
+                        guid = textures[0]["asset_guid"]
+                        session_id = f"current-main-{repetition + 1}-{temperature}"
+                        before = Invoke("asset-inspect-before", "asset.inspect", {"asset_guid": guid})
+                        load = Invoke("asset-load", "asset.load", {"asset_guid": guid, "session_id": session_id})
+                        request_id = load.get("request_id")
+                        if not request_id:
+                            raise RuntimeError(f"asset.load did not return an owned request: {load}")
+                        load_state = None
+                        load_deadline = time.monotonic() + 45
+                        poll_index = 0
+                        while time.monotonic() < load_deadline:
+                            poll_index += 1
+                            load_state = Invoke(f"asset-await-ready-{poll_index}", "asset.await_ready", {
+                                "request_id": request_id, "session_id": session_id, "timeout_ms": 45000})
+                            if load_state.get("state") == "ready":
+                                break
+                            if load_state.get("state") in ("failed", "cancelled", "timeout"):
+                                raise RuntimeError(f"Texture load failed: {load_state}")
+                            time.sleep(0.25)
+                        else:
+                            raise TimeoutError(f"Texture load did not become ready: {load_state}")
+                        before = Invoke("asset-inspect-loaded", "asset.inspect", {"asset_guid": guid})
+                        expected_revision = before["revision"]
+                        save_result = Invoke("asset-save", "asset.save", {
+                            "asset_guid": guid, "expected_revision": expected_revision})
+                        if not save_result.get("saved"):
+                            raise RuntimeError("asset.save did not report a durable save")
+                        before = Invoke("asset-inspect-after-save", "asset.inspect", {"asset_guid": guid})
+                        window_handles = VerifyHiddenWindows()
+                        PostHiddenFocus(window_handles["main_hwnd"], user32)
+                        # ConfigureResourceReloading snapshots watched files on its first focus-poll.
+                        Settle("watcher-snapshot")
+                        Invoke("watcher-snapshot-confirmed", "editor.get_state")
+                        window_handles = VerifyHiddenWindows()
+                        if ForegroundProcessId(user32) == process.pid:
+                            raise RuntimeError("Hidden Editor unexpectedly owns the foreground window after watcher snapshot")
+                        texture_source = project / "Assets/Fixture/Textures/T.png"
+                        source_before = hashlib.sha256(texture_source.read_bytes()).hexdigest()
+                        seed = hashlib.sha256(str(run.resolve()).encode("utf-8")).digest()
+                        self_contained_png = MakeChangedFixtureTexture(seed)
+                        texture_source.write_bytes(self_contained_png)
+                        source_stat = texture_source.stat()
+                        os.utime(texture_source, (source_stat.st_atime, time.time() + 2.0))
+                        source_after = hashlib.sha256(texture_source.read_bytes()).hexdigest()
+                        if source_before == source_after:
+                            raise RuntimeError("Texture source mutation did not change file content")
+                        PostHiddenFocus(window_handles["main_hwnd"], user32)
+                        deadline = time.monotonic() + 45
+                        source_changed = None
+                        while time.monotonic() < deadline:
+                            source_changed = Invoke("asset-inspect-source-changed", "asset.inspect", {"asset_guid": guid})
+                            if (source_changed.get("last_load_reason") == "source_changed" and
+                                    source_changed.get("published_revision", 0) > before.get("published_revision", 0) and
+                                    source_changed.get("state") == "ready"):
+                                break
+                            time.sleep(0.25)
+                        else:
+                            raise TimeoutError(f"FileWatch source reload did not publish: {source_changed}")
+                        if (source_changed.get("artifact_miss_count") or 0) <= (before.get("artifact_miss_count") or 0):
+                            raise RuntimeError("Texture source change did not record a DDC miss for the new source fingerprint")
+                        reimport = Invoke("asset-reimport", "asset.reimport", {"asset_guid": guid})
+                        deadline = time.monotonic() + 45
+                        reimported = None
+                        while time.monotonic() < deadline:
+                            reimported = Invoke("asset-inspect-reimported", "asset.inspect", {"asset_guid": guid})
+                            if (reimported.get("last_load_reason") == "manual_reimport" and
+                                    reimported.get("published_revision", 0) > source_changed.get("published_revision", 0) and
+                                    reimported.get("state") == "ready"):
+                                break
+                            time.sleep(0.25)
+                        else:
+                            raise TimeoutError(f"Authoring reimport did not publish: {reimported}")
+                        Invoke("asset-release", "asset.release", {"session_id": session_id})
+                        after_handles = VerifyHiddenWindows()
+                        foreground_pid_after = ForegroundProcessId(user32)
+                        if foreground_pid_after == process.pid:
+                            raise RuntimeError("Hidden Editor unexpectedly owns the foreground window after asset regression")
+                        return {"asset_guid": guid, "save": save_result, "source_before_sha256": source_before,
+                                "source_after_sha256": source_after, "filewatch_trigger": "PostMessage(WM_SETFOCUS) to hidden Editor HWND",
+                                "published_after_source_change": source_changed, "reimport": reimport,
+                                "published_after_reimport": reimported, "hidden_hwnds_before": window_handles,
+                                "hidden_hwnds_after": after_handles, "foreground_hwnd_before": foreground_before,
+                                "foreground_hwnd_after": HwndValue(user32.GetForegroundWindow()),
+                                "foreground_pid_before": foreground_pid_before, "foreground_pid_after": foreground_pid_after}
+
+                    def MakeChangedFixtureTexture(seed):
+                        def Chunk(kind, data):
+                            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+
+                        row = bytearray([255, 32, 32, 255] * 2 + [32, 64, 255, 255] * 2)
+                        row[-4:] = seed[:3] + bytes([255])
+                        pixels = b"\0" + bytes(row) + b"\0" + bytes(row)
+                        return (b"\x89PNG\r\n\x1a\n" + Chunk(b"IHDR", struct.pack(">2I5B", 4, 2, 8, 6, 0, 0, 0)) +
+                                Chunk(b"IDAT", zlib.compress(pixels, 9)) + Chunk(b"IEND", b""))
+
                     Settle("startup", startup=True)
+                    if args.current_main_regression:
+                        record["window_handles_at_start"] = VerifyHiddenWindows()
+                        record["asset_authoring_and_source_watch"] = ExerciseAssetAuthoringAndFileWatch()
                     state = Invoke("startup-state", "editor.get_state")
                     if state["entity_count"] != 180:
                         raise RuntimeError(f"Main entity count {state['entity_count']} != fixture 180")
@@ -178,7 +383,7 @@ def Main():
                     if not capture or capture.get("state") != "completed" or capture.get("completed_frames") != 3:
                         raise RuntimeError(f"Capture did not produce 3 frames: {capture}")
                     record["scenario_success"] = True
-                    process.wait(timeout=75)
+                    process.wait(timeout=record["process_wait_timeout_seconds"])
                     log = user / "FileAppender_log.txt"
                     native_lines = log.read_text(encoding="utf-8-sig", errors="replace").splitlines() if log.exists() else []
                     errors = [line for line in native_lines if "[ERROR]" in line or "[FATAL]" in line]
@@ -191,7 +396,7 @@ def Main():
                     record["startup_stage_wall_ms"] = [
                         {"owner": match[0], "stage": match[1], "wall_ms": float(match[2])}
                         for line in native_lines
-                        for match in re.findall(r"\[StartupTiming\] (ResourceMgr|EngineRuntime) stage=([A-Za-z_]+) ms=([0-9.]+)", line)]
+                        for match in re.findall(r"\[StartupTiming\] (AssetSystem|ResourceMgr|EngineRuntime) stage=([A-Za-z_]+) ms=([0-9.]+)", line)]
                     record["native_log_errors"] = errors
                     if errors:
                         raise RuntimeError(f"Native log contains {len(errors)} ERROR/FATAL entries")

@@ -310,11 +310,45 @@ loads retain GUID/hierarchy repair rules in memory, and legacy format normalizat
 
 MarkDirty on an owned editing instance records document edits even when no edit-revision increment accompanies a property edit. Only an explicit successful
 SceneMgr save acknowledges the captured instance; Play cannot save over the source document. Editing instances and Registry documents have separate lifetimes.
-Play still clones the current editing snapshot, including unsaved values, exact retired asset versions and procedural resources. It reuses the common component
+With streaming disabled, Play clones the current editing snapshot, including unsaved values, exact retired asset versions and procedural resources. It reuses the common component
 runtime reset, retains disabled component states, creates independent GPU scene buffers/caches, and does not copy borrowed editor command pointers.
-Simulate and temporary Prefab workflows keep their original owners and explicit mutation/save boundaries. Eager Scene loading and subset test APIs do not
-constitute a product entity-streaming scheduler.
+Simulate and temporary Prefab workflows keep their original owners and explicit mutation/save boundaries.
+
+## Entity streaming runtime
+
+SceneAssetDocument has an optional `_streaming_enabled` flag, default false, and optional root EntityStreamingSettings. Existing scenes remain eager.
+SceneAssetDocument remains the sole persistent Scene document. Transient group descriptors and the pure BuildGroupIndex/ValidateDocument/BakeGroupBounds
+operations live in SceneStreamingSystem.h/.cpp; saving and CPU-only build validation use these static functions without constructing a scheduler.
+SceneMgr owns one SceneStreamingSystem for its streaming runtime Scene, the immutable document snapshot/identity pin and a weak Scene lifetime.
+Editing instances remain complete. Enabled Play captures the current editing document and restores only demanded groups into an empty runtime Scene;
+Player's OpenPlayerScene loads the document directly, avoiding an eager editing instance. Startup explicitly waits for initial demanded groups or fails.
+Streaming Play borrows its still-owned editing source as a read-only snapshot, validates edit/structure revisions before each integration, and copies the
+source's selected Mesh/Material/Sprite bindings only into actually created consumers before instancing runtime materials. This preserves exact retired
+mesh selections and anonymous procedural bindings without cloning unloaded ECS or creating a second strong asset cache. A changed/expired source fails explicitly.
+Player chooses the authored MainCamera as its source; other hosts explicitly set/clear one source through Streaming(). An absent source creates no distance demand.
+
+Each top-level entity and its complete subtree is one atomic group keyed by the root's persistent GUID. A pure document index resolves unloaded members
+without allocating ECS placeholders. Only explicitly configured Tag/Transform/Hierarchy/PersistentId/StaticMesh groups can unload. Unsupported or unknown
+components, conflicting child configuration, invalid baked distance bounds and Prefab membership crossing groups are rejected. Capture additionally checks
+actual ECS component type IDs, so a runtime-only component omitted by document serialization cannot accidentally become streamable. Save capture bakes bounds
+from actual instance mesh bounds and authored hierarchy matrices; runtime uses the baked bounds without loading a mesh for distance queries.
+
+The scheduler borrows the existing AssetSystem, prepares Required typed dependencies through RequestLoad/QueryLoad, retains request pins and checks exact
+published versions before integration. It performs no IO or ECS mutation in workers. Manual tokens are independent demands; distance uses point-to-AABB
+hysteresis with periodic scans. SceneMgr batches creation/destruction at BeginEntityMutation's existing render/ECS join, preserving GUIDs, hierarchy and
+authored sibling order. An optional EntityLoadContext joins this outer mutation while retaining per-group rollback. Loaded consumers own prepared asset
+bundles; the scheduler releases its temporary ownership. RemoveObject remains pending deletion; Unloaded is acknowledged only after every group GUID is gone.
+No streaming unload forces AssetSystem eviction or GPU idle. CPU joins and existing fence retirement remain separate.
+
+Entity count and integration time limits are soft group budgets: a first oversized group may proceed, with recorded overrun counts. Diagnostics expose
+request/group state, scheduler time, actual creation/destruction time and the total subsequent Scene LateUpdate cost (not isolated per-subsystem timings).
+Runtime Scene hierarchy APIs reject reparenting/deleting configured streaming members outside integration. Direct ECS/component mutation remains an
+owner API responsibility and must not bypass this static-group contract. M7 runtime/visual acceptance is tracked in its active ExecPlan.
 
 Prefab restoration bundles are associated with actual live entity handles in the existing Scene ownership collection. Refresh replaces these consumer entries;
 shared group ownership survives Unpack or reparenting until every relevant actual consumer is destroyed. Temporary restore probes borrow the prepared union
 without becoming Scene-lifetime demand. Failed partial Refresh may conservatively retain its latest current+incoming union until another refresh/deletion.
+
+Asset preparation uses the single EngineRuntime-owned AssetSystem. Noncreating typed handles resolve exact retained versions; synchronous Load returns explicit residency demand.
+Scene/Prefab bundles keep their existing owner-group pins and exact versions independently of the diagnostics UI/Agent. Metadata diagnostics and unloaded inspection never
+instantiate a Scene or acquire entity dependencies. These API/diagnostic changes do not add an entity-streaming scheduler or change scene persistence.

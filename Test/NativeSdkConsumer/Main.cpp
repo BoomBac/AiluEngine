@@ -4,7 +4,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/StackTrace.h"
 #include "Render/GraphicsContext.h"
 #include "Scene/Scene.h"
@@ -29,14 +29,14 @@ namespace
     concept HasLegacyRegisterResource = requires(T &resources, const String &path, Ref<Object> object) { resources.RegisterResource(path, object); };
     template<typename T>
     concept HasLegacyUnRegisterResource = requires(T &resources, const String &path) { resources.UnRegisterResource(path); };
-    static_assert(!HasLegacyRegisterResource<ResourceMgr>, "SDK must not expose a global resource registration pool");
-    static_assert(!HasLegacyUnRegisterResource<ResourceMgr>, "SDK must not expose pool-only unregistration");
+    static_assert(!HasLegacyRegisterResource<AssetSystem>, "SDK must not expose a global resource registration pool");
+    static_assert(!HasLegacyUnRegisterResource<AssetSystem>, "SDK must not expose pool-only unregistration");
     template<typename T>
     concept HasTransientResourcePool = requires(T &resources, const String &path, Ref<Object> object)
     {
         resources.RegisterRuntimeResource(path, object);
     };
-    static_assert(!HasTransientResourcePool<ResourceMgr>, "Generated resources must remain with their actual caller/consumer owner");
+    static_assert(!HasTransientResourcePool<AssetSystem>, "Generated resources must remain with their actual caller/consumer owner");
 
     int s_failures = 0;
     int s_detach_count = 0;
@@ -113,7 +113,7 @@ namespace
         if (!file) throw std::runtime_error("Failed to write generated WAV");
     }
 
-    void ExerciseResources(ResourceMgr &resources, const fs::path &wave_path, bool audio)
+    void ExerciseResources(AssetSystem &resources, const fs::path &wave_path, bool audio)
     {
         const auto asset_count = resources.AssetNum();
         const fs::path project = wave_path.parent_path() / "sdk-project";
@@ -124,7 +124,7 @@ namespace
             database << "{\"assets\":[]}";
             Check(database.good(), "isolated SDK project database created");
         }
-        ResourceMgrProjectMountConfig mount;
+        AssetSystemProjectMountConfig mount;
         mount._project_root = project;
         mount._project_asset_root = project / "Assets";
         mount._project_library_root = project / "Library";
@@ -143,10 +143,10 @@ namespace
         }
         const Guid guid = created._guid;
         const auto record = resources.Database().Find(guid);
-        auto handle = resources.GetAssetHandle<AudioClip>(guid);
+        auto handle = resources.GetHandle<AudioClip>(guid);
         const auto old_snapshot = handle.Resolve();
         Check(record && record->_uri == uri && record->_type == AudioClip::StaticType() &&
-              resources.GetRef<AudioClip>(uri) == first && old_snapshot.get() == first.get(),
+              resources.GetHandle<AudioClip>(uri).ResolveMutableSnapshot() == first && old_snapshot.get() == first.get(),
               "persistent metadata/current/handle share one identity");
         Check(resources.GetAssetGuid(first.get()) == guid && resources.GetAssetPath(first.get()) == uri,
               "persistent current has nonowning reverse identity");
@@ -168,7 +168,7 @@ namespace
         {
             try
             {
-                resources.GetRef<AudioClip>(uri);
+                resources.GetHandle<AudioClip>(uri).ResolveMutableSnapshot();
             }
             catch (const std::logic_error &)
             {
@@ -218,7 +218,7 @@ namespace
               !resources.Database().Find(guid) && old_snapshot.get() == first.get(),
               "persistent deletion invalidates handle immediately while old exact snapshot survives");
         const auto reopened = resources.Authoring().CreateAndSave(uri, replacement);
-        Check(reopened._success && !handle.IsValid() && resources.GetAssetHandle<AudioClip>(reopened._guid).IsValid(),
+        Check(reopened._success && !handle.IsValid() && resources.GetHandle<AudioClip>(reopened._guid).IsValid(),
               "slot reuse cannot revive an old handle");
         Check(resources.Authoring().Delete(reopened._guid), "SDK deletes its second persistent document");
 
@@ -324,7 +324,7 @@ int main(int argc, char **argv)
             WriteWave(run_root / "generated.wav");
             const bool audio = mode == "--audio";
             if (audio) Audio::Initialize();
-            ExerciseResources(ResourceMgr::Get(), run_root / "generated.wav", audio);
+            ExerciseResources(AssetSystem::Get(), run_root / "generated.wav", audio);
             if (audio) Audio::Shutdown();
             scene.reset();
             if (pipeline)
@@ -337,7 +337,7 @@ int main(int argc, char **argv)
         app.Finalize();
         finalizer._app = nullptr;
         Check(s_detach_count == 1, "application owns and destroys successful Layer exactly once");
-        Check(Application::Instance() == nullptr && ResourceMgr::TryGet() == nullptr, "native runtime exits cleanly");
+        Check(Application::Instance() == nullptr && AssetSystem::TryGet() == nullptr, "native runtime exits cleanly");
         Check(s_shutdown_probe.expired(), "caller/voice generated owners do not outlive runtime shutdown");
         LogMgr::Flush();
         LogMgr::Shutdown();

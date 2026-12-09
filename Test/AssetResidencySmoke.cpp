@@ -1,7 +1,8 @@
 #include "Assets/AssetRef.h"
 #include "Assets/AssetDocument.h"
 #include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
@@ -39,7 +40,7 @@ namespace
         stream.write(text.data(), text.size());
         Require(stream.good(), "write isolated residency fixture");
     }
-    Guid Register(ResourceMgr &resources, const String &uri, const Type *type, String fields = {}, Vector<AssetDependency> dependencies = {})
+    Guid Register(AssetSystem &resources, const String &uri, const Type *type, String fields = {}, Vector<AssetDependency> dependencies = {})
     {
         const auto guid = Guid::Generate();
         String edges;
@@ -51,13 +52,13 @@ namespace
             }
             edges += "{\"_guid\":\"" + edge._guid.ToString() + "\",\"_type\":\"kRuntime\"}";
         }
-        Write(ResourceMgr::GetResSysPath(uri), "{\"_header\":{\"_format_version\":1,\"_guid\":\"" + guid.ToString() +
+        Write(AssetSystem::GetResSysPath(uri), "{\"_header\":{\"_format_version\":1,\"_guid\":\"" + guid.ToString() +
             "\",\"_asset_type\":\"" + type->FullName() + "\",\"_asset_name\":\"Residency\",\"_dependencies\":[" + edges + "]}" + (fields.empty() ? String{} : "," + fields) + "}");
         const auto result = resources.Authoring().RegisterDocument(uri, type);
-        Require(result._success && result._guid == guid && !resources.GetRef<Object>(guid), "metadata-only registration has no resident payload");
+        Require(result._success && result._guid == guid && !resources.GetHandle<Object>(guid).ResolveMutableSnapshot(), "metadata-only registration has no resident payload");
         return guid;
     }
-    void Pump(ResourceMgr &resources, AssetLoadTicket ticket)
+    void Pump(AssetSystem &resources, AssetLoadTicket ticket)
     {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
         while (!resources.QueryLoad(ticket).IsTerminal())
@@ -122,8 +123,10 @@ namespace
             Require(registry.QueryResidency(handle)._pin_count == 0u, "a handle is nonowning and creates no residency demand");
             auto pin = registry.AcquirePin(handle);
             Require(pin.IsActive() && registry.QueryResidency(handle)._pin_count == 1u, "new owner pin accounts one consumer");
+            const u64 demanded_epoch = registry.ResidencyEpoch();
             auto copied = pin;
             Require(registry.QueryResidency(handle)._pin_count == 2u, "copy creates exactly one demand");
+            Require(registry.ResidencyEpoch() == demanded_epoch, "copying an already demanded group does not invalidate residency observation");
             copied = copied;
             pin = pin;
             Require(registry.QueryResidency(handle)._pin_count == 2u, "copy self-assignment has no net effect");
@@ -207,10 +210,10 @@ namespace
         Require(escaped.IsAssigned() && escaped.IsMissing() && !escaped.Get(), "escaped AssetRef safely preserves stale identity after registry destruction");
         escaped.Reset();
     }
-    void CheckAcquireNoImplicitIO(ResourceMgr &resources)
+    void CheckAcquireNoImplicitIO(AssetSystem &resources)
     {
         const auto guid = Register(resources, "project://acquire.alasset", GraphAsset::StaticType());
-        const auto handle = resources.GetAssetHandle<GraphAsset>(guid);
+        const auto handle = resources.GetHandle<GraphAsset>(guid);
         const auto before = resources.LoadDiagnostics()._prepare_count;
         auto identity_pin = resources.PinAsset(guid, EAssetPinReason::kExplicitKeep);
         Require(identity_pin && !handle.Resolve() && resources.LoadDiagnostics()._prepare_count == before, "identity-only pin does not request payload IO");
@@ -232,18 +235,38 @@ namespace
         identity_pin.Reset();
         resources.EvictUnused();
     }
-    void CheckGroupAndSnapshots(ResourceMgr &resources)
+
+    void CheckDiagnosticsAreReadOnly(AssetSystem &resources)
+    {
+        const auto guid = Register(resources, "project://diagnostics-unloaded.alasset", GraphAsset::StaticType());
+        const auto epoch_before = resources.GetAssetRegistry().ResidencyEpoch();
+        const auto loads_before = resources.LoadDiagnostics();
+        const auto snapshot = resources.GetAssetDiagnostics(false);
+        const auto loads_after = resources.LoadDiagnostics();
+
+        const auto entry = std::find_if(snapshot._assets.begin(), snapshot._assets.end(), [&](const AssetDiagnosticEntry &item)
+        {
+            return item._guid == guid;
+        });
+        Require(entry != snapshot._assets.end() && !entry->_resident && !entry->_evictable && entry->_state == EAssetLoadState::kUnloaded,
+                "diagnostic query reports unloaded registered metadata without resolving payload");
+        Require(snapshot._stats._registered_count == resources.Database().Size(), "diagnostic registered count matches catalog size");
+        Require(resources.GetAssetRegistry().ResidencyEpoch() == epoch_before && loads_after._prepare_count == loads_before._prepare_count &&
+                    loads_after._commit_count == loads_before._commit_count,
+                "diagnostic query does not pin or start asset loading");
+    }
+    void CheckGroupAndSnapshots(AssetSystem &resources)
     {
         const auto child = Guid::Generate();
         const auto owner = Register(resources, "project://group.alasset", Render::SpriteAtlas::StaticType(),
             "\"_sprites\":[{\"_guid\":\"" + child.ToString() + "\",\"_name\":\"Pinned child\"}]");
-        auto a = resources.LoadAssetRef<Render::SpriteAtlas>(owner);
+        auto a = resources.Load<Render::SpriteAtlas>(owner);
         const auto alias = Guid::Generate();
         Require(const_cast<AssetDatabase &>(resources.Database()).RegisterAlias(alias, child, owner, Render::Sprite::StaticType())._success,
                 "transient Catalog alias installed after owner publication points at the existing child group");
-        auto b = resources.LoadAssetRef<Render::Sprite>(alias);
-        const auto owner_handle = resources.GetAssetHandle<Render::SpriteAtlas>(owner);
-        const auto child_handle = resources.GetAssetHandle<Render::Sprite>(child);
+        auto b = resources.Load<Render::Sprite>(alias);
+        const auto owner_handle = resources.GetHandle<Render::SpriteAtlas>(owner);
+        const auto child_handle = resources.GetHandle<Render::Sprite>(child);
         std::cout << "RESIDENCY_GROUP a_assigned=" << a.IsAssigned() << " a_resolved=" << static_cast<bool>(a.Get())
                   << " b_assigned=" << b.IsAssigned() << " b_resolved=" << static_cast<bool>(b.Get())
                   << " owner_pins=" << resources.GetAssetRegistry().QueryResidency(owner_handle)._pin_count << '\n';
@@ -264,7 +287,7 @@ namespace
         Require(exact && exact->Sprites().size() == 1u, "old concrete snapshot remains usable after cache eviction");
         // SpriteAtlas has no persisted legacy-alias field; owner reload correctly rebuilds aliases from its document.
         // This transient alias checks eviction preservation above. Reload uses the persistent canonical child locator.
-        auto reloaded = resources.LoadAssetRef<Render::Sprite>(child);
+        auto reloaded = resources.Load<Render::Sprite>(child);
         Require(reloaded.Get() && owner_handle.GetRevision() > revision + 1u && reloaded.Get() != exact->Sprites().front(),
                 "same pipeline reloads an evicted child as a genuinely new owner group version");
         const auto before = resources.LoadDiagnostics()._prepare_count;
@@ -278,18 +301,18 @@ namespace
         exact.reset();
         resources.EvictUnused();
     }
-    void CheckGraceBudgetAndCycles(ResourceMgr &resources)
+    void CheckGraceBudgetAndCycles(AssetSystem &resources)
     {
         const auto guid = Register(resources, "project://cycles.alasset", GraphAsset::StaticType());
-        const auto handle = resources.GetAssetHandle<GraphAsset>(guid);
+        const auto handle = resources.GetHandle<GraphAsset>(guid);
         AssetResidencyBudget budget;
         budget._grace_seconds = 0.03;
         resources.SetResidencyBudget(budget);
-        auto consumer = resources.LoadAssetRef<GraphAsset>(guid);
+        auto consumer = resources.Load<GraphAsset>(guid);
         consumer.Reset();
         resources.Tick(0.0f);
         Require(handle.Resolve() != nullptr, "automatic trim starts grace conservatively at owner observation");
-        consumer = resources.LoadAssetRef<GraphAsset>(guid);
+        consumer = resources.Load<GraphAsset>(guid);
         std::this_thread::sleep_for(std::chrono::milliseconds(45));
         resources.Tick(0.0f);
         Require(handle.Resolve() != nullptr, "reacquisition cancels grace while demand is active");
@@ -304,7 +327,7 @@ namespace
         u64 previous_revision = handle.GetRevision();
         for (u32 iteration = 0u; iteration < 20u; ++iteration)
         {
-            auto pin = resources.LoadAssetRef<GraphAsset>(guid);
+            auto pin = resources.Load<GraphAsset>(guid);
             auto snapshot = pin.Get();
             Weak<GraphAsset> weak = snapshot;
             Require(snapshot && handle.GetRevision() > previous_revision, "each reloaded cycle publishes a newer version");
@@ -317,7 +340,7 @@ namespace
             Require(resources.GetAssetRegistry().QueryResidency(handle)._pin_count == 0u, "cycle leaves no stale residency count");
             previous_revision = handle.GetRevision();
         }
-        auto keep = resources.LoadAssetRef<GraphAsset>(guid);
+        auto keep = resources.Load<GraphAsset>(guid);
         auto explicit_keep = resources.PinAsset(guid, EAssetPinReason::kExplicitKeep);
         keep.Reset();
         resources.EvictUnused();
@@ -327,7 +350,55 @@ namespace
         resources.EvictUnused();
         Require(!handle.Resolve(), "explicit keep release makes group collectible");
     }
-    void CheckGraceReacquireFromEvictionCallback(ResourceMgr &resources)
+    void CheckStableTickObservations(AssetSystem &resources)
+    {
+        AssetResidencyBudget budget;
+        budget._grace_seconds = 3600.0;
+        resources.SetResidencyBudget(budget);
+        const auto guid = Register(resources, "project://stable-tick.alasset", GraphAsset::StaticType());
+        auto consumer = resources.Load<GraphAsset>(guid);
+        const auto handle = consumer.Handle();
+        Require(consumer.Get() != nullptr, "stable tick fixture is a genuinely loaded asset");
+        resources.Tick(0.0f);
+        resources.Tick(0.0f);
+        const u64 pinned_scans = resources.ResidencyDiagnostics()._trim_scan_count;
+        for (u32 index = 0u; index < 128u; ++index)
+        {
+            auto copy = consumer;
+            copy.Reset();
+            resources.Tick(0.0f);
+        }
+        Require(resources.ResidencyDiagnostics()._trim_scan_count == pinned_scans,
+                "unchanged owner ticks and nonzero pin copies perform no resident scans");
+        auto release = std::async(std::launch::async, [consumer = std::move(consumer)]() mutable { consumer.Reset(); });
+        release.get();
+        resources.Tick(0.0f);
+        const u64 unused_scans = resources.ResidencyDiagnostics()._trim_scan_count;
+        Require(unused_scans > pinned_scans && handle.Resolve(), "worker last-pin release is observed on the next tick and starts grace");
+        for (u32 index = 0u; index < 128u; ++index)
+        {
+            resources.Tick(0.0f);
+        }
+        Require(resources.ResidencyDiagnostics()._trim_scan_count == unused_scans && handle.Resolve(),
+                "unused unchanged assets need no resident rescan before their grace deadline");
+        auto &registry = Ailu::AssetSystemTestAccess::Registry(resources);
+        const u64 requested_revision = registry.MarkUpdating(handle);
+        resources.Tick(0.0f);
+        Require(resources.ResidencyDiagnostics()._trim_scan_count > unused_scans && handle.Resolve(),
+                "Reloading state invalidates observation and retains its current payload");
+        registry.MarkLoadCancelled(handle, requested_revision);
+        resources.Tick(0.0f);
+        budget._grace_seconds = 0.03;
+        resources.SetResidencyBudget(budget);
+        resources.Tick(0.0f);
+        Require(handle.Resolve() != nullptr, "returning to Ready restarts observation without prematurely consuming grace");
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        resources.Tick(0.0f);
+        Require(!handle.Resolve(), "grace expiry triggers collection without any additional state or pin mutation");
+        budget._grace_seconds = 10.0;
+        resources.SetResidencyBudget(budget);
+    }
+    void CheckGraceReacquireFromEvictionCallback(AssetSystem &resources)
     {
         const auto left = Register(resources, "project://callback-grace-left.alasset", GraphAsset::StaticType());
         const auto right = Register(resources, "project://callback-grace-right.alasset", GraphAsset::StaticType());
@@ -345,7 +416,7 @@ namespace
         resources.SetResidencyBudget(budget);
         u32 callback_count = 0u;
         bool reacquired_ready = false;
-        const auto listener = resources.GetMutableAssetRegistry().AddPublishedListener([&](const AssetPublishedEvent &event)
+        const auto listener = resources.AddPublishedListener([&](const AssetPublishedEvent &event)
         {
             if (event._reason != EAssetUpdateReason::kEvicted || event._guid != first)
             {
@@ -369,19 +440,19 @@ namespace
         resources.Tick(0.0f);
         Require(!second_handle.Resolve() && second_handle.ReadState()._state == EAssetLoadState::kUnloaded,
                 "B is reclaimed only after its newly observed grace interval elapses");
-        resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
+        resources.RemovePublishedListener(listener);
         resources.SetResidencyBudget({});
     }
-    void CheckVersionDependencyLifetime(ResourceMgr &resources)
+    void CheckVersionDependencyLifetime(AssetSystem &resources)
     {
         const auto leaf = Register(resources, "project://dependency-leaf.alasset", GraphAsset::StaticType(),
             "\"_schema_type\":\"Residency payload deliberately exceeds small string inline storage\"");
         const auto middle = Register(resources, "project://dependency-middle.alasset", GraphAsset::StaticType(), {}, {{leaf, EAssetDependencyType::kRuntime}});
         const auto parent = Register(resources, "project://dependency-parent.alasset", GraphAsset::StaticType(), {}, {{middle, EAssetDependencyType::kRuntime}});
-        auto consumer = resources.LoadAssetRef<GraphAsset>(parent);
+        auto consumer = resources.Load<GraphAsset>(parent);
         auto old_version = consumer.Get();
-        const auto middle_handle = resources.GetAssetHandle<GraphAsset>(middle);
-        const auto leaf_handle = resources.GetAssetHandle<GraphAsset>(leaf);
+        const auto middle_handle = resources.GetHandle<GraphAsset>(middle);
+        const auto leaf_handle = resources.GetHandle<GraphAsset>(leaf);
         Require(old_version && middle_handle.Resolve() && leaf_handle.Resolve(), "Required DAG fully materializes before consumer publication");
         Require(resources.ReloadAsset(parent) && consumer.Get() != old_version, "same identity reload publishes V2 while concrete V1 survives");
         consumer.Reset();
@@ -398,13 +469,13 @@ namespace
         const auto optional = Register(resources, "project://ondemand-clip.alasset", AnimationClip::StaticType());
         const auto controller = Register(resources, "project://ondemand-controller.alasset", AnimationControllerAsset::StaticType(),
             "\"_states\":[{\"_name\":\"Idle\",\"_motion\":{\"_asset\":\"" + optional.ToString() + "\"}}]", {{optional, EAssetDependencyType::kRuntime}});
-        auto control = resources.LoadAssetRef<AnimationControllerAsset>(controller);
-        Require(control.Get() && !resources.GetRef<Object>(optional) &&
-                    resources.GetAssetRegistry().QueryResidency(resources.GetAssetHandle<AnimationClip>(optional))._pin_count == 0u,
+        auto control = resources.Load<AnimationControllerAsset>(controller);
+        Require(control.Get() && !resources.GetHandle<Object>(optional).ResolveMutableSnapshot() &&
+                    resources.GetAssetRegistry().QueryResidency(resources.GetHandle<AnimationClip>(optional))._pin_count == 0u,
                 "OnDemand document edge neither preloads nor pins unused clip");
         control.Reset();
         resources.EvictUnused();
-        auto pinned = resources.LoadAssetRef<GraphAsset>(leaf);
+        auto pinned = resources.Load<GraphAsset>(leaf);
         AssetResidencyBudget budget;
         budget._cpu_payload_budget_bytes = 1u;
         resources.SetResidencyBudget(budget);
@@ -416,10 +487,10 @@ namespace
         Require(!leaf_handle.Resolve(), "budget pressure may reclaim unused payload without waiting for grace");
         resources.SetResidencyBudget({});
     }
-    void CheckEditing(ResourceMgr &resources)
+    void CheckEditing(AssetSystem &resources)
     {
         const auto guid = Register(resources, "project://dirty.alasset", GraphAsset::StaticType());
-        auto pin = resources.LoadAssetRef<GraphAsset>(guid);
+        auto pin = resources.Load<GraphAsset>(guid);
         const auto handle = pin.Handle();
         resources.Authoring().MarkModified(guid);
         pin.Reset();
@@ -450,16 +521,16 @@ namespace
         resources.EvictUnused();
         Require(!handle.Resolve(), "closing clean edit session releases only its own demand");
     }
-    void CheckInFlightMountShutdown(ResourceMgr &resources, const ResourceMgrInitConfig &config)
+    void CheckInFlightMountShutdown(AssetSystem &resources, const AssetSystemInitConfig &config)
     {
         const auto guid = Register(resources, "project://inflight.alasset", GraphAsset::StaticType());
-        const auto handle = resources.GetAssetHandle<GraphAsset>(guid);
+        const auto handle = resources.GetHandle<GraphAsset>(guid);
         const auto ticket = resources.RequestLoad(guid, GraphAsset::StaticType());
         resources.EvictUnused();
         Pump(resources, ticket);
         Require(resources.QueryLoad(ticket)._state == EAssetRequestState::kReady && handle.Resolve(), "forced trim cannot invalidate a demanded in-flight load");
         resources.ReleaseLoad(ticket);
-        auto last_known_good = resources.GetRef<GraphAsset>(guid);
+        auto last_known_good = resources.GetHandle<GraphAsset>(guid).ResolveMutableSnapshot();
         const auto reload_revision = handle.GetRevision();
         const auto before_cancel = resources.LoadDiagnostics();
         {
@@ -492,11 +563,11 @@ namespace
                     resources.GetAssetRegistry().QueryResidency(handle)._pin_count == 0u,
                 "actual late cancelled prepare cannot republish evicted current or retain stale pins");
         last_known_good.reset();
-        auto pin = resources.LoadAssetRef<GraphAsset>(guid);
+        auto pin = resources.Load<GraphAsset>(guid);
         Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "remount identity is persisted before explicit project unload");
         resources.UnmountProject();
         Require(!handle.IsValid() && !pin.Get(), "explicit project unmount invalidates escaped old project identity");
-        ResourceMgrProjectMountConfig mount;
+        AssetSystemProjectMountConfig mount;
         mount._project_root = config._project_root;
         mount._project_asset_root = config._project_asset_root;
         mount._project_library_root = config._project_library_root;
@@ -504,7 +575,7 @@ namespace
         mount._cache_root = config._cache_root;
         Require(resources.MountProject(mount) == 0 && resources.Authoring().RegisterDocument("project://inflight.alasset")._success,
                 "remount restores same persistent GUID through metadata registration");
-        auto current = resources.LoadAssetRef<GraphAsset>(guid);
+        auto current = resources.Load<GraphAsset>(guid);
         pin.Reset();
         const auto new_handle = current.Handle();
         Require(current.Get() && resources.GetAssetRegistry().QueryResidency(new_handle)._pin_count == 1u,
@@ -544,7 +615,7 @@ int main(int argc, char **argv)
     {
         CheckPinValueSemantics();
         CheckAssetRefValueSemantics();
-        ResourceMgrInitConfig config;
+        AssetSystemInitConfig config;
         config._engine_root = root / "Engine";
         config._project_root = root / "project";
         config._project_asset_root = config._project_root / "Assets";
@@ -557,11 +628,13 @@ int main(int argc, char **argv)
         Write(config._engine_root / "assetdb.alasset", "{\"assets\":[]}");
         fs::create_directories(config._project_asset_root);
         fs::create_directories(config._project_library_root);
-        ResourceMgr resources;
+        AssetSystem resources;
         Require(resources.Initialize(config) == 0, "CPU-only owner initializes residency with normal background loader");
+        CheckDiagnosticsAreReadOnly(resources);
         CheckAcquireNoImplicitIO(resources);
         CheckGroupAndSnapshots(resources);
         CheckGraceBudgetAndCycles(resources);
+        CheckStableTickObservations(resources);
         CheckGraceReacquireFromEvictionCallback(resources);
         CheckVersionDependencyLifetime(resources);
         CheckEditing(resources);

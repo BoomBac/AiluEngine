@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets/AssetDatabase.h"
+#include "Assets/AssetDiagnostics.h"
 #include "Assets/AssetLoader.h"
 #include "Assets/AssetEditor.h"
 #include "Assets/AssetRef.h"
@@ -41,7 +42,7 @@ namespace Ailu
     using SystemPath = Path;
 
     // Runtime orchestration. Metadata and published payload ownership remain in Database and Registry respectively.
-    class AILU_API ResourceMgr : public NonCopyable
+    class AILU_API AssetSystem : public NonCopyable
     {
     public:
         using ResourceTask = std::function<bool()>;
@@ -55,13 +56,13 @@ namespace Ailu
 
         static void Init();
         static void Shutdown();
-        static ResourceMgr &Get();
-        static ResourceMgr *TryGet();
-        ResourceMgr();
-        ~ResourceMgr();
+        static AssetSystem &Get();
+        static AssetSystem *TryGet();
+        AssetSystem();
+        ~AssetSystem();
         int Initialize(bool cpu_only = false);
-        int Initialize(const ResourceMgrInitConfig &config);
-        int MountProject(const ResourceMgrProjectMountConfig &config);
+        int Initialize(const AssetSystemInitConfig &config);
+        int MountProject(const AssetSystemProjectMountConfig &config);
         void UnmountProject(const Path &fallback_cache_root = {});
         void BeginShutdown();
         void Drain();
@@ -74,7 +75,6 @@ namespace Ailu
         AssetEditor &Authoring() { return _editor; }
         const AssetEditor &Authoring() const { return _editor; }
         const AssetRegistry &GetAssetRegistry() const { return _asset_registry; }
-        AssetRegistry &GetMutableAssetRegistry() { return _asset_registry; }
         u64 AssetNum() const { return _database.Size(); }
         u64 HandlerLoadCount() const { return _handler_load_count; }
         bool IsCpuOnly() const { return _cpu_only; }
@@ -82,6 +82,12 @@ namespace Ailu
         AssetDependencyQuery GetAssetDependencies(const Guid &guid);
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &payload) const;
         void CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &stats, u32 max_objects = 0u);
+        AssetDiagnosticSnapshot GetAssetDiagnostics(bool include_payload = true) const;
+        u64 AddPublishedListener(AssetRegistry::PublishedListener listener) { return _asset_registry.AddPublishedListener(std::move(listener)); }
+        void RemovePublishedListener(u64 id) { _asset_registry.RemovePublishedListener(id); }
+        u64 AddPublishedGroupListener(AssetRegistry::PublishedGroupListener listener)
+        { return _asset_registry.AddPublishedGroupListener(std::move(listener)); }
+        void RemovePublishedGroupListener(u64 id) { _asset_registry.RemovePublishedGroupListener(id); }
 
         static const Path &EngineResRootPath() { return Get()._storage.Root(EAssetDomain::kEngine); }
         static const Path &EditorResRootPath() { return Get()._storage.Root(EAssetDomain::kEditor); }
@@ -99,14 +105,37 @@ namespace Ailu
         String GetAssetPath(Object *object) const;
         Guid GetAssetGuid(Object *object) const;
 
-        template<typename T> AssetHandle<T> GetAssetHandle(const Guid &guid) const
+        template<typename T> AssetHandle<T> GetHandle(const Guid &guid) const
         {
             const auto record = _database.IsOwnerThread() ? _database.Find(guid) : std::optional<AssetRecord>{};
             return AssetHandle<T>(_asset_registry.FindHandle(record ? record->_guid : guid));
         }
+        template<typename T> AssetHandle<T> GetHandle(const String &uri) const
+        {
+            if (!_database.IsOwnerThread())
+                return {};
+            const auto record = _database.Find(NormalizeAssetPath(uri));
+            return record ? GetHandle<T>(record->_guid) : AssetHandle<T>{};
+        }
+        template<typename T> AssetHandle<T> GetHandle(ObjectId object_id) const
+        {
+            return GetHandle<T>(_asset_registry.FindCurrent(object_id)._guid);
+        }
         Ref<Object> Load(const String &uri, const ImportSetting *setting, const Type *type);
-        template<typename T> AssetRef<T> Load(const String &uri, const ImportSetting *setting = nullptr) { return LoadAssetRef<T>(uri, setting); }
-        template<typename T> AssetRef<T> Load(const Guid &guid, const ImportSetting *setting = nullptr) { return LoadAssetRef<T>(guid, setting); }
+        template<typename T> AssetRef<T> Load(const String &uri, const ImportSetting *setting = nullptr)
+        {
+            auto object = LoadSnapshot<T>(uri, setting);
+            const auto record = _database.Find(NormalizeAssetPath(uri));
+            return record && object ? AssetRef<T>::FromBinding(BindAssetReference(record->_guid)) : AssetRef<T>{};
+        }
+        template<typename T> AssetRef<T> Load(const Guid &guid, const ImportSetting *setting = nullptr)
+        {
+            RequireOwner();
+            const auto record = _database.Find(guid);
+            if (!record || !LoadSnapshot<T>(record->_guid, setting))
+                return {};
+            return AssetRef<T>::FromBinding(BindAssetReference(record->_guid));
+        }
         // Explicit exact-version load for instance snapshots and short-lived owner preparation; no implicit residency demand.
         template<typename T> Ref<T> LoadSnapshot(const String &uri, const ImportSetting *setting = nullptr)
         {
@@ -121,26 +150,6 @@ namespace Ailu
                 return std::dynamic_pointer_cast<T>(LoadSubAsset(record->_guid, T::StaticType()));
             return LoadSnapshot<T>(record->_uri, setting);
         }
-        template<typename T> AssetRef<T> LoadAssetRef(const String &uri, const ImportSetting *setting = nullptr)
-        {
-            auto object = LoadSnapshot<T>(uri, setting);
-            const auto record = _database.Find(NormalizeAssetPath(uri));
-            return record && object ? AssetRef<T>::FromBinding(BindAssetReference(record->_guid)) : AssetRef<T>{};
-        }
-        template<typename T> Ref<T> GetRef(const Guid &guid) const { return GetAssetHandle<T>(guid).ResolveMutableSnapshot(); }
-        template<typename T> Ref<T> GetRef(const String &uri) const
-        {
-            const auto record = _database.Find(NormalizeAssetPath(uri));
-            return record ? GetRef<T>(record->_guid) : nullptr;
-        }
-        template<typename T> Ref<T> GetRef(ObjectId object_id) const
-        {
-            return GetRef<T>(_asset_registry.FindCurrent(object_id)._guid);
-        }
-        // Existing raw borrows are limited to the owning preparation scope; M4 replaces remaining consumers with retained snapshots/pins.
-        template<typename T> T *Get(const String &uri) const { return GetRef<T>(uri).get(); }
-        template<typename T> T *Get(const Guid &guid) const { return GetRef<T>(guid).get(); }
-        template<typename T> T *Get(ObjectId id) const { return GetRef<T>(id).get(); }
         AssetLoadTicket RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options = {}, AssetLoader::Completion callback = {});
         AssetLoadTicket RequestLoad(const String &uri, const Type *type, AssetLoadOptions options = {}, AssetLoader::Completion callback = {});
         AssetLoadTicket RequestReload(const Guid &guid, bool force_reimport = false,
@@ -185,7 +194,6 @@ namespace Ailu
             }, setting && setting->_is_reimport, setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
         }
         bool ReloadAsset(const Guid &guid);
-        bool ReimportAsset(const Guid &guid);
         void MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
         void Unregister(const Guid &guid, bool invalidate_pins = false);
         void ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact = nullptr) const;
@@ -201,15 +209,6 @@ namespace Ailu
             if (reference.IsAssigned())
                 _loader->Request(record->_guid, T::StaticType(), options, {}, false, false, EAssetUpdateReason::kInitialLoad, true);
             return reference;
-        }
-        template<typename T> AssetRef<T> LoadAssetRef(const Guid &guid, const ImportSetting *setting = nullptr)
-        {
-            RequireOwner();
-            const auto record = _database.Find(guid);
-            if (!record || !LoadSnapshot<T>(record->_guid, setting))
-                return {};
-            // The request's canonical child identity survives an authored alias update during publication.
-            return AssetRef<T>::FromBinding(BindAssetReference(record->_guid));
         }
         void SetResidencyBudget(AssetResidencyBudget budget);
         AssetResidencyDiagnostics ResidencyDiagnostics() const;
@@ -236,6 +235,7 @@ namespace Ailu
     private:
         friend class AssetEditor;
         friend class AssetLoader;
+        friend struct AssetSystemTestAccess;
         void RequireOwner() const;
         bool HasResidencyPath(const Guid &from, const Guid &to) const;
         void RefreshDirtyResidency(const Guid &guid) noexcept;
@@ -254,7 +254,8 @@ namespace Ailu
         void LoadAssetDB(const AssetMount &mount);
         void LoadRuntimeManifest(const Path &path);
         void RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root);
-        void CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error = {});
+        void CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error = {},
+                                     Vector<AssetDependencyOrigin> origins = {});
         void NotifyPublishedGroup(std::span<const AssetPublishedEvent> events);
         static bool IsTypeCompatible(const Type *requested, const Type *actual);
         struct PendingAssetReload
@@ -277,6 +278,10 @@ namespace Ailu
         AssetResidencyBudget _residency_budget;
         HashMap<Guid, AssetResidencyPin, GuidHasher> _dirty_pins;
         HashMap<Guid, std::chrono::steady_clock::time_point, GuidHasher> _unused_since;
+        u64 _observed_residency_epoch = UINT64_MAX;
+        u64 _observed_catalog_revision = UINT64_MAX;
+        std::chrono::steady_clock::time_point _earliest_unused_observation = std::chrono::steady_clock::time_point::max();
+        u64 _trim_scan_count = 0u;
         Vector<Weak<Object>> _retired_versions;
         u64 _evicted_groups = 0u;
         u64 _retirement_tracking_failures = 0u;
@@ -291,5 +296,4 @@ namespace Ailu
         bool _project_mounted = false;
         inline static FileWatchService *s_p_file_watch_service = nullptr;
     };
-    using ResourceSystem = ResourceMgr;
 }

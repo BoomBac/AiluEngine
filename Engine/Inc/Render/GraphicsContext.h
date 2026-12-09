@@ -94,6 +94,24 @@ namespace Ailu
             void SubmitShaderUpdate(Object *obj);
             // Owner-thread ordered CPU drain; preserves the open frame and does not wait for GPU idle.
             void FlushPendingCommands();
+            void BeginSubmissionFrame(u64 frame_id);
+            void SealSubmissionFrame();
+            void WaitForSubmissionFrame();
+            bool IsSubmissionFrameOpen() const;
+            bool HasSubmissionFrameProtocol() const;
+            bool IsSubmissionFrameSealed() const;
+            bool IsSubmissionFrameWaitingForSeal() const;
+            class AILU_API ScopedSubmissionPause
+            {
+            public:
+                explicit ScopedSubmissionPause(GraphicsContext &context);
+                ~ScopedSubmissionPause();
+                ScopedSubmissionPause(const ScopedSubmissionPause &) = delete;
+                ScopedSubmissionPause &operator=(const ScopedSubmissionPause &) = delete;
+            private:
+                GraphicsContext &_context;
+            };
+            [[nodiscard]] ScopedSubmissionPause PauseSubmission() { return ScopedSubmissionPause(*this); }
             void ProcessPendingShaderUpdates();
 
             virtual void TakePixCapture(bool open_ui = true) = 0;

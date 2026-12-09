@@ -4,7 +4,7 @@
 #include "Render/Material.h"
 #include "Inc/Framework/Common/JobSystem.h"
 #include "Inc/Framework/Common/Profiler.h"
-#include "Inc/Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Inc/Framework/Math/Random.hpp"
 #include "Inc/Render/Gizmo.h"
 #include "Render/Camera.h"
@@ -54,13 +54,13 @@ namespace Ailu::Render
         TextureImportSetting setting;
         setting._generate_mipmap = true;
         _weather_map =
-                ResourceMgr::Get().LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "weather_map.alasset", &setting);
-        auto cloud_shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/global_volumetric_cloud.alasset");
+                AssetSystem::Get().LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "weather_map.alasset", &setting);
+        auto cloud_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/global_volumetric_cloud.alasset");
         _global_cloud = MakeRef<Material>(cloud_shader.get(), "Runtime/VolumetricClouds");
         _event = ERenderPassEvent::kAfterMotionVector;
-        _noise_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
+        _noise_gen = AssetSystem::Get().Load<ComputeShader>(
                 "Shaders/hlsl/Compute/volumetric_noise_generator.alasset");
-        _cloud_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/volumetric_cloud.alasset");
+        _cloud_gen = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/volumetric_cloud.alasset");
         const auto cloud_gen_snapshot = _cloud_gen.Get();
         _cloud_main_kernel = cloud_gen_snapshot->FindKernel("CloudMain");
         _cloud_reprojection_kernel = cloud_gen_snapshot->FindKernel("CloudReprojection");
@@ -116,7 +116,7 @@ namespace Ailu::Render
         CommandBufferPool::Release(cmd);
         _shape_noise->GenerateMipmap();
         _detail_noise->GenerateMipmap();
-        _blue_noise = ResourceMgr::Get().LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
+        _blue_noise = AssetSystem::Get().LoadSnapshot<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
     }
     VolumetricCloudsPass::~VolumetricCloudsPass()
     {

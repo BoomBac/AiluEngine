@@ -326,9 +326,9 @@ and programmatic changes. CollapsibleView propagates header visual overrides thr
 content override path. Component More menus validate the scene and selection/structure revisions before removal.
 
 UIManager can own an optional default font. TextRenderer uses it for both layout and drawing, falling back to the
-ResourceMgr startup font when unset. Changing it invalidates descendant style/layout/paint, including hidden widgets;
+AssetSystem startup font when unset. Changing it invalidates descendant style/layout/paint, including hidden widgets;
 Text also keys its layout cache by font identity. The font lives through widget destruction; atlas textures use the
-existing ResourceMgr resource ownership. Engine does not select Editor presets.
+existing AssetSystem resource ownership. Engine does not select Editor presets.
 
 EditorStyle's optional `_ui_font_atlas` and `_ui_font_metrics` contain logical resource URIs. Editor theme application
 loads and validates these before committing the theme pair, binds linear non-mipmapped atlas textures, then hands the
@@ -421,7 +421,7 @@ node ownership, tab order and active item.
 
 ScrollView arranges children at its padding origin, matching its content scissor; TreeView row numbers do not add the same left inset twice.
 Engine UI owns `Icons/UIControls.alasset` and transient `UI::Icon` / `UI::IconButton` helpers in `UI/Icon.h`.
-Controls retain ResourceMgr texture references and tint white atlas geometry with the current visual foreground.
+Controls retain AssetSystem texture references and tint white atlas geometry with the current visual foreground.
 Tree disclosure, submenu arrows and table sorting use this atlas without an Editor dependency.
 Editor may reuse these helpers; texture-cached Widgets must explicitly declare every static atlas they use.
 The SVG source and offline rasterizer are documented in `Engine/Res/Icons/UIControls.README.md`.

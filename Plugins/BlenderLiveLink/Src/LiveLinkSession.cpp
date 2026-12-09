@@ -5,7 +5,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Core/StringEncoding.h"
 #include "Framework/Math/Guid.h"
 #include "Render/Mesh.h"
@@ -659,7 +659,7 @@ namespace Ailu
 
     bool LiveLinkSession::PersistMesh(const Ref<Render::Mesh>& mesh)
     {
-        auto& resources = ResourceMgr::Get();
+        auto& resources = AssetSystem::Get();
         if (!resources.GetAssetGuid(mesh.get()).IsEmpty())
             return true;
         // Published meshes may be shared by objects which diverge later; never overwrite their durable source.
@@ -669,7 +669,7 @@ namespace Ailu
     void LiveLinkSession::PublishMesh(const std::string& guid, ECS::Entity entity, const Ref<Render::Mesh>& mesh,
                                      const std::vector<u32>& material_slots, u64 revision)
     {
-        auto& resources = ResourceMgr::Get();
+        auto& resources = AssetSystem::Get();
         if (!_transient_meshes.contains(mesh.get()) && !PersistMesh(mesh))
             throw std::runtime_error("Live Link mesh persistence failed");
         auto& registry = _scene->GetRegister();
@@ -883,7 +883,7 @@ namespace Ailu
                 Ref<Render::Texture2D> loaded;
                 try
                 {
-                    loaded = ResourceMgr::Get().LoadExternalTexture(native_path, settings);
+                    loaded = AssetSystem::Get().LoadExternalTexture(native_path, settings);
                 }
                 catch (const std::exception& exception)
                 {
@@ -909,7 +909,7 @@ namespace Ailu
                 {
                     loaded->SetSamplerDesc(settings._sampler_desc);
                 }
-                auto& resources = ResourceMgr::Get();
+                auto& resources = AssetSystem::Get();
                 const auto texture_path = AssetPath("Textures", material_guid + "_"
                     + std::string(TextureAssetSuffix(field_name)));
                 String extension;
@@ -932,7 +932,7 @@ namespace Ailu
         load_texture("emission_path", Render::ETextureUsage::kEmission);
         load_texture("roughness_path", Render::ETextureUsage::kRoughness);
         load_texture("metallic_path", Render::ETextureUsage::kMetallic);
-        auto& resources = ResourceMgr::Get();
+        auto& resources = AssetSystem::Get();
         const auto material_path = AssetPath("Materials", material_guid);
         const auto material_system_path = resources.GetResSysPath(material_path);
         std::filesystem::create_directories(Path(material_system_path).parent_path());
@@ -1079,7 +1079,7 @@ namespace Ailu
         const auto import_world_texture = [this, &revision](const std::string &path, const std::string &role) -> Guid
         {
             const std::string key = "World/" + role;
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const auto asset_path = AssetPath("Textures", "World_" + role);
             if (_world_revision == revision && _textures.contains(key))
                 return resources.GetAssetGuid(_textures.at(key).get());

@@ -7,7 +7,7 @@
 #include "Common/EditorIconButton.h"
 #include "Common/EditorPopup.h"
 #include "Common/Undo.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Assets/PrefabAsset.h"
 #include "Scene/Scene.h"
 #include "Scene/PrefabSystem.h"
@@ -268,8 +268,8 @@ namespace Ailu
                                                          { return instance._root_entity == *root_guid; });
                             if (it != scene->PrefabInstances().end() && !it->_prefab_asset.IsEmpty())
                             {
-                                ResourceMgr::Get().LoadSnapshot<PrefabAssetDocument>(it->_prefab_asset);
-                                if (Ref<PrefabAssetDocument> prefab = ResourceMgr::Get().GetRef<PrefabAssetDocument>(it->_prefab_asset))
+                                AssetSystem::Get().LoadSnapshot<PrefabAssetDocument>(it->_prefab_asset);
+                                if (Ref<PrefabAssetDocument> prefab = AssetSystem::Get().GetHandle<PrefabAssetDocument>(it->_prefab_asset).ResolveMutableSnapshot())
                                 {
                                     action(*scene, _selected_entity, *prefab);
                                     _needs_rebuild = true;
@@ -301,8 +301,8 @@ namespace Ailu
             { SceneManagement::PrefabSystem::RevertAll(scene, root, prefab); });
             add_prefab_action("Apply", [](SceneManagement::Scene &scene, ECS::Entity root, PrefabAssetDocument &prefab)
             {
-                const Guid guid = ResourceMgr::Get().GetAssetGuid(&prefab);
-                auto session = ResourceMgr::Get().Authoring().BeginEdit(guid);
+                const Guid guid = AssetSystem::Get().GetAssetGuid(&prefab);
+                auto session = AssetSystem::Get().Authoring().BeginEdit(guid);
                 auto working = session ? std::dynamic_pointer_cast<PrefabAssetDocument>(session->_working) : nullptr;
                 if (!working || !g_pCommandMgr)
                     return;

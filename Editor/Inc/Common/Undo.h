@@ -7,7 +7,7 @@
 
 #include "Framework/Common/Log.h"
 #include "Assets/AssetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/JsonArchive.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
@@ -39,7 +39,7 @@ namespace Ailu
                 {
                     return;
                 }
-                const u64 before = ResourceMgr::Get().Authoring().EditState(_session->_guid)._revision;
+                const u64 before = AssetSystem::Get().Authoring().EditState(_session->_guid)._revision;
                 if (!ApplyEdit(_has_executed) || !PublishWorking())
                 {
                     return;
@@ -52,7 +52,7 @@ namespace Ailu
                 }
                 else
                 {
-                    ResourceMgr::Get().Authoring().RestoreRevision(_session->_guid, _after_revision);
+                    AssetSystem::Get().Authoring().RestoreRevision(_session->_guid, _after_revision);
                     _session->_edit_revision = _after_revision;
                 }
             }
@@ -60,7 +60,7 @@ namespace Ailu
             {
                 if (_session && _has_executed && UndoEdit() && PublishWorking())
                 {
-                    ResourceMgr::Get().Authoring().RestoreRevision(_session->_guid, _before_revision);
+                    AssetSystem::Get().Authoring().RestoreRevision(_session->_guid, _before_revision);
                     _session->_edit_revision = _before_revision;
                 }
             }
@@ -73,7 +73,7 @@ namespace Ailu
             bool PublishWorking()
             {
                 String error;
-                if (!ResourceMgr::Get().Authoring().PublishEdit(*_session, error))
+                if (!AssetSystem::Get().Authoring().PublishEdit(*_session, error))
                 {
                     LOG_ERROR("Asset undo publication failed: {}", error);
                     return false;

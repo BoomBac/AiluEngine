@@ -1,6 +1,6 @@
 #include "Vfx/VfxPreview.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Math/TransformMath.h"
 #include "Render/Camera.h"
 #include "Render/Material.h"
@@ -100,8 +100,8 @@ namespace Ailu::Editor
         preview->_scene->GetRegister().GetSystem<ECS::VfxSystem>()->SetAutoDestroyAllowed(false);
         if (settings._ground)
         {
-            auto ground_mesh = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/plane.alasset");
-            auto ground_material = ResourceMgr::Get().LoadSnapshot<Render::Material>("Materials/StandardPBR.alasset");
+            auto ground_mesh = AssetSystem::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/plane.alasset");
+            auto ground_material = AssetSystem::Get().LoadSnapshot<Render::Material>("Materials/StandardPBR.alasset");
             if (ground_mesh == nullptr || ground_material == nullptr)
             {
                 error = "preview_ground_resource_unavailable";

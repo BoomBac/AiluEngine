@@ -1,6 +1,6 @@
 #include "Render/Features/AutoExposurePass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
@@ -43,7 +43,7 @@ namespace Ailu::Render
 
     AutoExposurePass::AutoExposurePass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/auto_exposure.alasset");
+        _shader = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/auto_exposure.alasset");
         if (_shader != nullptr)
         {
             const auto shader_snapshot = _shader.Get();

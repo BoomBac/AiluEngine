@@ -5,7 +5,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Vfx/VfxRenderData.h"
 #include "Render/Camera.h"
@@ -139,10 +139,10 @@ namespace
         for (u32 frame = 0u; frame < frame_count; ++frame) scene_manager.LateUpdate(delta_time, 0.0f);
     }
 
-    void RequireSuccessfulPublication(ResourceMgr &resources, const Guid &guid, u64 new_seed)
+    void RequireSuccessfulPublication(AssetSystem &resources, const Guid &guid, u64 new_seed)
     {
-        Require(resources.GetRef<VfxAsset>(guid) != nullptr, "registered VFX asset has a typed CPU snapshot");
-        const auto handle = resources.GetAssetHandle<VfxAsset>(guid);
+        Require(resources.GetHandle<VfxAsset>(guid).ResolveMutableSnapshot() != nullptr, "registered VFX asset has a typed CPU snapshot");
+        const auto handle = resources.GetHandle<VfxAsset>(guid);
         const Ref<const VfxAsset> current = handle.Resolve();
         Require(current != nullptr, "current immutable VFX asset snapshot resolves");
         VfxEffectDesc description = current->GetDescription();
@@ -186,10 +186,10 @@ int main(int argc, char **argv)
             scene.reset();
         if (resources_started)
         {
-            ResourceMgr::Get().BeginShutdown();
-            ResourceMgr::Get().Drain();
-            ResourceMgr::Get().ReleaseRuntimeResources();
-            ResourceMgr::Shutdown();
+            AssetSystem::Get().BeginShutdown();
+            AssetSystem::Get().Drain();
+            AssetSystem::Get().ReleaseRuntimeResources();
+            AssetSystem::Shutdown();
             resources_started = false;
         }
         Core::ThreadPool::Shutdown();
@@ -244,9 +244,9 @@ int main(int argc, char **argv)
         jobs_started = true;
         Require(TimeMgr::Get().Initialize() == 0, "TimeMgr initializes for CPU scene ticks");
         time_started = true;
-        ResourceMgr::Init();
+        AssetSystem::Init();
         resources_started = true;
-        ResourceMgrInitConfig resource_config;
+        AssetSystemInitConfig resource_config;
         resource_config._engine_root = root / "Engine";
         resource_config._project_root = root / "project";
         resource_config._project_asset_root = root / "project" / "Assets";
@@ -257,12 +257,12 @@ int main(int argc, char **argv)
         resource_config._mount_editor = false;
         resource_config._cpu_only = true;
         resource_config._validate_builtin_roots = true;
-        Require(ResourceMgr::Get().Initialize(resource_config) == 0 && ResourceMgr::Get().IsCpuOnly(),
+        Require(AssetSystem::Get().Initialize(resource_config) == 0 && AssetSystem::Get().IsCpuOnly(),
                 "CPU-only ResourceMgr mounts an isolated project and Engine asset root");
         SceneManagement::SceneMgr::Init();
         scene_manager_started = true;
 
-        ResourceMgr &resources = ResourceMgr::Get();
+        AssetSystem &resources = AssetSystem::Get();
         const String main_vfx_uri = "project://Vfx/Fountain.alasset";
         auto main_vfx_object = MakeRef<VfxAsset>("Fountain");
         main_vfx_object->SetDescription(*MakeDescription(true, 60.0f, 0.5f, 64u, true));
@@ -372,7 +372,7 @@ int main(int argc, char **argv)
         Require(loaded_auto_component != nullptr && loaded_auto_component->_asset_guid == auto_vfx_guid && loaded_auto_component->_auto_destroy,
                 "Scene save/reload retains one-shot asset identity and explicit auto-destroy policy");
 
-        const AssetHandle<SceneAssetDocument> scene_handle = resources.GetAssetHandle<SceneAssetDocument>(scene_guid);
+        const AssetHandle<SceneAssetDocument> scene_handle = resources.GetHandle<SceneAssetDocument>(scene_guid);
         const auto header_dependencies = resources.GetAssetRegistry().GetDependencies(scene_handle);
         Require(HasDependency(header_dependencies, main_vfx_guid) && HasDependency(header_dependencies, auto_vfx_guid) &&
                     HasDependency(header_dependencies, disabled_emitter_guid),
@@ -414,19 +414,19 @@ int main(int argc, char **argv)
 
         scene_manager.OpenTemporaryScene(scene);
         ECS::VfxSystem *vfx_system = scene->GetRegister().GetSystem<ECS::VfxSystem>();
-        Require(vfx_system != nullptr && ResourceMgr::Get().IsCpuOnly(), "active CPU scene owns one VfxSystem independent of rendering");
+        Require(vfx_system != nullptr && AssetSystem::Get().IsCpuOnly(), "active CPU scene owns one VfxSystem independent of rendering");
         String error;
         const u64 scene_edit_revision = scene->EditRevision();
         const u64 scene_asset_revision = resources.Authoring().EditState(scene_asset)._revision;
         const u64 main_asset_revision = resources.Authoring().EditState(main_vfx_guid)._revision;
-        const u64 main_asset_snapshot_revision = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).GetRevision();
+        const u64 main_asset_snapshot_revision = resources.GetHandle<VfxAsset>(main_vfx_guid).GetRevision();
         const auto require_authored_revisions = [&](const char *stage)
         {
             RequireRevision(stage, "Scene.EditRevision", scene_edit_revision, scene->EditRevision());
             RequireRevision(stage, "SceneAsset revision", scene_asset_revision, resources.Authoring().EditState(scene_asset)._revision);
             RequireRevision(stage, "VfxAsset revision", main_asset_revision, resources.Authoring().EditState(main_vfx_guid)._revision);
             RequireRevision(stage, "VfxAsset snapshot revision", main_asset_snapshot_revision,
-                            resources.GetAssetHandle<VfxAsset>(main_vfx_guid).GetRevision());
+                            resources.GetHandle<VfxAsset>(main_vfx_guid).GetRevision());
         };
 
         scene_manager.LateUpdate(1.0f / 60.0f, 0.0f);
@@ -474,10 +474,10 @@ int main(int argc, char **argv)
                     preview_runtime._asset_revision == main_asset_revision && preview_runtime._snapshot_revision == main_asset_snapshot_revision,
                 "preview begins paused with both zero-time bursts, pinned revision and no tick advance");
         const Ref<const VfxAsset> disabled_preview_asset =
-                resources.GetAssetHandle<VfxAsset>(disabled_emitter_guid).Resolve();
+                resources.GetHandle<VfxAsset>(disabled_emitter_guid).Resolve();
         const u64 disabled_preview_revision = resources.Authoring().EditState(disabled_emitter_guid)._revision;
         const u64 disabled_preview_snapshot_revision =
-                resources.GetAssetHandle<VfxAsset>(disabled_emitter_guid).GetRevision();
+                resources.GetHandle<VfxAsset>(disabled_emitter_guid).GetRevision();
         preview_scene->GetRegister().GetComponent<ECS::VfxComponent>(preview_entity)->_asset_guid = disabled_emitter_guid;
         Require(disabled_preview_asset != nullptr &&
                     preview_system->BindPreview(preview_scene->GetRegister(), preview_entity, disabled_preview_asset,
@@ -636,29 +636,29 @@ int main(int argc, char **argv)
                 "StopAndClear retains the authored AutoDestroy owner without dirtying Scene or asset revisions");
 
         // A metadata-only row must load through the normal typed handler before the Scene system can start playback.
-        Ref<const VfxAsset> retired_asset_snapshot = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).Resolve();
+        Ref<const VfxAsset> retired_asset_snapshot = resources.GetHandle<VfxAsset>(main_vfx_guid).Resolve();
         Require(retired_asset_snapshot != nullptr &&
                     EncodeVfxEffect(retired_asset_snapshot->GetDescription()) == EncodeVfxEffect(main_vfx_object->GetDescription()),
                 "the retained immutable VFX snapshot matches its saved source description");
-        Require(resources.Database().Find(main_vfx_guid) && resources.GetRef<VfxAsset>(main_vfx_guid),
+        Require(resources.Database().Find(main_vfx_guid) && resources.GetHandle<VfxAsset>(main_vfx_guid).ResolveMutableSnapshot(),
                 "main VFX metadata is registered before the metadata-only reload fixture");
         const u64 scene_revision_before_metadata_resolution = scene->EditRevision();
         const u64 scene_asset_revision_before_metadata_resolution = resources.Authoring().EditState(scene_asset)._revision;
         resources.Unregister(main_vfx_guid);
-        Require(resources.Database().Find(main_vfx_guid) && resources.GetRef<VfxAsset>(main_vfx_guid).get() == retired_asset_snapshot.get(),
+        Require(resources.Database().Find(main_vfx_guid) && resources.GetHandle<VfxAsset>(main_vfx_guid).ResolveMutableSnapshot().get() == retired_asset_snapshot.get(),
                 "ordinary Unregister preserves a VFX asset still required by the prepared Scene dependency owner");
         // This fixture deliberately invalidates the identity to exercise metadata-only reloading; it is not eviction.
         resources.Unregister(main_vfx_guid, true);
-        Require(!resources.Database().Find(main_vfx_guid) && !resources.GetRef<VfxAsset>(main_vfx_guid),
+        Require(!resources.Database().Find(main_vfx_guid) && !resources.GetHandle<VfxAsset>(main_vfx_guid).ResolveMutableSnapshot(),
                 "explicit fixture invalidation removes identity/current while its retired exact snapshot remains owned");
         const auto metadata_asset = resources.Authoring().RegisterDocument(main_vfx_uri, VfxAsset::StaticType());
-        Require(metadata_asset._success && !resources.GetRef<VfxAsset>(main_vfx_guid) && resources.Database().Find(main_vfx_guid)->_type == VfxAsset::StaticType(),
+        Require(metadata_asset._success && !resources.GetHandle<VfxAsset>(main_vfx_guid).ResolveMutableSnapshot() && resources.Database().Find(main_vfx_guid)->_type == VfxAsset::StaticType(),
                 "the owning ResourceMgr can register a CPU VFX metadata row without an instantiated object");
         Require(vfx_system->Control(scene->GetRegister(), loaded_main_entity, ECS::EVfxPlaybackAction::kPlay, error),
                 "explicit Edit-mode Play resolves a metadata-only VfxAsset document by GUID");
-        Require(resources.Database().Find(main_vfx_guid) && resources.GetRef<VfxAsset>(main_vfx_guid),
+        Require(resources.Database().Find(main_vfx_guid) && resources.GetHandle<VfxAsset>(main_vfx_guid).ResolveMutableSnapshot(),
                 "metadata-only VFX row is populated by the standard CPU asset handler");
-        Ref<const VfxAsset> loaded_asset_snapshot = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).Resolve();
+        Ref<const VfxAsset> loaded_asset_snapshot = resources.GetHandle<VfxAsset>(main_vfx_guid).Resolve();
         Require(loaded_asset_snapshot != nullptr && loaded_asset_snapshot.get() != retired_asset_snapshot.get() &&
                     EncodeVfxEffect(retired_asset_snapshot->GetDescription()) == EncodeVfxEffect(loaded_asset_snapshot->GetDescription()),
                 "metadata-only VFX reload publishes a new immutable object while its previous Ref remains valid");
@@ -669,7 +669,7 @@ int main(int argc, char **argv)
         const u64 scene_revision_before_controls = scene->EditRevision();
         const u64 scene_asset_revision_before_controls = resources.Authoring().EditState(scene_asset)._revision;
         const u64 vfx_asset_revision_before_controls = resources.Authoring().EditState(main_vfx_guid)._revision;
-        const u64 vfx_snapshot_revision_before_controls = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).GetRevision();
+        const u64 vfx_snapshot_revision_before_controls = resources.GetHandle<VfxAsset>(main_vfx_guid).GetRevision();
         const auto require_scene_revisions = [&](const char *stage, u64 expected_scene_revision, u64 expected_asset_revision)
         {
             RequireRevision(stage, "Scene.EditRevision", expected_scene_revision, scene->EditRevision());
@@ -738,7 +738,7 @@ int main(int argc, char **argv)
                 "Resume advances the same Scene-owned instance");
         require_scene_revisions("speed, pause, and resume controls", scene_revision_before_controls, scene_asset_revision_before_controls);
 
-        Ref<const VfxAsset> old_playing_asset = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).Resolve();
+        Ref<const VfxAsset> old_playing_asset = resources.GetHandle<VfxAsset>(main_vfx_guid).Resolve();
         const String old_playing_description = EncodeVfxEffect(old_playing_asset->GetDescription());
         const Ref<const ECS::VfxRenderSnapshotList> old_playing_render = vfx_system->RenderSnapshots();
         const u64 old_playing_render_tick = PacketTick(*old_playing_render, loaded_main_entity);
@@ -747,12 +747,12 @@ int main(int argc, char **argv)
         RequireSuccessfulPublication(resources, main_vfx_guid, old_playing_asset->GetDescription()._seed + 1u);
         scene_manager.LateUpdate(1.0f / 60.0f, 0.0f);
         const ECS::VfxRuntimeSnapshot after_playing_reload = Inspect(*vfx_system, *scene, loaded_main_entity);
-        const Ref<const VfxAsset> current_playing_asset = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).Resolve();
+        const Ref<const VfxAsset> current_playing_asset = resources.GetHandle<VfxAsset>(main_vfx_guid).Resolve();
         Require(current_playing_asset != nullptr && current_playing_asset.get() != old_playing_asset.get() &&
                     EncodeVfxEffect(old_playing_asset->GetDescription()) == old_playing_description &&
                     after_playing_reload._state == EVfxInstanceState::kPlaying &&
                     after_playing_reload._asset_revision == resources.Authoring().EditState(main_vfx_guid)._revision &&
-                    after_playing_reload._snapshot_revision == resources.GetAssetHandle<VfxAsset>(main_vfx_guid).GetRevision() &&
+                    after_playing_reload._snapshot_revision == resources.GetHandle<VfxAsset>(main_vfx_guid).GetRevision() &&
                     after_playing_reload._snapshot_revision > before_playing_reload._snapshot_revision,
                 "Play-time publication/reload restarts from a fresh asset snapshot while preserving Playing");
         Require(old_playing_render != nullptr && !old_playing_render->empty() &&
@@ -764,11 +764,11 @@ int main(int argc, char **argv)
         Require(vfx_system->Control(scene->GetRegister(), loaded_main_entity, ECS::EVfxPlaybackAction::kPause, error),
                 "the playing hot-reloaded instance can pause");
         const ECS::VfxRuntimeSnapshot before_paused_reload = Inspect(*vfx_system, *scene, loaded_main_entity);
-        const Ref<const VfxAsset> old_paused_asset = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).Resolve();
+        const Ref<const VfxAsset> old_paused_asset = resources.GetHandle<VfxAsset>(main_vfx_guid).Resolve();
         RequireSuccessfulPublication(resources, main_vfx_guid, old_paused_asset->GetDescription()._seed + 1u);
         scene_manager.LateUpdate(1.0f / 60.0f, 0.0f);
         const ECS::VfxRuntimeSnapshot after_paused_reload = Inspect(*vfx_system, *scene, loaded_main_entity);
-        const Ref<const VfxAsset> current_paused_asset = resources.GetAssetHandle<VfxAsset>(main_vfx_guid).Resolve();
+        const Ref<const VfxAsset> current_paused_asset = resources.GetHandle<VfxAsset>(main_vfx_guid).Resolve();
         Require(after_paused_reload._state == EVfxInstanceState::kPaused && after_paused_reload._simulation_time == 0.0f &&
                     after_paused_reload._diagnostics._tick == 0u &&
                     after_paused_reload._snapshot_revision > before_paused_reload._snapshot_revision &&
@@ -847,7 +847,7 @@ int main(int argc, char **argv)
         Require(main_component_after_controls != nullptr && main_component_after_controls->_playback_speed == 1.0f &&
                     main_component_after_controls->_seed_override == 901u && main_component_after_controls->_has_seed_override &&
                     resources.Authoring().EditState(main_vfx_guid)._revision > vfx_asset_revision_before_controls &&
-                    resources.GetAssetHandle<VfxAsset>(main_vfx_guid).GetRevision() > vfx_snapshot_revision_before_controls,
+                    resources.GetHandle<VfxAsset>(main_vfx_guid).GetRevision() > vfx_snapshot_revision_before_controls,
                 "runtime controls leave component values untouched while explicit VFX reload advances asset tokens");
         require_scene_revisions("StopDrain, Restart, StopClear, and Restart controls", scene_revision_after_budget_authoring,
                                 scene_asset_revision_after_budget_authoring);

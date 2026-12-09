@@ -19,6 +19,7 @@ namespace Ailu
         bool OnWindowResize(WindowResizeEvent &e) final;
         bool LoadLaunchConfig(ApplicationInitContext &init_context, Build::PackageManifest &manifest);
         void BindActiveSceneCamera() const;
+        void UpdateStreamingSource() const;
 
     private:
         WString _launch_config_path;
@@ -35,5 +36,6 @@ namespace Ailu
         bool _log_initialized = false;
         bool _application_initialize_started = false;
         bool _finalization_started = false;
+        u32 _streaming_source_subscription = 0u;
     };
 }

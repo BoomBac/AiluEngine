@@ -8,7 +8,7 @@
 #include "UI/Container.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Physics/3D/Physics3DRuntime.h"
@@ -184,7 +184,7 @@ namespace
         document._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
         return document;
     }
-    void CheckDocumentOnly(ResourceMgr &resources)
+    void CheckDocumentOnly(AssetSystem &resources)
     {
         auto document = Document("Document only");
         const Guid mesh = Guid::Generate();
@@ -201,7 +201,7 @@ namespace
         document._header._dependencies.push_back({mesh, EAssetDependencyType::kRuntime});
         document._header._dependencies.push_back({material, EAssetDependencyType::kRuntime});
         const String uri = "project://Scenes/DocumentOnly.almap";
-        const auto path = ResourceMgr::GetResSysPath(uri);
+        const auto path = AssetSystem::GetResSysPath(uri);
         WriteDocument(path, document);
         const String original = Bytes(path);
         const auto before = resources.LoadDiagnostics();
@@ -223,11 +223,11 @@ namespace
         Require(!untouched_physics.IsInitialized() && untouched_physics.GetWorldCount() == 0u,
                 "CPU document load does not initialize physics or create a world");
         Require(Bytes(path) == original, "loading old Scene header never rewrites the asset");
-        Require(!resources.GetAssetHandle<Render::Mesh>(mesh).IsValid() && !resources.GetAssetHandle<Render::Material>(material).IsValid(),
+        Require(!resources.GetHandle<Render::Mesh>(mesh).IsValid() && !resources.GetHandle<Render::Material>(material).IsValid(),
                 "document entity references do not create fake resource identities");
         Require(!SceneMgr::InstantiateDocument(*loaded, false), "explicit instantiation rejects unavailable Required graphics in CPU-only mode");
     }
-    void CheckInstancesAndSubset(ResourceMgr &resources)
+    void CheckInstancesAndSubset(AssetSystem &resources)
     {
         auto document = Document("Two independent scenes");
         const auto parent_guid = Guid::Generate();
@@ -345,7 +345,7 @@ namespace
         Require(after._prepare_count == before._prepare_count && after._integrate_count == before._integrate_count && after._commit_count == before._commit_count,
                 "shared serializer and resource-free instance creation issue no asset loads");
     }
-    void CheckHudMetadata(ResourceMgr &resources)
+    void CheckHudMetadata(AssetSystem &resources)
     {
         auto widget = MakeRef<WidgetAsset>("CPU Scene HUD");
         widget->SetDesignSize({640.0f, 360.0f});
@@ -371,16 +371,16 @@ namespace
         Require(second->GameUIAssetGuid() == authored._guid && document._game_ui_asset_guid == authored._guid.ToString() &&
                     label->GetText() == "M5 Scene HUD", "changing and destroying one Scene does not mutate another HUD identity or its source Widget");
         const String uri = "project://Scenes/HudRoundTrip.almap";
-        const auto path = ResourceMgr::GetResSysPath(uri);
+        const auto path = AssetSystem::GetResSysPath(uri);
         WriteDocument(path, captured);
         const auto loaded = resources.Load<SceneAssetDocument>(uri).Resolve();
         Require(loaded && loaded->_game_ui_asset_guid == authored._guid.ToString(), "CPU-only document round-trip retains the scene HUD GUID");
         const auto restored = SceneMgr::InstantiateDocument(*loaded, false);
-        Require(restored && restored->GameUIAssetGuid() == authored._guid && resources.GetRef<WidgetAsset>(authored._guid) == widget,
+        Require(restored && restored->GameUIAssetGuid() == authored._guid && resources.GetHandle<WidgetAsset>(authored._guid).ResolveMutableSnapshot() == widget,
                 "restoring the captured document preserves HUD metadata and the actual prepared Widget version");
         s_scene_hud_metadata_verified = true;
     }
-    Guid SaveCpuAnimationClip(ResourceMgr &resources, const String &uri, const String &name)
+    Guid SaveCpuAnimationClip(AssetSystem &resources, const String &uri, const String &name)
     {
         auto clip = MakeRef<AnimationClip>();
         clip->Name(name);
@@ -394,7 +394,7 @@ namespace
                 "persist a real clean CPU AnimationClip through its production handler");
         return saved._guid;
     }
-    void CheckAnimatorRoundTrip(ResourceMgr &resources)
+    void CheckAnimatorRoundTrip(AssetSystem &resources)
     {
         const auto clip_guid = SaveCpuAnimationClip(resources, "project://Animation/M5AnimatorClip.alasset", "M5 Animator Clip");
         auto document = Document("Animator persistence");
@@ -410,7 +410,7 @@ namespace
         row._disabled_components.push_back("AnimatorComponent");
         document._entities.push_back(row);
         const String uri = "project://Scenes/AnimatorRoundTrip.almap";
-        WriteDocument(ResourceMgr::GetResSysPath(uri), document);
+        WriteDocument(AssetSystem::GetResSysPath(uri), document);
         const auto loaded = resources.Load<SceneAssetDocument>(uri).Resolve();
         Require(loaded != nullptr, "load Animator Scene document without creating its runtime instance");
         auto instance = SceneMgr::InstantiateDocument(*loaded, false);
@@ -443,11 +443,11 @@ namespace
         };
         assert_document(captured);
         const auto state = resources.Authoring().EditState(scene_guid);
-        const auto revision = resources.GetAssetHandle<SceneAssetDocument>(scene_guid).GetRevision();
+        const auto revision = resources.GetHandle<SceneAssetDocument>(scene_guid).GetRevision();
         Require(resources.Authoring().SaveSceneDocument(scene_guid, MakeRef<SceneAssetDocument>(captured), state._revision, revision),
                 "save the explicitly captured Animator document with current edit and published revisions");
         Require(resources.ReloadAsset(scene_guid), "reload the persisted Animator document from its actual file");
-        const auto restored_document = resources.GetRef<SceneAssetDocument>(scene_guid);
+        const auto restored_document = resources.GetHandle<SceneAssetDocument>(scene_guid).ResolveMutableSnapshot();
         Require(restored_document != nullptr, "saved Animator document has a registered current version");
         assert_document(*restored_document);
         const auto restored = SceneMgr::InstantiateDocument(*restored_document, false);
@@ -456,12 +456,12 @@ namespace
         s_animator_roundtrip_verified = true;
         std::cout << "animator_roundtrip=PASS controller=empty clip=registered nondefault_fields=3 disabled=preserved runtime_state=reset\n";
     }
-    void CheckPrefabRefreshDemand(ResourceMgr &resources)
+    void CheckPrefabRefreshDemand(AssetSystem &resources)
     {
         const auto clip_a = SaveCpuAnimationClip(resources, "project://Animation/M5PrefabA.alasset", "M5 Prefab Clip A");
         const auto clip_b = SaveCpuAnimationClip(resources, "project://Animation/M5PrefabB.alasset", "M5 Prefab Clip B");
-        const auto handle_a = resources.GetAssetHandle<AnimationClip>(clip_a);
-        const auto handle_b = resources.GetAssetHandle<AnimationClip>(clip_b);
+        const auto handle_a = resources.GetHandle<AnimationClip>(clip_a);
+        const auto handle_b = resources.GetHandle<AnimationClip>(clip_b);
         const auto dependency_index = static_cast<size_t>(EAssetPinReason::kDependency);
         const auto demand = [&](const auto &handle)
         {
@@ -562,7 +562,7 @@ namespace
         std::cout << "prefab_refresh_demand=PASS refreshes=18 source_switch=preserved override=preserved detached_consumer=preserved "
                      "dependency_pins_returned_to_baseline=1\n";
     }
-    void CheckEditing(ResourceMgr &resources)
+    void CheckEditing(AssetSystem &resources)
     {
         auto document = Document("Editor source");
         document._header._asset_type = "Scene";
@@ -575,12 +575,12 @@ namespace
         actor._disabled_components = {"ScriptComponent", "CRigidBody", "CCollider"};
         document._entities.push_back(actor);
         const String uri = "project://Scenes/Editing.almap";
-        const auto path = ResourceMgr::GetResSysPath(uri);
+        const auto path = AssetSystem::GetResSysPath(uri);
         WriteDocument(path, document);
         SceneMgr manager;
         const auto editor = manager.OpenScene(uri);
         Require(editor && manager.ActiveScene() == editor.get(), "SceneMgr opens a document into its editing instance");
-        const auto old_document = resources.GetRef<SceneAssetDocument>(guid);
+        const auto old_document = resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot();
         Require(old_document && static_cast<const Object *>(old_document.get()) != static_cast<const Object *>(editor.get()),
                 "Registry document and manager Scene have different ownership and runtime types");
         Require(old_document->_header._asset_type == "Scene", "legacy short Scene header maps to document without spelling rewrite");
@@ -607,7 +607,7 @@ namespace
                 "Play exit preserves the editing instance and unsaved values");
         Require(manager.SaveScene(*editor), "manager saves its explicit editing instance");
         Require(!resources.Authoring().EditState(guid).IsDirty(), "successful explicit Scene save clears asset dirty state");
-        const auto saved = resources.GetRef<SceneAssetDocument>(guid);
+        const auto saved = resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot();
         Require(saved && saved != old_document && saved->_entities[0]._tag_component._name == "Unsaved editor change" &&
                     old_document->_entities[0]._tag_component._name == "Original", "save publishes new document and retains old exact immutable snapshot");
         const auto dirty_only_revision = editor->EditRevision();
@@ -616,7 +616,7 @@ namespace
         Require(editor->EditRevision() == dirty_only_revision && resources.Authoring().EditState(guid).IsDirty(),
                 "legacy MarkDirty-only authoring retains its revision and marks the editing asset dirty");
         Require(manager.SaveAllScenes(), "SaveAllScenes captures dirty-only manager-owned editing changes");
-        const auto dirty_only_saved = resources.GetRef<SceneAssetDocument>(guid);
+        const auto dirty_only_saved = resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot();
         Require(dirty_only_saved && dirty_only_saved->_entities[0]._tag_component._name == "Dirty-only authoring change" &&
                     !resources.Authoring().EditState(guid).IsDirty(), "dirty-only SaveAllScenes publishes the explicit instance values");
         editor->GetRegister().GetComponent<ECS::TagComponent>(editor->FindEntity(actor_guid))->_name = "Captured before callback";
@@ -631,7 +631,7 @@ namespace
                 return;
             }
             callback_fired = true;
-            const auto published = resources.GetRef<SceneAssetDocument>(guid);
+            const auto published = resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot();
             callback_observed_committed_document = published && published->_entities[0]._tag_component._name == "Captured before callback";
             editor->GetRegister().GetComponent<ECS::TagComponent>(editor->FindEntity(actor_guid))->_name = "Callback dirty edit";
             editor->MarkDirty();
@@ -640,7 +640,7 @@ namespace
         resources.RemoveAssetReloadedListener(listener);
         Require(callback_save_succeeded && callback_fired && callback_observed_committed_document,
                 "Scene save listener observes the committed captured document before making its own edit");
-        const auto callback_saved = resources.GetRef<SceneAssetDocument>(guid);
+        const auto callback_saved = resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot();
         Require(callback_saved && callback_saved->_entities[0]._tag_component._name == "Captured before callback" &&
                     Bytes(path).find("Captured before callback") != String::npos && Bytes(path).find("Callback dirty edit") == String::npos,
                 "first save persists exactly its pre-notification capture, not a later callback edit");
@@ -649,7 +649,7 @@ namespace
                 "MarkDirty-only save callback preserves dirty instance and Catalog state despite unchanged Scene edit revision");
         Require(!resources.Authoring().Save(guid), "generic Save cannot silently overwrite a callback-dirty Scene with its prior document");
         Require(manager.SaveAllScenes(), "next SaveAllScenes captures the remaining callback edit");
-        const auto callback_final = resources.GetRef<SceneAssetDocument>(guid);
+        const auto callback_final = resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot();
         Require(callback_final && callback_final->_entities[0]._tag_component._name == "Callback dirty edit" && !editor->HasUnsavedEdits() &&
                     !resources.Authoring().EditState(guid).IsDirty() && callback_saved->_entities[0]._tag_component._name == "Captured before callback",
                 "second save publishes callback values, clears dirty state and leaves the old exact snapshot unchanged");
@@ -663,7 +663,7 @@ namespace
                 "Simulate exit does not implicitly save or replace the asset");
         Require(resources.ReloadAsset(guid), "explicit document reload succeeds without replacing ECS");
         Require(manager.ActiveScene() == editor.get() &&
-                    resources.GetRef<SceneAssetDocument>(guid)->_entities[0]._tag_component._name == "Callback dirty edit",
+                    resources.GetHandle<SceneAssetDocument>(guid).ResolveMutableSnapshot()->_entities[0]._tag_component._name == "Callback dirty edit",
                 "document reload preserves callback-saved values and does not silently replace the open editing instance");
         Require(!manager.SaveScene(*editor), "save rejects document publication conflict until an explicit safe reopen");
         SceneShutdownContext shutdown;
@@ -695,7 +695,7 @@ int main(int argc, char **argv)
     int result = 0;
     try
     {
-        ResourceMgrInitConfig config;
+        AssetSystemInitConfig config;
         config._engine_root = root / "Engine";
         config._project_root = root / "project";
         config._project_asset_root = config._project_root / "Assets";
@@ -709,7 +709,7 @@ int main(int argc, char **argv)
         fs::create_directories(config._project_asset_root);
         fs::create_directories(config._project_library_root);
         CheckComponentAllocationFailures();
-        ResourceMgr resources;
+        AssetSystem resources;
         Require(resources.Initialize(config) == 0, "CPU-only ResourceMgr initializes without GraphicsContext");
         CheckDocumentOnly(resources);
         CheckInstancesAndSubset(resources);

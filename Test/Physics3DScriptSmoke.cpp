@@ -1,6 +1,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Script/ScriptPhysics3D.h"
 #include "Framework/Script/ScriptSystem.h"
@@ -26,7 +27,7 @@ int main()
     int exit_code = 0;
     try
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         ScriptSystem scripts;
         Check(scripts.Initialize() == 0, "ScriptSystem initialize");
 #if AILU_ENABLE_LUA_SCRIPTING
@@ -74,7 +75,7 @@ return fixture
         AssetCommitEntry candidate;
         candidate._guid = guid;
         candidate._object = MakeRef<ScriptAsset>(script_path.string());
-        Check(resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad)._success,
+        Check(Ailu::AssetSystemTestAccess::Registry(resources).CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad)._success,
               "isolated Lua fixture publishes one Registry snapshot without an unrelated runtime pool");
         auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, guid);
         scripts.FixedUpdateComponent(scene.get(), entity, component, 1.0f / 60);

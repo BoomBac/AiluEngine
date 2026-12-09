@@ -9,7 +9,7 @@
 
 namespace Ailu
 {
-    class ResourceMgr;
+    class AssetSystem;
     class SceneAssetDocument;
 
     struct AILU_API AssetOperationResult
@@ -45,7 +45,7 @@ namespace Ailu
     class AILU_API AssetEditor final
     {
     public:
-        explicit AssetEditor(ResourceMgr &system);
+        explicit AssetEditor(AssetSystem &system);
         AssetOperationResult Create(const String &uri, Ref<Object> object, bool overwrite = true, StringView source_reference = {});
         AssetOperationResult CreateAndSave(const String &uri, Ref<Object> object, bool overwrite = false, StringView source_reference = {},
                                            const ImportSetting *setting = nullptr);
@@ -76,12 +76,13 @@ namespace Ailu
         const ImportSetting *GetImportSetting(StringView uri) const;
         void SetImportSetting(const Guid &guid, const ImportSetting &setting);
         void SetImportSetting(StringView uri, const ImportSetting &setting);
+        bool Reimport(const Guid &guid);
         Ref<void> Import(const Path &source, const Path &target, const ImportSetting &setting = ImportSetting::Default());
         void ImportAsync(const Path &source, const Path &target, const ImportSetting &setting,
                          std::function<void(Ref<void>)> callback = {});
 
     private:
-        friend class ResourceMgr;
+        friend class AssetSystem;
         using ImportSettingValue = std::variant<ImportSetting, TextureImportSetting, MeshImportSetting, ShaderImportSetting>;
         bool MovePath(StringView source_uri, StringView target_uri, bool directory);
         bool DeletePath(StringView uri, bool directory);
@@ -94,7 +95,7 @@ namespace Ailu
         Ref<Object> CloneEditable(const Ref<Object> &object) const;
         Ref<void> ImportImpl(const Path &source, const Path &target, const ImportSetting &setting);
 
-        ResourceMgr &_system;
+        AssetSystem &_system;
         HashMap<Guid, ImportSettingValue, GuidHasher> _import_settings;
     };
 }

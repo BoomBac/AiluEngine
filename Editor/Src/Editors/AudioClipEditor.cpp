@@ -5,7 +5,7 @@
 #include "Common/Undo.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include <format>
 
 using namespace Ailu::UI;

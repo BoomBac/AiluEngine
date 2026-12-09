@@ -7,7 +7,7 @@
 #include "Common/Undo.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Graph/GraphCanvas.h"
 #include "Graph/GraphNodeRegistry.h"
@@ -60,7 +60,7 @@ namespace Ailu
                 {
                     return {};
                 }
-                const auto record = ResourceMgr::Get().Database().Find(motion._asset);
+                const auto record = AssetSystem::Get().Database().Find(motion._asset);
                 return record ? record->_name : String{};
             }
 
@@ -1176,7 +1176,7 @@ namespace Ailu
             list->AddItem(none);
             AssetQuery query;
             query._type = is_blend_space ? BlendSpaceAsset::StaticType() : AnimationClip::StaticType();
-            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
             {
                 if (record._sub_asset)
                 {

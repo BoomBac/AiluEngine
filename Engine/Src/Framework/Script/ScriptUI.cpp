@@ -1,7 +1,7 @@
 #include "Framework/Script/ScriptUI.h"
 
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Assets/WidgetAsset.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "UI/Basic.h"
@@ -691,7 +691,7 @@ namespace Ailu
         {
             return {};
         }
-        const auto source = ResourceMgr::Get().Load<WidgetAsset>(row_template._guid);
+        const auto source = AssetSystem::Get().Load<WidgetAsset>(row_template._guid);
         String error;
         const auto handle = service->CreateList(_handle, container._element, source, &error);
         if (!service->IsListValid(handle))
@@ -819,7 +819,7 @@ namespace Ailu
             LOG_ERROR("ui.create_widget: expected a registered Widget reference");
             return {};
         }
-        return CreateWidget(ResourceMgr::Get().GuidToAssetPath(asset._guid));
+        return CreateWidget(AssetSystem::Get().GuidToAssetPath(asset._guid));
     }
 
     ScriptUIHud ScriptUI::GetSceneHud()

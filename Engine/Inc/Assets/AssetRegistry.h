@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 
@@ -26,6 +27,15 @@ namespace Ailu
     enum class EAssetUpdateReason : u8
     {
         kInitialLoad, kSourceChanged, kImportSettingChanged, kDependencyChanged, kManualReimport, kArtifactChanged, kEvicted,
+    };
+
+    // Owner-group runtime observations. Unmeasured values remain empty; eviction preserves these until identity removal.
+    struct AssetLoadMetrics
+    {
+        std::optional<EAssetUpdateReason> _last_load_reason;
+        std::optional<f64> _last_load_duration_ms;
+        std::optional<u64> _artifact_hit_count;
+        std::optional<u64> _artifact_miss_count;
     };
 
     // Standard allocation is required: escaped handles may outlive the engine allocator and registry.
@@ -92,6 +102,7 @@ namespace Ailu
         Ref<Object> _current;
         Vector<AssetDependency> _dependencies;
         std::shared_ptr<AssetResidencyControl> _residency;
+        AssetLoadMetrics _load_metrics;
     };
     struct AILU_API AssetResolvedSnapshot
     {
@@ -169,11 +180,13 @@ namespace Ailu
         [[nodiscard]] Ref<const Object> Resolve(const AssetHandleBase &handle) const;
         [[nodiscard]] Ref<Object> ResolveMutableSnapshot(const AssetHandleBase &handle) const;
         [[nodiscard]] AssetRegistryReadState ReadState(const AssetHandleBase &handle) const;
+        [[nodiscard]] AssetLoadMetrics GetLoadMetrics(const AssetHandleBase &handle) const;
         [[nodiscard]] Vector<AssetResolvedSnapshot> ResolveGroup(std::span<const AssetHandleBase> handles) const;
         [[nodiscard]] Vector<AssetResidentEntry> QueryResident(const Type *type_filter = nullptr) const;
         [[nodiscard]] AssetCurrentIdentity FindCurrent(ObjectId object_id) const;
         [[nodiscard]] Ref<const AssetRegistryLifetime> GetLifetime() const { return _lifetime; }
         [[nodiscard]] AssetRegistryOperationCounts OperationCounts() const;
+        [[nodiscard]] u64 ResidencyEpoch() const noexcept { return _residency_epoch->load(std::memory_order_acquire); }
         // The facade supplies the canonical owner handle for aliases and children.
         [[nodiscard]] AssetResidencyPin AcquirePin(const AssetHandleBase &canonical_owner, EAssetPinReason reason = EAssetPinReason::kConsumer);
         [[nodiscard]] AssetResidencyState QueryResidency(const AssetHandleBase &canonical_owner) const;
@@ -210,6 +223,10 @@ namespace Ailu
         void Clear();
         void Stop();
     private:
+        friend class AssetLoader;
+        void BeginLoadMetrics(const AssetHandleBase &handle, u64 requested_revision, EAssetUpdateReason reason);
+        void FinishLoadMetrics(const AssetHandleBase &handle, u64 requested_revision, f64 duration_ms);
+        void RecordArtifactLookup(const AssetHandleBase &handle, u64 requested_revision, EAssetArtifactLookupResult result);
         void RequireOwner() const;
         AssetHandleBase MakeHandleLocked(u32 index) const;
         AssetSlot *TryGetSlotLocked(const AssetHandleBase &handle) const;
@@ -218,6 +235,8 @@ namespace Ailu
                                              std::span<const AssetDependencyUpdate> dependency_updates, EAssetUpdateReason reason,
                                              std::span<const Guid> identities = {});
         Ref<AssetRegistryLifetime> _lifetime;
+        // Standard allocation survives the Registry when escaped pins are released on other threads or after shutdown.
+        std::shared_ptr<std::atomic<u64>> _residency_epoch = std::make_shared<std::atomic<u64>>(0u);
         std::thread::id _owner_thread;
         Vector<Scope<AssetSlot>> _slots;
         Vector<u32> _free_slots;

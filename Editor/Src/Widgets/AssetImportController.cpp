@@ -2,7 +2,7 @@
 
 #include "Common/EditorPopup.h"
 #include "Animation/SkeletonAsset.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Interface/IParser.h"
 #include "UI/Basic.h"
@@ -31,7 +31,7 @@ namespace Ailu
                 const String ext = fs::path(sys_path).extension().string();
                 if (ext == ".fbx" || ext == ".FBX")
                     return EImportPopupType::kMesh;
-                if (ResourceMgr::kHDRImageExt.contains(ext) || ResourceMgr::kLDRImageExt.contains(ext))
+                if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext))
                     return EImportPopupType::kTexture;
                 return EImportPopupType::kDirect;
             }
@@ -110,7 +110,7 @@ namespace Ailu
             {
                 _progress.SetMessage("Importing: " + ToChar(fs::path(item._sys_path).filename().wstring()));
                 success = _import_resource ? _import_resource(item._sys_path, item._target_directory.wstring(), setting) :
-                    ResourceMgr::Get().Authoring().Import(item._sys_path, item._target_directory, setting) != nullptr;
+                    AssetSystem::Get().Authoring().Import(item._sys_path, item._target_directory, setting) != nullptr;
                 if (!success) _last_error = "No resource produced: " + ToChar(fs::path(item._sys_path).filename().wstring());
             }
             catch (const std::exception &error) { _last_error = error.what(); LOG_ERROR("Asset import: {}", error.what()); }

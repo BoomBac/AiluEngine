@@ -4,12 +4,13 @@
 #include "Assets/AssetReferences.h"
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneStreamingSystem.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -673,20 +674,23 @@ namespace Ailu::SceneManagement
         }
         Vector<ECS::Entity> created;
         created.reserve(normalized.size());
-        if (!scene.BeginEntityMutation())
+        const bool owns_mutation = !context._join_existing_mutation;
+        if ((!owns_mutation && !scene.IsEntityMutationActive()) || (owns_mutation && !scene.BeginEntityMutation()))
             return SetEntityLoadError(error, "Scene entity mutation is already active");
         struct MutationGuard
         {
             Scene &_scene;
             Vector<ECS::Entity> &_created;
+            bool _owns_mutation;
             bool _committed = false;
             ~MutationGuard()
             {
                 if (!_committed)
                     _scene.RollbackCreatedEntities(_created);
-                _scene.EndEntityMutation(_committed);
+                if (_owns_mutation)
+                    _scene.EndEntityMutation(_committed);
             }
-        } guard{scene, created};
+        } guard{scene, created, owns_mutation};
         try
         {
             auto &registry = scene.GetRegister();
@@ -830,6 +834,9 @@ namespace Ailu::SceneManagement
 
         const auto &registry = scene.GetRegister();
         entity_doc._entity_guid = scene.GetEntityGuid(entity);
+        const auto streaming = scene.StreamingSettings().find(entity_doc._entity_guid);
+        if (streaming != scene.StreamingSettings().end())
+            entity_doc._streaming_settings = streaming->second;
         if (const auto *tag = registry.GetComponent<ECS::TagComponent>(entity); tag != nullptr)
         {
             entity_doc._tag_component._name = tag->_name;
@@ -844,7 +851,7 @@ namespace Ailu::SceneManagement
         {
             if (object == nullptr)
                 return String{};
-            const auto *resources = ResourceMgr::TryGet();
+            const auto *resources = AssetSystem::TryGet();
             const Guid guid = resources != nullptr ? resources->GetAssetGuid(object) : Guid::EmptyGuid();
             return guid.IsEmpty() ? String{} : guid.ToString();
         };
@@ -1162,9 +1169,9 @@ namespace Ailu::SceneManagement
 
             const StringView component_name = ECS::GetComponentStableName(component_type);
             throw std::runtime_error(std::format(
-                "EntitySerializer::BuildEntityDocument: unhandled component '{}' (type id {}) on entity {} ('{}')",
+                "EntitySerializer::BuildEntityDocument: unhandled component '{}' (type id {}) on entity {} [{}] ('{}')",
                 component_name.empty() ? StringView("Unknown") : component_name, component_type, entity,
-                entity_doc._tag_component._name));
+                entity_doc._entity_guid.ToString(), entity_doc._tag_component._name));
         }
         return entity_doc;
     }
@@ -1183,6 +1190,7 @@ namespace Ailu::SceneManagement
             if (doc._header._asset_type.empty() || FindAssetType(doc._header._asset_type) != SceneAssetDocument::StaticType())
                 doc._header._asset_type = AssetTypeName(SceneAssetDocument::StaticType());
             doc._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
+            doc._streaming_enabled = scene.StreamingEnabled();
             doc._prefab_instances = scene.PrefabInstances();
             doc._game_ui_asset_guid = scene.GameUIAssetGuid().ToString();
             doc._physics3d_collision.CaptureFrom(scene.GetPhysics3DCollisionConfig());
@@ -1283,6 +1291,60 @@ namespace Ailu::SceneManagement
 
             if (!ValidateScenePhysics3DHierarchy(doc))
                 return SetEntityLoadError(error, "Scene capture contains invalid Character hierarchy");
+            if (doc._streaming_enabled)
+            {
+                Vector<SceneStreamingGroupDescriptor> groups;
+                HashMap<Guid, Guid, GuidHasher> membership;
+                if (!SceneStreamingSystem::BuildGroupIndex(doc, groups, membership, error))
+                    return false;
+                const ECS::ComponentTypeId safe_component_types[] = {
+                    ECS::TagComponent::StaticComponentTypeId(), ECS::TransformComponent::StaticComponentTypeId(),
+                    ECS::CHierarchy::StaticComponentTypeId(), ECS::PersistentIdComponent::StaticComponentTypeId(),
+                    ECS::StaticMeshComponent::StaticComponentTypeId()};
+                for (const auto &group : groups)
+                {
+                    if (group._policy == EEntityStreamingPolicy::kAlwaysLoaded)
+                        continue;
+                    for (const auto index : group._document_indices)
+                    {
+                        const auto &row = doc._entities[index];
+                        for (const auto type : reg.GetEntityComponentTypes(scene.FindEntity(row._entity_guid)))
+                        {
+                            if (std::find(std::begin(safe_component_types), std::end(safe_component_types), type) == std::end(safe_component_types))
+                                return SetEntityLoadError(error, std::format("Streaming group {} contains unsupported runtime component {} on entity {}",
+                                                                           group._root_guid.ToString(), ECS::GetComponentStableName(type),
+                                                                           row._entity_guid.ToString()));
+                        }
+                    }
+                }
+                HashMap<Guid, AABB, GuidHasher> mesh_bounds;
+                for (const auto &row : doc._entities)
+                {
+                    if (!row._has_static_mesh_component || row._static_mesh_component._mesh_guid.empty())
+                        continue;
+                    const auto *component = reg.GetComponent<ECS::StaticMeshComponent>(scene.FindEntity(row._entity_guid));
+                    if (!component || !component->_p_mesh || component->_p_mesh->BoundBox().empty())
+                        continue;
+                    const Guid mesh_guid(row._static_mesh_component._mesh_guid);
+                    AABB bounds = AABB::Infinity();
+                    for (const auto &submesh_bounds : component->_p_mesh->BoundBox())
+                        AABB::Encapsulate(bounds, submesh_bounds);
+                    mesh_bounds.emplace(mesh_guid, bounds);
+                }
+                if (!SceneStreamingSystem::BakeGroupBounds(doc, groups, mesh_bounds, error))
+                    return false;
+                for (const auto &group : groups)
+                {
+                    if (group._policy != EEntityStreamingPolicy::kDistance)
+                        continue;
+                    auto &settings = doc._entities[group._document_indices.front()]._streaming_settings;
+                    settings._world_bounds_min = group._world_bounds._min;
+                    settings._world_bounds_max = group._world_bounds._max;
+                    settings._bounds_valid = group._bounds_valid;
+                }
+                if (!SceneStreamingSystem::ValidateDocument(doc, groups, membership, error))
+                    return false;
+            }
             document = std::move(doc);
             return true;
         }

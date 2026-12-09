@@ -7,7 +7,7 @@
 #include "UI/UIRenderer.h"
 #include "UI/DragDrop.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Log.h"
 #include "Common/Undo.h"
 #include "Common/EditorPopup.h"
@@ -81,7 +81,7 @@ namespace Ailu
             {
                 if (!_sprite || !_session)
                     return false;
-                auto texture = data._texture.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Texture2D>(data._texture);
+                auto texture = data._texture.IsEmpty() ? nullptr : AssetSystem::Get().LoadSnapshot<Texture2D>(data._texture);
                 _sprite->SetTexture(data._texture, std::move(texture));
                 _sprite->_uv_rect = data._uv_rect;
                 _sprite->_pivot = data._pivot;
@@ -287,7 +287,7 @@ namespace Ailu
             ReadFromAsset();
             _original = _editing;
             _sprite_items.push_back(SpriteAssetEditItem{
-                ResourceMgr::Get().GetAssetGuid(asset), asset->Name(), asset->Name(), asset, _original, _editing});
+                AssetSystem::Get().GetAssetGuid(asset), asset->Name(), asset->Name(), asset, _original, _editing});
             _selected_sprite_index = 0;
             _selected_sprite_indices = {0};
             _original_sprite_count = static_cast<u32>(_sprite_items.size());
@@ -336,7 +336,7 @@ namespace Ailu
             if (!_sprite_asset && !_sprite_atlas) return;
 
             if (HasAsset() && HasDraftChanges() && !IsDirty())
-                GetEditSession()->_edit_revision = ResourceMgr::Get().Authoring().MarkModified(GetAssetGuid());
+                GetEditSession()->_edit_revision = AssetSystem::Get().Authoring().MarkModified(GetAssetGuid());
 
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL);
 
@@ -398,7 +398,7 @@ namespace Ailu
             _editing._texture = _sprite_asset->TextureGuid();
             if (_editing._texture.IsEmpty() && _sprite_asset->_texture)
             {
-                _editing._texture = ResourceMgr::Get().GetAssetGuid(_sprite_asset->Texture().get());
+                _editing._texture = AssetSystem::Get().GetAssetGuid(_sprite_asset->Texture().get());
             }
             _editing._uv_rect = _sprite_asset->_uv_rect;
             _editing._pivot   = _sprite_asset->_pivot;
@@ -412,7 +412,7 @@ namespace Ailu
             // Convert Guid back to runtime Ref<Texture2D>
             Ref<Texture2D> texture;
             if (!_editing._texture.IsEmpty())
-                texture = ResourceMgr::Get().GetRef<Texture2D>(_editing._texture);
+                texture = AssetSystem::Get().GetHandle<Texture2D>(_editing._texture).ResolveMutableSnapshot();
             _sprite_asset->SetTexture(_editing._texture, std::move(texture));
             _sprite_asset->_uv_rect = _editing._uv_rect;
             _sprite_asset->_pivot   = _editing._pivot;
@@ -454,10 +454,10 @@ namespace Ailu
             StoreSelectedSprite();
             Guid atlas_texture_guid = _editing._texture;
             if (atlas_texture_guid.IsEmpty() && _sprite_atlas->Texture() != nullptr)
-                atlas_texture_guid = ResourceMgr::Get().GetAssetGuid(_sprite_atlas->Texture().get());
+                atlas_texture_guid = AssetSystem::Get().GetAssetGuid(_sprite_atlas->Texture().get());
             Ref<Texture2D> atlas_texture;
             if (!atlas_texture_guid.IsEmpty())
-                atlas_texture = ResourceMgr::Get().GetRef<Texture2D>(atlas_texture_guid);
+                atlas_texture = AssetSystem::Get().GetHandle<Texture2D>(atlas_texture_guid).ResolveMutableSnapshot();
             _sprite_atlas->SetTexture(atlas_texture_guid, std::move(atlas_texture));
             for (auto &item : _sprite_items)
             {
@@ -719,7 +719,7 @@ namespace Ailu
             auto sprite = MakeRef<Sprite>(name);
             if (!_editing._texture.IsEmpty())
             {
-                Ref<Render::Texture2D> texture = ResourceMgr::Get().GetRef<Render::Texture2D>(_editing._texture);
+                Ref<Render::Texture2D> texture = AssetSystem::Get().GetHandle<Render::Texture2D>(_editing._texture).ResolveMutableSnapshot();
                 sprite->SetTexture(_editing._texture, std::move(texture));
             }
             if (sprite->_texture != nullptr)
@@ -871,7 +871,7 @@ namespace Ailu
                 return;
             if (!_editing._texture.IsEmpty())
             {
-                auto texture = ResourceMgr::Get().GetRef<Texture2D>(_editing._texture);
+                auto texture = AssetSystem::Get().GetHandle<Texture2D>(_editing._texture).ResolveMutableSnapshot();
                 _sprite_atlas->SetTexture(_editing._texture, std::move(texture));
             }
 
@@ -902,7 +902,7 @@ namespace Ailu
                     item._name = name;
                     item._original_name = name;
                     item._asset = sprite.get();
-                    item._original._texture = ResourceMgr::Get().GetAssetGuid(_sprite_atlas->Texture().get());
+                    item._original._texture = AssetSystem::Get().GetAssetGuid(_sprite_atlas->Texture().get());
                     item._original._uv_rect = sprite->_uv_rect;
                     item._original._pivot = sprite->_pivot;
                     item._original._size = sprite->_size;
@@ -995,7 +995,7 @@ namespace Ailu
             StoreSelectedSprite();
             _sprite_atlas->Sprites().clear();
             _sprite_items.clear();
-            const Guid texture_guid = ResourceMgr::Get().GetAssetGuid(atlas_texture.get());
+            const Guid texture_guid = AssetSystem::Get().GetAssetGuid(atlas_texture.get());
             u32 index = 0u;
             for (const auto &rect : bounds)
             {
@@ -1168,8 +1168,8 @@ namespace Ailu
         Render::Texture2D* SpriteAssetEditor::ResolveTexture()
         {
             if (_editing._texture == Guid::EmptyGuid()) return nullptr;
-            Ref<Render::Texture2D> tex = ResourceMgr::Get().GetRef<Render::Texture2D>(_editing._texture);
-            if (!tex) tex = ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(_editing._texture);
+            Ref<Render::Texture2D> tex = AssetSystem::Get().GetHandle<Render::Texture2D>(_editing._texture).ResolveMutableSnapshot();
+            if (!tex) tex = AssetSystem::Get().LoadSnapshot<Render::Texture2D>(_editing._texture);
             return tex.get();
         }
 
@@ -1523,7 +1523,7 @@ namespace Ailu
                 Vector<TextureChoice> choices;
                 AssetQuery query;
                 query._type = Render::Texture2D::StaticType();
-                for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+                for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
                 {
                     if (record._sub_asset)
                     {

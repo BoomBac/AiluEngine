@@ -3,7 +3,7 @@
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 
 #include "Render/ShaderInterop.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -35,7 +35,7 @@ namespace Ailu
 
         VolumeTexturePreviewPass::VolumeTexturePreviewPass()
         {
-            _slice_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/texture3d_drawer.alasset"),
+            _slice_mat = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/texture3d_drawer.alasset").ResolveMutableSnapshot().get(),
                                            "Runtime/VolumeSliceView");
             _slice_mat->EnableKeyword("_DrawMode_Slice");
         }

@@ -1,6 +1,6 @@
 # M7 — Entity Streaming Runtime
 
-> 前置：M6 PASS / A PHASE PASSED。禁止在此阶段修补资产系统以外的缺陷而引入第二资源管理体系。
+> 前置：M6 于 2026-12-08 由用户明确放行（USER RELEASED WITH GAPS，非全部 PASS）。禁止在此阶段修补资产系统以外的缺陷而引入第二资源管理体系。
 
 ## Purpose / Scope / Non-goals
 
@@ -9,6 +9,9 @@
 ## Baseline / Relevant Files
 
 M4 AssetRef/Acquire、M5 EntitySerializer::InstantiateEntities、SceneAssetDocument、Scene/SceneMgr、SceneLifetimeReference、EntityReference、Component/PrefabSystem、Application resource/scene tick、GraphicsContext/RenderPipeline、Player/Play startup、BuildGraph typed references。GPU scene/TLAS 结构变更位置以 M0 实际审计为准。
+
+当前分组索引、配置校验、bounds 烘焙与调度实现统一位于 `Engine/Inc/Scene/SceneStreamingSystem.h` 和 `Engine/Src/Scene/SceneStreamingSystem.cpp`。
+纯文档入口为静态 `BuildGroupIndex` / `ValidateDocument` / `BakeGroupBounds`；持久数据继续复用 SceneAssetDocument，不存在独立 streaming document。
 
 ## Design / Implementation
 
@@ -118,4 +121,5 @@ Loaded -> Unloading -> Unloaded (actual destruction complete)
 
 ## Outcomes / Next
 
-M7 已具备核心机制。M8 完成 Editor/Agent 配置、可重复性能和 Player 交付，不增加新 streaming feature。
+M7 核心实现和必要 CPU 回归已完成：M7 261 项检查与三个相关既有回归通过；实际 2048 ECS 实体/40 实体 oversized 组、共享资源驱逐和 Play 旧版本/匿名资源绑定均有证据。
+详细构建、失败记录及最终身份见 [m7-validation.md](m7-validation.md)。本轮无前台测试，无真实 capture/GPU/固定距离路径性能验收；M7 保持 IN PROGRESS，不进入 M8。

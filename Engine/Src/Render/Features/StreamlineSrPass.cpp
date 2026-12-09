@@ -3,7 +3,7 @@
 #include "Render/Features/StreamlineSrPass.h"
 
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -30,7 +30,7 @@ namespace Ailu::Render
     StreamlineSrPass::StreamlineSrPass() : RenderPass("SuperResolution")
     {
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforePostprocess) + 10u);
-        _color_domain_shader = Shader::Create(ResourceMgr::GetResSysPath(
+        _color_domain_shader = Shader::Create(AssetSystem::GetResSysPath(
             "Shaders/hlsl/pre_exposure_domain_transform.hlsl"));
         if (_color_domain_shader != nullptr && _color_domain_shader->Compile())
             _color_domain_material = MakeRef<Material>(_color_domain_shader.get(), "SuperResolutionColorDomain");

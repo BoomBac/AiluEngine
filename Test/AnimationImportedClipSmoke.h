@@ -7,7 +7,7 @@
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Parser/FbxParser.h"
 #include "Scene/Scene.h"
 
@@ -141,7 +141,7 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
         check(CalculateSourceFingerprint(source.wstring(), source_after) && source_before._file_size == source_after._file_size &&
                   source_before._content_hash == source_after._content_hash && source_before._last_write_time == source_after._last_write_time,
               "original own-tree FBX remains byte- and timestamp-identical after private-copy SDK parse");
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         check(!resources.Database().Find(kSkeletonUri) && !resources.Database().Find(kClipUri), "imported Clip project asset identities are fresh");
         const auto saved_skeleton = resources.Authoring().CreateAndSave(kSkeletonUri, skeleton);
         check(saved_skeleton._success && !saved_skeleton._guid.IsEmpty(), "existing Skeleton handler saves real imported joints");
@@ -204,7 +204,7 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
                {"expected_snapshot_revision", inspected.at("snapshot_revision")},
                {"operations", Value(Array{Value(Body{{"op", Value("set_events")}, {"events", Value(std::move(events))}})})}}, check);
         inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
-        const auto published_clip = resources.GetRef<AnimationClip>(kClipUri);
+        const auto published_clip = resources.GetHandle<AnimationClip>(kClipUri).ResolveMutableSnapshot();
         check(inspected.at("events") == expected_events && published_clip != nullptr && published_clip.get() != clip.get() &&
                   clip->Events().size() == original_events && MotionBytes(*clip, check) == original_motion &&
                   MotionBytes(*published_clip, check) == original_motion,
@@ -215,7 +215,7 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
         Invoke(service, "asset.save", {{"asset_path", Value(kClipUri)}, {"expected_revision", inspected.at("revision")}}, check);
         inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
         check(!inspected.at("dirty").AsBool() && inspected.at("events") == expected_events &&
-                  MotionBytes(*resources.GetRef<AnimationClip>(kClipUri), check) == original_motion,
+                  MotionBytes(*resources.GetHandle<AnimationClip>(kClipUri).ResolveMutableSnapshot(), check) == original_motion,
               "public save persists imported Clip events without changing motion");
         WriteBytes(root / "imported-clip.motion.bin", original_motion, check);
         const Value expected(Body{{"inspect", Value(Metadata(inspected))}, {"skeleton_guid", Value(skeleton_guid.ToString())},
@@ -235,21 +235,21 @@ namespace Ailu::Tests::AnimationImportedClipSmoke
         check(Editor::AutomationJson::Read(json, expected) && expected.IsObject(), "child imported Clip expected metadata parses");
         const auto &fields = expected.AsObject();
         const Guid skeleton_guid(fields.at("skeleton_guid").AsString());
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const auto clip_metadata = resources.Database().Find(kClipUri);
         const auto skeleton_metadata = resources.Database().Find(kSkeletonUri);
-        check(clip_metadata && skeleton_metadata && !resources.GetRef<AnimationClip>(kClipUri) && !resources.GetRef<SkeletonAsset>(kSkeletonUri),
+        check(clip_metadata && skeleton_metadata && !resources.GetHandle<AnimationClip>(kClipUri).ResolveMutableSnapshot() && !resources.GetHandle<SkeletonAsset>(kSkeletonUri).ResolveMutableSnapshot(),
               "child imported Clip and Skeleton begin as unloaded metadata after prior cold asset checks");
         const auto inspected = Invoke(service, "animation.inspect", {{"asset_path", Value(kClipUri)}}, check);
         check(resources.Database().Find(kClipUri)->_guid == clip_metadata->_guid &&
                   resources.Database().Find(kSkeletonUri)->_guid == skeleton_metadata->_guid &&
-                  resources.GetRef<AnimationClip>(kClipUri) && resources.GetRef<SkeletonAsset>(kSkeletonUri),
+                  resources.GetHandle<AnimationClip>(kClipUri).ResolveMutableSnapshot() && resources.GetHandle<SkeletonAsset>(kSkeletonUri).ResolveMutableSnapshot(),
               "public inspect cold-loads real imported Clip and referenced Skeleton without test-side prewarming");
         check(Value(Metadata(inspected)) == fields.at("inspect") && inspected.at("track_kind").AsString() == "skeleton" &&
                   inspected.at("skeleton_guid").AsString() == skeleton_guid.ToString(),
               "cold imported Clip preserves GUID, real track count, timing and stably ordered event identities/kinds");
-        const auto clip = resources.GetRef<AnimationClip>(clip_metadata->_guid);
-        const auto skeleton = resources.GetRef<SkeletonAsset>(skeleton_metadata->_guid);
+        const auto clip = resources.GetHandle<AnimationClip>(clip_metadata->_guid).ResolveMutableSnapshot();
+        const auto skeleton = resources.GetHandle<SkeletonAsset>(skeleton_metadata->_guid).ResolveMutableSnapshot();
         check(clip != nullptr && skeleton != nullptr && skeleton_metadata->_guid == skeleton_guid &&
                   skeleton->GetSkeleton().JointNum() == fields.at("joint_count").AsUInt() && clip->SkeletonGuid() == skeleton_guid,
               "cold Skeleton handler preserves actual imported joint count and Clip identity binding");

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Environment.h"
 #include "Render/LightTransport/CpuTextureSnapshotAdapter.h"
 #include "Render/LightTransport/CpuEnvironmentSnapshot.h"

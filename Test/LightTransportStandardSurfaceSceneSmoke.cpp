@@ -1,6 +1,6 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
 #include "Render/LightTransport/CpuTransportSceneAccess.h"
@@ -127,7 +127,7 @@ namespace
 
     void TestStandardSurfaceSnapshot()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Scene scene("LightTransportStandardSurfaceScene", false);
         auto shader = MakeRef<FixtureStandardShader>();
         auto material = MakeRef<Material>(shader.get(), "AlphaTestGlass");

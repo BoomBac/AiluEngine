@@ -74,7 +74,7 @@ namespace Ailu::Tests::AnimationPreviewFixture
     {
         const AnimationAuthoring::AssetResolver resolve = [](const Guid &guid) -> Ref<Object>
         {
-            return ResourceMgr::Get().GetRef<Object>(guid);
+            return AssetSystem::Get().GetHandle<Object>(guid).ResolveMutableSnapshot();
         };
         const auto skeletal = std::dynamic_pointer_cast<AnimationClip>(resolve(assets._skeleton_clip));
         const auto sprite = std::dynamic_pointer_cast<AnimationClip>(resolve(assets._idle));

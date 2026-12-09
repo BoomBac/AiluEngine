@@ -1,6 +1,6 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Math/QuaternionMatrix.h"
 #include "Render/Features/Surfel/SurfelSceneGeometry.h"
@@ -67,7 +67,7 @@ namespace
 
     void TestWorldTransformsAndWinding()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Scene scene("SurfelGeometryTransformSmoke", false);
         auto mesh = MakeMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {{0, 1, 2}});
         auto material = MakeRef<Material>();
@@ -118,7 +118,7 @@ namespace
 
     void TestFilteringAndInvalidGeometry()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Scene scene("SurfelGeometryFilterSmoke", false);
         auto mesh = MakeMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}},
                               {{0, 1, 2, 0, 0, 3, 0, 1, 99}, {0, 1, 2}});
@@ -170,7 +170,7 @@ namespace
 
     void TestDeterministicGuidOrdering()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Scene scene("SurfelGeometryOrderingSmoke", false);
         auto mesh = MakeMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {{0, 1, 2}});
         auto material = MakeRef<Material>();

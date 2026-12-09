@@ -10,7 +10,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Input/InputActionAsset.h"
 #include "Project/ProjectTemplate.h"
@@ -67,17 +67,17 @@ namespace
 
     void ShutdownResources()
     {
-        if (ResourceMgr::TryGet() == nullptr) return;
-        ResourceMgr::Get().BeginShutdown();
-        ResourceMgr::Get().Drain();
-        ResourceMgr::Get().ReleaseRuntimeResources();
-        ResourceMgr::Shutdown();
+        if (AssetSystem::TryGet() == nullptr) return;
+        AssetSystem::Get().BeginShutdown();
+        AssetSystem::Get().Drain();
+        AssetSystem::Get().ReleaseRuntimeResources();
+        AssetSystem::Shutdown();
     }
 
     void InitializeSource(const fs::path &root)
     {
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
+        AssetSystem::Init();
+        AssetSystemInitConfig config;
         config._engine_root = root / "EngineRes";
         config._project_root = root / "project";
         config._project_asset_root = config._project_root / "Assets";
@@ -87,7 +87,7 @@ namespace
         config._mount_project = true;
         config._mount_editor = false;
         config._cpu_only = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0 && ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject),
+        Require(AssetSystem::Get().Initialize(config) == 0 && AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject),
                 "CPU project mounted with public index save");
     }
 
@@ -205,12 +205,12 @@ int wmain(int argc, wchar_t **argv)
         fs::create_directories(root / "project/Assets/Scripts");
         fs::create_directories(root / "project/Assets/Textures");
         InitializeSource(root);
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const String texture_uri = "project://Textures/Accent.alasset";
         const auto texture = resources.Authoring().CreateAndSave(texture_uri, MakeRef<Render::Texture2D>());
         Require(texture._success, "typed CPU texture metadata created through common authoring API");
         WriteTga(root / "project/Assets/Textures/Accent.tga");
-        const auto texture_source = resources.Authoring().Create(texture_uri, resources.GetRef<Render::Texture2D>(texture._guid), true,
+        const auto texture_source = resources.Authoring().Create(texture_uri, resources.GetHandle<Render::Texture2D>(texture._guid).ResolveMutableSnapshot(), true,
                                                                 "project://Textures/Accent.tga");
         Require(texture_source._success && texture_source._guid == texture._guid, "registered texture source metadata updated");
         resources.Authoring().MarkModified(texture._guid);
@@ -281,7 +281,7 @@ int wmain(int argc, wchar_t **argv)
                 return false;
             }
             const auto edit = resources.Authoring().EditState(scene_asset._guid);
-            const auto snapshot_revision = resources.GetAssetHandle<SceneAssetDocument>(scene_asset._guid).GetRevision();
+            const auto snapshot_revision = resources.GetHandle<SceneAssetDocument>(scene_asset._guid).GetRevision();
             return resources.Authoring().SaveSceneDocument(scene_asset._guid, std::move(captured), edit._revision, snapshot_revision);
         };
         const fs::path profiles = root / "project/Config/BuildProfiles.json";
@@ -424,8 +424,8 @@ int wmain(int argc, wchar_t **argv)
             HiddenSource hidden(root / "project");
             Require(!fs::exists(root / "project/Assets") && !fs::exists(root / "project/Library") && !fs::exists(root / "project/Config"),
                     "source Assets/Library/Config are genuinely unavailable during isolated native loading");
-            ResourceMgr::Init();
-            ResourceMgrInitConfig runtime;
+            AssetSystem::Init();
+            AssetSystemInitConfig runtime;
             runtime._engine_root = fs::path(package_path) / "Data/Engine";
             runtime._project_root = package_path;
             runtime._project_asset_root = fs::path(package_path) / "Data/Project";
@@ -439,18 +439,18 @@ int wmain(int argc, wchar_t **argv)
             runtime._runtime_manifest_path = fs::path(package_path) / "Data/manifest.json";
             runtime._runtime_manifest = &manifest;
             runtime._runtime_manifest_data_root = fs::path(package_path) / "Data";
-            Require(ResourceMgr::Get().Initialize(runtime) == 0, "native ResourceMgr mounts only the packaged manifest in CPU-only read-only mode");
+            Require(AssetSystem::Get().Initialize(runtime) == 0, "native ResourceMgr mounts only the packaged manifest in CPU-only read-only mode");
             for (size_t index = 1u; index < names.size(); ++index)
             {
                 const String uri = "project://Widgets/" + String(names[index]) + ".alasset";
-                const auto page = ResourceMgr::Get().LoadSnapshot<WidgetAsset>(uri);
-                Require(page && page->CreateInstance() && ResourceMgr::Get().Database().Find(uri)->_guid == pages[index],
+                const auto page = AssetSystem::Get().LoadSnapshot<WidgetAsset>(uri);
+                Require(page && page->CreateInstance() && AssetSystem::Get().Database().Find(uri)->_guid == pages[index],
                         String("source-free native Widget load and clone: ") + names[index]);
             }
-            Require(ResourceMgr::Get().LoadSnapshot<InputActionAsset>("project://Input/Actions.alasset") != nullptr,
+            Require(AssetSystem::Get().LoadSnapshot<InputActionAsset>("project://Input/Actions.alasset") != nullptr,
                     "source-free native InputActionAsset load succeeds");
-            const auto loaded_script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(script_uri);
-            Require(loaded_script && ResourceMgr::Get().GetAssetDependencies(script._guid)._dependencies.size() == 5u,
+            const auto loaded_script = AssetSystem::Get().LoadSnapshot<ScriptAsset>(script_uri);
+            Require(loaded_script && AssetSystem::Get().GetAssetDependencies(script._guid)._dependencies.size() == 5u,
                     "source-free native ScriptAsset re-derives its five default resource references from packaged Lua");
             ShutdownResources();
         }

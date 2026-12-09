@@ -3,7 +3,7 @@
 
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Vfx/VfxRenderData.h"
 #include "Render/Material.h"
 #include "Render/Texture.h"
@@ -72,7 +72,7 @@ namespace Ailu::ECS
 
     void VfxSystem::Update(Register &registry, f32 delta_time)
     {
-        ResourceMgr *resources = ResourceMgr::TryGet();
+        AssetSystem *resources = AssetSystem::TryGet();
         if (resources == nullptr)
         {
             for (auto &[entity, entry]: _runtime_entries)
@@ -104,7 +104,7 @@ namespace Ailu::ECS
         return static_cast<u32>(std::min<u64>(capacity, std::numeric_limits<u32>::max()));
     }
 
-    bool VfxSystem::ResolveAsset(RuntimeEntry &entry, const VfxComponent &component, ResourceMgr &resources)
+    bool VfxSystem::ResolveAsset(RuntimeEntry &entry, const VfxComponent &component, AssetSystem &resources)
     {
         const Guid &asset_guid = component._asset_guid;
         if (asset_guid.IsEmpty())
@@ -118,7 +118,7 @@ namespace Ailu::ECS
         }
 
         auto asset = resources.Database().Find(asset_guid);
-        if (!asset || (asset->_type == VfxAsset::StaticType() && !resources.GetRef<VfxAsset>(asset_guid)))
+        if (!asset || (asset->_type == VfxAsset::StaticType() && !resources.GetHandle<VfxAsset>(asset_guid).ResolveMutableSnapshot()))
         {
             // Scene metadata can be mounted before its object/snapshot has been loaded.
             // Resolve the URI on the owning Scene thread once before obtaining the typed snapshot handle.
@@ -136,7 +136,7 @@ namespace Ailu::ECS
         }
 
         const u64 asset_revision = resources.Authoring().EditState(asset->_guid)._revision;
-        AssetHandle<VfxAsset> handle = resources.GetAssetHandle<VfxAsset>(asset_guid);
+        AssetHandle<VfxAsset> handle = resources.GetHandle<VfxAsset>(asset_guid);
         Ref<const VfxAsset> asset_snapshot = handle.Resolve();
         if (asset_snapshot == nullptr)
         {
@@ -176,7 +176,7 @@ namespace Ailu::ECS
         return true;
     }
 
-    bool VfxSystem::BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, ResourceMgr &)
+    bool VfxSystem::BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, AssetSystem &)
     {
         EVfxInstanceState previous_state = EVfxInstanceState::kStopped;
         if (entry._instance != nullptr) previous_state = entry._instance->State();
@@ -268,7 +268,7 @@ namespace Ailu::ECS
         entry._preview_renderer_filter_enabled = false;
     }
 
-    void VfxSystem::Reconcile(Register &registry, ResourceMgr &resources, f32 delta_time)
+    void VfxSystem::Reconcile(Register &registry, AssetSystem &resources, f32 delta_time)
     {
         std::unordered_set<Entity> observed_entities;
         observed_entities.reserve(registry.EntityNum());
@@ -387,7 +387,7 @@ namespace Ailu::ECS
     }
 
     void VfxSystem::ResolveRendererResources(RuntimeEntry &entry, Render::VfxCpuRenderSnapshot &snapshot,
-                                                  const VfxEffectDesc &description, ResourceMgr &resources) const
+                                                  const VfxEffectDesc &description, AssetSystem &resources) const
     {
         if (resources.IsCpuOnly()) return;
         for (auto &packet: snapshot._emitters)
@@ -407,7 +407,7 @@ namespace Ailu::ECS
                     asset = resources.Database().Find(renderer._material_guid);
                     if (asset.has_value() && asset->_type == Render::Material::StaticType())
                     {
-                        const auto handle = resources.GetAssetHandle<Render::Material>(renderer._material_guid);
+                        const auto handle = resources.GetHandle<Render::Material>(renderer._material_guid);
                         Ref<const Render::Material> material = handle.Resolve();
                         if (material == nullptr) material = resources.LoadSnapshot<Render::Material>(renderer._material_guid);
                         if (material == nullptr)
@@ -428,7 +428,7 @@ namespace Ailu::ECS
                                     entry._failed_renderer_resource_loads.insert(texture_guid);
                                     continue;
                                 }
-                                const auto texture_handle = resources.GetAssetHandle<Render::Texture2D>(texture_guid);
+                                const auto texture_handle = resources.GetHandle<Render::Texture2D>(texture_guid);
                                 Ref<const Render::Texture2D> texture = texture_handle.Resolve();
                                 if (texture == nullptr) texture = resources.LoadSnapshot<Render::Texture2D>(texture_guid);
                                 if (texture == nullptr) entry._failed_renderer_resource_loads.insert(texture_guid);
@@ -447,7 +447,7 @@ namespace Ailu::ECS
                     asset = resources.Database().Find(renderer._texture_guid);
                     if (asset.has_value() && asset->_type == Render::Texture2D::StaticType())
                     {
-                        const auto handle = resources.GetAssetHandle<Render::Texture2D>(renderer._texture_guid);
+                        const auto handle = resources.GetHandle<Render::Texture2D>(renderer._texture_guid);
                         Ref<const Render::Texture2D> texture = handle.Resolve();
                         if (texture == nullptr) texture = resources.LoadSnapshot<Render::Texture2D>(renderer._texture_guid);
                         if (texture == nullptr) entry._failed_renderer_resource_loads.insert(renderer._texture_guid);
@@ -519,7 +519,7 @@ namespace Ailu::ECS
         }
 
         const bool starts_or_restarts = action == EVfxPlaybackAction::kPlay || action == EVfxPlaybackAction::kRestart;
-        ResourceMgr *resources = starts_or_restarts ? ResourceMgr::TryGet() : nullptr;
+        AssetSystem *resources = starts_or_restarts ? AssetSystem::TryGet() : nullptr;
         if (starts_or_restarts && resources == nullptr)
         {
             error = kAssetMissing;
@@ -853,7 +853,7 @@ namespace Ailu::ECS
                 Render::BuildVfxRenderSnapshot(*entry._instance, entry._asset_snapshot->GetDescription(), entity);
         if (preview_snapshot != nullptr)
         {
-            if (ResourceMgr *resources = ResourceMgr::TryGet())
+            if (AssetSystem *resources = AssetSystem::TryGet())
             {
                 ResolveRendererResources(entry, *preview_snapshot, entry._asset_snapshot->GetDescription(), *resources);
             }
@@ -886,7 +886,7 @@ namespace Ailu::ECS
                 *found->second._instance, found->second._asset_snapshot->GetDescription(), entity);
         if (preview_snapshot != nullptr)
         {
-            if (ResourceMgr *resources = ResourceMgr::TryGet())
+            if (AssetSystem *resources = AssetSystem::TryGet())
             {
                 ResolveRendererResources(found->second, *preview_snapshot, found->second._asset_snapshot->GetDescription(), *resources);
             }
@@ -967,7 +967,7 @@ namespace Ailu::ECS
                 *found->second._instance, found->second._asset_snapshot->GetDescription(), entity);
         if (snapshot != nullptr)
         {
-            if (ResourceMgr *resources = ResourceMgr::TryGet())
+            if (AssetSystem *resources = AssetSystem::TryGet())
             {
                 ResolveRendererResources(found->second, *snapshot, found->second._asset_snapshot->GetDescription(), *resources);
             }

@@ -1,4 +1,5 @@
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
@@ -157,20 +158,20 @@ namespace
 
     void CheckResourceLookupAndSerialization()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         auto runtime_object = std::make_shared<Object>("runtime object");
         const Guid guid = Guid::Generate();
         AssetCommitEntry candidate;
         candidate._guid = guid;
         candidate._object = runtime_object;
-        const auto registration = resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad);
+        const auto registration = Ailu::AssetSystemTestAccess::Registry(resources).CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad);
         Require(registration._success, "runtime resource registration failed");
         const ObjectId object_id = runtime_object->ID();
-        Require(resources.Get<Object>(object_id) == runtime_object.get(), "ResourceMgr ObjectId lookup failed");
+        Require(resources.GetHandle<Object>(object_id).ResolveMutableSnapshot().get() == runtime_object.get(), "ResourceMgr ObjectId lookup failed");
         const ObjectId high_bit_alias = object_id ^ (ObjectId{1u} << 32u);
-        Require(resources.Get<Object>(high_bit_alias) == nullptr, "ResourceMgr lookup must distinguish high ObjectId bits");
-        resources.GetMutableAssetRegistry().Unregister(guid);
-        Require(!resources.GetRef<Object>(object_id) && runtime_object->ID() == object_id, "current unregister retains explicit consumer identity");
+        Require(resources.GetHandle<Object>(high_bit_alias).ResolveMutableSnapshot() == nullptr, "ResourceMgr lookup must distinguish high ObjectId bits");
+        Ailu::AssetSystemTestAccess::Registry(resources).Unregister(guid);
+        Require(!resources.GetHandle<Object>(object_id).ResolveMutableSnapshot() && runtime_object->ID() == object_id, "current unregister retains explicit consumer identity");
 
         const Type *object_type = Object::StaticType();
         Require(object_type != nullptr, "Object reflection type missing");

@@ -1,6 +1,6 @@
 #include "Animation/AnimationClipPreview.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/AssetPreviewMaterial.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -542,9 +542,9 @@ namespace Ailu::Editor
         if (_trajectory_cylinder == nullptr)
             _trajectory_cylinder = Render::Mesh::s_cylinder.lock();
         if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
-            _trajectory_cylinder = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cylinder.alasset");
+            _trajectory_cylinder = AssetSystem::Get().GetHandle<Render::Mesh>("Meshs/src_res/cylinder.alasset").ResolveMutableSnapshot();
         if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
-            _trajectory_cylinder = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cylinder.alasset");
+            _trajectory_cylinder = AssetSystem::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cylinder.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_trajectory_cylinder.get()))
             return;
         if (_trajectory_material == nullptr)
@@ -573,9 +573,9 @@ namespace Ailu::Editor
         if (_skeleton_sphere == nullptr)
             _skeleton_sphere = Render::Mesh::s_sphere.lock();
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = AssetSystem::Get().GetHandle<Render::Mesh>("Meshs/src_res/sphere.alasset").ResolveMutableSnapshot();
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = AssetSystem::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
             return;
         const u32 current_index = _clip != nullptr && _clip->Duration() > Math::kFloatEpsilon ?
@@ -598,9 +598,9 @@ namespace Ailu::Editor
         {
             if (sample._clip.IsEmpty())
                 continue;
-            Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
+            Ref<AnimationClip> clip = AssetSystem::Get().GetHandle<AnimationClip>(sample._clip).ResolveMutableSnapshot();
             if (clip == nullptr)
-                clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
+                clip = AssetSystem::Get().LoadSnapshot<AnimationClip>(sample._clip);
             if (clip == nullptr)
                 continue;
             _blend_space_clips.push_back(clip);
@@ -704,13 +704,13 @@ namespace Ailu::Editor
             if (_skeleton_cone == nullptr)
                 _skeleton_cone = Render::Mesh::s_cone.lock();
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-                _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
+                _skeleton_sphere = AssetSystem::Get().GetHandle<Render::Mesh>("Meshs/src_res/sphere.alasset").ResolveMutableSnapshot();
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
-                _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
+                _skeleton_cone = AssetSystem::Get().GetHandle<Render::Mesh>("Meshs/src_res/cone.alasset").ResolveMutableSnapshot();
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_sphere.get()))
-                _skeleton_sphere = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
+                _skeleton_sphere = AssetSystem::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
             if (!AssetPreviewViewport3D::IsDrawableMesh(_skeleton_cone.get()))
-                _skeleton_cone = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cone.alasset");
+                _skeleton_cone = AssetSystem::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/cone.alasset");
 
             Render::Mesh *sphere = _skeleton_sphere.get();
             Render::Mesh *cone = _skeleton_cone.get();

@@ -31,7 +31,7 @@
 #include "Audio/AudioClipDocument.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -1182,9 +1182,15 @@ Ref<AssetPreparedData> TextureAssetHandler::Prepare(const AssetPrepareContext &c
     const bool has_fingerprint = CalculateSourceFingerprint(source_path, fingerprint);
     if (has_fingerprint)
         key._source_hash = fingerprint._content_hash;
-    if (!context._force_reimport && has_fingerprint && context._derived_data_cache &&
-        context._derived_data_cache->TryLoad(context._record->_guid, key, bytes) && DeserializeTextureArtifact(bytes, key, artifact))
-        return FinishPreparedTexture(std::move(prepared), "artifact-hydration");
+    if (!context._force_reimport && has_fingerprint && context._derived_data_cache)
+    {
+        prepared->_artifact_lookup = EAssetArtifactLookupResult::kMiss;
+        if (context._derived_data_cache->TryLoad(context._record->_guid, key, bytes) && DeserializeTextureArtifact(bytes, key, artifact))
+        {
+            prepared->_artifact_lookup = EAssetArtifactLookupResult::kHit;
+            return FinishPreparedTexture(std::move(prepared), "artifact-hydration");
+        }
+    }
     TextureImporter importer;
     if (!importer.Import(source_path, document._import_setting, artifact))
     {
@@ -1585,9 +1591,15 @@ namespace
         const bool has_fingerprint = CalculateSourceFingerprint(source_path, fingerprint);
         if (has_fingerprint)
             key._source_hash = fingerprint._content_hash;
-        if (!context._force_reimport && has_fingerprint && context._derived_data_cache &&
-            context._derived_data_cache->TryLoad(context._record->_guid, key, bytes) && DeserializeMeshArtifact(bytes, key, artifact))
-            return FinishPreparedMesh(std::move(prepared), "artifact-hydration");
+        if (!context._force_reimport && has_fingerprint && context._derived_data_cache)
+        {
+            prepared->_artifact_lookup = EAssetArtifactLookupResult::kMiss;
+            if (context._derived_data_cache->TryLoad(context._record->_guid, key, bytes) && DeserializeMeshArtifact(bytes, key, artifact))
+            {
+                prepared->_artifact_lookup = EAssetArtifactLookupResult::kHit;
+                return FinishPreparedMesh(std::move(prepared), "artifact-hydration");
+            }
+        }
         const String extension = StringUtils::ToLower(PathUtils::ToUtf8(source_path.extension()));
         const auto loader = extension == ".fbx" ? std::optional<EMeshLoader>(EMeshLoader::kFbx) :
                             (extension == ".gltf" ? std::optional<EMeshLoader>(EMeshLoader::kGltf) : std::nullopt);
@@ -2151,6 +2163,7 @@ const Type *AnimationClipAssetHandler::AssetType() const
 AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
 {
     const auto load_start = std::chrono::steady_clock::now();
+    EAssetArtifactLookupResult artifact_lookup = EAssetArtifactLookupResult::kNotAttempted;
     Path sys_path = context._system_path;
     AssetDocumentHeader header;
     AnimationClipAssetDocument header_document;
@@ -2196,6 +2209,7 @@ AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     if (!context._force_reimport && has_header && has_source_fingerprint && context._derived_data_cache != nullptr)
     {
         Vector<u8> artifact_data;
+        artifact_lookup = EAssetArtifactLookupResult::kMiss;
         const auto artifact_read_start = std::chrono::steady_clock::now();
         const bool artifact_loaded = context._derived_data_cache->TryLoad(Guid(header._guid), artifact_key, artifact_data);
         const u64 artifact_read_us = ElapsedMicroseconds(artifact_read_start);
@@ -2208,8 +2222,10 @@ AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
             const u64 runtime_create_us = ElapsedMicroseconds(runtime_create_start);
             if (loaded_clip != nullptr)
             {
+                artifact_lookup = EAssetArtifactLookupResult::kHit;
                 result._artifact_key = artifact_key;
                 result._object = loaded_clip;
+                result._artifact_lookup = artifact_lookup;
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip artifact cache hit: {} (read {} us, build {} us)",
                                  PathUtils::ToUtf8(sys_path), artifact_read_us, runtime_create_us);
                 return result;
@@ -2222,9 +2238,12 @@ AssetLoadResult AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     const auto json_load_start = std::chrono::steady_clock::now();
     if (!LoadAssetDocument(context, doc))
     {
-        return {._error = "Animation document could not be read"};
+        result._error = "Animation document could not be read";
+        result._artifact_lookup = artifact_lookup;
+        return result;
     }
     result = BeginAssetLoad(context, doc._header);
+    result._artifact_lookup = artifact_lookup;
     if (!result._error.empty())
     {
         return result;

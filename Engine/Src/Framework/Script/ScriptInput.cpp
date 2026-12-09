@@ -3,7 +3,7 @@
 
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Input/InputActionAsset.h"
 #include "Input/InputAction.h"
 
@@ -71,7 +71,7 @@ namespace Ailu
     {
         auto *application = Application::Instance();
         if (application == nullptr || application->GetInputSystemPtr() == nullptr || asset_path.empty()) return false;
-        Ref<InputActionAsset> input_asset = ResourceMgr::Get().LoadSnapshot<InputActionAsset>(asset_path);
+        Ref<InputActionAsset> input_asset = AssetSystem::Get().LoadSnapshot<InputActionAsset>(asset_path);
         if (!input_asset)
         {
             LOG_ERROR("Lua input: failed to load InputActionAsset '{}'", asset_path);
@@ -89,7 +89,7 @@ namespace Ailu
             LOG_ERROR("Lua input: expected a registered InputAction reference");
             return false;
         }
-        return LoadActionAsset(ResourceMgr::Get().GuidToAssetPath(asset._guid));
+        return LoadActionAsset(AssetSystem::Get().GuidToAssetPath(asset._guid));
     }
     bool ScriptInput::PushContext(const String &context_name) const
     {

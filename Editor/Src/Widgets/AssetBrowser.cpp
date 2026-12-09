@@ -18,7 +18,7 @@
 #include "Editors/ProjectSettingsEditor.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Platform/Platform.h"
 #include "Objects/JsonArchive.h"
@@ -181,11 +181,11 @@ namespace Ailu
 
             bool PlayAudioClipAsset(Guid asset)
             {
-                if (!ResourceMgr::Get().Database().Find(asset) || ResourceMgr::Get().Database().Find(asset)->_type != StaticClass<AudioClip>())
+                if (!AssetSystem::Get().Database().Find(asset) || AssetSystem::Get().Database().Find(asset)->_type != StaticClass<AudioClip>())
                 {
                     return false;
                 }
-                if (!ResourceMgr::Get().LoadSnapshot<AudioClip>(asset))
+                if (!AssetSystem::Get().LoadSnapshot<AudioClip>(asset))
                     return false;
 
                 if (s_audio_preview_handle.IsValid())
@@ -310,7 +310,7 @@ namespace Ailu
                 _sv->GetSlot()->Size({new_size.x, new_size.y - TitleContentOffset()});
             };
             auto roots = _content.GetRoots();
-            _current_path = roots.empty() ? fs::path(ResourceMgr::Get().EngineResRootPath()) : roots.front()._sys_path;
+            _current_path = roots.empty() ? fs::path(AssetSystem::Get().EngineResRootPath()) : roots.front()._sys_path;
             _navigation_bar = MakeRef<UI::HorizontalBox>();
             auto *header = static_cast<UI::HorizontalBox *>(_right->AddChild(_navigation_bar));
             header->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
@@ -378,9 +378,9 @@ namespace Ailu
                 {
                     for (const auto &selected_entry: _selected_entries)
                     {
-                        if (const auto record = ResourceMgr::Get().Database().Find(selected_entry._asset))
+                        if (const auto record = AssetSystem::Get().Database().Find(selected_entry._asset))
                         {
-                            selected_asset_directory = fs::path(ResourceMgr::GetResSysPath(record->_uri)).parent_path();
+                            selected_asset_directory = fs::path(AssetSystem::GetResSysPath(record->_uri)).parent_path();
                             break;
                         }
                     }
@@ -549,7 +549,7 @@ namespace Ailu
             if (!_content.FindRoot(target_path).has_value())
             {
                 auto roots = _content.GetRoots();
-                target_path = roots.empty() ? fs::path(ResourceMgr::Get().EngineResRootPath()) : roots.front()._sys_path;
+                target_path = roots.empty() ? fs::path(AssetSystem::Get().EngineResRootPath()) : roots.front()._sys_path;
             }
 
             _current_path = target_path;
@@ -680,11 +680,11 @@ namespace Ailu
 
         void AssetBrowser::CreateFolderWidget(const AssetBrowserEntry &entry)
         {
-            static auto s_folder_icon =
-                    ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineIconPath + "folder.alasset");
+            const auto folder_icon =
+                    AssetSystem::Get().GetHandle<Texture2D>(EnginePath::kEngineIconPath + "folder.alasset").ResolveMutableSnapshot();
             auto [vb, icon, text] = CreateEntryWidgetRoot(entry._display_name);
             icon->Name(entry._display_name);
-            icon->SetTexture(s_folder_icon);
+            icon->SetTexture(folder_icon.get());
             if (!_is_list_view) static_cast<AssetTileImage *>(icon)->_folder = true;
             const fs::path item_path = entry._sys_path;
             const WString folder_sys_path = item_path.wstring();
@@ -750,14 +750,14 @@ namespace Ailu
             const fs::path asset_sys_path = entry._sys_path;
             auto [vb, icon, text] = CreateEntryWidgetRoot(display_name);
             const u32 entry_index = static_cast<u32>(&entry - _visible_entries.data());
-            const Ref<Object> object = ResourceMgr::Get().GetRef<Object>(guid);
+            const Ref<Object> object = AssetSystem::Get().GetHandle<Object>(guid).ResolveMutableSnapshot();
             Color tint = object ? Colors::kWhite : Colors::kGray;
             icon->Name(record._name);
             icon->_tint_color = tint;
             vb->OnMouseDown() += [this, guid, asset_sys_path, entry_index, item_root = vb.get(), item_text = text](UI::UIEvent &e)
             {
                 Guid asset = guid;
-                if (!ResourceMgr::Get().Database().Find(asset))
+                if (!AssetSystem::Get().Database().Find(asset))
                 {
                     return;
                 }
@@ -813,7 +813,7 @@ namespace Ailu
                         return;
                     }
                     Guid asset = guid;
-                    if (!ResourceMgr::Get().Database().Find(asset))
+                    if (!AssetSystem::Get().Database().Find(asset))
                     {
                         return;
                     }
@@ -846,7 +846,7 @@ namespace Ailu
 
             auto [root, icon, text] = CreateEntryWidgetRoot(entry._display_name, true);
             const u32 entry_index = static_cast<u32>(&entry - _visible_entries.data());
-            const Ref<Object> sub_asset_object = ResourceMgr::Get().GetRef<Object>(entry._sub_asset_guid);
+            const Ref<Object> sub_asset_object = AssetSystem::Get().GetHandle<Object>(entry._sub_asset_guid).ResolveMutableSnapshot();
             const Type *sub_asset_type = sub_asset_object != nullptr ? sub_asset_object->GetType() : entry._sub_asset_type;
             icon->Name(entry._display_name);
             icon->_tint_color = Colors::kWhite;
@@ -890,8 +890,8 @@ namespace Ailu
 
         void AssetBrowser::SelectAsset(Guid asset, u32 index, UI::UIElement *root, UI::Text *text, bool preserve_modifiers)
         {
-            if (ResourceMgr::Get().Database().Find(asset))
-                SelectEntry(fs::path(ResourceMgr::GetResSysPath(ResourceMgr::Get().Database().Find(asset)->_uri)), asset, index, root, text,
+            if (AssetSystem::Get().Database().Find(asset))
+                SelectEntry(fs::path(AssetSystem::GetResSysPath(AssetSystem::Get().Database().Find(asset)->_uri)), asset, index, root, text,
                             Guid::EmptyGuid(), preserve_modifiers);
         }
 
@@ -1152,7 +1152,7 @@ namespace Ailu
 
             const SelectedEntry &first = _selected_entries.front();
             String path;
-            if (const auto record = ResourceMgr::Get().Database().Find(first._asset))
+            if (const auto record = AssetSystem::Get().Database().Find(first._asset))
                 path = FormatLogicalAssetPath(record->_uri);
             else
                 path = _content.GetAssetDirectory(first._path);
@@ -1166,7 +1166,7 @@ namespace Ailu
             Vector<Guid> assets;
             for (const auto &entry: _selected_entries)
             {
-                if (ResourceMgr::Get().Database().Find(entry._asset) && std::find(assets.begin(), assets.end(), entry._asset) == assets.end())
+                if (AssetSystem::Get().Database().Find(entry._asset) && std::find(assets.begin(), assets.end(), entry._asset) == assets.end())
                     assets.push_back(entry._asset);
             }
             return assets;
@@ -1194,16 +1194,16 @@ namespace Ailu
         bool AssetBrowser::CanAcceptAssetDrag(const UI::DragPayload &payload) const
         {
             const Vector<Guid> assets = GetDraggedAssets(payload);
-            return !assets.empty() && std::all_of(assets.begin(), assets.end(), [](Guid asset) { return ResourceMgr::Get().Database().Find(asset).has_value(); });
+            return !assets.empty() && std::all_of(assets.begin(), assets.end(), [](Guid asset) { return AssetSystem::Get().Database().Find(asset).has_value(); });
         }
 
         void AssetBrowser::ShowAssetTransferDialog(const UI::DragPayload &payload, const fs::path &target_directory, Vector2f popup_pos)
         {
             const Vector<Guid> assets = GetDraggedAssets(payload);
-            if (assets.empty() || !fs::is_directory(target_directory) || !ResourceMgr::Get().Database().Find(assets.front()))
+            if (assets.empty() || !fs::is_directory(target_directory) || !AssetSystem::Get().Database().Find(assets.front()))
                 return;
 
-            const String operation_text = assets.size() == 1u ? ResourceMgr::Get().Database().Find(assets.front())->_name : std::format("{} assets", assets.size());
+            const String operation_text = assets.size() == 1u ? AssetSystem::Get().Database().Find(assets.front())->_name : std::format("{} assets", assets.size());
             EditorPopup::ShowDialogAt(popup_pos, "AssetTransferPrompt", "Move or Copy Asset", {300.0f, 128.0f},
                                       [operation_text](UI::VerticalBox *content, UI::Text *)
                                       {
@@ -1235,14 +1235,14 @@ namespace Ailu
         void AssetBrowser::BeginAssetDrag(Guid asset, const String &display_name)
         {
             _asset_drag_data._assets = GetSelectedAssets();
-            if (_asset_drag_data._assets.empty() && ResourceMgr::Get().Database().Find(asset))
+            if (_asset_drag_data._assets.empty() && AssetSystem::Get().Database().Find(asset))
                 _asset_drag_data._assets.push_back(asset);
             if (_asset_drag_data._assets.empty())
                 return;
             UI::DragPayload payload{UI::EDragType::kFile, &_asset_drag_data};
             if (_asset_drag_data._assets.size() == 1u)
             {
-                const auto record = ResourceMgr::Get().Database().Find(_asset_drag_data._assets.front());
+                const auto record = AssetSystem::Get().Database().Find(_asset_drag_data._assets.front());
                 if (!record)
                     return;
                 payload._asset_guid = record->_guid;
@@ -1569,7 +1569,7 @@ namespace Ailu
 
         void AssetBrowser::OpenAsset(Guid asset)
         {
-            if (!ResourceMgr::Get().Database().Find(asset))
+            if (!AssetSystem::Get().Database().Find(asset))
                 return;
             if (AssetEditorRegistry::Get().Open(asset))
                 _content_dirty = true;
@@ -1643,12 +1643,12 @@ namespace Ailu
         void AssetBrowser::ShowDeleteSelectionConfirm(Vector2f popup_pos, Guid fallback_asset)
         {
             Vector<Guid> assets = GetSelectedAssets();
-            if (assets.empty() && ResourceMgr::Get().Database().Find(fallback_asset))
+            if (assets.empty() && AssetSystem::Get().Database().Find(fallback_asset))
                 assets.push_back(fallback_asset);
             if (assets.empty())
                 return;
 
-            const String message = assets.size() == 1u ? std::format("Delete asset \"{}\"?", ResourceMgr::Get().Database().Find(assets.front())->_name) :
+            const String message = assets.size() == 1u ? std::format("Delete asset \"{}\"?", AssetSystem::Get().Database().Find(assets.front())->_name) :
                                                          std::format("Delete {} selected assets?", assets.size());
             EditorPopup::ShowConfirmAt(popup_pos, message, [this, assets]()
             {
@@ -1702,11 +1702,11 @@ namespace Ailu
         void AssetBrowser::ShowAssetContextMenu(Guid asset, const fs::path &asset_sys_path, Vector2f popup_pos,
                                                 UI::UIElement *item_root, UI::Text *item_text)
         {
-            if (!ResourceMgr::Get().Database().Find(asset))
+            if (!AssetSystem::Get().Database().Find(asset))
                 return;
 
             Vector<PopupMenuAction> actions;
-            if (AssetEditorRegistry::Get().CanOpen(ResourceMgr::Get().Database().Find(asset)->_type))
+            if (AssetEditorRegistry::Get().CanOpen(AssetSystem::Get().Database().Find(asset)->_type))
             {
                 actions.push_back({"Open", [this, asset]() { OpenAsset(asset); }});
             }
@@ -1714,7 +1714,7 @@ namespace Ailu
             {
                 OpenInFileExplorer(asset_sys_path, true);
             }});
-            if (ResourceMgr::Get().Database().Find(asset)->_type == StaticClass<AudioClip>())
+            if (AssetSystem::Get().Database().Find(asset)->_type == StaticClass<AudioClip>())
             {
                 actions.push_back({"Play Audio", [asset]() { PlayAudioClipAsset(asset); }});
                 actions.push_back({"Stop Audio", []() { StopAudioPreview(); }});
@@ -1822,10 +1822,10 @@ namespace Ailu
 
         void AssetBrowser::BeginAssetRename(Guid asset, UI::UIElement *item_root, UI::Text *item_text)
         {
-            if (!ResourceMgr::Get().Database().Find(asset) || item_root == nullptr || item_text == nullptr)
+            if (!AssetSystem::Get().Database().Find(asset) || item_root == nullptr || item_text == nullptr)
                 return;
 
-            const String asset_name = ResourceMgr::Get().Database().Find(asset)->_name;
+            const String asset_name = AssetSystem::Get().Database().Find(asset)->_name;
             EditorPopup::BeginInlineTextInput(item_root, item_text, asset_name,
                                               [this, asset](const String &input) -> std::optional<String>
                                               {

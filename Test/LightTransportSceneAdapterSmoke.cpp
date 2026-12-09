@@ -1,6 +1,6 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
 #include "Render/Material.h"
@@ -128,7 +128,7 @@ namespace
 
     void TestRealSceneSnapshot(const std::filesystem::path &artifact_root)
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Scene scene("LightTransportSceneAdapterSmoke", false);
         auto shader = MakeRef<FixtureStandardShader>();
         auto material = MakeFixtureMaterial(shader);
@@ -221,7 +221,7 @@ namespace
 
     void TestUnsupportedProfiles()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         auto shader = MakeRef<FixtureStandardShader>();
         auto mesh = MakeTriangleMesh();
         {

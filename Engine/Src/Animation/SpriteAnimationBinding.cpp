@@ -1,6 +1,6 @@
 #include "Animation/SpriteAnimationBinding.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Component.h"
 
@@ -83,7 +83,7 @@ namespace Ailu
             if (binding._sprite_id == sprite_id)
                 return binding._sprite;
 
-        auto sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_id);
+        auto sprite = AssetSystem::Get().LoadSnapshot<Render::Sprite>(sprite_id);
         _sprites.push_back(SpriteBinding{sprite_id, sprite});
         return sprite;
     }

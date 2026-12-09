@@ -7,7 +7,7 @@
 #include "Render/StaticDiffuseProbeData.h"
 #include "Render/Texture.h"
 #include "Physics/2D/Physics2DComponents.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 
 namespace Ailu::Editor
 {
@@ -180,17 +180,17 @@ namespace Ailu::Editor
         {
             using T = ECS::SpriteRendererComponent;
             auto sprite = MakeInspectorField<T>("_sprite_guid", "Sprite", [](T &c)
-                { return c._sprite_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c.SpriteSnapshot().get()) : c._sprite_guid; },
+                { return c._sprite_guid.IsEmpty() ? AssetSystem::Get().GetAssetGuid(c.SpriteSnapshot().get()) : c._sprite_guid; },
                 [](T &c, Guid guid) {
-                    auto resource = guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Render::Sprite>(guid);
+                    auto resource = guid.IsEmpty() ? nullptr : AssetSystem::Get().LoadSnapshot<Render::Sprite>(guid);
                     c.SetSprite(guid, resource); });
             sprite._asset_type = Render::Sprite::StaticType();
             fields.push_back(std::move(sprite));
             auto material = MakeInspectorField<T>("_material_guid", "Material", [](T &c)
-                { return c._material_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(c.MaterialSnapshot().get()) :
+                { return c._material_guid.IsEmpty() ? AssetSystem::Get().GetAssetGuid(c.MaterialSnapshot().get()) :
                     c._material_guid; },
                 [](T &c, Guid guid) {
-                    c.SetMaterial(guid, guid.IsEmpty() ? nullptr : ResourceMgr::Get().LoadSnapshot<Render::Material>(guid)); });
+                    c.SetMaterial(guid, guid.IsEmpty() ? nullptr : AssetSystem::Get().LoadSnapshot<Render::Material>(guid)); });
             material._asset_type = Render::Material::StaticType();
             fields.push_back(std::move(material));
             FIELD("Color", _color);

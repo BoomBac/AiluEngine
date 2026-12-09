@@ -1,5 +1,5 @@
 #include "Src/Assets/AssetDocumentHelpers.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
 #include "Animation/Clip.h"
@@ -81,7 +81,7 @@ namespace Ailu
 	using namespace SceneManagement;
 	namespace
 	{
-		ResourceMgr *g_pResourceMgr = nullptr;
+		AssetSystem *s_asset_system = nullptr;
 
         const String kEmptyAssetPath;
 
@@ -190,55 +190,55 @@ namespace Ailu
 		}
 	}// namespace
 
-        ResourceMgr::ResourceMgr() : _editor(*this), _loader(std::make_unique<AssetLoader>(*this))
+        AssetSystem::AssetSystem() : _editor(*this), _loader(std::make_unique<AssetLoader>(*this))
         {
-                AL_ASSERT_MSG(g_pResourceMgr == nullptr, "ResourceMgr already init!");
+                AL_ASSERT_MSG(s_asset_system == nullptr, "ResourceMgr already init!");
                 Type::GetAllTypes();
-                g_pResourceMgr = this;
+                s_asset_system = this;
         }
 
-        ResourceMgr::~ResourceMgr()
+        AssetSystem::~AssetSystem()
         {
                 _loader->BeginShutdown();
                 _loader->Drain();
                 _loader.reset();
-                if (g_pResourceMgr == this)
+                if (s_asset_system == this)
                 {
                         AssetReferenceRuntime::SetHandleResolver({});
                 AssetReferenceRuntime::SetBindingResolver({});
-                        g_pResourceMgr = nullptr;
+                        s_asset_system = nullptr;
                 }
         }
 
-        void ResourceMgr::Init()
+        void AssetSystem::Init()
         {
-                AL_ASSERT_MSG(g_pResourceMgr == nullptr, "ResourceMgr already init!");
-                g_pResourceMgr = AL_NEW_TAG(EMemoryTag::kResource, ResourceMgr);
+                AL_ASSERT_MSG(s_asset_system == nullptr, "ResourceMgr already init!");
+                s_asset_system = AL_NEW_TAG(EMemoryTag::kResource, AssetSystem);
         }
 
-        void ResourceMgr::Shutdown()
+        void AssetSystem::Shutdown()
         {
                 s_fbx_source_import_cache.clear();
                 AssetReferenceRuntime::SetHandleResolver({});
                 AssetReferenceRuntime::SetBindingResolver({});
-                AL_DELETE(g_pResourceMgr);
+                AL_DELETE(s_asset_system);
 	}
 
-	ResourceMgr &ResourceMgr::Get()
+	AssetSystem &AssetSystem::Get()
 	{
-		return *g_pResourceMgr;
+		return *s_asset_system;
 	}
-	ResourceMgr *ResourceMgr::TryGet()
+	AssetSystem *AssetSystem::TryGet()
 	{
-		return g_pResourceMgr;
+		return s_asset_system;
 	}
 
-    Path ResourceMgr::GetResSysPath(const String &source)
+    Path AssetSystem::GetResSysPath(const String &source)
     {
         return Get()._storage.ResolvePath(source);
     }
 
-    Path ResourceMgr::GetResSysPath(EAssetDomain domain, const String &relative_path)
+    Path AssetSystem::GetResSysPath(EAssetDomain domain, const String &relative_path)
     {
         if (domain == EAssetDomain::kRuntime)
         {
@@ -247,12 +247,12 @@ namespace Ailu
         return GetResSysPath(kPathScheme[static_cast<size_t>(domain)] + relative_path);
     }
 
-    String ResourceMgr::GetAssetUri(const Path &path)
+    String AssetSystem::GetAssetUri(const Path &path)
     {
         return Get()._storage.GetUri(path);
     }
 
-    String ResourceMgr::NormalizeAssetPath(const String &asset_path, EAssetDomain default_domain)
+    String AssetSystem::NormalizeAssetPath(const String &asset_path, EAssetDomain default_domain)
     {
         if (asset_path.empty())
         {
@@ -268,26 +268,26 @@ namespace Ailu
         return AssetStorage::NormalizeUri(path, normalized, default_domain) ? normalized : String{};
     }
 
-    EAssetDomain ResourceMgr::GetAssetPathDomain(const String &asset_path, EAssetDomain default_domain)
+    EAssetDomain AssetSystem::GetAssetPathDomain(const String &asset_path, EAssetDomain default_domain)
     {
         return AssetStorage::GetDomain(asset_path, default_domain);
     }
 
-    bool ResourceMgr::TryNormalizeAssetUri(StringView input, String &out_uri, EAssetDomain default_domain)
+    bool AssetSystem::TryNormalizeAssetUri(StringView input, String &out_uri, EAssetDomain default_domain)
     {
         return AssetStorage::NormalizeUri(input, out_uri, default_domain);
     }
 
-    bool ResourceMgr::TryResolveAssetUri(StringView input, Path &out_path, EAssetDomain default_domain)
+    bool AssetSystem::TryResolveAssetUri(StringView input, Path &out_path, EAssetDomain default_domain)
     {
         return Get()._storage.Resolve(input, out_path, default_domain);
     }
 
 
 
-	int ResourceMgr::Initialize(bool cpu_only)
+	int AssetSystem::Initialize(bool cpu_only)
 	{
-		ResourceMgrInitConfig config;
+		AssetSystemInitConfig config;
 		config._engine_root = Path(Application::GetAiluRoot()) / "Engine/Res";
 		config._editor_root = Path(Application::GetAiluRoot()) / "Editor/Res";
 		config._cpu_only = cpu_only;
@@ -307,7 +307,7 @@ namespace Ailu
 		return Initialize(config);
 	}
 
-	int ResourceMgr::Initialize(const ResourceMgrInitConfig &config)
+	int AssetSystem::Initialize(const AssetSystemInitConfig &config)
 	{
 		TimerBlock b("-----------------------------------------------------------ResourceMgr::Initialize");
 		TimeMgr initialize_stage_timer;
@@ -334,7 +334,7 @@ namespace Ailu
         });
         AssetReferenceRuntime::SetHandleResolver([](const Guid &guid)
         {
-            return ResourceMgr::Get().GetAssetHandle<Object>(guid);
+            return AssetSystem::Get().GetHandle<Object>(guid);
         });
 		FileManager::SetCurPath(_storage.Root(EAssetDomain::kEngine));
 		if (!_storage.ManifestPath().empty())
@@ -403,7 +403,7 @@ namespace Ailu
         return 0;
     }
 
-        int ResourceMgr::MountProject(const ResourceMgrProjectMountConfig &config)
+        int AssetSystem::MountProject(const AssetSystemProjectMountConfig &config)
         {
                 if (_is_shutting_down)
                 {
@@ -439,7 +439,7 @@ namespace Ailu
                 return 0;
         }
 
-    void ResourceMgr::UnmountProject(const Path &fallback_cache_root)
+    void AssetSystem::UnmountProject(const Path &fallback_cache_root)
     {
         RequireOwner();
         if (_is_notifying || _is_committing)
@@ -463,7 +463,7 @@ namespace Ailu
         _read_only = false;
     }
 
-    void ResourceMgr::Finalize()
+    void AssetSystem::Finalize()
     {
         RequireOwner();
         if (!_project_mounted || _read_only)
@@ -481,7 +481,7 @@ namespace Ailu
         }
     }
 
-    void ResourceMgr::BeginShutdown()
+    void AssetSystem::BeginShutdown()
     {
         RequireOwner();
         _is_shutting_down = true;
@@ -492,12 +492,12 @@ namespace Ailu
             _sync_tasks.pop();
     }
 
-        void ResourceMgr::Drain()
+        void AssetSystem::Drain()
         {
                 _loader->Drain();
         }
 
-    void ResourceMgr::ReleaseRuntimeResources()
+    void AssetSystem::ReleaseRuntimeResources()
     {
         RequireOwner();
         BeginShutdown();
@@ -517,12 +517,12 @@ namespace Ailu
         s_fbx_source_import_cache.clear();
     }
 
-        bool ResourceMgr::HasMountedDomain(EAssetDomain domain) const
+        bool AssetSystem::HasMountedDomain(EAssetDomain domain) const
         {
                 return _storage.FindMount(domain) != nullptr;
         }
 
-	void ResourceMgr::Tick(f32 delta_time)
+	void AssetSystem::Tick(f32 delta_time)
 	{
         if (!_database.IsOwnerThread())
         {
@@ -582,13 +582,15 @@ namespace Ailu
         TrimResidency(false);
 	}
 
-    void ResourceMgr::CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error)
+    void AssetSystem::CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error,
+                                              Vector<AssetDependencyOrigin> origins)
     {
         RequireOwner();
         auto record = _database.Find(guid);
         if (!record)
             return;
         record->_dependencies = std::move(dependencies);
+        record->_dependency_origins = std::move(origins);
         record->_dependency_state = state;
         record->_dependency_error = std::move(error);
         if (!_database.Validate(*record, true))
@@ -649,11 +651,11 @@ namespace Ailu
         }
     }
 
-    AssetDependencyQuery ResourceMgr::GetAssetDependencies(const Guid &guid)
+    AssetDependencyQuery AssetSystem::GetAssetDependencies(const Guid &guid)
     {
         const auto record = _database.Find(guid);
         if (!record)
-            return {EAssetDependencyState::kError, {}, "Asset GUID is not registered"};
+            return {EAssetDependencyState::kError, {}, {}, "Asset GUID is not registered"};
         const auto known = _database.GetDependencies(record->_guid);
         if (known._state != EAssetDependencyState::kUnknown || record->_sub_asset)
             return known;
@@ -671,10 +673,14 @@ namespace Ailu
         // Metadata discovery never constructs payloads. Script source declarations remain authoritative after load/reload;
         // an unloaded Script query retains explicit build edges until source preparation has validated its declarations.
         std::map<Guid, EAssetDependencyType> merged;
+        Vector<AssetDependencyOrigin> origins;
         for (const auto &reference : extracted._references)
         {
             const auto target = reference._guid.IsEmpty() ? _database.Find(reference._uri) : _database.Find(reference._guid);
             const auto identity = target ? target->_guid : reference._guid;
+            if (identity.IsEmpty() && reference._uri.empty())
+                continue;
+            origins.push_back({identity, reference._uri, reference._dependency_type, reference._origin_field});
             if (identity.IsEmpty())
                 continue;
             const auto found = merged.find(identity);
@@ -687,18 +693,18 @@ namespace Ailu
         for (const auto &[identity, type] : merged)
             dependencies.emplace_back(identity, type);
         CommitAssetDependencies(record->_guid, std::move(dependencies), record->_type == ScriptAsset::StaticType() ?
-                                EAssetDependencyState::kUnknown : EAssetDependencyState::kComplete);
+                                EAssetDependencyState::kUnknown : EAssetDependencyState::kComplete, {}, std::move(origins));
         return _database.GetDependencies(record->_guid);
     }
 
 
 
-    bool ResourceMgr::ReloadAsset(const Guid &guid)
+    bool AssetSystem::ReloadAsset(const Guid &guid)
     {
         return Reload(guid, EAssetUpdateReason::kSourceChanged, false);
     }
 
-    bool ResourceMgr::Reload(const Guid &guid, EAssetUpdateReason reason, bool force_reimport)
+    bool AssetSystem::Reload(const Guid &guid, EAssetUpdateReason reason, bool force_reimport)
     {
         RequireOwner();
         const auto record = _database.Find(guid);
@@ -715,14 +721,9 @@ namespace Ailu
         return status._state == EAssetRequestState::kReady;
     }
 
-    bool ResourceMgr::ReimportAsset(const Guid &guid)
-    {
-        return Reload(guid, EAssetUpdateReason::kManualReimport, true);
-    }
 
 
-
-    void ResourceMgr::MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason)
+    void AssetSystem::MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason)
     {
         RequireOwner();
         const auto record = _database.Find(guid);
@@ -736,12 +737,12 @@ namespace Ailu
 
 
 
-	void ResourceMgr::SetFileWatchService(FileWatchService *service)
+	void AssetSystem::SetFileWatchService(FileWatchService *service)
 	{
 		s_p_file_watch_service = service;
 	}
 
-	FileWatchService *ResourceMgr::GetFileWatchService()
+	FileWatchService *AssetSystem::GetFileWatchService()
 	{
 		return s_p_file_watch_service;
 	}
@@ -752,12 +753,12 @@ namespace Ailu
 
 
 
-    bool ResourceMgr::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
+    bool AssetSystem::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
     {
         return _storage.FindCookedPayload(guid, out_payload);
     }
 
-    Ref<Shader> ResourceMgr::LoadExternalShader(const Path &asset_path)
+    Ref<Shader> AssetSystem::LoadExternalShader(const Path &asset_path)
 	{
 		auto sys_path = asset_path;
 		//auto s_setting = dynamic_cast<const ShaderImportSetting *>(setting);
@@ -765,7 +766,7 @@ namespace Ailu
 		return s;
 	}
 
-	Ref<ComputeShader> ResourceMgr::LoadExternalComputeShader(const Path &asset_path)
+	Ref<ComputeShader> AssetSystem::LoadExternalComputeShader(const Path &asset_path)
 	{
 		auto sys_path = asset_path;
 		//auto s_setting = dynamic_cast<const ShaderImportSetting *>(setting);
@@ -774,7 +775,7 @@ namespace Ailu
 
 	//TODO:移除
 	std::mutex g_mesh_load_mutex;
-	List<Ref<Mesh>> ResourceMgr::LoadExternalMesh(const Path &asset_path, const MeshImportSetting &setting,
+	List<Ref<Mesh>> AssetSystem::LoadExternalMesh(const Path &asset_path, const MeshImportSetting &setting,
 		List<Ref<AnimationClip>> &clips, Ref<SkeletonAsset> *out_skeleton_asset)
 	{
 		std::unique_lock<std::mutex> lock(g_mesh_load_mutex);
@@ -883,7 +884,7 @@ namespace Ailu
 		Ref<SkeletonAsset> skeleton_asset = source_skeleton_asset;
 		if (!setting._skeleton.IsEmpty() && skeleton_asset != nullptr)
 		{
-			Ref<SkeletonAsset> target_skeleton = GetRef<SkeletonAsset>(setting._skeleton);
+			Ref<SkeletonAsset> target_skeleton = GetHandle<SkeletonAsset>(setting._skeleton).ResolveMutableSnapshot();
 			if (target_skeleton == nullptr)
 				target_skeleton = LoadSnapshot<SkeletonAsset>(setting._skeleton);
 			if (target_skeleton == nullptr)
@@ -947,7 +948,7 @@ namespace Ailu
 		return mesh_list;
 	}
 
-    Ref<Texture2D> ResourceMgr::LoadExternalTexture(const Path &asset_path, const ImportSetting &settings)
+    Ref<Texture2D> AssetSystem::LoadExternalTexture(const Path &asset_path, const ImportSetting &settings)
     {
         const auto *texture_settings = dynamic_cast<const TextureImportSetting *>(&settings);
         if (texture_settings == nullptr)
@@ -972,19 +973,19 @@ namespace Ailu
                  texture_load_timer.GetElapsedSinceLastLocalMark());
         return texture;
     }
-    AssetLoadTicket ResourceMgr::RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
+    AssetLoadTicket AssetSystem::RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
     {
         RequireOwner();
         return _loader->Request(guid, type, options, std::move(callback));
     }
-    AssetLoadTicket ResourceMgr::RequestLoad(const String &input, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
+    AssetLoadTicket AssetSystem::RequestLoad(const String &input, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
     {
         RequireOwner();
         String error;
         const auto record = ResolveLoadRecord(input, type, error);
         return record ? _loader->Request(record->_guid, type, options, std::move(callback)) : _loader->Reject({}, error, std::move(callback));
     }
-    std::optional<AssetRecord> ResourceMgr::ResolveLoadRecord(const String &input, const Type *type, String &error)
+    std::optional<AssetRecord> AssetSystem::ResolveLoadRecord(const String &input, const Type *type, String &error)
     {
         RequireOwner();
         const auto uri = NormalizeAssetPath(input);
@@ -1010,7 +1011,7 @@ namespace Ailu
         }
         return _database.Find(record._guid);
     }
-    AssetLoadTicket ResourceMgr::RequestReload(const Guid &guid, bool force_reimport, EAssetUpdateReason reason)
+    AssetLoadTicket AssetSystem::RequestReload(const Guid &guid, bool force_reimport, EAssetUpdateReason reason)
     {
         RequireOwner();
         const auto record = _database.Find(guid);
@@ -1018,18 +1019,18 @@ namespace Ailu
             return _loader->Reject(guid, "Reload conflicts with unsaved asset edits");
         return record ? _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason) : _loader->Reject(guid, "Asset is not registered");
     }
-    AssetLoadStatus ResourceMgr::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _loader->Query(ticket); }
-    void ResourceMgr::CancelLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Cancel(ticket); }
-    AssetLoadStatus ResourceMgr::WaitLoad(AssetLoadTicket ticket)
+    AssetLoadStatus AssetSystem::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _loader->Query(ticket); }
+    void AssetSystem::CancelLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Cancel(ticket); }
+    AssetLoadStatus AssetSystem::WaitLoad(AssetLoadTicket ticket)
     {
         RequireOwner();
         return _loader->Wait(ticket);
     }
-    void ResourceMgr::ReleaseLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Release(ticket); }
-    void ResourceMgr::SetLoadBudget(AssetLoadBudget budget) { RequireOwner(); _loader->SetBudget(budget); }
-    AssetLoadDiagnostics ResourceMgr::LoadDiagnostics() const { RequireOwner(); return _loader->Diagnostics(); }
+    void AssetSystem::ReleaseLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Release(ticket); }
+    void AssetSystem::SetLoadBudget(AssetLoadBudget budget) { RequireOwner(); _loader->SetBudget(budget); }
+    AssetLoadDiagnostics AssetSystem::LoadDiagnostics() const { RequireOwner(); return _loader->Diagnostics(); }
 
-    Ref<Object> ResourceMgr::Load(const String &input, const ImportSetting *setting, const Type *type)
+    Ref<Object> AssetSystem::Load(const String &input, const ImportSetting *setting, const Type *type)
     {
         RequireOwner();
         if (_is_shutting_down)
@@ -1041,7 +1042,7 @@ namespace Ailu
         if (record && !IsTypeCompatible(type, record->_type))
             return nullptr;
         if (record && (!setting || !setting->_is_reimport))
-            if (auto current = GetRef<Object>(record->_guid))
+            if (auto current = GetHandle<Object>(record->_guid).ResolveMutableSnapshot())
                 return current;
         if (_is_notifying)
         {
@@ -1060,13 +1061,13 @@ namespace Ailu
             LOG_ERROR("Asset load failed: {}: {}", uri, status._error);
         return status._object;
     }
-    Ref<Object> ResourceMgr::LoadSubAsset(const Guid &guid, const Type *type)
+    Ref<Object> AssetSystem::LoadSubAsset(const Guid &guid, const Type *type)
     {
         RequireOwner();
         const auto record = _database.Find(guid);
         if (!record || !record->_sub_asset || !IsTypeCompatible(type, record->_type))
             return nullptr;
-        if (auto current = GetRef<Object>(record->_guid))
+        if (auto current = GetHandle<Object>(record->_guid).ResolveMutableSnapshot())
             return current;
         if (_is_notifying)
         {
@@ -1080,18 +1081,18 @@ namespace Ailu
     }
 
 
-	AssetPath ResourceMgr::GetAssetPath(Object *obj) const
+	AssetPath AssetSystem::GetAssetPath(Object *obj) const
     {
         const auto guid = GetAssetGuid(obj);
         return guid.IsEmpty() ? String{} : GuidToAssetPath(guid);
     }
 
-    Guid ResourceMgr::GetAssetGuid(Object *object) const
+    Guid AssetSystem::GetAssetGuid(Object *object) const
     {
         return object ? _asset_registry.FindCurrent(object->ID())._guid : Guid::EmptyGuid();
     }
 
-    String ResourceMgr::GuidToAssetPath(const Guid &guid) const
+    String AssetSystem::GuidToAssetPath(const Guid &guid) const
     {
         auto record = _database.Find(guid);
         if (record && record->_sub_asset)
@@ -1103,7 +1104,7 @@ namespace Ailu
 
 
 
-	void ResourceMgr::LoadAssetDB(const AssetMount& domain)
+	void AssetSystem::LoadAssetDB(const AssetMount& domain)
 	{
 		JsonArchive ar;
 		ar.Load(domain._database_path);
@@ -1159,7 +1160,7 @@ namespace Ailu
 	}
 
 
-	void ResourceMgr::LoadRuntimeManifest(const Path &manifest_path)
+	void AssetSystem::LoadRuntimeManifest(const Path &manifest_path)
 	{
 		Build::PackageManifest manifest;
 		String error;
@@ -1175,7 +1176,7 @@ namespace Ailu
 		RegisterRuntimeManifest(manifest, manifest_path.parent_path());
 	}
 
-	void ResourceMgr::RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root)
+	void AssetSystem::RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root)
 	{
 		TimeMgr manifest_setup_timer;
 		manifest_setup_timer.MarkLocal();
@@ -1248,7 +1249,7 @@ namespace Ailu
 		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_records ms={}",
 				 manifest_records_timer.GetElapsedSinceLastLocalMark());
 	}
-    Vector<SubAssetLoadResult> ResourceMgr::BuildEmbeddedMaterialCandidates(const AssetRecord &owner, const Ref<Mesh> &mesh,
+    Vector<SubAssetLoadResult> AssetSystem::BuildEmbeddedMaterialCandidates(const AssetRecord &owner, const Ref<Mesh> &mesh,
                                                                            std::span<const Guid> slot_material_assets,
                                                                            std::span<const AssetDependencySnapshot> dependencies, bool dependencies_prepared)
     {
@@ -1262,7 +1263,7 @@ namespace Ailu
                 if (dependency._guid == guid)
                     return std::dynamic_pointer_cast<T>(dependency._object);
             }
-            auto object = GetRef<T>(guid);
+            auto object = GetHandle<T>(guid).ResolveMutableSnapshot();
             // Authoring has no loader plan; its explicit owner call retains the original blocking behavior.
             if (!object && !dependencies_prepared)
                 object = LoadSnapshot<T>(guid);
@@ -1372,7 +1373,7 @@ namespace Ailu
         return candidates;
     }
 
-    bool ResourceMgr::IndexSubAssets(const AssetRecord &owner, const Path &system_path, bool register_owner)
+    bool AssetSystem::IndexSubAssets(const AssetRecord &owner, const Path &system_path, bool register_owner)
     {
         RequireOwner();
         const auto registered_owner = _database.Find(owner._guid);
@@ -1654,7 +1655,7 @@ namespace Ailu
 
 
 
-        void ResourceMgr::SubmitTaskSync(ResourceTask task)
+        void AssetSystem::SubmitTaskSync(ResourceTask task)
         {
                 if (!_database.IsOwnerThread())
                 {
@@ -1666,7 +1667,7 @@ namespace Ailu
                                                  { task(); });
         }
 
-        void ResourceMgr::SubmitTaskSync(ResourceTask task, std::function<void(bool)> callback)
+        void AssetSystem::SubmitTaskSync(ResourceTask task, std::function<void(bool)> callback)
         {
                 if (!_database.IsOwnerThread())
                 {
@@ -1680,13 +1681,13 @@ namespace Ailu
 
 
 
-    IAssetHandler *ResourceMgr::FindAssetHandler(const Type *type) const
+    IAssetHandler *AssetSystem::FindAssetHandler(const Type *type) const
     {
         const auto it = _handlers.find(type);
         return it == _handlers.end() ? nullptr : it->second.get();
     }
 
-    u64 ResourceMgr::AddAssetReloadedListener(AssetReloadedCallback callback)
+    u64 AssetSystem::AddAssetReloadedListener(AssetReloadedCallback callback)
     {
         RequireOwner();
         if (!callback)
@@ -1696,7 +1697,7 @@ namespace Ailu
         return id;
     }
 
-    void ResourceMgr::RemoveAssetReloadedListener(u64 id)
+    void AssetSystem::RemoveAssetReloadedListener(u64 id)
     {
         RequireOwner();
         _reload_listeners.erase(id);
@@ -1704,7 +1705,7 @@ namespace Ailu
 
 
 
-    void ResourceMgr::CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats, u32 max_objects)
+    void AssetSystem::CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats, u32 max_objects)
     {
         out_stats = CpuAssetPayloadStats{};
         out_stats._available = true;
@@ -1783,7 +1784,7 @@ namespace Ailu
         if (!total._available) { out_stats._available = false; out_stats._unavailable_reason = total._coverage_note; }
         std::sort(out_stats._types.begin(), out_stats._types.end(), [](const auto &a, const auto &b) { return a._type < b._type; });
     }
-    bool ResourceMgr::ReadDocumentRecord(const String &uri, AssetRecord &record, String &error) const
+    bool AssetSystem::ReadDocumentRecord(const String &uri, AssetRecord &record, String &error) const
     {
         RequireOwner();
         AssetDocumentHeader header;
@@ -1799,6 +1800,29 @@ namespace Ailu
         record._type = FindAssetType(header._asset_type);
         record._domain = GetAssetPathDomain(uri);
         record._dependencies = header._dependencies;
+        for (const auto &dependency : header._dependencies)
+            record._dependency_origins.push_back({dependency._guid, {}, dependency._type, "Header.Dependencies"});
+        std::ifstream input(_storage.ResolvePath(uri), std::ios::binary);
+        if (input)
+        {
+            String document((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            auto references = ExtractAssetDocumentReferences(AssetTypeName(record._type), document);
+            if (!references._references.empty())
+            {
+                Vector<AssetDependencyOrigin> origins;
+                origins.reserve(references._references.size());
+                for (const auto &reference : references._references)
+                {
+                    const auto target = reference._guid.IsEmpty() ? _database.Find(reference._uri) : _database.Find(reference._guid);
+                    const Guid identity = target ? target->_guid : reference._guid;
+                    if (identity.IsEmpty() && reference._uri.empty())
+                        continue;
+                    origins.push_back({identity, reference._uri, reference._dependency_type, reference._origin_field});
+                }
+                if (!origins.empty())
+                    record._dependency_origins = std::move(origins);
+            }
+        }
         const auto by_guid = _database.Find(record._guid);
         const auto by_uri = _database.Find(uri);
         if (record._guid.IsEmpty() || !record._type || !FindAssetHandler(record._type) ||
@@ -1811,13 +1835,13 @@ namespace Ailu
         return true;
     }
 
-    void ResourceMgr::RequireOwner() const
+    void AssetSystem::RequireOwner() const
     {
         if (!_database.IsOwnerThread())
             throw std::logic_error("Asset operation requires its owner thread");
     }
 
-    bool ResourceMgr::IsTypeCompatible(const Type *requested, const Type *actual)
+    bool AssetSystem::IsTypeCompatible(const Type *requested, const Type *actual)
     {
         for (auto type = actual; type; type = type->BaseType())
         {
@@ -1827,7 +1851,7 @@ namespace Ailu
         return requested == nullptr;
     }
 
-    void ResourceMgr::Unregister(const Guid &guid, bool invalidate_pins)
+    void AssetSystem::Unregister(const Guid &guid, bool invalidate_pins)
     {
         RequireOwner();
         if (_is_notifying)
@@ -1865,7 +1889,7 @@ namespace Ailu
         _database.Unregister(record->_guid);
     }
 
-    void ResourceMgr::NotifyPublishedGroup(std::span<const AssetPublishedEvent> events)
+    void AssetSystem::NotifyPublishedGroup(std::span<const AssetPublishedEvent> events)
     {
         RequireOwner();
         if (events.empty())
@@ -1915,7 +1939,7 @@ namespace Ailu
         }
     }
 
-    AssetOperationResult ResourceMgr::CommitCandidate(AssetRecord record, AssetLoadResult candidate, EAssetUpdateReason reason,
+    AssetOperationResult AssetSystem::CommitCandidate(AssetRecord record, AssetLoadResult candidate, EAssetUpdateReason reason,
                                                        u64 requested_revision, u64 expected_snapshot_revision,
                                                        Vector<AssetPublishedEvent> *deferred_events)
     {
@@ -1949,6 +1973,7 @@ namespace Ailu
         record._name = candidate._name.empty() ? record._name : candidate._name;
         record._source_reference = candidate._source_reference;
         record._dependencies = candidate._dependencies;
+        record._dependency_origins = candidate._dependency_origins;
         record._dependency_state = candidate._dependency_state;
         record._dependency_error.clear();
         const auto owner_validation = _database.Validate(record, previous_owner.has_value());
@@ -2114,10 +2139,28 @@ namespace Ailu
                     dependencies.emplace_back(guid, type);
                 return true;
             };
+            auto normalize_origins = [&](Vector<AssetDependencyOrigin> &origins)
+            {
+                for (auto &origin : origins)
+                {
+                    if (origin._guid.IsEmpty() && !origin._uri.empty())
+                    {
+                        const auto target = _database.Find(origin._uri);
+                        if (target)
+                            origin._guid = target->_guid;
+                    }
+                    if (origin._guid.IsEmpty())
+                        continue;
+                    const auto desired = desired_aliases.find(origin._guid);
+                    origin._guid = desired != desired_aliases.end() ? desired->second :
+                        (alias_keys.contains(origin._guid) ? origin._guid : _database.ResolveAlias(origin._guid));
+                }
+            };
             for (auto &[guid, metadata] : next_records)
             {
                 if (!normalize_dependencies(metadata._dependencies))
                     return AssetFailure("invalid_dependencies", "Candidate dependency classification is invalid");
+                normalize_origins(metadata._dependency_origins);
                 for (const auto &dependency : metadata._dependencies)
                     dependent_keys.insert(dependency._guid);
             }
@@ -2234,7 +2277,7 @@ namespace Ailu
         return success;
     }
 
-    bool ResourceMgr::HasResidencyPath(const Guid &from, const Guid &to) const
+    bool AssetSystem::HasResidencyPath(const Guid &from, const Guid &to) const
     {
         std::set<Guid> visited;
         std::function<bool(const Guid &)> visit = [&](const Guid &node)
@@ -2268,7 +2311,7 @@ namespace Ailu
         return visit(from);
     }
 
-    void ResourceMgr::ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact) const
+    void AssetSystem::ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact) const
     {
         RequireOwner();
         const auto record = dependency.IsEmpty() ? std::optional<AssetRecord>{} : _database.Find(dependency);
@@ -2325,7 +2368,7 @@ namespace Ailu
             throw std::logic_error("Required residency binding would create an exact-version or active group cycle");
     }
 
-    AssetResidencyPin ResourceMgr::PinAsset(const Guid &guid, EAssetPinReason reason)
+    AssetResidencyPin AssetSystem::PinAsset(const Guid &guid, EAssetPinReason reason)
     {
         RequireOwner();
         if (_is_shutting_down)
@@ -2338,7 +2381,7 @@ namespace Ailu
         return _asset_registry.AcquirePin(_asset_registry.FindHandle(owner), reason);
     }
 
-    AssetReferenceBinding ResourceMgr::BindAssetReference(const Guid &guid, EAssetPinReason reason)
+    AssetReferenceBinding AssetSystem::BindAssetReference(const Guid &guid, EAssetPinReason reason)
     {
         RequireOwner();
         const auto record = _database.Find(guid);
@@ -2347,7 +2390,7 @@ namespace Ailu
         return {record->_guid, _asset_registry.FindHandle(record->_guid), PinAsset(record->_guid, reason)};
     }
 
-    Ref<AssetVersionResidency> ResourceMgr::SpecializeVersionResidency(const Ref<Object> &object, const Ref<AssetVersionResidency> &residency)
+    Ref<AssetVersionResidency> AssetSystem::SpecializeVersionResidency(const Ref<Object> &object, const Ref<AssetVersionResidency> &residency)
     {
         const auto material = std::dynamic_pointer_cast<Material>(object);
         if (!material || !residency)
@@ -2380,7 +2423,7 @@ namespace Ailu
         return specialized;
     }
 
-    void ResourceMgr::InstallVersionResidency(const AssetLoadResult &candidate)
+    void AssetSystem::InstallVersionResidency(const AssetLoadResult &candidate)
     {
         if (candidate._object && candidate._residency)
         {
@@ -2391,8 +2434,10 @@ namespace Ailu
         }
     }
 
-    void ResourceMgr::RefreshDirtyResidency(const Guid &guid) noexcept
+    void AssetSystem::RefreshDirtyResidency(const Guid &guid) noexcept
     {
+        // Authoring transactions also install edit state directly; do not rely solely on Catalog's public mutation revision.
+        _observed_catalog_revision = UINT64_MAX;
         try
         {
             const auto record = _database.Find(guid);
@@ -2413,7 +2458,7 @@ namespace Ailu
         }
     }
 
-    Ref<AssetVersionResidency> ResourceMgr::PrepareVersionResidency(const Guid &owner, StringView type_name, StringView document, String &error)
+    Ref<AssetVersionResidency> AssetSystem::PrepareVersionResidency(const Guid &owner, StringView type_name, StringView document, String &error)
     {
         auto extracted = ExtractAssetDocumentReferences(type_name, document);
         if (!extracted._errors.empty())
@@ -2457,17 +2502,18 @@ namespace Ailu
         return residency;
     }
 
-    void ResourceMgr::SetResidencyBudget(AssetResidencyBudget budget)
+    void AssetSystem::SetResidencyBudget(AssetResidencyBudget budget)
     {
         RequireOwner();
         if (!std::isfinite(budget._grace_seconds) || budget._grace_seconds < 0.0)
             throw std::invalid_argument("Residency grace must be finite and nonnegative");
         _residency_budget = budget;
+        _observed_catalog_revision = UINT64_MAX;
     }
 
     namespace
     {
-        struct ResidencyBytes { u64 _cpu = 0u, _gpu = 0u, _unknown = 0u; };
+        struct ResidencyBytes { u64 _cpu = 0u, _gpu = 0u, _unknown = 0u; bool _gpu_coverage_known = false; };
         ResidencyBytes MeasureResidency(const Ref<Object> &object, CpuPayloadContext &cpu_context, std::set<const GpuResource *> &gpu_seen)
         {
             ResidencyBytes bytes;
@@ -2489,15 +2535,18 @@ namespace Ailu
             add_gpu(dynamic_cast<const GpuResource *>(object.get()));
             if (const auto mesh = std::dynamic_pointer_cast<Mesh>(object))
             {
+                bytes._gpu_coverage_known = true;
                 add_gpu(mesh->GetVertexBuffer().get());
                 for (u16 index = 0u; index < mesh->SubmeshCount(); ++index)
                     add_gpu(mesh->GetIndexBuffer(index).get());
             }
+            else
+                bytes._gpu_coverage_known = dynamic_cast<const GpuResource *>(object.get()) != nullptr;
             return bytes;
         }
     }
 
-    void ResourceMgr::TrackRetired(std::span<const Ref<Object>> objects) noexcept
+    void AssetSystem::TrackRetired(std::span<const Ref<Object>> objects) noexcept
     {
         try
         {
@@ -2511,13 +2560,14 @@ namespace Ailu
         }
     }
 
-    AssetResidencyDiagnostics ResourceMgr::ResidencyDiagnostics() const
+    AssetResidencyDiagnostics AssetSystem::ResidencyDiagnostics() const
     {
         RequireOwner();
         if (auto *application = Application::Instance())
             application->WaitForPendingRenderFrame();
         AssetResidencyDiagnostics diagnostics;
         diagnostics._evicted_groups = _evicted_groups;
+        diagnostics._trim_scan_count = _trim_scan_count;
         diagnostics._retirement_tracking_failures = _retirement_tracking_failures;
         diagnostics._dirty_pin_failures = _dirty_pin_failures;
         CpuPayloadContext cpu_context;
@@ -2581,9 +2631,150 @@ namespace Ailu
         return diagnostics;
     }
 
-    u64 ResourceMgr::EvictUnused() { return TrimResidency(true); }
+    AssetDiagnosticSnapshot AssetSystem::GetAssetDiagnostics(bool include_payload) const
+    {
+        RequireOwner();
+        if (include_payload)
+            if (auto *application = Application::Instance())
+                application->WaitForPendingRenderFrame();
+        AssetDiagnosticSnapshot snapshot;
+        auto &stats = snapshot._stats;
+        const auto records = _database.Query();
+        stats._registered_count = records.size();
+        stats._retirement_tracking_failures = _retirement_tracking_failures;
+        std::map<Guid, size_t> row_indices;
+        snapshot._assets.reserve(records.size());
+        for (const auto &record : records)
+        {
+            AssetDiagnosticEntry entry;
+            entry._guid = record._guid;
+            entry._owner_guid = record._sub_asset ? record._sub_asset->_owner_guid : record._guid;
+            entry._uri = record._uri;
+            entry._name = record._name;
+            entry._type = record._type ? record._type->FullName() : String{};
+            entry._domain = record._domain;
+            const auto state = _asset_registry.FindHandle(record._guid).ReadState();
+            entry._state = state._state;
+            entry._revision = state._revision;
+            entry._requested_revision = state._requested_revision;
+            entry._last_error = state._last_error;
+            const Guid owner_guid = entry._owner_guid;
+            const auto owner_handle = _asset_registry.FindHandle(owner_guid);
+            const auto metrics = _asset_registry.GetLoadMetrics(owner_handle);
+            entry._last_load_reason = metrics._last_load_reason;
+            entry._last_load_duration_ms = metrics._last_load_duration_ms;
+            entry._artifact_hit_count = metrics._artifact_hit_count;
+            entry._artifact_miss_count = metrics._artifact_miss_count;
+            entry._residency = _asset_registry.QueryResidency(owner_handle);
+            const auto owner_state = owner_handle.ReadState()._state;
+            const auto edit_state = _database.GetEditState(owner_guid);
+            if (entry._residency._pin_count != 0u)
+                entry._eviction_block_reason = "Asset owner has active residency pins";
+            else if (owner_state != EAssetLoadState::kReady)
+                entry._eviction_block_reason = "Asset owner is not ready";
+            else if (edit_state && edit_state->IsDirty())
+                entry._eviction_block_reason = "Asset owner has unsaved edits";
+            else
+            {
+                entry._eviction_block_reason = "Asset is not resident";
+            }
+            row_indices.emplace(record._guid, snapshot._assets.size());
+            snapshot._assets.push_back(std::move(entry));
+            if (state._state == EAssetLoadState::kFailed || state._last_update_failed)
+                ++stats._failed_count;
+        }
 
-    u64 ResourceMgr::TrimResidency(bool force)
+        const auto load_diagnostics = _loader->Diagnostics();
+        stats._in_flight_count = load_diagnostics._in_flight_count;
+        CpuPayloadContext cpu_context;
+        stats._payload_measurement_available = include_payload;
+        stats._gpu_payload_available = include_payload;
+        std::set<const GpuResource *> gpu_seen;
+        std::set<ObjectId> object_seen;
+        std::set<Guid> resident_owners;
+        for (const auto &resident : _asset_registry.QueryResident())
+        {
+            const auto found_row = row_indices.find(resident._guid);
+            const auto record = _database.Find(resident._guid);
+            if (found_row == row_indices.end() || !record)
+                continue;
+            auto &entry = snapshot._assets[found_row->second];
+            entry._resident = true;
+            const Guid owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+            const auto owner_handle = _asset_registry.FindHandle(owner_guid);
+            const auto owner_state = owner_handle.ReadState()._state;
+            const auto edit_state = _database.GetEditState(owner_guid);
+            entry._evictable = entry._residency._pin_count == 0u && owner_state == EAssetLoadState::kReady && (!edit_state || !edit_state->IsDirty());
+            if (entry._evictable)
+                entry._eviction_block_reason.clear();
+            else if (entry._residency._pin_count != 0u)
+                entry._eviction_block_reason = "Asset owner has active residency pins";
+            else if (owner_state != EAssetLoadState::kReady)
+                entry._eviction_block_reason = "Asset owner is not ready";
+            else
+                entry._eviction_block_reason = "Asset owner has unsaved edits";
+
+            if (resident_owners.insert(owner_guid).second)
+            {
+                ++stats._resident_count;
+                if (entry._evictable)
+                    ++stats._evictable_count;
+            }
+            if (!include_payload)
+                continue;
+            auto object = resident._handle.ResolveMutableSnapshot();
+            if (!object || !object_seen.insert(object->ID()).second)
+                continue;
+
+            const auto bytes = MeasureResidency(object, cpu_context, gpu_seen);
+            if (bytes._unknown)
+                stats._untracked_cpu_payload_count += bytes._unknown;
+            else
+            {
+                stats._cpu_live_payload_bytes += bytes._cpu;
+                entry._cpu_payload_bytes = bytes._cpu;
+            }
+            if (bytes._gpu_coverage_known)
+            {
+                stats._gpu_live_payload_bytes += bytes._gpu;
+                entry._gpu_payload_bytes = bytes._gpu;
+            }
+            else
+                ++stats._untracked_gpu_payload_count;
+            if (entry._evictable)
+                stats._evictable_payload_bytes += (bytes._gpu_coverage_known ? bytes._gpu : 0u) + (bytes._unknown ? 0u : bytes._cpu);
+        }
+
+        if (include_payload)
+        {
+            for (const auto &weak : _retired_versions)
+                if (const auto object = weak.lock(); object && object_seen.insert(object->ID()).second)
+                {
+                    const auto bytes = MeasureResidency(object, cpu_context, gpu_seen);
+                    stats._retired_cpu_payload_bytes += bytes._cpu;
+                    stats._untracked_cpu_payload_count += bytes._unknown;
+                    if (bytes._gpu_coverage_known)
+                        stats._retired_gpu_payload_bytes += bytes._gpu;
+                    else
+                        ++stats._untracked_gpu_payload_count;
+                }
+            stats._gpu_payload_complete = stats._untracked_gpu_payload_count == 0u;
+            if (g_pGfxContext != nullptr)
+            {
+                const auto native = g_pGfxContext->QueryGpuMemorySnapshot(false);
+                for (const auto &memory_class : native._classes)
+                    stats._pending_retire_bytes += memory_class._retiring_bytes;
+                const auto pending = GpuResourceRegistry::Get().GetPendingStats();
+                stats._pending_retire_count = pending._pending_retire_count;
+                stats._pending_retire_available = native._available;
+            }
+        }
+        return snapshot;
+    }
+
+    u64 AssetSystem::EvictUnused() { return TrimResidency(true); }
+
+    u64 AssetSystem::TrimResidency(bool force)
     {
         RequireOwner();
         if (_is_shutting_down)
@@ -2593,6 +2784,19 @@ namespace Ailu
         struct TrimScope { bool &_active; ~TrimScope() { _active = false; } } trim_scope{_is_trimming};
         _is_trimming = true;
         const auto now = std::chrono::steady_clock::now();
+        const u64 residency_epoch = _asset_registry.ResidencyEpoch();
+        const u64 catalog_revision = _database.Revision();
+        const bool budget_enabled = _residency_budget._cpu_payload_budget_bytes != 0u || _residency_budget._gpu_payload_budget_bytes != 0u;
+        const bool deadline_due = _earliest_unused_observation != std::chrono::steady_clock::time_point::max() &&
+            std::chrono::duration<f64>(now - _earliest_unused_observation).count() >= _residency_budget._grace_seconds;
+        // With mutable payload budgets enabled retain the existing per-tick pressure measurement/eviction behavior.
+        if (!force && !budget_enabled && residency_epoch == _observed_residency_epoch && catalog_revision == _observed_catalog_revision && !deadline_due)
+        {
+            std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+            return 0u;
+        }
+        ++_trim_scan_count;
+        const u64 dirty_pin_failures_before = _dirty_pin_failures;
         struct Candidate { Guid _owner; std::chrono::steady_clock::time_point _unused; };
         Vector<Candidate> candidates;
         for (const auto &entry : _asset_registry.QueryResident())
@@ -2613,7 +2817,10 @@ namespace Ailu
         }
         std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
         { return a._unused != b._unused ? a._unused < b._unused : a._owner < b._owner; });
-        const bool budget_enabled = _residency_budget._cpu_payload_budget_bytes != 0u || _residency_budget._gpu_payload_budget_bytes != 0u;
+        // Store the epochs from before observation: pin changes during the scan must remain visible on the next tick.
+        _observed_residency_epoch = residency_epoch;
+        _observed_catalog_revision = _dirty_pin_failures == dirty_pin_failures_before ? catalog_revision : UINT64_MAX;
+        _earliest_unused_observation = candidates.empty() ? std::chrono::steady_clock::time_point::max() : candidates.front()._unused;
         const bool grace_due = std::any_of(candidates.begin(), candidates.end(), [&](const auto &candidate)
         { return std::chrono::duration<f64>(now - candidate._unused).count() >= _residency_budget._grace_seconds; });
         if (candidates.empty() || (!force && !budget_enabled && !grace_due))

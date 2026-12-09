@@ -1,7 +1,7 @@
 #include "Framework/Core/FnvHash.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/ShaderInterop.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
 #include "Framework/Common/TimeMgr.h"
@@ -262,12 +262,12 @@ namespace Ailu
             {
                 ShaderImportSetting shader_setting;
                 shader_setting._defer_compile = true;
-                _gi_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
+                _gi_compute_shader = AssetSystem::Get().Load<ComputeShader>(
                     "Shaders/hlsl/ray_trace/PathTrace/raytrace_gi.alasset", &shader_setting);
                 if (!_gi_compute_shader)
                     return false;
                 if (GraphicsContext::Get().IsHardwareRayTracingSupported())
-                    _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
+                    _gi_raytracing_shader = AssetSystem::Get().Load<RayTracingShader>(
                         "Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
                 LOG_INFO("RayTraceGI resources initialized on frame {}", GraphicsContext::Get().GetFrameCount());
             }
@@ -427,7 +427,7 @@ namespace Ailu
 
 
             _debug_line_mat = MakeRef<Material>(
-                    ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/ray_trace/raytrace_debug_draw.alasset").get(),
+                    AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/ray_trace/raytrace_debug_draw.alasset").get(),
                     "RayDebugLineMat");
             const auto cs_snapshot = cs.Get();
             _kernel_primary_ray = cs_snapshot->FindKernel("PrimaryRay");

@@ -4,7 +4,7 @@
 #include "Render/RenderDefaults.h"
 #include "RenderGraphTextureDebugger.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -23,14 +23,14 @@ namespace Ailu::Render
 {
     RenderGraphTextureDebugger::RenderGraphTextureDebugger()
     {
-        auto *resources = ResourceMgr::TryGet();
+        auto *resources = AssetSystem::TryGet();
         if (resources != nullptr)
         {
             const auto record = resources->Database().Find(StringView("engine://Shaders/hlsl/blit_volume.alasset"));
             if (record)
             {
                 resources->LoadSnapshot<Shader>(record->_guid);
-                _debug_texture_volume_plane_shader_handle = resources->GetAssetHandle<Shader>(record->_guid);
+                _debug_texture_volume_plane_shader_handle = resources->GetHandle<Shader>(record->_guid);
             }
         }
     }

@@ -11,13 +11,13 @@
                 throw std::runtime_error(message);
             }
         };
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         auto &graphics = GraphicsContext::Get();
         require(g_engine_config._enable_d3d12_debug_layer && !g_engine_config._enable_pix && !g_engine_config._enable_rdc,
                 "M4 native oracle selects GBV without external capture backend");
         require(g_engine_config.isMultiThreadRender && g_engine_config.enable_graphics_job && g_engine_config._enable_async_pso_compilation,
                 "M4 oracle preserves normal multithread graphics jobs and asynchronous PSO configuration");
-        ResourceMgrProjectMountConfig mount;
+        AssetSystemProjectMountConfig mount;
         mount._project_root = run_root / "residency-project";
         mount._project_asset_root = mount._project_root / "Assets";
         mount._project_library_root = mount._project_root / "Library";
@@ -29,7 +29,7 @@
         require(resources.MountProject(mount) == 0, "M4 oracle mounts a fresh isolated F-drive project");
         const auto clone_source = [&](const String &uri, auto &document)
         {
-            const auto path = ResourceMgr::GetResSysPath(uri);
+            const auto path = AssetSystem::GetResSysPath(uri);
             JsonArchive archive;
             archive.Load(path);
             require(archive.IsLoaded(), "read current asset fixture document");
@@ -37,7 +37,7 @@
             Path source = PathUtils::FromUtf8(document._file);
             if (document._file.find("://") != String::npos)
             {
-                source = ResourceMgr::GetResSysPath(document._file);
+                source = AssetSystem::GetResSysPath(document._file);
             }
             else if (!source.is_absolute())
             {
@@ -58,7 +58,7 @@
             {
                 property.Serialize(&document, archive);
             }
-            require(archive.Save(ResourceMgr::GetResSysPath(uri)), "save copied M4 fixture document");
+            require(archive.Save(AssetSystem::GetResSysPath(uri)), "save copied M4 fixture document");
         };
         const auto register_document = [&](const String &uri, auto &document, const Type *type)
         {
@@ -75,7 +75,7 @@
         MeshAssetDocument mesh_document;
         clone_source("engine://Meshs/src_res/cube.alasset", mesh_document);
         const auto mesh_guid = register_document("project://mesh.alasset", mesh_document, Mesh::StaticType());
-        const auto common_path = ResourceMgr::GetResSysPath("engine://Shaders/hlsl/common.hlsli").generic_string();
+        const auto common_path = AssetSystem::GetResSysPath("engine://Shaders/hlsl/common.hlsli").generic_string();
         std::ofstream shader_source(mount._project_asset_root / "residency.hlsl", std::ios::binary);
         shader_source << "//info begin\n//pass begin::\n//name: ResidencyRaster\n//vert: VSMain\n//pixel: PSMain\n"
                       << "//Cull: Off\n//ZTest: Always\n//ZWrite: Off\n//pass end::\n//info end\n#include \"" << common_path << "\"\n"
@@ -92,7 +92,7 @@
         shader_document._vs_entry = "VSMain";
         shader_document._ps_entry = "PSMain";
         const auto shader_guid = register_document("project://shader.alasset", shader_document, Shader::StaticType());
-        auto shader_pin = resources.LoadAssetRef<Shader>(shader_guid);
+        auto shader_pin = resources.Load<Shader>(shader_guid);
         auto shader = shader_pin.Get();
         require(shader != nullptr, "M4 draw oracle loads its native raster fixture through the asset pipeline");
         MaterialAssetDocument material_document;
@@ -205,25 +205,25 @@
             }
             return ids;
         };
-        auto a_mesh = resources.LoadAssetRef<Mesh>(mesh_guid);
+        auto a_mesh = resources.Load<Mesh>(mesh_guid);
         auto b_mesh = a_mesh;
-        auto a_material = resources.LoadAssetRef<Material>(material_guid);
+        auto a_material = resources.Load<Material>(material_guid);
         auto b_material = a_material;
         require(a_mesh.Get() && a_material.Get(), "shared A and B load usable Mesh and Material through the one M3 pipeline");
         auto old_material = a_material.Get();
-        auto old_texture = resources.GetRef<Texture2D>(texture_guid);
+        auto old_texture = resources.GetHandle<Texture2D>(texture_guid).ResolveMutableSnapshot();
         auto exact_mesh = a_mesh.Get();
         {
             auto cyclic_document = texture_document;
             cyclic_document._header._guid = Guid::Generate().ToString();
             cyclic_document._header._dependencies = {{material_guid, EAssetDependencyType::kRuntime}};
             const auto cyclic_guid = register_document("project://dynamic-cycle-texture.alasset", cyclic_document, Texture2D::StaticType());
-            auto cyclic_pin = resources.LoadAssetRef<Texture2D>(cyclic_guid);
+            auto cyclic_pin = resources.Load<Texture2D>(cyclic_guid);
             require(cyclic_pin.Get() && old_material->TextureGuid("_BlitSourceTex") == texture_guid,
                     "acyclic Texture B to Material A to original Texture loads through the real pipeline");
             const auto previous_guid = old_material->TextureGuid("_BlitSourceTex");
             const auto previous_bindings = old_material->BoundTextures();
-            const auto texture_handle = resources.GetAssetHandle<Texture2D>(texture_guid);
+            const auto texture_handle = resources.GetHandle<Texture2D>(texture_guid);
             const auto previous_demand = resources.GetAssetRegistry().QueryResidency(texture_handle)._pin_count;
             bool cycle_rejected = false;
             try
@@ -270,10 +270,10 @@
             retired_cyclic_texture.reset();
             cyclic_pin.Reset();
             resources.EvictUnused();
-            require(!resources.GetRef<Texture2D>(cyclic_guid), "negative cycle fixture releases B and its Material demand before remaining residency checks");
+            require(!resources.GetHandle<Texture2D>(cyclic_guid).ResolveMutableSnapshot(), "negative cycle fixture releases B and its Material demand before remaining residency checks");
         }
         require(old_texture && old_texture->IsReady() && exact_mesh->GetVertexBuffer()->IsReady(), "M4 dependencies expose usable native backings before draw");
-        const auto old_texture_handle = resources.GetAssetHandle<Texture2D>(texture_guid);
+        const auto old_texture_handle = resources.GetHandle<Texture2D>(texture_guid);
         const auto mesh_handle = a_mesh.Handle();
         const auto material_handle = a_material.Handle();
         const auto tracked_ids = allocation_ids(old_texture, exact_mesh);
@@ -308,10 +308,10 @@
                     "actual Mesh identity extraction derives persistent legacy aliases from the preserved document fields");
             const auto child_guid = extracted._sub_assets.front()._guid;
             const auto legacy_alias = extracted._sub_assets.front()._legacy_aliases.front();
-            require(!resources.GetRef<Object>(embedded_guid) && !resources.GetRef<Object>(child_guid), "persistent alias test begins genuinely cold");
+            require(!resources.GetHandle<Object>(embedded_guid).ResolveMutableSnapshot() && !resources.GetHandle<Object>(child_guid).ResolveMutableSnapshot(), "persistent alias test begins genuinely cold");
             auto alias_pin = resources.Load<Material>(legacy_alias);
             const auto child_handle = alias_pin.Handle();
-            const auto owner_handle = resources.GetAssetHandle<Mesh>(embedded_guid);
+            const auto owner_handle = resources.GetHandle<Mesh>(embedded_guid);
             const auto child_generation = child_handle._slot_generation;
             const auto child_revision = child_handle.GetRevision();
             require(alias_pin.Get() && alias_pin.GetGuid() == child_guid && owner_handle.ReadState()._state == EAssetLoadState::kReady &&
@@ -348,7 +348,7 @@
         const auto shared_capture = submit_frame(exact_mesh, b_material.Get(), true, "shared-b");
         material_document._texture_properties.front()._texture_guid = second_texture_guid.ToString();
         write_document("project://material.alasset", material_document);
-        require(resources.ReloadAsset(material_guid) && b_material.Get() != old_material && resources.GetRef<Texture2D>(second_texture_guid),
+        require(resources.ReloadAsset(material_guid) && b_material.Get() != old_material && resources.GetHandle<Texture2D>(second_texture_guid).ResolveMutableSnapshot(),
                 "material V2 commits new Texture dependency while V1 remains a concrete version");
         b_mesh.Reset();
         b_material.Reset();
@@ -390,11 +390,11 @@
         u64 last_stable_live = 0u;
         for (u32 iteration = 0u; iteration < 20u; ++iteration)
         {
-            auto mesh_pin = resources.LoadAssetRef<Mesh>(mesh_guid);
-            auto material_pin = resources.LoadAssetRef<Material>(material_guid);
+            auto mesh_pin = resources.Load<Mesh>(mesh_guid);
+            auto material_pin = resources.Load<Material>(material_guid);
             auto mesh_snapshot = mesh_pin.Get();
             auto material_snapshot = material_pin.Get();
-            auto texture_snapshot = resources.GetRef<Texture2D>(second_texture_guid);
+            auto texture_snapshot = resources.GetHandle<Texture2D>(second_texture_guid).ResolveMutableSnapshot();
             const auto ids = allocation_ids(texture_snapshot, mesh_snapshot);
             submit_frame(mesh_snapshot, material_snapshot, false, "cycle-use");
             mesh_pin.Reset();
@@ -415,15 +415,29 @@
                 require(std::none_of(stable._allocations.begin(), stable._allocations.end(),
                     [id](const auto &allocation) { return allocation._allocation_id == id; }), "repeated cycle leaves none of its native allocation IDs live");
             }
-            require(!mesh_handle.Resolve() && !material_handle.Resolve() && !resources.GetRef<Texture2D>(second_texture_guid),
+            require(!mesh_handle.Resolve() && !material_handle.Resolve() && !resources.GetHandle<Texture2D>(second_texture_guid).ResolveMutableSnapshot(),
                     "repeated cycle returns all fixture current payloads to Unloaded");
+            const auto mesh_metrics = [&]()
+            {
+                const auto snapshot = resources.GetAssetDiagnostics(false);
+                const auto found = std::find_if(snapshot._assets.begin(), snapshot._assets.end(), [&](const AssetDiagnosticEntry &entry)
+                {
+                    return entry._guid == mesh_guid;
+                });
+                require(found != snapshot._assets.end(), "each drained GPU cycle retains its Mesh owner's load observations");
+                return *found;
+            }();
+            require(mesh_metrics._last_load_reason == EAssetUpdateReason::kInitialLoad && mesh_metrics._last_load_duration_ms &&
+                        mesh_metrics._artifact_hit_count && mesh_metrics._artifact_miss_count,
+                    "20-cycle GPU residency and fence retirement retain measured Mesh DDC and attempt statistics after eviction");
             last_stable_live = live_bytes(stable);
             if (iteration == 0u)
             {
                 first_stable_live = last_stable_live;
             }
             cycles << "{\"cycle\":" << iteration << ",\"gpu_live_bytes\":" << last_stable_live
-                   << ",\"resident_fixture_payloads\":0,\"fixture_native_allocations\":0}\n";
+                   << ",\"resident_fixture_payloads\":0,\"fixture_native_allocations\":0,\"mesh_ddc_hits\":"
+                   << *mesh_metrics._artifact_hit_count << ",\"mesh_ddc_misses\":" << *mesh_metrics._artifact_miss_count << "}\n";
         }
         require(cycles.good() && last_stable_live <= first_stable_live, "20 drained cycles have no net growth in native live allocation bytes");
         std::ofstream report(run_root / "asset-residency-gpu.json", std::ios::binary);

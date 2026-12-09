@@ -11,7 +11,7 @@
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationReadModel.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include "Vfx/VfxAsset.h"
@@ -81,7 +81,7 @@ namespace Ailu::Editor
                     error = "asset_guid must be a valid GUID";
                     return std::nullopt;
                 }
-                auto asset = ResourceMgr::Get().Database().Find(guid);
+                auto asset = AssetSystem::Get().Database().Find(guid);
                 if (!asset)
                 {
                     error = "VFX asset was not found";
@@ -97,7 +97,7 @@ namespace Ailu::Editor
             const auto path_it = arguments.find("asset_path");
             if (path_it != arguments.end() && path_it->second.IsString())
             {
-                auto asset = ResourceMgr::Get().Database().Find(path_it->second.AsString());
+                auto asset = AssetSystem::Get().Database().Find(path_it->second.AsString());
                 if (!asset)
                 {
                     error = "VFX asset was not found";
@@ -329,7 +329,7 @@ namespace Ailu::Editor
                         Guid guid(guid_text);
                         if (!guid.IsEmpty())
                         {
-                            ResourceMgr *resource_manager = ResourceMgr::TryGet();
+                            AssetSystem *resource_manager = AssetSystem::TryGet();
                             const auto asset = resource_manager ? resource_manager->Database().Find(guid) : std::optional<AssetRecord>{};
                             if (!guid.IsValid() || !asset || asset->_type != VfxAsset::StaticType())
                                 return false;
@@ -514,42 +514,55 @@ namespace Ailu::Editor
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "kind must be vfx");
         const auto path_it = arguments.find("asset_path");
         const auto vfx_it = arguments.find("vfx");
-        if (path_it == arguments.end() || !path_it->second.IsString() || vfx_it == arguments.end() || !vfx_it->second.IsObject())
-            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "asset_path and vfx object are required");
-        const String body = AutomationJson::Write(vfx_it->second);
+        if (path_it == arguments.end() || !path_it->second.IsString() || (vfx_it != arguments.end() && !vfx_it->second.IsObject()))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "asset_path is required; vfx must be an object when provided");
         VfxEffectDesc description;
-        VfxCodecResult codec;
-        if (!DecodeVfxEffect(body, description, &codec)) return CodecFailure(codec);
+        if (vfx_it == arguments.end())
+        {
+            const auto default_asset = AssetSystem::Get().LoadSnapshot<VfxAsset>(VfxAsset::kDefaultTemplatePath);
+            if (default_asset == nullptr)
+                return AutomationResult::Fail("vfx_template_missing", "Default particle template could not be loaded");
+            description = default_asset->GetDescription();
+        }
+        else
+        {
+            const String body = AutomationJson::Write(vfx_it->second);
+            VfxCodecResult codec;
+            if (!DecodeVfxEffect(body, description, &codec))
+                return CodecFailure(codec);
+        }
         String reference_error;
         if (!VfxAuthoring::ValidateResourceReferences(description, reference_error)) return ReferenceFailure(reference_error);
         String uri;
         Path system_path;
         String path_error;
-        if (!ResourceMgr::Get().Authoring().ResolveWritablePath(path_it->second.AsString(), uri, system_path, path_error) || !uri.starts_with("project://") ||
+        if (!AssetSystem::Get().Authoring().ResolveWritablePath(path_it->second.AsString(), uri, system_path, path_error) || !uri.starts_with("project://") ||
             !uri.ends_with(".alasset"))
             return AutomationResult::Fail("vfx_path_invalid", "expected a writable project://*.alasset path: " + path_error);
         auto asset = MakeRef<VfxAsset>(PathUtils::ToUtf8(system_path.stem()));
         asset->SetDescription(std::move(description));
-        const AssetOperationResult create = ResourceMgr::Get().Authoring().CreateAndSave(uri, std::static_pointer_cast<Object>(asset));
+        const AssetOperationResult create = AssetSystem::Get().Authoring().CreateAndSave(uri, std::static_pointer_cast<Object>(asset));
         if (!create._success) return AutomationResult::Fail(create._code, create._message);
         return Inspect(create._guid);
     }
 
-    AutomationResult AutomationVfxService::Inspect(const Guid &guid)
+    AutomationResult AutomationVfxService::Inspect(const Guid &guid, bool load_if_missing)
     {
-        const auto asset = ResourceMgr::Get().Database().Find(guid);
+        const auto asset = AssetSystem::Get().Database().Find(guid);
         if (!asset || asset->_type != VfxAsset::StaticType())
             return AutomationResult::Fail(AutomationErrors::kInvalidType, "asset is not a VFX asset");
-        const auto vfx = ResourceMgr::Get().LoadSnapshot<VfxAsset>(asset->_guid);
+        const auto handle = AssetSystem::Get().GetHandle<VfxAsset>(asset->_guid);
+        auto vfx = handle.ResolveMutableSnapshot();
+        if (vfx == nullptr && load_if_missing)
+            vfx = AssetSystem::Get().LoadSnapshot<VfxAsset>(asset->_guid);
         if (vfx == nullptr) return AutomationResult::Fail(AutomationErrors::kInvalidType, "VFX asset object is unavailable");
-        const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(asset->_guid);
         AutomationObject result;
         result.emplace("asset_guid", AutomationValue(asset->_guid.ToString()));
         result.emplace("asset_path", AutomationValue(asset->_uri));
         result.emplace("path", AutomationValue(asset->_uri));
         result.emplace("name", AutomationValue(vfx->Name()));
         result.emplace("type", AutomationValue(NormalizeTypeName(asset->_type->FullName())));
-        result.emplace("revision", AutomationValue(ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision));
+        result.emplace("revision", AutomationValue(AssetSystem::Get().Authoring().EditState(asset->_guid)._revision));
         result.emplace("snapshot_revision", AutomationValue(handle.GetRevision()));
         result.emplace("vfx", JsonValue(EncodeVfxEffect(vfx->GetDescription())));
         const AutomationValue schema = JsonValue(DescribeVfxSchema());
@@ -692,8 +705,8 @@ namespace Ailu::Editor
             const Guid asset_guid = asset->_guid;
             const u64 expected_revision = edit_it->second.AsUInt();
             const u64 expected_snapshot_revision = snapshot_it->second.AsUInt();
-            const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(asset_guid);
-            if (ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision != expected_revision || handle.GetRevision() != expected_snapshot_revision)
+            const auto handle = AssetSystem::Get().GetHandle<Object>(asset_guid);
+            if (AssetSystem::Get().Authoring().EditState(asset->_guid)._revision != expected_revision || handle.GetRevision() != expected_snapshot_revision)
                 return AutomationResult::Fail("asset_revision_conflict", "VFX asset revisions do not match the validation request");
             VfxEffectDesc source;
             if (!VfxAuthoring::ReadDescription(asset->_guid, source, error)) return AutomationResult::Fail("vfx_asset_invalid", error);
@@ -746,8 +759,8 @@ namespace Ailu::Editor
                                           "expected_revision, expected_snapshot_revision and operations array are required");
         const u64 expected_revision = expected_it->second.AsUInt();
         const u64 expected_snapshot_revision = expected_snapshot_it->second.AsUInt();
-        const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(asset_guid);
-        if (ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision != expected_revision || handle.GetRevision() != expected_snapshot_revision)
+        const auto handle = AssetSystem::Get().GetHandle<Object>(asset_guid);
+        if (AssetSystem::Get().Authoring().EditState(asset->_guid)._revision != expected_revision || handle.GetRevision() != expected_snapshot_revision)
             return AutomationResult::Fail("asset_revision_conflict", "VFX asset revisions do not match");
         VfxEffectDesc before;
         if (!VfxAuthoring::ReadDescription(asset->_guid, before, error)) return AutomationResult::Fail("vfx_asset_invalid", error);
@@ -755,7 +768,7 @@ namespace Ailu::Editor
         if (!patched._success) return AuthoringFailure(patched);
         const VfxAuthoring::Result committed = VfxAuthoring::CommitPatch(asset->_guid, patched._normalized_json, expected_revision, expected_snapshot_revision);
         if (!committed._success) return AutomationResult::Fail(committed._code, committed._message);
-        const auto updated = ResourceMgr::Get().Database().Find(asset_guid);
+        const auto updated = AssetSystem::Get().Database().Find(asset_guid);
         if (!updated)
         {
             AutomationObject result;

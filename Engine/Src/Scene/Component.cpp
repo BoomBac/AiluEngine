@@ -1,5 +1,5 @@
 #include "Scene/Component.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Gizmo.h"
 #include "Render/Material.h"
 #include "Render/2D/Sprite.h"
@@ -51,7 +51,7 @@ namespace Ailu::ECS
 
     void SpriteRendererComponent::SetSprite(Ref<Sprite> sprite)
     {
-        auto *resources = ResourceMgr::TryGet();
+        auto *resources = AssetSystem::TryGet();
         const Guid guid = resources && sprite ? resources->GetAssetGuid(sprite.get()) : Guid::EmptyGuid();
         SetSprite(guid, std::move(sprite));
     }

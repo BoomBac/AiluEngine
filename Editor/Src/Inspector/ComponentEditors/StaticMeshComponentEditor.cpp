@@ -2,7 +2,7 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Common/Selection.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Scene.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
@@ -86,7 +86,7 @@ namespace Ailu
                 else if (property->_type == Render::EShaderPropertyType::kTexture2D && texture_dropdown != nullptr)
                 {
                     auto *texture = reinterpret_cast<Render::Texture *>(property->_value_ptr);
-                    const Guid guid = texture == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(texture);
+                    const Guid guid = texture == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(texture);
                     texture_dropdown->SetSelectedGuid(guid, false);
                     texture_dropdown->SetUnregisteredSelectionLabel(texture != nullptr && guid.IsEmpty()
                         ? std::format("Runtime: {}", texture->Name()) : String{});
@@ -191,8 +191,8 @@ namespace Ailu
                         .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
                     auto *texture = reinterpret_cast<Render::Texture *>(prop._value_ptr);
                     if (texture != nullptr)
-                        dropdown->SetSelectedGuid(ResourceMgr::Get().GetAssetGuid(texture));
-                    if (texture != nullptr && ResourceMgr::Get().GetAssetGuid(texture).IsEmpty())
+                        dropdown->SetSelectedGuid(AssetSystem::Get().GetAssetGuid(texture));
+                    if (texture != nullptr && AssetSystem::Get().GetAssetGuid(texture).IsEmpty())
                         dropdown->SetUnregisteredSelectionLabel(std::format("Runtime: {}", texture->Name()));
                     dropdown->_on_object_asset_selected += [property_id, obj, on_changed](const Guid &, const Ref<Object> &selected)
                     {
@@ -252,7 +252,7 @@ namespace Ailu
 
             {
                 const Guid mesh_guid = comp->_mesh_guid.IsEmpty()
-                    ? ResourceMgr::Get().GetAssetGuid(comp->_p_mesh.get()) : comp->_mesh_guid;
+                    ? AssetSystem::Get().GetAssetGuid(comp->_p_mesh.get()) : comp->_mesh_guid;
                 auto *dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Mesh", TMesh::StaticType(),
                                                                     mesh_guid);
                 if (comp->_p_mesh != nullptr && mesh_guid.IsEmpty())
@@ -266,7 +266,7 @@ namespace Ailu
                 {
                     comp->_p_mesh = selected == nullptr ? nullptr :
                         std::dynamic_pointer_cast<TMesh>(selected);
-                    comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected.get());
+                    comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get());
                     SceneMgr::Get().MarkCurSceneDirty();
                     if (request_rebuild)
                         request_rebuild();
@@ -291,7 +291,7 @@ namespace Ailu
                 if (comp->_material_guids.size() <= slot_index)
                     comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
                 if (comp->_material_guids[slot_index].IsEmpty() && default_material != nullptr)
-                    comp->_material_guids[slot_index] = ResourceMgr::Get().GetAssetGuid(default_material.get());
+                    comp->_material_guids[slot_index] = AssetSystem::Get().GetAssetGuid(default_material.get());
                 SceneMgr::Get().MarkCurSceneDirty();
                 if (request_rebuild)
                     request_rebuild();
@@ -325,7 +325,7 @@ namespace Ailu
                     auto material = comp->_p_mats[slot_index];
                     const Guid selected_guid = slot_index < comp->_material_guids.size() &&
                             !comp->_material_guids[slot_index].IsEmpty()
-                        ? comp->_material_guids[slot_index] : ResourceMgr::Get().GetAssetGuid(material.get());
+                        ? comp->_material_guids[slot_index] : AssetSystem::Get().GetAssetGuid(material.get());
                     auto *material_dropdown = Editor::AddObjectAssetDropdownRow(materials_content,
                         std::format("Material[{}]", slot_index), Render::Material::StaticType(), selected_guid);
                     if (material != nullptr && selected_guid.IsEmpty())
@@ -341,24 +341,24 @@ namespace Ailu
                         if (comp->_material_guids.size() <= slot_index)
                             comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
                         comp->_material_guids[slot_index] = selected == nullptr ? Guid::EmptyGuid() :
-                            ResourceMgr::Get().GetAssetGuid(selected.get());
+                            AssetSystem::Get().GetAssetGuid(selected.get());
                         SceneMgr::Get().MarkCurSceneDirty();
                         if (request_rebuild)
                             request_rebuild();
                     };
-                    const auto edit_session = selected_guid.IsEmpty() ? nullptr : ResourceMgr::Get().Authoring().BeginEdit(selected_guid);
+                    const auto edit_session = selected_guid.IsEmpty() ? nullptr : AssetSystem::Get().Authoring().BeginEdit(selected_guid);
                     auto editable = edit_session ? std::dynamic_pointer_cast<Render::Material>(edit_session->_working) : material;
                     const auto on_changed = [edit_session, comp, slot_index, request_rebuild]()
                     {
                         if (!edit_session)
                             return;
                         String error;
-                        if (!ResourceMgr::Get().Authoring().PublishEdit(*edit_session, error))
+                        if (!AssetSystem::Get().Authoring().PublishEdit(*edit_session, error))
                         {
                             LOG_ERROR("Inspector material publication failed: {}", error);
                             return;
                         }
-                        comp->_p_mats[slot_index] = ResourceMgr::Get().GetRef<Render::Material>(edit_session->_guid);
+                        comp->_p_mats[slot_index] = AssetSystem::Get().GetHandle<Render::Material>(edit_session->_guid).ResolveMutableSnapshot();
                         if (request_rebuild)
                             request_rebuild();
                     };

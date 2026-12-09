@@ -10,7 +10,8 @@
 // Exit code: 0 = all tests passed, 1 = test failure, 2 = Lua backend disabled
 
 #include <Framework/Common/Log.h>
-#include <Framework/Common/ResourceMgr.h>
+#include <Framework/Common/AssetSystem.h>
+#include "AssetSystemTestAccess.h"
 #include <Framework/Common/TimeMgr.h>
 #include <Framework/Script/ScriptSystem.h>
 #include <Assets/AssetDatabase.h>
@@ -107,7 +108,7 @@ namespace
         AssetCommitEntry candidate;
         candidate._guid = script_guid;
         candidate._object = MakeRef<ScriptAsset>(path);
-        if (!ResourceMgr::Get().GetMutableAssetRegistry().CommitGroup(script_guid, {std::move(candidate)}, {},
+        if (!Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get()).CommitGroup(script_guid, {std::move(candidate)}, {},
                                                                    EAssetUpdateReason::kInitialLoad)._success)
         {
             throw std::runtime_error("Generated script registration failed");
@@ -1164,7 +1165,7 @@ int main(int argc, char **argv)
     LogMgr::Get().AddAppender(new FileAppender());
     TimeMgr::Init();
 
-    ResourceMgr resource_manager;
+    AssetSystem resource_manager;
     SceneManagement::SceneMgr scene_manager;
     ScriptSystem ss;
     if (ss.Initialize() != 0)

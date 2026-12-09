@@ -5,7 +5,7 @@
 #include "Animation/Clip.h"
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Render/Mesh.h"
 #include "UI/Basic.h"
@@ -666,9 +666,9 @@ namespace Ailu::Editor
         }
         if (!clip_guid.IsEmpty() && _preview_clip == nullptr)
         {
-            _preview_clip = ResourceMgr::Get().GetRef<AnimationClip>(clip_guid);
+            _preview_clip = AssetSystem::Get().GetHandle<AnimationClip>(clip_guid).ResolveMutableSnapshot();
             if (_preview_clip == nullptr)
-                _preview_clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(clip_guid);
+                _preview_clip = AssetSystem::Get().LoadSnapshot<AnimationClip>(clip_guid);
         }
         if (_preview_clip != nullptr)
         {
@@ -680,9 +680,9 @@ namespace Ailu::Editor
             }
             if (!_preview_mesh_guid.IsEmpty() && _preview_mesh == nullptr)
             {
-                _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
+                _preview_mesh = AssetSystem::Get().GetHandle<Render::SkeletonMesh>(_preview_mesh_guid).ResolveMutableSnapshot();
                 if (_preview_mesh == nullptr)
-                _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
+                _preview_mesh = AssetSystem::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
             }
         }
 
@@ -692,15 +692,15 @@ namespace Ailu::Editor
             {
                 if (sample._clip.IsEmpty())
                     continue;
-                Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
+                Ref<AnimationClip> clip = AssetSystem::Get().GetHandle<AnimationClip>(sample._clip).ResolveMutableSnapshot();
                 if (clip == nullptr)
-                    clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
+                    clip = AssetSystem::Get().LoadSnapshot<AnimationClip>(sample._clip);
                 if (clip == nullptr || clip->PreviewMeshGuid().IsEmpty())
                     continue;
                 _preview_mesh_guid = clip->PreviewMeshGuid();
-                _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
+                _preview_mesh = AssetSystem::Get().GetHandle<Render::SkeletonMesh>(_preview_mesh_guid).ResolveMutableSnapshot();
                 if (_preview_mesh == nullptr)
-                    _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
+                    _preview_mesh = AssetSystem::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 if (_preview_mesh != nullptr)
                     break;
             }
@@ -865,9 +865,9 @@ namespace Ailu::Editor
                 const auto &sample = evaluation._samples[sample_index];
                 if (sample._weight <= 0.0f)
                     continue;
-                Ref<AnimationClip> clip = ResourceMgr::Get().GetRef<AnimationClip>(sample._clip);
+                Ref<AnimationClip> clip = AssetSystem::Get().GetHandle<AnimationClip>(sample._clip).ResolveMutableSnapshot();
                 if (clip == nullptr)
-                    clip = ResourceMgr::Get().LoadSnapshot<AnimationClip>(sample._clip);
+                    clip = AssetSystem::Get().LoadSnapshot<AnimationClip>(sample._clip);
                 if (clip == nullptr)
                     continue;
                 duration_sum += clip->Duration() * sample._weight;
@@ -1011,7 +1011,7 @@ namespace Ailu::Editor
     {
         if (sample._clip.IsEmpty())
             return std::format("Sample {} (unassigned)", index + 1u);
-        if (const auto record = ResourceMgr::Get().Database().Find(sample._clip); record)
+        if (const auto record = AssetSystem::Get().Database().Find(sample._clip); record)
         {
             return record->_name.empty() ? record->_uri : record->_name;
         }

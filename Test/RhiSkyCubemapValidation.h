@@ -2,7 +2,7 @@
 
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "RHI/Device.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
 #include "Render/Features/CommonPasses.h"
@@ -61,7 +61,7 @@ namespace Ailu::Tests
             state._rt_state._depth_rt = depth ? EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT : EALGFormat::kALGFormatUNKOWN;
             return state;
         };
-        const auto sky_path = ResourceMgr::EngineResRootPath() / "Shaders/hlsl/sky_atmosphere.hlsl";
+        const auto sky_path = AssetSystem::EngineResRootPath() / "Shaders/hlsl/sky_atmosphere.hlsl";
         auto real_sky = Shader::Create(sky_path.wstring());
         check(real_sky && real_sky->Compile(EShaderCompilePolicy::kForceCompile), "sky-real-shader-compiles-both-production-passes");
         const auto main_pass = real_sky->FindPass("SkyAtmosphere"), cube_pass = real_sky->FindPass("SkyAtmosphereCubemap");
@@ -106,7 +106,7 @@ namespace Ailu::Tests
                                       "//ZTest: Always\n//ZWrite: Off\n//pass end::\n";
             std::ofstream source(source_path);
             source << "//info begin\n" << (mode == 0 ? main + cubemap : mode == 1 ? cubemap + main : mode == 2 ? main : compatible)
-                   << "//info end\n#include \"" << (ResourceMgr::EngineResRootPath() / "Shaders/hlsl/common.hlsli").generic_string() << "\"\n"
+                   << "//info end\n#include \"" << (AssetSystem::EngineResRootPath() / "Shaders/hlsl/common.hlsli").generic_string() << "\"\n"
                       "float4 VS(float3 position:POSITION):SV_POSITION {float4 p=TransformToClipSpace(position);p.z=p.w*.5;return p;}\n"
                       "float4 Red():SV_TARGET{return float4(1,0,0,1);}\nfloat4 Green():SV_TARGET{return float4(0,1,0,1);}\n";
             check(source.good(), "sky-fixture-writes-isolated-output-shader");

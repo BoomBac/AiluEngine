@@ -61,6 +61,7 @@ namespace Ailu::SceneManagement
         Ref<const ResolvedAssetSet> _asset_owner;
         bool _preserve_guid = true;
         bool _allow_legacy_repair = false;
+        bool _join_existing_mutation = false;
         u32 _scene_format_version = 4u;
     };
 

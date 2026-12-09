@@ -7,7 +7,7 @@
 #include "Assets/AssetDatabase.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/SmartPtr.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 
 #include <functional>
 
@@ -31,7 +31,7 @@ namespace Ailu
             {
                 RegisterEditor(TAsset::StaticType(), [](const Guid &guid) -> Ref<DockWindow>
                 {
-                    if (!ResourceMgr::Get().LoadSnapshot<TAsset>(guid))
+                    if (!AssetSystem::Get().LoadSnapshot<TAsset>(guid))
                         return nullptr;
                     auto editor = MakeRef<TEditor>();
                     return editor->Open(guid) ? editor : nullptr;

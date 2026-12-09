@@ -8,7 +8,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Mesh.h"
@@ -149,7 +149,7 @@ namespace Ailu
                     _clip->PreviewMeshGuid(guid);
                 _preview_mesh.reset();
                 if (auto *mesh = dynamic_cast<Render::SkeletonMesh *>(object.get()); mesh != nullptr)
-                    _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(guid);
+                    _preview_mesh = AssetSystem::Get().GetHandle<Render::SkeletonMesh>(guid).ResolveMutableSnapshot();
                 MarkDirty();
                 RefreshPreview();
                 RefreshTimeline();
@@ -431,9 +431,9 @@ namespace Ailu
                 _animation_preview->SetClip(_clip);
                 if (_preview_mesh == nullptr && !_preview_mesh_guid.IsEmpty())
                 {
-                    _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
+                    _preview_mesh = AssetSystem::Get().GetHandle<Render::SkeletonMesh>(_preview_mesh_guid).ResolveMutableSnapshot();
                     if (_preview_mesh == nullptr)
-                        _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
+                        _preview_mesh = AssetSystem::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 }
                 _animation_preview->SetMesh(_preview_mesh.get());
                 _animation_preview->RefreshRootMotionTrajectory();
@@ -449,9 +449,9 @@ namespace Ailu
             _skeleton_asset.reset();
             if (_clip != nullptr && !_clip->SkeletonGuid().IsEmpty())
             {
-                _skeleton_asset = ResourceMgr::Get().GetRef<SkeletonAsset>(_clip->SkeletonGuid());
+                _skeleton_asset = AssetSystem::Get().GetHandle<SkeletonAsset>(_clip->SkeletonGuid()).ResolveMutableSnapshot();
                 if (_skeleton_asset == nullptr)
-                    _skeleton_asset = ResourceMgr::Get().LoadSnapshot<SkeletonAsset>(_clip->SkeletonGuid());
+                    _skeleton_asset = AssetSystem::Get().LoadSnapshot<SkeletonAsset>(_clip->SkeletonGuid());
             }
             if (_skeleton_asset == nullptr && _clip != nullptr && _clip->SkeletonGuid().IsEmpty() &&
                 _preview_mesh != nullptr && _preview_mesh->SkeletonSnapshot() != nullptr)
@@ -525,9 +525,9 @@ namespace Ailu
                 return false;
             }
 
-            Ref<SkeletonAsset> target_skeleton = ResourceMgr::Get().GetRef<SkeletonAsset>(target_guid);
+            Ref<SkeletonAsset> target_skeleton = AssetSystem::Get().GetHandle<SkeletonAsset>(target_guid).ResolveMutableSnapshot();
             if (target_skeleton == nullptr)
-                target_skeleton = ResourceMgr::Get().LoadSnapshot<SkeletonAsset>(target_guid);
+                target_skeleton = AssetSystem::Get().LoadSnapshot<SkeletonAsset>(target_guid);
             if (target_skeleton == nullptr)
             {
                 ShowSkeletonMappingError("Target skeleton is missing.");
@@ -731,7 +731,7 @@ namespace Ailu
                         .FillRate(3.0f).Margin(Vector4f(2.0f, 1.0f, 2.0f, 1.0f));
                 if (!frame._sprite.IsEmpty())
                 {
-                    auto sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(frame._sprite);
+                    auto sprite = AssetSystem::Get().LoadSnapshot<Render::Sprite>(frame._sprite);
                     if (sprite != nullptr)
                         sprite_button->SetText(sprite->Name());
                     else
@@ -761,9 +761,9 @@ namespace Ailu
                     _preview_mesh_guid = _clip->PreviewMeshGuid();
                 if (_preview_mesh == nullptr && !_preview_mesh_guid.IsEmpty())
                 {
-                    _preview_mesh = ResourceMgr::Get().GetRef<Render::SkeletonMesh>(_preview_mesh_guid);
+                    _preview_mesh = AssetSystem::Get().GetHandle<Render::SkeletonMesh>(_preview_mesh_guid).ResolveMutableSnapshot();
                     if (_preview_mesh == nullptr)
-                        _preview_mesh = ResourceMgr::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
+                        _preview_mesh = AssetSystem::Get().LoadSnapshot<Render::SkeletonMesh>(_preview_mesh_guid);
                 }
                 _animation_preview->SetClip(_clip);
                 _animation_preview->SetMesh(_preview_mesh.get());
@@ -800,9 +800,9 @@ namespace Ailu
             {
                 _preview_sprite_guid = sprite_guid;
                 _preview_sprite = sprite_guid.IsEmpty() ? Ref<Render::Sprite>() :
-                                                           ResourceMgr::Get().GetRef<Render::Sprite>(sprite_guid);
+                                                           AssetSystem::Get().GetHandle<Render::Sprite>(sprite_guid).ResolveMutableSnapshot();
                 if (_preview_sprite == nullptr && !sprite_guid.IsEmpty())
-                    _preview_sprite = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_guid);
+                    _preview_sprite = AssetSystem::Get().LoadSnapshot<Render::Sprite>(sprite_guid);
             }
             const auto &sprite = _preview_sprite;
             const auto texture_snapshot = sprite ? sprite->Texture() : nullptr;
@@ -984,7 +984,7 @@ namespace Ailu
             list->AddItem(none);
             AssetQuery query;
             query._type = Render::Sprite::StaticType();
-            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
             {
                 auto item = MakeRef<UI::Text>(record._name);
                 const Guid guid = record._guid;

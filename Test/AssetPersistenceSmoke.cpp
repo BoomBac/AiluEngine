@@ -9,7 +9,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Mesh.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Interface/IParser.h"
@@ -116,8 +116,8 @@ namespace
 
     void InitializeResources(const fs::path &root, bool read_only = false, bool mount_editor = false)
     {
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
+        AssetSystem::Init();
+        AssetSystemInitConfig config;
         config._engine_root = root / "EngineRes";
         config._editor_root = root / "EditorRes";
         config._project_root = root / "project";
@@ -129,16 +129,16 @@ namespace
         config._mount_editor = mount_editor;
         config._cpu_only = true;
         config._read_only = read_only;
-        Require(ResourceMgr::Get().Initialize(config) == 0, "CPU-only ResourceMgr initialized");
+        Require(AssetSystem::Get().Initialize(config) == 0, "CPU-only ResourceMgr initialized");
     }
 
     void ShutdownResources()
     {
-        if (ResourceMgr::TryGet() == nullptr) return;
-        ResourceMgr::Get().BeginShutdown();
-        ResourceMgr::Get().Drain();
-        ResourceMgr::Get().ReleaseRuntimeResources();
-        ResourceMgr::Shutdown();
+        if (AssetSystem::TryGet() == nullptr) return;
+        AssetSystem::Get().BeginShutdown();
+        AssetSystem::Get().Drain();
+        AssetSystem::Get().ReleaseRuntimeResources();
+        AssetSystem::Shutdown();
     }
 
     Ref<InputActionAsset> MakeInput(const String &map_name)
@@ -160,32 +160,32 @@ namespace
         AssetSaveContext context;
         context._record = &candidate;
         context._snapshot = MakeInput("Imported");
-        context._storage = &ResourceMgr::Get().Storage();
-        context._database = &ResourceMgr::Get().Database();
-        context._registry = &ResourceMgr::Get().GetAssetRegistry();
-        context._system_path = ResourceMgr::GetResSysPath(uri);
+        context._storage = &AssetSystem::Get().Storage();
+        context._database = &AssetSystem::Get().Database();
+        context._registry = &AssetSystem::Get().GetAssetRegistry();
+        context._system_path = AssetSystem::GetResSysPath(uri);
         Require(Test::WriteFixtureDocument(context._system_path, handler.Save(context)), "existing unregistered Input document produced by the normal handler");
     }
 
     bool HasDependency(const Guid &owner, const Guid &target)
     {
-        auto &resources = ResourceMgr::Get();
-        const auto dependencies = resources.GetAssetRegistry().GetDependencies(resources.GetAssetHandle<Object>(owner));
+        auto &resources = AssetSystem::Get();
+        const auto dependencies = resources.GetAssetRegistry().GetDependencies(resources.GetHandle<Object>(owner));
         return std::any_of(dependencies.begin(), dependencies.end(), [&](const AssetDependency &dependency)
                            { return dependency._guid == target && dependency._type == EAssetDependencyType::kRuntime; });
     }
 
-    void CheckReentrantDocumentReuse(ResourceMgr &resources)
+    void CheckReentrantDocumentReuse(AssetSystem &resources)
     {
         const String uri = "project://Imports/ReentrantInput.alasset";
         const Guid guid = Guid::Generate();
         WriteInputDocument(uri, guid);
         const auto original = resources.Authoring().RegisterDocument(uri, InputActionAsset::StaticType());
-        Require(original._success && !resources.GetRef<InputActionAsset>(guid), "document registration is metadata-only");
-        const auto handle = resources.GetAssetHandle<InputActionAsset>(guid);
+        Require(original._success && !resources.GetHandle<InputActionAsset>(guid).ResolveMutableSnapshot(), "document registration is metadata-only");
+        const auto handle = resources.GetHandle<InputActionAsset>(guid);
         u32 notifications = 0u;
         bool coherent = false;
-        const auto listener = resources.GetMutableAssetRegistry().AddPublishedListener([&](const AssetPublishedEvent &event)
+        const auto listener = resources.AddPublishedListener([&](const AssetPublishedEvent &event)
         {
             if (event._asset._index != handle._index || event._asset._slot_generation != handle._slot_generation)
                 return;
@@ -197,13 +197,13 @@ namespace
                 "repeated metadata registration neither loads nor emits publication events");
         Require(resources.LoadSnapshot<InputActionAsset>(guid) != nullptr && notifications == 1u && coherent,
                 "explicit load emits exactly one event after metadata and snapshot are queryable");
-        resources.GetMutableAssetRegistry().RemovePublishedListener(listener);
+        resources.RemovePublishedListener(listener);
         resources.Unregister(guid);
-        fs::remove(ResourceMgr::GetResSysPath(uri));
+        fs::remove(AssetSystem::GetResSysPath(uri));
         Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "metadata reuse fixture cleans its persisted index");
     }
 
-    void CheckAtlasSaveFailure(ResourceMgr &resources)
+    void CheckAtlasSaveFailure(AssetSystem &resources)
     {
         const String uri = "project://Imports/AtlasSaveFailure.alasset";
         auto atlas = MakeRef<Render::SpriteAtlas>("Save failure atlas");
@@ -214,13 +214,13 @@ namespace
         const Guid owner = created._guid, first_guid = resources.GetAssetGuid(first.get());
         const auto children = resources.Database().Children(owner);
         const u64 record_count = resources.AssetNum();
-        const Path path = ResourceMgr::GetResSysPath(uri);
+        const Path path = AssetSystem::GetResSysPath(uri);
         const String saved_document = Read(path);
         auto session = resources.Authoring().BeginEdit(owner);
         auto working = std::dynamic_pointer_cast<Render::SpriteAtlas>(session->_working);
         auto added = MakeRef<Render::Sprite>("Unsaved sprite");
         working->Sprites().push_back(added);
-        const auto old_snapshot = resources.GetRef<Render::SpriteAtlas>(owner);
+        const auto old_snapshot = resources.GetHandle<Render::SpriteAtlas>(owner).ResolveMutableSnapshot();
         {
             LockedFile locked_document(path);
             Require(!resources.Authoring().Save(*session) && resources.Database().Children(owner) == children &&
@@ -229,7 +229,7 @@ namespace
                     "failed Atlas document replacement preserves child metadata, payload reverse ownership and saved bytes");
         }
         Require(resources.Authoring().Save(*session) && resources.Database().Children(owner).size() == children.size() + 1u &&
-                    resources.GetRef<Render::SpriteAtlas>(owner)->Sprites().size() == 2u &&
+                    resources.GetHandle<Render::SpriteAtlas>(owner).ResolveMutableSnapshot()->Sprites().size() == 2u &&
                     resources.Database().Find(first_guid).has_value() && old_snapshot->Sprites().size() == 1u,
                 "Atlas save retry commits the new child only after the document write succeeds");
         const auto committed_children = resources.Database().Children(owner);
@@ -306,7 +306,7 @@ int wmain(int argc, wchar_t **argv)
         fs::create_directories(project_root / "Assets/Scripts");
         Write(project_root / "Assets/Scripts/Controller.lua", "local script = {}\nreturn script\n");
         InitializeResources(root);
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "project index initialized through public resource API");
         CheckReentrantDocumentReuse(resources);
         CheckAtlasSaveFailure(resources);
@@ -326,7 +326,7 @@ int wmain(int argc, wchar_t **argv)
         for (const auto &[uri, object] : objects)
         {
             const auto created = resources.Authoring().CreateAndSave(uri, object);
-            Require(created._success && !created._guid.IsEmpty() && !created._reused && fs::is_regular_file(ResourceMgr::GetResSysPath(uri)),
+            Require(created._success && !created._guid.IsEmpty() && !created._reused && fs::is_regular_file(AssetSystem::GetResSysPath(uri)),
                     "generic create saves and registers: " + uri);
             identities.emplace(uri, created._guid);
             Require(resources.Database().Find(uri)->_guid == created._guid && resources.GuidToAssetPath(created._guid) == uri,
@@ -338,7 +338,7 @@ int wmain(int argc, wchar_t **argv)
         }
 
         const String input_uri = "project://Input/Controls.alasset";
-        const fs::path input_path = ResourceMgr::GetResSysPath(input_uri);
+        const fs::path input_path = AssetSystem::GetResSysPath(input_uri);
         String crlf_document;
         for (const char character : Read(input_path))
         {
@@ -353,7 +353,7 @@ int wmain(int argc, wchar_t **argv)
                 "rollback fixture has CRLF bytes without an EOF newline");
         {
             const Guid moving = resources.Database().Find(input_uri)->_guid;
-            const auto handle = resources.GetAssetHandle<InputActionAsset>(moving);
+            const auto handle = resources.GetHandle<InputActionAsset>(moving);
             const auto snapshot = handle.Resolve();
             const auto revision = handle.GetRevision();
             const auto edit_revision = resources.Authoring().MarkModified(moving);
@@ -382,7 +382,7 @@ int wmain(int argc, wchar_t **argv)
             const String moved_uri = "project://移动_😀/重命名_😀.alasset";
             Require(resources.Authoring().Move(moving, moved_uri) && handle.Resolve() == snapshot && handle.GetRevision() == revision &&
                         moving == guid && resources.Authoring().EditState(moving)._revision == edit_revision && resources.Authoring().EditState(moving).IsDirty() &&
-                        fs::is_regular_file(ResourceMgr::GetResSysPath(moved_uri)),
+                        fs::is_regular_file(AssetSystem::GetResSysPath(moved_uri)),
                     "move retains GUID, handle generation, published snapshot, revision and unsaved edit revision");
             Require(resources.Authoring().Move(moving, input_uri), "restore original identity path through the same filesystem transaction");
             resources.Authoring().RestoreRevision(moving, 0u);
@@ -399,7 +399,7 @@ int wmain(int argc, wchar_t **argv)
             const auto outside = resources.Authoring().CreateAndSave("project://Scripts/OutsideAlias.alasset", outside_object);
             Require(first._success && script._success && outside._success,
                     "directory transaction fixture has two assets and a shared external source reference");
-            const auto first_handle = resources.GetAssetHandle<InputActionAsset>(first._guid);
+            const auto first_handle = resources.GetHandle<InputActionAsset>(first._guid);
             const auto first_snapshot = first_handle.Resolve();
             const auto first_revision = first_handle.GetRevision();
             const auto before_directory_failure = Snapshot(project_root);
@@ -414,9 +414,9 @@ int wmain(int argc, wchar_t **argv)
                         resources.Database().Find(new_prefix + "First.alasset")->_guid == first._guid && first_handle.Resolve() == first_snapshot &&
                         first_handle.GetRevision() == first_revision && script_object->SourceFile() == old_prefix + "Shared.lua" &&
                         outside_object->SourceFile() == old_prefix + "Shared.lua" &&
-                        resources.GetRef<ScriptAsset>(script._guid)->SourceFile() == new_prefix + "Shared.lua" &&
-                        resources.GetRef<ScriptAsset>(outside._guid)->SourceFile() == new_prefix + "Shared.lua" &&
-                        resources.GetRef<ScriptAsset>(script._guid) != script_object && resources.GetRef<ScriptAsset>(outside._guid) != outside_object &&
+                        resources.GetHandle<ScriptAsset>(script._guid).ResolveMutableSnapshot()->SourceFile() == new_prefix + "Shared.lua" &&
+                        resources.GetHandle<ScriptAsset>(outside._guid).ResolveMutableSnapshot()->SourceFile() == new_prefix + "Shared.lua" &&
+                        resources.GetHandle<ScriptAsset>(script._guid).ResolveMutableSnapshot() != script_object && resources.GetHandle<ScriptAsset>(outside._guid).ResolveMutableSnapshot() != outside_object &&
                         fs::is_regular_file(project_root / L"Assets/目录重命名_😀/Shared.lua"),
                     "directory move preserves exact old snapshots and publishes updated internal/external source locators");
             Require(resources.Authoring().Save(outside._guid) && Read(project_root / "Assets/Scripts/OutsideAlias.alasset").find(new_prefix) != String::npos,
@@ -437,8 +437,8 @@ int wmain(int argc, wchar_t **argv)
         {
             const Guid durable_guid = Guid::Generate();
             const String durable_uri = "project://Imports/Durable.alasset";
-            const fs::path durable_path = ResourceMgr::GetResSysPath(durable_uri);
-            const fs::path sidecar_path = ResourceMgr::GetResSysPath(durable_uri + ".almesh");
+            const fs::path durable_path = AssetSystem::GetResSysPath(durable_uri);
+            const fs::path sidecar_path = AssetSystem::GetResSysPath(durable_uri + ".almesh");
             Write(durable_path, "{\"_header\":{\"_guid\":\"" + durable_guid.ToString() +
                 "\",\"_asset_type\":\"Ailu::Render::Mesh\",\"_asset_name\":\"Durable\",\"_dependencies\":[]}," +
                 "\"_file\":\"Durable.alasset.almesh\",\"_material_identity_version\":1,\"_embedded_materials\":[]}");
@@ -446,7 +446,7 @@ int wmain(int argc, wchar_t **argv)
             const u64 handler_count = resources.HandlerLoadCount();
             const auto durable_result = resources.Authoring().RegisterDocument(durable_uri, Render::Mesh::StaticType());
             const Guid durable = durable_result._guid;
-            Require(durable_result._success && !resources.GetRef<Render::Mesh>(durable) && resources.HandlerLoadCount() == handler_count,
+            Require(durable_result._success && !resources.GetHandle<Render::Mesh>(durable).ResolveMutableSnapshot() && resources.HandlerLoadCount() == handler_count,
                     "durable native mesh metadata registers without loading the mesh payload");
             const auto before_sidecar_failure = Snapshot(project_root);
             {
@@ -456,11 +456,11 @@ int wmain(int argc, wchar_t **argv)
             }
             const String moved_durable_uri = "project://Imports/Native_😀.alasset";
             Require(resources.Authoring().Rename(durable, "Native_😀") && !fs::exists(sidecar_path) &&
-                        Read(ResourceMgr::GetResSysPath(moved_durable_uri + ".almesh")) == "durable-sidecar-payload" &&
+                        Read(AssetSystem::GetResSysPath(moved_durable_uri + ".almesh")) == "durable-sidecar-payload" &&
                         durable == durable_guid,
                     "durable sidecar moves with its document and retains bytes and GUID");
-            Require(resources.Authoring().Delete(durable) && !fs::exists(ResourceMgr::GetResSysPath(moved_durable_uri)) &&
-                        !fs::exists(ResourceMgr::GetResSysPath(moved_durable_uri + ".almesh")),
+            Require(resources.Authoring().Delete(durable) && !fs::exists(AssetSystem::GetResSysPath(moved_durable_uri)) &&
+                        !fs::exists(AssetSystem::GetResSysPath(moved_durable_uri + ".almesh")),
                     "delete cleans an explicitly owned, unshared durable sidecar");
         }
         const auto before_type_conflict = Snapshot(project_root);
@@ -472,14 +472,14 @@ int wmain(int argc, wchar_t **argv)
         const String imported_uri = "project://Imports/ExistingInput.alasset";
         const Guid imported_guid = Guid::Generate();
         WriteInputDocument(imported_uri, imported_guid);
-        const String imported_bytes = Read(ResourceMgr::GetResSysPath(imported_uri));
+        const String imported_bytes = Read(AssetSystem::GetResSysPath(imported_uri));
         Require(!resources.Database().Find(imported_uri), "existing Input document begins unregistered");
         const auto before_existing_file = Snapshot(project_root);
         Require(!resources.Authoring().CreateAndSave(imported_uri, MakeInput("Replacement"))._success &&
                     Snapshot(project_root) == before_existing_file, "new creation cannot overwrite an existing unregistered document");
         const auto registered = resources.Authoring().RegisterDocument(imported_uri, InputActionAsset::StaticType());
         Require(registered._success && !registered._guid.IsEmpty() && registered._guid == imported_guid &&
-                    Read(ResourceMgr::GetResSysPath(imported_uri)) == imported_bytes, "non-Widget registration preserves original GUID and document");
+                    Read(AssetSystem::GetResSysPath(imported_uri)) == imported_bytes, "non-Widget registration preserves original GUID and document");
         identities.emplace(imported_uri, imported_guid);
         const auto registered_again = resources.Authoring().RegisterDocument(imported_uri, InputActionAsset::StaticType());
         Require(registered_again._success && registered_again._reused && registered_again._guid == registered._guid,
@@ -525,14 +525,14 @@ int wmain(int argc, wchar_t **argv)
         {
             LockedFile lock(input_path);
             Require(!resources.Authoring().Save(*input) && input->_working != input->_snapshot &&
-                        resources.GetRef<InputActionAsset>(input_guid)->FindActionMap("Updated") == nullptr, "locked document save fails and leaves the asset dirty");
+                        resources.GetHandle<InputActionAsset>(input_guid).ResolveMutableSnapshot()->FindActionMap("Updated") == nullptr, "locked document save fails and leaves the asset dirty");
             Require(Snapshot(project_root) == before_save_failure, "failed save preserves original document and cleans temporary files");
         }
         const bool input_saved = resources.Authoring().Save(*input);
         const auto input_saved_revision = input->_edit_revision;
         input.reset(); // Release the clean edit session before requesting a normal reload of its saved owner.
         Require(input_saved && input_saved_revision == resources.Authoring().EditState(input_guid)._saved_revision && resources.ReloadAsset(input_guid) &&
-                    resources.GetRef<InputActionAsset>(input_guid).get()->FindActionMap("Updated") != nullptr, "save retry persists the changed Input document with stable owner");
+                    resources.GetHandle<InputActionAsset>(input_guid).ResolveMutableSnapshot().get()->FindActionMap("Updated") != nullptr, "save retry persists the changed Input document with stable owner");
 
         const auto pending = resources.Authoring().Create(input_uri, MakeInput("PendingRetry"), true);
         Require(pending._success && pending._guid == identities.at(input_uri), "legacy overwrite preserves its existing asset identity");
@@ -543,12 +543,12 @@ int wmain(int argc, wchar_t **argv)
             Require(Snapshot(project_root) == before_pending_failure, "failed pending save preserves all project files");
         }
         Require(resources.Authoring().SaveAllUnsaved() && resources.ReloadAsset(pending._guid) &&
-                    resources.GetRef<InputActionAsset>(pending._guid).get()->FindActionMap("PendingRetry") != nullptr, "legacy pending save remains retryable after failure");
+                    resources.GetHandle<InputActionAsset>(pending._guid).ResolveMutableSnapshot().get()->FindActionMap("PendingRetry") != nullptr, "legacy pending save remains retryable after failure");
         const String discarded_uri = "project://Input/DiscardedPending.alasset";
         const auto discarded = resources.Authoring().Create(discarded_uri, MakeInput("Discarded"), false);
         Require(discarded._success, "legacy creation can enqueue a pending asset");
         resources.Unregister(discarded._guid, true); // This fixture explicitly discards its unsaved pending publication.
-        Require(resources.Authoring().SaveAllUnsaved() && !fs::exists(ResourceMgr::GetResSysPath(discarded_uri)),
+        Require(resources.Authoring().SaveAllUnsaved() && !fs::exists(AssetSystem::GetResSysPath(discarded_uri)),
                 "unregister removes pending raw pointers without saving a deleted owner");
         resources.Finalize();
         Require(!resources.Database().Find(discarded_uri), "Finalize does not resurrect or access an unregistered pending asset");
@@ -577,7 +577,7 @@ int wmain(int argc, wchar_t **argv)
                 "single-output WAV import commits a registered AudioClip without an AudioDevice");
         const Guid audio_guid = audio_entry->_guid;
         identities.emplace(audio_uri, audio_guid);
-        auto *audio_clip = resources.GetRef<AudioClip>(audio_entry->_guid).get();
+        auto *audio_clip = resources.GetHandle<AudioClip>(audio_entry->_guid).ResolveMutableSnapshot().get();
         Require(audio_clip && audio_entry->_source_reference == "Tone.wav" &&
                     fs::equivalent(PathUtils::FromUtf8(audio_clip->_runtime_path), copied_audio) && Read(copied_audio) == Read(audio_source),
                 "Audio import persists source metadata before publishing the candidate");
@@ -599,7 +599,7 @@ int wmain(int argc, wchar_t **argv)
         {
             LockedFile lock(database);
             Require(!resources.Authoring().Import(retry_audio_source, audio_root) && !resources.Database().Find(retry_audio_uri) &&
-                        resources.AssetNum() == owners_before_audio_failure && !fs::exists(ResourceMgr::GetResSysPath(retry_audio_uri)) &&
+                        resources.AssetNum() == owners_before_audio_failure && !fs::exists(AssetSystem::GetResSysPath(retry_audio_uri)) &&
                         Read(database) == database_before_audio_failure,
                     "failed Audio import keeps the old index and leaves no registered owner or asset document");
         }
@@ -616,21 +616,21 @@ int wmain(int argc, wchar_t **argv)
         InitializeResources(root);
         for (const auto &[uri, guid] : identities)
         {
-            const auto entry = ResourceMgr::Get().Database().Find(uri);
-            Require(entry && entry->_guid == guid && ResourceMgr::Get().GuidToAssetPath(guid) == uri,
+            const auto entry = AssetSystem::Get().Database().Find(uri);
+            Require(entry && entry->_guid == guid && AssetSystem::Get().GuidToAssetPath(guid) == uri,
                     "restart resolves the same URI/GUID owner: " + uri);
         }
-        Require(ResourceMgr::Get().LoadSnapshot<WidgetAsset>("project://Widgets/HUD.alasset") != nullptr, "reopened Widget loads through its normal handler");
-        auto reopened_input = ResourceMgr::Get().LoadSnapshot<InputActionAsset>(input_uri);
+        Require(AssetSystem::Get().LoadSnapshot<WidgetAsset>("project://Widgets/HUD.alasset") != nullptr, "reopened Widget loads through its normal handler");
+        auto reopened_input = AssetSystem::Get().LoadSnapshot<InputActionAsset>(input_uri);
         Require(reopened_input && reopened_input->FindActionMap("PendingRetry"), "reopened Input retains the last successful pending save");
-        auto reopened_script = ResourceMgr::Get().LoadSnapshot<ScriptAsset>("project://Scripts/Controller.alasset");
+        auto reopened_script = AssetSystem::Get().LoadSnapshot<ScriptAsset>("project://Scripts/Controller.alasset");
         Require(reopened_script && reopened_script->SourceFile() == "project://Scripts/Controller.lua",
                 "Script source reference survives generic save/restart");
-        Require(ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite_uri) != nullptr && HasDependency(sprite_guid, texture_guid),
+        Require(AssetSystem::Get().LoadSnapshot<Render::Sprite>(sprite_uri) != nullptr && HasDependency(sprite_guid, texture_guid),
                 "reopened Sprite retains its unresolved dependency metadata without forcing texture loading success");
-        const auto reopened_audio = ResourceMgr::Get().LoadSnapshot<AudioClip>(audio_uri);
-        Require(reopened_audio && ResourceMgr::Get().Database().Find(audio_uri)->_guid == audio_guid &&
-                    ResourceMgr::Get().Database().Find(audio_uri)->_source_reference == "Tone.wav" &&
+        const auto reopened_audio = AssetSystem::Get().LoadSnapshot<AudioClip>(audio_uri);
+        Require(reopened_audio && AssetSystem::Get().Database().Find(audio_uri)->_guid == audio_guid &&
+                    AssetSystem::Get().Database().Find(audio_uri)->_source_reference == "Tone.wav" &&
                     fs::equivalent(PathUtils::FromUtf8(reopened_audio->_runtime_path), copied_audio),
                 "reopened imported AudioClip retains its GUID and original runtime source path; decoding/playback are not exercised");
         ShutdownResources();
@@ -642,7 +642,7 @@ int wmain(int argc, wchar_t **argv)
                  {EAssetDomain::kEditor, "editor://ReadOnly.alasset"},
                  {EAssetDomain::kProject, input_uri}})
         {
-            auto &read_only_resources = ResourceMgr::Get();
+            auto &read_only_resources = AssetSystem::Get();
             Guid asset;
             if (domain == EAssetDomain::kProject)
             {
@@ -661,7 +661,7 @@ int wmain(int argc, wchar_t **argv)
             read_only_resources.Authoring().MarkModified(asset);
             const auto before_record = *read_only_resources.Database().Find(asset);
             const auto before_edit = read_only_resources.Authoring().EditState(asset);
-            const auto handle = read_only_resources.GetAssetHandle<InputActionAsset>(asset);
+            const auto handle = read_only_resources.GetHandle<InputActionAsset>(asset);
             const auto before_published = handle.Resolve();
             const auto before_revision = handle.GetRevision();
             const Path snapshot_root = domain == EAssetDomain::kProject ? project_root : read_only_resources.Storage().Root(domain);
@@ -688,14 +688,14 @@ int wmain(int argc, wchar_t **argv)
                     "read-only save rejection preserves metadata, published snapshot, revision and dirty edit state: " + uri);
         }
         const auto before_read_only = Snapshot(project_root);
-        Require(!ResourceMgr::Get().Authoring().CreateAndSave("project://Input/ReadOnly.alasset", MakeInput("ReadOnly"))._success &&
+        Require(!AssetSystem::Get().Authoring().CreateAndSave("project://Input/ReadOnly.alasset", MakeInput("ReadOnly"))._success &&
                     Snapshot(project_root) == before_read_only, "read-only project rejects creation without changing files");
-        const Guid read_only_asset = ResourceMgr::Get().Database().Find(input_uri)->_guid;
-        Require(!read_only_asset.IsEmpty() && !ResourceMgr::Get().Authoring().Rename(read_only_asset, "ReadOnly") &&
-                    !ResourceMgr::Get().Authoring().Move(read_only_asset, "project://ReadOnly.alasset") &&
-                    !ResourceMgr::Get().Authoring().Delete(read_only_asset) &&
-                    !ResourceMgr::Get().Authoring().MoveDirectory("project://Input", "project://ReadOnlyInput") &&
-                    !ResourceMgr::Get().Authoring().DeleteDirectory("project://Input") && Snapshot(project_root) == before_read_only,
+        const Guid read_only_asset = AssetSystem::Get().Database().Find(input_uri)->_guid;
+        Require(!read_only_asset.IsEmpty() && !AssetSystem::Get().Authoring().Rename(read_only_asset, "ReadOnly") &&
+                    !AssetSystem::Get().Authoring().Move(read_only_asset, "project://ReadOnly.alasset") &&
+                    !AssetSystem::Get().Authoring().Delete(read_only_asset) &&
+                    !AssetSystem::Get().Authoring().MoveDirectory("project://Input", "project://ReadOnlyInput") &&
+                    !AssetSystem::Get().Authoring().DeleteDirectory("project://Input") && Snapshot(project_root) == before_read_only,
                 "read-only project rejects rename, move and disk delete at both file and directory boundaries");
     }
     catch (const std::exception &error)

@@ -55,7 +55,7 @@ while retaining their logical RuntimeId contract. Runtime IDs emitted to JSON us
 
 Future `MemoryAllocationContext::_owner_id` should use `ObjectId` directly; 0 means no Object attribution. Allocation records
 retain the numeric owner captured at allocation, even after that object has died. Free and delayed GPU retirement must not
-depend on resolving a live Object or acquiring ResourceMgr ownership. Optional UI name resolution needs an existing safe
+depend on resolving a live Object or acquiring AssetSystem ownership. Optional UI name resolution needs an existing safe
 snapshot/publication boundary, never worker traversal of borrowed registry pointers.
 
 GPU allocation attribution may name a Mesh instead of its VertexBuffer. This describes attribution, not resource ownership

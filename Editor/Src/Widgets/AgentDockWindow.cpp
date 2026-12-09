@@ -2,7 +2,7 @@
 
 #include "Automation/AutomationService.h"
 #include "EditorApp.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Interface/IParser.h"
 #include "Render/Texture.h"
 #include "UI/Basic.h"
@@ -269,7 +269,7 @@ namespace Ailu
             if (path.empty())
                 return;
             TextureImportSetting &settings = TextureImportSetting::Default();
-            _preview_texture = ResourceMgr::Get().LoadExternalTexture(Path(String(path)), settings);
+            _preview_texture = AssetSystem::Get().LoadExternalTexture(Path(String(path)), settings);
             if (_preview_texture != nullptr)
             {
                 _preview_image->SetTexture(_preview_texture.get());

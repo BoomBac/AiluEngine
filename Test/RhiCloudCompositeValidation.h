@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Framework/Common/EngineConfig.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/RenderConstants.h"
@@ -37,7 +37,7 @@ namespace Ailu::Tests
             observations << name << ',' << ++checks << ',' << (valid ? "PASS" : "FAIL") << '\n' << std::flush;
             RequirePool(valid, name);
         };
-        const auto source = ResourceMgr::EngineResRootPath() / "Shaders/hlsl/global_volumetric_cloud.hlsl";
+        const auto source = AssetSystem::EngineResRootPath() / "Shaders/hlsl/global_volumetric_cloud.hlsl";
         auto shader = Shader::Create(source.wstring());
         check(shader && shader->Compile(EShaderCompilePolicy::kForceCompile), "CLOUD production cloud shader compiles");
         const auto pass = shader->FindPass("CloudBlit");

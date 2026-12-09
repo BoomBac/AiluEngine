@@ -2,7 +2,8 @@
 #include "Assets/ScriptAsset.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Physics/3D/Physics3D.h"
@@ -52,7 +53,7 @@ return fixture
     }
     void Run(const fs::path &output)
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         ScriptSystem scripts;
         Check(scripts.Initialize() == 0, "ScriptSystem initialize");
 #if AILU_ENABLE_LUA_SCRIPTING
@@ -73,7 +74,7 @@ return fixture
         AssetCommitEntry candidate;
         candidate._guid = guid;
         candidate._object = MakeRef<ScriptAsset>(path.string());
-        Check(resources.GetMutableAssetRegistry().CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad)._success,
+        Check(Ailu::AssetSystemTestAccess::Registry(resources).CommitGroup(guid, {std::move(candidate)}, {}, EAssetUpdateReason::kInitialLoad)._success,
               "publish explicit runtime-only Script fixture through the existing Registry path");
         auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(actor, guid);
         scripts.UpdateComponent(scene.get(), actor, component, 0);

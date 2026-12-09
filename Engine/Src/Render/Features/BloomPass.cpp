@@ -1,6 +1,6 @@
 #include "Render/Features/BloomPass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -10,10 +10,10 @@ namespace Ailu::Render
 {
     BloomPass::BloomPass()
     {
-        Shader *shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/PostProcess/bloom.alasset");
+        Ref<Shader> shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/PostProcess/bloom.alasset").ResolveMutableSnapshot();
         for (u16 i = 0u; i < _mip_count; ++i)
-            _bloom_mats.emplace_back(MakeRef<Material>(shader, std::format("BloomMip_{}", i)));
-        _bloom_compose_mat = MakeRef<Material>(shader, "BloomCompose");
+            _bloom_mats.emplace_back(MakeRef<Material>(shader.get(), std::format("BloomMip_{}", i)));
+        _bloom_compose_mat = MakeRef<Material>(shader.get(), "BloomCompose");
     }
 
     RDG::RGHandle BloomPass::Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,

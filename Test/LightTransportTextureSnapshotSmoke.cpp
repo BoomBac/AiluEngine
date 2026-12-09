@@ -1,6 +1,6 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/LightTransport/CpuTextureSnapshotAdapter.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
@@ -345,7 +345,7 @@ namespace
 
     void TestMaterialAndSceneExtraction()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Scene scene("LightTransportM6TexturedScene", false);
         auto shader = MakeRef<FixtureStandardShader>();
         auto material = MakeRef<EngineMaterial>(shader.get(), "M6TexturedMaterial");

@@ -4,8 +4,9 @@
 #include "Render/RenderDefaults.h"
 #include "Render/Gizmo.h"
 #include "Render/GraphicsContext.h"
+#include "Render/FrameResource.h"
 #include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/CommandBuffer.h"
 #include "UI/TextRenderer.h"
@@ -23,39 +24,50 @@ namespace Ailu::Render
 
     Gizmo::Gizmo()
     {
-        VertexBufferLayout layout = {
-                {EVertexSemantic::kPosition, EShaderDateType::kFloat3, 0},
-                {EVertexSemantic::kColor, EShaderDateType::kFloat4, 1},
-        };
-        _world_vbuf = VertexBuffer::Create(layout);
-        _screen_vbuf = VertexBuffer::Create(layout);
-        _world_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector3f), 0, true);
-        _world_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector4f), 1, true);
-        _screen_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector3f), 0, true);
-        _screen_vbuf->SetStream(nullptr, kMaxVertexNum * sizeof(Vector4f), 1, true);
+        _frame_geometry.resize(FrameResourceManager::kFrameResourceSlotCount);
         _world_pos.resize(kMaxVertexNum);
         _world_color.resize(kMaxVertexNum);
         _screen_pos.resize(kMaxVertexNum);
         _screen_color.resize(kMaxVertexNum);
-        _tex_screen_vbufs.resize(kMaxDrawTextureNum);
-        _world_vbuf->Name("GizmoWolrdBuffer");
-        _screen_vbuf->Name("GizmoScreenBuffer");
-        GraphicsContext::Get().CreateResource(_world_vbuf.get());
-        GraphicsContext::Get().CreateResource(_screen_vbuf.get());
-        for(u32 i = 0; i < kMaxDrawTextureNum;i++)
-        {
-            _tex_screen_vbufs[i] = VertexBuffer::Create({
-                {EVertexSemantic::kPosition, EShaderDateType::kFloat2, 0},
-            });
-            _tex_screen_vbufs[i]->SetStream(nullptr, 6 * sizeof(Vector2f), 0, true);
-            _tex_screen_vbufs[i]->Name("GizmoTextureBuffer");
-            GraphicsContext::Get().CreateResource(_tex_screen_vbufs[i].get());
-        }
-
         _draw_tex_items.resize(kMaxDrawTextureNum);
         s_color.a = 0.75f;
         _line_drawer = Application::Get().GetRenderDefaults()->GizmoMaterial();
         _text_renderer = AL_NEW_TAG(EMemoryTag::kUi, UI::TextRenderer);
+    }
+    Gizmo::GeometryBuffers &Gizmo::AcquireGeometryBuffers(u64 frame_index)
+    {
+        // NewFrame has waited for this slot and released completed native readers, as it does for UI geometry.
+        const u32 frame_slot = FrameResourceManager::Get().GetActiveFrameSlot();
+        auto &frame = _frame_geometry.at(frame_slot);
+        if (frame._frame_index != frame_index)
+        {
+            frame._frame_index = frame_index;
+            frame._next_buffers = 0u;
+        }
+        // A second view/Submit in the same frame must not overwrite geometry already captured by the first.
+        const u32 buffer_index = frame._next_buffers;
+        if (buffer_index == frame._buffers.size())
+        {
+            const VertexBufferLayout layout = {
+                {EVertexSemantic::kPosition, EShaderDateType::kFloat3, 0},
+                {EVertexSemantic::kColor, EShaderDateType::kFloat4, 1},
+            };
+            const auto create_line_buffer = [&](const char *name)
+            {
+                auto buffer = VertexBuffer::Create(layout, std::format("{}_{}_{}", name, frame_slot, buffer_index));
+                buffer->EnableBindlessSRV(false);
+                buffer->SetStream(nullptr, kMaxVertexNum * sizeof(Vector3f), 0u, true);
+                buffer->SetStream(nullptr, kMaxVertexNum * sizeof(Vector4f), 1u, true);
+                GraphicsContext::Get().CreateResourceSync(buffer.get());
+                return buffer;
+            };
+            GeometryBuffers buffers;
+            buffers._world_vbuf = create_line_buffer("GizmoWorldBuffer");
+            buffers._screen_vbuf = create_line_buffer("GizmoScreenBuffer");
+            buffers._tex_screen_vbufs.resize(kMaxDrawTextureNum);
+            frame._buffers.push_back(std::move(buffers));
+        }
+        return frame._buffers[frame._next_buffers++];
     }
     void Gizmo::Initialize()
     {
@@ -426,6 +438,8 @@ namespace Ailu::Render
             return;
         }
 
+        auto &geometry = s_pInstance->AcquireGeometryBuffers(data->_frame._frame_index);
+
         if (s_pInstance->_world_vertex_num > 0)
         {
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera,data->_view._p_per_camera_cbuf);
@@ -441,9 +455,9 @@ namespace Ailu::Render
                 auto &f = std::get<0>(it);
                 f();
             }
-            s_pInstance->_world_vbuf->SetData((u8 *) s_pInstance->_world_pos.data(), s_pInstance->_world_vertex_num * sizeof(Vector3f), 0u, 0);
-            s_pInstance->_world_vbuf->SetData((u8 *) s_pInstance->_world_color.data(), s_pInstance->_world_vertex_num * sizeof(Color), 1u, 0);
-            cmd->DrawInstanced(s_pInstance->_world_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
+            geometry._world_vbuf->SetData((u8 *) s_pInstance->_world_pos.data(), s_pInstance->_world_vertex_num * sizeof(Vector3f), 0u, 0);
+            geometry._world_vbuf->SetData((u8 *) s_pInstance->_world_color.data(), s_pInstance->_world_vertex_num * sizeof(Color), 1u, 0);
+            cmd->DrawInstanced(geometry._world_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
             s_pInstance->_world_vertex_num = 0u;
         }
         auto submit_mesh = [&](const MeshRendererNode &r)
@@ -527,8 +541,8 @@ namespace Ailu::Render
         if (s_pInstance->_screen_vertex_num > 0)
         {
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &s_screen_camera_cb, sizeof(CBufferPerCameraData));
-            s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_pos.data(), s_pInstance->_screen_vertex_num * sizeof(Vector3f), 0u, 0);
-            s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_color.data(), s_pInstance->_screen_vertex_num * sizeof(Color), 1u, 0);
+            geometry._screen_vbuf->SetData((u8 *) s_pInstance->_screen_pos.data(), s_pInstance->_screen_vertex_num * sizeof(Vector3f), 0u, 0);
+            geometry._screen_vbuf->SetData((u8 *) s_pInstance->_screen_color.data(), s_pInstance->_screen_vertex_num * sizeof(Color), 1u, 0);
             Matrix4x4f view, proj;
             f32 w = (f32) data->_view._width, h = (f32) data->_view._height;
             f32 half_width = w * 0.5f, half_height = h * 0.5f;
@@ -536,7 +550,7 @@ namespace Ailu::Render
             BuildOrthographicMatrix(proj, 0.0f, w, h,0.0f, 1.f, 200.f);
             s_screen_camera_cb._MatrixVP = view * proj;
             s_screen_camera_cb._MatrixVP_NoJitter = s_screen_camera_cb._MatrixVP;
-            cmd->DrawInstanced(s_pInstance->_screen_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
+            cmd->DrawInstanced(geometry._screen_vbuf.get(), nullptr, s_pInstance->_line_drawer.get(), 0, 1);
             s_pInstance->_screen_vertex_num = 0u;
         }
         if (s_pInstance->_tex_screen_item_num > 0)
@@ -562,9 +576,18 @@ namespace Ailu::Render
                 buf[3] = rt;
                 buf[4] = rb;
                 buf[5] = lb;
-                s_pInstance->_tex_screen_vbufs[i]->SetData((u8 *) buf, sizeof(buf), 0u, 0);
+                auto &texture_buffer = geometry._tex_screen_vbufs[i];
+                if (!texture_buffer)
+                {
+                    texture_buffer = VertexBuffer::Create({{EVertexSemantic::kPosition, EShaderDateType::kFloat2, 0}},
+                        std::format("{}_Texture_{}", geometry._screen_vbuf->Name(), i));
+                    texture_buffer->EnableBindlessSRV(false);
+                    texture_buffer->SetStream(nullptr, sizeof(buf), 0u, true);
+                    GraphicsContext::Get().CreateResourceSync(texture_buffer.get());
+                }
+                texture_buffer->SetData((u8 *) buf, sizeof(buf), 0u, 0);
                 s_pInstance->_line_drawer->SetTexture("_MainTex",item._tex);
-                cmd->DrawInstanced(s_pInstance->_tex_screen_vbufs[i].get(), nullptr, s_pInstance->_line_drawer.get(), 1, 1);
+                cmd->DrawInstanced(texture_buffer.get(), nullptr, s_pInstance->_line_drawer.get(), 1, 1);
             }
         }
         if (s_pInstance->_text_renderer != nullptr)

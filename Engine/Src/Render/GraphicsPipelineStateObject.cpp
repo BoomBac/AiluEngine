@@ -6,7 +6,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
@@ -157,7 +157,7 @@ namespace Ailu::Render
             if (!g_engine_config.CaptureRecipe)
                 return false;
             const String logical_uri = request._shader_uri.empty() ?
-                ResourceMgr::NormalizeAssetPath(request._shader_name) : request._shader_uri;
+                AssetSystem::NormalizeAssetPath(request._shader_name) : request._shader_uri;
             if (logical_uri.empty() || request._pass_name.empty() || request._canonical_bytes.empty())
                 return false;
             PsoRecipeArtifact recipe;
@@ -188,11 +188,11 @@ namespace Ailu::Render
             GraphicsPsoKeyDesc description;
             if (!DeserializeCanonicalGraphicsPsoKeyDesc(recipe._state._canonical_bytes, description))
                 return stale("canonical state");
-            auto shader_ref = ResourceMgr::Get().GetRef<Shader>(recipe._logical_shader_uri);
+            auto shader_ref = AssetSystem::Get().GetHandle<Shader>(recipe._logical_shader_uri).ResolveMutableSnapshot();
             if (shader_ref == nullptr && !IsRecipeAssetUri(recipe._logical_shader_uri))
                 return stale("shader reference");
             if (shader_ref == nullptr)
-                shader_ref = ResourceMgr::Get().LoadSnapshot<Shader>(recipe._logical_shader_uri);
+                shader_ref = AssetSystem::Get().LoadSnapshot<Shader>(recipe._logical_shader_uri);
             auto *shader = shader_ref.get();
             if (shader == nullptr)
                 return stale("shader reference");
@@ -619,9 +619,9 @@ namespace Ailu::Render
                 }
                 else if (recipe._pipeline_type == EPsoRecipePipelineType::kCompute)
                 {
-                    auto shader_ref = ResourceMgr::Get().GetRef<ComputeShader>(recipe._logical_shader_uri);
+                    auto shader_ref = AssetSystem::Get().GetHandle<ComputeShader>(recipe._logical_shader_uri).ResolveMutableSnapshot();
                     if (shader_ref == nullptr && IsRecipeAssetUri(recipe._logical_shader_uri))
-                        shader_ref = ResourceMgr::Get().LoadSnapshot<ComputeShader>(recipe._logical_shader_uri);
+                        shader_ref = AssetSystem::Get().LoadSnapshot<ComputeShader>(recipe._logical_shader_uri);
                     auto *shader = shader_ref.get();
                     if (shader == nullptr)
                         outcome = EOutcome::kStale;
@@ -715,7 +715,7 @@ namespace Ailu::Render
         };
         const auto get_valid_shader = [](const String &path)
         {
-            auto *shader = ResourceMgr::Get().Get<Shader>(path);
+            auto *shader = AssetSystem::Get().GetHandle<Shader>(path).ResolveMutableSnapshot().get();
             if (shader == nullptr || shader->PassCount() == 0)
             {
                 LOG_ERROR("PSO cache skipped invalid shader {}", path);

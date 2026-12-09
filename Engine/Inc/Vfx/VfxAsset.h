@@ -12,6 +12,8 @@ namespace Ailu
         GENERATED_BODY()
 
     public:
+        static constexpr const char *kDefaultTemplatePath = "engine://Vfx/DefaultParticle.alasset";
+
         VfxAsset();
         explicit VfxAsset(const String &name);
 

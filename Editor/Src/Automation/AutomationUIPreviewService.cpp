@@ -3,7 +3,7 @@
 #include "Automation/AutomationJson.h"
 #include "EditorApp.h"
 #include "Assets/WidgetAsset.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Path.h"
 #include "Project/ProjectManager.h"
 #include "Render/CommandBuffer.h"
@@ -119,9 +119,9 @@ namespace Ailu::Editor
 
         bool Current(const Preview &preview) const
         {
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const auto asset = resources.Database().Find(preview._asset_guid);
-            const auto handle = resources.GetAssetHandle<WidgetAsset>(preview._asset_guid);
+            const auto handle = resources.GetHandle<WidgetAsset>(preview._asset_guid);
             return asset && handle.Resolve().get() == preview._source.get() &&
                 resources.Authoring().EditState(preview._asset_guid)._revision == preview._asset_revision &&
                 handle.GetRevision() == preview._snapshot_revision;
@@ -188,24 +188,24 @@ namespace Ailu::Editor
                 {
                     return AutomationResult::Fail("capacity", "At most two isolated UI previews may be active");
                 }
-                if (Render::g_pGfxContext == nullptr || UI::UIManager::Get() == nullptr || ResourceMgr::Get().IsCpuOnly())
+                if (Render::g_pGfxContext == nullptr || UI::UIManager::Get() == nullptr || AssetSystem::Get().IsCpuOnly())
                 {
                     return AutomationResult::Fail("not_ready", "Graphics-capable UI owner is required for rendered preview");
                 }
                 std::optional<AssetRecord> asset;
                 if (arguments.contains("asset_guid") && arguments.at("asset_guid").IsString() && Guid(arguments.at("asset_guid").AsString()).IsValid())
                 {
-                    asset = ResourceMgr::Get().Database().Find(Guid(arguments.at("asset_guid").AsString()));
+                    asset = AssetSystem::Get().Database().Find(Guid(arguments.at("asset_guid").AsString()));
                 }
                 else if (arguments.contains("asset_path") && arguments.at("asset_path").IsString())
                 {
-                    asset = ResourceMgr::Get().Database().Find(arguments.at("asset_path").AsString());
+                    asset = AssetSystem::Get().Database().Find(arguments.at("asset_path").AsString());
                 }
                 if (!asset || asset->_type != WidgetAsset::StaticType())
                 {
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Widget asset is unavailable");
                 }
-                const auto source_ref = ResourceMgr::Get().Load<WidgetAsset>(asset->_guid);
+                const auto source_ref = AssetSystem::Get().Load<WidgetAsset>(asset->_guid);
                 Ref<WidgetAsset> source = source_ref.ResolveMutableSnapshot();
                 if (source == nullptr)
                 {
@@ -220,9 +220,9 @@ namespace Ailu::Editor
                 preview._id = _next_preview++;
                 preview._source = std::move(source);
                 preview._asset_guid = asset->_guid;
-                preview._asset_pin = ResourceMgr::Get().PinAsset(asset->_guid);
-                preview._asset_revision = ResourceMgr::Get().Authoring().EditState(asset->_guid)._revision;
-                preview._snapshot_revision = ResourceMgr::Get().GetAssetHandle<Object>(asset->_guid).GetRevision();
+                preview._asset_pin = AssetSystem::Get().PinAsset(asset->_guid);
+                preview._asset_revision = AssetSystem::Get().Authoring().EditState(asset->_guid)._revision;
+                preview._snapshot_revision = AssetSystem::Get().GetHandle<Object>(asset->_guid).GetRevision();
                 preview._profile = prepared._data.AsObject();
                 const auto width = static_cast<u16>(preview._profile.at("width").AsUInt());
                 const auto height = static_cast<u16>(preview._profile.at("height").AsUInt());

@@ -5,7 +5,7 @@
 #include "BuildPipeline/PackageManifest.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Project/ProjectManager.h"
 #include <iostream>
@@ -171,7 +171,7 @@ int main(int argc, char **argv)
         const fs::path project_root = root / "Project";
         if (mode == "generate")
         {
-            ResourceMgr resources;
+            AssetSystem resources;
             Generate(project_root);
         }
         else if (mode == "package")
@@ -194,7 +194,7 @@ int main(int argc, char **argv)
         {
             Check(mode == "run", "Unknown mode");
             Check(ProjectManager::Get().OpenProject((project_root / "JoltDelivery.ailuproject").wstring()), "Open fixture project");
-            ResourceMgrInitConfig resource_config;
+            AssetSystemInitConfig resource_config;
             resource_config._engine_root = fs::absolute(argv[2]);
             resource_config._editor_root = root / "EditorRes";
             resource_config._project_root = ProjectManager::Get().CurrentProject().RootDirectory();
@@ -205,7 +205,7 @@ int main(int argc, char **argv)
             resource_config._mount_project = true;
             resource_config._cpu_only = true;
             resource_config._validate_builtin_roots = false;
-            ResourceMgr resources;
+            AssetSystem resources;
             Check(resources.Initialize(resource_config) == 0, "CPU ResourceMgr init");
             Physics3DRuntime runtime;
             Require(runtime.Initialize());

@@ -1,6 +1,6 @@
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/FrameResource.h"
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
@@ -165,7 +165,7 @@ namespace Ailu
             snapshot._gpu_summary._unavailable_reason = snapshot._dxgi._unavailable_reason;
         }
 
-        if (auto *resource_mgr = ResourceMgr::TryGet())
+        if (auto *resource_mgr = AssetSystem::TryGet())
         {
             resource_mgr->CaptureCpuAssetPayloadStats(snapshot._cpu_assets, cpu_asset_limit);
         }

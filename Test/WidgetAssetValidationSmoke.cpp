@@ -4,7 +4,7 @@
 #include "Assets/WidgetAssetValidation.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/JsonArchive.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -102,7 +102,7 @@ int main(int argc, char **argv)
     String failure;
     try
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         auto widget = MakeRef<WidgetAsset>("WidgetValidation");
         auto *canvas = dynamic_cast<UI::Canvas *>(widget->Root());
         auto *border = canvas->AddChild<UI::Border>();

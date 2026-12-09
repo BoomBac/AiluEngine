@@ -1,6 +1,6 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Physics/3D/Physics3D.h"
 #include "Physics/3D/Physics3DSystem.h"
@@ -714,7 +714,7 @@ int main(int argc, char **argv)
     int result = 0;
     try
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         Physics3DRuntime runtime;
         Require(runtime.Initialize(), "Runtime Initialize");
         const auto run = [&](const char *name, const std::function<void()> &test)

@@ -3,7 +3,7 @@
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Events/KeyEvent.h"
 #include "Framework/Events/MouseEvent.h"
 #include "Framework/Events/WindowEvent.h"

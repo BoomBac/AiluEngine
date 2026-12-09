@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Render/2D/Sprite.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 
 // GizmoPass uses per-object DrawMesh for this shader. Exercise that binding before TAA as the M5 stress case.
 class TaaM5BillboardPass final : public RenderPass
@@ -78,7 +79,7 @@ public:
         texture->SetPixelData(pixels.data(), 0u, 0u);
         texture->ApplySync();
         _texture = texture;
-        auto &assets = ResourceMgr::Get().GetMutableAssetRegistry();
+        auto &assets = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
         _texture_guid = Guid::Generate();
         const auto texture_handle = assets.GetOrCreateHandle<Texture2D>(_texture_guid);
         _failed |= !assets.Publish(texture_handle, texture, {});
@@ -90,7 +91,7 @@ public:
         _failed |= !assets.Publish(sprite_handle, sprite, {});
 
         const auto mesh = CreateQuad();
-        auto forward = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset"), "M5Blend");
+        auto forward = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot(), "M5Blend");
         forward->SetCullMode(ECullMode::kNone);
         forward->SetVector("_AlbedoValue", Vector4f(0.f, 0.f, 0.f, .3f));
         forward->SetVector("_EmissionValue", Vector4f(.7f, .15f, .08f, 1.f));
@@ -101,7 +102,7 @@ public:
         component._sprite_guid = component._sprite_handle_guid = _sprite_guid;
         component._sprite_handle = sprite_handle;
         component._color = Color(.9f, .1f, .05f, .65f);
-        auto billboard_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/billboard.alasset");
+        auto billboard_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/billboard.alasset").ResolveMutableSnapshot();
         auto billboard = MakeRef<Material>(billboard_shader, "M5Billboard");
         billboard->SetTexture("_MainTex", texture.get());
         _entities[2] = scene.AddObject("M5BillboardTransform");
@@ -215,7 +216,7 @@ public:
 
     ~TaaTransparentAcceptance()
     {
-        auto &assets = ResourceMgr::Get().GetMutableAssetRegistry();
+        auto &assets = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
         assets.Unregister(_sprite_guid);
         assets.Unregister(_texture_guid);
     }

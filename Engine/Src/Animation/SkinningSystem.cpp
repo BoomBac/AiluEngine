@@ -1,7 +1,7 @@
 #include "Animation/SkinningSystem.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Mesh.h"
@@ -493,7 +493,7 @@ namespace Ailu::ECS
     bool SkinningSystem::EnsureComputeShader()
     {
         if (_compute_shader == nullptr)
-            _compute_shader = ResourceMgr::Get().LoadAssetRef<Render::ComputeShader>(
+            _compute_shader = AssetSystem::Get().Load<Render::ComputeShader>(
                 "Shaders/hlsl/Compute/compute_skinning.alasset");
         if (_compute_shader == nullptr)
             return false;

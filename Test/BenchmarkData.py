@@ -114,7 +114,7 @@ def Analyze(directory):
                 if not any(marker in line for marker in ("[ERROR]", "ASSERT FAILED", "D3D12 debug layer immediate: severity=0",
                                                          "D3D12 debug layer immediate: severity=1")): continue
                 expected_database = empty_database and "[ERROR]" in line and database_path in line.replace("\\", "/").lower() and any(
-                    signature in line for signature in ("JsonArchive::Impl::Load", "JsonArchive::Load", "ResourceMgr::LoadAssetDB"))
+                    signature in line for signature in ("JsonArchive::Impl::Load", "JsonArchive::Load", "AssetSystem::LoadAssetDB", "ResourceMgr::LoadAssetDB"))
                 if expected_database:
                     diagnostics.append(dict(reason="documented_initial_empty_project_database", message=line))
                 else:

@@ -2,7 +2,7 @@
 #include "Common/Undo.h"
 #include "Framework/Common/Input.h"
 #include "Common/Selection.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Inc/Physics/Collision.h"
 #include "Render/Gizmo.h"
 #include "Render/Material.h"
@@ -170,7 +170,7 @@ namespace Ailu
 
         TransformGizmo::TransformGizmo()
         {
-            auto shader = ResourceMgr::Get().LoadSnapshot<Shader>("Shaders/hlsl/transform_gizmo.alasset");
+            auto shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/transform_gizmo.alasset");
             auto mat_x = MakeRef<Render::Material>(shader.get(), "TransformGizmoMat");
             mat_x->SetVector("_color", Colors::kRed);
             auto mat_y = MakeRef<Render::Material>(shader.get(), "TransformGizmoMat");

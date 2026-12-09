@@ -1,7 +1,7 @@
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"
@@ -214,13 +214,13 @@ int main(int argc, char **argv)
         Check(recreated.IsValid() && recreated._generation != list._generation && !service->SetListKeys(list, {"stale"}),
               "reusing a container never revives an old list handle");
         Check(service->DestroyList(recreated), "fresh list releases its container before registered-template regression");
-        const auto registered = ResourceMgr::Get().Authoring().CreateAndSave("project://UI/RegisteredRow.alasset", source);
+        const auto registered = AssetSystem::Get().Authoring().CreateAndSave("project://UI/RegisteredRow.alasset", source);
         Check(registered._success, "registered row template persists through its real Widget handler");
         const auto registered_list = service->CreateList(widget, container->GuidValue(), source, &error);
         Check(registered_list.IsValid() && service->SetListKeys(registered_list, {"kept"}, &error),
               "registered-template list records the actual published source identity");
         const auto kept = service->FindListItem(registered_list, "kept");
-        Check(ResourceMgr::Get().ReloadAsset(registered._guid) &&
+        Check(AssetSystem::Get().ReloadAsset(registered._guid) &&
             !service->SetListKeys(registered_list, {"kept", "new"}, &error) && error == "template_revision_conflict" &&
             service->FindListItem(registered_list, "kept") == kept,
             "actual template reload rejects revision-conflicting diff without changing existing rows");

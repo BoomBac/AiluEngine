@@ -5,7 +5,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Framework/Script/ScriptAssetValue.h"
@@ -41,8 +41,8 @@ namespace
 
     void InitializeResources(const fs::path &root)
     {
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
+        AssetSystem::Init();
+        AssetSystemInitConfig config;
         config._engine_root = root / "EngineRes";
         config._project_root = root / "project";
         config._project_asset_root = config._project_root / "Assets";
@@ -52,7 +52,7 @@ namespace
         config._mount_project = true;
         config._mount_editor = false;
         config._cpu_only = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0 && ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject),
+        Require(AssetSystem::Get().Initialize(config) == 0 && AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject),
                 "real CPU-only ResourceMgr initialized with a normal project index");
     }
 
@@ -63,12 +63,12 @@ namespace
             scripts->Finalize();
             ScriptSystem::Shutdown();
         }
-        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+        if (auto *resources = AssetSystem::TryGet(); resources != nullptr)
         {
             resources->BeginShutdown();
             resources->Drain();
             resources->ReleaseRuntimeResources();
-            ResourceMgr::Shutdown();
+            AssetSystem::Shutdown();
         }
     }
 
@@ -89,13 +89,13 @@ namespace
         document._header._guid = guid.ToString();
         document._header._asset_type = type->FullName();
         document._header._asset_name = "MetadataOnlyMesh";
-        const fs::path path = ResourceMgr::GetResSysPath(uri);
+        const fs::path path = AssetSystem::GetResSysPath(uri);
         fs::create_directories(path.parent_path());
         JsonArchive archive;
         for (const auto &property : document.GetType()->GetProperties()) property.Serialize(&document, archive);
         Require(archive.Save(path.wstring()), "real MeshAssetDocument fixture saved with its concrete reflected type");
-        const auto asset = ResourceMgr::Get().Authoring().RegisterDocument(uri, type);
-        Require(asset._success && !ResourceMgr::Get().GetRef<Object>(guid), "Mesh metadata fixture registered without instantiating Mesh or SkeletonMesh");
+        const auto asset = AssetSystem::Get().Authoring().RegisterDocument(uri, type);
+        Require(asset._success && !AssetSystem::Get().GetHandle<Object>(guid).ResolveMutableSnapshot(), "Mesh metadata fixture registered without instantiating Mesh or SkeletonMesh");
         return asset._guid;
     }
 }
@@ -121,7 +121,7 @@ int wmain(int argc, wchar_t **argv)
     try
     {
         InitializeResources(root);
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         const String page_a_uri = "project://Widgets/PageA.alasset";
         const String page_b_uri = "project://Widgets/PageB.alasset";
         const String input_uri = "project://Input/Actions.alasset";
@@ -166,7 +166,7 @@ reference_top_level_counter = 0
                                   "derived_mesh_factories"),
                 "Lua Mesh factory accepts SkeletonMesh metadata while the reverse SkeletonMesh-to-Mesh assignment is rejected");
         Require(ScriptAssetValue::FromReference("Mesh", "project://Meshes/Skinned.alasset")._guid == skinned_mesh &&
-                !resources.GetRef<Object>(skinned_mesh) && !resources.GetRef<Object>(static_mesh),
+                !resources.GetHandle<Object>(skinned_mesh).ResolveMutableSnapshot() && !resources.GetHandle<Object>(static_mesh).ResolveMutableSnapshot(),
                 "native base Mesh reference retains the concrete SkeletonMesh GUID without loading either mesh");
         Require(ScriptAssetValue::FromReference("WidgetAsset", page_a_uri)._guid == page_a_guid &&
                 ScriptAssetValue::FromReference("InputActionAsset", input_guid.ToString())._guid == input_guid,

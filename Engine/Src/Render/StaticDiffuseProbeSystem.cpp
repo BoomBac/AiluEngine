@@ -2,7 +2,7 @@
 
 #include "Render/StaticDiffuseProbeSystem.h"
 #include "Render/ShaderFeatureInterop.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/RenderConstants.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
@@ -45,8 +45,8 @@ namespace Ailu::Render
             if (!scene.IsEntityEnabled(entity) || !registry.IsComponentEnabled<ECS::CLightProbeGroup>(entity) ||
                 component._baked_data.IsEmpty())
                 continue;
-            ResourceMgr::Get().LoadSnapshot<StaticDiffuseProbeData>(component._baked_data);
-            auto data = ResourceMgr::Get().GetRef<StaticDiffuseProbeData>(component._baked_data);
+            AssetSystem::Get().LoadSnapshot<StaticDiffuseProbeData>(component._baked_data);
+            auto data = AssetSystem::Get().GetHandle<StaticDiffuseProbeData>(component._baked_data).ResolveMutableSnapshot();
             const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity);
             if (data == nullptr || transform == nullptr || data->_grid.ProbeCount() == 0u)
                 continue;

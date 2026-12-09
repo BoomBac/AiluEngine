@@ -12,7 +12,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Project/ProjectManager.h"
 #include "Scene/Scene.h"
@@ -445,7 +445,7 @@ namespace Ailu::Editor
             const Guid guid(asset_uri);
             if (!guid.IsEmpty())
             {
-                const String &asset_path = ResourceMgr::Get().GuidToAssetPath(guid);
+                const String &asset_path = AssetSystem::Get().GuidToAssetPath(guid);
                 if (!asset_path.empty())
                     label = asset_uri + "  |  " + asset_path;
             }

@@ -13,7 +13,7 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Input/InputAction.h"
 #include "Input/InputContext.h"
@@ -784,7 +784,7 @@ int wmain(int argc, wchar_t **argv)
         try
         {
             {
-                ResourceMgr resources;
+                AssetSystem resources;
                 CreateSourceProjectFixture(source_project, engine_res_root);
             }
             Trace(trace_path, "source fixture created");

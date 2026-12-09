@@ -2,7 +2,7 @@
 
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 
@@ -215,14 +215,14 @@ namespace Ailu
         component._settings = _settings;
     }
 
-    void SceneSkeletonMeshComponentDocument::ApplyTo(ECS::CSkeletonMesh &component, ResourceMgr *resources) const
+    void SceneSkeletonMeshComponentDocument::ApplyTo(ECS::CSkeletonMesh &component, AssetSystem *resources) const
     {
         component._mesh_guid = _mesh_guid.empty() ? Guid::EmptyGuid() : Guid(_mesh_guid);
         component._p_mesh.reset();
         if (resources && !component._mesh_guid.IsEmpty())
         {
             resources->LoadSnapshot<Render::SkeletonMesh>(component._mesh_guid);
-            component._p_mesh = resources->GetRef<Render::SkeletonMesh>(component._mesh_guid);
+            component._p_mesh = resources->GetHandle<Render::SkeletonMesh>(component._mesh_guid).ResolveMutableSnapshot();
         }
         component._transformed_aabbs.resize(component._p_mesh ? component._p_mesh->SubmeshCount() + 1u : 0u);
         component._material_guids.clear();
@@ -238,7 +238,7 @@ namespace Ailu
             if (resources && !guid.IsEmpty())
             {
                 resources->LoadSnapshot<Render::Material>(guid);
-                material = resources->GetRef<Render::Material>(guid);
+                material = resources->GetHandle<Render::Material>(guid).ResolveMutableSnapshot();
             }
             if (!material && resources && component._p_mesh && slot <= std::numeric_limits<u16>::max())
             {
@@ -247,7 +247,7 @@ namespace Ailu
                 if (source != imported.end())
                 {
                     const Guid child_guid(std::format("{}:EmbeddedMaterial:{}", component._mesh_guid.ToString(), Render::GetImportedMaterialLocalId(*source)));
-                    material = resources->GetRef<Render::Material>(child_guid);
+                    material = resources->GetHandle<Render::Material>(child_guid).ResolveMutableSnapshot();
                 }
             }
             if (!material && resources)

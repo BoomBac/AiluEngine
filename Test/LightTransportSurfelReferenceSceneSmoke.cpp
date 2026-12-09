@@ -1,7 +1,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/JobSystem.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Features/Surfel/SurfelPlacement.h"
 #include "Render/Features/Surfel/SurfelGI.h"
@@ -216,7 +216,7 @@ namespace
         {
             ~JobSystemShutdown() { JobSystem::Shutdown(); }
         } job_system_shutdown;
-        ResourceMgr resources;
+        AssetSystem resources;
         const auto metadata_engine_root = artifact_root / "metadata-engine";
         std::filesystem::create_directories(metadata_engine_root);
         {
@@ -225,7 +225,7 @@ namespace
             asset_database << "{\"assets\":[]}";
             Require(asset_database.good(), "failed to write the empty CPU-only engine asset database");
         }
-        ResourceMgrInitConfig resource_config;
+        AssetSystemInitConfig resource_config;
         resource_config._engine_root = metadata_engine_root.wstring();
         resource_config._mount_editor = false;
         resource_config._read_only = true;

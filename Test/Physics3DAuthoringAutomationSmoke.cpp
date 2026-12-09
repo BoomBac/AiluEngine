@@ -7,7 +7,7 @@
 #include "Common/Undo.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Physics/2D/Physics2DComponents.h"
@@ -721,7 +721,7 @@ namespace
 
     void RunStaticBatch()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         SceneMgr scenes;
         Physics3DRuntime runtime;
         Check(bool(runtime.Initialize()), "Static batch runtime initialization failed");
@@ -788,7 +788,7 @@ namespace
 
     void RunReviewFixes()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         SceneMgr scenes;
         Physics3DRuntime runtime;
         Check(bool(runtime.Initialize()), "Review physics runtime initialization failed");
@@ -958,7 +958,7 @@ namespace
 
     void Run()
     {
-        ResourceMgr resources;
+        AssetSystem resources;
         SceneMgr scenes;
         auto scene = MakeRef<Scene>("PhysicsAuthoringAutomation", false);
         scene->SetAssetGuid(Guid::Generate());

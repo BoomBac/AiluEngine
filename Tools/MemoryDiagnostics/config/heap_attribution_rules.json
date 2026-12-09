@@ -68,7 +68,7 @@
       "subsystem": "Asset",
       "modules": ["libfbxsdk.dll"],
       "file_patterns": ["\\assets\\", "\\resourcemgr", "\\assetregistry"],
-      "function_prefixes": ["Ailu::ResourceMgr", "Ailu::Asset"]
+      "function_prefixes": ["Ailu::AssetSystem", "Ailu::ResourceMgr", "Ailu::Asset"]
     },
     {
       "subsystem": "Renderer/RHI",

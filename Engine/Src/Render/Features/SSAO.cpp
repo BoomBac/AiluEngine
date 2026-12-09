@@ -2,7 +2,7 @@
 #include "Framework/Common/Profiler.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Renderer.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -36,12 +36,12 @@ namespace Ailu::Render
     #pragma region SSAOPass
     SSAOPass::SSAOPass() : RenderPass("SSAOPass")
     {
-        _ssao_computer = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/ssao_cs.alasset");
+        _ssao_computer = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/ssao_cs.alasset");
         const auto ssao_computer_snapshot = _ssao_computer.Get();
         _ssao_gen_kernel = ssao_computer_snapshot->FindKernel("SSAOGen");
         _ssao_blur_x_kernel = ssao_computer_snapshot->FindKernel("SSAOBlurX");
         _ssao_blur_y_kernel = ssao_computer_snapshot->FindKernel("SSAOBlurY");
-        _ssao_gen = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/ssao.alasset"), "Runtime/SSAOGen");
+        _ssao_gen = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/ssao.alasset").ResolveMutableSnapshot().get(), "Runtime/SSAOGen");
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
     SSAOPass::~SSAOPass()

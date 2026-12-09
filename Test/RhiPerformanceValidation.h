@@ -1,6 +1,6 @@
 #pragma once
 #include "AssetHandlerFixture.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "RHI/DX12/D3DValidationFrame.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/Material.h"
@@ -54,7 +54,7 @@ namespace Ailu::Tests
 
     inline Guid SaveRenderCpuFixtureAsset(const String &asset_uri, Ref<Object> object)
     {
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         AssetRecord record;
         record._guid = RenderCpuAssetGuid(asset_uri);
         record._uri = asset_uri;
@@ -66,7 +66,7 @@ namespace Ailu::Tests
         save._storage = &resources.Storage();
         save._database = &resources.Database();
         save._registry = &resources.GetAssetRegistry();
-        save._system_path = ResourceMgr::GetResSysPath(asset_uri);
+        save._system_path = AssetSystem::GetResSysPath(asset_uri);
         auto *handler = resources.FindAssetHandler(record._type);
         RequirePool(handler && Test::WriteFixtureDocument(save._system_path, handler->Save(save)), "CPU rendering fixture document save failed");
         RequirePool(resources.Authoring().RegisterDocument(asset_uri)._success, "CPU rendering fixture deterministic identity registration failed");
@@ -263,7 +263,7 @@ namespace Ailu::Tests
 
         const String scene_uri = std::format("project://Scenes/{}.almap", desc._scene_name);
         RequirePool(!SaveRenderCpuFixtureAsset(scene_uri, scene).IsEmpty(), "CPU rendering fixture scene save failed");
-        RequirePool(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "CPU rendering fixture asset database save failed");
+        RequirePool(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "CPU rendering fixture asset database save failed");
 
         const auto manifest_path = directory / "Assets/Scenes" / (desc._scene_name + ".scene-fixture.json");
         std::ofstream manifest(manifest_path, std::ios::binary | std::ios::trunc);
@@ -329,7 +329,7 @@ namespace Ailu::Tests
                 light._shadow = {};
             }
             const String uri = populated ? "project://Scenes/Baseline3D.almap" : "project://Scenes/EmptyEditor.almap";
-            const auto asset = ResourceMgr::Get().Authoring().CreateAndSave(uri, scene);
+            const auto asset = AssetSystem::Get().Authoring().CreateAndSave(uri, scene);
             RequirePool(asset._success, "Baseline scene save failed");
         }
         std::ofstream(directory / "scene-fixture.json")

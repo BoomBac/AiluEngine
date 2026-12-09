@@ -6,7 +6,7 @@
 #include "RenderGraph/RenderGraphTextureDebugger.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Framework/Common/Application.h"
 #include "Render/Gizmo.h"

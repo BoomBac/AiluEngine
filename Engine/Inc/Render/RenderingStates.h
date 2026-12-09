@@ -89,6 +89,7 @@ namespace Ailu::Render
         f32 _end_frame_ms = 0.0f;
         u32 _submit_before_seal_count = 0u;
         u32 _peak_ingress_queue_depth = 0u;
+        u32 _peak_outstanding_groups = 0u;
         u32 _peak_in_flight_batches = 0u;
         u32 _head_of_line_wait_count = 0u;
         u64 _frame_id = kInvalidRenderingFrameId;

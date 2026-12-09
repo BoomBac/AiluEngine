@@ -1,5 +1,5 @@
 #include "Assets/AssetDatabase.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/Object.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -41,7 +41,7 @@ int main()
 {
     try
     {
-        Require(ResourceMgr::TryGet() == nullptr && g_pGfxContext == nullptr, "metadata fixture starts with no resources or graphics");
+        Require(AssetSystem::TryGet() == nullptr && g_pGfxContext == nullptr, "metadata fixture starts with no resources or graphics");
         const Type *texture_type = Texture2D::StaticType();
         const Type *material_type = Material::StaticType();
         AssetDatabase database;
@@ -95,7 +95,9 @@ int main()
 
         auto edit = database.GetEditState(first._guid).value();
         const u64 revision = edit.MarkModified();
+        const u64 catalog_revision = database.Revision();
         Require(database.SetEditState(first._guid, edit)._success, "store independent edit state");
+        Require(database.Revision() > catalog_revision, "edit-state writes invalidate owner residency observations");
         auto renamed = first;
         renamed._uri = "engine://renamed.alasset";
         Require(database.Update(renamed)._success && !database.Find(first._uri) && database.Find(renamed._uri)->_guid == first._guid,
@@ -136,7 +138,11 @@ int main()
                     database.GetDependencies(owner_guid)._error == "document unreadable", "failed dependency update preserves previous diagnostics");
         Vector<AssetDependency> dependencies{{child_a, EAssetDependencyType::kRuntime}, {alias, EAssetDependencyType::kBuild},
                                             {child_a, EAssetDependencyType::kBuild}, {child_b, EAssetDependencyType::kRuntime}};
-        Require(database.SetDependencies(owner_guid, dependencies, EAssetDependencyState::kComplete)._success, "set typed metadata dependencies");
+        Vector<AssetDependencyOrigin> origins{{alias, {}, EAssetDependencyType::kBuild, "Entities[0].StaticMesh.Materials[0]"},
+            {child_a, {}, EAssetDependencyType::kRuntime, "Entities[0].StaticMesh.Materials[1]"},
+            {{}, "project://Missing.alasset", EAssetDependencyType::kBuild, "OptionalTexture"}};
+        Require(database.SetDependencies(owner_guid, dependencies, EAssetDependencyState::kComplete, {}, origins)._success,
+                "set typed metadata dependencies and source origins");
         Require(!database.RegisterAlias(alias, child_a, owner_guid, texture_type)._success, "alias type mismatch is rejected");
         Require(!database.RegisterAlias(alias, child_a, Guid("other-owner"), material_type)._success, "alias owner mismatch is rejected");
         Require(database.RegisterAlias(alias, child_a, owner_guid, material_type)._success, "legacy alias resolves to the canonical child");
@@ -145,11 +151,17 @@ int main()
                     dependency_query._dependencies.front()._guid == child_a &&
                     dependency_query._dependencies.front()._type == EAssetDependencyType::kBuildAndRuntime,
                 "dependencies merge runtime/build semantics by canonical GUID, including late alias registration");
+        Require(dependency_query._origins.size() == 3u && dependency_query._origins[0]._guid == child_a &&
+                    dependency_query._origins[1]._guid == child_a && dependency_query._origins[0]._field != dependency_query._origins[1]._field &&
+                    dependency_query._origins[2]._guid.IsEmpty() && dependency_query._origins[2]._uri == "project://Missing.alasset",
+                "origin metadata canonicalizes aliases while preserving duplicate fields and unresolved URI references");
         Require(database.GetDependents(alias).size() == 1u && database.GetDependents(alias).front()._guid == owner_guid &&
                     database.GetDependents(alias).front()._type == EAssetDependencyType::kBuildAndRuntime,
                 "reverse dependency index follows the same merged authoritative edges");
         Require(database.CanonicalGuid(alias) == child_a && database.Find(alias)->_guid == child_a && database.Find(alias)->_uri.empty(),
                 "canonical child lookup does not invent a physical URI");
+        Require(database.SetDependencies(owner_guid, {}, EAssetDependencyState::kError, "reference extraction failed")._success &&
+                    database.GetDependencies(owner_guid)._origins.empty(), "failed refresh clears stale reference origins");
         Require(!database.RegisterAlias(alias, child_b, owner_guid, material_type)._success && database.CanonicalGuid(alias) == child_a,
                 "alias collision cannot replace a canonical identity");
         auto duplicate_locator = material_a;
@@ -211,7 +223,7 @@ int main()
                 "metadata updates and editing revisions remain independent from runtime payload ownership");
         database.Clear();
         Require(database.Size() == 0u && database.Query().empty(), "catalog clear removes all metadata and indices");
-        Require(ResourceMgr::TryGet() == nullptr && g_pGfxContext == nullptr,
+        Require(AssetSystem::TryGet() == nullptr && g_pGfxContext == nullptr,
                 "10000 metadata records and child queries never initialize resource loaders or graphics");
         std::cout << "AssetDatabaseSmoke PASS metadata=10000 payload=0 gpu=absent\n";
         return 0;

@@ -5,7 +5,7 @@
 #include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Mesh.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -304,7 +304,7 @@ namespace Ailu::Editor
         clip_names.emplace_back("Bind Pose");
         AssetQuery query;
         query._type = AnimationClip::StaticType();
-        for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+        for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
         {
             if (record._sub_asset)
             {
@@ -437,14 +437,14 @@ namespace Ailu::Editor
     {
         if (_mesh == nullptr)
             return;
-        const auto *existing = dynamic_cast<const MeshImportSetting *>(ResourceMgr::Get().Authoring().GetImportSetting(GetAssetGuid()));
+        const auto *existing = dynamic_cast<const MeshImportSetting *>(AssetSystem::Get().Authoring().GetImportSetting(GetAssetGuid()));
         const MeshImportSetting previous = existing ? *existing : MeshImportSetting::Default();
         MeshImportSetting candidate = previous;
         candidate._skeleton = guid;
-        ResourceMgr::Get().Authoring().SetImportSetting(GetAssetGuid(), candidate);
-        if (!ResourceMgr::Get().ReimportAsset(GetAssetGuid()))
+        AssetSystem::Get().Authoring().SetImportSetting(GetAssetGuid(), candidate);
+        if (!AssetSystem::Get().Authoring().Reimport(GetAssetGuid()))
         {
-            ResourceMgr::Get().Authoring().SetImportSetting(GetAssetGuid(), previous);
+            AssetSystem::Get().Authoring().SetImportSetting(GetAssetGuid(), previous);
             LOG_ERROR("SkeletonMeshEditor: skeleton reimport failed for {}", GetAssetGuid().ToString());
             return;
         }
@@ -464,7 +464,7 @@ namespace Ailu::Editor
         {
             const size_t clip_index = static_cast<size_t>(index - 1);
             if (_clips[clip_index] == nullptr && clip_index < _clip_asset_paths.size())
-                _clips[clip_index] = ResourceMgr::Get().LoadSnapshot<AnimationClip>(_clip_asset_paths[clip_index]);
+                _clips[clip_index] = AssetSystem::Get().LoadSnapshot<AnimationClip>(_clip_asset_paths[clip_index]);
             _clip = _clips[clip_index].get();
             _preview.SetClip(_clip);
         }

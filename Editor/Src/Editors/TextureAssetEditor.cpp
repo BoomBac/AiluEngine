@@ -2,7 +2,7 @@
 
 #include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Interface/IParser.h"
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Render/Texture.h"
@@ -164,7 +164,7 @@ namespace Ailu::Editor
         if (_texture == nullptr)
             return false;
         const auto *setting = dynamic_cast<const TextureImportSetting *>(
-            ResourceMgr::Get().Authoring().GetImportSetting(GetAssetRecord().value()._uri));
+            AssetSystem::Get().Authoring().GetImportSetting(GetAssetRecord().value()._uri));
         SetEditorImportSetting(setting != nullptr ? *setting : TextureImportSetting::Default());
         _preview->SetTexture(_texture);
         RefreshAllUI();
@@ -265,7 +265,7 @@ namespace Ailu::Editor
             return;
         if (IsDirty() && !Save())
             return;
-        ResourceMgr::Get().ReimportAsset(GetAssetGuid());
+        AssetSystem::Get().Authoring().Reimport(GetAssetGuid());
     }
 
     void TextureAssetEditor::MarkDirty()

@@ -1,6 +1,6 @@
 #include "Render/Features/SunVisibilityPass.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -35,7 +35,7 @@ namespace Ailu::Render
 
     SunVisibilityPass::SunVisibilityPass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/sun_visibility.alasset");
+        _shader = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/sun_visibility.alasset");
         const auto shader_snapshot = _shader.Get();
         if (_shader != nullptr)
             _kernel = shader_snapshot->FindKernel("SunVisibility");

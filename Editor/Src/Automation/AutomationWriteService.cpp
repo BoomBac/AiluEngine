@@ -8,7 +8,7 @@
 #include "Automation/AutomationTransaction.h"
 #include "Common/Selection.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
@@ -88,7 +88,7 @@ namespace Ailu
                     {
                         return {false, AutomationErrors::kEditorInPlayMode, "Mesh placement requires the active authored Edit Scene"};
                     }
-                    const auto asset = ResourceMgr::Get().Database().Find(_scene_guid);
+                    const auto asset = AssetSystem::Get().Database().Find(_scene_guid);
                     if (_scene->AssetGuid() != _scene_guid || !asset || asset->_domain != EAssetDomain::kProject ||
                         asset->_type != SceneAssetDocument::StaticType())
                     {
@@ -118,14 +118,14 @@ namespace Ailu
                     {
                         return {false, AutomationErrors::kEditorNotReady, "Editor selection is temporarily disabled"};
                     }
-                    auto &resources = ResourceMgr::Get();
+                    auto &resources = AssetSystem::Get();
                     const auto asset = resources.Database().Find(_mesh_guid);
                     if (!asset || asset->_type != Render::Mesh::StaticType())
                     {
                         return {false, AutomationErrors::kInvalidType, "Mesh must be a registered static Mesh asset"};
                     }
                     const auto demand = resources.PinAsset(_mesh_guid);
-                    const auto ready = resources.GetRef<Render::Mesh>(_mesh_guid);
+                    const auto ready = resources.GetHandle<Render::Mesh>(_mesh_guid).ResolveMutableSnapshot();
                     const auto mesh = ready ? ready : resources.LoadSnapshot<Render::Mesh>(_mesh_guid);
                     if (mesh == nullptr || mesh->SubmeshCount() == 0 || mesh->GetVertexCount() == 0 ||
                         mesh->BoundBox().size() != static_cast<size_t>(mesh->SubmeshCount()) + 1u)
@@ -151,7 +151,7 @@ namespace Ailu
                             if (imported._slot != slot)
                                 continue;
                             if (!imported._asset_guid.IsEmpty())
-                                material = resources.GetRef<Render::Material>(imported._asset_guid);
+                                material = resources.GetHandle<Render::Material>(imported._asset_guid).ResolveMutableSnapshot();
                             if (material)
                                 break;
                             const String local_id = Render::GetImportedMaterialLocalId(imported);
@@ -161,7 +161,7 @@ namespace Ailu
                                 if (child && child->_sub_asset && child->_type == Render::Material::StaticType() &&
                                     child->_sub_asset->_local_id == local_id)
                                 {
-                                    material = resources.GetRef<Render::Material>(child_guid);
+                                    material = resources.GetHandle<Render::Material>(child_guid).ResolveMutableSnapshot();
                                     break;
                                 }
                             }
@@ -260,7 +260,7 @@ namespace Ailu
                 {
                     return {false, AutomationErrors::kEditorInPlayMode, "Scene HUD editing requires the active authored Edit Scene"};
                 }
-                const auto asset = ResourceMgr::Get().Database().Find(scene->AssetGuid());
+                const auto asset = AssetSystem::Get().Database().Find(scene->AssetGuid());
                 if (!asset || asset->_domain != EAssetDomain::kProject || asset->_type != SceneAssetDocument::StaticType())
                 {
                     return {false, AutomationErrors::kSceneNotFound, "Active Scene is not its registered project asset instance"};
@@ -311,7 +311,7 @@ namespace Ailu
                     }
                     if (guid.IsValid())
                     {
-                        const auto asset = ResourceMgr::Get().Database().Find(guid);
+                        const auto asset = AssetSystem::Get().Database().Find(guid);
                         if (!asset || asset->_type != WidgetAsset::StaticType())
                         {
                             return {false, AutomationErrors::kAssetNotFound, "HUD must reference an existing WidgetAsset"};
@@ -373,7 +373,7 @@ namespace Ailu
                 const Guid after = clear ? Guid::EmptyGuid() : Guid(widget_it->second.AsString());
                 if (after.IsValid())
                 {
-                    const auto asset = ResourceMgr::Get().Database().Find(after);
+                    const auto asset = AssetSystem::Get().Database().Find(after);
                     if (!asset || asset->_type != WidgetAsset::StaticType())
                     {
                         return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "HUD must reference an existing WidgetAsset");
@@ -717,7 +717,7 @@ namespace Ailu
             {
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Select exactly one mesh_guid or mesh_path");
             }
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             std::optional<AssetRecord> asset;
             if (mesh_guid_value != arguments.end())
             {
@@ -731,7 +731,7 @@ namespace Ailu
             else
             {
                 const String path = mesh_path_value->second.AsString();
-                if ((!path.starts_with("engine://") && !path.starts_with("project://")) || ResourceMgr::NormalizeAssetPath(path) != path)
+                if ((!path.starts_with("engine://") && !path.starts_with("project://")) || AssetSystem::NormalizeAssetPath(path) != path)
                 {
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Mesh path must be a registered engine:// or project:// URI");
                 }

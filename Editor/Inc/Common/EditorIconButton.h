@@ -4,7 +4,7 @@
 #include "UI/UIRenderer.h"
 #include "UI/TextRenderer.h"
 #include "Render/Texture.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Common/EditorIconAtlasData.h"
 
 namespace Ailu::Editor
@@ -12,8 +12,8 @@ namespace Ailu::Editor
     inline Ref<Render::Texture2D> LoadEditorIconAtlas()
     {
         constexpr const char *kAtlasPath = "editor://Icons/B1Controls.alasset";
-        auto atlas = ResourceMgr::Get().GetRef<Render::Texture2D>(kAtlasPath);
-        return atlas != nullptr ? atlas : ResourceMgr::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
+        auto atlas = AssetSystem::Get().GetHandle<Render::Texture2D>(kAtlasPath).ResolveMutableSnapshot();
+        return atlas != nullptr ? atlas : AssetSystem::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
     }
 
     inline Vector4f EditorIconUV(EEditorIcon icon)

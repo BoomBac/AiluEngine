@@ -8,9 +8,8 @@ namespace Ailu
     struct ApplicationDesc;
     struct ApplicationInitContext;
     class Window;
-    class ResourceMgr;
-    struct ResourceMgrInitConfig;
-    using ResourceSystem = ResourceMgr;
+    class AssetSystem;
+    struct AssetSystemInitConfig;
     class ScriptSystem;
     class JobSystem;
     class Physics3DRuntime;
@@ -42,7 +41,7 @@ namespace Ailu
 
         bool Initialize(const ApplicationInitContext &context, Window *window, const ApplicationDesc &desc);
         bool InitializeBase(const ApplicationInitContext &context, Window *window, const ApplicationDesc &desc,
-                            const ResourceMgrInitConfig &resource_config);
+                            const AssetSystemInitConfig &resource_config);
         bool InitializeProjectServices(const ApplicationInitContext &context);
         void ShutdownProjectServices();
         bool InitializeUIOnly();
@@ -58,7 +57,7 @@ namespace Ailu
     private:
         Scope<Core::ThreadPool> _thread_pool;
         Scope<JobSystem> _job_system;
-        Scope<ResourceSystem> _resources;
+        Scope<AssetSystem> _resources;
         Scope<Render::RenderDefaults> _render_defaults;
         Scope<ScriptSystem> _scripts;
         Scope<Physics3DRuntime> _physics3d;

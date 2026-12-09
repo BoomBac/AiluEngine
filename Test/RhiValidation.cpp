@@ -21,6 +21,7 @@
 #include "RhiStateLifetimeValidation.h"
 #include "RhiStateOverlayValidation.h"
 #include "RhiCommandPacketValidation.h"
+#include "RhiStreamingFrameValidation.h"
 #include "RhiLegacyFormatGpuValidation.h"
 #include "RhiHistoricalTextureValidation.h"
 #include "GraphicsAnalyzerFormatValidation.h"
@@ -42,6 +43,10 @@
 #include "RhiGpuHeapShapeValidation.h"
 #include "RhiBufferDynamicValidation.h"
 #include "GeometryBindingSnapshotValidation.h"
+#include "GizmoDynamicGeometryValidation.h"
+#include "GeometryCaptureCostDiagnostic.h"
+#include "DrawCapturePrototypeDiagnostic.h"
+#include "GeometrySnapshotCacheValidation.h"
 #include "RhiViewIntegrationValidation.h"
 #include "RhiViewMipmapValidation.h"
 #include "RhiBindingIntegrationValidation.h"
@@ -139,10 +144,11 @@ namespace
                         options._case == L"STATE-CORRECTNESS" || options._case == L"STATE-LIFETIME" ||
                         options._case == L"STATE-NATIVE-CONTROL" || options._case == L"STATE-OVERLAY" ||
                         options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT" || options._case == L"CMD-WORKER" ||
-                        options._case == L"CMD-FLUSH" ||
+                        options._case == L"CMD-FLUSH" || options._case == L"CMD-STREAMING" ||
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
-                        options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" || options._case == L"GEOMETRY-VERSIONS" ||
+                        options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" ||
+                        options._case == L"BUFFER-DYNAMIC" || options._case == L"GEOMETRY-VERSIONS" || options._case == L"DRAW-CAPTURE-PROTOTYPE" ||
                         options._case == L"GPU-HEAP-NATIVE" || options._case == L"GPU-HEAP-TELEMETRY" || options._case == L"GPU-HEAP-STRESS" ||
                         options._case == L"GPU-HEAP-LIFETIME" ||
                         options._case == L"GPU-HEAP-ACTIVATION" || options._case == L"GPU-HEAP-PRODUCTION" ||
@@ -437,7 +443,16 @@ int wmain(int argc, wchar_t **argv)
             Tests::GpuHeapShapeValidation::RunGpuHeapShapeValidation(options._seed, options._output);
         }
         else if (options._case == L"BUFFER-POOL") Tests::RunBufferPoolValidation(options._output);
-        else if (options._case == L"GEOMETRY-VERSIONS") Tests::RunGeometryBindingSnapshotValidation(options._output);
+        else if (options._case == L"GEOMETRY-VERSIONS")
+        {
+            Tests::RunGeometryBindingSnapshotValidation(options._output);
+            Tests::RunGeometrySnapshotCacheValidation(options._output);
+            Tests::RunGizmoDynamicGeometryValidation(options._output);
+            if (std::getenv("AILU_GEOMETRY_CAPTURE_COST") != nullptr)
+                Tests::RunGeometryCaptureCostDiagnostic(options._output);
+        }
+        else if (options._case == L"DRAW-CAPTURE-PROTOTYPE")
+            Tests::DrawCapturePrototype::Run(options._output);
         else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
         else if (options._case == L"VIEW-INTEGRATION") Tests::RunViewIntegrationValidation(options._output);
         else if (options._case == L"VIEW-MIPMAP") Tests::RunViewMipmapValidation(options._output);
@@ -479,6 +494,8 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunCommandPacketWorker(app, options._seed, options._iterations, options._output);
         else if (options._case == L"CMD-FLUSH")
             Tests::RunCommandFlushPrefixIntegration(app, options._output);
+        else if (options._case == L"CMD-STREAMING")
+            Tests::RunStreamingFrameValidation(app, options._output);
         else if (options._case == L"CMD-POSTSUBMIT")
             Tests::RunCommandPostSubmitFailure(options._seed, options._output);
         else if (options._case == L"CMD-RESIZE-STOP")

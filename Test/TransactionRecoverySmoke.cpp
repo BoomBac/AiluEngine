@@ -11,7 +11,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Script/ScriptSystem.h"
@@ -206,12 +206,12 @@ int main(int argc, char **argv)
             ScriptSystem::Get().Finalize();
             ScriptSystem::Shutdown();
         }
-        if (ResourceMgr::TryGet() != nullptr)
+        if (AssetSystem::TryGet() != nullptr)
         {
-            ResourceMgr::Get().BeginShutdown();
-            ResourceMgr::Get().Drain();
-            ResourceMgr::Get().ReleaseRuntimeResources();
-            ResourceMgr::Shutdown();
+            AssetSystem::Get().BeginShutdown();
+            AssetSystem::Get().Drain();
+            AssetSystem::Get().ReleaseRuntimeResources();
+            AssetSystem::Shutdown();
         }
         if (workers_started)
         {
@@ -256,8 +256,8 @@ int main(int argc, char **argv)
         time_started = true;
         Core::ThreadPool::Init(4u, "TransactionRecoveryBackground");
         workers_started = true;
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
+        AssetSystem::Init();
+        AssetSystemInitConfig config;
         config._engine_root = root / "Engine";
         config._project_root = root / "project";
         config._project_asset_root = config._project_root / "Assets";
@@ -268,7 +268,7 @@ int main(int argc, char **argv)
         config._mount_editor = false;
         config._cpu_only = true;
         config._validate_builtin_roots = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0, "CPU ResourceMgr initialization failed");
+        Require(AssetSystem::Get().Initialize(config) == 0, "CPU ResourceMgr initialization failed");
         ScriptSystem::Init();
         SceneManagement::SceneMgr::Init();
         scenes_started = true;
@@ -281,7 +281,7 @@ int main(int argc, char **argv)
         AutomationPhysicsService::Register(automation.Registry());
         ComponentEditorRegistry::Get().Register<ECS::CRigidBody>("Rigid Body 3D");
         ComponentEditorRegistry::Get().Register<ECS::CCollider>("Collider 3D");
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         auto &scene_manager = SceneManagement::SceneMgr::Get();
         auto scene_document = MakeRef<SceneAssetDocument>();
         scene_document->_scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;

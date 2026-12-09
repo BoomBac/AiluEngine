@@ -3,7 +3,7 @@
 #include "Audio/Backend/MiniaudioBackend.h"
 #include "Audio/Backend/NullAudioBackend.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Math/VectorMath.hpp"
 #include <algorithm>
 #include <random>
@@ -185,9 +185,9 @@ namespace Ailu
         if (!_initialized || event == Guid::EmptyGuid())
             return AudioHandle::Invalid();
 
-        Ref<AudioEvent> audio_event = ResourceMgr::Get().GetRef<AudioEvent>(event);
-        if (!audio_event && !ResourceMgr::Get().GuidToAssetPath(event).empty())
-            audio_event = ResourceMgr::Get().LoadSnapshot<AudioEvent>(event);
+        Ref<AudioEvent> audio_event = AssetSystem::Get().GetHandle<AudioEvent>(event).ResolveMutableSnapshot();
+        if (!audio_event && !AssetSystem::Get().GuidToAssetPath(event).empty())
+            audio_event = AssetSystem::Get().LoadSnapshot<AudioEvent>(event);
         if (!audio_event || audio_event->_clips.empty())
             return AudioHandle::Invalid();
 

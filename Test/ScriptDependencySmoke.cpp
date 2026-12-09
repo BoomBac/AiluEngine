@@ -5,7 +5,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Input/InputActionAsset.h"
 
@@ -60,11 +60,11 @@ namespace
         document._header._guid = guid.ToString();
         document._header._asset_type = type->FullName();
         document._header._asset_name = "MetadataOnlyMesh";
-        const fs::path path = ResourceMgr::GetResSysPath(uri);
+        const fs::path path = AssetSystem::GetResSysPath(uri);
         fs::create_directories(path.parent_path());
         SaveTypedDocument(path, document);
-        const auto asset = ResourceMgr::Get().Authoring().RegisterDocument(uri, type);
-        Require(asset._success && !ResourceMgr::Get().GetRef<Object>(guid), "Mesh metadata fixture registered without constructing a GPU-backed resource");
+        const auto asset = AssetSystem::Get().Authoring().RegisterDocument(uri, type);
+        Require(asset._success && !AssetSystem::Get().GetHandle<Object>(guid).ResolveMutableSnapshot(), "Mesh metadata fixture registered without constructing a GPU-backed resource");
         return asset._guid;
     }
 
@@ -79,14 +79,14 @@ namespace
 
     Vector<AssetDependency> PublishedDependencies(const Guid &owner)
     {
-        auto &resources = ResourceMgr::Get();
-        return resources.GetAssetRegistry().GetDependencies(resources.GetAssetHandle<Object>(owner));
+        auto &resources = AssetSystem::Get();
+        return resources.GetAssetRegistry().GetDependencies(resources.GetHandle<Object>(owner));
     }
 
     void InitializeResources(const fs::path &root)
     {
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
+        AssetSystem::Init();
+        AssetSystemInitConfig config;
         config._engine_root = root / "EngineRes";
         config._project_root = root / "project";
         config._project_asset_root = config._project_root / "Assets";
@@ -96,16 +96,16 @@ namespace
         config._mount_project = true;
         config._mount_editor = false;
         config._cpu_only = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0, "CPU-only ResourceMgr initialized");
+        Require(AssetSystem::Get().Initialize(config) == 0, "CPU-only ResourceMgr initialized");
     }
 
     void ShutdownResources()
     {
-        if (ResourceMgr::TryGet() == nullptr) return;
-        ResourceMgr::Get().BeginShutdown();
-        ResourceMgr::Get().Drain();
-        ResourceMgr::Get().ReleaseRuntimeResources();
-        ResourceMgr::Shutdown();
+        if (AssetSystem::TryGet() == nullptr) return;
+        AssetSystem::Get().BeginShutdown();
+        AssetSystem::Get().Drain();
+        AssetSystem::Get().ReleaseRuntimeResources();
+        AssetSystem::Shutdown();
     }
 
     class LockedFile
@@ -149,35 +149,35 @@ int wmain(int argc, wchar_t **argv)
     try
     {
         InitializeResources(root);
-        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "project index initialized through public resource API");
-        const auto widget = ResourceMgr::Get().Authoring().CreateAndSave("project://Widgets/Menu.alasset", MakeRef<WidgetAsset>("Menu"));
-        const auto input = ResourceMgr::Get().Authoring().CreateAndSave("project://Input/Actions.alasset", MakeRef<InputActionAsset>("Actions"));
+        Require(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "project index initialized through public resource API");
+        const auto widget = AssetSystem::Get().Authoring().CreateAndSave("project://Widgets/Menu.alasset", MakeRef<WidgetAsset>("Menu"));
+        const auto input = AssetSystem::Get().Authoring().CreateAndSave("project://Input/Actions.alasset", MakeRef<InputActionAsset>("Actions"));
         Require(widget._success && input._success, "normal dependency target assets created through public resource API");
         const Guid skinned_mesh = RegisterMeshMetadata("project://Meshes/Skinned.alasset", Render::SkeletonMesh::StaticType());
         RegisterMeshMetadata("project://Meshes/Static.alasset", Render::Mesh::StaticType());
-        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "mesh metadata fixtures persist through the normal project index API");
+        Require(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "mesh metadata fixtures persist through the normal project index API");
         const fs::path mesh_source = root / "project/Assets/Scripts/TypedMesh.lua";
         const fs::path mesh_document = root / "project/Assets/Scripts/TypedMesh.alasset";
         const String mesh_declaration = "local M={}\n-- @property\nM.mesh=Mesh('project://Meshes/Skinned.alasset')\nreturn M\n";
         Write(mesh_source, mesh_declaration);
-        const auto typed_mesh = ResourceMgr::Get().Authoring().CreateAndSave("project://Scripts/TypedMesh.alasset",
+        const auto typed_mesh = AssetSystem::Get().Authoring().CreateAndSave("project://Scripts/TypedMesh.alasset",
                                                                     MakeRef<ScriptAsset>("project://Scripts/TypedMesh.lua"));
         const Vector<AssetDependency> mesh_edges{{skinned_mesh, EAssetDependencyType::kRuntime}};
-        Require(typed_mesh._success && SameDependencies(ResourceMgr::Get().GetAssetDependencies(typed_mesh._guid)._dependencies, mesh_edges),
+        Require(typed_mesh._success && SameDependencies(AssetSystem::Get().GetAssetDependencies(typed_mesh._guid)._dependencies, mesh_edges),
                 "Mesh source declaration accepts registered SkeletonMesh derived metadata without loading a mesh");
         AssetDocumentHeader mesh_header;
         Require(LoadAssetDocumentHeader(mesh_document.wstring(), mesh_header) && SameDependencies(mesh_header._dependencies, mesh_edges) &&
-                ResourceMgr::Get().ReloadAsset(typed_mesh._guid) && SameDependencies(PublishedDependencies(typed_mesh._guid), mesh_edges),
+                AssetSystem::Get().ReloadAsset(typed_mesh._guid) && SameDependencies(PublishedDependencies(typed_mesh._guid), mesh_edges),
                 "derived Mesh reference survives real handler Header persistence and registry reload");
         const String before_wrong_mesh = Read(mesh_document);
-        const auto mesh_cache = ResourceMgr::Get().GetRef<ScriptAsset>(typed_mesh._guid);
+        const auto mesh_cache = AssetSystem::Get().GetHandle<ScriptAsset>(typed_mesh._guid).ResolveMutableSnapshot();
         Write(mesh_source, "local M={}\n-- @property\nM.mesh=SkeletonMesh('project://Meshes/Static.alasset')\nreturn M\n");
-        ResourceMgr::Get().Authoring().MarkModified(typed_mesh._guid);
-        Require(!ResourceMgr::Get().Authoring().Save(typed_mesh._guid) && Read(mesh_document) == before_wrong_mesh &&
-                ResourceMgr::Get().GetRef<ScriptAsset>(typed_mesh._guid) == mesh_cache && SameDependencies(PublishedDependencies(typed_mesh._guid), mesh_edges),
+        AssetSystem::Get().Authoring().MarkModified(typed_mesh._guid);
+        Require(!AssetSystem::Get().Authoring().Save(typed_mesh._guid) && Read(mesh_document) == before_wrong_mesh &&
+                AssetSystem::Get().GetHandle<ScriptAsset>(typed_mesh._guid).ResolveMutableSnapshot() == mesh_cache && SameDependencies(PublishedDependencies(typed_mesh._guid), mesh_edges),
                 "SkeletonMesh declaration rejects a base Mesh while preserving the old document, cache and published edge");
         Write(mesh_source, mesh_declaration);
-        Require(ResourceMgr::Get().Authoring().Save(typed_mesh._guid), "valid derived Mesh source can be saved again after reverse-type rejection");
+        Require(AssetSystem::Get().Authoring().Save(typed_mesh._guid), "valid derived Mesh source can be saved again after reverse-type rejection");
         const Guid widget_guid = widget._guid;
         input_guid = input._guid;
         const auto source = [&](bool include_widget, bool include_input, bool duplicate_widget = false)
@@ -190,12 +190,12 @@ int wmain(int argc, wchar_t **argv)
         };
         Write(source_path, source(true, true));
         const Vector<AssetDependency> initial_edges{{widget_guid, EAssetDependencyType::kRuntime}, {input_guid, EAssetDependencyType::kRuntime}};
-        const auto created = ResourceMgr::Get().Authoring().CreateAndSave(uri, MakeRef<ScriptAsset>("project://Scripts/Dependencies.lua"));
+        const auto created = AssetSystem::Get().Authoring().CreateAndSave(uri, MakeRef<ScriptAsset>("project://Scripts/Dependencies.lua"));
         Require(created._success && !created._guid.IsEmpty(), "source declarations save through the common asset API without executing Lua");
         const Guid owner = created._guid;
         script_guid = owner;
-        const auto original = ResourceMgr::Get().GetRef<ScriptAsset>(owner);
-        Require(original != nullptr && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, initial_edges),
+        const auto original = AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot();
+        Require(original != nullptr && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, initial_edges),
                 "Widget URI and InputAction GUID declarations derive typed runtime edges");
         AssetDocumentHeader header;
         Require(LoadAssetDocumentHeader(document_path.wstring(), header) && SameDependencies(header._dependencies, initial_edges),
@@ -209,19 +209,19 @@ int wmain(int argc, wchar_t **argv)
         const String before_reload = Read(document_path);
         const Vector<AssetDependency> widget_only{{widget_guid, EAssetDependencyType::kRuntime}};
         Write(source_path, source(true, false));
-        Require(ResourceMgr::Get().ReloadAsset(owner), "source edit reloads before any document save");
-        auto reloaded = ResourceMgr::Get().GetRef<ScriptAsset>(owner);
-        Require(reloaded != original && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, widget_only) && original->SourceFile() == reloaded->SourceFile(),
+        Require(AssetSystem::Get().ReloadAsset(owner), "source edit reloads before any document save");
+        auto reloaded = AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot();
+        Require(reloaded != original && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, widget_only) && original->SourceFile() == reloaded->SourceFile(),
                 "reload publishes a fresh source-derived cache and retains the old snapshot");
         Require(SameDependencies(PublishedDependencies(script_guid), widget_only) && Read(document_path) == before_reload,
                 "unsaved source reload updates registry dependencies without rewriting the old document Header");
-        Require(owner == script_guid && ResourceMgr::Get().Database().Find(uri)->_guid == owner, "source reload preserves stable URI and GUID identity");
-        ResourceMgr::Get().Authoring().MarkModified(owner);
-        Require(ResourceMgr::Get().Authoring().Save(owner) && LoadAssetDocumentHeader(document_path.wstring(), header) &&
+        Require(owner == script_guid && AssetSystem::Get().Database().Find(uri)->_guid == owner, "source reload preserves stable URI and GUID identity");
+        AssetSystem::Get().Authoring().MarkModified(owner);
+        Require(AssetSystem::Get().Authoring().Save(owner) && LoadAssetDocumentHeader(document_path.wstring(), header) &&
                 SameDependencies(header._dependencies, widget_only), "ordinary save refreshes the persistent Header from the current source");
         Write(source_path, source(true, false, true));
-        ResourceMgr::Get().Authoring().MarkModified(owner);
-        Require(ResourceMgr::Get().Authoring().Save(owner) && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, widget_only) &&
+        AssetSystem::Get().Authoring().MarkModified(owner);
+        Require(AssetSystem::Get().Authoring().Save(owner) && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, widget_only) &&
                 SameDependencies(PublishedDependencies(script_guid), widget_only), "repeating one resource by URI and GUID does not invent BuildAndRuntime");
 
         ScriptAssetDocument legacy;
@@ -230,62 +230,62 @@ int wmain(int argc, wchar_t **argv)
         const Vector<AssetDependency> with_build{{widget_guid, EAssetDependencyType::kRuntime}, {input_guid, EAssetDependencyType::kBuild}};
         legacy._header._dependencies = with_build;
         SaveTypedDocument(document_path, legacy);
-        Require(ResourceMgr::Get().ReloadAsset(owner) && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, with_build),
+        Require(AssetSystem::Get().ReloadAsset(owner) && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, with_build),
                 "legacy Build edge survives source-based reload without needing manual declaration metadata");
-        ResourceMgr::Get().Authoring().MarkModified(owner);
-        Require(ResourceMgr::Get().Authoring().Save(owner) && LoadAssetDocumentHeader(document_path.wstring(), header) &&
+        AssetSystem::Get().Authoring().MarkModified(owner);
+        Require(AssetSystem::Get().Authoring().Save(owner) && LoadAssetDocumentHeader(document_path.wstring(), header) &&
                 SameDependencies(header._dependencies, with_build), "ordinary save preserves existing Build-only requirements");
         const Vector<AssetDependency> combined{{widget_guid, EAssetDependencyType::kRuntime}, {input_guid, EAssetDependencyType::kBuildAndRuntime}};
         Write(source_path, source(true, true));
-        ResourceMgr::Get().Authoring().MarkModified(owner);
-        Require(ResourceMgr::Get().Authoring().Save(owner) && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, combined) &&
+        AssetSystem::Get().Authoring().MarkModified(owner);
+        Require(AssetSystem::Get().Authoring().Save(owner) && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, combined) &&
                 SameDependencies(PublishedDependencies(script_guid), combined),
                 "adding a source reference to an existing Build target upgrades only that edge");
         Write(source_path, source(true, false));
-        ResourceMgr::Get().Authoring().MarkModified(owner);
-        Require(ResourceMgr::Get().Authoring().Save(owner) && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, with_build) &&
+        AssetSystem::Get().Authoring().MarkModified(owner);
+        Require(AssetSystem::Get().Authoring().Save(owner) && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, with_build) &&
                 SameDependencies(PublishedDependencies(script_guid), with_build), "removing the source reference downgrades BuildAndRuntime back to Build");
 
         const String valid_source = source(true, false);
         for (const String invalid_source : {String("local M={}\nM.menu=Widget('project://Widgets/Missing.alasset')\nreturn M\n"),
                  String("local M={}\nM.menu=Widget('project://Input/Actions.alasset')\nreturn M\n")})
         {
-            const auto last_good = ResourceMgr::Get().GetRef<ScriptAsset>(owner);
+            const auto last_good = AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot();
             const String last_document = Read(document_path);
             Write(source_path, invalid_source);
-            ResourceMgr::Get().Authoring().MarkModified(owner);
-            Require(!ResourceMgr::Get().Authoring().Save(owner), "missing or wrongly typed source resource fails ordinary save");
-            Require(ResourceMgr::Get().GetRef<ScriptAsset>(owner) == last_good && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, with_build) &&
+            AssetSystem::Get().Authoring().MarkModified(owner);
+            Require(!AssetSystem::Get().Authoring().Save(owner), "missing or wrongly typed source resource fails ordinary save");
+            Require(AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot() == last_good && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, with_build) &&
                     SameDependencies(PublishedDependencies(script_guid), with_build) && Read(document_path) == last_document,
                     "invalid source declaration preserves document bytes, runtime cache and published dependencies");
-            Require(!ResourceMgr::Get().ReloadAsset(owner) && ResourceMgr::Get().GetRef<ScriptAsset>(owner) == last_good && owner == script_guid &&
+            Require(!AssetSystem::Get().ReloadAsset(owner) && AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot() == last_good && owner == script_guid &&
                     SameDependencies(PublishedDependencies(script_guid), with_build),
                     "invalid source reload retains the last known good snapshot and identity");
             Write(source_path, valid_source);
         }
 
         const String before_failure = Read(document_path);
-        const auto before_cache = ResourceMgr::Get().GetRef<ScriptAsset>(owner);
+        const auto before_cache = AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot();
         Write(source_path, source(false, true));
-        ResourceMgr::Get().Authoring().MarkModified(owner);
+        AssetSystem::Get().Authoring().MarkModified(owner);
         {
             LockedFile locked(document_path);
-            Require(!ResourceMgr::Get().Authoring().Save(owner), "real document write/delete lock rejects the atomic source-derived save");
-            Require(Read(document_path) == before_failure && ResourceMgr::Get().GetRef<ScriptAsset>(owner) == before_cache &&
-                    SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, with_build) && SameDependencies(PublishedDependencies(script_guid), with_build) &&
-                    ResourceMgr::Get().Authoring().EditState(owner).IsDirty(), "failed save retains old bytes, cache, registry and a dirty revision for retry");
+            Require(!AssetSystem::Get().Authoring().Save(owner), "real document write/delete lock rejects the atomic source-derived save");
+            Require(Read(document_path) == before_failure && AssetSystem::Get().GetHandle<ScriptAsset>(owner).ResolveMutableSnapshot() == before_cache &&
+                    SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, with_build) && SameDependencies(PublishedDependencies(script_guid), with_build) &&
+                    AssetSystem::Get().Authoring().EditState(owner).IsDirty(), "failed save retains old bytes, cache, registry and a dirty revision for retry");
         }
         const Vector<AssetDependency> final_edges{{input_guid, EAssetDependencyType::kBuildAndRuntime}};
-        Require(ResourceMgr::Get().Authoring().Save(owner) && SameDependencies(ResourceMgr::Get().GetAssetDependencies(owner)._dependencies, final_edges) &&
+        Require(AssetSystem::Get().Authoring().Save(owner) && SameDependencies(AssetSystem::Get().GetAssetDependencies(owner)._dependencies, final_edges) &&
                 SameDependencies(PublishedDependencies(script_guid), final_edges),
                 "retry commits the repaired source-derived cache and publishes only after persistence");
         Require(LoadAssetDocumentHeader(document_path.wstring(), header) && SameDependencies(header._dependencies, final_edges),
                 "retry Header contains only the source InputAction plus its preserved Build requirement");
         ShutdownResources();
         InitializeResources(root);
-        const auto reopened = ResourceMgr::Get().LoadSnapshot<ScriptAsset>(uri);
-        Require(reopened != nullptr && ResourceMgr::Get().Database().Find(uri)->_guid == script_guid, "fresh ResourceMgr resolves the same saved URI/GUID");
-        Require(SameDependencies(ResourceMgr::Get().GetAssetDependencies(script_guid)._dependencies, final_edges),
+        const auto reopened = AssetSystem::Get().LoadSnapshot<ScriptAsset>(uri);
+        Require(reopened != nullptr && AssetSystem::Get().Database().Find(uri)->_guid == script_guid, "fresh ResourceMgr resolves the same saved URI/GUID");
+        Require(SameDependencies(AssetSystem::Get().GetAssetDependencies(script_guid)._dependencies, final_edges),
                 "fresh load derives current source defaults and preserves legacy Build requirements");
         Require(SameDependencies(PublishedDependencies(script_guid), final_edges), "fresh load publishes the source-derived dependency set");
     }

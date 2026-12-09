@@ -1,6 +1,6 @@
 #include "Framework/Script/ScriptSpriteRenderer.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
@@ -21,7 +21,7 @@ namespace Ailu
     {
         const auto *component = ResolveSpriteRenderer(_scene, _entity);
         if (component == nullptr || component->SpriteSnapshot() == nullptr) return ScriptAssetValue::Sprite();
-        const Guid guid = !component->_sprite_guid.IsEmpty() ? component->_sprite_guid : ResourceMgr::Get().GetAssetGuid(component->SpriteSnapshot().get());
+        const Guid guid = !component->_sprite_guid.IsEmpty() ? component->_sprite_guid : AssetSystem::Get().GetAssetGuid(component->SpriteSnapshot().get());
         return guid.IsEmpty() ? ScriptAssetValue::Sprite() : ScriptAssetValue{guid, "Sprite"};
     }
     void ScriptSpriteRenderer::SetSprite(const ScriptAssetValue &sprite) const
@@ -34,7 +34,7 @@ namespace Ailu
             return;
         }
         // A script can be the first user of a packaged sprite. Its registry entry alone has no renderable payload.
-        if (auto loaded = ResourceMgr::Get().LoadSnapshot<Render::Sprite>(sprite._guid))
+        if (auto loaded = AssetSystem::Get().LoadSnapshot<Render::Sprite>(sprite._guid))
         {
             component->SetSprite(sprite._guid, loaded);
         }

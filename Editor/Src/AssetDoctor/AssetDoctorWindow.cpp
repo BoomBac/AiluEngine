@@ -2,7 +2,7 @@
 #include "Common/EditorTaskService.h"
 #include "EditorApp.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Project/ProjectManager.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -93,7 +93,7 @@ namespace Ailu::Editor
         _project_label->SetSelectable(true);
         _python = Input(root, "Python", "AssetDoctor.Python");
         _python->SetPlaceholder("Explicit python.exe path (Python 3.10+)");
-        _engine = Input(root, "Engine root", "AssetDoctor.Engine", PathUtils::ToUtf8(ResourceMgr::EngineResRootPath()));
+        _engine = Input(root, "Engine root", "AssetDoctor.Engine", PathUtils::ToUtf8(AssetSystem::EngineResRootPath()));
         _output = Input(root, "Output root", "AssetDoctor.Output", PathUtils::ToUtf8(fs::current_path() / "asset-doctor-reports"));
         _graph = Input(root, "Build graph", "AssetDoctor.Graph");
         _graph->SetPlaceholder("Optional explicit build-graph.json; header references otherwise partial");

@@ -3,7 +3,7 @@
 #include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/Shader.h"
@@ -236,7 +236,7 @@ namespace Ailu::Editor
             return false;
         _preview_mesh_ref = Render::Mesh::s_sphere.lock();
         if (_preview_mesh_ref == nullptr)
-            _preview_mesh_ref = ResourceMgr::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
+            _preview_mesh_ref = AssetSystem::Get().LoadSnapshot<Render::Mesh>("Meshs/src_res/sphere.alasset");
         _preview_mesh = _preview_mesh_ref.get();
         _preview.SetMesh(_preview_mesh);
         _preview.SetMaterial(_material);
@@ -269,7 +269,7 @@ namespace Ailu::Editor
         {
             Guid shader_guid = _material->ShaderGuid();
             if (shader_guid.IsEmpty() && _material->GetShader() != nullptr)
-                shader_guid = ResourceMgr::Get().GetAssetGuid(_material->GetShader());
+                shader_guid = AssetSystem::Get().GetAssetGuid(_material->GetShader());
             _shader_dropdown->SetSelectedGuid(shader_guid);
         }
     }
@@ -321,7 +321,7 @@ namespace Ailu::Editor
         if (_material == nullptr || shader == nullptr || _material->GetShader() == shader)
             return;
         _material->ChangeShader(shader);
-        _material->SetShaderGuid(ResourceMgr::Get().GetAssetGuid(shader));
+        _material->SetShaderGuid(AssetSystem::Get().GetAssetGuid(shader));
         MarkDirty();
         RefreshAllUI();
         RefreshPreview();
@@ -411,7 +411,7 @@ namespace Ailu::Editor
             if (!texture_guid.IsEmpty())
                 dropdown->SetSelectedGuid(texture_guid);
             else if (texture != nullptr)
-                dropdown->SetSelectedGuid(ResourceMgr::Get().GetAssetGuid(texture));
+                dropdown->SetSelectedGuid(AssetSystem::Get().GetAssetGuid(texture));
             const String name = property._value_name;
             dropdown->_on_object_asset_selected += [this, name](const Guid &, const Ref<Object> &selected)
             {

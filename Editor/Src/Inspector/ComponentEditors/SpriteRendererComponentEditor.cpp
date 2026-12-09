@@ -1,7 +1,7 @@
 #include "Inspector/ComponentEditors/SpriteRendererComponentEditor.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Scene/Scene.h"
 #include "Render/Material.h"
 #include "Render/2D/Sprite.h"
@@ -28,10 +28,10 @@ namespace Ailu
 
             {
                 auto *dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Sprite", Render::Sprite::StaticType(),
-                    comp->_sprite_guid.IsEmpty() ? ResourceMgr::Get().GetAssetGuid(comp->SpriteSnapshot().get()) : comp->_sprite_guid);
+                    comp->_sprite_guid.IsEmpty() ? AssetSystem::Get().GetAssetGuid(comp->SpriteSnapshot().get()) : comp->_sprite_guid);
                 dropdown->_on_object_asset_selected += [comp](const Guid &, const Ref<Object> &selected)
                 {
-                    comp->SetSprite(selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected.get()),
+                    comp->SetSprite(selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get()),
                                     std::dynamic_pointer_cast<Render::Sprite>(selected));
                     SceneMgr::Get().MarkCurSceneDirty();
                 };
@@ -40,10 +40,10 @@ namespace Ailu
             {
                 auto *dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Material", Render::Material::StaticType(),
                     comp->_material_guid.IsEmpty() ?
-                        ResourceMgr::Get().GetAssetGuid(comp->MaterialSnapshot().get()) : comp->_material_guid);
+                        AssetSystem::Get().GetAssetGuid(comp->MaterialSnapshot().get()) : comp->_material_guid);
                 dropdown->_on_object_asset_selected += [comp](const Guid &, const Ref<Object> &selected)
                 {
-                    comp->SetMaterial(selected == nullptr ? Guid::EmptyGuid() : ResourceMgr::Get().GetAssetGuid(selected.get()),
+                    comp->SetMaterial(selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get()),
                                       std::dynamic_pointer_cast<Render::Material>(selected));
                     SceneMgr::Get().MarkCurSceneDirty();
                 };

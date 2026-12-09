@@ -3,7 +3,7 @@
 #include "Assets/PrefabAsset.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Vfx/VfxCodec.h"
 #include <Ext/rapidjson/inc/stringbuffer.h>
@@ -382,7 +382,7 @@ int main()
     } foundation_scope;
     try
     {
-        Require(ResourceMgr::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "No mounted resource system or graphics device is needed");
+        Require(AssetSystem::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "No mounted resource system or graphics device is needed");
         SceneAssetDocument scene;
         scene._header._guid = MakeGuid(9u).ToString();
         scene._header._dependencies = {{MakeGuid(30u), EAssetDependencyType::kRuntime}, {MakeGuid(31u), EAssetDependencyType::kBuild},
@@ -424,7 +424,7 @@ int main()
         CheckFallbackAndMeshTargetPolicy();
         SceneAssetDocument empty;
         Require(ExtractSceneAssetReferences(empty).empty(), "An empty Scene has no invented dependencies");
-        Require(ResourceMgr::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "Extraction does not mount resources or initialize graphics");
+        Require(AssetSystem::TryGet() == nullptr && Render::g_pGfxContext == nullptr, "Extraction does not mount resources or initialize graphics");
         std::cout << "AssetReferencesSmoke PASS scene=" << scene_references.size() << " prefab=" << prefab_references.size() << '\n';
         return 0;
     }

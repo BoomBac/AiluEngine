@@ -9,7 +9,8 @@
 #include "Editors/AnimationClipEditor.h"
 #include "Editors/AnimationControllerEditor.h"
 #include "Editors/BlendSpaceAssetEditor.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Project/ProjectManager.h"
 #include "Render/Texture.h"
 
@@ -133,8 +134,8 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
 
         AssetRecord Create(EditorAutomationService &service, Receipt &receipt, const String &kind, const String &uri, Body body)
         {
-            auto &resources = ResourceMgr::Get();
-            receipt.Check(!resources.Database().Find(uri) && !fs::exists(ResourceMgr::GetResSysPath(uri)),
+            auto &resources = AssetSystem::Get();
+            receipt.Check(!resources.Database().Find(uri) && !fs::exists(AssetSystem::GetResSysPath(uri)),
                           "fresh URI cannot overwrite an existing asset: " + uri);
             const Body args = kind == "sprite" ? Body{{"kind", Value(kind)}, {"asset_path", Value(uri)}, {"texture_guid", body.at("texture_guid")},
                 {"size", Value(1.0f)}} : Body{{"kind", Value(kind)}, {"asset_path", Value(uri)},
@@ -178,7 +179,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
 
         String WorkingDocument(Receipt &receipt, const AssetRecord &asset, const Editor::AssetEditor &editor)
         {
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             const auto session = editor.GetEditSession();
             auto *handler = resources.FindAssetHandler(asset._type);
             receipt.Check(session && session->_working && handler, "actual independent edit working copy has its production save serializer");
@@ -188,7 +189,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
             context._storage = &resources.Storage();
             context._database = &resources.Database();
             context._registry = &resources.GetAssetRegistry();
-            context._system_path = ResourceMgr::GetResSysPath(asset._uri);
+            context._system_path = AssetSystem::GetResSysPath(asset._uri);
             context._import_setting = resources.Authoring().GetImportSetting(asset._guid);
             const auto serialized = handler->Save(context);
             receipt.Check(bool(serialized), "production serializer captures complete working content without writing the asset");
@@ -198,8 +199,8 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
         template<typename T>
         void CheckActiveReloadRejected(Receipt &receipt, const AssetRecord &asset, T &editor, Probe &probe, const ProbeState &state)
         {
-            auto &resources = ResourceMgr::Get();
-            const auto handle = resources.GetAssetHandle<Object>(asset._guid);
+            auto &resources = AssetSystem::Get();
+            const auto handle = resources.GetHandle<Object>(asset._guid);
             const auto current = handle.Resolve();
             const auto revision = handle.GetRevision();
             const auto edit = resources.Authoring().EditState(asset._guid);
@@ -211,7 +212,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
             auto *probe_cache = probe._cached;
             const String editor_working = WorkingDocument(receipt, asset, editor);
             const String probe_working = WorkingDocument(receipt, asset, probe);
-            const auto file = ResourceMgr::GetResSysPath(asset._uri);
+            const auto file = AssetSystem::GetResSysPath(asset._uri);
             const String persisted = FileBytes(file);
             const auto edit_reason = static_cast<size_t>(EAssetPinReason::kEditSession);
             receipt.Check(pins._counts[edit_reason] != 0u, "open real editors hold active edit-session residency demand");
@@ -250,15 +251,15 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
         void CheckClosedHistory(EditorAutomationService &service, Receipt &receipt, const AssetRecord &asset, FixtureHistory &history,
                                 const Value &before_body, const Value &saved_body, const ProbeState &state)
         {
-            auto &resources = ResourceMgr::Get();
-            const auto handle = resources.GetAssetHandle<Object>(asset._guid);
+            auto &resources = AssetSystem::Get();
+            const auto handle = resources.GetHandle<Object>(asset._guid);
             const auto current = handle.Resolve();
             const auto revision = handle.GetRevision();
             const auto edit = resources.Authoring().EditState(asset._guid);
             const auto reason = static_cast<size_t>(EAssetPinReason::kEditSession);
             const auto pins = resources.GetAssetRegistry().QueryResidency(handle)._counts[reason];
             const auto callbacks = state._callbacks;
-            const auto file = ResourceMgr::GetResSysPath(asset._uri);
+            const auto file = AssetSystem::GetResSysPath(asset._uri);
             const String persisted = FileBytes(file);
             receipt.Check(history._history && history._history->UndoViews().size() == 1u && !edit.IsDirty() && pins != 0u,
                           "saved and closed Controller retains its real Undo command and edit-session demand");
@@ -298,8 +299,8 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
 
         void ReloadClosed(Receipt &receipt, const AssetRecord &asset)
         {
-            auto &resources = ResourceMgr::Get();
-            const auto handle = resources.GetAssetHandle<Object>(asset._guid);
+            auto &resources = AssetSystem::Get();
+            const auto handle = resources.GetHandle<Object>(asset._guid);
             const auto before = handle.Resolve();
             const auto revision = handle.GetRevision();
             receipt.Check(resources.GetAssetRegistry().QueryResidency(handle)._counts[static_cast<size_t>(EAssetPinReason::kEditSession)] == 0u,
@@ -312,7 +313,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
             });
             struct ReloadListener
             {
-                ResourceMgr &_resources;
+                AssetSystem &_resources;
                 u64 _id;
                 ~ReloadListener() { _resources.RemoveAssetReloadedListener(_id); }
             } guard{resources, listener};
@@ -345,7 +346,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
         void SaveClosed(EditorAutomationService &service, Receipt &receipt, const AssetRecord &asset)
         {
             const auto result = Invoke(service, receipt, "asset.save", {{"asset_guid", Value(asset._guid.ToString())},
-                {"expected_revision", Value(ResourceMgr::Get().Authoring().EditState(asset._guid)._revision)}});
+                {"expected_revision", Value(AssetSystem::Get().Authoring().EditState(asset._guid)._revision)}});
             receipt.Check(result._success, "public asset.save persists while editors are closed");
         }
 
@@ -379,15 +380,15 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                 probe->_fail_open = false;
                 receipt.Check(state->_opens == opens && state->_closes == closes && Access::WorkingCopy(editor),
                               "same-asset Open is idempotent and Controller retains authored state name");
-                const Ref<Object> previous = ResourceMgr::Get().GetRef<Object>(asset._guid);
+                const Ref<Object> previous = AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot();
                 const auto before_publication = state->_callbacks;
                 const auto patch = Patch(service, receipt, asset, operation);
-                receipt.Check(patch._success && ResourceMgr::Get().Authoring().EditState(asset._guid).IsDirty() &&
-                    state->_callbacks == before_publication + 1u && ResourceMgr::Get().GetRef<Object>(asset._guid) != previous &&
+                receipt.Check(patch._success && AssetSystem::Get().Authoring().EditState(asset._guid).IsDirty() &&
+                    state->_callbacks == before_publication + 1u && AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot() != previous &&
                               Access::Cached(editor) == editor.GetAssetObject<Object>() &&
-                              editor.GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<Object>(asset._guid) &&
+                              editor.GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot() &&
                               probe->_cached == probe->GetAssetObject<Object>() &&
-                              probe->GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<Object>(asset._guid) && Access::WorkingCopy(editor),
+                              probe->GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot() && Access::WorkingCopy(editor),
                               "clean patch marks dirty, notifies Probe exactly once, and refreshes real cache/working copy");
                 const auto patched_body = Inspect(service, receipt, asset).at("animation");
                 if constexpr (std::is_same_v<T, AnimationClipEditor>)
@@ -408,7 +409,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                 receipt.Check(state->_callbacks == before_reload && editor.Open(asset._guid) && probe->Open(asset._guid),
                               "closed editor callbacks stay detached and both owners reopen the actual reloaded version");
                 receipt.Check(Access::Cached(editor) == editor.GetAssetObject<Object>() &&
-                              editor.GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<Object>(asset._guid) && Access::WorkingCopy(editor) &&
+                              editor.GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot() && Access::WorkingCopy(editor) &&
                               Inspect(service, receipt, asset).at("animation") == patched_body,
                               "saved/reloaded real editor retains complete authored content and names");
                 receipt._phase = String(type) + ".dirty";
@@ -441,7 +442,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                 editor.Close();
                 receipt.Note("real editor Close after dirty Save");
                 receipt.Check(editor.Open(asset._guid) && Access::Cached(editor) == editor.GetAssetObject<Object>() &&
-                              editor.GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<Object>(asset._guid) && Access::WorkingCopy(editor) &&
+                              editor.GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot() && Access::WorkingCopy(editor) &&
                               Inspect(service, receipt, asset).at("animation") == dirty_body,
                               "Close/Open preserves saved real editor edits and Controller name");
                 receipt._phase = String(type) + ".close_open";
@@ -451,7 +452,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                     probe->Close();
                     receipt.Note("real editor and Probe Close cycle " + std::to_string(index));
                     const auto count = state->_callbacks;
-                    const Ref<Object> retained = ResourceMgr::Get().GetRef<Object>(asset._guid);
+                    const Ref<Object> retained = AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot();
                     receipt.Check(Access::Cached(editor) == nullptr && probe->_cached == nullptr, "Close clears both actual editor and Probe cached pointers");
                     receipt.Check(Patch(service, receipt, asset, operation)._success, "publication succeeds while both editors are closed");
                     SaveClosed(service, receipt, asset);
@@ -459,7 +460,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                     receipt.Check(state->_callbacks == count && Access::Cached(editor) == nullptr &&
                                   probe->_cached == nullptr, "closed editors receive no OnAssetReloaded and cannot recover cached pointer");
                     receipt.Check(editor.Open(asset._guid) && probe->Open(asset._guid) && Access::Cached(editor) == editor.GetAssetObject<Object>() &&
-                              editor.GetEditSession()->_snapshot == ResourceMgr::Get().GetRef<Object>(asset._guid) && Access::WorkingCopy(editor),
+                              editor.GetEditSession()->_snapshot == AssetSystem::Get().GetHandle<Object>(asset._guid).ResolveMutableSnapshot() && Access::WorkingCopy(editor),
                                   "cyclic Close/Open observes latest saved source and preserved state name");
                 }
                 editor.Close();
@@ -498,8 +499,8 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                 auto copied_state = std::make_shared<ProbeState>();
                 std::unique_ptr<Probe> copied;
                 bool armed = true;
-                auto &registry = ResourceMgr::Get().GetMutableAssetRegistry();
-                const auto handle = ResourceMgr::Get().GetAssetHandle<Object>(asset._guid);
+                auto &registry = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
+                const auto handle = AssetSystem::Get().GetHandle<Object>(asset._guid);
                 const u64 listener = registry.AddPublishedListener([&](const AssetPublishedEvent &event)
                 {
                     if (armed && event._asset._index == handle._index && event._asset._slot_generation == handle._slot_generation)
@@ -580,7 +581,7 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
             receipt->Check(!folder.empty() && std::all_of(folder.begin(), folder.end(), [](unsigned char value)
                 { return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') || value == '-' || value == '_'; }),
                 "run folder is an explicit safe asset-path segment");
-            auto &resources = ResourceMgr::Get();
+            auto &resources = AssetSystem::Get();
             Vector<String> textures;
             for (const auto &asset : resources.Database().Query())
             {

@@ -4,7 +4,7 @@
 
 #include "Render/Font.h"
 #include "Framework/Common/FileManager.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include <fstream>
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/istreamwrapper.h>

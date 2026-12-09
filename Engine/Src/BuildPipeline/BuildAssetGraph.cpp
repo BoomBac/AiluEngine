@@ -20,6 +20,7 @@
 #include "Render/2D/Sprite.h"
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
+#include "Scene/SceneStreamingSystem.h"
 #include "Vfx/VfxCodec.h"
 
 #include <Ext/rapidjson/inc/document.h>
@@ -398,6 +399,60 @@ namespace Ailu::Build
             return true;
         }
 
+        bool ValidateStreamingSceneJsonComponents(const WString &path, const SceneAssetDocument &scene,
+                                                  const Vector<SceneManagement::SceneStreamingGroupDescriptor> &groups,
+                                                  String &error)
+        {
+            JsonDocument json;
+            if (!ReadJsonFile(path, json) || !json.IsObject() || !json.HasMember("_entities") || !json["_entities"].IsArray())
+            {
+                error = "Streaming scene JSON has no valid _entities array";
+                return false;
+            }
+            const auto &entity_array = json["_entities"];
+            if (entity_array.Size() != scene._entities.size())
+            {
+                error = "Streaming scene JSON entity count changed during validation";
+                return false;
+            }
+
+            const std::unordered_set<String> known_components{
+                "_tag_component", "_transform_component", "_script_component", "_static_mesh_component", "_light_component",
+                "_hierarchy_component", "_camera_component", "_lightprobe_component", "_light_probe_group_component",
+                "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_character_controller_3d_component",
+                "_rigidbody_component", "_collider_component", "_rigidbody_2d_component", "_collider_2d_component",
+                "_skeleton_mesh_component", "_animator_component", "_vxgi_component", "_local_fog_volume_component",
+                "_postprocess_volume_component", "_sprite_renderer_component", "_vfx_component"};
+            Vector<bool> streaming_entity(scene._entities.size(), false);
+            for (const auto &group : groups)
+            {
+                if (group._policy == EEntityStreamingPolicy::kAlwaysLoaded)
+                    continue;
+                for (const u32 index : group._document_indices)
+                    streaming_entity[index] = true;
+            }
+
+            for (u32 index = 0u; index < entity_array.Size(); ++index)
+            {
+                if (!streaming_entity[index] || !entity_array[index].IsObject())
+                    continue;
+                for (auto member = entity_array[index].MemberBegin(); member != entity_array[index].MemberEnd(); ++member)
+                {
+                    const String name(member->name.GetString(), member->name.GetStringLength());
+                    const bool component_payload = name.size() > 10u && name.ends_with("_component") && !name.starts_with("_has_");
+                    const bool component_flag = name.starts_with("_has_") && name.ends_with("_component");
+                    const String component_name = component_flag ? name.substr(4u) : name;
+                    const bool unknown_component_flag = component_flag && !known_components.contains(component_name);
+                    if ((component_payload && !known_components.contains(name)) || unknown_component_flag)
+                    {
+                        error = std::format("Streaming entity {} contains unknown component field {}", index, name);
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         Guid ParseGuid(const String &value)
         {
             return value.empty() ? Guid::EmptyGuid() : Guid(value);
@@ -516,6 +571,20 @@ namespace Ailu::Build
                 if (!LoadDocument(system_path, document))
                 {
                     return false;
+                }
+                if (document._streaming_enabled)
+                {
+                    Vector<SceneManagement::SceneStreamingGroupDescriptor> groups;
+                    HashMap<Guid, Guid, GuidHasher> entity_to_root;
+                    String validation_error;
+                    if (!SceneManagement::SceneStreamingSystem::BuildGroupIndex(document, groups, entity_to_root, &validation_error) ||
+                        !SceneManagement::SceneStreamingSystem::ValidateDocument(document, groups, entity_to_root, &validation_error) ||
+                        !ValidateStreamingSceneJsonComponents(system_path, document, groups, validation_error))
+                    {
+                        AddDiagnostic(result, "SCENE_STREAMING_INVALID", EBuildDiagnosticSeverity::kError, node._guid,
+                                      system_path, {}, validation_error);
+                        return false;
+                    }
                 }
                 node._references = ExtractSceneAssetReferences(document);
             }
@@ -974,7 +1043,7 @@ namespace Ailu::Build
         String storage_error;
         if (!engine_root.empty())
         {
-            ResourceMgrInitConfig config;
+            AssetSystemInitConfig config;
             config._engine_root = engine_root;
             config._project_root = project.RootDirectory();
             config._project_asset_root = project.AssetDirectory();
@@ -996,7 +1065,7 @@ namespace Ailu::Build
         }
         else
         {
-            ResourceMgrProjectMountConfig config;
+            AssetSystemProjectMountConfig config;
             config._project_root = project.RootDirectory();
             config._project_asset_root = project.AssetDirectory();
             config._project_library_root = project.LibraryDirectory();

@@ -1,7 +1,7 @@
 #include "Widgets/ResourceBrowser.h"
 
 #include "Ext/imgui/imgui.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/Type.h"
 #include "Render/2D/Sprite.h"
 #include "Render/AssetPreviewGenerator.h"
@@ -221,7 +221,7 @@ namespace Ailu
             /// Collect all registered asset types for the type-filter combo.
             void CollectAssetTypes(std::vector<const Type *> &out_types)
             {
-                auto &rm = ResourceMgr::Get();
+                auto &rm = AssetSystem::Get();
                 std::set<const Type *> unique_types;
                 for (const AssetRecord &record : rm.Database().Query())
                 {
@@ -252,7 +252,7 @@ namespace Ailu
                 return;
             }
 
-            auto &rm = ResourceMgr::Get();
+            auto &rm = AssetSystem::Get();
 
             // --- Top bar: search + type filter ---
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
@@ -331,7 +331,7 @@ namespace Ailu
             });
 
             auto selected_asset = rm.Database().Find(state._selected_guid);
-            auto selected_object = rm.GetRef<Object>(state._selected_guid);
+            auto selected_object = rm.GetHandle<Object>(state._selected_guid).ResolveMutableSnapshot();
 
             // --- Two-column layout ---
             const float left_width = ImGui::GetContentRegionAvail().x * 0.4f;
@@ -361,13 +361,13 @@ namespace Ailu
                         state._selected_index = i;
                         state._selected_guid = record._guid;
                         selected_asset = record;
-                        selected_object = rm.GetRef<Object>(record._guid);
+                        selected_object = rm.GetHandle<Object>(record._guid).ResolveMutableSnapshot();
                     }
 
                     // Right-click context menu
                     if (ImGui::BeginPopupContextItem())
                     {
-                        auto object = rm.GetRef<Object>(record._guid);
+                        auto object = rm.GetHandle<Object>(record._guid).ResolveMutableSnapshot();
                         if (ImGui::MenuItem("Copy Path"))
                         {
                             auto path_str = record._uri;
@@ -459,7 +459,7 @@ namespace Ailu
                             if (selected_object == nullptr)
                             {
                                 selected_object =
-                                        ResourceMgr::Get().LoadSnapshot<Sprite>(selected_asset->_uri);
+                                        AssetSystem::Get().LoadSnapshot<Sprite>(selected_asset->_uri);
                             }
 
                             sprite = dynamic_cast<Sprite *>(selected_object.get());

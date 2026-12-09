@@ -27,12 +27,12 @@ build.profile_roots.get/.set 查询/编辑指定 profile 的补充资产根
 
 `asset.create` 和 `game.recipe.apply` 属于 safe-write；`asset.write_script` 属于 destructive-write，因为它会无 Undo 地
 替换脚本内容。Recipe 自身不允许覆盖已存在且内容不同的脚本，只报告 `script_content_conflict`；脚本更新必须显式走
-`asset.write_script`。重开项目时仅有数据库 metadata 的 ScriptAsset 先通过 ResourceMgr 正常载入，再检查源/expected_hash 并提交；
+`asset.write_script`。重开项目时仅有数据库 metadata 的 ScriptAsset 先通过 AssetSystem 正常载入，再检查源/expected_hash 并提交；
 不能将尚未载入的合法脚本误报为类型冲突。载入失败不写源或资产，最终保存仍遵循原有通用 handler/登记路径。
 
 ### Texture and input-action assets
 
-`asset.create kind=texture` 接受 project-local 图片 `source_path`，通过 `ResourceMgr::ImportResource` 导入并生成
+`asset.create kind=texture` 接受 project-local 图片 `source_path`，通过 `AssetSystem::ImportResource` 导入并生成
 Texture2D `.alasset`；Art 文件先作为初始 fixture 内容复制到 project，不在 Automation 中输入任意绝对路径。
 `asset.create kind=input_action` 接受 `action_maps` 与 `contexts`，生成可由 `input:load_action_asset` /
 `input:push_context` 使用的 InputActionAsset。M6 fixture 的 `project_assets.json` 使用这两类资产提供真实 CC0
@@ -40,9 +40,9 @@ Texture2D `.alasset`；Art 文件先作为初始 fixture 内容复制到 project
 
 ### Widget assets
 
-`asset.create kind=widget` 与 Asset Browser 的 Widget 创建入口共用 `WidgetAuthoring`，沿用 ResourceMgr/WidgetAsset handler。
+`asset.create kind=widget` 与 Asset Browser 的 Widget 创建入口共用 `WidgetAuthoring`，沿用 AssetSystem/WidgetAsset handler。
 WidgetAuthoring 仅构造、验证 Widget body 并判断内容是否可复用，持久化与原地登记分别调用所有普通资产共用的
-`ResourceMgr::CreateAndSaveAsset` / `RegisterAssetDocument`；它不直接操作索引或发布资源。省略 `widget` 时创建含空 Canvas 的默认资产：
+`AssetSystem::CreateAndSaveAsset` / `RegisterAssetDocument`；它不直接操作索引或发布资源。省略 `widget` 时创建含空 Canvas 的默认资产：
 
 ```json
 {"kind":"widget","asset_path":"project://UI/HUD.alasset"}
@@ -114,7 +114,7 @@ validate path / kind
   ↓
 write Lua source (script) 或解析 texture/shader/entity reference
   ↓
-ResourceMgr::CreateAndSaveAsset(path, object)
+AssetSystem::CreateAndSaveAsset(path, object)
   ↓
 handler 保存候选文档，提交项目索引
   ↓
@@ -252,7 +252,7 @@ recipe 隐式补齐；新增能力前应继续使用上述 workaround。
 ## Boundaries
 
 - Recipe 只是常用 Automation 操作的声明式封装，不进入 Engine runtime。
-- 资产创建/脚本写入由 Editor Automation service 负责；Engine 只提供无 AI 语义的 `ResourceMgr`、`ScriptSystem` 与
+- 资产创建/脚本写入由 Editor Automation service 负责；Engine 只提供无 AI 语义的 `AssetSystem`、`ScriptSystem` 与
   `PrefabSystem` 能力。
 - 场景结构修改仍使用 `EditorCommandManager` 的 undoable transaction。
 - Asset 文档、GUID、dependency、scene format 未新增版本；新资产沿用现有 handler 文档格式。
@@ -275,7 +275,7 @@ Removal of CRigidBody/CCollider retains their prior value and enabled state. The
 
 `scene.place_mesh` places an existing registered exact `Ailu.Render.Mesh` in the active authored project Scene. It requires the Scene GUID and expected edit revision, exactly one Mesh GUID or canonical engine/project URI, and safe-write permission. Optional local position/unit xyzw rotation/positive scale are strictly finite; unknown fields and wrong types are rejected. SkeletonMesh is outside this static-component operation.
 
-The command uses ResourceMgr loading and existing embedded/checker material defaults, then creates a normal StaticMeshComponent with persistent GUID, local transform and optional native selection. It does not introduce a primitive catalog, asset writer or rendering path. Authored geometry/bounds readiness is checked; the response does not claim GPU residency or visual correctness. Scene save and dependency serialization use the existing handler/component path.
+The command uses AssetSystem loading and existing embedded/checker material defaults, then creates a normal StaticMeshComponent with persistent GUID, local transform and optional native selection. It does not introduce a primitive catalog, asset writer or rendering path. Authored geometry/bounds readiness is checked; the response does not claim GPU residency or visual correctness. Scene save and dependency serialization use the existing handler/component path.
 
 Placement history binds the original Scene weak lifetime, instance and registered asset identity. Undo queues only its own entity through normal Scene removal and marks the actual edit revision; it never flushes unrelated pending deletions. Redo before that safe deletion point reports `editor_not_ready` and remains retryable; after deletion it recreates the same persistent GUID. Switched, temporary, Play/Simulate or same-GUID replacement Scenes cannot receive a stale command.
 

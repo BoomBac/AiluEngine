@@ -8,7 +8,8 @@
 #include "Scene/PrefabSystem.h"
 #include "Objects/JsonArchive.h"
 #include "Audio/AudioClip.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemTestAccess.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/FileWatcher.h"
@@ -95,7 +96,7 @@ int main(int argc, char **argv)
         }
         std::filesystem::create_directories(root / L"Engine");
         std::filesystem::create_directories(root / L"Editor");
-        ResourceMgrInitConfig resource_config;
+        AssetSystemInitConfig resource_config;
         resource_config._engine_root = root / L"Engine";
         resource_config._editor_root = root / L"Editor";
         resource_config._project_root = project.RootDirectory();
@@ -106,7 +107,7 @@ int main(int argc, char **argv)
         resource_config._mount_project = true;
         resource_config._cpu_only = true;
         resource_config._validate_builtin_roots = false;
-        ResourceMgr resources;
+        AssetSystem resources;
         Require(resources.Initialize(resource_config) == 0, "CPU metadata initialize and assetdb replay");
         AssetRecord utf8_record;
         utf8_record._guid = Guid::Generate();
@@ -161,7 +162,7 @@ int main(int argc, char **argv)
         load._storage = &resources.Storage();
         load._resource_mgr = &resources;
         load._system_path = document_path;
-        auto &registry = resources.GetMutableAssetRegistry();
+        auto &registry = Ailu::AssetSystemTestAccess::Registry(resources);
         AssetHandle<Object> handle;
         for (u32 iteration = 0; iteration < 2; ++iteration)
         {
@@ -173,7 +174,7 @@ int main(int argc, char **argv)
             {
                 Require(resources.Authoring().RegisterDocument(uri, ScriptAsset::StaticType())._success, "register legacy Script document identity");
                 Require(resources.LoadSnapshot<ScriptAsset>(uri) != nullptr, "load registered Script document");
-                handle = resources.GetAssetHandle<Object>(guid);
+                handle = resources.GetHandle<Object>(guid);
             }
             else
             {
@@ -242,7 +243,7 @@ int main(int argc, char **argv)
         const auto atlas_created = resources.Authoring().CreateAndSave(record ? "project://迁移图集_record_😀.alasset" : "project://迁移图集_replay_😀.alasset", atlas);
         Require(atlas_created._success && resources.Database().Children(atlas_created._guid).size() == 1u, "real atlas subasset group registration");
         const Guid child_guid = resources.Database().Children(atlas_created._guid).front();
-        const auto child_handle = resources.GetAssetHandle<Render::Sprite>(child_guid);
+        const auto child_handle = resources.GetHandle<Render::Sprite>(child_guid);
         Require(child_handle.Resolve() != nullptr, "child payload is owned by its Registry group");
         Require(resources.Authoring().Rename(guid, "重命名_😀"), "rename registry key");
         Require(!resources.Database().Find(uri) && resources.Database().Find("project://重命名_😀.alasset")->_guid == guid, "rename lookup coherence");
@@ -256,9 +257,9 @@ int main(int argc, char **argv)
         Require(resources.Authoring().Delete(atlas_created._guid), "remove the transient atlas fixture document and identity after each run");
         Require(!child_handle.IsValid() && !resources.Database().Find(child_guid) && resources.Database().Find(guid),
                 "explicit owner unregister retires its child identity without deleting another owner");
-        Require(resources.GetRef<ScriptAsset>(uri).get() == handle.Resolve().get(), "UTF-8 Registry lookup");
+        Require(resources.GetHandle<ScriptAsset>(uri).ResolveMutableSnapshot().get() == handle.Resolve().get(), "UTF-8 Registry lookup");
         Require(resources.ReloadAsset(guid) && handle.GetRevision() == 3, "handler reload publishes once");
-        Require(resources.GetRef<ScriptAsset>(uri) != nullptr, "Registry hit after reload");
+        Require(resources.GetHandle<ScriptAsset>(uri).ResolveMutableSnapshot() != nullptr, "Registry hit after reload");
         Require(!resources.Authoring().Create(String("project://\xFF"), MakeRef<ScriptAsset>("invalid"))._success &&
                     resources.Database().Find(uri)->_guid == guid, "invalid UTF-8 key leaves registry intact");
         if (!record)
@@ -331,7 +332,7 @@ int main(int argc, char **argv)
             auto imported = resources.Authoring().Import(audio_source, import_root);
             Require(imported != nullptr, "CPU audio import under Unicode native directory");
             const auto audio_asset = resources.Database().Find("project://导入_日本_😀/声音_日本_😀.alasset");
-            Require(audio_asset && resources.GetRef<AudioClip>(audio_asset->_guid), "import registers UTF-8 audio URI");
+            Require(audio_asset && resources.GetHandle<AudioClip>(audio_asset->_guid).ResolveMutableSnapshot(), "import registers UTF-8 audio URI");
             const Guid audio_guid = audio_asset->_guid;
             const auto audio_handle = registry.GetOrCreateHandle<Object>(audio_guid);
             Require(resources.Authoring().Save(audio_guid), "save imported audio document");
@@ -344,7 +345,7 @@ int main(int argc, char **argv)
             Require(resources.ReloadAsset(audio_guid) && resources.Database().Find(audio_guid)->_guid == audio_guid &&
                     audio_handle.GetRevision() == revision + 1, "moved audio reload preserves GUID and handle");
             Path runtime_source;
-            Require(PathUtils::TryPathFromUtf8(resources.GetRef<AudioClip>(audio_guid)->_runtime_path, runtime_source) &&
+            Require(PathUtils::TryPathFromUtf8(resources.GetHandle<AudioClip>(audio_guid).ResolveMutableSnapshot()->_runtime_path, runtime_source) &&
                     std::filesystem::is_regular_file(runtime_source), "moved audio source exists");
             const String removed_uri = resources.Database().Find(audio_guid)->_uri;
             Require(resources.Authoring().Delete(audio_guid), "authoring delete removes document and registration");

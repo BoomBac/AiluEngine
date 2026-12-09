@@ -90,7 +90,7 @@ memory.stats/snapshot/inventory and pool overview rows. DXGI usage/budget remain
 RenderDefaults loads the existing mipmap ComputeShader asset on the asset owner and installs its typed `AssetHandle<ComputeShader>` in GraphicsContext.
 Texture2D/CubeMap/RenderTexture mipmap recording obtains an exact Shader Ref through `GraphicsContext::MipmapShader`; Texture3D prepares its references from
 `MipmapShaderHandle`. DX12 constructors/upload workers do not resolve a shader URI through Catalog or create asset slots. The retained handle is nonowning;
-RenderDefaults clears it before ResourceMgr/Registry and graphics teardown. Handle lookup/CPU resource creation/upload submission/GPU completion remain
+RenderDefaults clears it before AssetSystem/Registry and graphics teardown. Handle lookup/CPU resource creation/upload submission/GPU completion remain
 separate events governed by the existing context/queue/fence protocol.
 
 ## Public header isolation and maintenance
@@ -315,7 +315,7 @@ driver-library blob. Recipe files use a bounded little-endian header/payload wit
 payload size, and checksum. Records are normalized by logical/state/artifact identity, so insertion order and duplicate
 capture order do not affect bytes. `GraphicsPipelineStateMgr` owns the runtime `PsoRecipeCache`; successful Graphics
 publish and Compute artifact/native PSO creation capture into memory, while manager shutdown flushes through a temporary
-file and atomic replacement. During ResourceMgr initialization, after initial Shader jobs complete and before the
+file and atomic replacement. During AssetSystem initialization, after initial Shader jobs complete and before the
 fallback built-in PSO list, the same manager loads valid Recipe records, resolves AssetPath-backed Shader references,
 rebuilds current Graphics requests from canonical state and current Shader snapshots, and compiles current Compute
 variants through the existing Shader path. Missing/changed records are marked stale and skipped; the persisted source
@@ -330,8 +330,8 @@ resolution/native creation. The compiler owns queued/running work and cancels/dr
 validate and stage an optional CPU-only Recipe under `Data/Project/PSO/recipes.bin`, recording its checksum and record
 count in the versioned manifest. Strict-package filtering resolves the Shader asset's authored `_file` reference to
 the existing ShaderCook source URI; asset URI and source URI are distinct identities and are not matched by renaming
-extensions. Packaged cache initialization does not scan disk: ResourceMgr loads accepted Recipe records explicitly
-after manifest verification. Build/Verify reject invalid Recipe payloads; Player and ResourceMgr may discard an invalid
+extensions. Packaged cache initialization does not scan disk: AssetSystem loads accepted Recipe records explicitly
+after manifest verification. Build/Verify reject invalid Recipe payloads; Player and AssetSystem may discard an invalid
 optional Recipe while continuing to verify required assets and Shader artifacts. Packaged Recipe capture is memory-only
 and never rewrites manifest-covered data. No Driver Library bytes are staged or distributed.
 Transient PipelineStateHash registries return values under lock and reject entries beyond their u8 capacity;
@@ -439,7 +439,7 @@ GPU memory/resource maintenance
 
 这仍是较宽的接口，但它是当前上层与 backend 的主要边界。
 
-`GraphicsContext` 唯一持有 `Render::GpuCommandWorker`（`Engine/Inc/Render/GpuCommandWorker.h`、`Engine/Src/Render/GpuCommandWorker.cpp`），承担 MPSC ingress 队列、统一单唤醒协议（`WakeState` + `JobSystem` post-promise hook）、有界动态合批与连续就绪前缀按序提交，以及 `RunAsync`/`RunSync` 共用的 `PumpFrame` 调度核心。`D3DContext` 不再拥有独立 worker 调度器，而是通过窄 backend hooks（`BeginCommandGroupRecording`、`EndCommandGroupRecording`、`OnWorkerEndFrame`、`OnWorkerAbortFrame`）及 `IBackendSubmissionPayload` 保留 DX12 descriptor/native list/Present 细节，并在 `D3DContext::Destroy()` 顶部优先调用 `ShutdownCommandWorker()`。
+`GraphicsContext` 唯一持有 `Render::GpuCommandWorker`（`Engine/Inc/Render/GpuCommandWorker.h`、`Engine/Src/Render/GpuCommandWorker.cpp`），承担 MPSC ingress、统一唤醒、有界动态合批、连续就绪前缀按序提交，以及共用的 `PumpFrame` 调度核心。当前源码加入 generation-based Begin/Seal/CPU Complete：Main 在安全帧槽和 Setup 后 Begin，Worker 同帧消费；terminal 到达队首可等待 Seal，之后才执行 Present/EndFrame 并 Complete。Immediate pause 以 ingress sequence 为界，Worker 排空前缀、释放 `ReadScope` 后交出 Main 独占权。活动帧资源 retirement 延后到安全边界；资源 GPU owner 仍按真实提交 fence 退休。活动 group credits 为 256/128 high/low watermark，prelude 为 4096；native command-list outstanding 上限 128，节流在锁外基于实际 GPU fence。`D3DContext` 不拥有通用 scheduler，通过窄 backend hooks 与 `IBackendSubmissionPayload` 保留 DX12 descriptor/native list/Present 细节。以上 M3 源码边界当前均待运行验收。
 
 ## GpuResource ownership
 
@@ -467,8 +467,10 @@ boundary. Retirement advances generation and permits slot reuse while the detach
 submission fence completes. Collection handles nonmonotonic fences; an unsubmitted/device-removal sentinel is not completion. Resource destruction
 runs outside registry locks and the quiescent writer gate. `PublishPendingAdds/Sync` are compatibility-only quiescent operations with finished producers,
 not concurrent publication APIs. Inventory borrows entries under ReadScope, releases the registry snapshot lock, then locks each resource's metadata.
-Async retirement stays at Main's joined RenderPipeline boundary. Single-thread offscreen EndFrame retires only after RunSync returns and its complete
-ReadScope has exited. Ordinary offscreen terminal admission does not force a prefix Flush; explicit immediate/rare update drains remain separate.
+During an explicit streaming frame, Main defers Registry retirement until the active CPU reader/pump has exited at a safe frame boundary.
+Single-thread/offscreen retirement follows synchronous CPU completion and ReadScope exit. Ordinary terminal admission does not force a prefix Flush;
+an Immediate operation requests the Worker sequence pause, waits for the pump and ReadScope handoff, then mutates/records on Main. Detached native
+owners still retire on their actual submission fence. The M3 source behavior has not yet passed runtime validation.
 
 Creation readiness uses a single atomic fence: 0 is ready, the pending sentinel is not. `BeginCreation/CompleteCreation(revision, fence)` prevent an old
 submission callback from replacing newer pending creation. Upload/name/native inventory access shares the resource metadata lock; public Texture
@@ -512,12 +514,13 @@ GPU completion
 
 提交函数返回或 command list record 完成不意味着 GPU 已完成。
 
-`GraphicsContext::FlushPendingCommands` is owner-only (Application Main when present). It joins a previous pending frame, then the worker's constructing
-thread serializes with the CPU pump and drains through the ingress sequence captured under the queue lock. It does not need a terminal packet or wait
-for the current producer to seal the whole frame, and does not imply GPU idle. Immediate APIs drain this prefix before quiescent registry retirement
-and hold ReadScope while recording/submitting. Native Graphics PSO/RenderTexture creation has its allocation-only inline path without nested retirement.
-Reentrant/foreign-thread drains are rejected. Stop changes the cancellation epoch; an incomplete/cancelled flush propagates failure. Failure cleanup
-joins dispatched record jobs before cancelling lists/groups and discards the aborted frame statistics rather than returning successful completion.
+`GraphicsContext::FlushPendingCommands` is owner-only (Application Main when present). In an active async frame, Worker drains through the requested
+sequence and acknowledges only after dispatched jobs join and its `ReadScope` is released; Main then performs exclusive Immediate work while the
+Worker is paused. A sealed frame must complete first, and a queued terminal is excluded from an earlier pause prefix. Flush/CPU completion does not
+imply GPU idle. Native Graphics PSO/RenderTexture creation retains its allocation-only inline path without nested retirement. Reentrant/foreign-thread
+drains are rejected. Stop changes the cancellation epoch; an incomplete/cancelled operation propagates failure. Failure cleanup joins dispatched
+record jobs before cancelling lists/groups and discards aborted frame statistics rather than returning successful completion. This implementation
+awaits M3 runtime validation.
 Frontend terminal packets capture their release set; actual post-submit callbacks retire it, while cancellation returns unsubmitted releases.
 
 `CommandBuffer` 的暂存 viewport 是一次性状态：绑定 render target 时消费；`Clear()` 必须重置未消费值，避免池化复用把旧尺寸带到下一个目标。
@@ -651,6 +654,13 @@ their selected version. `BufferDataVersion` and bulk binding entries remain POD;
 persistent upload wrappers. Native lists retain the selected COM versions through their submission fences, rather than re-reading mutable current data.
 Dynamic vertex streams accept null SetStream data to restore allocation. Recreating a VB/IB native clears its wrapper-owned binding snapshot cache;
 already recorded packets retain independent older snapshots, while the next capture describes the new allocation.
+
+Frontend CommandBuffer recordings cache repeated CPU geometry captures by stable buffer handle/generation and a dedicated binding-cache revision.
+The token advances for CPU data/count, stream/layout and native allocation changes, including IB Resize; GPU-backed vertex streams publish zero
+and continue full capture because a child GPUBuffer generation can change independently. This token preserves the existing authoring/recording
+synchronization contract and does not make concurrent source mutation legal. Each draw still owns its snapshots. The fixed, bounded cache only
+borrows a Ref inside a successfully committed packet; Clear, TakeCommands and destruction invalidate its recording epoch before owners can move
+or die. It adds no physical-backing reader, changes no draw batching, and leaves native-list resource ownership and actual Fence retirement intact.
 
 ### Allocation-only buffer readiness
 

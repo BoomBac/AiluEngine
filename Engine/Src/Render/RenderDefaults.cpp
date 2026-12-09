@@ -1,6 +1,6 @@
 #include "Render/RenderDefaults.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
@@ -23,11 +23,11 @@ namespace Ailu::Render
         Shutdown();
     }
 
-    bool RenderDefaults::Initialize(ResourceMgr &resources)
+    bool RenderDefaults::Initialize(AssetSystem &resources)
     {
         const auto keep_builtin = [&](const String &uri)
         {
-            const auto record = resources.Database().Find(ResourceMgr::NormalizeAssetPath(uri));
+            const auto record = resources.Database().Find(AssetSystem::NormalizeAssetPath(uri));
             if (record)
                 _builtin_pins.emplace_back(resources.PinAsset(record->_guid, EAssetPinReason::kExplicitKeep));
         };
@@ -107,7 +107,7 @@ namespace Ailu::Render
         const auto mipmap_record = resources.Database().Find("engine://Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         if (!mipmap_record)
             return false;
-        GraphicsContext::Get().SetMipmapShader(resources.LoadAssetRef<ComputeShader>(mipmap_record->_guid));
+        GraphicsContext::Get().SetMipmapShader(resources.Load<ComputeShader>(mipmap_record->_guid));
         LOG_INFO("[StartupTiming] ResourceMgr owner=shader_loads ms={}", shader_wait_timer.GetElapsedSinceLastLocalMark());
         {
             std::array<u8, 64> default_data{};
@@ -221,7 +221,7 @@ namespace Ailu::Render
             material_timer.MarkLocal();
             resources.LoadSnapshot<Material>("Materials/StandardPBR.alasset");
             keep_builtin("Materials/StandardPBR.alasset");
-            Material::s_standard_defered_lit = resources.GetRef<Material>("Materials/StandardPBR.alasset");
+            Material::s_standard_defered_lit = resources.GetHandle<Material>("Materials/StandardPBR.alasset").ResolveMutableSnapshot();
             _wireframe_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/wireframe.alasset").get(), "Wireframe");
             _skybox_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/skybox.alasset").get(), "Skybox");
             _cubemap_gen_material = MakeRef<Material>(resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/cubemap_gen.alasset").get(), "CubemapGen");

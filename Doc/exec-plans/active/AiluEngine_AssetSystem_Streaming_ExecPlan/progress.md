@@ -2,12 +2,28 @@
 
 ## Current Milestone
 
-**M5 — PASS (2026-12-05); STOPPED AT M5, NO PUSH / NO M6.** M0–M4 remain accepted.
+**2026-12-08 resume: M7 IN PROGRESS on current master; M6 USER RELEASED WITH GAPS.** 用户明确放行 M6 并要求实现 M7；集中编译，仅必要后台测试，禁止前台测试。
+Latest requested continuation: dependency origins and authoring Reimport are implemented; final native subset15/15 and Debug-layer cold/hot Editor workflows pass.
+Full-Editor GBV fails with device hung and remains unresolved. See [focused current-main report](m6-origin-gpu-regression.md); user release does not mean test PASS.
+The prior STOP AT M5/M6 below is historical. Foreground Editor/UI acceptance remains deferred; no M8 before M7 acceptance.
+M7 core implementation and necessary CPU regression are complete: four suites PASS (M7 261, M5 156, load pipeline 1235, residency 198).
+Current report: [M7 validation](m7-validation.md); final source/binary evidence: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M7_20261208_01/`.
+Latest requested module consolidation: pure group-index/validation/bounds functions now belong to SceneStreamingSystem; separate streaming-document files removed.
+Module consolidation verified by one batched Debug build (ALL_BUILD/Player/AiluBuild/M7 smoke) and the existing M7 smoke PASS 261 checks; no foreground test.
+Latest evidence: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M7_ModuleMerge_20261208_01/`; implementation move/reference-only checks and source/binary identity checks PASS.
+The preceding four-suite results retain their original identities; this module-only change does not release the remaining M7 GPU/visual/performance gates.
+M7 remains IN PROGRESS pending rendering/capture/GPU and fixed-distance-path performance acceptance; no M8, commit or push.
+Resume HEAD: `058eebf910375b46006eea4dd21e628df3580b13`; existing main WIP is preserved. M7 baseline source/status evidence:
+`F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M7_20261208_01/baseline/`. Older M6 evidence remains historical.
+
+### Historical M5 acceptance baseline
+
+**M5 — PASS (2026-12-05); previous STOP AT M5 superseded by D15.** M0–M4 remain accepted for their recorded identities.
 M5 source-branch code checkpoint `1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8`; acceptance identity docs `4cf05b645844d05bc9f76b8eb52d226cbb92a8b2`; later commits may be Markdown only.
 Historical restoration: resumed HEAD4f91456a had accepted M4 code7d07a01c as ancestor and only Markdown after M4 at that time.
 Historical accepted source-branch read-only status/hash recheck confirms only the initial local CMakePresets.json dirty and CMakeUserPresets.json untracked; no accepted M5 source/binary drift.
 Those environment files and existing junctions remain preserved/excluded. No reset/checkout/push.
-M5 scope/order/independent AC: m5-scene-asset.md. M6+ remains USER HOLD/unread/unimplemented.
+M5 scope/order/independent AC: m5-scene-asset.md. M6+ was held at that historical checkpoint; current M6 work is authorized above.
 New evidence root: F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M5_20261205_01/.
 Actual M4 binaries/configuration/suite were frozen/hash verified there before working output replacement; M4 baseline/ contains M3 and was not reused as M4 identity.
 
@@ -35,7 +51,7 @@ Actual M4 binaries/configuration/suite were frozen/hash verified there before wo
 | M3 | PASS | m3-validation.md; M3 final-native-acceptance.json; local code31b5ffaa |
 | M4 | PASS | m4-validation.md; Debug06, sealed25/25, GPU20cycles, Editor cold/hot, strict package + actual Player; STOP |
 | M5 | PASS | code1b8c3c80; m5-validation.md; Debug08/sealed29/29/Scene156/native08/09/strict+actualPlayer08 |
-| M6 | USER HOLD | Current stop boundary is M5 |
+| M6 | IN PROGRESS | 2026-12-08 current master resume; necessary background tests only |
 | M7 | USER HOLD | Future work only; current stop boundary is M5 |
 | M8 | USER HOLD | — |
 
@@ -57,6 +73,7 @@ Actual M4 binaries/configuration/suite were frozen/hash verified there before wo
 | D12 | USER APPROVED 2026-12-04 | B01: clear legacy AnimationClipLibrary at existing drained runtime release boundary, before allocator destruction. M2 still removes/migrates this cache. |
 | D14 | USER CONFIRMED 2026-12-05 | Resume M5 only; independent acceptance then local checkpoint and STOP AT M5, no push/M6. |
 | D13 | USER APPROVED 2026-12-04 | B02: preserve valid engine/project shader source URI semantics in cook and strict delivery. Includes recipe/manifest checks so accepted packages match runtime source identity. |
+| D15 | USER AUTHORIZED 2026-12-08 | Continue on current master; batch changes before compilation; necessary background tests only. Preserve existing WIP. M6 precedes M7. |
 
 D12/D13 are the only M0 production-behavior exceptions, approved after concrete failures/source evidence and proposed minimum repairs were recorded in m0-baseline-audit.md.
 No core ownership, thread, serialization, request or eviction decision was reversed.
@@ -432,3 +449,97 @@ Local main application:code merge9d4600ba3660902c10ecd32c8a23bab592aab9c6; both 
 byte verification PASS; source/index failures remain in journals.73 originals archived,49 unchanged in place,13 reviewed tracked overlays,11 old plan collisions archived;
 39 tracked dirty+22 untracked remain, no original WIP staged. A final Markdown-only identity commit may follow; delivery-checkpoint.json names the exact final master.
 Original source branch and local isolation presets remain preserved. STOP AT M5, NO PUSH, NO M6.
+
+## M6 current-main continuation — 2026-12-08
+
+M6 IN PROGRESS, superseding historical M5 stop notes. User requested current master, batched builds, necessary tests only and no foreground tests.
+Resume HEAD058eebf910375b46006eea4dd21e628df3580b13 remains unchanged; no branch switch, commit or push. Original WIP preserved.
+
+### Implementation / decisions
+
+- Runtime facade/configs/header/implementation migrated to AssetSystem. EngineRuntime remains the owner; Registry current remains the sole system current cache.
+  Engine/Editor/Player/Plugins/Test consumers use GetHandle/exact Ref, pin-owning Load or nonblocking Acquire. Public mutable Registry accessor removed;
+  publication listeners go through facade; test-only friend retains fault-injection access. Core access/load overloads14→8, mutable accessor1→0.
+- Shared AssetDiagnosticSnapshot drives metadata/no-IO/no-load/no-pin queries and explicit covered-payload captures. Unknown measurements remain explicit;
+  logical payloads, retired exact versions and native pending retirement are distinct. CPU reader join is not a GPU fence wait.
+- Memory Insights Assets tab provides filtering/sorting/value-only selection, known dependency details, confirmed Trim and bounded Retry ticket cleanup.
+- Agent query/inspect/stats/trim/load/await/release reuse the normal loader. Request ownership binds caller/session/token, bounds64 total/8 per session,
+  retains ExplicitKeep demand, and releases on timeout/session release/5-minute TTL/project shutdown. Existing resident reflected/VFX inspection remains available without loading.
+- Initial broad shell replacement was rejected; its denied first write caused no partial source edits. Safer lexical/context migration was independently checked,
+  approved and archived before writing. A later inventory omission (Plugin and .inl) was repaired, then whole tracked-source/fragment scanning adopted.
+
+### Validation
+
+Evidence root: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M6_20261208_01/`; detailed failures/commands/limits in m6-validation.md.
+
+| Layer | Current result |
+| --- | --- |
+| Source / diff |1764 source/header/fragment files sealed; legacy API/include issues0; git diff --check PASS |
+| Debug compile/link |Final combined build-debug-04 exit0; previous three concrete migration failures retained |
+| Necessary background tests |cpu-01 PASS10/10; CPU metadata/Registry/registration/load/residency/Scene/Automation/BuildGraph/Cook/base lifecycle; all exit0 |
+| New Automation test |37 checks; actual CPU Ready, owner isolation, timeout, session release and shutdown pin/ticket cleanup |
+| Evidence / WIP |361 original files archived;92 unchanged,269 changed in identified task paths, unexpected drift0; staged/unmerged empty |
+| Foreground / GPU / delivery |Not run; no UI visual/input/GPU retirement/current full package-Player acceptance claim |
+
+### Outcomes / next step
+
+M6 source/build/background subset verified; **M6 NOT ACCEPTED, NO A PHASE PASSED, NO M7**.
+Known gaps: per-asset load reason/time/DDC counters remain untracked; actual five-minute TTL expiry was not waited out; B1 Light/Dark native interaction,
+real GPU retirement/live allocations and full authoring/package/Player regression remain deferred. Do not transform source/static/CPU results into those acceptance layers.
+Resume with README/progress/m6 and m6-validation; verify source/binary identity before reusing evidence. Do not repeat passed unchanged checks or start foreground tests
+under the current user restriction. No further compile is required absent a new source change or concrete failure.
+
+## M6 load-statistics follow-up — 2026-12-08
+
+User explicitly requested implementation of the three remaining per-asset observations: load reason, load duration and Asset DDC hit/miss counts.
+Current master/HEAD and prior WIP are retained. New evidence root: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M6Metrics_20261208_01/`;
+19 current source/UI/test/plan files archived before edits, independently of the first M6 run.
+
+Implementation uses Registry slot scalar metadata, one per canonical owner, with existing request/slot/mount/generation guards. Ready reuse and shared waiters do
+not produce additional attempts. Actual Texture/Mesh prepare and Clip integration DDC lookup/hydration outcomes are returned through existing candidate data;
+no second cache, global telemetry service, worker Registry mutation or IO during diagnostic queries. Terminal attempt duration includes queue/dependency/integration
+time and covers success/failure/cancellation; force/Cooked/no-cache paths do not fabricate misses. Child rows share owner observations and eviction retains history.
+
+Validation: PASS for the requested statistics implementation and necessary background subset. Production ALL_BUILD compiled/linked in build-debug-01;
+the new tests needed two scoped incremental repairs (Render::g_pGfxContext namespace and AutomationValue::IsFloat/AsFloat).
+Final build-debug-03 (four related targets) exits0; no production code edits after its first successful compile. All three logs remain in the new evidence root.
+`background-01/summary.json` PASS4/4 with exit0/no timeout/no binary drift: AssetLoadMetricsSmoke57 checks, AssetLoadPipelineSmoke1224,
+AssetDiagnosticsAutomationSmoke38, AssetRegistrySmoke259 (including1k/10k linear index counts). Real Clip DDC cold/warm/corrupt/forced/no-cache cases,
+measured queue latency, coalescing, Ready reuse, failure/cancellation and unregister reset are covered without Window/Application/graphics creation.
+GetAssetDiagnostics(false) and Agent field reads retain metadata-only/no-load/no-pin behavior; UI/Agent expose the same measured values.
+
+The prior per-asset statistics gap is resolved. Entire M6 remains IN PROGRESS: original foreground/GPU/full-delivery gates are still deferred;
+no A PHASE PASSED, no front-window tests, no M7. Native metrics evidence covers Clip CPU/DDC loading; Texture/Mesh producer markers are source-reviewed and compiled,
+not rendered/GPU-validated. Epoch/slot/generation guards and existing pipeline regression retain their original scope; no performance/leak-free claim.
+
+## M7 implementation and necessary background validation — 2026-12-08
+
+### Progress / Current Milestone
+
+M6 USER RELEASED WITH GAPS by explicit user authorization. M7 implementation and CPU regression are complete on current master WIP;
+M7 remains IN PROGRESS for its independent rendering/GPU/performance acceptance, with no M8 work.
+
+### Decision Log
+
+- D-M7-01: Preserve M6 unresolved GBV/visual/full-delivery gaps; user release authorizes M7 but is not test PASS.
+- D-M7-02: SceneMgr owns runtime scheduler/document identity; AssetSystem remains the sole load/residency authority. No worker Scene mutations or new cache.
+- D-M7-03: Editor scenes remain eager. Enabled Play captures current persistent values and borrows the unchanged editing source's exact resource selections;
+  changed/expired source revisions fail explicitly. Player reads the document directly, with an explicitly selected MainCamera source.
+- D-M7-04: Published Header dependencies can aggregate entity references; group-owned GUIDs remain grouped, Header-only Runtime Required references remain
+  Scene-global, and Build-only references do not load. Prefab definition demand belongs to the instance group.
+- D-M7-05: Necessary CPU tests only; no foreground application, image capture, GBV or visual acceptance in this run.
+
+### Surprises & Discoveries / Validation
+
+Corrected startup AlwaysLoaded state, async root sibling order, unknown-component diagnostics/Tag whitelist, token owner collisions,
+Play procedural/retired Mesh selection, Header-only dependencies and test fixture/compilation errors. Original failures are retained.
+Final native PASS 4/4: SceneStreamingSmoke 261, SceneAssetSeparationSmoke 156, AssetLoadPipelineSmoke 1235, AssetResidencySmoke 198.
+Actual ECS fixture covers 2048 entities, a 40-entity oversized group, actual removal/new handle generations and shared Mesh/Material pin/eviction lifetimes.
+Final source/binary drift zero; Engine DLL copies in Editor/Player/Test match the target. Build history and coverage limits: [m7-validation.md](m7-validation.md).
+Final default `cmake --build --preset build-debug` PASS / exit 0; post-build source/binary identity recheck PASS with no drift.
+
+### Blockers / Known Follow-ups / Outcomes / Next Step
+
+CPU source/build/background layer is verified; this is not M7 full acceptance. Outstanding gates: true render/capture equivalence, GPU debug-layer/retirement,
+fixed camera-distance path and actual frame costs. The 2048-entity fixture is Manual rather than a camera-driven performance benchmark.
+No foreground tests, commit, push or M8. Resume from README/progress/m7/m7-validation and the F-root identities; do not repeat unchanged passed gates.

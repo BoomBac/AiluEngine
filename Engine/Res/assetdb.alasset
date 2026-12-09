@@ -1,6 +1,11 @@
 {
   "assets": [
     {
+      "guid": "92879439-aed7-4aa5-bff2-cd0597de285e",
+      "path": "engine://Vfx/DefaultParticle.alasset",
+      "type": "Ailu::VfxAsset"
+    },
+    {
       "guid": "012efc02-825c-42e9-b512-35c19e7eb1db",
       "path": "engine://Icons/light_probe.alasset",
       "type": "Ailu::Render::Texture2D"

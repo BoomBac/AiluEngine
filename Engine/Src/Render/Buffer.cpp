@@ -415,6 +415,12 @@ namespace Ailu::Render
 		_bindless_srv_indices.resize(RenderConstants::kMaxVertexAttrNum, -1);
 		_res_type = EGpuResType::kVertexBuffer;
 	}
+    void VertexBuffer::InvalidateBindingSnapshotCache()
+    {
+        if (++_binding_cache_serial == 0u)
+            ++_binding_cache_serial;
+        _binding_cache_revision.store(_gpu_stream_count == 0u ? _binding_cache_serial : 0u, std::memory_order_release);
+    }
 	void VertexBuffer::PrepareLegacyMutation()
 	{
         bool has_native_state = false;
@@ -447,6 +453,7 @@ namespace Ailu::Render
                 memcpy(_owned_stream_data[stream_index].data(), data + offset, size);
                 ++_content_revision;
                 _vertices_count = size / _buffer_layout.GetStride(stream_index);
+                InvalidateBindingSnapshotCache();
                 return;
             }
         }
@@ -469,6 +476,7 @@ namespace Ailu::Render
             ++_content_revision;
             _vertices_count = size / _buffer_layout.GetStride(stream_index);
             _binding_snapshot.reset();
+            InvalidateBindingSnapshotCache();
         }
         if (recreate)
             ApplySync();
@@ -485,12 +493,12 @@ namespace Ailu::Render
 			AL_ASSERT_MSG(false, "Try to set a null stream!");
 			return;
 		}
-		_vertices_count = size / _buffer_layout.GetStride(stream_index);
         if (data == nullptr && size != 0u && !is_dynamic)
             throw std::invalid_argument("Null vertex stream data");
         Vector<u8> replacement(size);
         if (data != nullptr && size != 0u)
             memcpy(replacement.data(), data, size);
+        _vertices_count = size / _buffer_layout.GetStride(stream_index);
         _owned_stream_data[stream_index] = std::move(replacement);
 		_stream_data[stream_index] = {_owned_stream_data[stream_index].data(), size, is_dynamic};
         if (_gpu_stream_buffers[stream_index])
@@ -505,6 +513,7 @@ namespace Ailu::Render
         }
         _mem_size = owned_size;
         _binding_snapshot.reset();
+        InvalidateBindingSnapshotCache();
 		}
         if (recreate)
             ApplySync();
@@ -534,6 +543,7 @@ namespace Ailu::Render
         _gpu_stream_buffers[stream_index] = std::move(owner);
 		_stream_data[stream_index] = {nullptr, size, false};
 		_vertices_count = size / _buffer_layout.GetStride(stream_index);
+		InvalidateBindingSnapshotCache();
 	}
     void VertexBuffer::SetLayout(VertexBufferLayout layout)
     {
@@ -543,6 +553,7 @@ namespace Ailu::Render
             throw std::logic_error("Recorded vertex buffer source layout is immutable");
         if (layout.GetStreamCount() != _buffer_layout.GetStreamCount())
             throw std::invalid_argument("Vertex buffer layout cannot change stream count");
+        InvalidateBindingSnapshotCache();
         _buffer_layout = std::move(layout);
         _buffer_layout_indexer.clear();
         for (u16 stream = 0u; stream < _buffer_layout.GetStreamCount(); ++stream)
@@ -579,6 +590,7 @@ namespace Ailu::Render
         snapshot->_native_bindings = _binding_snapshot && _binding_snapshot->_source_view_revision == source_revision
             ? _binding_snapshot->_native_bindings : CaptureNativeBindings();
         snapshot->_source_view_revision = source_revision;
+        snapshot->_cache_revision = BindingSnapshotCacheRevision();
         snapshot->_revision = ++_binding_snapshot_serial;
         snapshot->_vertex_count = _vertices_count;
         snapshot->_streams.resize(_buffer_layout.GetStreamCount());
@@ -689,6 +701,12 @@ namespace Ailu::Render
             memcpy(_owned_data.data(), indices, GetSize());
         _data = _owned_data.data();
 	}
+    void IndexBuffer::InvalidateBindingSnapshotCache()
+    {
+        if (++_binding_cache_serial == 0u)
+            ++_binding_cache_serial;
+        _binding_cache_revision.store(_binding_cache_serial, std::memory_order_release);
+    }
 	void IndexBuffer::SetData(const u8* data,u32 size)
 	{
         {
@@ -702,6 +720,7 @@ namespace Ailu::Render
                 memcpy(_owned_data.data(), data, size);
                 ++_content_revision;
                 _count = size / sizeof(u32);
+                InvalidateBindingSnapshotCache();
                 return;
             }
         }
@@ -730,6 +749,7 @@ namespace Ailu::Render
         _data = _owned_data.data();
 		++_content_revision;
 		_count = size / sizeof(u32);
+        InvalidateBindingSnapshotCache();
         }
         if (recreate)
             ApplySync();
@@ -749,6 +769,7 @@ namespace Ailu::Render
         auto snapshot = MakeRef<IndexBufferBindingSnapshot>();
         snapshot->_native_bindings = CaptureNativeBindings();
         snapshot->_view_revision = view_revision;
+        snapshot->_cache_revision = BindingSnapshotCacheRevision();
         snapshot->_index_count = _count;
         _binding_snapshot = snapshot;
         return snapshot;

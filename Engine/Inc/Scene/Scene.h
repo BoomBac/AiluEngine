@@ -14,6 +14,7 @@
 #include "Scene/PrefabTypes.h"
 #include "Scene/SceneLifetimeReference.h"
 #include "Physics/3D/Physics3DCharacterTypes.h"
+#include "Assets/AssetDocument.h"
 #include "generated/Scene.gen.h"
 
 
@@ -34,6 +35,9 @@ namespace Ailu
         };
         class ISceneCommand;
         struct ResolvedAssetSet;
+        class SceneStreamingSystem;
+        struct SceneStreamingStats;
+        struct SceneStreamingBudget;
         struct SceneShutdownContext
         {
             ::Ailu::ScriptSystem *_scripts = nullptr;
@@ -62,6 +66,9 @@ namespace Ailu
             // Owner stable point only: no systems execute until the complete group commits.
             bool BeginEntityMutation();
             void EndEntityMutation(bool commit);
+            bool IsEntityMutationActive() const { return _entity_mutation_active; }
+            // Streaming integration already owns the stable point and batches actual destruction with creation.
+            void FlushStreamingDeletions();
             void RollbackCreatedEntities(std::span<const ECS::Entity> entities);
             void RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners = {});
             bool HasUnsavedEdits() const { return _has_document_edits || _edit_revision != _saved_edit_revision; }
@@ -114,6 +121,10 @@ namespace Ailu
             // the active runtime scene, and releases it with the scene.
             const Guid &GameUIAssetGuid() const { return _game_ui_asset_guid; }
             void SetGameUIAssetGuid(const Guid &guid) { _game_ui_asset_guid = guid; }
+            bool StreamingEnabled() const { return _streaming_enabled; }
+            bool SetStreamingEnabled(bool enabled);
+            bool SetEntityStreamingSettings(const Guid &root_guid, const EntityStreamingSettings &settings);
+            const HashMap<Guid, EntityStreamingSettings, GuidHasher> &StreamingSettings() const { return _streaming_settings; }
 
             void MarkDirty();
             void EnqueueSceneCommand(ISceneCommand *command, bool undo = false);
@@ -197,6 +208,7 @@ namespace Ailu
             bool RegisterEntityGuid(ECS::Entity entity, const Guid &guid);
             void UnregisterEntityGuid(ECS::Entity entity);
             void RebuildEntityGuidIndex();
+            bool RejectStreamingStructureChange(ECS::Entity entity) const;
             ECS::Entity CreateEntityInternal(String name, const Guid &requested_guid, bool attach_to_scene_root);
 
         private:
@@ -257,6 +269,10 @@ namespace Ailu
             HashMap<Guid, ECS::Entity, GuidHasher> _guid_to_entity;
             Guid _asset_guid;
             Guid _game_ui_asset_guid;
+            bool _streaming_enabled = false;
+            bool _streaming_runtime = false;
+            HashMap<Guid, EntityStreamingSettings, GuidHasher> _streaming_settings;
+            std::unordered_set<Guid, GuidHasher> _streaming_entities;
             Physics3DCollisionConfig _physics3d_collision_config;
             Vector<PrefabInstance> _prefab_instances;
         };
@@ -277,6 +293,11 @@ namespace Ailu
             void MarkCurSceneDirty() { _p_current->MarkDirty(); };
             Ref<Scene> Create(String name);
             Ref<Scene> OpenScene(const String &scene_path);
+            // Player startup reads the document directly; enabled scenes are never eagerly instantiated first.
+            bool OpenPlayerScene(const String &scene_path, String *error = nullptr);
+            SceneStreamingSystem *Streaming() const { return _streaming.get(); }
+            void TickStreaming(f32 delta_time);
+            bool WaitForStreamingReady(f32 timeout_seconds = 30.0f, String *error = nullptr);
             static bool PrepareAssets(const SceneAssetDocument &document, ResolvedAssetSet &assets, String &error);
             static Ref<Scene> InstantiateDocument(const SceneAssetDocument &document, bool create_render_resources, String *error = nullptr);
             bool SaveScene(Scene &scene, String *error = nullptr);
@@ -306,6 +327,10 @@ namespace Ailu
             bool IsPlaying() const { return _is_playing; }
             bool IsSimulating() const { return _is_simulating; }
         private:
+            Ref<Scene> CreateStreamingRuntime(Ref<const SceneAssetDocument> document, bool create_render_resources, String *error,
+                                              const Scene *editing_source = nullptr);
+            void ActivatePlayScene(Ref<Scene> runtime_scene, Scene *source);
+            void StopStreaming();
             // Open scenes retain their editing instances and registered identities until ShutdownScenes; Play clones are not assets.
             Map<String, Ref<Scene>> _all_scene;
             Map<String, AssetResidencyPin> _scene_asset_pins;
@@ -315,6 +340,13 @@ namespace Ailu
             u16 _scene_index = 0u;
             Scene *_p_current = nullptr;
             Ref<Scene> _runtime_scene;
+            Scope<SceneStreamingSystem> _streaming;
+            Ref<const SceneAssetDocument> _streaming_document;
+            std::weak_ptr<SceneLifetimeReference> _streaming_lifetime;
+            std::weak_ptr<SceneLifetimeReference> _streaming_edit_source;
+            u64 _streaming_source_edit_revision = 0u;
+            u64 _streaming_source_structure_revision = 0u;
+            AssetResidencyPin _streaming_document_pin;
             Scene *_runtime_scene_src = nullptr;
             Vector<Ref<Scene>> _retired_runtime_scenes;
             Ref<Scene> _temporary_scene;

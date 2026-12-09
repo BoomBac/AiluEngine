@@ -164,7 +164,7 @@ Editor detects / coordinates
 → Engine asset system applies runtime update
 ```
 
-比让 ResourceMgr 直接依赖 Editor watcher 更清晰。
+比让 AssetSystem 直接依赖 Editor watcher 更清晰。
 
 ## Editor rendering
 
@@ -229,7 +229,7 @@ ImNodes and the Engine ImGui implementation sources are excluded. Runtime UI cli
 window when writing, uses UTF-8 at the Engine boundary and CF_UNICODETEXT in Windows.
 
 Native runtime text still requires the MSDF font atlas. `BuildPipeline/RuntimeSupportFiles.h` explicitly lists
-ResourceMgr's initialization files (font atlas, primitives, default material, LUT/noise/terrain inputs), independently
+AssetSystem's initialization files (font atlas, primitives, default material, LUT/noise/terrain inputs), independently
 of the project GUID closure. PackageBuilder stages and verifies them as runtime support, failing if a source is absent.
 This list is a compatibility contract for the current eager initialization, not a general copy of Engine/Res.
 
@@ -536,7 +536,7 @@ Editor-owned service shutdown 应早于其依赖的 Engine subsystem 完全销�
 - render callbacks；
 - plugin callback；
 - Scene pointer；
-- ResourceMgr callback。
+- AssetSystem callback。
 
 ## Future plugin system constraint
 
@@ -576,7 +576,7 @@ and Blender add-on protocol remain unchanged; this task is not a percentage of B
 
 
 Editor native icon controls sample `editor://Icons/B1Controls.alasset`, an offline raster atlas extracted from the B1
-reference SVGs by `Tools/BuildEditorIconAtlas.py`. ResourceMgr caches the texture and controls/data sources retain shared
+reference SVGs by `Tools/BuildEditorIconAtlas.py`. AssetSystem caches the texture and controls/data sources retain shared
 references for their own lifetimes; there is no static owning texture. Generated semantic indices and UV geometry are in
 `Common/EditorIconAtlasData.h`. Runtime rendering uses UIRenderer image UVs and state tint, with no SVG/browser dependency.
 Scene/asset thumbnails keep their actual preview textures. Tree item presentations may supply a transient icon UV and tint;
@@ -598,7 +598,7 @@ above `_editor_config._scene_path`, whereas launcher handoff uses the project's 
 
 The Window menu opens the reflected AssetDoctorWindow in the Editor module. It runs the explicit Python Asset Doctor CLI
 through EditorTaskService and reports progress through EditorProgressService. Its report reader dispatches a bounded immutable
-snapshot job through JobSystem; the worker captures plain shared state, never the panel or live Scene/ResourceMgr pointers.
+snapshot job through JobSystem; the worker captures plain shared state, never the panel or live Scene/AssetSystem pointers.
 Main-thread polling applies matching-project results. Cancel/close cancels the owned child and discards pending reader results;
 discarding a future does not terminate the bounded worker. The panel exposes read-only diagnostics, dependency navigation and
 safe local source reveal. Full live workspace project switching remains an unavailable host integration, not a new panel-owned

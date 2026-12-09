@@ -17,7 +17,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Plugin/PluginManager.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/Type.h"
 #include "Render/Camera.h"
 #include "Render/Material.h"
@@ -246,7 +246,7 @@ namespace Ailu
                 }
                 if (_stage_assets_mounted)
                 {
-                    ResourceMgr::Get().UnmountProject(
+                    AssetSystem::Get().UnmountProject(
                         _launcher_baseline._captured ? Path(_launcher_baseline._app_cache_path) : Path{});
                     _stage_assets_mounted = false;
                 }
@@ -393,7 +393,7 @@ namespace Ailu
             _editor_config._move_speed = _camera_controller->_base_camera_move_speed;
             _editor_config._controller_rot = _camera_controller->_rotation;
             const auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-            _editor_config._scene_path = scene != nullptr ? ResourceMgr::Get().GuidToAssetPath(scene->AssetGuid()) : String{};
+            _editor_config._scene_path = scene != nullptr ? AssetSystem::Get().GuidToAssetPath(scene->AssetGuid()) : String{};
 
             JsonArchive ar;
             const Type *type = EditorConfig::StaticType();
@@ -429,10 +429,10 @@ namespace Ailu
                 };
             for (const auto &path : texture_sys_path)
             {
-                ResourceMgr::Get().LoadSnapshot<Texture2D>(path, &color_tex_setting);
+                AssetSystem::Get().LoadSnapshot<Texture2D>(path, &color_tex_setting);
             }
-            ResourceMgr::Get().LoadSnapshot<Texture2D>("engine://Textures/T_Default_Material_Grid_N.alasset", &normal_tex_setting);
-            auto &resources = ResourceMgr::Get();
+            AssetSystem::Get().LoadSnapshot<Texture2D>("engine://Textures/T_Default_Material_Grid_N.alasset", &normal_tex_setting);
+            auto &resources = AssetSystem::Get();
             const auto billboard_shader = resources.LoadSnapshot<Shader>("engine://Shaders/hlsl/billboard.alasset");
             if (!billboard_shader)
             {
@@ -453,7 +453,7 @@ namespace Ailu
             billboards._light_probe = create_billboard("LightProbeBillboard", "light_probe");
             _pipeline->GetRenderer()->SetBillboardMaterials(std::move(billboards));
             Material::s_checker =
-                    ResourceMgr::Get().LoadSnapshot<Material>("engine://Materials/M_Default.alasset");
+                    AssetSystem::Get().LoadSnapshot<Material>("engine://Materials/M_Default.alasset");
         }
 
         void EditorApp::WatchEditorThemeFiles()
@@ -487,14 +487,14 @@ namespace Ailu
             _file_change_dispatcher.AddPostDispatchHandler([this](const FileChangeEvent &event)
                                                            { _on_file_changed_delegate.Invoke(fs::path(event._path)); });
 
-            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineShaderPath);
-            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineTexturePath);
-            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineScriptPath);
-            _file_watch_service.AddDirectory(ResourceMgr::ProjectRootPath() / "Assets");
+            _file_watch_service.AddDirectory(AssetSystem::EngineResRootPath() / EnginePath::kEngineShaderPath);
+            _file_watch_service.AddDirectory(AssetSystem::EngineResRootPath() / EnginePath::kEngineTexturePath);
+            _file_watch_service.AddDirectory(AssetSystem::EngineResRootPath() / EnginePath::kEngineScriptPath);
+            _file_watch_service.AddDirectory(AssetSystem::ProjectRootPath() / "Assets");
             _file_watch_service.AddDirectory(s_editor_root_path + L"/Res/UI/");
             _file_watch_service.AddFile(Application::GetEngineConfigPath());
             _file_watch_service.Snapshot();
-            ResourceMgr::SetFileWatchService(&_file_watch_service);
+            AssetSystem::SetFileWatchService(&_file_watch_service);
 
             _is_resource_reload_configured = true;
         }

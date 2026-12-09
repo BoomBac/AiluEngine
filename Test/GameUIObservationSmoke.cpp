@@ -7,7 +7,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Gameplay/GameplayRunSession.h"
 #include "Input/InputSystem.h"
@@ -121,7 +121,7 @@ namespace
                         {"height", AutomationValue(static_cast<u32>(pixels.y))}, {"scale_mode", AutomationValue(mode)},
                         {"dpi", AutomationValue(dpi)}, {"match", AutomationValue(0.5)}};
                     Ref<UI::Widget> preview;
-                    Check(AutomationUIService::PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid), profile, preview, true)._success,
+                    Check(AutomationUIService::PreparePreview(*AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot(), profile, preview, true)._success,
                           "resolution/scaler/DPI profile creates an isolated native layout");
                     const auto layout = UI::InspectWidgetLayout(*preview, pixels, 128u);
                     const String scale_mode(mode);
@@ -164,15 +164,15 @@ namespace
     }
     void CheckPreview(EditorAutomationService &automation, const AssetRecord &asset)
     {
-        const String before = SerializeWidgetAuthoringBody(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid));
+        const String before = SerializeWidgetAuthoringBody(*AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot());
         CheckProfileMatrix(automation, asset);
-        const u64 revision = ResourceMgr::Get().Authoring().EditState(asset._guid)._revision, history = EditorCommandManager::Get().UndoCount();
+        const u64 revision = AssetSystem::Get().Authoring().EditState(asset._guid)._revision, history = EditorCommandManager::Get().UndoCount();
         const auto body = AutomationValue(AutomationObject{{"width", AutomationValue(800u)}, {"height", AutomationValue(600u)},
             {"scale_mode", AutomationValue("letterbox")}});
         auto validated = Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset._guid.ToString())},
             {"profiles", AutomationValue(AutomationArray{body})}});
         Check(validated._success && validated._data.AsObject().at("valid").AsBool(), "actual isolated CPU preview layout validates");
-        Check(before == SerializeWidgetAuthoringBody(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid)) && ResourceMgr::Get().Authoring().EditState(asset._guid)._revision == revision &&
+        Check(before == SerializeWidgetAuthoringBody(*AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot()) && AssetSystem::Get().Authoring().EditState(asset._guid)._revision == revision &&
             EditorCommandManager::Get().UndoCount() == history, "preview preserves source tree/revision/history");
         for (const AutomationObject invalid : {
             AutomationObject{{"width", AutomationValue(0u)}, {"height", AutomationValue(600u)}},
@@ -184,14 +184,14 @@ namespace
             AutomationObject{{"width", AutomationValue(800u)}, {"height", AutomationValue(600u)}, {"extra", AutomationValue(true)}}})
         {
             Ref<UI::Widget> rejected;
-            Check(!AutomationUIService::PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid), invalid, rejected, true)._success && rejected == nullptr,
+            Check(!AutomationUIService::PreparePreview(*AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot(), invalid, rejected, true)._success && rejected == nullptr,
                   "invalid/capacity profile fails without publishing a partial clone");
         }
         AutomationArray excessive_profiles(17u, body);
         Check(!Invoke(automation, "ui.validate_layout", {{"asset_guid", AutomationValue(asset._guid.ToString())},
             {"profiles", AutomationValue(excessive_profiles)}})._success, "layout profile count rejects above its bounded capacity");
         Ref<UI::Widget> preview;
-        Check(AutomationUIService::PreparePreview(*ResourceMgr::Get().GetRef<WidgetAsset>(asset._guid), body.AsObject(), preview, true)._success,
+        Check(AutomationUIService::PreparePreview(*AssetSystem::Get().GetHandle<WidgetAsset>(asset._guid).ResolveMutableSnapshot(), body.AsObject(), preview, true)._success,
               "native preview owns a separate real Widget clone");
         auto first = UI::InspectWidgetLayout(*preview, {800.0f, 600.0f}, 128u);
         Check(first._layout._ready && first._available && !first._has_window_mapping && !first._input_enabled,
@@ -349,7 +349,7 @@ function Probe:on_fixed_update(dt)
 end
 return Probe
 )LUA";
-        const auto script_asset = ResourceMgr::Get().Authoring().CreateAndSave("project://Scripts/IdentityStepProbe.lua.alasset",
+        const auto script_asset = AssetSystem::Get().Authoring().CreateAndSave("project://Scripts/IdentityStepProbe.lua.alasset",
             MakeRef<ScriptAsset>(source_path.string()));
         Check(script_asset._success, "runtime probe publishes its registered Script snapshot through the normal owner path");
         const Guid script_guid = script_asset._guid;
@@ -465,7 +465,7 @@ int main(int argc, char **argv)
     String failure;
     try
     {
-        auto &resources = ResourceMgr::Get();
+        auto &resources = AssetSystem::Get();
         auto authored = MakeHud();
         const auto created = resources.Authoring().CreateAndSave("project://UI/Observation.alasset", authored);
         Check(created._success, "normal Widget fixture authoring");

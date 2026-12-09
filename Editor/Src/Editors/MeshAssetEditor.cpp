@@ -3,7 +3,7 @@
 #include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Interface/IParser.h"
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Render/Mesh.h"
@@ -128,7 +128,7 @@ namespace Ailu::Editor
         if (_mesh == nullptr)
             return false;
         const auto *setting = dynamic_cast<const MeshImportSetting *>(
-            ResourceMgr::Get().Authoring().GetImportSetting(GetAssetRecord().value()._uri));
+            AssetSystem::Get().Authoring().GetImportSetting(GetAssetRecord().value()._uri));
         SetEditorImportSetting(setting != nullptr ? *setting : MeshImportSetting::Default());
         _preview.SetMesh(_mesh);
         _preview.SetShowGrid(_show_grid);
@@ -215,7 +215,7 @@ namespace Ailu::Editor
             return;
         if (IsDirty() && !Save())
             return;
-        ResourceMgr::Get().ReimportAsset(GetAssetGuid());
+        AssetSystem::Get().Authoring().Reimport(GetAssetGuid());
     }
 
     void MeshAssetEditor::FocusPreview()

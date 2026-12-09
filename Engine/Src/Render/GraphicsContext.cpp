@@ -144,9 +144,53 @@ namespace Ailu::Render
         {
             if (!Application::IsMainThread())
                 throw std::logic_error("Ordered immediate recording requires the application main thread");
-            app->WaitForPendingRenderFrame();
         }
         _cmd_worker->FlushPending();
+    }
+
+    void GraphicsContext::BeginSubmissionFrame(u64 frame_id)
+    {
+        _cmd_worker->BeginFrame(frame_id);
+    }
+
+    void GraphicsContext::SealSubmissionFrame()
+    {
+        _cmd_worker->SealFrame();
+    }
+
+    void GraphicsContext::WaitForSubmissionFrame()
+    {
+        _cmd_worker->WaitForFrame();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameOpen() const
+    {
+        return _cmd_worker && _cmd_worker->IsFrameOpen();
+    }
+
+    bool GraphicsContext::HasSubmissionFrameProtocol() const
+    {
+        return _cmd_worker && _cmd_worker->HasFrameProtocol();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameSealed() const
+    {
+        return _cmd_worker && _cmd_worker->IsFrameSealed();
+    }
+
+    bool GraphicsContext::IsSubmissionFrameWaitingForSeal() const
+    {
+        return _cmd_worker && _cmd_worker->IsWaitingForSeal();
+    }
+
+    GraphicsContext::ScopedSubmissionPause::ScopedSubmissionPause(GraphicsContext &context) : _context(context)
+    {
+        _context._cmd_worker->Pause();
+    }
+
+    GraphicsContext::ScopedSubmissionPause::~ScopedSubmissionPause()
+    {
+        _context._cmd_worker->Resume();
     }
 
     void GraphicsContext::ProcessPendingShaderUpdates()
@@ -154,14 +198,14 @@ namespace Ailu::Render
         if (!_cmd_worker->HasPendingShaderUpdates() && !GraphicsPipelineStateMgr::Get().HasPendingShaderCompiles())
             return;
         // Reload can modify authoring materials; jobs joined on the backend is insufficient while Main advances logic.
-        FlushPendingCommands();
+        auto pause = PauseSubmission();
         _cmd_worker->ProcessPendingShaderUpdates();
         GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
     }
 
     void GraphicsContext::RunWorkerSyncIfSingleThread()
     {
-        if (!IsWorkerMultiThreadRendering())
+        if (!IsWorkerMultiThreadRendering() && !_cmd_worker->HasExplicitFrame())
             _cmd_worker->RunSync();
     }
 

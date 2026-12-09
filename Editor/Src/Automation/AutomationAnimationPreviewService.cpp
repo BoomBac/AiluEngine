@@ -7,7 +7,7 @@
 #include "Assets/AssetRegistry.h"
 #include "BuildPipeline/RuntimeSuite.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Project/ProjectManager.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Camera.h"
@@ -201,7 +201,7 @@ namespace Ailu::Editor
                         return dependency._object;
                 }
                 Require(_dependencies.size() < kMaxDependencies, "preview_limit", "Preview dependency limit exceeded.");
-                auto &resources = ResourceMgr::Get();
+                auto &resources = AssetSystem::Get();
                 const auto asset = resources.Database().Find(guid);
                 auto binding = resources.BindAssetReference(guid);
                 const auto snapshot = binding._handle.ResolveMutableSnapshot();
@@ -221,9 +221,9 @@ namespace Ailu::Editor
                     return false;
                 for (const auto &dependency : _dependencies)
                 {
-                    auto &resources = ResourceMgr::Get();
+                    auto &resources = AssetSystem::Get();
                     const auto asset = resources.Database().Find(dependency._guid);
-                    const auto handle = resources.GetAssetHandle<Object>(dependency._guid);
+                    const auto handle = resources.GetHandle<Object>(dependency._guid);
                     const auto edit = resources.Authoring().EditState(dependency._guid);
                     if (!asset || !dependency._pin.IsActive() || edit._revision != dependency._edit_revision ||
                         edit.IsDirty() != dependency._dirty || handle.GetRevision() != dependency._published_revision ||

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Render/PickPass.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Application.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -32,7 +32,7 @@ namespace Ailu::Editor
                                     "Shaders/hlsl/sprite_pick_buffer.alasset", "Shaders/hlsl/sprite_select_buffer.alasset",
                                     "Shaders/hlsl/editor_outline.alasset"})
             {
-                auto shader = ResourceMgr::Get().LoadSnapshot<Render::Shader>(path);
+                auto shader = AssetSystem::Get().LoadSnapshot<Render::Shader>(path);
                 if (!shader)
                     return;
                 _pick_shaders.push_back(std::move(shader));

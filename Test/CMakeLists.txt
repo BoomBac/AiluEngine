@@ -2037,6 +2037,22 @@ get_target_property(vfx_authoring_sources VfxAuthoringSmoke SOURCES)
 list(FILTER vfx_authoring_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
 target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
 
+# CPU-only coverage for asset diagnostics queries and caller-owned load request cleanup.
+add_executable(AssetDiagnosticsAutomationSmoke EXCLUDE_FROM_ALL AssetDiagnosticsAutomationSmoke.cpp ${vfx_authoring_sources})
+ailu_configure_test_target(AssetDiagnosticsAutomationSmoke)
+add_custom_command(TARGET AssetDiagnosticsAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetDiagnosticsAutomationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetDiagnosticsAutomationSmoke)
+
+# Per-asset load metrics use the real AnimationClip DDC in an isolated non-CPU-only service without creating a graphics device.
+add_executable(AssetLoadMetricsSmoke EXCLUDE_FROM_ALL AssetLoadMetricsSmoke.cpp)
+ailu_configure_test_target(AssetLoadMetricsSmoke)
+add_custom_command(TARGET AssetLoadMetricsSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetLoadMetricsSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetLoadMetricsSmoke)
+
 # S2 M1 authoring acceptance: explicit fresh manifest.tests directories are required.
 add_executable(AnimationAuthoringSmoke EXCLUDE_FROM_ALL AnimationAuthoringSmoke.cpp)
 add_executable(AnimationAutomationSmoke EXCLUDE_FROM_ALL AnimationAutomationSmoke.cpp ${vfx_authoring_sources})
@@ -2265,6 +2281,15 @@ add_custom_command(TARGET SceneAssetSeparationSmoke POST_BUILD
 add_dependencies(ailu_test_targets SceneAssetSeparationSmoke)
 add_custom_target(asset_system_m5_acceptance_targets DEPENDS asset_system_m4_acceptance_targets SceneAssetSeparationSmoke
     Physics3DSerializationSmoke Physics3DSceneSmoke Physics3DRetirementSmoke VfxSceneSmoke GameUIRuntimeSmoke)
+
+# M7 CPU-only streaming document policy and bounds validation.
+add_executable(SceneStreamingSmoke EXCLUDE_FROM_ALL SceneStreamingSmoke.cpp)
+ailu_configure_test_target(SceneStreamingSmoke)
+add_custom_command(TARGET SceneStreamingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SceneStreamingSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets SceneStreamingSmoke)
+add_custom_target(asset_system_m7_acceptance_targets DEPENDS asset_system_m5_acceptance_targets SceneStreamingSmoke)
 
 # Combined Asset/AI gameplay integration compilation. Native acceptance remains explicit in isolated task fixtures.
 add_custom_target(asset_gameplay_integration_targets DEPENDS Editor Player asset_system_m5_acceptance_targets AiluBuild PsoRecipeCacheSmoke

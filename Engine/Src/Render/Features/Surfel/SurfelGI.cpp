@@ -6,7 +6,7 @@
 
 #include "Render/Features/Surfel/SurfelGI.h"
 
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Math/MatrixMath.h"
@@ -59,10 +59,10 @@ namespace Ailu::Render
     {
         _reference_completion_owner = MakeRef<ReferenceCompletionOwner>();
         _reference_completion_owner->_feature = this;
-        _debug_disk_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_debug_disk.alasset");
-        _coverage_debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_coverage_debug.alasset");
-        _tile_grid_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_tile_grid.alasset");
-        _debug_coverage_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
+        _debug_disk_shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/surfel_debug_disk.alasset");
+        _coverage_debug_shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/surfel_coverage_debug.alasset");
+        _tile_grid_shader = AssetSystem::Get().Load<Shader>("Shaders/hlsl/surfel_tile_grid.alasset");
+        _debug_coverage_shader = AssetSystem::Get().Load<ComputeShader>(
             "Shaders/hlsl/Compute/surfel_debug_coverage.alasset");
         const auto debug_coverage_shader_snapshot = _debug_coverage_shader.Get();
         if (_debug_coverage_shader != nullptr)
@@ -460,6 +460,9 @@ namespace Ailu::Render
         }
         if (!_reference_job.IsReady())
             return;
+        std::optional<GraphicsContext::ScopedSubmissionPause> submission_pause;
+        if (g_pGfxContext != nullptr)
+            submission_pause.emplace(*g_pGfxContext);
         if (auto *app = Application::Instance())
             app->WaitForPendingRenderFrame();
         LightTransport::SurfelReferenceFillResult candidate;

@@ -8,7 +8,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Input/InputActionAsset.h"
 #include "Objects/JsonArchive.h"
@@ -85,7 +85,7 @@ namespace
 
     void RegisterMetadata(const char *guid, const Type *type, const char *uri)
     {
-        const auto result = ResourceMgr::Get().Authoring().RegisterDocument(uri, type);
+        const auto result = AssetSystem::Get().Authoring().RegisterDocument(uri, type);
         Require(result._success && result._guid == Guid(guid), String("register typed metadata through resource API: ") + uri);
     }
 
@@ -227,15 +227,15 @@ int wmain(int argc, wchar_t **argv)
         fixture._project = root / "project";
         for (const char *directory : {"Assets/Scripts", "Assets/Widgets", "Assets/Textures", "Assets/Input", "Library"})
             fs::create_directories(fixture._project / directory);
-        ResourceMgr::Init();
-        ResourceMgrInitConfig config;
+        AssetSystem::Init();
+        AssetSystemInitConfig config;
         config._engine_root = root / "EngineRes";
         config._project_root = fixture._project;
         config._project_asset_root = fixture._project / "Assets";
         config._project_library_root = fixture._project / "Library";
         config._project_database_path = config._project_library_root / "AssetDatabase.json";
         config._mount_project = true; config._mount_editor = false; config._cpu_only = true;
-        Require(ResourceMgr::Get().Initialize(config) == 0, "CPU-only resource registry initialized");
+        Require(AssetSystem::Get().Initialize(config) == 0, "CPU-only resource registry initialized");
         fixture._scene._header = {kSerializedAssetDocumentVersion, kScene, SceneManagement::Scene::StaticType()->FullName(), "Main", {}};
         fixture._scene._game_ui_asset_guid = kHud;
         SceneEntityDocument entity;
@@ -282,7 +282,7 @@ int wmain(int argc, wchar_t **argv)
         RegisterMetadata(kTexture, Render::Texture2D::StaticType(), "project://Textures/Hud.alasset");
         RegisterMetadata(kScene, SceneAssetDocument::StaticType(), "project://Scenes/Main.almap");
         RegisterMetadata(kScript, ScriptAsset::StaticType(), "project://Scripts/Controller.alasset");
-        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "project index persisted only by the resource API");
+        Require(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "project index persisted only by the resource API");
         WriteProfiles(fixture._project, "strict");
         const auto normal_first = fixture.Collect("normal", "first");
         const auto normal_second = fixture.Collect("normal", "second");
@@ -390,7 +390,7 @@ int wmain(int argc, wchar_t **argv)
         mesh._embedded_materials.push_back(material);
         SaveDocument(fixture._project / "Assets/Textures/Embedded.alasset", mesh);
         RegisterMetadata(kMeshOwner, Render::Mesh::StaticType(), "project://Textures/Embedded.alasset");
-        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "embedded owner metadata persisted through resource API");
+        Require(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "embedded owner metadata persisted through resource API");
         WriteProfiles(fixture._project, "strict");
         fixture.WriteSource("local script = {}\nscript.material = Material('" + String(kMeshOwner) + ":EmbeddedMaterial:source:123')\nreturn script\n");
         const auto derived = fixture.Collect("typed-derived-material");
@@ -406,7 +406,7 @@ int wmain(int argc, wchar_t **argv)
         skeleton_mesh._header = {kSerializedAssetDocumentVersion, kSkeletonMesh, Render::SkeletonMesh::StaticType()->FullName(), "Skinned", {}};
         SaveDocument(fixture._project / "Assets/Textures/Skinned.alasset", skeleton_mesh);
         RegisterMetadata(kSkeletonMesh, Render::SkeletonMesh::StaticType(), "project://Textures/Skinned.alasset");
-        Require(ResourceMgr::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "derived mesh metadata persisted through resource API");
+        Require(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "derived mesh metadata persisted through resource API");
         fixture.WriteSource("local script = {}\nscript.model = Mesh('project://Textures/Skinned.alasset')\nreturn script\n");
         const auto mesh_base = fixture.Collect("mesh-declaration-accepts-skeleton-mesh");
         const auto skinned_node = std::find_if(mesh_base._nodes.begin(), mesh_base._nodes.end(), [kSkeletonMesh](const auto &node)
@@ -448,9 +448,9 @@ int wmain(int argc, wchar_t **argv)
         failure = error.what();
         std::cerr << failure << '\n';
     }
-    if (ResourceMgr::TryGet())
+    if (AssetSystem::TryGet())
     {
-        ResourceMgr::Get().BeginShutdown(); ResourceMgr::Get().Drain(); ResourceMgr::Get().ReleaseRuntimeResources(); ResourceMgr::Shutdown();
+        AssetSystem::Get().BeginShutdown(); AssetSystem::Get().Drain(); AssetSystem::Get().ReleaseRuntimeResources(); AssetSystem::Shutdown();
     }
     Core::ThreadPool::Shutdown();
     JobSystem::Shutdown(); TimeMgr::Shutdown(); LogMgr::Shutdown();

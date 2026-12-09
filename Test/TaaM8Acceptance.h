@@ -1,3 +1,4 @@
+#include "AssetSystemTestAccess.h"
 #pragma once
 
 #include "Render/Features/DDGI.h"
@@ -308,7 +309,7 @@ private:
         texture->SetPixelData(pixels.data(), 0u, 0u);
         texture->ApplySync();
         const auto texture_guid = Guid::Generate();
-        auto &assets = ResourceMgr::Get().GetMutableAssetRegistry();
+        auto &assets = Ailu::AssetSystemTestAccess::Registry(AssetSystem::Get());
         _failed |= !assets.Publish(assets.GetOrCreateHandle<Texture2D>(texture_guid), texture, {});
         auto sprite = MakeRef<Sprite>("M8Sprite");
         sprite->_texture.SetGuid(texture_guid);

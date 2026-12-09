@@ -1,7 +1,7 @@
 #include "Graph/GraphEditorWindow.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Dock/DockManager.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Graph/GraphCanvas.h"
 #include "Graph/GraphNodeRegistry.h"
 #include "Objects/JsonArchive.h"

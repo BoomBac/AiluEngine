@@ -1,7 +1,7 @@
 #include "UI/ObjectAssetDropdown.h"
 
 #include "Assets/AssetDatabase.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Objects/Type.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Texture.h"
@@ -47,7 +47,7 @@ namespace Ailu
                 case EDragType::kPhysicsAsset:
                 case EDragType::kBlueprint:
                 {
-                    const auto record = ResourceMgr::Get().Database().Find(payload._asset_guid);
+                    const auto record = AssetSystem::Get().Database().Find(payload._asset_guid);
                     return record && IsTypeCompatible(_object_type, record->_type);
                 }
                 default:
@@ -56,7 +56,7 @@ namespace Ailu
             };
             drop_handler._on_drop = [this](const DragPayload &payload, f32, f32)
             {
-                const auto record = ResourceMgr::Get().Database().Find(payload._asset_guid);
+                const auto record = AssetSystem::Get().Database().Find(payload._asset_guid);
                 if (!record || !IsTypeCompatible(_object_type, record->_type))
                 {
                     return;
@@ -118,7 +118,7 @@ namespace Ailu
             {
                 return nullptr;
             }
-            return ResourceMgr::Get().GetRef<Object>(_entries[index]._guid);
+            return AssetSystem::Get().GetHandle<Object>(_entries[index]._guid).ResolveMutableSnapshot();
         }
 
         void ObjectAssetDropdown::RefreshItems()
@@ -130,7 +130,7 @@ namespace Ailu
 
             AssetQuery query;
             query._type = _object_type;
-            for (const AssetRecord &record : ResourceMgr::Get().Database().Query(query))
+            for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
             {
                 Entry entry;
                 entry._record = record;
@@ -202,7 +202,7 @@ namespace Ailu
                 _selected_guid = entry._guid;
                 return;
             }
-            const Ref<Object> object = ResourceMgr::Get().LoadSnapshot<Object>(entry._guid);
+            const Ref<Object> object = AssetSystem::Get().LoadSnapshot<Object>(entry._guid);
             _selected_guid = entry._guid;
             if (notify)
             {
@@ -334,7 +334,7 @@ namespace Ailu
 
         Ref<Render::Texture> ObjectAssetDropdown::GetPreviewTexture(Entry &entry) const
         {
-            const Ref<Object> object = ResourceMgr::Get().GetRef<Object>(entry._guid);
+            const Ref<Object> object = AssetSystem::Get().GetHandle<Object>(entry._guid).ResolveMutableSnapshot();
             if (auto *sprite = dynamic_cast<Render::Sprite *>(object.get()); sprite != nullptr)
             {
                 return sprite->Texture();

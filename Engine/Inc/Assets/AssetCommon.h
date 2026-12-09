@@ -51,6 +51,15 @@ namespace Ailu
         EAssetDependencyType _type = EAssetDependencyType::kRuntime;
     };
 
+    // Transient source metadata for one field occurrence; never part of the persisted AssetDependency schema.
+    struct AssetDependencyOrigin
+    {
+        Guid _guid = Guid::EmptyGuid();
+        String _uri;
+        EAssetDependencyType _type = EAssetDependencyType::kRuntime;
+        String _field;
+    };
+
     enum class EAssetDependencyState : u8
     {
         kUnknown,
@@ -58,10 +67,17 @@ namespace Ailu
         kComplete
     };
 
+    enum class EAssetArtifactLookupResult : u8
+    {
+        kNotAttempted,
+        kHit,
+        kMiss
+    };
+
     using AssetPath = String;
 
     class Object;
-    class ResourceMgr;
+    class AssetSystem;
     class AssetStorage;
     class AssetDatabase;
     class AssetRegistry;
@@ -89,10 +105,12 @@ namespace Ailu
         String _source_reference;
         AssetArtifactKey _artifact_key;
         Vector<AssetDependency> _dependencies;
+        Vector<AssetDependencyOrigin> _dependency_origins;
         EAssetDependencyState _dependency_state = EAssetDependencyState::kUnknown;
         Vector<SubAssetLoadResult> _sub_assets;
         Ref<const ImportSetting> _import_setting;
         String _error;
+        EAssetArtifactLookupResult _artifact_lookup = EAssetArtifactLookupResult::kNotAttempted;
         explicit operator bool() const { return _object != nullptr && _error.empty(); }
     };
 
@@ -120,6 +138,7 @@ namespace Ailu
         u64 _worker_thread_id = 0u;
         u64 _prepared_payload_bytes = 0u;
         String _payload_kind = "document";
+        EAssetArtifactLookupResult _artifact_lookup = EAssetArtifactLookupResult::kNotAttempted;
     };
 
     struct AssetDependencySnapshot
@@ -132,7 +151,7 @@ namespace Ailu
     {
         const AssetRecord *_record = nullptr;
         const AssetStorage *_storage = nullptr;
-        ResourceMgr *_resource_mgr = nullptr;
+        AssetSystem *_resource_mgr = nullptr;
         Ref<const AssetPreparedData> _prepared;
         std::span<const AssetDependencySnapshot> _dependencies;
         template<typename T> Ref<T> ResolveDependency(const Guid &guid) const

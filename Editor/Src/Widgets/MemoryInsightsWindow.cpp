@@ -7,6 +7,7 @@
 #include "UI/UIRenderer.h"
 #include "Widgets/MemoryInsightsCpu.h"
 #include "Widgets/MemoryInsightsGpu.h"
+#include "Widgets/MemoryInsightsAssets.h"
 #include "Widgets/MemoryInsightsSnapshots.h"
 #include <algorithm>
 #include <array>
@@ -232,6 +233,7 @@ namespace Ailu::Editor
         Ref<u8> _lifetime = MakeRef<u8>(0u);
         Scope<MemoryInsightsCpuPanel> _cpu;
         Scope<MemoryInsightsGpuPanel> _gpu;
+        Scope<MemoryInsightsAssetsPanel> _assets;
         Scope<MemoryInsightsSnapshotsPanel> _snapshots;
         InsightsBreakdown _cpu_breakdown, _gpu_breakdown;
         InsightsTagBreakdown _cpu_tag_breakdown;
@@ -242,8 +244,8 @@ namespace Ailu::Editor
         Text *_status = nullptr, *_coverage = nullptr, *_owner_coverage = nullptr;
         std::array<Text *, 4> _values{}, _details{};
         std::array<InsightsBudgetMeter *, 4> _meters{};
-        std::array<Button *, 4> _tabs{};
-        std::array<Border *, 4> _hosts{};
+        std::array<Button *, 5> _tabs{};
+        std::array<Border *, 5> _hosts{};
         EngineMemoryStatsSnapshot _stats;
         std::array<u64, 6> _gpu_types{};
         f64 _gpu_time = -1.0;
@@ -255,6 +257,7 @@ namespace Ailu::Editor
         {
             _cpu = MakeScope<MemoryInsightsCpuPanel>();
             _gpu = MakeScope<MemoryInsightsGpuPanel>();
+            _assets = MakeScope<MemoryInsightsAssetsPanel>();
             _snapshots = MakeScope<MemoryInsightsSnapshotsPanel>();
             Build();
         }
@@ -307,7 +310,7 @@ namespace Ailu::Editor
                                    [this]()
                                    {
                                        _snapshots->Capture();
-                                       SelectTab(3);
+                                       SelectTab(4);
                                    });
             capture->SetStyleId("Primary");
             _status = tools->AddChild<Text>();
@@ -319,9 +322,11 @@ namespace Ailu::Editor
             tabs_scroll->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFixed).Size({0, 34});
             auto *tabs = tabs_scroll->AddChild<HorizontalBox>();
             tabs->SetPadding(Padding(8, 4, 8, 4));
-            const char *labels[] = {"Overview", "CPU Memory", "GPU Memory", "Snapshots"};
-            const char *names[] = {"MemoryInsights.OverviewTab", "MemoryInsights.CpuTab", "MemoryInsights.GpuTab", "MemoryInsights.SnapshotsTab"};
-            for (i32 i = 0; i < 4; ++i) _tabs[i] = Action(tabs, names[i], labels[i], 132, [this, i]() { SelectTab(i); });
+            const char *labels[] = {"Overview", "CPU Memory", "GPU Memory", "Assets", "Snapshots"};
+            const char *names[] = {"MemoryInsights.OverviewTab", "MemoryInsights.CpuTab", "MemoryInsights.GpuTab", "MemoryInsights.AssetsTab",
+                                   "MemoryInsights.SnapshotsTab"};
+            for (i32 i = 0; i < 5; ++i)
+                _tabs[i] = Action(tabs, names[i], labels[i], 132, [this, i]() { SelectTab(i); });
             auto *host = root->AddChild<VerticalBox>();
             host->Name("MemoryInsights.Content");
             host->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
@@ -331,7 +336,9 @@ namespace Ailu::Editor
             host->AddChild(_cpu->Root());
             _hosts[2] = _gpu->Root().get();
             host->AddChild(_gpu->Root());
-            _hosts[3] = _snapshots->Root().get();
+            _hosts[3] = _assets->Root().get();
+            host->AddChild(_assets->Root());
+            _hosts[4] = _snapshots->Root().get();
             host->AddChild(_snapshots->Root());
             for (auto *entry: _hosts) entry->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
             BuildOverview();
@@ -341,11 +348,13 @@ namespace Ailu::Editor
         void SelectTab(i32 tab)
         {
             _tab = tab;
-            for (i32 i = 0; i < 4; ++i)
+            for (i32 i = 0; i < 5; ++i)
             {
                 _hosts[i]->SetVisibility(i == tab ? EVisibility::kVisible : EVisibility::kCollapsed);
                 _tabs[i]->SetStyleId(i == tab ? "Primary" : "Default");
             }
+            if (tab == 3)
+                _assets->Refresh();
             if (!_paused && _rate != 3) _force = true;
         }
 
@@ -576,6 +585,7 @@ namespace Ailu::Editor
         DockWindow::Update(dt);
         if (_content_widget->_visibility != EVisibility::kVisible) return;
         _impl->_elapsed += dt;
+        _impl->_assets->Update();
         const f32 intervals[] = {1.0f, 0.5f, 0.2f};
         if (_impl->_force || (!_impl->_paused && _impl->_rate != 3 && _impl->_elapsed >= intervals[_impl->_rate]))
         {

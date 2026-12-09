@@ -1,7 +1,7 @@
 #include "Automation/AutomationTransaction.h"
 
 #include "Assets/AssetDatabase.h"
-#include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Automation/AutomationSceneCommands.h"
 #include "Automation/AutomationPhysicsService.h"
 #include "Scene/Scene.h"
@@ -287,10 +287,10 @@ namespace Ailu
             _scene_lifetime = scene->LifetimeReference();
             _scene_guid = scene->AssetGuid();
             const u64 start_edit = scene->EditRevision();
-            auto *const start_resources = ResourceMgr::TryGet();
+            auto *const start_resources = AssetSystem::TryGet();
             const auto start_asset = start_resources != nullptr ? start_resources->Database().Find(scene->AssetGuid()) : std::optional<AssetRecord>{};
             const auto start_asset_state = start_asset ? start_resources->Authoring().EditState(start_asset->_guid) : AssetEditState{};
-            const auto start_handle = start_asset ? start_resources->GetAssetHandle<Object>(start_asset->_guid) : AssetHandle<Object>{};
+            const auto start_handle = start_asset ? start_resources->GetHandle<Object>(start_asset->_guid) : AssetHandle<Object>{};
             const auto start_snapshot = start_handle.Resolve();
             const auto start_snapshot_revision = start_handle.GetRevision();
             const bool start_unsaved_edits = scene->HasUnsavedEdits();
@@ -299,9 +299,9 @@ namespace Ailu
                 auto result = UndoPending(context, std::move(cause), true);
                 if (result._details.at("state_restored").AsBool())
                 {
-                    auto *const resources = ResourceMgr::TryGet();
+                    auto *const resources = AssetSystem::TryGet();
                     const auto asset = resources != nullptr ? resources->Database().Find(scene->AssetGuid()) : std::optional<AssetRecord>{};
-                    const auto handle = asset ? resources->GetAssetHandle<Object>(asset->_guid) : AssetHandle<Object>{};
+                    const auto handle = asset ? resources->GetHandle<Object>(asset->_guid) : AssetHandle<Object>{};
                     const bool same_asset = start_asset.has_value() == asset.has_value() && (!asset ||
                         (asset->_guid == start_asset->_guid && asset->_uri == start_asset->_uri && asset->_type == start_asset->_type &&
                          asset->_domain == start_asset->_domain && start_handle.IsValid() && handle._index == start_handle._index &&

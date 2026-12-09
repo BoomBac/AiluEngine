@@ -13,7 +13,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Runtime lifecycle | `runtime-lifecycle.md` | `Application`, `EngineRuntime` |
 | Object instance identity | [object-identity.md](object-identity.md) | ObjectId, Object, ObjectRegister |
 | Object instance identity | [object-identity.md](object-identity.md) | ObjectId, Object, ObjectRegister |
-| Native SDK consumption | `native-sdk.md` | external consumer, ResourceMgr runtime resources, LayerStack, diagnostics |
+| Native SDK consumption | `native-sdk.md` | external consumer, AssetSystem runtime resources, LayerStack, diagnostics |
 | Product/build identity | `build-identity.md` | CMake component resources, `BuildIdentity`, project provenance |
 | Math library | `math-library.md` | `AiluMath`, `Engine/*/Framework/Math` |
 | Physics3D | `physics3d.md` | `Physics3DRuntime`, `Physics3DWorld`, `Physics3DSystem` |
@@ -21,7 +21,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Threading | `threading.md` | `JobSystem`, `ThreadPool`, Application render sync |
 | Memory allocation | [memory-allocation.md](memory-allocation.md) | HeapAllocator, Linear/Frame PMR resources, tagged shared ownership |
 | Scene / ECS | `scene-ecs.md` | `Engine/Inc/Scene`, ECS components/register |
-| Assets | `asset-system.md` | `ResourceMgr`, `AssetRegistry`, asset documents/artifacts |
+| Assets | `asset-system.md` | `AssetSystem`, `AssetRegistry`, asset documents/artifacts |
 | Content authoring | `content-authoring.md` | `AutomationContentService`, GameRecipe, script/sprite/prefab creation |
 | End-to-end game acceptance | `e2e-game-acceptance.md` | `E2EGameAcceptance`, `GameplayRunSession`, external fixtures (`AILU_E2E_FIXTURES`) |
 | Rendering | `rendering.md` | `RenderPipeline`, `Renderer`, `RenderPassContext` |
@@ -133,9 +133,9 @@ AGENTS.md
 
 这些是当前实现中需要知道的事实，不表示必须立即重构。
 
-### ResourceMgr is broad
+### AssetSystem is broad
 
-`ResourceMgr` 当前同时涉及：
+`AssetSystem` 当前同时涉及：
 
 - asset path/mount；
 - asset database；
@@ -147,7 +147,7 @@ AGENTS.md
 - async/sync resource tasks；
 - `AssetRegistry` facade。
 
-新增逻辑前应先判断它是否真的属于 `ResourceMgr`。
+新增逻辑前应先判断它是否真的属于 `AssetSystem`。
 
 ### Scene is broad
 
