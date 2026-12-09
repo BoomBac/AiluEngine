@@ -29,6 +29,7 @@ namespace Ailu
             u32 _version = 1u;
             EAutomationPermission _permission = EAutomationPermission::kReadOnly;
             EAutomationRunMode _run_mode = EAutomationRunMode::kAny;
+            bool _requires_frontend_upload = false;
             AutomationSchema _input_schema;
         };
 

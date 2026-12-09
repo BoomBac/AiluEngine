@@ -690,7 +690,7 @@ namespace Ailu
         const Vector<std::pair<String, String>> asset_factories = {
             {"Sprite", "sprite"}, {"Texture2D", "texture2d"}, {"Material", "material"}, {"Mesh", "mesh"},
             {"SkeletonMesh", "skeleton_mesh"}, {"AnimationClip", "animation_clip"}, {"AudioClip", "audio_clip"},
-            {"Script", "script"}, {"Prefab", "prefab"}, {"Widget", "widget"}, {"InputAction", "input_action"}};
+            {"Script", "script"}, {"Prefab", "prefab"}, {"Widget", "widget"}, {"InputAction", "input_action"}, {"VfxAsset", "vfx_asset"}};
         for (const auto &[global_name, factory_name] : asset_factories)
         {
             auto factory = [asset_type = global_name](sol::optional<String> reference)

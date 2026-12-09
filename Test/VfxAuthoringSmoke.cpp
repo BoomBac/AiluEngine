@@ -1,7 +1,15 @@
+#include "VfxMeshEditorSmoke.h"
+#include "VfxTrailEditorSmoke.h"
+#include "VfxParameterEditorSmoke.h"
+#include "VfxChildEditorSmoke.h"
+#include "VfxPackageSmoke.h"
+#include "VfxSeedContractSmoke.h"
+#include "VfxFileReloadSmoke.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Input/InputActionAsset.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/VfxAuthoring.h"
 #include "Assets/ScriptAsset.h"
 #include "Automation/AutomationAssetService.h"
 #include "Automation/AutomationCommand.h"
@@ -26,6 +34,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <unordered_set>
 
 using namespace Ailu;
 using namespace Ailu::Editor;
@@ -139,13 +148,29 @@ int main(int argc, char **argv)
     };
     try
     {
-        if (argc != 2) throw std::runtime_error("usage: VfxAuthoringSmoke <isolated-project-root>");
+        const bool package_only = argc == 5 && StringView(argv[2]) == "--package-only";
+        const bool children_only = argc == 3 && StringView(argv[2]) == "--children-only";
+        const bool seed_only = argc == 3 && StringView(argv[2]) == "--seed-contract-only";
+        const bool file_reload_only = argc == 3 && StringView(argv[2]) == "--file-reload-only";
+        const bool parameters_only = argc == 3 && StringView(argv[2]) == "--parameters-only";
+        const bool mesh_only = argc == 3 && StringView(argv[2]) == "--mesh-only";
+        const bool trail_only = argc == 3 && StringView(argv[2]) == "--trail-only";
+        if (argc != 2 && !mesh_only && !trail_only && !parameters_only && !children_only && !package_only && !seed_only && !file_reload_only)
+            throw std::runtime_error("usage: VfxAuthoringSmoke <fresh-project-root> "
+                                     "[--mesh-only|--trail-only|--parameters-only|--children-only|--seed-contract-only]"
+                                     " or --file-reload-only or --package-only <suite-dir> <engine-res>");
         const fs::path root = fs::absolute(argv[1]);
+        const fs::path package_suite = package_only ? fs::absolute(argv[3]) : fs::path{};
+        const fs::path package_resources = package_only ? fs::absolute(argv[4]) : fs::path{};
+        if (package_only)
+            Ailu::Tests::VfxPackageSmoke::CheckFreshRoot(root);
         const fs::path engine_root = root / "Engine";
         fs::create_directories(engine_root);
         std::ofstream(engine_root / "assetdb.alasset") << "{\"assets\":[]}";
         fs::create_directories(root / "project" / "Assets");
         fs::create_directories(root / "project" / "Library");
+        if (package_only)
+            fs::current_path(root);
         Allocator::Init();
         allocator_started = true;
         LogMgr::Init();
@@ -169,7 +194,7 @@ int main(int argc, char **argv)
         config._mount_editor = false;
         config._cpu_only = true;
         config._validate_builtin_roots = true;
-        Require(AssetSystem::Get().Initialize(config) == 0, "CPU-only ResourceMgr initialization failed");
+        Require(AssetSystem::Get().Initialize(config) == 0, "CPU-only AssetSystem initialization failed");
         SceneManagement::SceneMgr::Init();
         scene_started = true;
 
@@ -181,6 +206,73 @@ int main(int argc, char **argv)
         AutomationVfxService::Register(automation.Registry());
         const auto all = AutomationPermissionSet::All();
         const auto read_only = AutomationPermissionSet::ReadOnly();
+        if (package_only)
+        {
+            Ailu::Tests::VfxPackageSmoke::Run(root, package_suite, package_resources);
+            cleanup();
+            std::cout << "VfxPackageSmoke PASS CPU source-free; Player NOT_RUN\n";
+            return 0;
+        }
+        if (file_reload_only)
+        {
+            const auto checks = Ailu::Tests::VfxFileReloadSmoke::RunRegistry(automation, root);
+            std::ofstream(root / "VfxFileReloadSmoke-report.json", std::ios::binary)
+                << AutomationJson::Write(AutomationValue(AutomationObject{{"result", AutomationValue("PASS")},
+                    {"check_groups", AutomationValue(static_cast<u64>(checks.size()))}}));
+            cleanup();
+            std::cout << "VfxFileReloadSmoke PASS CPU dispatcher; actual Preview/input NOT_RUN\n";
+            return 0;
+        }
+        if (seed_only)
+        {
+            const auto checks = Ailu::Tests::VfxSeedContractSmoke::RunRegistry(automation, root);
+            std::ofstream(root / "VfxSeedContractSmoke-report.json", std::ios::binary)
+                << AutomationJson::Write(AutomationValue(AutomationObject{{"result", AutomationValue("PASS")},
+                    {"check_groups", AutomationValue(static_cast<u64>(checks.size()))}}));
+            cleanup();
+            std::cout << "VfxSeedContractSmoke PASS CPU shared-authoring; native UI input NOT_RUN\n";
+            return 0;
+        }
+        if (children_only)
+        {
+            const auto checks = Ailu::Tests::VfxChildEditorSmoke::RunRegistry(automation, root);
+            std::ofstream(root / "VfxChildAuthoringSmoke-report.json", std::ios::binary)
+                    << AutomationJson::Write(AutomationValue(AutomationObject{{"result", AutomationValue("PASS")},
+                            {"check_groups", AutomationValue(static_cast<u64>(checks.size()))}}));
+            cleanup();
+            std::cout << "VfxChildAuthoringSmoke PASS\n";
+            return 0;
+        }
+        if (parameters_only)
+        {
+            const auto checks = Ailu::Tests::VfxParameterEditorSmoke::RunRegistry(automation, root);
+            std::ofstream(root / "VfxParameterAuthoringSmoke-report.json", std::ios::binary)
+                    << AutomationJson::Write(AutomationValue(AutomationObject{{"result", AutomationValue("PASS")},
+                                                                              {"check_groups", AutomationValue(static_cast<u64>(checks.size()))}}));
+            cleanup();
+            std::cout << "VfxParameterAuthoringSmoke PASS\n";
+            return 0;
+        }
+        if (trail_only)
+        {
+            const auto checks = Ailu::Tests::VfxTrailEditorSmoke::RunRegistry(automation, root);
+            std::ofstream(root / "VfxTrailAuthoringSmoke-report.json", std::ios::binary)
+                    << AutomationJson::Write(AutomationValue(AutomationObject{{"result", AutomationValue("PASS")},
+                                                                              {"check_groups", AutomationValue(static_cast<u64>(checks.size()))}}));
+            cleanup();
+            std::cout << "VfxTrailAuthoringSmoke PASS\n";
+            return 0;
+        }
+        if (mesh_only)
+        {
+            const auto checks = Ailu::Tests::VfxMeshEditorSmoke::RunRegistry(automation, root);
+            std::ofstream(root / "VfxMeshAuthoringSmoke-report.json", std::ios::binary)
+                    << AutomationJson::Write(AutomationValue(AutomationObject{{"result", AutomationValue("PASS")},
+                                                                              {"check_groups", AutomationValue(static_cast<u64>(checks.size()))}}));
+            cleanup();
+            std::cout << "VfxMeshAuthoringSmoke PASS\n";
+            return 0;
+        }
         AutomationResult listed = Invoke(automation, "automation.list_methods", {}, read_only);
         Require(listed._success, "real automation.list_methods registry call failed");
         Require(automation.Registry().Contains("vfx.describe") && automation.Registry().Contains("vfx.validate") && automation.Registry().Contains("vfx.patch"),
@@ -238,6 +330,50 @@ int main(int argc, char **argv)
         Require(describe._success && describe._data.AsObject().at("filtered_fields").IsArray() &&
                         !describe._data.AsObject().at("filtered_fields").AsArray().empty() && describe._data.AsObject().contains("schema"),
                 "vfx.describe did not filter the canonical schema by stage");
+        const auto &templates = describe._data.AsObject().at("templates").AsArray();
+        const Vector<String> template_names = VfxAuthoring::TemplateNames();
+        Require(templates.size() == template_names.size() && templates.size() == 5u, "vfx.describe did not discover all shared templates");
+        std::unordered_set<String> template_ids;
+        for (size_t index = 0u; index < template_names.size(); ++index)
+        {
+            const auto &item = templates[index].AsObject();
+            Require(item.at("name").AsString() == template_names[index], "GUI and Agent template names diverged");
+            const auto validated = Invoke(automation, "vfx.validate", {{"vfx", item.at("vfx")}}, read_only);
+            Require(validated._success, "discovered template failed production validation");
+            VfxEffectDesc native_template;
+            Require(VfxAuthoring::CreateTemplate(template_names[index], native_template), "shared GUI template was unavailable");
+            VfxEffectDesc discovered_template;
+            Require(DecodeVfxEffect(AutomationJson::Write(item.at("vfx")), discovered_template), "discovered template did not decode");
+            Require(native_template._emitters.size() == discovered_template._emitters.size(), "native/discovered template emitter counts differ");
+            for (size_t emitter_index = 0u; emitter_index < native_template._emitters.size(); ++emitter_index)
+            {
+                auto &emitter = native_template._emitters[emitter_index];
+                const auto &discovered = discovered_template._emitters[emitter_index];
+                Require(template_ids.insert(emitter._id.ToString()).second && template_ids.insert(discovered._id.ToString()).second,
+                        "template reused an emitter ID across independent instances");
+                Require(emitter._renderers.size() == discovered._renderers.size(), "native/discovered template renderer counts differ");
+                emitter._id = discovered._id;
+                for (size_t renderer_index = 0u; renderer_index < emitter._renderers.size(); ++renderer_index)
+                {
+                    auto &renderer = emitter._renderers[renderer_index];
+                    const auto &discovered_renderer = discovered._renderers[renderer_index];
+                    Require(template_ids.insert(renderer._id.ToString()).second && template_ids.insert(discovered_renderer._id.ToString()).second,
+                            "template reused a renderer ID across independent instances");
+                    renderer._id = discovered_renderer._id;
+                }
+            }
+            Require(EncodeVfxEffect(native_template) == EncodeVfxEffect(discovered_template), "GUI and Agent templates differ beyond their fresh IDs");
+        }
+        VfxEffectDesc unchanged_template;
+        const String unchanged_template_json = EncodeVfxEffect(unchanged_template);
+        Require(!VfxAuthoring::CreateTemplate("unknown", unchanged_template) && EncodeVfxEffect(unchanged_template) == unchanged_template_json,
+                "unknown template silently replaced a description");
+        const auto explosion_created = Invoke(automation, "asset.create",
+                                               {{"kind", AutomationValue("vfx")},
+                                                {"asset_path", AutomationValue("project://Vfx/Templates/Explosion.alasset")},
+                                                {"vfx", templates.back().AsObject().at("vfx")}}, all);
+        Require(explosion_created._success && explosion_created._data.AsObject().at("vfx").AsObject().at("emitters").AsArray().size() == 3u,
+                "discovered explosion body could not create a multi-emitter asset");
         AutomationValue invalid_backend;
         Require(AutomationJson::Read(body, invalid_backend), "fixture reparse failed");
         invalid_backend.Object().at("emitters").Array()[0].Object()["backend"] = AutomationValue("gpu");
@@ -449,7 +585,10 @@ int main(int argc, char **argv)
                 [observer_handle, observer_guid](const AssetPublishedEvent &event)
                 {
                     if (event._asset._index == observer_handle._index && event._asset._slot_generation == observer_handle._slot_generation)
-                        AssetSystem::Get().Unregister(observer_guid);
+                    {
+                        // This listener deliberately removes its just-edited fixture; bypass the normal dirty/edit-pin protection explicitly.
+                        AssetSystem::Get().Unregister(observer_guid, true);
+                    }
                 });
         const size_t before_observer_patch = EditorCommandManager::Get().UndoCount();
         AutomationResult observer_patch = Invoke(

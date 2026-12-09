@@ -17,6 +17,7 @@
 #include "Render/Texture.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
+#include "Vfx/VfxAsset.h"
 
 #include <stdexcept>
 
@@ -89,6 +90,8 @@ namespace Ailu
             else if (type_name == ECS::CSkeletonMesh::StaticTypeName()) reg.AddComponent<ECS::CSkeletonMesh>(entity);
             else if (type_name == ECS::CVXGI::StaticTypeName()) reg.AddComponent<ECS::CVXGI>(entity);
             else if (type_name == ECS::SpriteRendererComponent::StaticTypeName()) reg.AddComponent<ECS::SpriteRendererComponent>(entity);
+            else if (type_name == ECS::VfxComponent::StaticTypeName())
+                reg.AddComponent<ECS::VfxComponent>(entity);
             else if (type_name == ECS::AudioSourceComponent::StaticTypeName()) reg.AddComponent<ECS::AudioSourceComponent>(entity);
             else if (type_name == ECS::AudioListenerComponent::StaticTypeName()) reg.AddComponent<ECS::AudioListenerComponent>(entity);
             else return false;
@@ -107,6 +110,8 @@ namespace Ailu
             else if (type_name == ECS::Collider2DComponent::StaticTypeName()) reg.RemoveComponent<ECS::Collider2DComponent>(entity);
             else if (type_name == ECS::DDGIVolumeComponent::StaticTypeName()) reg.RemoveComponent<ECS::DDGIVolumeComponent>(entity);
             else if (type_name == ECS::SpriteRendererComponent::StaticTypeName()) reg.RemoveComponent<ECS::SpriteRendererComponent>(entity);
+            else if (type_name == ECS::VfxComponent::StaticTypeName())
+                reg.RemoveComponent<ECS::VfxComponent>(entity);
             else return false;
             scene.MarkStructureChanged();
             return true;
@@ -415,6 +420,11 @@ namespace Ailu
         return IsValid() && _scene->GetRegister().HasComponent<ECS::SpriteRendererComponent>(_entity) ?
                    std::optional<ScriptSpriteRenderer>(MakeScriptHandle<ScriptSpriteRenderer>(_scene, _entity)) : std::nullopt;
     }
+    std::optional<ScriptVfx> ScriptEntity::GetVfx() const
+    {
+        const auto handle = ScriptVfx::FromEntity(*this);
+        return handle.IsValid() ? std::optional<ScriptVfx>(handle) : std::nullopt;
+    }
     std::optional<ScriptAnimator> ScriptEntity::GetAnimator() const
     {
         return IsValid() && _scene->GetRegister().HasComponent<ECS::AnimatorComponent>(_entity) ?
@@ -462,6 +472,7 @@ namespace Ailu
     ScriptAssetValue ScriptAssetValue::Prefab() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Prefab"); }
     ScriptAssetValue ScriptAssetValue::Widget() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Widget"); }
     ScriptAssetValue ScriptAssetValue::InputAction() { return MakeScriptAssetValue(Guid::EmptyGuid(), "InputAction"); }
+    ScriptAssetValue ScriptAssetValue::VfxAsset() { return MakeScriptAssetValue(Guid::EmptyGuid(), "VfxAsset"); }
 
     const Type *ScriptAssetValue::ResolveType(const String &asset_type)
     {
@@ -476,6 +487,8 @@ namespace Ailu
         if (asset_type == "Prefab" || asset_type == "PrefabAssetDocument") return PrefabAssetDocument::StaticType();
         if (asset_type == "Widget" || asset_type == "WidgetAsset") return WidgetAsset::StaticType();
         if (asset_type == "InputAction" || asset_type == "InputActionAsset") return InputActionAsset::StaticType();
+        if (asset_type == "VfxAsset")
+            return Ailu::VfxAsset::StaticType();
         return FindAssetType(asset_type);
     }
 

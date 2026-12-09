@@ -174,7 +174,7 @@ int main(int argc, char **argv)
         resource_config._mount_editor = false;
         resource_config._cpu_only = true;
         resource_config._validate_builtin_roots = true;
-        Require(AssetSystem::Get().Initialize(resource_config) == 0, "CPU-only ResourceMgr initialization failed");
+        Require(AssetSystem::Get().Initialize(resource_config) == 0, "CPU-only AssetSystem initialization failed");
         AutomationAdapterRegistry::Get().Initialize();
         ComponentEditorRegistry::Get().Register<ECS::VfxComponent>("VFX", "Rendering", 237);
         EditorAutomationService automation;

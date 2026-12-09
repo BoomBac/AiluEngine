@@ -56,13 +56,21 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] 不改 C++/HLSL，仅通过 GUI 创建多 Emitter 爆炸、烟雾或火焰，曲线与材质可编辑，保存/关闭/重开结果一致。
-- [ ] Agent create/patch 后打开同一 VfxAssetEditor，显示新状态；GUI 编辑后 `asset.inspect` 返回同一数据；两个客户端同时基于旧 revision 修改时不静默覆盖，错误可恢复。
-- [ ] 对曲线拖动、颜色编辑、添加/删除/复制/重排 emitter、renderer 变更分别验证单次 Undo/Redo、保存与重新加载；非法范围/资源类型有清晰错误。
-- [ ] Timeline seek、pause、step、restart、seed 修改与 M3 Agent preview 相同 tick/simulation 摘要；持续拖动不会无限重启作业或阻塞 Editor；关闭 editor/session 后资源释放。
-- [ ] UI 能显示 capacity/Alive/dropped/resource readiness；同一错误由 Agent 与 GUI 获得相同诊断来源；播放真实 scene 不受独立 Preview 操作影响。
-- [ ] 完成 authoring parity matrix（每个持久化编辑字段、Agent 操作、UI 入口、测试结果），未知或尚未实现能力明确不可用。未新建通用 VFX Graph 或重复 Editor API。
+- [x] 不改 C++/HLSL，仅通过 GUI 创建多 Emitter 爆炸、烟雾或火焰，曲线与材质可编辑，保存/关闭/重开结果一致。
+- [x] Agent create/patch 后打开同一 VfxAssetEditor，显示新状态；GUI 编辑后 `asset.inspect` 返回同一数据；两个客户端同时基于旧 revision 修改时不静默覆盖，错误可恢复。
+- [x] 对曲线拖动、颜色编辑、添加/删除/复制/重排 emitter、renderer 变更分别验证单次 Undo/Redo、保存与重新加载；非法范围/资源类型有清晰错误。
+- [x] Timeline seek、pause、step、restart、seed 修改与 M3 Agent preview 相同 tick/simulation 摘要；持续拖动不会无限重启作业或阻塞 Editor；关闭 editor/session 后资源释放。
+- [x] UI 能显示 capacity/Alive/dropped/resource readiness；同一错误由 Agent 与 GUI 获得相同诊断来源；播放真实 scene 不受独立 Preview 操作影响。
+- [x] 完成 authoring parity matrix（每个持久化编辑字段、Agent 操作、UI 入口、测试结果），未知或尚未实现能力明确不可用。未新建通用 VFX Graph 或重复 Editor API。
 
 ## Outcomes / Next Step / Resume
 
 提供 UI 截图、模板、GUI/Agent 交替修改记录、parity matrix，更新 progress.md。M5 增加组合功能时，必须同时增加对应 authoring schema、GUI 与 Agent 支持，不留下 UI-only 能力。
+
+
+## Implementation receipt / current gate (2026-12-07)
+
+**M4 ACCEPTED.** [m4-validation-report.md](m4-validation-report.md) maps the six criteria to build18,120 real-control/lifecycle checks,12 GUI/Agent
+numerical comparisons, complete hidden native-message authoring/Capture and final Light/Dark PNGs. Field coverage is in
+[m4-parity-matrix.md](m4-parity-matrix.md). Physical input and exhaustive theme-state/artistic/performance certification are not claimed.
+The alleged blank preview was a visual misreading, disproved by original hashes/RGBA; no rendering fix is claimed. M5 has not started.

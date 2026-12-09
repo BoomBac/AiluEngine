@@ -30,21 +30,23 @@ namespace Ailu
             void Initialize();
             void Finalize();
             void Tick();
+            void TickFrontend();
 
             // The trusted caller must supply its host-issued permission set.
             std::future<AutomationResult> Submit(AutomationRequest request, AutomationPermissionSet policy);
 
             EditorAutomationRegistry &Registry() { return _registry; }
             bool IsReady() const { return _is_initialized.load() && !_is_shutting_down.load(); }
-            u32 PendingCount() const { return static_cast<u32>(_pending_requests.Size()); }
+            u32 PendingCount() const { return static_cast<u32>(_pending_requests.Size() + _frontend_requests.Size()); }
 
         private:
-            void DrainRequests();
+            void DrainRequests(bool frontend = false);
             AutomationResult Execute(const AutomationRequest &request, const AutomationPermissionSet &policy);
 
         private:
             EditorAutomationRegistry _registry;
             ConcurrentQueue<PendingAutomationRequest> _pending_requests;
+            ConcurrentQueue<PendingAutomationRequest> _frontend_requests;
             std::atomic<bool> _is_initialized{false};
             std::atomic<bool> _is_shutting_down{false};
             u32 _max_requests_per_tick = 16u;

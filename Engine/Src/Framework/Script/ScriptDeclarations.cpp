@@ -217,6 +217,8 @@ namespace Ailu
         {
             if (constructor == "Widget") return "WidgetAsset";
             if (constructor == "InputAction") return "InputActionAsset";
+            if (constructor == "VfxAsset")
+                return "VfxAsset";
             if (constructor == "Script") return "ScriptAsset";
             if (constructor == "Prefab") return "PrefabAssetDocument";
             for (const char *name : {"Sprite", "Texture2D", "Material", "Mesh", "SkeletonMesh", "AnimationClip", "AudioClip"})
@@ -236,6 +238,8 @@ namespace Ailu
             if (factory == "prefab") return "PrefabAssetDocument";
             if (factory == "widget") return "WidgetAsset";
             if (factory == "input_action") return "InputActionAsset";
+            if (factory == "vfx_asset")
+                return "VfxAsset";
             return nullptr;
         }
         bool IsReference(StringView value)

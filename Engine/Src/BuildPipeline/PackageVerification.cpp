@@ -6,6 +6,7 @@
 #include "BuildPipeline/RuntimeSupportFiles.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Script/ScriptAssetValue.h"
+#include "Vfx/VfxDependencies.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Windows.h>
@@ -277,6 +278,34 @@ namespace Ailu::Build
                     return Error(result, "PACKAGE_RUNTIME_SUPPORT_MISSING", root / L"Data" / ToWChar(relative),
                                  "Required runtime support is absent from the manifest: " + relative);
             }
+            const VfxDescriptionResolver vfx_resolver = [&](const Guid &guid, VfxEffectDesc &description, String &error)
+            {
+                const auto found = assets.find(guid);
+                const String type = found == assets.end() ? String{} : found->second->_type;
+                if (type != "Ailu::VfxAsset" && type != "VfxAsset" && type != "Ailu::VfxAssetDocument" && type != "VfxAssetDocument")
+                {
+                    error = "VFX child GUID/type is absent from the package manifest";
+                    return false;
+                }
+                const fs::path child_path = root / L"Data" / ToWChar(found->second->_payload);
+                std::ifstream input(child_path, std::ios::binary | std::ios::ate);
+                const auto length = input ? input.tellg() : std::streampos(-1);
+                if (length <= 0 || static_cast<u64>(length) > 32ull * 1024ull * 1024ull)
+                {
+                    error = "Packaged child document is missing, empty or oversized";
+                    return false;
+                }
+                String bytes(static_cast<size_t>(length), '\0');
+                input.seekg(0);
+                VfxCodecResult validation;
+                if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+                    !DecodeVfxAssetDocument(bytes, guid, description, &validation))
+                {
+                    error = validation._message.empty() ? "Packaged child document could not be read" : validation._message;
+                    return false;
+                }
+                return true;
+            };
             for (const auto &asset : manifest._assets)
             {
                 if (Canceled(result, reporter, result._dependencies, root)) return false;
@@ -294,7 +323,7 @@ namespace Ailu::Build
                 node._domain = asset._domain;
                 node._type = asset._type;
                 node._logical_path = asset._logical_path;
-                if (!BuildAssetGraphCollector::CollectDocumentReferences(path.wstring(), node, result._diagnostics))
+                if (!BuildAssetGraphCollector::CollectDocumentReferences(path.wstring(), node, result._diagnostics, vfx_resolver))
                     return false;
                 for (const auto &sub_asset : manifest._sub_assets)
                     if (sub_asset._owner_guid == asset._guid &&
@@ -325,6 +354,24 @@ namespace Ailu::Build
                 }
                 for (const auto &reference : node._references)
                 {
+                    // VFX renderer resources are OnDemand for runtime loading, but explicit references must still close within the package.
+                    const bool vfx_renderer_reference = !reference._guid.IsEmpty() && !reference._expected_type.empty() &&
+                                                        reference._origin_field.starts_with("Vfx.Emitters[");
+                    if (vfx_renderer_reference)
+                    {
+                        const auto target = available_types.find(reference._guid);
+                        const Vector<String> chain = {ToChar(asset._logical_path), reference._origin_field, reference._guid.ToString()};
+                        if (target == available_types.end())
+                            return Error(result, "PACKAGE_VFX_RENDERER_RESOURCE_MISSING", path,
+                                         "VFX renderer resource " + reference._guid.ToString() + " from " + reference._origin_field +
+                                             " requires " + reference._expected_type + ", actual=<missing>; asset is absent from the package",
+                                         asset._guid, chain);
+                        if (!ScriptAssetValue::IsTypeCompatible(reference._expected_type, ScriptAssetValue::ResolveType(target->second)))
+                            return Error(result, "PACKAGE_VFX_RENDERER_RESOURCE_TYPE_MISMATCH", path,
+                                         "VFX renderer resource " + reference._guid.ToString() + " from " + reference._origin_field +
+                                             " requires " + reference._expected_type + ", actual=" + target->second,
+                                         asset._guid, chain);
+                    }
                     if (reference._kind == EAssetReferenceKind::kRuntimeRequired && !available.contains(reference._guid))
                         return Error(result, "PACKAGE_STATIC_DEPENDENCY_MISSING", path,
                                      "Required asset " + reference._guid.ToString() + " from " + reference._origin_field + " is absent from the package",

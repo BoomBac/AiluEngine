@@ -5,6 +5,7 @@
 #ifndef AILU_UIRENDERER_H
 #define AILU_UIRENDERER_H
 #include "Assets/AssetRef.h"
+#include "Framework/Core/Delegate.h"
 #include "Framework/Math/Transform2D.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
@@ -118,6 +119,9 @@ namespace Ailu
             UIRenderer();
             ~UIRenderer();
             void Prepare();
+            void PrepareFrontend();
+            // Main-thread subscribers run after the fenced slot is acquired and before widgets consume frontend resources.
+            Delegate<>::EventView FrontendUpdate() { return _frontend_update.GetEventView(); }
             void Record(CommandBuffer *cmd, RenderTexture *scene_color = nullptr, RenderTexture *scene_target = nullptr);
             // Submit only the listed widgets into their own bound output target. Used by the game HUD pass,
             // which owns its own command buffer and must not be mixed with the editor overlay pass.
@@ -210,6 +214,8 @@ namespace Ailu
                              Vector2f viewport_scale = Vector2f::kOne, Vector2f viewport_offset = Vector2f::kZero,
                              Vector4f viewport_clip_rect = Vector4f::kZero);
         private:
+            Delegate<> _frontend_update;
+            u64 _last_frontend_frame = ~u64(0);
             inline static const Matrix4x4f kIdentityMatrix = Matrix4x4f::Identity();
             u16 _frame_index = 0u;
             f32 _current_content_scale = 1.0f;

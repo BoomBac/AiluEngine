@@ -478,3 +478,11 @@ EditorLayer 保留原生 Toolbar、业务更新和任务状态编排；`EditorDe
 面板沿用原 static 状态存储期，ProfileWindow 仍在 Layer 原有构造/析构位置创建和销毁；绘制入口借用 Layer，不新增面板实例 owner。
 
 These implementation facts do not constitute Light/Dark visual or native-input acceptance; those require current runtime evidence.
+
+## Frontend automation subscribers
+
+UIRenderer::FrontendUpdate returns an event view for main-thread owner callbacks. PrepareFrontend invokes it once per application frame after the fenced frame slot is acquired, before widgets update.
+RenderPipeline also invokes PrepareFrontend for offscreen frames that omit UI drawing; Prepare covers the UI-only path. Subscribers must unsubscribe before owner shutdown. The event does not transfer work to a render worker or open a GPU phase.
+EditorAutomationService retains RPC futures for methods declaring requires_frontend_upload, then executes them at this point through TickFrontend.
+VFX Preview Tick/render submission follows those requests in the same callback; business Update only queues. Registry direct invocation outside the
+required phase returns a structured error. Existing methods keep their ordinary main-thread Tick unless explicitly marked.

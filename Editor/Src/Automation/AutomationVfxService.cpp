@@ -17,6 +17,8 @@
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxCodec.h"
 #include "Vfx/VfxSystem.h"
+#include "Vfx/VfxParameterAutomation.h"
+#include "Vfx/VfxCompositionAutomation.h"
 
 
 namespace Ailu::Editor
@@ -211,7 +213,7 @@ namespace Ailu::Editor
             }
         }
 
-        AutomationValue RuntimeSnapshotValue(const ECS::VfxRuntimeSnapshot &snapshot)
+        AutomationValue LegacyRuntimeSnapshotValue(const ECS::VfxRuntimeSnapshot &snapshot)
         {
             AutomationArray emitters;
             for (const ECS::VfxEmitterRuntimeStats &emitter: snapshot._emitters)
@@ -231,7 +233,8 @@ namespace Ailu::Editor
                                                     {"step_count", AutomationValue(diagnostics._steps)},
                                                     {"spawn_requested", AutomationValue(diagnostics._spawned + diagnostics._dropped_spawn)},
                                                     {"allocated_capacity_bytes", AutomationValue(diagnostics._allocated_bytes)},
-                                                    {"used_payload_bytes", AutomationValue(static_cast<u64>(diagnostics._alive) * diagnostics._particle_stride)},
+                                                    {"used_payload_bytes",
+                                                     AutomationValue(static_cast<u64>(diagnostics._alive) * diagnostics._particle_stride)},
                                                     {"cpu_sim_time", AutomationValue{}},
                                                     {"cpu_sort_time", AutomationValue{}},
                                                     {"gpu_render_time", AutomationValue{}},
@@ -254,15 +257,27 @@ namespace Ailu::Editor
                                                     {"peak_alive", AutomationValue(diagnostics._peak_alive)},
                                                     {"allocated_bytes", AutomationValue(diagnostics._allocated_bytes)},
                                                     {"particle_stride", AutomationValue(diagnostics._particle_stride)},
+                    {"trail_points", AutomationValue(diagnostics._trail_points)},
+                    {"trail_capacity", AutomationValue(diagnostics._trail_capacity)},
+                    {"trail_allocated_bytes", AutomationValue(diagnostics._trail_allocated_bytes)},
+                    {"trail_dropped_points", AutomationValue(diagnostics._trail_dropped_points)},
                                                     {"invalid_particles", AutomationValue(diagnostics._invalid_particles)},
                                                     {"invalid_inputs", AutomationValue(diagnostics._invalid_inputs)},
                                                     {"budget_dropped_steps", AutomationValue(diagnostics._budget_dropped_steps)},
                                                     {"dropped_time", AutomationValue(diagnostics._dropped_time)},
                                                     {"last_error_code", AutomationValue(diagnostics._last_error_code)},
                                                     {"last_error_path", AutomationValue(diagnostics._last_error_path)},
-                                                    {"emitters", AutomationValue(std::move(emitters))}});
+                                                    {"emitters", AutomationValue(std::move(emitters))},
+                                                    {"parameters", VfxParameterValues(snapshot._parameters)},
+                                                    {"parameter_scope", AutomationValue("ephemeral_instance_step_boundary")}});
         }
 
+        AutomationValue RuntimeSnapshotValue(const ECS::VfxRuntimeSnapshot &snapshot)
+        {
+            auto value = LegacyRuntimeSnapshotValue(snapshot);
+            AppendVfxCompositionFields(value.Object(), snapshot);
+            return value;
+        }
         bool ReadRuntimeSnapshot(SceneManagement::Scene &scene, ECS::Entity entity, ECS::VfxRuntimeSnapshot &snapshot, String &error)
         {
             const ECS::VfxSystem *system = scene.GetRegister().GetSystem<ECS::VfxSystem>();
@@ -409,10 +424,10 @@ namespace Ailu::Editor
         {
             AutomationMethodDesc desc;
             desc._name = "vfx.describe";
-            desc._description = "Describe canonical VFX authoring fields, limits and executable capabilities.";
+            desc._description = "Describe canonical VFX authoring fields, patch grammar, limits and executable capabilities.";
             desc._permission = EAutomationPermission::kReadOnly;
             AutomationParamDesc &stage = desc._input_schema.AddParam("stage", "Filter canonical fields by simulation stage.", EAutomationValueType::kString);
-            stage._enum_values = {"spawn", "initialize", "update", "output"};
+            stage._enum_values = {"spawn", "initialize", "update", "output", "composition"};
             AutomationParamDesc &module = desc._input_schema.AddParam("module", "Filter canonical fields by module.", EAutomationValueType::kString);
             module._enum_values = {"rate",
                                    "bursts",
@@ -432,7 +447,7 @@ namespace Ailu::Editor
                                    "angular_velocity_degrees",
                                    "size_over_lifetime",
                                    "color_over_lifetime",
-                                   "renderer"};
+                                   "renderer", "events", "parameters"};
             AutomationParamDesc &type =
                     desc._input_schema.AddParam("type", "Filter canonical fields by value or renderer type.", EAutomationValueType::kString);
             type._enum_values = {"cpu",      "point", "sphere", "box",    "cone",  "circle",  "billboard", "stretched_billboard",
@@ -449,7 +464,8 @@ namespace Ailu::Editor
             desc._input_schema.AddParam("expected_revision", "Expected editor asset revision for patch validation.", EAutomationValueType::kInteger);
             desc._input_schema.AddParam("expected_snapshot_revision", "Expected published snapshot revision for patch validation.",
                                         EAutomationValueType::kInteger);
-            desc._input_schema.AddParam("operations", "Patch operations to validate without applying.", EAutomationValueType::kObject, false, true);
+            desc._input_schema.AddParam("operations", "Patch operations to validate without applying; grammar: vfx.describe.patch_operations and patch_usage.",
+                                        EAutomationValueType::kObject, false, true);
             registry.Register("vfx.validate", std::move(desc), HandleValidate);
         }
         {
@@ -460,7 +476,8 @@ namespace Ailu::Editor
             desc._input_schema.AddParam("asset_guid", "Persistent VFX asset GUID.", EAutomationValueType::kGuid, true);
             desc._input_schema.AddParam("expected_revision", "Expected editor asset revision.", EAutomationValueType::kInteger, true);
             desc._input_schema.AddParam("expected_snapshot_revision", "Expected published asset snapshot revision.", EAutomationValueType::kInteger, true);
-            desc._input_schema.AddParam("operations", "Atomic VFX patch operations.", EAutomationValueType::kObject, true, true);
+            desc._input_schema.AddParam("operations", "Atomic VFX patch operations; grammar: vfx.describe.patch_operations and patch_usage.",
+                                        EAutomationValueType::kObject, true, true);
             registry.Register("vfx.patch", std::move(desc), HandlePatch);
         }
         {
@@ -472,10 +489,18 @@ namespace Ailu::Editor
             desc._input_schema.AddParam("scene_guid", "Persistent GUID of the active Scene asset.", EAutomationValueType::kGuid, true);
             desc._input_schema.AddParam("entity_guid", "Persistent GUID of an entity with a VFX component.", EAutomationValueType::kGuid, true);
             AutomationParamDesc &action =
-                    desc._input_schema.AddParam("action", "play, pause, resume, restart, stop, stop_clear or set_speed.", EAutomationValueType::kEnum, true);
-            action._enum_values = {"play", "pause", "resume", "restart", "stop", "stop_clear", "set_speed"};
+                    desc._input_schema.AddParam("action",
+                            "play, pause, resume, restart, stop, stop_clear, trigger, set_speed, set_parameter or clear_parameter.",
+                            EAutomationValueType::kEnum, true);
+            action._enum_values = {"play", "pause", "resume", "restart", "stop", "stop_clear", "trigger", "set_speed", "set_parameter", "clear_parameter"};
             desc._input_schema.AddParam("playback_speed", "Finite playback multiplier in [0,64]; required only for set_speed.", EAutomationValueType::kFloat)
                     .SetRange(0.0, 64.0);
+            desc._input_schema.AddParam("event_id", "Stable gameplay event GUID; trigger only, dispatched at the next simulation step.",
+                                        EAutomationValueType::kGuid);
+            desc._input_schema.AddParam("parameter_id", "Stable public parameter GUID; set/clear only. Overrides are ephemeral to this instance.",
+                                        EAutomationValueType::kGuid);
+            desc._input_schema.AddParam("value", "Typed value (number/vector3/linear RGBA/bool), validated against asset definition; set_parameter only.",
+                                        EAutomationValueType::kAny);
             registry.Register("vfx.control", std::move(desc), HandleControl);
         }
         {
@@ -487,6 +512,8 @@ namespace Ailu::Editor
             desc._input_schema.AddParam("scene_guid", "Persistent GUID of the active Scene asset.", EAutomationValueType::kGuid);
             desc._input_schema.AddParam("entity_guid", "Persistent GUID of an entity with a VFX component.", EAutomationValueType::kGuid);
             desc._input_schema.AddParam("session_id", "Independent VFX preview session; excludes scene/entity targets.", EAutomationValueType::kInteger);
+            desc._input_schema.AddParam("instance_serial", "Preview observation node: 0=root, positive child serial from children[].",
+                                        EAutomationValueType::kInteger);
             registry.Register("vfx.inspect_runtime", std::move(desc),
                               [preview_inspector = std::move(preview_inspector)](EditorAutomationContext &context, const AutomationObject &arguments)
                               {
@@ -597,6 +624,7 @@ namespace Ailu::Editor
         const Vector<String> initialize{"shape", "lifetime", "speed", "size", "rotation", "color", "direction"};
         const Vector<String> update{"gravity", "acceleration", "drag", "angular_velocity_degrees", "size_over_lifetime", "color_over_lifetime"};
         const Vector<String> output{"renderer"};
+        const Vector<String> composition{"events", "parameters"};
         String filter_stage;
         Vector<String> filtered_fields;
         if (stage_it != arguments.end())
@@ -607,13 +635,16 @@ namespace Ailu::Editor
                 filtered_fields = initialize;
             else if (filter_stage == "update")
                 filtered_fields = update;
+            else if (filter_stage == "composition")
+                filtered_fields = composition;
             else
                 filtered_fields = output;
         }
         else if (module_it != arguments.end())
         {
             const String module = module_it->second.AsString();
-            const Vector<std::pair<String, Vector<String>>> stages{{"spawn", spawn}, {"initialize", initialize}, {"update", update}, {"output", output}};
+            const Vector<std::pair<String, Vector<String>>> stages{
+                    {"spawn", spawn}, {"initialize", initialize}, {"update", update}, {"output", output}, {"composition", composition}};
             for (const auto &[stage_name, modules]: stages)
                 if (std::find(modules.begin(), modules.end(), module) != modules.end())
                 {
@@ -660,6 +691,20 @@ namespace Ailu::Editor
         AutomationObject result;
         const AutomationValue schema_value = JsonValue(DescribeVfxSchema());
         result.emplace("schema", schema_value);
+        const AutomationObject patch = VfxAuthoring::DescribePatchOperations();
+        result.emplace("patch_operations", patch.at("operations"));
+        result.emplace("patch_usage", patch.at("usage"));
+        AutomationArray templates;
+        for (const String &name : VfxAuthoring::TemplateNames())
+        {
+            VfxEffectDesc description;
+            VfxAuthoring::CreateTemplate(name, description);
+            templates.emplace_back(AutomationValue(AutomationObject{{"name", AutomationValue(name)},
+                                                                     {"vfx", JsonValue(EncodeVfxEffect(description))}}));
+        }
+        result.emplace("templates", AutomationValue(std::move(templates)));
+        result.emplace("template_usage", AutomationValue("Pass a templates[].vfx body to asset.create(kind=vfx); each describe call creates fresh IDs."));
+
         AutomationObject capabilities{{"cross_domain_transactions", AutomationValue(false)},
                                       {"preview_tools_available", AutomationValue(context._registry != nullptr && context._registry->Contains("vfx.preview"))},
                                       {"capture_tools_available", AutomationValue(context._registry != nullptr && context._registry->Contains("vfx.capture"))},
@@ -715,7 +760,7 @@ namespace Ailu::Editor
             VfxEffectDesc description;
             VfxCodecResult codec;
             if (!DecodeVfxEffect(patched._normalized_json, description, &codec)) return CodecFailure(codec);
-            if (!VfxAuthoring::ValidateResourceReferences(description, error)) return ReferenceFailure(error);
+            if (!VfxAuthoring::ValidateResourceReferences(description, error, asset_guid)) return ReferenceFailure(error);
             AutomationObject result;
             result.emplace("valid", AutomationValue(true));
             result.emplace("vfx", JsonValue(patched._normalized_json));
@@ -795,7 +840,7 @@ namespace Ailu::Editor
     AutomationResult AutomationVfxService::HandleControl(EditorAutomationContext &, const AutomationObject &arguments)
     {
         String unknown;
-        if (!HasOnlyFields(arguments, {"scene_guid", "entity_guid", "action", "playback_speed"}, unknown))
+        if (!HasOnlyFields(arguments, {"scene_guid", "entity_guid", "action", "playback_speed", "parameter_id", "value", "event_id"}, unknown))
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unknown vfx.control field: " + unknown);
         SceneManagement::Scene *scene = nullptr;
         ECS::Entity entity = ECS::kInvalidEntity;
@@ -808,7 +853,45 @@ namespace Ailu::Editor
         ECS::VfxSystem *system = scene->GetRegister().GetSystem<ECS::VfxSystem>();
         if (system == nullptr) return AutomationResult::Fail("vfx_system_unavailable", "the active Scene has no VFX system");
         bool succeeded = false;
-        if (action == "set_speed")
+        if (action == "trigger")
+        {
+            if (!HasOnlyFields(arguments, {"scene_guid", "entity_guid", "action", "event_id"}, unknown) ||
+                !arguments.contains("event_id") || !arguments.at("event_id").IsString() ||
+                !IsGuidText(arguments.at("event_id").AsString(), false))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "trigger requires only a nonempty gameplay event_id");
+            succeeded = system->Trigger(scene->GetRegister(), entity, Guid(arguments.at("event_id").AsString()), error);
+        }
+        else if (arguments.contains("event_id"))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "event_id requires action=trigger");
+        else if (action == "set_parameter" || action == "clear_parameter")
+        {
+            if (arguments.contains("playback_speed") || !arguments.contains("parameter_id") || !arguments.at("parameter_id").IsString() ||
+                !IsGuidText(arguments.at("parameter_id").AsString(), false) ||
+                (action == "set_parameter" ? !arguments.contains("value") : arguments.contains("value")))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "parameter control requires parameter_id and a value only for set_parameter");
+            const Guid parameter_id(arguments.at("parameter_id").AsString());
+            if (action == "clear_parameter")
+                succeeded = system->ClearParameter(scene->GetRegister(), entity, parameter_id, error);
+            else
+            {
+                const auto *component = scene->GetRegister().GetComponent<ECS::VfxComponent>(entity);
+                const auto asset = component ? AssetSystem::Get().GetHandle<VfxAsset>(component->_asset_guid).Resolve() : nullptr;
+                if (!asset)
+                    return AutomationResult::Fail("asset_pending", "play the VFX component before setting an instance parameter");
+                const auto &parameters = asset->GetDescription()._parameters;
+                const auto found = std::find_if(parameters.begin(), parameters.end(), [&](const auto &parameter) { return parameter._id == parameter_id; });
+                if (found == parameters.end())
+                    return AutomationResult::Fail("parameter_not_found", "parameter_id is not defined by this VFX asset");
+                VfxParameterValue value;
+                VfxCodecResult validation;
+                if (!DecodeVfxParameterValue(AutomationJson::Write(arguments.at("value")), *found, value, &validation))
+                    return CodecFailure(validation);
+                succeeded = system->SetParameter(scene->GetRegister(), entity, parameter_id, value, error);
+            }
+        }
+        else if (arguments.contains("parameter_id") || arguments.contains("value"))
+            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "parameter_id/value require set_parameter or clear_parameter");
+        else if (action == "set_speed")
         {
             const auto speed_it = arguments.find("playback_speed");
             if (speed_it == arguments.end() || !speed_it->second.IsNumber() || !std::isfinite(speed_it->second.AsFloat()) || speed_it->second.AsFloat() < 0.0)
@@ -844,6 +927,11 @@ namespace Ailu::Editor
                                   {"entity_guid", AutomationValue(scene->GetEntityGuid(entity).ToString())},
                                   {"action", AutomationValue(action)},
                                   {"runtime", RuntimeSnapshotValue(snapshot)}};
+        Vector<ECS::VfxPinnedAssetSnapshot> pins;
+        String pin_error;
+        const bool pins_available = system->CopyPinnedAssets(entity, pins, pin_error);
+        response.emplace("pinned_assets_available", AutomationValue(pins_available));
+        response.emplace("pinned_assets", VfxPinnedAssetsValue(pins));
         return AutomationResult::Ok(AutomationValue(std::move(response)));
     }
 
@@ -862,6 +950,11 @@ namespace Ailu::Editor
                                   {"entity_guid", AutomationValue(scene->GetEntityGuid(entity).ToString())}};
         const AutomationObject runtime = RuntimeSnapshotValue(snapshot).AsObject();
         response.insert(runtime.begin(), runtime.end());
+        Vector<ECS::VfxPinnedAssetSnapshot> pins;
+        String pin_error;
+        const auto *system = scene->GetRegister().GetSystem<ECS::VfxSystem>();
+        response.emplace("pinned_assets_available", AutomationValue(system && system->CopyPinnedAssets(entity, pins, pin_error)));
+        response.emplace("pinned_assets", VfxPinnedAssetsValue(pins));
         return AutomationResult::Ok(AutomationValue(std::move(response)));
     }
 }// namespace Ailu::Editor

@@ -15,6 +15,7 @@
 #include "Inspector/ComponentEditors/RigidBody2DComponentEditor.h"
 #include "Inspector/ComponentEditors/Collider2DComponentEditor.h"
 #include "Inspector/ComponentEditors/AnimatorComponentEditor.h"
+#include "Inspector/ComponentEditors/VfxComponentEditor.h"
 #include "Inspector/ComponentEditors/TagComponentEditor.h"
 #include "Inspector/ComponentEditors/PostprocessVolumeComponentEditor.h"
 #include "Physics/2D/Physics2DComponents.h"
@@ -68,7 +69,7 @@ namespace Ailu
             registry.RegisterCustom<ECS::Collider2DComponent, Collider2DComponentEditor>("Collider 2D", "Physics", 330);
 
             registry.Register<ECS::LocalFogVolumeComponent>("Local Fog Volume", "Rendering", 236);
-            registry.Register<ECS::VfxComponent>("VFX", "Rendering", 237);
+            registry.RegisterCustom<ECS::VfxComponent, VfxComponentEditor>("VFX", "Rendering", 237);
 
             registry.Register<ECS::CVXGI>("VXGI", "Rendering", 260);
 

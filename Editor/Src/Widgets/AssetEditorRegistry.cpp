@@ -12,6 +12,8 @@
 #include "Common/Selection.h"
 #include "Dock/DockManager.h"
 #include "Editors/AudioClipEditor.h"
+#include "Editors/VfxAssetEditor.h"
+#include "Vfx/VfxAsset.h"
 #include "Editors/AnimationClipEditor.h"
 #include "Editors/AnimationControllerEditor.h"
 #include "Editors/BlendSpaceAssetEditor.h"
@@ -50,6 +52,7 @@ namespace Ailu
         {
             RegisterEditor<GraphAsset, GraphEditorWindow>();
             RegisterEditor<WidgetAsset, WidgetEditor>();
+            RegisterEditor<VfxAsset, VfxAssetEditor>();
             RegisterEditor<Render::Sprite, SpriteAssetEditor>();
             RegisterEditor<Render::SpriteAtlas, SpriteAssetEditor>();
             RegisterEditor<Render::Mesh, MeshAssetEditor>();

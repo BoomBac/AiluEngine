@@ -409,6 +409,8 @@ namespace Ailu
         {
             for (auto &entry : _component_entries)
             {
+                // Custom editors must dismiss owner popups before dropdown controls are detached/destroyed.
+                entry._custom_editor.reset();
                 if (entry._block != nullptr)
                 {
                     _vb->RemoveChild(entry._block);

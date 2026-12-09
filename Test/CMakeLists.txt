@@ -1657,6 +1657,17 @@ add_executable(ScriptDependencySmoke EXCLUDE_FROM_ALL ScriptDependencySmoke.cpp)
 ailu_configure_test_target(ScriptDependencySmoke)
 add_executable(ScriptDeclarationSmoke EXCLUDE_FROM_ALL ScriptDeclarationSmoke.cpp)
 ailu_configure_test_target(ScriptDeclarationSmoke)
+add_executable(VfxScriptSmoke EXCLUDE_FROM_ALL VfxScriptSmoke.cpp)
+ailu_configure_test_target(VfxScriptSmoke)
+add_custom_command(TARGET VfxScriptSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:VfxScriptSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:VfxScriptSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
 add_executable(ScriptAssetReferenceSmoke EXCLUDE_FROM_ALL ScriptAssetReferenceSmoke.cpp)
 ailu_configure_test_target(ScriptAssetReferenceSmoke)
 add_executable(ScriptResourceGraphSmoke EXCLUDE_FROM_ALL ScriptResourceGraphSmoke.cpp)
@@ -1876,6 +1887,7 @@ foreach(target_name IN LISTS AILU_TEST_TARGETS)
     endif()
 endforeach()
 add_custom_target(ailu_test_targets DEPENDS ${AILU_EXISTING_TEST_TARGETS})
+add_dependencies(ailu_test_targets VfxScriptSmoke)
 get_property(test_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(target_name IN LISTS test_directory_targets)
     set_property(TARGET ${target_name} PROPERTY FOLDER "Tests")
@@ -1937,7 +1949,7 @@ foreach(source IN ITEMS
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
-    Automation/AutomationPhysicsService
+    Automation/AutomationPhysicsService Common/EditorProgressService
     Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields
     Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
     Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)

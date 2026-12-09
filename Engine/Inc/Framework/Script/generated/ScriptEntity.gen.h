@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTENTITY_GEN_H__
 //Struct ScriptComponent begin...........................
-#define SCRIPTENTITY_GEN_H_30_GENERATED_BODY \
+#define SCRIPTENTITY_GEN_H_31_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptComponent>
 //Struct ScriptComponent end...........................
 
 //Struct ScriptTransform begin...........................
-#define SCRIPTENTITY_GEN_H_73_GENERATED_BODY \
+#define SCRIPTENTITY_GEN_H_74_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptTransform_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptTransform>
 //Struct ScriptTransform end...........................
 
 //Struct ScriptEntity begin...........................
-#define SCRIPTENTITY_GEN_H_114_GENERATED_BODY \
+#define SCRIPTENTITY_GEN_H_115_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptEntity_Type();\
                                 static const Type* GetPrivateStaticClass();\

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets/AssetReferences.h"
+#include "Vfx/VfxDependencies.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Script/ScriptDeclarations.h"
@@ -99,6 +100,9 @@ namespace Ailu::Build
         static BuildGraphResult Collect(const BuildGraphRequest &request);
         // Read persisted references and current Script source declarations. Raw Script URI/GUIDs need caller-owned registry resolution; Lua is never executed.
         static bool CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics);
+        // Optional caller-owned CPU resolver validates the complete VFX child closure; the three-argument reader stays single-document.
+        static bool CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics,
+                                              const VfxDescriptionResolver &vfx_resolver);
         static bool WriteReports(const BuildGraphRequest &request, BuildGraphResult &result);
     };
 }

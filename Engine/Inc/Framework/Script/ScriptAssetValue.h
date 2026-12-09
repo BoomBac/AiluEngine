@@ -38,6 +38,8 @@ namespace Ailu
         static ScriptAssetValue Widget();
         AFUNCTION(Script)
         static ScriptAssetValue InputAction();
+        AFUNCTION(Script)
+        static ScriptAssetValue VfxAsset();
 
         // Resolves registered URI/GUID metadata only; constructing a reference never loads a resource.
         static ScriptAssetValue FromReference(const String &asset_type, const String &reference);

@@ -1,3 +1,4 @@
+#include "UI/UIRenderer.h"
 #include "Common/EditorTheme.h"
 #include <map>
 #include <format>
@@ -772,8 +773,6 @@ namespace Ailu
             {
                 if (_view_capture_service)
                     _view_capture_service->Tick();
-                if (_vfx_preview_service)
-                    _vfx_preview_service->Tick();
                 if (_animation_preview_service)
                 {
                     _animation_preview_service->Tick();
@@ -783,8 +782,6 @@ namespace Ailu
             {
                 if (_view_capture_service)
                     _view_capture_service->BeforeRender();
-                if (_vfx_preview_service)
-                    _vfx_preview_service->BeforeRender();
                 if (_animation_preview_service)
                 {
                     _animation_preview_service->BeforeRender();
@@ -805,6 +802,18 @@ namespace Ailu
 
             _automation_service = MakeScope<EditorAutomationService>();
             _automation_service->Initialize();
+            if (auto *ui_renderer = UI::UIRenderer::Get())
+            {
+                _vfx_preview_frontend_handle = ui_renderer->FrontendUpdate().Subscribe([this]
+                {
+                    if (_vfx_preview_service)
+                        _vfx_preview_service->Tick();
+                    if (_automation_service)
+                        _automation_service->TickFrontend();
+                    if (_vfx_preview_service)
+                        _vfx_preview_service->BeforeRender();
+                });
+            }
             _automation_tick_handle = _before_update.Subscribe([this]
             {
                 if (_automation_service)
@@ -947,6 +956,9 @@ namespace Ailu
 
         void EditorApp::ShutdownEditorServices()
         {
+            if (auto *ui_renderer = UI::UIRenderer::Get())
+                ui_renderer->FrontendUpdate().Unsubscribe(_vfx_preview_frontend_handle);
+            _vfx_preview_frontend_handle = Delegate<>::kInvalidHandle;
             _before_update.Unsubscribe(_plugin_tick_handle);
             _plugin_tick_handle = Delegate<>::kInvalidHandle;
             _before_update.Unsubscribe(_automation_tick_handle);

@@ -1,7 +1,11 @@
 #include "Vfx/VfxCodec.h"
+#include "Vfx/VfxDependencies.h"
+#include <map>
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/schema.h>
+#include <Ext/rapidjson/inc/stringbuffer.h>
+#include <Ext/rapidjson/inc/writer.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -40,12 +44,173 @@ namespace
         VFX_CHECK(EncodeVfxEffect(output) == original);
         return !accepted;
     }
+#include "VfxParameterCodecSmoke.h"
+#include "VfxChildCodecSmoke.h"
+
+    void TestTrailCodec()
+    {
+        VfxEffectDesc legacy;
+        VfxCodecResult validation;
+        VFX_CHECK(DecodeVfxEffect(R"({"emitters":[{"renderers":[{"type":"billboard"}]}]})", legacy, &validation));
+        const auto &legacy_trail = legacy._emitters.front()._renderers.front()._trail;
+        VFX_CHECK(legacy_trail._max_points == 128u && legacy_trail._point_lifetime == 1.0f && legacy_trail._width == 0.1f);
+        VFX_CHECK(ValidateVfxEffect(legacy, &validation));
+        VfxEffectDesc effect;
+        auto &renderer = effect._emitters.front()._renderers.front();
+        renderer._type = EVfxRendererType::kTrail;
+        renderer._trail._point_lifetime = 2.5f;
+        renderer._trail._sample_interval = 0.125f;
+        renderer._trail._min_distance = 0.25f;
+        renderer._trail._max_points = 32u;
+        renderer._trail._width = 0.5f;
+        renderer._trail._width_over_length._keys = {{0.0f, 0.0f}, {0.5f, 2.0f}, {1.0f, 0.5f}};
+        renderer._trail._color_over_age._keys = {{0.0f, {4.0f, 1.0f, 0.25f, 1.0f}}, {1.0f, {0.0f, 0.0f, 0.0f, 0.0f}}};
+        renderer._trail._uv_distance = 2.0f;
+        renderer._trail._teleport_distance = 8.0f;
+        VFX_CHECK(ValidateVfxEffect(effect, &validation));
+        const String encoded = EncodeVfxEffect(effect);
+        VfxEffectDesc round_trip;
+        VFX_CHECK(DecodeVfxEffect(encoded, round_trip, &validation));
+        VFX_CHECK(EncodeVfxEffect(round_trip) == encoded);
+        VFX_CHECK(round_trip._emitters.front()._renderers.front()._trail._width_over_length._keys.size() == 3u);
+        VFX_CHECK(round_trip._emitters.front()._renderers.front()._trail._color_over_age._keys.front()._color.r == 4.0f);
+        VFX_CHECK(encoded.find("\"mode\":\"emitter_trajectory\"") != String::npos);
+        VFX_CHECK(encoded.find("\"uv_mode\":\"distance\"") != String::npos);
+        const auto rejects = [&](StringView source, const char *code)
+        {
+            VFX_CHECK(Rejects(source, round_trip, encoded));
+            VfxEffectDesc unused;
+            VfxCodecResult rejection;
+            VFX_CHECK(!DecodeVfxEffect(source, unused, &rejection) && rejection._error_code == code);
+        };
+        rejects(ReplaceFirst(encoded, "\"mode\":\"emitter_trajectory\"", "\"mode\":\"per_particle\""), "unsupported_trail_mode");
+        rejects(ReplaceFirst(encoded, "\"space\":\"world\"", "\"space\":\"local\""), "unsupported_trail_space");
+        rejects(ReplaceFirst(encoded, "\"uv_mode\":\"distance\"", "\"uv_mode\":\"normalized\""), "unsupported_trail_uv");
+        rejects(ReplaceFirst(encoded, "\"point_lifetime\":2.5", "\"point_lifetime\":0"), "invalid_trail");
+        rejects(ReplaceFirst(encoded, "\"max_points\":32", "\"max_points\":1"), "invalid_trail");
+        rejects(ReplaceFirst(encoded, "\"max_points\":32", "\"max_points\":1025"), "invalid_trail");
+        rejects(ReplaceFirst(encoded, "\"width\":0.5", "\"width\":1e300"), "invalid_number");
+        rejects(ReplaceFirst(encoded, "\"trail\":{", "\"trail\":{\"unknown\":1,"), "unknown_field");
+        rejects(R"({"emitters":[{"renderers":[{"trail":{"width":2}}]}]})", "invalid_trail");
+        rejects(ReplaceFirst(encoded, "\"mesh_submesh\":0", "\"mesh_submesh\":1"), "invalid_mesh");
+        const auto invalid_field = [&](f32 VfxTrailDesc::*field, f32 value)
+        {
+            VfxEffectDesc invalid = effect;
+            invalid._emitters.front()._renderers.front()._trail.*field = value;
+            VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+        };
+        for (const auto field: {&VfxTrailDesc::_point_lifetime, &VfxTrailDesc::_sample_interval, &VfxTrailDesc::_min_distance,
+                                &VfxTrailDesc::_width, &VfxTrailDesc::_uv_distance, &VfxTrailDesc::_teleport_distance})
+        {
+            invalid_field(field, std::numeric_limits<f32>::quiet_NaN());
+            invalid_field(field, std::numeric_limits<f32>::infinity());
+            invalid_field(field, -0.001f);
+        }
+        invalid_field(&VfxTrailDesc::_point_lifetime, 30.01f);
+        invalid_field(&VfxTrailDesc::_sample_interval, 1.0f / 241.0f);
+        invalid_field(&VfxTrailDesc::_sample_interval, 1.01f);
+        invalid_field(&VfxTrailDesc::_min_distance, 1000001.0f);
+        invalid_field(&VfxTrailDesc::_width, 1000001.0f);
+        invalid_field(&VfxTrailDesc::_uv_distance, 0.0f);
+        invalid_field(&VfxTrailDesc::_uv_distance, 1000001.0f);
+        invalid_field(&VfxTrailDesc::_teleport_distance, 0.0f);
+        invalid_field(&VfxTrailDesc::_teleport_distance, 1000001.0f);
+        VfxEffectDesc invalid = effect;
+        invalid._emitters.front()._renderers.front()._trail._width_over_length._keys[1]._time = 0.0f;
+        VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+        invalid = effect;
+        invalid._emitters.front()._renderers.front()._trail._color_over_age._keys.front()._color.a = 1.1f;
+        VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+        invalid = effect;
+        invalid._emitters.front()._renderers.front()._trail._width_over_length._keys.clear();
+        VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+        invalid = effect;
+        invalid._emitters.front()._renderers.front()._trail._color_over_age._keys.clear();
+        VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+        VfxEffectDesc boundary = effect;
+        auto &boundary_trail = boundary._emitters.front()._renderers.front()._trail;
+        boundary_trail._sample_interval = 1.0f / 240.0f;
+        boundary_trail._max_points = 2u;
+        boundary_trail._min_distance = 0.0f;
+        boundary_trail._width = 0.0f;
+        VFX_CHECK(ValidateVfxEffect(boundary, &validation));
+        VfxEffectDesc budget;
+        budget._emitters.clear();
+        for (u32 emitter_index = 0u; emitter_index < 4u; ++emitter_index)
+        {
+            VfxEmitterDesc emitter;
+            emitter._renderers.clear();
+            for (u32 output_index = 0u; output_index < 16u; ++output_index)
+            {
+                VfxRendererDesc output;
+                output._type = EVfxRendererType::kTrail;
+                output._trail._max_points = 1024u;
+                emitter._renderers.push_back(std::move(output));
+            }
+            budget._emitters.push_back(std::move(emitter));
+        }
+        VFX_CHECK(ValidateVfxEffect(budget, &validation));
+        VfxEmitterDesc overflow;
+        overflow._renderers.front()._type = EVfxRendererType::kTrail;
+        budget._emitters.push_back(overflow);
+        VFX_CHECK(!ValidateVfxEffect(budget, &validation) && validation._error_code == "trail_capacity_limit");
+        budget._emitters.back()._enabled = false;
+        VFX_CHECK(ValidateVfxEffect(budget, &validation));
+        rapidjson::Document schema;
+        const String schema_json = DescribeVfxSchema();
+        schema.Parse(schema_json.data(), schema_json.size());
+        VFX_CHECK(!schema.HasParseError() && schema.HasMember("trail_contract"));
+        const auto &fields = schema["schema"]["properties"]["emitters"]["items"]["properties"]["renderers"]["items"]["properties"];
+        VFX_CHECK(fields.HasMember("trail") && fields["trail"]["properties"].HasMember("width_over_length"));
+        rapidjson::SchemaDocument schema_document(schema["schema"]);
+        rapidjson::Document document;
+        document.Parse(encoded.data(), encoded.size());
+        rapidjson::SchemaValidator canonical_validator(schema_document);
+        VFX_CHECK(!document.HasParseError() && document.Accept(canonical_validator));
+        document["emitters"][0]["renderers"][0]["trail"]["space"].SetString("local");
+        rapidjson::SchemaValidator space_validator(schema_document);
+        VFX_CHECK(!document.Accept(space_validator));
+        document.Parse(encoded.data(), encoded.size());
+        document["emitters"][0]["renderers"][0]["trail"]["max_points"].SetUint(1025u);
+        rapidjson::SchemaValidator capacity_validator(schema_document);
+        VFX_CHECK(!document.Accept(capacity_validator));
+    }
 }// namespace
 
-int main()
+int main(int argc, char **argv)
 {
     using namespace Ailu;
 
+    const bool trail_only = argc == 2 && StringView(argv[1]) == "--trail-only";
+    const bool parameters_only = argc == 2 && StringView(argv[1]) == "--parameters-only";
+    const bool children_only = argc == 2 && StringView(argv[1]) == "--children-only";
+    if (argc > 1 && !trail_only && !parameters_only && !children_only)
+    {
+        std::fprintf(stderr, "usage: VfxCodecSmoke [--trail-only|--parameters-only|--children-only]\n");
+        return 2;
+    }
+    if (children_only)
+    {
+        TestChildCodec();
+        std::printf("VfxChildCodecSmoke PASS checks=%u\n", s_checks);
+        return 0;
+    }
+    if (parameters_only)
+    {
+        TestParameterCodec();
+        std::printf("VfxParameterCodecSmoke PASS checks=%u\n", s_checks);
+        return 0;
+    }
+    if (!trail_only)
+        TestChildCodec();
+    if (!trail_only)
+        TestParameterCodec();
+    TestTrailCodec();
+    if (trail_only)
+    {
+        std::printf("VfxTrailCodecSmoke PASS checks=%u\n", s_checks);
+        return 0;
+    }
     VfxEffectDesc description;
     VFX_CHECK(description._seed == 1);
     VFX_CHECK(description._emitters.size() == 1);
@@ -78,6 +243,39 @@ int main()
     VFX_CHECK(round_trip._emitters.front()._renderers.front()._material_guid == emitter._renderers.front()._material_guid);
     VFX_CHECK(!round_trip._emitters.front()._update._size_over_lifetime._keys.empty());
 
+    VfxEffectDesc legacy;
+    VFX_CHECK(DecodeVfxEffect("{\"emitters\":[{\"renderers\":[{\"type\":\"billboard\"}]}]}", legacy, &validation));
+    const auto &legacy_renderer = legacy._emitters.front()._renderers.front();
+    VFX_CHECK(legacy_renderer._mesh_guid.IsEmpty() && legacy_renderer._mesh_submesh == 0u);
+    VFX_CHECK(legacy_renderer._mesh_scale.x == 1.0f && legacy_renderer._mesh_scale.y == 1.0f && legacy_renderer._mesh_scale.z == 1.0f);
+    VFX_CHECK(legacy_renderer._mesh_rotation_degrees.x == 0.0f && legacy_renderer._mesh_rotation_degrees.y == 0.0f &&
+              legacy_renderer._mesh_rotation_degrees.z == 0.0f && legacy_renderer._mesh_alignment == EVfxMeshAlignment::kWorld);
+
+    VfxEffectDesc mesh = description;
+    auto &mesh_renderer = mesh._emitters.front()._renderers.front();
+    mesh_renderer._type = EVfxRendererType::kMesh;
+    mesh_renderer._mesh_guid = Guid("d5d415bf-e429-4690-93be-bcfcad000001");
+    mesh_renderer._mesh_submesh = 3u;
+    mesh_renderer._mesh_scale = Vector3f(0.5f, 2.0f, 3.0f);
+    mesh_renderer._mesh_rotation_degrees = Vector3f(-15.0f, 30.0f, 90.0f);
+    mesh_renderer._mesh_alignment = EVfxMeshAlignment::kVelocity;
+    VFX_CHECK(ValidateVfxEffect(mesh, &validation));
+    const String mesh_encoded = EncodeVfxEffect(mesh);
+    VfxEffectDesc mesh_round_trip;
+    VFX_CHECK(!mesh_encoded.empty() && DecodeVfxEffect(mesh_encoded, mesh_round_trip, &validation));
+    VFX_CHECK(EncodeVfxEffect(mesh_round_trip) == mesh_encoded);
+    const auto &decoded_mesh = mesh_round_trip._emitters.front()._renderers.front();
+    VFX_CHECK(decoded_mesh._type == EVfxRendererType::kMesh && decoded_mesh._mesh_guid == mesh_renderer._mesh_guid && decoded_mesh._mesh_submesh == 3u);
+    VFX_CHECK(decoded_mesh._mesh_scale.x == 0.5f && decoded_mesh._mesh_scale.y == 2.0f && decoded_mesh._mesh_scale.z == 3.0f);
+    VFX_CHECK(decoded_mesh._mesh_rotation_degrees.x == -15.0f && decoded_mesh._mesh_rotation_degrees.y == 30.0f &&
+              decoded_mesh._mesh_rotation_degrees.z == 90.0f && decoded_mesh._mesh_alignment == EVfxMeshAlignment::kVelocity);
+    VfxEffectDesc mesh_limits = mesh;
+    auto &limit_renderer = mesh_limits._emitters.front()._renderers.front();
+    limit_renderer._mesh_submesh = 65535u;
+    limit_renderer._mesh_scale = Vector3f(0.0f, 1.0e6f, 1.0f);
+    limit_renderer._mesh_rotation_degrees = Vector3f(-1.0e6f, 1.0e6f, 0.0f);
+    VFX_CHECK(ValidateVfxEffect(mesh_limits, &validation));
+
     const String original = EncodeVfxEffect(round_trip);
     VFX_CHECK(Rejects("{", round_trip, original));
     VFX_CHECK(Rejects("{\"seed\":1,\"unknown\":true}", round_trip, original));
@@ -87,7 +285,39 @@ int main()
     VFX_CHECK(Rejects(ReplaceFirst(encoded, "\"id\":\"", "\"id\":\"not-a-guid"), round_trip, original));
     VFX_CHECK(Rejects("{\"emitters\":[{\"update\":{\"size_over_lifetime\":[{\"t\":0}]}}]}", round_trip, original));
 
-    VfxEffectDesc invalid = description;
+    VFX_CHECK(Rejects("{\"emitters\":[{\"renderers\":[{\"type\":\"mesh\"}]}]}", round_trip, original));
+    VFX_CHECK(Rejects(ReplaceFirst(mesh_encoded, "\"mesh_alignment\":\"velocity\"", "\"mesh_alignment\":\"camera\""), round_trip, original));
+    VFX_CHECK(Rejects(ReplaceFirst(mesh_encoded, mesh_renderer._mesh_guid.ToString(), "not-a-guid"), round_trip, original));
+    VFX_CHECK(Rejects("{\"emitters\":[{\"renderers\":[{\"mesh_scale\":[2,1,1]}]}]}", round_trip, original));
+    VFX_CHECK(Rejects("{\"emitters\":[{\"renderers\":[{\"mesh_submesh\":1}]}]}", round_trip, original));
+    VFX_CHECK(Rejects("{\"emitters\":[{\"renderers\":[{\"mesh_rotation_degrees\":[0,0,1]}]}]}", round_trip, original));
+    VFX_CHECK(Rejects("{\"emitters\":[{\"renderers\":[{\"mesh_alignment\":\"velocity\"}]}]}", round_trip, original));
+
+    VfxEffectDesc invalid = mesh;
+    invalid._emitters.front()._renderers.front()._mesh_guid = Guid::EmptyGuid();
+    VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+    invalid = mesh;
+    invalid._emitters.front()._renderers.front()._mesh_submesh = 65536u;
+    VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+    for (const f32 invalid_scale: {-0.01f, 1.0e6f + 1.0f, std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()})
+    {
+        invalid = mesh;
+        invalid._emitters.front()._renderers.front()._mesh_scale.z = invalid_scale;
+        VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+    }
+    for (const f32 invalid_rotation: {-1.0e6f - 1.0f, 1.0e6f + 1.0f, std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()})
+    {
+        invalid = mesh;
+        invalid._emitters.front()._renderers.front()._mesh_rotation_degrees.y = invalid_rotation;
+        VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+    }
+    invalid = mesh;
+    invalid._emitters.front()._renderers.front()._mesh_alignment = static_cast<EVfxMeshAlignment>(255u);
+    VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+    invalid = mesh;
+    invalid._emitters.front()._renderers.front()._type = EVfxRendererType::kBillboard;
+    VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
+    invalid = description;
     invalid._emitters.front()._capacity = 65537;
     VFX_CHECK(!ValidateVfxEffect(invalid, &validation));
     invalid = description;
@@ -119,7 +349,8 @@ int main()
     const char *update_fields[] = {"gravity", "acceleration", "drag", "angular_velocity_degrees", "size_over_lifetime", "color_over_lifetime"};
     for (const char *field: update_fields) VFX_CHECK(emitter_properties["update"]["properties"].HasMember(field));
     const char *renderer_fields[] = {
-            "id", "type", "blend", "sort", "material_guid", "texture_guid", "flipbook_columns", "flipbook_rows", "soft_particle_distance"};
+            "id", "type", "blend", "sort", "material_guid", "texture_guid", "flipbook_columns", "flipbook_rows", "soft_particle_distance",
+            "mesh_guid", "mesh_submesh", "mesh_scale", "mesh_rotation_degrees", "mesh_alignment", "trail"};
     const auto &renderer_properties = emitter_properties["renderers"]["items"]["properties"];
     for (const char *field: renderer_fields) VFX_CHECK(renderer_properties.HasMember(field));
     VFX_CHECK(schema["schema"]["definitions"].HasMember("scalar") && schema["schema"]["definitions"].HasMember("curve") &&
@@ -139,6 +370,21 @@ int main()
                      canonical_validator.GetInvalidSchemaKeyword());
     }
     VFX_CHECK(canonical_valid);
+    rapidjson::Document mesh_canonical;
+    mesh_canonical.Parse(mesh_encoded.data(), mesh_encoded.size());
+    rapidjson::SchemaValidator mesh_validator(schema_document);
+    VFX_CHECK(!mesh_canonical.HasParseError() && mesh_canonical.Accept(mesh_validator));
+    mesh_canonical["emitters"][0]["renderers"][0]["mesh_submesh"].SetUint(65536u);
+    rapidjson::SchemaValidator mesh_submesh_validator(schema_document);
+    VFX_CHECK(!mesh_canonical.Accept(mesh_submesh_validator));
+    mesh_canonical.Parse(mesh_encoded.data(), mesh_encoded.size());
+    mesh_canonical["emitters"][0]["renderers"][0]["mesh_scale"][1].SetDouble(-0.1);
+    rapidjson::SchemaValidator mesh_scale_validator(schema_document);
+    VFX_CHECK(!mesh_canonical.Accept(mesh_scale_validator));
+    mesh_canonical.Parse(mesh_encoded.data(), mesh_encoded.size());
+    mesh_canonical["emitters"][0]["renderers"][0]["mesh_alignment"].SetString("camera");
+    rapidjson::SchemaValidator mesh_alignment_validator(schema_document);
+    VFX_CHECK(!mesh_canonical.Accept(mesh_alignment_validator));
     canonical["emitters"][0]["renderers"][0]["material_guid"].SetString("");
     rapidjson::SchemaValidator empty_reference_validator(schema_document);
     VFX_CHECK(canonical.Accept(empty_reference_validator));

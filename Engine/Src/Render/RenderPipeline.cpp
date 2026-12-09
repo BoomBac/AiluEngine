@@ -204,6 +204,8 @@ namespace Ailu::Render
         Setup();
         context.BeginSubmissionFrame(frame_index);
         reservation_guard._begun = true;
+        if (auto *ui_renderer = UI::UIRenderer::Get())
+            ui_renderer->PrepareFrontend();
         for (auto *camera : _cameras)
             if (camera != nullptr)
             {

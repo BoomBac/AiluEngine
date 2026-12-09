@@ -40,6 +40,11 @@ function ScriptScene:destroy_entity(entity) end
 ---@return ScriptEntity
 function ScriptScene:spawn(prefab) end
 
+---@param asset ScriptAssetValue
+---@param position Vec3
+---@return ScriptEntity
+function ScriptScene:spawn_vfx(asset, position) end
+
 ---@return ScriptCamera
 function ScriptScene:get_main_camera() end
 

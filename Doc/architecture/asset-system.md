@@ -869,3 +869,23 @@ edits without eagerly loading dormant textures. Build collection and runtime loa
 The public Automation asset.save command captures a Scene through the existing SceneMgr::SaveScene boundary, after its permission and expected Catalog edit
 revision checks. It requires the matching manager-owned active authored instance in Edit mode; Play, Simulate, temporary and mismatched instances are refused.
 Generic dirty Scene-document Save remains rejected, so a stale Registry document cannot replace unsaved ECS edits. Non-Scene assets retain normal authoring Save.
+
+## VFX package reference validation
+
+PackageVerifier independently validates nonempty typed VFX renderer references from packaged document bytes against manifest assets and resolved
+subassets. Missing Material/Texture/Mesh or incompatible types fail dependency verification with source/origin and expected/actual type diagnostics.
+This matches collection of explicit references without changing global OptionalRuntime semantics or requiring default empty references.
+The verifier uses its packaged type table and existing type compatibility logic,not a source catalog/runtime resource fallback. VFX child graphs
+retain their separate bounded closure/cycle check. Static source-free verification does not execute Lua or certify actual Player rendering.
+
+### Cold authoring saves and portable Script sources
+
+`AssetEditor::Save(Guid)` resolves the current snapshot first. A clean Catalog entry whose current was evicted loads through the existing owner
+pipeline before the ordinary save transaction; an unsaved dirty current is retained and is never replaced by older disk contents. Unknown,
+subasset, readonly and reentrant saves reject before that load. Publication callbacks are followed by a fresh Catalog/current identity check.
+
+`ScriptAssetHandler::Save` maps a physical SourceFile through the current Storage mounts when possible, then stores the existing logical/owner-relative
+sidecar representation. It preserves GUID and Lua bytes. Build declaration analysis also accepts legacy absolute sources only when both lexical and
+canonical paths remain inside the same asset domain; traversal and junction/symlink escape reject. Only the local build input becomes relative.
+The legacy document is not rewritten by graph collection: use the normal authoring Save to migrate its sidecar reference before source-free packaging.
+This does not relax general package path checks or the strict dynamic dependency policy.

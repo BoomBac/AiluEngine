@@ -141,6 +141,11 @@ namespace Ailu
                 nullptr
             });
             RegisterCreator({
+                "New VFX Asset", "Create VFX Asset", "NewVfx", "VFX Asset already exists or the target path is unavailable.", ".alasset",
+                [](const fs::path &directory, const String &name) { return CreateVfxAsset(directory, name); },
+                nullptr
+            });
+            RegisterCreator({
                 "New Widget Asset", "Create Widget Asset", "NewWidget", "Widget Asset already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateWidgetAsset(directory, name); },
                 [](const fs::path &directory, Vector2f popup_pos, std::function<void()> on_created)

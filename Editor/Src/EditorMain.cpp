@@ -1006,6 +1006,8 @@ int WINAPI WinMain(
     std::optional<std::filesystem::path> e2e_render_cpu_config;
     std::optional<std::filesystem::path> physics_validation;
     std::optional<std::filesystem::path> vfx_preview_lifecycle;
+    std::optional<std::filesystem::path> vfx_editor_lifecycle;
+    std::optional<std::filesystem::path> vfx_editor_project;
     std::optional<std::filesystem::path> animation_editor_lifecycle;
     std::optional<std::filesystem::path> animation_editor_project;
     std::optional<std::filesystem::path> widget_editor_lifecycle;
@@ -1249,6 +1251,32 @@ int WINAPI WinMain(
                 Application::SetAppCachePath((animation_editor_lifecycle->parent_path() / "animation-lifecycle-cache").wstring());
                 continue;
             }
+            if (argument == L"--vfx-editor-lifecycle-output")
+            {
+                if (vfx_editor_lifecycle || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                {
+                    throw std::invalid_argument("Expected one fresh VFX editor lifecycle output directory");
+                }
+                const auto path = std::filesystem::weakly_canonical(std::filesystem::absolute(context._arguments[argument_index]));
+                const auto allowed = std::filesystem::weakly_canonical(L"F:/AiluEngine/TestArtifacts");
+                const auto relative = path.lexically_relative(allowed);
+                if (relative.empty() || relative.is_absolute() || *relative.begin() == L".." || path == allowed || std::filesystem::exists(path))
+                {
+                    throw std::invalid_argument("VFX editor output must be a fresh directory under F:/AiluEngine/TestArtifacts");
+                }
+                vfx_editor_lifecycle = path;
+                Application::SetAppCachePath((path.parent_path() / L"vfx-editor-cache").wstring());
+                continue;
+            }
+            if (argument == L"--vfx-editor-lifecycle-project")
+            {
+                if (vfx_editor_project || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                {
+                    throw std::invalid_argument("Expected one isolated VFX editor project directory");
+                }
+                vfx_editor_project = std::filesystem::weakly_canonical(std::filesystem::absolute(context._arguments[argument_index]));
+                continue;
+            }
             if (argument == L"--vfx-preview-lifecycle")
             {
                 if (++argument_index == context._arguments.size())
@@ -1343,7 +1371,7 @@ int WINAPI WinMain(
         }
 #if !AILU_ENABLE_EDITOR_TEST_HARNESSES
         if (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
-            animation_editor_lifecycle || widget_editor_lifecycle)
+            animation_editor_lifecycle || widget_editor_lifecycle || vfx_editor_lifecycle)
             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
 #endif
         if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() ||
@@ -1376,6 +1404,20 @@ int WINAPI WinMain(
         if (vfx_preview_lifecycle && (is_batch || e2e_capture || physics_validation || benchmark_capture || profile_capture ||
                                       exit_after_frames || !smoke_plugin_path.empty() || launcher_shell))
             throw std::invalid_argument("vfx-preview-lifecycle cannot be combined with other lifecycle modes");
+        if (vfx_editor_lifecycle.has_value() != vfx_editor_project.has_value())
+        {
+            throw std::invalid_argument("vfx-editor-lifecycle-output and vfx-editor-lifecycle-project must be supplied together");
+        }
+        if (vfx_editor_lifecycle && (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
+                                     animation_editor_lifecycle || widget_editor_lifecycle || benchmark_capture || profile_capture ||
+                                     submission_profile_capture || exit_after_frames || !smoke_plugin_path.empty() || launcher_shell || rhi_baseline))
+        {
+            throw std::invalid_argument("vfx-editor-lifecycle-output cannot be combined with other lifecycle modes");
+        }
+        if (vfx_editor_lifecycle && graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kHiddenCompat)
+        {
+            throw std::invalid_argument("VFX native editor lifecycle requires hidden-compat graphics");
+        }
         if (widget_editor_lifecycle.has_value() != widget_editor_project.has_value())
             throw std::invalid_argument("widget-editor-lifecycle and widget-editor-project must be supplied together");
         if (widget_editor_lifecycle && (is_batch || list_tests || run_tests || e2e_capture || physics_validation || vfx_preview_lifecycle ||
@@ -1459,6 +1501,13 @@ int WINAPI WinMain(
     context._fixed_delta_seconds = fixed_delta_seconds;
     context._render_width = render_width;
     context._render_height = render_height;
+    if (vfx_editor_lifecycle)
+    {
+        // Native editor acceptance needs EditorLayer, Dock ownership and the real Automation pipe; batch mode omits them.
+        context._batch = false;
+        context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+        context._fixed_delta_seconds = 1.0f / 60.0f;
+    }
     if (animation_editor_lifecycle)
     {
         context._batch = true;
@@ -1490,6 +1539,9 @@ int WINAPI WinMain(
     }
     Editor::EditorApp app;
     if (startup_dock_layout) app.SetStartupDockLayoutPath(startup_dock_layout->wstring());
+    else if (vfx_editor_lifecycle)
+        app.SetStartupDockLayoutPath((vfx_editor_lifecycle->parent_path() /
+            (vfx_editor_lifecycle->filename().wstring() + L"-dock.json")).wstring());
     else if (physics_validation) app.SetStartupDockLayoutPath((*physics_validation / "dock_layout.json").wstring());
     else if (e2e_capture && editor_user_dir.empty()) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
     if (automation_grant_specified)
@@ -1567,6 +1619,8 @@ int WINAPI WinMain(
     test_options._render_cpu_config = e2e_render_cpu_config;
     test_options._physics_output = physics_validation;
     test_options._vfx_preview_lifecycle_output = vfx_preview_lifecycle;
+    test_options._vfx_editor_lifecycle_output = vfx_editor_lifecycle;
+    test_options._vfx_editor_project = vfx_editor_project;
     test_options._animation_editor_lifecycle_output = animation_editor_lifecycle;
     test_options._animation_editor_project = animation_editor_project;
     test_options._widget_editor_lifecycle_output = widget_editor_lifecycle;

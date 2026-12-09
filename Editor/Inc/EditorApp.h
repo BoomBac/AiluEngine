@@ -281,6 +281,7 @@ namespace Ailu
             ResourceReloadService _resource_reload_service;
             Scope<ViewCaptureService> _view_capture_service;
             Scope<AutomationVfxPreviewService> _vfx_preview_service;
+            Delegate<>::Handle _vfx_preview_frontend_handle = Delegate<>::kInvalidHandle;
             Scope<AutomationAnimationPreviewService> _animation_preview_service;
             Scope<AutomationUIPreviewService> _ui_preview_service;
             Scope<GameplayRunSession> _gameplay_session;

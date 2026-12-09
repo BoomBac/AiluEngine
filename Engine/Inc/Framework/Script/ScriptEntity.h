@@ -12,6 +12,7 @@
 #include "Framework/Script/ScriptCollider2D.h"
 #include "Framework/Script/ScriptRigidBody2D.h"
 #include "Framework/Script/ScriptSpriteRenderer.h"
+#include "Framework/Script/ScriptVfx.h"
 
 #include "generated/ScriptEntity.gen.h"
 
@@ -131,6 +132,8 @@ namespace Ailu
         std::optional<ScriptCollider2D> GetCollider2D() const;
         AFUNCTION(ScriptProperty)
         std::optional<ScriptSpriteRenderer> GetSprite() const;
+        AFUNCTION(ScriptProperty)
+        std::optional<ScriptVfx> GetVfx() const;
         AFUNCTION(ScriptProperty)
         std::optional<ScriptAnimator> GetAnimator() const;
         AFUNCTION(ScriptProperty)

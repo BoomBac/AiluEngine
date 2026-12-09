@@ -1155,11 +1155,22 @@ namespace Ailu
     bool AssetEditor::Save(const Guid &guid)
     {
         _system.RequireOwner();
-        const auto record = _system._database.Find(guid);
-        if (!record || record->_sub_asset || (record->_type == SceneAssetDocument::StaticType() && EditState(record->_guid).IsDirty()))
+        auto record = _system._database.Find(guid);
+        if (_system._is_committing || _system._is_notifying || !record || record->_sub_asset || _system._storage.IsReadOnly(record->_domain) ||
+            (record->_type == SceneAssetDocument::StaticType() && EditState(record->_guid).IsDirty()))
             return false; // Runtime edits require an explicit capture; the published document may be the last saved version.
         AssetLoadResult candidate;
         candidate._object = _system.GetHandle<Object>(guid).ResolveMutableSnapshot();
+        if (!candidate._object)
+        {
+            // A clean Catalog entry may outlive its evicted current. Never reload over unsaved authoring state.
+            if (EditState(guid).IsDirty())
+                return false;
+            candidate._object = _system.LoadSnapshot<Object>(guid);
+            record = _system._database.Find(guid); // Owner load/publication callbacks may unregister or replace the entry.
+            if (!record || !candidate._object || candidate._object != _system.GetHandle<Object>(guid).ResolveMutableSnapshot())
+                return false;
+        }
         candidate._document_guid = record->_guid;
         candidate._document_type = AssetTypeName(record->_type);
         candidate._name = record->_name;

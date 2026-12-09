@@ -1,5 +1,7 @@
 #include "Automation/AutomationRegistry.h"
 
+#include "Render/FrameResource.h"
+#include "Framework/Common/Application.h"
 #include <format>
 
 namespace Ailu
@@ -87,6 +89,8 @@ namespace Ailu
                 }
             }
 
+            if (desc._requires_frontend_upload && (!Application::IsMainThread() || !Render::FrameResourceManager::IsFrontendUploadPhaseOpen()))
+                return AutomationResult::Fail("frontend_upload_phase_required", "method must execute during frontend upload");
             return it->second._handler(context, arguments);
         }
 

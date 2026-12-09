@@ -2,6 +2,11 @@
 
 #include "Assets/PrefabAsset.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Framework/Common/Application.h"
+#include "Vfx/VfxAsset.h"
+#include "Vfx/VfxSystem.h"
+#include <cmath>
+#include <stdexcept>
 #include "Scene/Component.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
@@ -71,6 +76,46 @@ namespace Ailu
         return true;
     }
     ScriptEntity ScriptScene::Spawn(const ScriptAssetValue &prefab) const { return CreateEntity(prefab); }
+    ScriptEntity ScriptScene::SpawnVfx(const ScriptAssetValue &asset, const Vector3f &position) const
+    {
+        if ((Application::Instance() != nullptr && !Application::IsMainThread()) || !std::isfinite(position.x) ||
+            !std::isfinite(position.y) || !std::isfinite(position.z) || AssetSystem::TryGet() == nullptr || asset._guid.IsEmpty() ||
+            ScriptAssetValue::ResolveType(asset._asset_type) != VfxAsset::StaticType())
+            return {};
+        try
+        {
+            auto &scenes = SceneManagement::SceneMgr::Get();
+            if (_scene == nullptr || scenes.ActiveScene() != _scene || !scenes.IsPlaying())
+                return {};
+        }
+        catch (const std::logic_error &)
+        {
+            return {};
+        }
+        const auto metadata = AssetSystem::Get().Database().Find(asset._guid);
+        if (!metadata || metadata->_type != VfxAsset::StaticType() || AssetSystem::Get().LoadSnapshot<VfxAsset>(asset._guid) == nullptr)
+            return {};
+        auto *system = _scene->GetRegister().GetSystem<ECS::VfxSystem>();
+        if (system == nullptr)
+            return {};
+        const auto entity = CreateEntity("VfxOneShot");
+        if (!entity.IsValid())
+            return {};
+        auto &component = _scene->GetRegister().AddComponent<ECS::VfxComponent>(entity._entity);
+        component._asset_guid = asset._guid;
+        component._play_on_awake = true;
+        component._auto_destroy = true;
+        auto *transform = _scene->GetRegister().GetComponent<ECS::TransformComponent>(entity._entity);
+        transform->SetLocalPosition(position);
+        String error;
+        if (!system->Control(_scene->GetRegister(), entity._entity, ECS::EVfxPlaybackAction::kPlay, error))
+        {
+            _scene->GetRegister().RemoveComponent<ECS::VfxComponent>(entity._entity);
+            (void) _scene->DiscardUnpublishedEntity(entity._entity);
+            return {};
+        }
+        return entity;
+    }
     ScriptCamera ScriptScene::GetMainCamera() const
     {
         if (!IsValid()) return {};

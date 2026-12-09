@@ -1,6 +1,7 @@
 #include "Common/EditorTheme.h"
 #include <limits>
 #include "EditorApp.h"
+#include "Assets/VfxFileReload.h"
 #include "Widgets/GraphicsAnalyzerPreviewState.h"
 #include "Automation/AgentDockService.h"
 #include "Automation/AutomationEditorService.h"
@@ -481,6 +482,7 @@ namespace Ailu
                                                              { ReloadEngineConfig(); });
 
             _file_change_dispatcher.SetReloadService(&_resource_reload_service);
+            RegisterVfxAssetFileReload(_file_change_dispatcher, AssetSystem::Get());
             _file_change_dispatcher.RegisterExtensionHandler(L".json", [](const FileChangeEvent &event)
                                                              {
                                                                  ReloadActiveEditorTheme(fs::path(event._path));
