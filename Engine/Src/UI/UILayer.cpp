@@ -152,15 +152,54 @@ namespace Ailu
                     e.SetHandled();
                     InputRouteState::Get().Consume(InputChannel::kKeyboard);
                 }
+                if (modal_widget != nullptr && !e.Handled())
+                {
+                    e.SetHandled();
+                    InputRouteState::Get().Consume(InputChannel::kKeyboard);
+                }
                 return;
+            }
+            // Active popups are visually above Dock drag/resize zones. Closing popups no longer own input.
+            bool popup_above_zones = modal_widget != nullptr && modal_widget->InputWindow() == e._window;
+            for (const auto &widget : s_mgr->_widgets)
+            {
+                if (widget->IsPopup() && widget->InputWindow() == e._window && widget->_visibility == EVisibility::kVisible &&
+                    widget->_is_receive_event && widget->IsHover(ue._mouse_position))
+                {
+                    popup_above_zones = true;
+                    break;
+                }
+            }
+            auto front_hover = s_mgr->_widgets.end();
+            if (capture_target == nullptr)
+            {
+                for (auto it = s_mgr->_widgets.end(); it != s_mgr->_widgets.begin();)
+                {
+                    --it;
+                    if ((*it)->InputWindow() == e._window && (*it)->_visibility == EVisibility::kVisible &&
+                        (*it)->_is_receive_event && (*it)->IsHover(ue._mouse_position))
+                    {
+                        front_hover = it;
+                        break;
+                    }
+                }
             }
             bool is_in_zone = false;
             for (const auto &zone: s_mgr->GetInteractionZones())
             {
+                if (popup_above_zones)
+                    break;
                 if (zone._rect.z <= 0.0f || zone._rect.w <= 0.0f)
                     continue;
                 if (zone._owner != nullptr && zone._owner->InputWindow() != e._window)
                     continue;
+                if (zone._owner != nullptr && front_hover != s_mgr->_widgets.end())
+                {
+                    const auto owner = std::find_if(s_mgr->_widgets.begin(), front_hover,
+                                                    [&](const auto &widget) { return widget.get() == zone._owner; });
+                    if (owner != front_hover)
+                        continue; // A foreground Widget is also above interaction zones owned by Widgets behind it.
+                }
                 if (UIElement::IsPointInside(ue._mouse_position, zone._rect))
                 {
                     // A registered interaction zone is an explicit input layer. Its rectangle is

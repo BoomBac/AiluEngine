@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "f4f38abe-b1d7-4b98-92bc-2377e495a201",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "terrain_native",
+        "_dependencies": []
+    },
+    "_file": "terrain_native.hlsl",
+    "_vs_entry": "TerrainVS",
+    "_ps_entry": "TerrainGBufferPS"
+}

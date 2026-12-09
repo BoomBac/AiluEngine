@@ -2,6 +2,7 @@
 
 #include "Framework/Common/Utils.h"
 #include <format>
+#include <cmath>
 
 namespace Ailu
 {
@@ -84,7 +85,7 @@ namespace Ailu
                 if (param._has_range && value.IsNumber())
                 {
                     const f64 number = value.AsFloat();
-                    if (number < param._minimum || number > param._maximum)
+                    if (!std::isfinite(number) || number < param._minimum || number > param._maximum)
                     {
                         error = std::format("argument '{}' must be within [{}, {}]", path, param._minimum, param._maximum);
                         return false;
@@ -432,7 +433,14 @@ namespace Ailu
         {
             error.clear();
             if (value.IsNull())
+            {
+                if (param._strict)
+                {
+                    error = std::format("argument '{}' cannot be null", param._name);
+                    return false;
+                }
                 return true;
+            }
 
             if (param._is_array)
             {
@@ -441,10 +449,16 @@ namespace Ailu
                     error = std::format("argument '{}' must be a JSON array", param._name);
                     return false;
                 }
+                if (value.AsArray().size() < param._min_items || (param._max_items != 0u && value.AsArray().size() > param._max_items))
+                {
+                    error = std::format("argument '{}' array count must be within [{}, {}]; split the request",
+                                        param._name, param._min_items, param._max_items);
+                    return false;
+                }
                 // Scalar array item types remain permissive for compatibility
                 // with existing callers; declared object fields, enums and
                 // ranges are still validated per item.
-                const bool validate_items = param._type == EAutomationValueType::kObject ||
+                const bool validate_items = param._strict || param._type == EAutomationValueType::kObject ||
                                             !param._enum_values.empty() || param._has_range;
                 if (!validate_items)
                     return true;
@@ -463,7 +477,21 @@ namespace Ailu
             if (!ValidateValueShape(param, value, param._name, error))
                 return false;
             if (param._type == EAutomationValueType::kObject && !param._fields.empty() && value.IsObject())
+            {
+                if (param._strict)
+                {
+                    for (const auto &[key, member] : value.AsObject())
+                    {
+                        (void)member;
+                        if (std::none_of(param._fields.begin(), param._fields.end(), [&](const auto &field) { return field._name == key; }))
+                        {
+                            error = std::format("unknown argument '{}.{}'", param._name, key);
+                            return false;
+                        }
+                    }
+                }
                 return ValidateObjectFields(param._fields, value.AsObject(), param._name, error);
+            }
             return true;
         }
         bool ReadStringMember(const AutomationObject &object, const char *key, String &out, bool required,

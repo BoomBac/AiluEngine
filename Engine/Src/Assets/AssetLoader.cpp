@@ -51,6 +51,8 @@ namespace Ailu
             EAssetUpdateReason _load_reason = EAssetUpdateReason::kInitialLoad;
             std::chrono::steady_clock::time_point _accepted_at;
             std::optional<f64> _cancelled_duration_ms;
+            bool _discard_edits = false;
+            AssetEditState _discard_edit_state;
             std::set<u64> _waiters;
             std::set<Guid> _parents;
             Vector<AssetReference> _references;
@@ -223,7 +225,10 @@ namespace Ailu
             const auto state = flight->_handle.ReadState();
             return !_stopping && !flight->_abandoned && record && record->_uri == flight->_record._uri && record->_type == flight->_record._type &&
                    flight->_epoch == _system._storage.MountEpoch() && flight->_handle.IsValid() && state._requested_revision == flight->_requested_revision &&
-                   state._revision == flight->_base_revision;
+                   state._revision == flight->_base_revision &&
+                   (!flight->_discard_edits || (_system._editor.EditState(record->_guid)._revision == flight->_discard_edit_state._revision &&
+                                               _system._editor.EditState(record->_guid)._saved_revision == flight->_discard_edit_state._saved_revision &&
+                                               _system._editor.EditState(record->_guid)._next_revision == flight->_discard_edit_state._next_revision));
         }
         void ResolveReferences(const Ref<Flight> &flight, Vector<AssetReference> references)
         {
@@ -751,6 +756,14 @@ namespace Ailu
                 Finish(flight, committed._message);
             else
             {
+                if (flight->_discard_edits)
+                {
+                    auto restored = flight->_discard_edit_state;
+                    restored.MarkModified();
+                    restored.MarkSaved(restored._revision);
+                    _system._database.SetEditState(flight->_record._guid, restored);
+                    _system.RefreshDirtyResidency(flight->_record._guid);
+                }
                 ++_diagnostics._commit_count;
                 Finish(flight);
                 _system.NotifyPublishedGroup(events);
@@ -935,6 +948,18 @@ namespace Ailu
     AssetLoadTicket AssetLoader::Request(const Guid &guid, const Type *type, AssetLoadOptions options, Completion callback, bool reload, bool force_reimport,
                                          EAssetUpdateReason reason, bool auto_release)
     {
+        return RequestImpl(guid, type, options, std::move(callback), reload, force_reimport, reason, auto_release, nullptr);
+    }
+
+    AssetLoadTicket AssetLoader::RequestDiscard(const AssetEditSession &session)
+    {
+        return RequestImpl(session._guid, session._snapshot ? session._snapshot->GetType() : nullptr, {}, {}, true, false,
+                           EAssetUpdateReason::kSourceChanged, false, &session);
+    }
+
+    AssetLoadTicket AssetLoader::RequestImpl(const Guid &guid, const Type *type, AssetLoadOptions options, Completion callback, bool reload,
+                                            bool force_reimport, EAssetUpdateReason reason, bool auto_release, const AssetEditSession *discard_session)
+    {
         auto &state = *_impl;
         state._system.RequireOwner();
         const auto record = state._system._database.Find(guid);
@@ -944,7 +969,18 @@ namespace Ailu
         if (!owner)
             return Reject(guid, "Canonical asset owner is missing", std::move(callback), auto_release);
         const auto residency = state._system._asset_registry.QueryResidency(state._system._asset_registry.FindHandle(owner->_guid));
-        if (reload && (state._system._editor.EditState(owner->_guid).IsDirty() || residency._counts[static_cast<size_t>(EAssetPinReason::kEditSession)]))
+        const auto edit_state = state._system._editor.EditState(owner->_guid);
+        const auto owner_handle = state._system._asset_registry.FindHandle(owner->_guid);
+        if (discard_session && (record->_sub_asset || state._pumping || state._system._is_committing || state._system._is_notifying ||
+                                state._system._storage.IsReadOnly(owner->_domain) || state._flights.contains(owner->_guid) ||
+                                !state._system._database.GetEditState(owner->_guid).has_value() ||
+                                !discard_session->_residency_pin || discard_session->_publishing ||
+                                discard_session->_slot_generation != owner_handle._slot_generation ||
+                                discard_session->_snapshot_revision != owner_handle.GetRevision() ||
+                                discard_session->_snapshot != owner_handle.ResolveMutableSnapshot() ||
+                                discard_session->_edit_revision != edit_state._revision))
+            return Reject(guid, "Discard conflicts with a stale, unwritable or busy editing session", std::move(callback), auto_release);
+        if (reload && !discard_session && (edit_state.IsDirty() || residency._counts[static_cast<size_t>(EAssetPinReason::kEditSession)]))
         {
             LOG_WARNING("ASSET_RELOAD_CONFLICT asset={} reason=dirty_or_active_edit_session", owner->_uri);
             return Reject(guid, "Reload conflicts with unsaved asset edits or an active edit session", std::move(callback), auto_release);
@@ -986,6 +1022,8 @@ namespace Ailu
                 flight->_base_revision = flight->_handle.GetRevision();
                 state.StartAttempt(flight, reason);
             }
+            flight->_discard_edits = discard_session != nullptr;
+            flight->_discard_edit_state = edit_state;
             flight->_force_reimport = force_reimport || flight->_force_reimport;
             flight->_defer_shader_compile = options._defer_shader_compile;
             flight->_reason = reason;

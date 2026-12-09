@@ -7,6 +7,7 @@
 #include "Scene/Scene.h"
 
 #include <format>
+#include <algorithm>
 
 namespace Ailu
 {
@@ -128,7 +129,21 @@ namespace Ailu
             builders.emplace("scene.create_entity", [active_scene_guid](const AutomationObject &args) -> Scope<IEditorCommand>
             {
                 return MakeScope<CreateEntityCommand>(active_scene_guid(),
-                                                      args.contains("name") ? args.at("name").AsString() : String{});
+                                                      args.contains("name") ? args.at("name").AsString() : String{},
+                                                      Guid(args.contains("requested_guid") ? args.at("requested_guid").AsString() : String{}),
+                                                      args.contains("undo_requires_empty") && args.at("undo_requires_empty").AsBool());
+            });
+            builders.emplace("scene.instantiate_prefab", [active_scene_guid](const AutomationObject &args) -> Scope<IEditorCommand>
+            {
+                Vector<Guid> identities;
+                if (const auto it = args.find("requested_guids"); it != args.end() && it->second.IsArray())
+                {
+                    for (const auto &value : it->second.AsArray())
+                        identities.emplace_back(value.AsString());
+                }
+                return MakeScope<InstantiatePrefabCommand>(active_scene_guid(),
+                    Guid(args.contains("prefab_guid") ? args.at("prefab_guid").AsString() : String{}), std::move(identities),
+                    args.contains("expected_prefab_revision") ? args.at("expected_prefab_revision").AsUInt() : 0u);
             });
             builders.emplace("scene.reparent_entity", [active_scene_guid](const AutomationObject &args) -> Scope<IEditorCommand>
             {
@@ -192,6 +207,8 @@ namespace Ailu
         TransactionCommand::TransactionCommand(AutomationTransaction transaction, HashMap<String, TransactionOperationBuilder> builders)
             : _transaction(std::move(transaction)), _builders(std::move(builders))
         {
+            _has_prefab_operations = std::any_of(_transaction._operations.begin(), _transaction._operations.end(),
+                [](const auto &operation) { return operation._operation == "scene.instantiate_prefab"; });
         }
 
         Scope<IEditorCommand> TransactionCommand::Build(const AutomationTransactionOperation &operation, const AutomationObject &resolved_arguments)
@@ -202,12 +219,40 @@ namespace Ailu
 
         bool TransactionCommand::IsStructural(StringView operation_name)
         {
-            return operation_name == "scene.create_entity" || operation_name == "scene.reparent_entity" ||
+            return operation_name == "scene.instantiate_prefab" || operation_name == "scene.create_entity" || operation_name == "scene.reparent_entity" ||
                    operation_name == "scene.add_component" || operation_name == "scene.remove_component";
+        }
+
+        EditorCommandResult TransactionCommand::CheckPrefabOwner(EditorCommandContext &context)
+        {
+            if (!_has_prefab_operations)
+                return {true, "", ""};
+            auto &scene_manager = SceneManagement::SceneMgr::Get();
+            if (scene_manager.IsPlaying() || scene_manager.IsSimulating())
+                return {false, AutomationErrors::kEditorInPlayMode, "Prefab transaction history requires Edit mode"};
+            auto *scene = context._scene ? context._scene : scene_manager.ActiveScene();
+            const auto lifetime = scene ? scene->LifetimeReference().lock() : nullptr;
+            if (!scene || scene_manager.ActiveScene() != scene || !lifetime || lifetime->_scene != scene)
+                return {false, AutomationErrors::kSceneNotFound, "Prefab transaction requires its live active Scene owner"};
+            if (_prefab_owner_bound)
+            {
+                if (scene->AssetGuid() != _prefab_scene_guid || _prefab_scene_lifetime.lock() != lifetime)
+                    return {false, AutomationErrors::kSceneNotFound, "Prefab transaction cannot move to another Scene lifetime or same-GUID clone"};
+            }
+            else
+            {
+                _prefab_scene_guid = scene->AssetGuid();
+                _prefab_scene_lifetime = lifetime;
+                _prefab_owner_bound = true;
+            }
+            return {true, "", ""};
         }
 
         EditorCommandResult TransactionCommand::Validate(EditorCommandContext &context)
         {
+            const auto owner = CheckPrefabOwner(context);
+            if (!owner._success)
+                return owner;
             SceneManagement::Scene *scene = context._scene != nullptr ? context._scene : SceneManagement::SceneMgr::Get().ActiveScene();
             if (scene == nullptr)
                 return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
@@ -240,10 +285,29 @@ namespace Ailu
                 const size_t operation_index = index - 1;
                 if (!_pending_undo[operation_index])
                     continue;
-                // A failed later child still needs its target for recovery. Do not discard that newly created target.
-                const auto undone = !failures.empty() && _transaction._operations[operation_index]._operation == "scene.create_entity"
-                    ? EditorCommandResult{false, AutomationErrors::kCommandFailed, "creation rollback waits for later child recovery"}
-                    : (rollback ? _executed[operation_index]->Rollback(context) : _executed[operation_index]->Undo(context));
+                bool deleting_owned_prefab = false;
+                if (!rollback && _has_prefab_operations)
+                {
+                    if (const auto *reparent = dynamic_cast<const ReparentEntityCommand *>(_executed[operation_index].get()))
+                    {
+                        for (size_t owned_index = 0u; owned_index < _executed.size(); ++owned_index)
+                        {
+                            const auto *prefab = dynamic_cast<const InstantiatePrefabCommand *>(_executed[owned_index].get());
+                            if (_pending_undo[owned_index] && prefab && prefab->_root_guid == reparent->_entity_guid)
+                            {
+                                deleting_owned_prefab = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                // Full transaction ownership was checked before normal Undo. A newly created Prefab root is deleted in place by its pending creation Undo;
+                // restoring its temporary old sibling position would conflict with other owned roots awaiting the same deferred deletion safe point.
+                // Ordinary surviving entities and failed Execute rollback retain exact Reparent Undo semantics.
+                const auto undone = deleting_owned_prefab ? EditorCommandResult{true, "", ""}
+                    : !failures.empty() && _transaction._operations[operation_index]._operation == "scene.create_entity"
+                        ? EditorCommandResult{false, AutomationErrors::kCommandFailed, "creation rollback waits for later child recovery"}
+                        : (rollback ? _executed[operation_index]->Rollback(context) : _executed[operation_index]->Undo(context));
                 if (undone._success)
                 {
                     _pending_undo[operation_index] = false;
@@ -268,6 +332,24 @@ namespace Ailu
 
         EditorCommandResult TransactionCommand::Execute(EditorCommandContext &context)
         {
+            const auto owner = CheckPrefabOwner(context);
+            if (!owner._success)
+                return owner;
+            // Persisted Prefab tokens must fail before even a preceding group-marker creation, including on Redo.
+            // Other operation semantics and the existing rollback path remain unchanged; commands still recheck at execution.
+            for (size_t index = 0u; index < _transaction._operations.size(); ++index)
+            {
+                const auto &operation = _transaction._operations[index];
+                const auto token = operation._arguments.find("expected_prefab_revision");
+                if (operation._operation != "scene.instantiate_prefab" || token == operation._arguments.end() || !token->second.AsUInt())
+                    continue;
+                const auto guid = operation._arguments.find("prefab_guid");
+                const auto *resources = AssetSystem::TryGet();
+                if (!resources || guid == operation._arguments.end() ||
+                    resources->GetAssetRegistry().FindHandle(Guid(guid->second.AsString())).GetRevision() != token->second.AsUInt())
+                    return {false, AutomationErrors::kRecipeConflict,
+                        std::format("Prefab source revision conflict before transaction operation {} (scene.instantiate_prefab)", index)};
+            }
             if (_scene != nullptr)
             {
                 const auto identity = CheckScene(context);
@@ -354,6 +436,18 @@ namespace Ailu
             const auto validation = AutomationPhysicsService::ValidateTransaction(*scene, _transaction, _temp_results);
             if (!validation._success)
                 return rollback({false, validation._error._code, validation._error._message, validation._error._details});
+            if (_has_prefab_operations)
+            {
+                // Seal the final parent state after the transaction's normal property/reparent operations have completed.
+                // These helpers only record already-created full runtime handles; they do not perform Scene mutation.
+                for (const auto &command : _executed)
+                {
+                    if (auto *prefab = dynamic_cast<InstantiatePrefabCommand *>(command.get()))
+                        prefab->SealUndoOwnership(context);
+                    else if (auto *created = dynamic_cast<CreateEntityCommand *>(command.get()))
+                        created->SealUndoOwnership(context);
+                }
+            }
 
             // The whole transaction counts as a single edit revision.
             if (scene->EditRevision() != start_edit)
@@ -366,6 +460,31 @@ namespace Ailu
 
         EditorCommandResult TransactionCommand::Undo(EditorCommandContext &context)
         {
+            const auto owner = CheckPrefabOwner(context);
+            if (!owner._success)
+                return owner;
+            if (_has_prefab_operations)
+            {
+                Vector<ECS::Entity> owned_entities;
+                for (const auto &command : _executed)
+                {
+                    if (const auto *prefab = dynamic_cast<const InstantiatePrefabCommand *>(command.get()))
+                        owned_entities.insert(owned_entities.end(), prefab->_created_entities.begin(), prefab->_created_entities.end());
+                    else if (const auto *created = dynamic_cast<const CreateEntityCommand *>(command.get()))
+                        owned_entities.push_back(created->_created_entity);
+                }
+                // Refuse foreign children, changed generations and ownership before any property, reparent or sibling-root Undo.
+                for (const auto &command : _executed)
+                {
+                    EditorCommandResult ownership{true, "", ""};
+                    if (const auto *prefab = dynamic_cast<const InstantiatePrefabCommand *>(command.get()))
+                        ownership = prefab->ValidateUndoOwnership(context);
+                    else if (const auto *created = dynamic_cast<const CreateEntityCommand *>(command.get()))
+                        ownership = created->ValidateUndoOwnership(context, owned_entities);
+                    if (!ownership._success)
+                        return ownership;
+                }
+            }
             const auto identity = CheckScene(context);
             if (!identity._success)
                 return identity;

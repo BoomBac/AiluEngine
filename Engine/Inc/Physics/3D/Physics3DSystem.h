@@ -2,11 +2,29 @@
 
 #include "Physics/3D/Physics3DWorld.h"
 #include "Scene/Entity.h"
+#include "Terrain/TerrainRuntime.h"
+#include "Framework/Math/Guid.h"
 #include <unordered_map>
 #include <functional>
 
 namespace Ailu
 {
+    struct TerrainPhysicsStatus
+    {
+        u64 _scene_id = 0u;
+        ECS::Entity _entity = ECS::kInvalidEntity;
+        Guid _asset_guid = Guid::EmptyGuid();
+        u64 _asset_revision = 0u;
+        u64 _applied_revision = 0u;
+        u64 _instance_epoch = 0u;
+        Math::Vector3f _translation = Math::Vector3f(0);
+        bool _active = false;
+        u64 _applied_epoch = 0u;
+        u64 _cpu_hash = 0u;
+        ETerrainDerivedState _state = ETerrainDerivedState::kNotRequired;
+        String _error;
+        Physics3DTerrainBuildStats _tiles;
+    };
     namespace SceneManagement { class Scene; }
     // Normal points from self to other. Per-entity subscriptions are directed; ObserveContacts uses a canonical full-Entity pair.
     struct Physics3DEntityContact
@@ -80,6 +98,7 @@ namespace Ailu::ECS
         // Owner-thread observation of a failed creation attempt for this live Entity/current configuration; never synchronizes.
         // A miss leaves failure unchanged. Clone, Stop and Clear do not carry creation failures.
         bool ReadCreationFailure(Register &r, Entity entity, Physics3DResult &failure) const;
+        bool ReadTerrainStatus(Entity entity, TerrainPhysicsStatus &status) const;
         // Read-only applied configuration and current collision pose; never synchronizes or rebuilds on the render thread.
         Physics3DResult ReadBodyDescription(Entity entity, Physics3DBodyDesc &description) const;
         // Runtime observation only: no World creation, configuration consumption or command draining.
@@ -97,6 +116,7 @@ namespace Ailu::ECS
         struct Impl;
         std::unique_ptr<Impl> _impl;
         void DispatchEvents(Register &r);
+        void SynchronizeTerrains(Register &r);
         Physics3DRuntime *_runtime = nullptr;
         SceneManagement::Scene *_scene = nullptr;
         Entity _scene_root = kInvalidEntity;

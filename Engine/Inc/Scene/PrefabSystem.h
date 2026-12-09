@@ -3,6 +3,7 @@
 #define __PREFAB_SYSTEM_H__
 
 #include "Scene/Scene.h"
+#include <span>
 
 namespace Ailu
 {
@@ -22,7 +23,8 @@ namespace Ailu::SceneManagement
         static Ref<PrefabAssetDocument> CreatePrefabDocument(const Scene &scene, ECS::Entity root_entity);
         // Updates an existing Prefab document while preserving stable prefab-local entity GUIDs.
         static bool UpdatePrefabDocument(const Scene &scene, ECS::Entity root_entity, PrefabAssetDocument &prefab);
-        static PrefabInstantiateResult Instantiate(Scene &scene, const PrefabAssetDocument &prefab);
+        // Optional row-order identity map is retained by commands for exact Undo/Redo identity. Conflicts are rejected before mutation.
+        static PrefabInstantiateResult Instantiate(Scene &scene, const PrefabAssetDocument &prefab, std::span<const Guid> requested_guids = {});
         static bool RecordPropertyOverride(Scene &scene, ECS::Entity entity, StringView component, StringView property);
         static bool RevertProperty(Scene &scene, ECS::Entity entity, const PrefabAssetDocument &prefab,
                                    StringView component, StringView property);

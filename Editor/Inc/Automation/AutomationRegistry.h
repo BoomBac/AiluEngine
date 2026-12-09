@@ -31,6 +31,8 @@ namespace Ailu
             EAutomationRunMode _run_mode = EAutomationRunMode::kAny;
             bool _requires_frontend_upload = false;
             AutomationSchema _input_schema;
+            AutomationSchema _output_schema;
+            bool _strict_input = false;
         };
 
         using AutomationHandler = std::function<AutomationResult(

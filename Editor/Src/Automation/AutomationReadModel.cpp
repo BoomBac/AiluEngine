@@ -5,8 +5,10 @@
 #include "Physics/2D/Physics2DComponents.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
+#include "Terrain/TerrainAsset.h"
 
 #include <format>
+#include <cctype>
 
 namespace Ailu
 {
@@ -34,6 +36,17 @@ namespace Ailu
                 pos += 2;
             }
             return result;
+        }
+
+        const Type *FindAutomationType(StringView stable_type)
+        {
+            const String name = DenormalizeTypeName(stable_type);
+            for (const auto *type : Type::GetAllTypes())
+            {
+                if (type->FullName() == name)
+                    return type;
+            }
+            return nullptr;
         }
 
         String ComponentStableTypeName(ECS::ComponentTypeId type_id)
@@ -758,6 +771,82 @@ namespace Ailu
 
             {
                 ComponentDescriptor desc;
+                desc._stable_type = "Ailu.ECS.TerrainComponent";
+                desc._display_name = "Terrain";
+                AddField<ECS::TerrainComponent>(desc, "_terrain_guid", "Terrain Asset", EAutomationValueType::kGuid,
+                    "Terrain", [](const ECS::TerrainComponent &component) { return ToAutomationValue(component._terrain.GetGuid()); },
+                    [](ECS::TerrainComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsString())
+                            return false;
+                        const String text = value.AsString();
+                        if (!text.empty())
+                        {
+                            if (text.size() != 36u)
+                                return false;
+                            for (size_t index = 0u; index < text.size(); ++index)
+                            {
+                                const bool separator = index == 8u || index == 13u || index == 18u || index == 23u;
+                                if (separator ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
+                                    return false;
+                            }
+                        }
+                        const Guid guid(text);
+                        if (guid.IsEmpty())
+                        {
+                            component._terrain.Reset();
+                            return true;
+                        }
+                        if (!guid.IsValid() || !AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid))
+                            return false;
+                        AssetRef<TerrainAsset> reference;
+                        reference.SetGuid(guid);
+                        if (!reference.IsResolved())
+                            return false;
+                        component._terrain = std::move(reference);
+                        return true;
+                    });
+                AddField<ECS::TerrainComponent>(desc, "_lod_error", "LOD Error", EAutomationValueType::kFloat,
+                    "Terrain", [](const ECS::TerrainComponent &component) { return AutomationValue(component._lod_error); },
+                    [](ECS::TerrainComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsNumber() || !std::isfinite(value.AsFloat()) || value.AsFloat() <= 0.0 || value.AsFloat() > 1000.0)
+                            return false;
+                        component._lod_error = static_cast<f32>(value.AsFloat());
+                        return true;
+                    });
+                AddField<ECS::TerrainComponent>(desc, "_cast_shadow", "Cast Shadow", EAutomationValueType::kBool,
+                    "Terrain", [](const ECS::TerrainComponent &component) { return AutomationValue(component._cast_shadow); },
+                    [](ECS::TerrainComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        component._cast_shadow = value.AsBool();
+                        return true;
+                    });
+                AddField<ECS::TerrainComponent>(desc, "_enable_collision", "Enable Collision", EAutomationValueType::kBool,
+                    "Terrain", [](const ECS::TerrainComponent &component) { return AutomationValue(component._enable_collision); },
+                    [](ECS::TerrainComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        component._enable_collision = value.AsBool();
+                        return true;
+                    });
+                AddField<ECS::TerrainComponent>(desc, "_visible", "Visible", EAutomationValueType::kBool,
+                    "Terrain", [](const ECS::TerrainComponent &component) { return AutomationValue(component._visible); },
+                    [](ECS::TerrainComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        component._visible = value.AsBool();
+                        return true;
+                    });
+                registry.Register(std::move(desc));
+            }
+
+            {
+                ComponentDescriptor desc;
                 desc._stable_type = "Ailu.ECS.SpriteRendererComponent";
                 desc._display_name = "Sprite Renderer";
                 AddField<ECS::SpriteRendererComponent>(desc, "_sprite_guid", "Sprite", EAutomationValueType::kGuid,
@@ -1126,7 +1215,7 @@ namespace Ailu
                 return EAutomationValueType::kInteger;
             if (type_name == "String" || type_name == "std::string")
                 return EAutomationValueType::kString;
-            if (type_name == "Guid")
+            if (type_name == "Guid" || type_name == "Ailu::Guid")
                 return EAutomationValueType::kGuid;
             if (type_name == "Color")
                 return EAutomationValueType::kColor;
@@ -1134,7 +1223,7 @@ namespace Ailu
                 return EAutomationValueType::kQuaternion;
             if (type_name == "Vector2f" || type_name == "Vector3f" || type_name == "Vector4f")
                 return EAutomationValueType::kVector;
-            if (const Type *type = prop.GetType())
+            if (const Type *type = FindAutomationType(prop.TypeName()))
             {
                 if (dynamic_cast<const Enum *>(type) != nullptr)
                     return EAutomationValueType::kEnum;
@@ -1195,7 +1284,9 @@ namespace Ailu
                 return ToAutomationValue(prop.Get<Color>(instance));
             if (type_name == "Quaternion")
                 return ToAutomationValue(prop.Get<Quaternion>(instance));
-            if (const Type *type = prop.GetType())
+            if (type_name == "Guid" || type_name == "Ailu::Guid")
+                return ToAutomationValue(prop.Get<Guid>(instance));
+            if (const Type *type = FindAutomationType(prop.TypeName()))
             {
                 if (const Enum *enum_type = dynamic_cast<const Enum *>(type))
                 {
@@ -1281,7 +1372,7 @@ namespace Ailu
                 prop.Set<Quaternion>(instance, ToQuaternion(value), PropertyInfo::EPropertyChangeSource::kAutomation);
                 return true;
             }
-            if (const Type *type = prop.GetType())
+            if (const Type *type = FindAutomationType(prop.TypeName()))
             {
                 if (const Enum *enum_type = dynamic_cast<const Enum *>(type))
                 {

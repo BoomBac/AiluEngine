@@ -477,6 +477,18 @@ the corresponding sequence, stop/restart, native Dock, UI-only and offscreen run
 ## Scene entity restoration stable point
 
 SceneMgr eager preparation uses AssetSystem's existing requests/WaitLoad, not a new IO/upload path. A later dependency wait can publish an earlier group's
+
+Application clears the main/render completion flags when starting a new render worker and after joining a stopped one.
+The worker checks its stop flag immediately after WaitForMain: the notification used to stop/join it must not begin
+another frame or signal completion for a nonexistent frame. Registry retirement belongs to Main's joined/drained safe points, not worker BeginFrame.
+Pause/restart during native Dock host changes preserves the same CPU borrow and frame-completion contract.
+Backend recording failures publish an exception through Application::NotifyRenderFailure and wake Main; WaitForRender propagates that failure.
+Starting a new worker clears the prior completion/failure state, so a previous worker's terminal notification or exception cannot satisfy the new frame.
+
+
+## Scene entity restoration stable point
+
+SceneMgr eager preparation uses AssetSystem's existing requests/WaitLoad, not a new IO/upload path. A later dependency wait can publish an earlier group's
 reload; whole-batch revision/object checks reject that mixture before ECS mutation. The Scene document is rechecked before activation as well.
 Scene::BeginEntityMutation joins prior render recording and Scene jobs, batches Scene dirty/edit/structure updates, and allows no system update during restore.
 Failure unlinks/destroys only newly created shells, releases failed transaction ownership and restores Scene revision/dirty state; it does not flush unrelated

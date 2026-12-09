@@ -38,7 +38,7 @@ namespace Ailu
                 schema.emplace("category", AutomationValue(prop.MetaInfo().GetString("Category", String{"General"})));
                 if (value_type == EAutomationValueType::kEnum)
                 {
-                    if (const Type *type = prop.GetType())
+                    if (const Type *type = FindAutomationType(prop.TypeName()))
                     {
                         if (const Enum *enum_type = dynamic_cast<const Enum *>(type))
                         {
@@ -106,7 +106,7 @@ namespace Ailu
         // -----------------------------------------------------------------------
         AutomationResult GenericReflectionAdapter::Describe(StringView stable_type) const
         {
-            const Type *type = Type::Find(DenormalizeTypeName(stable_type));
+            const Type *type = FindAutomationType(stable_type);
             if (type == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "unknown type");
 
@@ -125,7 +125,7 @@ namespace Ailu
         {
             if (instance == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "object instance is null");
-            const Type *type = Type::Find(DenormalizeTypeName(stable_type));
+            const Type *type = FindAutomationType(stable_type);
             if (type == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "unknown type");
             for (const PropertyInfo &prop : type->GetProperties())
@@ -144,7 +144,7 @@ namespace Ailu
         {
             if (instance == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "object instance is null");
-            const Type *type = Type::Find(DenormalizeTypeName(stable_type));
+            const Type *type = FindAutomationType(stable_type);
             if (type == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kInvalidType, "unknown type");
             for (const PropertyInfo &prop : type->GetProperties())
@@ -179,7 +179,7 @@ namespace Ailu
         {
             if (ComponentDescriptorRegistry::Get().Find(stable_type) != nullptr)
                 return _component_adapter.get();
-            if (Type::Find(DenormalizeTypeName(stable_type)) != nullptr)
+            if (FindAutomationType(stable_type) != nullptr)
                 return _reflection_adapter.get();
             return nullptr;
         }

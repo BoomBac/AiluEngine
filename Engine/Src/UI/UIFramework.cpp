@@ -17,6 +17,27 @@
 
 namespace Ailu::UI
 {
+    namespace
+    {
+        void ApplyModalSurfaceTheme(UIElement &content, const UITheme *theme)
+        {
+            if (auto *border = content.As<Border>())
+            {
+                // Blur belongs to the separate backdrop; the dialog must remain an opaque themed surface.
+                UIBrush surface;
+                surface._type = EUIBrushType::kColor;
+                surface._tint = Color(0.12f, 0.12f, 0.14f, 1.0f);
+                if (theme != nullptr)
+                {
+                    if (const auto *style = theme->FindBorderStyle("Popup"))
+                        surface._tint = style->_visual._background._tint;
+                }
+                surface._tint.a = 1.0f;
+                border->GetStyleOverride().SetBackground(surface);
+                border->InvalidateStyle(EStyleInvalidation::kPaintOnly);
+            }
+        }
+    }
     static UIManager* g_pUIManager = nullptr;
     //----------------------------------------------------------------------------------------UIManager-----------------------------------------------------------------------------
     void UIManager::Init()
@@ -313,22 +334,7 @@ namespace Ailu::UI
         popup_pos.y = std::clamp(popup_pos.y, kScreenPadding, std::max(kScreenPadding, window_size.y - popup_size.y - kScreenPadding));
 
         if (is_modal)
-        {
-            if (auto *border = root->As<Border>())
-            {
-                // The separate modal backdrop can blur the window; the dialog itself needs a readable themed surface.
-                UIBrush surface_brush;
-                surface_brush._type = EUIBrushType::kColor;
-                surface_brush._tint = Color(0.12f, 0.12f, 0.14f, 1.0f);
-                if (_theme != nullptr)
-                {
-                    if (const auto *popup_style = _theme->FindBorderStyle("Popup"))
-                        surface_brush._tint = popup_style->_visual._background._tint;
-                }
-                surface_brush._tint.a = 1.0f;
-                border->GetStyleOverride().SetBackground(surface_brush);
-            }
-        }
+            ApplyModalSurfaceTheme(*root, _theme);
 
         popup_widget->SetParent(target_window);
         popup_widget->BindOutput(RenderTexture::WindowBackBuffer(target_window));
@@ -585,7 +591,18 @@ namespace Ailu::UI
         // Render-only passive overlays are absent from the input popup stack and have no backdrop.
         return false;
     }
-    void UIManager::SetTheme(UITheme *theme) { _theme = theme; }
+    void UIManager::SetTheme(UITheme *theme)
+    {
+        _theme = theme;
+        for (const auto &entry : _popup_stack)
+        {
+            if (entry._is_modal)
+            {
+                if (const auto content = entry._content.lock())
+                    ApplyModalSurfaceTheme(*content, _theme);
+            }
+        }
+    }
     void UIManager::SetDefaultFont(Ref<Render::Font> font)
     {
         SetFonts(std::move(font), _emphasis_font, _monospace_font);

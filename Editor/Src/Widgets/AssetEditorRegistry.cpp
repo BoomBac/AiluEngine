@@ -1,4 +1,6 @@
 #include "Widgets/AssetEditorRegistry.h"
+#include "Editors/TerrainAssetEditor.h"
+#include "Terrain/TerrainAsset.h"
 
 #include "Assets/AssetDatabase.h"
 #include "Assets/PrefabAsset.h"
@@ -63,6 +65,7 @@ namespace Ailu
             RegisterEditor<AnimationControllerAsset, AnimationControllerEditor>();
             RegisterEditor<BlendSpaceAsset, BlendSpaceAssetEditor>();
             RegisterEditor<InputActionAsset, InputActionAssetEditor>();
+            RegisterEditor<TerrainAsset, TerrainAssetEditor>();
             RegisterEditor<AudioClip, AudioClipEditor>();
             RegisterEditor<SkeletonAsset, SkeletonAssetEditor>();
 

@@ -21,6 +21,14 @@ namespace Ailu
                 entry.emplace("type", AutomationValue(AutomationValueTypeToString(param._type)));
                 entry.emplace("required", AutomationValue(param._required));
                 entry.emplace("is_array", AutomationValue(param._is_array));
+                if (param._strict)
+                    entry.emplace("strict", AutomationValue(true));
+                if (param._is_array)
+                {
+                    entry.emplace("min_items", AutomationValue(param._min_items));
+                    if (param._max_items != 0u)
+                        entry.emplace("max_items", AutomationValue(param._max_items));
+                }
                 if (!param._enum_values.empty())
                 {
                     AutomationArray values;
@@ -91,6 +99,9 @@ namespace Ailu
                                            entry.emplace("run_mode", AutomationValue(AutomationRunModeToString(method._run_mode)));
                                    entry.emplace("requires_frontend_upload", AutomationValue(method._requires_frontend_upload));
                                            entry.emplace("input_schema", SchemaToValue(method._input_schema));
+                                           entry.emplace("strict_input", AutomationValue(method._strict_input));
+                                           if (!method._output_schema._params.empty())
+                                               entry.emplace("output_schema", SchemaToValue(method._output_schema));
                                            methods.emplace_back(AutomationValue(std::move(entry)));
                                        });
                                    }

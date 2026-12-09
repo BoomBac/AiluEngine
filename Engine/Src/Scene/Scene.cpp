@@ -182,6 +182,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::CVXGI>();
         _register.RegisterComponent<ECS::SpriteRendererComponent>();
         _register.RegisterComponent<ECS::VfxComponent>();
+        _register.RegisterComponent<ECS::TerrainComponent>();
         _register.RegisterComponent<ECS::AudioSourceComponent>();
         _register.RegisterComponent<ECS::AudioListenerComponent>();
         _scene_root = _register.Create();

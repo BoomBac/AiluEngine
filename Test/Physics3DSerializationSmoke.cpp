@@ -661,6 +661,25 @@ namespace
         Check(physics.HasBody(source) && !copy_physics.HasBody(source), "copy body removal independent");
         std::cout << "METRIC clone_worlds=2 original_bodies=" << physics.GetBodyCount() << " copied_bodies=" << copy_physics.GetBodyCount() << '\n';
     }
+    void CharacterTerrainOwnershipDocuments()
+    {
+        SceneEntityDocument document;
+        document._has_transform_component = true;
+        document._has_character_controller_3d_component = true;
+        document._has_terrain_component = true;
+        document._terrain_component._enable_collision = true;
+        Check(!ValidateScenePhysics3DDocument(document), "enabled Character and Terrain collision reject conflicting document ownership");
+        document._disabled_components = {"CCharacterController3D"};
+        Check(ValidateScenePhysics3DDocument(document), "disabled Character permits Terrain collision document");
+        document._disabled_components = {"TerrainComponent"};
+        Check(ValidateScenePhysics3DDocument(document), "disabled Terrain component permits Character document");
+        document._disabled_components.clear();
+        document._terrain_component._enable_collision = false;
+        Check(ValidateScenePhysics3DDocument(document), "render-only Terrain permits Character document");
+        document._terrain_component._enable_collision = true;
+        Check(!ValidateScenePhysics3DDocument(Read<SceneEntityDocument>(Json(document))),
+              "serialized Character and Terrain ownership conflict remains rejected after roundtrip");
+    }
     void InvalidDocuments(AssetSystem &resources, Physics3DRuntime &runtime, const Path &root)
     {
         Scene source("Invalid", false);
@@ -805,6 +824,7 @@ int main(int argc, char **argv)
             std::cout << "PASS group=" << name << '\n';
         };
         run("documents", Documents);
+        run("character_terrain", CharacterTerrainOwnershipDocuments);
         run("scene", [&] { SceneRoundTrip(resources, runtime, root); });
         run("legacy", [&] { LegacyAndTriggers(resources, runtime, root); });
         run("prefab", [&] { Prefabs(resources, root); });

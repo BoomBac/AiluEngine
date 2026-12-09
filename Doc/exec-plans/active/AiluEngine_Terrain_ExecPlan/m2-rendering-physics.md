@@ -81,4 +81,5 @@ LOD 建议 geometric error：对 node coarse Grid 的同样三角形插值，与
 | M2-A7 | Graph/RHI | capture 中每个实际访问有 RG declaration；DX12 Debug Layer 无新增错误、无 UAF/unsafe release；非 terrain scene 和相关 physics/render smoke 通过 |
 | M2-A8 | build/package | 阶段 Debug build；Player native payload 与 shader artifact closure 正确，至少用现有 package test 证明地形可渲染/碰撞（若环境需完整 Player，按最小方式验证）；无 Editor-only dependency |
 
-记录样例 camera、frame count、height range、碰撞量化/接缝误差、渲染支持矩阵与图片路径。更新 terrain/rendering/physics architecture 实际实现；M2 所有 AC 通过后进入 M3。
+记录样例 camera、frame count、height range、碰撞量化/接缝误差、渲染支持矩阵与图片路径。更新 terrain/rendering/physics architecture 实际实现。
+2026-12-05本轮授权仅M2：所有AC通过后更新[m2-validation.md](m2-validation.md)并STOP，不自动进入M3；后续需要新的用户指令。

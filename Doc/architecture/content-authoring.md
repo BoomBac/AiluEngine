@@ -2,7 +2,7 @@
 
 ## Purpose
 
-本文档描述当前 Editor 如何把结构化的 2D 内容描述转换为真实 Asset、Entity、Component 与脚本文件，以及该链路的
+本文档描述当前 Editor 如何把结构化的内容描述转换为真实 Asset、Entity、Component、Terrain 与脚本文件，以及该链路的
 所有权、持久化、冲突和权限边界。
 
 主要入口：
@@ -10,6 +10,7 @@
 - `Editor/Inc/Automation/AutomationContentService.h`
 - `Editor/Src/Automation/AutomationContentService.cpp`
 - `Editor/Src/Automation/AutomationReadModel.cpp`
+- `Editor/Inc/Automation/AutomationTerrainService.h`、`Editor/Src/Automation/AutomationTerrain{Service,Creation,Analysis}.cpp`
 - `Engine/Src/Framework/Script/ScriptSystem.cpp`
 - `Engine/Inc/Assets/AssetDocument.h`
 
@@ -18,11 +19,12 @@
 `AutomationContentService` 注册以下内容方法，并注册 Build Profile 补充根查询/编辑方法：
 
 ```text
-asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset / WidgetAsset 创建
+asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset / WidgetAsset / VfxAsset / TerrainAsset 创建
 asset.write_script  替换已有 ScriptAsset 的 Lua 源文件（destructive）
 game.recipe.preview 解析 GameRecipe 并返回 dry-run diff / conflicts
 game.recipe.apply   创建 recipe assets，然后把实体/组件修改作为单个事务应用
 build.profile_roots.get/.set 查询/编辑指定 profile 的补充资产根
+terrain.describe/query/preview/apply/capture/validate 通过既有 registry 的有界地形编辑与观察
 ```
 
 `asset.create` 和 `game.recipe.apply` 属于 safe-write；`asset.write_script` 属于 destructive-write，因为它会无 Undo 地
@@ -64,6 +66,108 @@ WidgetAuthoring 仅构造、验证 Widget body 并判断内容是否可复用，
 的 `additionalAssets`；资源是否进入包取决于消费者的持久引用和独立的依赖收集。
 
 
+## Terrain assets and structured tools
+
+Terrain 创建、场景实例和编辑共用现有 AssetEditor、Registry、TerrainEditSession 与 EditorCommandManager；
+Engine 的 TerrainAuthoring/TerrainQuery 不依赖 Editor、MCP 或 JSON RPC。完整算法、CPU snapshot 与派生 owner 合同见
+[terrain.md](terrain.md#structured-terrain-automation-v1)。本文记录源码合同，构建、MCP、图像和原生验收证据分别保存在 Terrain ExecPlan。
+
+### Asset creation and component references
+
+`asset.create kind=terrain` 只接受可写、contained 的 `project://*.alasset` URI。`terrain` 为 typed object：
+
+| 字段 | 合同 |
+| --- | --- |
+| `size_x`, `size_z` | 米；默认1024；每轴1–32768。 |
+| `height_resolution_x`, `height_resolution_z` | 每轴129/257/513/1025/2049，默认1025；端点包含。 |
+| `weight_resolution_x`, `weight_resolution_z` | 对应 height resolution减一；cell-centered RGBA8。 |
+| `base_height` | 米；默认0；范围±10000。 |
+| `layers` | 1–4项；省略使用固定默认 Base GUID。每项包含稳定 `guid`、可选 `name`、`albedo_guid/normal_guid/mask_guid`、`tile_size/roughness/normal_strength`。 |
+
+布局、payload budget、唯一层 GUID 和 typed Texture2D metadata 在分配权威数组前验证。非空纹理必须来自 runtime domain；
+CPU 创建不要求 GPU hydration。默认首层权重255，其余0。先构造 sealed candidate，再沿通用 CreateAndSave 提交 manifest、native sidecar 与 Catalog。
+同路径已有文件或 Catalog entry 一律拒绝，不覆盖、不借 display name 识别所有权。响应含 asset_guid/type/revision/content_hash、
+dependency status、persistence=saved 与 creation_undoable=false。资产创建沿用既有非 Undo 语义。
+
+```json
+{
+  "kind":"terrain",
+  "asset_path":"project://Terrain/Hills.alasset",
+  "terrain":{"size_x":256,"size_z":256,"height_resolution_x":129,"height_resolution_z":129,"base_height":0}
+}
+```
+
+场景实例使用普通 `scene.create_entity` / `scene.add_component` / `scene.set_property` 或既有 transaction。
+稳定 descriptor 为 `Ailu.ECS.TerrainComponent`，字段包括 `_terrain_guid`、`_lod_error`、`_cast_shadow`、`_enable_collision` 和 `_visible`。
+写 `_terrain_guid` 验证并通过正常 loader 解析 TerrainAsset，再设置 typed AssetRef，失败保留旧绑定；空 GUID 显式清空。
+没有额外 terrain.create_entity 入口，没有第二套 Terrain ECS/scene format。
+
+### Discovery, concurrency and command boundaries
+
+`AutomationTerrainService` 注册六个 v1 方法：describe/query/preview/apply/capture/validate。Method descriptors 提供权限、run_mode、
+typed input/output schemas、enum、单位与限制；`automation.list_methods` 和 MCP ToolCatalog 共用它们，通用 schema 支持严格对象和有界数组。
+schema 错误在 handler 前返回既有 AutomationResult envelope。可信 host 授予权限，客户端请求中的字段不能提升为 safe-write。
+`terrain.apply` 为 safe-write/Edit；preview 为 read-only/Edit，其他 Terrain 观察工具为 read-only/any。创建的 Edit 限制由共用创建 owner 检查。
+
+修改必须显式指定 asset_guid，因为共享资产的所有实例都会看到发布。describe/query 可用显式 scene_guid/entity_guid resolve asset；
+world 请求必须提供这个实例，按 full live Entity 与 active Scene GUID 验证 translation-only 父链，不隐式选择 MainCamera scene。
+local 坐标以地形最小 XZ 角为原点，米为单位，Y up；world 只做合法平移转换。坡度为度，region falloff 为米。
+
+`expected_revision` 为十进制 u64 字符串，对应真实 Registry snapshot revision；响应 revision 同样为字符串，避免 JSON 精度损失。
+AssetEditor 的 editing_revision 是独立 dirty/save lineage 整数，不能用作 Terrain 的此 concurrency token。跨 Editor 重启比较 asset/entity GUID 和
+16位十六进制 content_hash；进程内 revision 不作为持久内容身份。base_hash 与 recipe_hash 分别表示 replay origin 与 metadata。
+
+preview/apply 接受互斥的 typed `operations` 或 `recipe` 对象；无 arbitrary JSON-string 逃逸口。单请求最多128操作，稳定 operation GUID，
+算法 version=1；当前可用 op 为 set_height/add_height/flatten/smooth/noise/stamp/paint_layer/paint_by_rule，以及下方 path/mask 三项。
+操作 region 使用 type=all/rectangle/circle/polygon/path 以及对应的 center_x/center_z、size_x/size_z、radius、vertices、falloff 等字段。
+PaintByRule 使用 ordered rules 的 layer_guid/min_height/max_height/min_slope_deg/max_slope_deg/height_feather_m/slope_feather_deg。
+Stamp 嵌入 bounded immutable heights 与 content_hash，不打开外部路径。更详细的 typed fields 由当前 registry discover，不能以旧例子猜字段。
+
+preview 不 publish、不保存、不留 Undo，不改 render/physics。apply 重跑同一 evaluator，比较 expected_revision、可选 expected_hash 与
+expected_candidate_hash，并由既有 TerrainEditCommand 在主线程 commit 再检查 edit/registry lineage。整批为单个 Undo command。
+旧 revision、重复 AddHeight 请求、candidate mismatch 或非法 operation 不覆盖当前资产。客户端不能自动更新 revision 后重放旧 delta。
+默认64MiB history 超限明确 budget_exceeded，保留旧 Undo；当前 Recipe 总计4096操作、工作内存和 lattice footprint 上限仍生效。
+
+Recipe apply 使用 `{version,algorithm_version,base_hash,operations}`，从资产内已有 immutable base 重放；不接受任意替换 base。
+无 Recipe ownership 或 base_hash 不符时冲突；现有 operations 的全部 stable IDs 必须保持为相同顺序的前缀，不能删掉或重排已有/手工 history。
+同 ID 的参数修改和尾部追加允许，普通 operations 保留手工编辑路径；相同 baked/metadata 内容 no_change，不重复发布。
+
+成功 commit 返回 status=committed/no_change、candidate_hash、changed counts/dirty tiles、affected instances、revision/hash 和 persistence。
+`save:true` 明确在 commit 后调用已有 AssetEditor save；save_failed 在 error.details 中保留 committed、persistence、revision/hash 与派生状态，
+published dirty snapshot 和 Undo 仍可用于恢复/重试。也可单独调用既有 destructive-write asset.save；该工具的 expected_revision 为 editing_revision 整数，不能传 Terrain revision 字符串。
+保存 Terrain 不保存场景，场景 GUID/instance 仍由普通 Scene owner 持久化。
+CPU commit、磁盘保存、GPU ready/uploaded/recorded 与 collision applied 是独立状态。读工具只观察派生 owner 的版本/epoch，不 busy wait 或触发重建。
+
+### Query, map and validation responses
+
+query 的 sample 使用 points:[{x,z}]，最多4096点，各点 valid/out_of_bounds 与顶层 partial 保留部分成功；返回 height、normal、slope_deg、
+dominant layer GUID 和 normalized layer weights。region_stats 使用 clipped rectangle、显式 sample_step_m，最多4096 lattice points；
+空 region 返回 valid=false，非空报告 height/slope min/max/mean、layer coverage 和投影面积，标注 coarse approximation。
+find_flat_regions 是最多4096 cells的四连通 coarse candidate 查询，返回 area/centroid/bounds/representative cell、max slope/height span；
+不声称该连通区域保证某个矩形建筑 footprint 可放入。raycast 延续 TerrainQuery 的 full-resolution triangle/DDA contract。
+
+capture 生成 height/slope/weights/dominant_layer/mask top-down 数据图；默认128²，每轴最多256，列+X/行+Z，weights 需 active layer GUID。
+controlled artifact root 来自现有 AssetStorage project mount，Editor 与 CPU/headless 采用相同 canonical containment；
+唯一 `<project>/Saved/Automation/TerrainCapture/capture_<GUID>/` 保存 PNG 和 metadata，不接受任意输出文件、不覆盖旧文件。
+结果提供受控路径、source revision/content hash、PNG hash、pixel-to-local mapping、region/units/color mapping/no-data/层 legend，
+以及已有 MCP 泛化图像传输识别的 image_base64/mime_type。数值验证读取 source sample，不从8-bit颜色逆推。
+
+validate 返回 check/status/measured/limit/reason；CPU检查包括 data_valid/finite_heights/weight_sum/masks_valid/recipe_consistency 和保守 source-triangle footprint_max_slope。
+省略 checks 只运行默认 CPU checks；显式 render/collision readiness 与 instance epoch 按实际 owner observation 报 pending/ready/failed/stale/not_required/unsupported；
+任何 requested check 处于 pending/unsupported/fail 都不会使 passed=true；不同 owner 的 epoch 数值不互相比等。
+CPU-only 不冒充 GPU 或 SDK collision comparison 通过。M5 path/mask/scatter 的当前接口与边界见下方新增章节和 terrain.md。
+
+### GameRecipe stages and failure reporting
+
+`game.recipe.preview/apply` 的 assets[] 支持 `kind=terrain` 与同一 typed terrain creation object；component 的 `_terrain_guid:"$asset_id"`
+沿既有 `$id` 解析。planning 构造/验证 private creation candidate，比较同路径已有 TerrainAsset 的类型与 baked content hash；
+相同内容复用 GUID，不同内容报 terrain_content_conflict，不能通过普通 GameRecipe 覆盖手工资产。编辑既有 Terrain 必须独立调用
+terrain.preview/apply 并提供 expected_revision；GameRecipe 不暗中插入 Terrain 编辑阶段。
+
+执行先创建 recipe assets，再以既有 managed transaction 提交实体/组件。若 asset creation、entity transaction planning 或 commit 失败，
+沿已有 rollback policy 注销本次创建资产并清理其本次新增文件；Terrain content-addressed sidecar 若先前已存在则不删。
+失败 details 给 failed_stage、逐资产 creation/rollback 状态、terrain_edit 与 rollback_failures，便于区分已创建、复用、失败与未完成回滚。
+这不是跨多资产/多文件的完全原子事务；成功实体 transaction 的 Undo 也不声称撤销已经保存的资产创建。
 ## Script resource declarations
 
 脚本资源引用来自 Lua 变量声明，复用 `-- @property` 和现有 ScriptComponent Inspector。没有独立资源引用窗口或手工依赖编辑 API。
@@ -212,6 +316,7 @@ InputSystem action，因此 M3 的固定步进与 action override 可直接驱�
 `RegisterDefaultComponentDescriptors` 现在覆盖：
 
 ```text
+Ailu.ECS.TerrainComponent          terrain guid, LOD error, visibility/shadow/collision options
 Ailu.ECS.SpriteRendererComponent   sprite/material guid, color, sorting, blend, flip, visible
 Ailu.ECS.ScriptComponent           script asset guid
 Ailu.ECS.RigidBody2DComponent      body type, gravity/damping, fixed rotation, continuous, sleep
@@ -310,3 +415,51 @@ history before resource teardown so these refs cannot outlive their intended edi
 MCP preserves native schema-only Any as an unconstrained JSON schema instead of declaring string. Concrete property/query readers still
 validate values. physics.query advertises origin/direction/half_extents as arrays of dimension components; overlap-box rotation remains
 2D finite radians or a 3D unit xyzw quaternion. This metadata does not synchronize, advance or weaken runtime identity/contact validation.
+
+`terrain.apply save:true` additionally requires the trusted existing `destructive_write` save grant before candidate evaluation/commit;
+`safe_write` alone permits unsaved edits. A refused save grant publishes nothing. Successful saves, including no-change saves, use
+`TerrainEditSession::Save` to refresh the existing Undo lineage. Asset and Scene persistence remain separate explicit operations.
+
+Terrain `describe` and `asset.create kind=terrain` expose typed `instance_binding.component_type` and `asset_property` metadata,
+so clients discover the existing component/asset GUID binding without engine-source knowledge. Instance creation still uses ordinary
+scene.create_entity/add_component/set_property or the existing transaction. scene.create_entity returns entity_guid/scene_guid;
+the command manager extracts its existing temporary result while owning the command, preserving the same Undo command and lifetime.
+
+Disabled optional render/collision checks retain per-check `not_required`; they are not labeled `pass` or `ready`.
+The overall `passed` aggregation means applicable requested checks have no failure/pending/unsupported result, and must be read with checks[].
+
+## Path, mask, Scatter and public Prefab placement
+
+Terrain preview/apply now discovers carve_spline/flatten_spline/generate_mask alongside the original operations. Paths accept local meter `points`
+(two-component XZ, or explicit three-component XYZ profile), full `width` and exterior `falloff`; ambiguous self-intersections reject. Semantic mask
+GUID/name/protected bytes are asset data, not external PNG truth. Rule include/exclude masks, describe/query, `capture kind=mask`, data validation and
+conservative full-source-triangle footprint checks share the same snapshot. The `override_protected` request requires the existing trusted destructive
+permission before evaluation, including preview. Terrain `expected_revision` stays a decimal snapshot string; asset.save's editing_revision stays its
+existing independent integer token. CPU publication never asserts render/physics readiness.
+
+`scatter.preview/apply` use the same public Region schema and require asset+instance identity, expected asset revision and expected Scene revision. Apply
+also requires the preview placement hash. Source static Prefab bounds are loaded and checked, and bounded sampled placements/statistics/diff are returned.
+Planner algorithm/seed/config and ownership persist as ordinary Scene content. Create and exact replay are supported; modified/stale group replacement
+or deletion is explicitly unsupported. No name-based bulk deletion or mutation bypass exists. Undo is one existing transaction; partial failure follows
+its existing rollback and diagnostic contract. Details of conservative footprints and source limitations are in terrain.md.
+
+`scene.instantiate_prefab` exposes the existing Prefab command through a discoverable strict typed schema, with safe-write/Edit permission, exact Scene
+revision and actual root/Scene GUID output. This standard Scene tool supports supplied dynamic/controller Prefabs independently of static Scatter. It
+uses the same PrefabSystem/EntitySerializer/managed transaction with planned member GUIDs, never a parallel Scene writer. Missing assets and invalid
+requests fail before mutation; Undo/Redo keeps planned GUIDs and rejects user subtree/membership conflicts.
+
+M5 task fixtures use original flat-color textures and simple capsule/sphere Tree/Rock/Dwelling proxies, plus a normal dynamic sphere with a Lua physics
+probe controller. These demonstrate functional content and physics boundaries, not realistic art or a complete FPS. Actual tool traces, query/capture
+corrections, benchmark metrics, saved-project/restart/package/Player evidence and identities are maintained in Terrain ExecPlan progress/m5-validation.
+
+Protection validation is included in the public bounded operation cost: the64Mi visit limit charges whole-snapshot validation, protected-map scans and
+per-protected-cell comparisons. The ordered preflight tracks conservative per-GUID growth from repeated mask writes, including growth before protection
+is enabled; a small nominal brush cannot bypass that cost. Rejected budgets preserve the previous candidate/result and all published state. Explicit
+`override_protected` still needs trusted destructive permission for preview and apply; it does not increase payload, history or working-memory limits.
+
+New Prefab placement history is scoped to the original active Scene GUID plus weak runtime lifetime and Edit mode. Same-GUID clones are different owners.
+A persisted internal source Prefab revision token makes changed-source Redo fail before any group operation. The command gives the existing PrefabSystem
+a private source copy with validated Registry identity, retaining the published source unchanged. Undo preflights every owned root/member and recipe marker
+before reversing any property or reparent operation, checking full Entity generations, parents, Prefab membership/metadata and foreign descendants. Failure
+leaves Scene content/revisions and Undo/Redo stack membership unchanged; the user can restore/remove their conflicting edits and retry. This guarded path
+uses the existing command stack and owner deletion safe point. It adds no second Undo system and does not claim universal cross-file rollback atomicity.

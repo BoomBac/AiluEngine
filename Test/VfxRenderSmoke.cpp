@@ -1167,7 +1167,7 @@ namespace
         Require(resources.LoadSnapshot<Shader>("Shaders/hlsl/vfx_particle.alasset") != nullptr, "production VFX shader is available");
         graphics.EndFrame();
         graphics.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         Require(FrameResourceManager::IsFrontendUploadPhaseOpen(), "composition extraction and resource resolution run in frontend upload");
         native_probe = std::make_unique<D3DMessageProbe>(static_cast<RHI::DX12::D3DContext &>(graphics), native_messages, native_report);
         VfxEffectDesc child;
@@ -1445,7 +1445,7 @@ namespace
         const auto mesh = MakeMeshFixture();
         GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         startup_probe->Finish();
         startup_probe.reset();
         Require(startup_messages._native_errors == 0u, "Trail fixture startup has no native errors");
@@ -1489,7 +1489,7 @@ namespace
         }
         GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         startup_probe->Finish();
         startup_probe.reset();
         Require(startup_messages._native_errors == 0u, "owned mesh startup upload contains a native error");

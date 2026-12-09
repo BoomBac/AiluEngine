@@ -1129,3 +1129,30 @@ CPU skin jobs before the cache arrays are destroyed. Retiring an inactive old ow
 never replace the runtime selection. Beginning a new runtime generation first invalidates the previous selection, so a failed preparation cannot expose it.
 Scene retirement still joins the render recording reader at the existing boundary. CPU task completion is separate from GPU completion, and released native
 buffers continue through RHI fence retirement.
+
+## Terrain raster geometry
+
+`TerrainRenderer` is a Renderer-owned RenderFeature. `SceneRenderPreparation` extracts exact CPU TerrainAsset snapshots, full Entity/Scene identity,
+translation-only transforms, conservative height bounds, previous translation and instance epoch. CPU TerrainAsset and TerrainQuery contain no GPU resources.
+The feature caches R32_FLOAT heights, cell-centered RGBA8 weights, typed layer texture demand
+and static full-source bounds/geometric error by exact source version.
+GPU readiness is checked separately from Registry publication. Failed/pending replacement can use the previous complete version with observable stale status.
+
+Every camera/probe and shadow view selects its own bounded patch list from the cached CPU LOD forest. A shared logical 16-cell grid uses integer source loads,
+canonical h00-h11 triangles and consistent coarse-edge height interpolation. Selection balances adjacency before culling;
+capacity failure cannot silently create holes.
+Directional shadow culling permits the same near-plane pancaking as its VS while retaining the four side planes and far plane.
+Shadow lists never inherit main-camera culling.
+
+Terrain GBuffer/depth records after ordinary GBuffer and before depth copy/lighting. Four-layer PBR follows the current attachments and material bindings;
+VS height/patch reads and PS layer/weight reads are declared in RenderGraph. Shadow, motion, Editor ID/selection
+and diagnostic lit wireframe use the same geometry.
+Per-view packets/materials/buffers have concrete ownership and frame-resource retention; native release follows existing submission/fence retirement.
+Topology/source changes or nonconsecutive terrain draw frames invalidate camera temporal history, while continuous translation uses the preceding transform.
+Editor pick readback retains the
+existing recorded index-to-full-Entity validation rather than treating a GPU integer as persistent identity.
+
+The supported route is deferred lit camera/probe raster. Path tracing, voxel debug and pure wireframe report unsupported Terrain capability. Terrain writes
+no ScenePrimitive identity and provides no claimed geometry participation in DXR/PathTracing/Surfel/DDGI traces.
+See [terrain.md](terrain.md) for canonical data, LOD and status contracts. Source implementation is distinct from build,
+actual image/native validation and milestone acceptance recorded by the Terrain ExecPlan.

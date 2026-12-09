@@ -15,6 +15,7 @@
 #include "Physics/2D/Physics2DSystem.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/RenderGraph/RenderGraph.h"
+#include "Render/Terrain/TerrainRenderer.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Scene.h"
 
@@ -437,6 +438,8 @@ namespace Ailu
                     ++entity_index;
                 }
             });
+            if (rendering_data._view._terrain_renderer != nullptr)
+                rendering_data._view._terrain_renderer->RecordPicking(graph, rendering_data, _color, _depth);
             // Setup assigns handles after executor captures are constructed; shared ownership keeps this Graph's handles alive through recording.
             auto outline_handles = std::make_shared<std::pair<RDG::RGHandle, RDG::RGHandle>>();
             auto &select_buf = outline_handles->first;
@@ -480,6 +483,13 @@ namespace Ailu
                             physics_system->World().DebugDrawCollider(r, entity, Colors::kGreen);
                     }
                 } });
+            if (rendering_data._view._terrain_renderer != nullptr)
+            {
+                const auto &selected = Selection::SelectedEntities();
+                const Vector<u64> selected_entities(selected.begin(), selected.end());
+                rendering_data._view._terrain_renderer->RecordSelection(graph, rendering_data, select_buf,
+                                                                        rendering_data.FinalDepthHandle(), selected_entities);
+            }
             _editor_outline->SetVector("_SelectBuffer_TexelSize", Vector4f(1.0f / _color->Width(), 1.0f / _color->Height(), (f32) _color->Width(), (f32) _color->Height()));
 
             graph.AddPass("GenerateOutline", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
@@ -686,6 +696,11 @@ namespace Ailu
                     if (scene == nullptr || scene != SceneMgr::Get().ActiveScene())
                         return;
                     _pick_scene_id = scene->ID();
+                    auto entities = std::make_shared<HashMap<u32, ECS::Entity>>();
+                    entities->reserve(scene->EntityView().size());
+                    for (const auto entity : scene->EntityView())
+                        entities->emplace(ECS::EntityIndex(entity), entity);
+                    _pick_entities = std::move(entities);
                     _pick.Setup(_pick_buf.get(), _pick_buf_depth.get());
                     renderer.EnqueuePass(&_pick);
                 }
@@ -702,17 +717,19 @@ namespace Ailu
                 read_pickbuf_snapshot->SetVector("pixel_pos", Vector4f((f32) x, (f32) y, 0.0f, 0.0f));
                 cmd->Dispatch(read_pickbuf_snapshot.get(), _read_pickbuf_kernel, 1, 1, 1);
                 cmd->ReadbackBuffer(_readback_buf.get(), false, 4u,
-                                    [on_value_get = std::move(on_value_get), scene_id = _pick_scene_id](const u8 *data, u32 size)
+                                    [on_value_get = std::move(on_value_get), scene_id = _pick_scene_id, entities = _pick_entities](const u8 *data, u32 size)
                                     {
                                         const u32 packed = *reinterpret_cast<const u32 *>(data);
                                         // GPU readback completes on a worker. Scene lookup and Editor selection belong to the main thread.
-                                        Application::Get()._dispatcher.Enqueue([on_value_get, scene_id, packed]()
+                                        Application::Get()._dispatcher.Enqueue([on_value_get, scene_id, packed, entities]()
                                         {
                                             const u32 entity_index = packed >> 8u;
                                             const u32 submesh_index = packed & 0xFFu;
                                             auto *scene = SceneMgr::Get().ActiveScene();
-                                            const ECS::Entity entity = scene != nullptr && scene->ID() == scene_id
-                                                ? scene->GetRegister().GetAliveEntityByIndex(entity_index) : ECS::kInvalidEntity;
+                                            const auto found = entities ? entities->find(entity_index) : HashMap<u32, ECS::Entity>::const_iterator{};
+                                            const ECS::Entity recorded = entities && found != entities->end() ? found->second : ECS::kInvalidEntity;
+                                            const ECS::Entity entity = scene != nullptr && scene->ID() == scene_id && scene->IsValidEntity(recorded) &&
+                                                !scene->IsEntityPendingDelete(recorded) ? recorded : ECS::kInvalidEntity;
                                             on_value_get(entity, submesh_index);
                                         });
                                     });

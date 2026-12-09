@@ -372,10 +372,19 @@ namespace Ailu::Build
                                              " requires " + reference._expected_type + ", actual=" + target->second,
                                          asset._guid, chain);
                     }
-                    if (reference._kind == EAssetReferenceKind::kRuntimeRequired && !available.contains(reference._guid))
+                    const bool terrain_texture = reference._origin_field.starts_with("Terrain.Layers[");
+                    const bool terrain_shader = reference._origin_field == "Terrain.Shader";
+                    if ((reference._kind == EAssetReferenceKind::kRuntimeRequired || terrain_texture || terrain_shader) &&
+                        !available.contains(reference._guid))
                         return Error(result, "PACKAGE_STATIC_DEPENDENCY_MISSING", path,
                                      "Required asset " + reference._guid.ToString() + " from " + reference._origin_field + " is absent from the package",
                                      asset._guid, {reference._origin_field, reference._guid.ToString()});
+                    if (terrain_texture && !available_types.at(reference._guid).ends_with("::Texture2D"))
+                        return Error(result, "PACKAGE_TERRAIN_TEXTURE_TYPE_MISMATCH", path,
+                                     "Terrain layer channel requires Texture2D", asset._guid, {reference._origin_field, reference._guid.ToString()});
+                    if (terrain_shader && !available_types.at(reference._guid).ends_with("::Shader"))
+                        return Error(result, "PACKAGE_TERRAIN_SHADER_TYPE_MISMATCH", path,
+                                     "Terrain geometry requires its native Shader", asset._guid, {reference._origin_field, reference._guid.ToString()});
                 }
                 // Uncooked documents still require their declared source sidecars; cooked artifacts deliberately omit build-only inputs.
                 if (asset._format == "document-v1" && !(manifest._strict_shaders &&
@@ -384,7 +393,7 @@ namespace Ailu::Build
                     const String domain = asset._domain == EAssetDomain::kEngine ? "Engine/" : "Project/";
                     for (const auto &input : node._build_inputs)
                     {
-                        const auto parent_relative = fs::path(asset._payload).parent_path() / fs::path(input);
+                        const auto parent_relative = (fs::path(asset._payload).parent_path() / fs::path(input)).lexically_normal();
                         const auto root_relative = fs::path(domain) / fs::path(input);
                         if (!declared_files.contains(StringUtils::ToLowerAscii(ToChar(parent_relative.generic_wstring()))) &&
                             !declared_files.contains(StringUtils::ToLowerAscii(ToChar(root_relative.generic_wstring()))))

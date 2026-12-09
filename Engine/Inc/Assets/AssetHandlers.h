@@ -3,6 +3,14 @@
 
 namespace Ailu
 {
+    class AILU_API TerrainAssetHandler : public IAssetHandler
+    {
+        const Type *AssetType() const final;
+        Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) final;
+        AssetLoadResult Load(const AssetLoadContext &context) final;
+        AssetSaveResult Save(const AssetSaveContext &context) final;
+    };
+
     class AILU_API ScriptAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;

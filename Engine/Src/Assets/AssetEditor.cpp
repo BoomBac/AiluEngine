@@ -32,6 +32,7 @@
 #include "Audio/AudioClip.h"
 #include "Graph/GraphAsset.h"
 #include "Vfx/VfxAsset.h"
+#include "Terrain/TerrainAsset.h"
 #include <fstream>
 #include <cwctype>
 #include <unordered_set>
@@ -1055,6 +1056,39 @@ namespace Ailu
                 return false;
             files.MarkWritten(sidecar);
         }
+        Vector<Path> native_paths;
+        for (const auto &native : saved._native_sidecars)
+        {
+            String checked_uri, native_error;
+            Path native_path;
+            if (native._bytes.empty() || !ResolveWritablePath(native._uri, checked_uri, native_path, native_error) ||
+                checked_uri != native._uri || native_path == path || native_path == mount->_database_path ||
+                std::find(native_paths.begin(), native_paths.end(), native_path) != native_paths.end())
+                return false;
+            native_paths.push_back(native_path);
+            const bool existed = fs::exists(native_path, fs_error);
+            if (fs_error)
+                return false;
+            if (existed)
+            {
+                // Existing immutable sources are never replaced, including in a failed save/rollback.
+                std::ifstream input(native_path, std::ios::binary | std::ios::ate);
+                if (!input || input.tellg() != static_cast<std::streamoff>(native._bytes.size()))
+                    return false;
+                input.seekg(0);
+                Vector<u8> existing(native._bytes.size());
+                if (!input.read(reinterpret_cast<char *>(existing.data()), static_cast<std::streamsize>(existing.size())) || existing != native._bytes)
+                    return false;
+            }
+            else
+            {
+                fs::create_directories(native_path.parent_path(), fs_error);
+                if (fs_error || !files.Remember(native_path) ||
+                    !SaveAssetTextAtomically(StringView(reinterpret_cast<const char *>(native._bytes.data()), native._bytes.size()), native_path))
+                    return false;
+                files.MarkWritten(native_path);
+            }
+        }
         if (!SaveAssetTextAtomically(saved._document, path))
             return false;
         files.MarkWritten(path);
@@ -1139,6 +1173,8 @@ namespace Ailu
                 watcher->AcknowledgeWrite(path);
                 if (saved._mesh_sidecar)
                     watcher->AcknowledgeWrite(sidecar);
+                for (const auto &native_path : native_paths)
+                    watcher->AcknowledgeWrite(native_path);
             }
         }
         catch (...)
@@ -1241,6 +1277,8 @@ namespace Ailu
             return MakeRef<PrefabAssetDocument>(*prefab);
         if (const auto vfx = std::dynamic_pointer_cast<VfxAsset>(object))
             return MakeRef<VfxAsset>(*vfx);
+        if (const auto terrain = std::dynamic_pointer_cast<TerrainAsset>(object))
+            return MakeRef<TerrainAsset>(*terrain);
         if (const auto clip = std::dynamic_pointer_cast<AnimationClip>(object))
         {
             auto clone = MakeRef<AnimationClip>();
@@ -1307,6 +1345,18 @@ namespace Ailu
             }
         }
         return session;
+    }
+
+    bool AssetEditor::DiscardChanges(const AssetEditSession &session, String &error)
+    {
+        _system.RequireOwner();
+        const auto ticket = _system._loader->RequestDiscard(session);
+        auto status = _system._loader->Query(ticket);
+        if (!status.IsTerminal())
+            status = _system._loader->Wait(ticket);
+        _system._loader->Release(ticket);
+        error = status._error;
+        return status._state == EAssetRequestState::kReady;
     }
 
     bool AssetEditor::PublishEditedAsset(const Guid &guid, Ref<Object> object, u64 expected_revision, u64 expected_snapshot_revision,

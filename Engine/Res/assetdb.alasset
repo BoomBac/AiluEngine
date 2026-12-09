@@ -6,6 +6,11 @@
       "type": "Ailu::VfxAsset"
     },
     {
+      "guid": "f4f38abe-b1d7-4b98-92bc-2377e495a201",
+      "path": "engine://Shaders/hlsl/terrain_native.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
       "guid": "012efc02-825c-42e9-b512-35c19e7eb1db",
       "path": "engine://Icons/light_probe.alasset",
       "type": "Ailu::Render::Texture2D"

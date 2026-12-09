@@ -5,6 +5,8 @@
 #define __COMPONENT_H__
 #include "Framework/Core/CoreMinimal.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/AssetRef.h"
+#include "Terrain/TerrainAsset.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Array.h"
@@ -815,6 +817,22 @@ public:                                                                 \
             f32 _playback_speed = 1.0f;
             APROPERTY()
             bool _auto_destroy = false;
+            APROPERTY()
+            bool _visible = true;
+        };
+
+        ASTRUCT()
+        struct AILU_API TerrainComponent
+        {
+            GENERATED_BODY()
+            DECLARE_COMPONENT(TerrainComponent, "Ailu.ECS.TerrainComponent")
+            AssetRef<TerrainAsset> _terrain;
+            APROPERTY()
+            f32 _lod_error = 2.0f;
+            APROPERTY()
+            bool _cast_shadow = true;
+            APROPERTY()
+            bool _enable_collision = true;
             APROPERTY()
             bool _visible = true;
         };

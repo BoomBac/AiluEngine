@@ -6,6 +6,15 @@
 
 namespace Ailu
 {
+    struct TerrainData;
+    struct Physics3DTerrainBuildStats
+    {
+        u32 _tile_count = 0u;
+        u32 _rebuilt_tiles = 0u;
+        u32 _reused_tiles = 0u;
+        f32 _max_height_error = 0.0f;
+    };
+
     // The caller owns world lifetime. Operations on one world are serialized by the runtime;
     // overlapping operations (including Step on another world) return kBusy. Shutdown/count queries wait.
     // Initialize/Shutdown and object destruction require caller-owned lifetime synchronization.
@@ -22,6 +31,10 @@ namespace Ailu
         // Numeric validation only; no SDK registration, allocation, World mutation or body creation.
         static Physics3DResult ValidateDescription(const Physics3DBodyDesc &desc, std::string *property_path = nullptr);
         Physics3DResult CreateBody(const Physics3DBodyDesc &desc, Physics3DBodyHandle &handle);
+        // Builds an immutable tile compound, then atomically installs it at this serialized world boundary.
+        // A valid input handle is updated in place; failure preserves its prior shape/pose and the output statistics.
+        Physics3DResult SynchronizeTerrain(const TerrainData &data, const Math::Vector3f &translation, u64 owner,
+                                          Physics3DBodyHandle &handle, Physics3DTerrainBuildStats &stats);
         Physics3DResult DestroyBody(Physics3DBodyHandle handle);
         Physics3DResult Step(float fixed_delta_time); // kCapacity/kSdk may follow an advanced step; never automatically retry the same dt.
         Physics3DResult ReadPose(Physics3DBodyHandle handle, Physics3DPose &pose) const;

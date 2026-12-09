@@ -15,9 +15,11 @@
 #include "Render/ShadowSystem.h"
 #include "Scene/LightUnits.h"
 #include "Scene/Scene.h"
+#include "Terrain/TerrainInstanceQuery.h"
 
 #include <iterator>
 #include <cstring>
+#include <cmath>
 #include <unordered_map>
 
 namespace Ailu::Render
@@ -58,12 +60,20 @@ namespace Ailu::Render
     void SceneRenderPreparation::Prepare(const Scene &s, FrameResource &frame_resource, const EnvironmentRuntimeData &environment, u64 frame_index)
     {
         if (_scene_render_data._scene != &s)
+        {
             _gi_cache.clear();
+        }
+        if (_terrain_scene_identity != s.ID())
+        {
+            _terrain_history.clear();
+            _terrain_scene_identity = s.ID();
+        }
         _scene_render_data = {};
         _environment = environment;
         _scene_render_data._environment = &_environment;
         PrepareMaterial(s, frame_resource);
         BuildScenePrimitives(s, frame_resource);
+        PrepareTerrains(s, frame_resource, frame_index);
         PrepareScene(s, frame_resource, frame_index);
         PrepareLight(s, frame_resource);
         _scene_render_data._scene = &s;
@@ -72,6 +82,84 @@ namespace Ailu::Render
         _scene_render_data._material_data = &_material_data_cache;
         _prepared_frame = frame_index;
         _scene_render_data._frame_index = frame_index;
+    }
+
+    void SceneRenderPreparation::PrepareTerrains(const Scene &scene, FrameResource &frame_resource, u64 frame_index)
+    {
+        _terrains.clear();
+        std::erase_if(_terrain_bounds, [](const auto &entry) { return entry.second._asset.expired(); });
+        std::erase_if(_terrain_history, [&scene](const auto &entry) { return !scene.IsValidEntity(entry.first); });
+        const auto &registry = scene.GetRegister();
+        const auto &components = registry.View<ECS::TerrainComponent>();
+        _terrains.reserve(components.size());
+        for (u64 index = 0u; index < components.size(); ++index)
+        {
+            const auto &component = components[index];
+            const auto entity = registry.GetEntity<ECS::TerrainComponent>(index);
+            TerrainRenderInstance instance;
+            instance._entity_identity = entity;
+            instance._scene_identity = scene.ID();
+            instance._asset_guid = component._terrain.GetGuid();
+            instance._asset_revision = component._terrain.Handle().GetRevision();
+            instance._lod_error = component._lod_error;
+            instance._cast_shadow = component._cast_shadow;
+            if (const auto *tag = registry.GetComponent<ECS::TagComponent>(entity))
+                instance._layer_mask = tag->_layer_mask;
+            if (scene.IsEntityPendingDelete(entity) || !scene.IsEntityEnabled(entity) ||
+                !registry.IsComponentEnabled<ECS::TerrainComponent>(entity) || !component._visible)
+                instance._state = ETerrainDerivedState::kNotRequired;
+            else if (!ResolveTerrainTranslation(scene, entity, instance._translation, &instance._error))
+                instance._state = ETerrainDerivedState::kFailed;
+            else if (!std::isfinite(component._lod_error) || component._lod_error <= 0.0f)
+            {
+                instance._state = ETerrainDerivedState::kFailed;
+                instance._error = "Terrain LOD error must be finite and positive";
+            }
+            else
+            {
+                auto snapshot = component._terrain.ResolveMutableSnapshot();
+                if (!snapshot || snapshot->GetData()._heights.empty())
+                {
+                    instance._state = ETerrainDerivedState::kFailed;
+                    instance._error = "Terrain asset snapshot is missing";
+                }
+                else
+                {
+                    instance._asset = snapshot;
+                    frame_resource.RetainAssetSnapshot(snapshot);
+                    auto [bounds, inserted] = _terrain_bounds.try_emplace(snapshot->ID());
+                    if (inserted)
+                    {
+                        const auto range = std::minmax_element(snapshot->GetData()._heights.begin(), snapshot->GetData()._heights.end());
+                        bounds->second = {snapshot, *range.first, *range.second};
+                    }
+                    const auto size = snapshot->GetData()._size;
+                    instance._world_bounds = AABB(instance._translation + Vector3f(0.0f, bounds->second._minimum, 0.0f),
+                                                   instance._translation + Vector3f(size.x, bounds->second._maximum, size.y));
+                }
+            }
+            auto &history = _terrain_history[entity];
+            const bool active = instance._state == ETerrainDerivedState::kPending;
+            const bool continuous = history._epoch != 0u && history._last_frame + 1u == frame_index && history._active && active;
+            instance._previous_translation = continuous ? history._translation : instance._translation;
+            const f32 finite_lod_error = std::isfinite(instance._lod_error) ? instance._lod_error : 2.0f;
+            if (history._epoch == 0u || history._last_frame + 1u != frame_index || history._active != active ||
+                history._asset_guid != instance._asset_guid || history._asset_revision != instance._asset_revision ||
+                history._translation != instance._translation || history._lod_error != finite_lod_error ||
+                history._layer_mask != instance._layer_mask || history._cast_shadow != instance._cast_shadow)
+                ++history._epoch;
+            instance._instance_epoch = history._epoch;
+            history._asset_guid = instance._asset_guid;
+            history._asset_revision = instance._asset_revision;
+            history._translation = instance._translation;
+            history._lod_error = finite_lod_error;
+            history._layer_mask = instance._layer_mask;
+            history._cast_shadow = instance._cast_shadow;
+            history._active = active;
+            history._last_frame = frame_index;
+            _terrains.emplace_back(std::move(instance));
+        }
+        _scene_render_data._terrains = &_terrains;
     }
 
     void SceneRenderPreparation::BuildScenePrimitives(const Scene &s, FrameResource &frame_resource)

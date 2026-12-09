@@ -1980,6 +1980,125 @@ return Ailu::ECS::VfxComponent::StaticType();
 return Ailu::ECS::VfxComponent::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_VfxComponent(&Ailu::ECS::VfxComponent::StaticType, "Ailu::ECS::VfxComponent");
+const Ailu::Type* Ailu::ECS::Z_Construct_TerrainComponent_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "TerrainComponent";
+initializer._size = sizeof(Ailu::ECS::TerrainComponent);
+initializer._full_name = "Ailu::ECS::TerrainComponent";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::ECS";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::ECS::TerrainComponent* {return new Ailu::ECS::TerrainComponent;};
+Meta meta_lod_error;
+meta_lod_error.Set("Category","");
+meta_lod_error.Set("IsColor",false);
+meta_lod_error.Set("IsRange",false);
+meta_lod_error.Set("IsFloatRange",true);
+meta_lod_error.Set("RangeMin",(f32)0);
+meta_lod_error.Set("RangeMax",(f32)1);
+MemberBuilder builder_lod_error;
+builder_lod_error._name = "_lod_error";
+builder_lod_error._type_name = "f32";
+builder_lod_error._offset = offsetof(TerrainComponent,_lod_error);
+builder_lod_error._is_const = false;
+builder_lod_error._is_static = false;
+builder_lod_error._is_public = false;
+builder_lod_error._is_pointer = false;
+builder_lod_error._is_ref = false;
+builder_lod_error._is_template = false;
+builder_lod_error._meta = meta_lod_error;
+builder_lod_error._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_lod_error._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_lod_error));
+Meta meta_cast_shadow;
+meta_cast_shadow.Set("Category","");
+meta_cast_shadow.Set("IsColor",false);
+meta_cast_shadow.Set("IsRange",false);
+meta_cast_shadow.Set("IsFloatRange",true);
+meta_cast_shadow.Set("RangeMin",(f32)0);
+meta_cast_shadow.Set("RangeMax",(f32)1);
+MemberBuilder builder_cast_shadow;
+builder_cast_shadow._name = "_cast_shadow";
+builder_cast_shadow._type_name = "bool";
+builder_cast_shadow._offset = offsetof(TerrainComponent,_cast_shadow);
+builder_cast_shadow._is_const = false;
+builder_cast_shadow._is_static = false;
+builder_cast_shadow._is_public = false;
+builder_cast_shadow._is_pointer = false;
+builder_cast_shadow._is_ref = false;
+builder_cast_shadow._is_template = false;
+builder_cast_shadow._meta = meta_cast_shadow;
+builder_cast_shadow._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_cast_shadow._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_cast_shadow));
+Meta meta_enable_collision;
+meta_enable_collision.Set("Category","");
+meta_enable_collision.Set("IsColor",false);
+meta_enable_collision.Set("IsRange",false);
+meta_enable_collision.Set("IsFloatRange",true);
+meta_enable_collision.Set("RangeMin",(f32)0);
+meta_enable_collision.Set("RangeMax",(f32)1);
+MemberBuilder builder_enable_collision;
+builder_enable_collision._name = "_enable_collision";
+builder_enable_collision._type_name = "bool";
+builder_enable_collision._offset = offsetof(TerrainComponent,_enable_collision);
+builder_enable_collision._is_const = false;
+builder_enable_collision._is_static = false;
+builder_enable_collision._is_public = false;
+builder_enable_collision._is_pointer = false;
+builder_enable_collision._is_ref = false;
+builder_enable_collision._is_template = false;
+builder_enable_collision._meta = meta_enable_collision;
+builder_enable_collision._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_enable_collision._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_enable_collision));
+Meta meta_visible;
+meta_visible.Set("Category","");
+meta_visible.Set("IsColor",false);
+meta_visible.Set("IsRange",false);
+meta_visible.Set("IsFloatRange",true);
+meta_visible.Set("RangeMin",(f32)0);
+meta_visible.Set("RangeMax",(f32)1);
+MemberBuilder builder_visible;
+builder_visible._name = "_visible";
+builder_visible._type_name = "bool";
+builder_visible._offset = offsetof(TerrainComponent,_visible);
+builder_visible._is_const = false;
+builder_visible._is_static = false;
+builder_visible._is_public = false;
+builder_visible._is_pointer = false;
+builder_visible._is_ref = false;
+builder_visible._is_template = false;
+builder_visible._meta = meta_visible;
+builder_visible._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_visible._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_visible));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::ECS::TerrainComponent::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_TerrainComponent_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::ECS::TerrainComponent>()
+{
+return Ailu::ECS::TerrainComponent::StaticType();
+}
+    const Type *Ailu::ECS::TerrainComponent::GetType()
+{
+return Ailu::ECS::TerrainComponent::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_TerrainComponent(&Ailu::ECS::TerrainComponent::StaticType, "Ailu::ECS::TerrainComponent");
 static std::unique_ptr<Ailu::Enum> s_enum_type_EMotionVectorType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EMotionVectorType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EMotionVectorType_Type()

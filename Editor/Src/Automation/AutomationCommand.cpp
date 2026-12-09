@@ -90,7 +90,7 @@ namespace Ailu
             return context;
         }
 
-        EditorCommandResult EditorCommandManager::ExecuteCommand(Scope<IEditorCommand> command)
+        EditorCommandResult EditorCommandManager::ExecuteCommand(Scope<IEditorCommand> command, AutomationValue *out_temp_result)
         {
             if (command == nullptr)
                 return {false, AutomationErrors::kInternalError, "null command"};
@@ -113,6 +113,9 @@ namespace Ailu
                 return result;
             }
 
+            // Extract while the manager still owns the command, before either Undo retention or immediate destruction.
+            if (out_temp_result)
+                command->GetTempResult(*out_temp_result);
             AutomationPropertyChangedEvent event;
             if (command->GetPropertyChange(event))
                 _on_property_changed.Invoke(event);
@@ -352,7 +355,11 @@ namespace Ailu
 
         AutomationResult ExecuteManaged(Scope<IEditorCommand> command)
         {
-            return CommandResultToAutomation(EditorCommandManager::Get().ExecuteCommand(std::move(command)));
+            AutomationValue temp_result;
+            auto result = CommandResultToAutomation(EditorCommandManager::Get().ExecuteCommand(std::move(command), &temp_result));
+            if (result._success && !temp_result.IsNull())
+                result._data = std::move(temp_result);
+            return result;
         }
     }// namespace Editor
 }// namespace Ailu

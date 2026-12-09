@@ -394,6 +394,7 @@ namespace Ailu
 		register_handler(MakeScope<GraphAssetHandler>());
                 register_handler(MakeScope<WidgetAssetHandler>());
                 register_handler(MakeScope<VfxAssetHandler>());
+                register_handler(MakeScope<TerrainAssetHandler>());
                 register_handler(MakeScope<StaticDiffuseProbeDataAssetHandler>());
 		log_initialize_stage("asset_handlers");
 		if (ShouldInjectInitializationFailure("after_handlers"))

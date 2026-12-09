@@ -104,6 +104,8 @@ namespace
         const u32 world_count_before = runtime.GetWorldCount();
         const u64 step_count_before = system->GetStepCount();
         Require(world_count_before > 0u, "Borrowed scene has no attached Jolt world");
+        // EndFrame may drain shader updates synchronously. Complete startup notifications before submitting deliberately blocked work.
+        GraphicsContext::Get().ProcessPendingShaderUpdates();
         auto state = std::make_shared<BorrowState>();
         ReleaseGate release_gate{state};
         const auto main_thread = std::this_thread::get_id();
@@ -148,10 +150,16 @@ namespace
         Require(state->_entered.load() && state->_worker_thread.load() && state->_valid_before.load() && !state->_finished.load(),
                 "Native callback must be live and held on the real render worker before retirement begins");
 
+        const auto retire_begin = Clock::now();
         retire();
         state->_retire_sequence.store(state->_sequence.fetch_add(1u) + 1u);
         const u32 retained_world_count = runtime.GetWorldCount();
-        Require(retained_world_count >= world_count_before && !state->_finished.load(), "Retirement released a world before the recording join");
+        std::cout << "RETIRE_DIAGNOSTIC kind=" << kind << " iteration=" << iteration << " worlds_before=" << world_count_before
+                  << " worlds_retained=" << retained_world_count << " callback_finished=" << state->_finished.load()
+                  << " multi_thread=" << application._is_multi_thread_rendering.load() << " retire_ms="
+                  << std::chrono::duration<double, std::milli>(Clock::now() - retire_begin).count() << std::endl;
+        Require(retained_world_count >= world_count_before, "Retirement released a world before the recording join");
+        Require(!state->_finished.load(), "Blocked recording callback expired before the retirement join");
         std::jthread release_worker([state]
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(40));

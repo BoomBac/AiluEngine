@@ -1,8 +1,8 @@
 # AiluEngine Terrain — ExecPlan
 
-> 状态：待执行 · 基准：`master@34fc58931e60c8319943f78ff38a4d0e016ff35b` · 设计日期：2026-12-03
+> 状态：M1/M2/M3/M4/M5 PASS · STOP M5 · M6 NOT_STARTED · 工作分支：`codex/terrain-m1`（检查点见HANDOFF） · 设计日期：2026-12-03
 >
-> 解压后将本目录放入 `Doc/exec-plans/active/AiluEngine_Terrain_ExecPlan/`。本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。
+> 本文件描述跨阶段不变量；实现 Agent 每次只加载 README、progress 和当前 milestone，不默认读取后续文件。2026-12-06 M4验收、文档与本地检查点已完成并STOP；本次仅整理交接，不进入M5/M6、不push。
 
 ## Purpose
 
@@ -76,7 +76,11 @@ ECS TerrainComponent + translation-only world transform
 
 ## Baseline
 
-本计划制定时 GitHub `master` 指向 `34fc58931e60c8319943f78ff38a4d0e016ff35b`。已读取源码和相关 architecture 文档；未进行本地构建、GPU/物理测试或实测。执行时必须检查当前 HEAD、dirty changes 与其他并行 ExecPlan，按实际代码更新落点而非强行恢复旧路径。
+2026-12-05 执行基准按用户新指令更新：`codex/asset-system-streaming@4f91456a` 加该工作树最新 M5 未提交源码，冻结在 Terrain 独立分支
+`codex/terrain-m1` 的 `f96e2ce1`。此 M5 快照未经原阶段验收。M1 已通过并提交 `b75e6844`，M2 从此基准继续；详细身份/隔离配置与证据见 progress.md。
+
+以下列表是 2026-12-03 设计时事实；当时 GitHub `master` 指向 `34fc58931e60c8319943f78ff38a4d0e016ff35b`，尚无本地运行证据。
+当前实现以源码和 architecture 为准，执行结果见 progress 与对应 validation。恢复时检查实际 HEAD/dirty 与其他并行任务。
 
 - `GpuTerrain.cpp` 构造/析构仅保留类型，`SupportsView` 明确 false；旧 direct-command prototype 已从 Graph-only renderer 删除。`GpuTerrain.h` 仍有 `_world_size=10240`, `_max_height=1000`, `_debug`, `_enable_cull`。
 - `gpu_terrain.hlsl` 仍有 MinMaxHeightGen、QuadTreeProcessor、GenLODMap、GenPatches，固定 6 LOD、中心偏移 -5120、node/sector 尺寸等；`terrain.hlsl` 旧固定采样、PatchList 与边缝逻辑仅作为参考，不直接启用。
@@ -122,7 +126,8 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 ## Current Milestone
 
-以 [progress.md](progress.md) 为唯一状态来源。初始 M1；所有阶段均未执行。没有阶段验收证据时不得标记完成或跳到下一阶段。
+M5 — Scene Integration **PASS / STOP M5** (2026-12-06). All A1–A8 evidence is in [m5-validation.md](m5-validation.md) and progress.md.
+M1–M4 accepted checkpoints and their binary identities remain unchanged. M6 is NOT_STARTED and unauthorized; no push.
 
 ## 全局验收及工作规则
 
@@ -130,7 +135,7 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 2. 统一复用 CMake/Test 设施，优先 CPU smoke；涉及渲染才启动 Editor/capture；涉及 Player/package、MCP、UI 才跑相应集成测试。阶段末至少一次 Debug build；失败修复后重跑必要验证。
 3. 每阶段记录：命令、配置、HEAD、fixture、通过/失败、数值、artifact 路径、未验证项。不能将 capture 成功当成视觉通过，不虚构性能指标，不删失败证据。依赖本机 Windows、DX12、Jolt 或可视化环境缺失则标记 BLOCKED，当前阶段不通过。
 4. 所有修改保留用户已有 dirty changes，不执行全仓 reset。检查新增 helper 重复、header 编译依赖、旧路径残留和临时调试功能。确认 build/debug 及至少一个相关 negative case。
-5. 通过 Acceptance Criteria 后更新 progress、git diff review 和阶段关联 architecture；再进入下一阶段。不要为未实现的功能提前更新长期架构为“已完成”。
+5. 通过 Acceptance Criteria 后更新 progress、git diff review 和阶段关联 architecture；只在用户授权范围内进入下一阶段。不要为未实现的功能提前更新长期架构为“已完成”。
 
 ## Known Follow-ups
 
@@ -141,4 +146,8 @@ M1→M2→M3→M4→M5→M6 串行验收。阶段内部可按独立工作包并�
 
 ## Resume Protocol
 
-每次恢复仅阅读 README.md、progress.md、当前 milestone；先检查当前工作区和 progress 的 Next Step 与 Blockers。若当前 milestone 状态为 IN_PROGRESS，只做其未完成的子步骤与验收。若 BLOCKED，先复现或解除 blocker，不跨越。若已 PASS 且证据齐全，再切换下一 milestone 并更新 Current Milestone。Context compaction 前把未决选择、失败日志位置、已修改文件、剩余验收和下一条实际命令写入 progress；不要依赖聊天记录。最终移入 completed，长期设计写入 `Doc/architecture/terrain.md` 并在 index 注册；其他文档只更新实际改变的边界。
+当前 **STOP M5**：M1–M5已PASS，M6 NOT_STARTED。先读[HANDOFF.md](HANDOFF.md)和[RESUME_PROMPT.md](RESUME_PROMPT.md)并只读核对；
+只有新用户指令明确授权才启动M6。保留实际HEAD的本地M5 checkpoint、两个隔离preset和各原始binary receipt；M1–M5输出均已封存，
+未来首次configure/build/run须迁移新的阶段专属F根并重新核对ownership、plugin canonical runtime布局和GPU/Desktop窗口。
+
+每次恢复仅阅读 README.md、progress.md、当前 milestone；先检查当前工作区和 progress 的 Next Step 与 Blockers。若当前 milestone 状态为 IN_PROGRESS，只做其未完成的子步骤与验收。若 BLOCKED，先复现或解除 blocker，不跨越。若已 PASS、证据齐全且用户已明确授权下一阶段，才可切换下一 milestone 并更新 Current Milestone。Context compaction 前把未决选择、失败日志位置、已修改文件、剩余验收和下一条实际命令写入 progress；不要依赖聊天记录。最终移入 completed，长期设计写入 `Doc/architecture/terrain.md` 并在 index 注册；其他文档只更新实际改变的边界。

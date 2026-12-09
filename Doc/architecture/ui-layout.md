@@ -95,6 +95,28 @@ limitations still apply. Animation stats expose one clock sample per UI frame (i
 instances, Tick wall time, and sleeping-to-dirty Widget update transitions caused during animation evaluation. Paint-only changes
 do not count as Widget update wakes. UIRenderStats mirrors these counters; sampling is distinct from evaluating an active tween.
 
+## Live modal theme surfaces
+
+UIManager keeps modal content opaque over its separately blurred backdrop. The generated color background override is refreshed from the current semantic
+Popup surface on SetTheme as well as popup creation, then invalidates that content's paint/style. The same live popup, position, capture and focus remain owned
+by the existing popup stack; theme switching does not close/rebuild it. Dialog borders use their dynamic Popup semantic style instead of snapshotting old theme
+border colors/widths into overrides. Legacy color/thickness values remain the no-theme fallback.
+
+## Popup and modal input priority
+
+A visible modal consumes unhandled keyboard events after routing to its focused child, including key release and no-focus cases.
+This prevents lower Editor layers from executing Delete or other scene commands through an open modal. Closing it restores ordinary key routing.
+
+Without mouse capture, ordinary foreground Widgets also take priority over interaction zones whose registered owner is behind them in the same widget stack.
+The zone of that foreground Widget itself and ownerless explicit zones remain exclusive; hidden/retired/other-window Widgets do not bypass zones.
+Existing mouse capture dispatch remains authoritative. Floating tool close buttons therefore use their actual drawn z-order even over a Dock tab drag zone.
+
+Active visible popups in the event window, including any open submenu/group member, route above underlying Dock drag/resize interaction zones.
+Closing popups have input reception disabled and do not retain this priority. Same-window modal input blocking, existing capture routing and window boundaries
+remain in the original UILayer paths. With no popup hit, interaction zones retain their exclusive input behavior. This prevents a visually foreground creation
+menu from forwarding its click into the SceneView or a Dock zone beneath it. Implementation is in `UILayer::OnEvent`; native and focused regression evidence
+is recorded in the Terrain M3 validation rather than inferred from this source description.
+
 ## Popup transitions and teardown
 
 `ShowPopupAt` accepts runtime-only `UIPopupTransition` as its last optional argument. Enter/exit durations default to zero;

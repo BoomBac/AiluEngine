@@ -60,6 +60,7 @@ namespace Ailu
             PickPass _pick;
             u32 _pick_id = 0u;
             ObjectId _pick_scene_id = kInvalidObjectId;
+            std::shared_ptr<const HashMap<u32, ECS::Entity>> _pick_entities;
             Ref<RenderTexture> _pick_buf = nullptr;
             Ref<RenderTexture> _pick_buf_depth = nullptr;
             AssetRef<ComputeShader> _read_pickbuf;

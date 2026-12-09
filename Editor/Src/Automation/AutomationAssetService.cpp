@@ -1,11 +1,14 @@
 #include "Automation/AutomationAssetService.h"
+#include "Automation/AutomationVfxService.h"
+#include "Automation/AutomationTerrainService.h"
+#include "Terrain/TerrainAsset.h"
+#include "Vfx/VfxAsset.h"
+
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationReadModel.h"
-#include "Automation/AutomationVfxService.h"
 #include "Assets/AssetDiagnostics.h"
 #include "Assets/AssetEditor.h"
 #include "Assets/AssetDocument.h"
-#include "Vfx/VfxAsset.h"
 #include "Scene/Scene.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
@@ -608,6 +611,17 @@ namespace Ailu
                     {
                         result.insert_or_assign(key, value);
                     }
+                    result.insert_or_assign("revision", AutomationValue(edit_revision));
+                    result.insert_or_assign("published_revision", AutomationValue(diagnostic->_revision));
+                }
+            }
+            else if (diagnostic->_resident && asset->_type == TerrainAsset::StaticType())
+            {
+                const AutomationResult terrain = AutomationTerrainService::Inspect(asset->_guid, false);
+                if (terrain._success && terrain._data.IsObject())
+                {
+                    for (const auto &[key, value] : terrain._data.AsObject())
+                        result.insert_or_assign(key, value);
                     result.insert_or_assign("revision", AutomationValue(edit_revision));
                     result.insert_or_assign("published_revision", AutomationValue(diagnostic->_revision));
                 }

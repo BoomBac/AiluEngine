@@ -15,6 +15,8 @@
 #include "Automation/AutomationPhysicsService.h"
 #include "Automation/AutomationUIService.h"
 #include "Automation/AutomationUIPreviewService.h"
+#include "Automation/AutomationTerrainService.h"
+#include "Automation/AutomationScatterService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "Automation/AutomationCommand.h"
@@ -61,7 +63,6 @@
 #include "Project/ProjectManager.h"
 
 #include <cstdlib>
-#include <format>
 
 using namespace Ailu;
 
@@ -847,6 +848,8 @@ namespace Ailu
                 {
                     _ui_preview_service->Register(_automation_service->Registry());
                 }
+                AutomationTerrainService::Register(_automation_service->Registry());
+                AutomationScatterService::Register(_automation_service->Registry());
                 AutomationVfxService::Register(_automation_service->Registry(),
                                                [this](EditorAutomationContext &context, const AutomationObject &arguments)
                                                {

@@ -363,9 +363,9 @@ namespace Ailu::SceneManagement
         }
 
         PrefabInstantiateResult InstantiatePrefab(Scene &scene, const PrefabAssetDocument &prefab,
-                                                   Ref<const ResolvedAssetSet> prepared, bool retain_assets)
+                                                   Ref<const ResolvedAssetSet> prepared, bool retain_assets, std::span<const Guid> requested_guids = {})
         {
-            if (prefab._root.IsEmpty() || prefab._entities.empty())
+            if (prefab._root.IsEmpty() || prefab._entities.empty() || (!requested_guids.empty() && requested_guids.size() != prefab._entities.size()))
                 return {};
             if (!ValidatePrefabPhysics3DHierarchy(prefab, HasIdentitySceneRoot(scene), scene.IsEntityEnabled(scene.SceneRoot())))
                 return {};
@@ -377,15 +377,25 @@ namespace Ailu::SceneManagement
             guid_map.reserve(prefab._entities.size());
             std::unordered_set<Guid, GuidHasher> generated_guids;
             generated_guids.reserve(prefab._entities.size());
-            for (const auto &row : prefab._entities)
+            for (size_t index = 0u; index < prefab._entities.size(); ++index)
             {
+                const auto &row = prefab._entities[index];
                 if (row._guid.IsEmpty() || guid_map.contains(row._guid))
                     return {};
                 Guid guid;
-                do
+                if (!requested_guids.empty())
                 {
-                    guid = Guid::Generate();
-                } while (scene.HasEntityGuid(guid) || !generated_guids.emplace(guid).second);
+                    guid = requested_guids[index];
+                    if (guid.IsEmpty() || !guid.IsValid() || scene.HasEntityGuid(guid) || !generated_guids.emplace(guid).second)
+                        return {};
+                }
+                else
+                {
+                    do
+                    {
+                        guid = Guid::Generate();
+                    } while (scene.HasEntityGuid(guid) || !generated_guids.emplace(guid).second);
+                }
                 guid_map.emplace(row._guid, std::move(guid));
             }
             if (!guid_map.contains(prefab._root))
@@ -450,9 +460,9 @@ namespace Ailu::SceneManagement
 
     }
 
-    PrefabInstantiateResult PrefabSystem::Instantiate(Scene &scene, const PrefabAssetDocument &prefab)
+    PrefabInstantiateResult PrefabSystem::Instantiate(Scene &scene, const PrefabAssetDocument &prefab, std::span<const Guid> requested_guids)
     {
-        return InstantiatePrefab(scene, prefab, {}, true);
+        return InstantiatePrefab(scene, prefab, {}, true, requested_guids);
     }
 
     bool PrefabSystem::RecordPropertyOverride(Scene &scene, ECS::Entity entity, StringView component, StringView property)

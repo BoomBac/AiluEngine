@@ -53,6 +53,7 @@ namespace Ailu
             usage.AddString(entity._animator_component._clip_guid);
             usage.AddString(entity._sprite_renderer_component._sprite_guid);
             usage.AddString(entity._sprite_renderer_component._material_guid);
+            usage.AddString(entity._terrain_component._asset_guid);
         }
         return usage;
     }

@@ -171,6 +171,7 @@ public sealed class McpServer
             return new JsonObject
             {
                 ["content"] = content,
+                ["structuredContent"] = data?.DeepClone(),
                 ["isError"] = false,
             };
         }

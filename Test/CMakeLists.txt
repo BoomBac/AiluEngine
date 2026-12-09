@@ -1116,8 +1116,7 @@ if(MSVC)
     target_compile_options(ObjectBoxBumpSmoke PRIVATE /utf-8)
 endif()
 
-add_executable(PngCaptureEncoderSmoke EXCLUDE_FROM_ALL PngCaptureEncoderSmoke.cpp
-    "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
+add_executable(PngCaptureEncoderSmoke EXCLUDE_FROM_ALL PngCaptureEncoderSmoke.cpp)
 target_compile_features(PngCaptureEncoderSmoke PRIVATE cxx_std_20)
 target_include_directories(PngCaptureEncoderSmoke PRIVATE "${ENGINE_ROOT_PATH}" "${ENGINE_ROOT_PATH}/Inc")
 target_compile_definitions(PngCaptureEncoderSmoke PRIVATE NOMINMAX UNICODE _UNICODE)
@@ -1946,6 +1945,7 @@ ailu_configure_test_target(VfxSimulationSmoke)
 add_executable(VfxAuthoringSmoke EXCLUDE_FROM_ALL VfxAuthoringSmoke.cpp)
 foreach(source IN ITEMS
     Automation/AutomationVfxService Automation/AutomationAnimationService Automation/AutomationContentService Automation/AutomationAssetService
+    Automation/AutomationTerrainService Automation/AutomationTerrainCreation Automation/AutomationTerrainAnalysis Automation/AutomationScatterService Terrain/TerrainEditSession
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
@@ -2104,10 +2104,8 @@ add_custom_command(TARGET MeshPlacementAutomationSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets MeshPlacementAutomationSmoke)
 
-add_executable(VfxRenderSmoke EXCLUDE_FROM_ALL VfxRenderSmoke.cpp
-    "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
-add_executable(VfxPipelineSmoke EXCLUDE_FROM_ALL VfxPipelineSmoke.cpp
-    "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
+add_executable(VfxRenderSmoke EXCLUDE_FROM_ALL VfxRenderSmoke.cpp)
+add_executable(VfxPipelineSmoke EXCLUDE_FROM_ALL VfxPipelineSmoke.cpp)
 target_link_libraries(VfxPipelineSmoke PRIVATE d3d12 dxgi dxguid)
 target_link_libraries(VfxRenderSmoke PRIVATE d3d12 dxgi dxguid)
 foreach(target IN ITEMS VfxSceneSmoke VfxRenderDataSmoke VfxRuntimeAutomationSmoke VfxRenderSmoke VfxPipelineSmoke)
@@ -2309,3 +2307,104 @@ add_custom_target(asset_gameplay_integration_targets DEPENDS Editor Player asset
     Physics3DCharacterSmoke Physics3DCharacterScriptSmoke PhysicsCharacterAutomationSmoke AnimationAuthoringSmoke AnimationAutomationSmoke
     AnimationClipTrimSmoke AnimationPreviewAutomationSmoke AnimationRuntimeSmoke AnimationRuntimeAutomationSmoke
     GameUIListSmoke GameUIReuseSmoke GameUIPresentationSmoke GameUIObservationSmoke NativeUIAuthoringSmoke MotionVectorGpuAcceptance)
+
+# Terrain M1 is CPU-only. Native fixtures and the strict package use a fresh external artifact directory.
+foreach(target IN ITEMS TerrainQuerySmoke TerrainFoundationSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_custom_target(terrain_m1_acceptance_targets DEPENDS TerrainQuerySmoke TerrainFoundationSmoke AssetPersistenceSmoke
+    AssetReferencesSmoke ResourceRegistrationSmoke SceneAssetSeparationSmoke Physics3DSerializationSmoke)
+
+# Terrain M2: one concentrated build, followed by explicit CPU, native GPU, Editor and packaged Player runs.
+foreach(target IN ITEMS TerrainLodSmoke TerrainPhysicsSmoke TerrainFixtureTool TerrainRenderSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_custom_target(terrain_m2_acceptance_targets DEPENDS AiluBuild TerrainLodSmoke TerrainPhysicsSmoke TerrainFixtureTool TerrainRenderSmoke
+    TerrainQuerySmoke TerrainFoundationSmoke AssetReferencesSmoke SceneAssetSeparationSmoke Physics3DWorldSmoke
+    Physics3DSceneSmoke Physics3DSerializationSmoke Physics3DRetirementSmoke RenderPathContractSmoke PackageVerificationSmoke)
+
+# Terrain M3: pure CPU operations, real managed commands and a focused native derived-version mode.
+add_executable(TerrainAuthoringSmoke EXCLUDE_FROM_ALL TerrainAuthoringSmoke.cpp)
+add_executable(TerrainEditSmoke EXCLUDE_FROM_ALL TerrainEditSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp")
+get_target_property(terrain_edit_sources VfxAuthoringSmoke SOURCES)
+list(FILTER terrain_edit_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
+target_sources(TerrainEditSmoke PRIVATE ${terrain_edit_sources})
+foreach(target IN ITEMS TerrainAuthoringSmoke TerrainEditSmoke)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND ${CMAKE_COMMAND}
+            "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+            "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+            "-Dconfiguration=$<CONFIG>"
+            "-Ddestination=$<TARGET_FILE_DIR:${target}>"
+            -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+        VERBATIM)
+    add_dependencies(ailu_test_targets ${target})
+endforeach()
+add_custom_target(terrain_m3_acceptance_targets DEPENDS TerrainAuthoringSmoke TerrainEditSmoke TerrainRenderSmoke TerrainFixtureTool
+    TerrainQuerySmoke TerrainPhysicsSmoke TerrainFoundationSmoke AssetReferencesSmoke)
+
+# M3 native Create menus must route above underlying Dock drag/resize zones.
+add_executable(TerrainPopupRoutingSmoke EXCLUDE_FROM_ALL TerrainPopupRoutingSmoke.cpp)
+ailu_configure_test_target(TerrainPopupRoutingSmoke)
+add_custom_command(TARGET TerrainPopupRoutingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TerrainPopupRoutingSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:TerrainPopupRoutingSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(terrain_m3_acceptance_targets TerrainPopupRoutingSmoke)
+# Terrain M4: production registry/handlers in CPU-only mode; actual MCP transport runs in the separate native fixture.
+add_executable(TerrainAutomationSmoke EXCLUDE_FROM_ALL TerrainAutomationSmoke.cpp)
+get_target_property(terrain_automation_sources VfxAuthoringSmoke SOURCES)
+list(FILTER terrain_automation_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
+target_sources(TerrainAutomationSmoke PRIVATE ${terrain_automation_sources})
+ailu_configure_test_target(TerrainAutomationSmoke)
+add_custom_command(TARGET TerrainAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TerrainAutomationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:TerrainAutomationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets TerrainAutomationSmoke)
+add_custom_target(terrain_m4_acceptance_targets DEPENDS TerrainAutomationSmoke TerrainEditSmoke TerrainAuthoringSmoke VfxAuthoringSmoke)
+# Terrain M5: CPU geometry/masks/scatter, then production Automation and managed Undo integration.
+foreach(target IN ITEMS TerrainM5AuthoringSmoke TerrainScatterSmoke)
+    add_executable(${target} EXCLUDE_FROM_ALL ${target}.cpp)
+    ailu_configure_test_target(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+endforeach()
+add_executable(TerrainM5AutomationSmoke EXCLUDE_FROM_ALL TerrainM5AutomationSmoke.cpp)
+target_sources(TerrainM5AutomationSmoke PRIVATE ${terrain_automation_sources})
+ailu_configure_test_target(TerrainM5AutomationSmoke)
+add_custom_command(TARGET TerrainM5AutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TerrainM5AutomationSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:TerrainM5AutomationSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_custom_target(terrain_m5_acceptance_targets DEPENDS TerrainM5AuthoringSmoke TerrainScatterSmoke TerrainM5AutomationSmoke
+    TerrainEditSmoke TerrainAuthoringSmoke TerrainPhysicsSmoke TerrainFoundationSmoke TerrainAutomationSmoke TerrainFixtureTool AiluBuild)

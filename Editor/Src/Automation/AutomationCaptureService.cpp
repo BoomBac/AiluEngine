@@ -13,6 +13,8 @@
 #include "Render/RenderingStates.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
+#include "Render/Terrain/TerrainRenderer.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/Features/VolumetricFog.h"
@@ -1051,6 +1053,64 @@ namespace Ailu
                             {"cpu_render_recording_graph_count", counter(ds.CpuRenderRecordingFrameCount)},
                         };
                         return AutomationResult::Ok(AutomationValue(std::move(stats)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.terrain_status";
+                desc._description = "Read terrain CPU, render and collision revisions and domain-local instance epochs at the owner frame boundary.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                registry.Register("render.terrain_status", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &) -> AutomationResult
+                    {
+                        AutomationArray render_instances;
+                        auto *pipeline = RenderPipeline::Instance();
+                        auto *renderer = pipeline ? pipeline->GetRenderer() : nullptr;
+                        if (renderer)
+                            for (const auto &status : renderer->GetTerrainRuntimeStatuses())
+                            {
+                                render_instances.emplace_back(AutomationObject{
+                                    {"scene_identity", AutomationValue(std::to_string(status._scene_identity))},
+                                    {"entity", AutomationValue(std::to_string(status._entity_identity))},
+                                    {"asset_guid", AutomationValue(status._asset_guid.ToString())},
+                                    {"asset_revision", AutomationValue(static_cast<i64>(status._asset_revision))},
+                                    {"instance_epoch", AutomationValue(static_cast<i64>(status._instance_epoch))},
+                                    {"cpu_hash", AutomationValue(std::format("{:016x}", status._cpu_hash))},
+                                    {"uploaded_revision", AutomationValue(static_cast<i64>(status._uploaded_revision))},
+                                    {"ready_revision", AutomationValue(static_cast<i64>(status._ready_revision))},
+                                    {"recorded_revision", AutomationValue(static_cast<i64>(status._recorded_revision))},
+                                    {"recorded_view", AutomationValue(std::to_string(status._recorded_view_id))},
+                                    {"patches", AutomationValue(static_cast<i64>(status._visible_patches))},
+                                    {"shadow_patches", AutomationValue(static_cast<i64>(status._shadow_patches))},
+                                    {"state", AutomationValue(TerrainDerivedStateName(status._state))}, {"error", AutomationValue(status._error)}});
+                            }
+                        AutomationArray collision_instances;
+                        auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                        auto *physics = scene ? scene->GetRegister().GetSystem<ECS::Physics3DSystem>() : nullptr;
+                        if (physics)
+                            for (const auto entity : scene->EntityView())
+                            {
+                                TerrainPhysicsStatus status;
+                                if (!physics->ReadTerrainStatus(entity, status))
+                                    continue;
+                                collision_instances.emplace_back(AutomationObject{
+                                    {"scene_identity", AutomationValue(std::to_string(status._scene_id))},
+                                    {"entity", AutomationValue(std::to_string(status._entity))},
+                                    {"asset_guid", AutomationValue(status._asset_guid.ToString())},
+                                    {"asset_revision", AutomationValue(static_cast<i64>(status._asset_revision))},
+                                    {"instance_epoch", AutomationValue(static_cast<i64>(status._instance_epoch))},
+                                    {"cpu_hash", AutomationValue(std::format("{:016x}", status._cpu_hash))},
+                                    {"applied_revision", AutomationValue(static_cast<i64>(status._applied_revision))},
+                                    {"applied_epoch", AutomationValue(static_cast<i64>(status._applied_epoch))},
+                                    {"tile_count", AutomationValue(static_cast<i64>(status._tiles._tile_count))},
+                                    {"rebuilt_tiles", AutomationValue(static_cast<i64>(status._tiles._rebuilt_tiles))},
+                                    {"reused_tiles", AutomationValue(static_cast<i64>(status._tiles._reused_tiles))},
+                                    {"max_height_error", AutomationValue(static_cast<double>(status._tiles._max_height_error))},
+                                    {"state", AutomationValue(TerrainDerivedStateName(status._state))}, {"error", AutomationValue(status._error)}});
+                            }
+                        return AutomationResult::Ok(AutomationValue(AutomationObject{
+                            {"render_instances", AutomationValue(std::move(render_instances))},
+                            {"collision_instances", AutomationValue(std::move(collision_instances))}}));
                     });
             }
             {

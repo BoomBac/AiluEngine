@@ -4,6 +4,7 @@
 #include "Framework/Script/ScriptDeclarations.h"
 #include "Vfx/VfxCodec.h"
 #include "Vfx/VfxDependencies.h"
+#include "Terrain/TerrainRuntime.h"
 
 #include <Ext/rapidjson/inc/document.h>
 
@@ -89,6 +90,11 @@ namespace Ailu
             if (entity._has_vfx_component)
             {
                 AddReference(references, entity._vfx_component._asset_guid, prefix + ".Vfx.Asset");
+            }
+            if (entity._has_terrain_component && !Guid(entity._terrain_component._asset_guid).IsEmpty())
+            {
+                references.push_back({Guid(entity._terrain_component._asset_guid), Guid::EmptyGuid(), EAssetReferenceKind::kRuntimeRequired,
+                                      prefix + ".Terrain.Asset", EAssetDependencyType::kRuntime, {}, "TerrainAsset"});
             }
             if (entity._has_sprite_renderer_component)
             {
@@ -243,6 +249,7 @@ namespace Ailu
                 collect(animator, "_clip_guid", ".Animator.Clip", "AnimationClip");
             }
             collect(component("_vfx_component", "_has_vfx_component"), "_asset_guid", ".Vfx.Asset", "VfxAsset");
+            collect(component("_terrain_component", "_has_terrain_component"), "_asset_guid", ".Terrain.Asset", "TerrainAsset");
             if (const auto *sprite = component("_sprite_renderer_component", "_has_sprite_renderer_component"))
             {
                 collect(sprite, "_sprite_guid", ".Sprite.Sprite", "Sprite");
@@ -460,6 +467,19 @@ namespace Ailu
                 const String name = ReferenceString(ReferenceField(*root, "_name"));
                 CollectJsonWidgetReferences(result, *root, name.empty() ? "Root" : "Root/" + name);
             }
+        }
+        else if (type == "TerrainAsset")
+        {
+            result._references.push_back({Guid(kTerrainShaderGuid), Guid::EmptyGuid(), EAssetReferenceKind::kOptionalRuntime,
+                                          "Terrain.Shader", EAssetDependencyType::kRuntime, kTerrainShaderUri, "Shader"});
+            ForEachReferenceArray(document, "_layers", [&](const auto &layer, u32 index)
+            {
+                for (const char *field : {"_albedo", "_normal", "_mask"})
+                {
+                    AddJsonReference(result, ReferenceField(layer, field), std::format("Terrain.Layers[{}].{}", index, field),
+                                      EAssetReferenceKind::kOptionalRuntime, "Texture2D");
+                }
+            });
         }
         else if (type == "VfxAsset" || type == "VfxAssetDocument")
         {

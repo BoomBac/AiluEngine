@@ -816,6 +816,40 @@ namespace Ailu::Build
                     node._build_inputs.emplace_back(ToWChar(String(document["_source_file"].GetString(),
                                                                     document["_source_file"].GetStringLength())));
             }
+            else if (HasSuffix(node._type, "::TerrainAsset"))
+            {
+                JsonDocument document;
+                String payload;
+                if (!ReadJsonFile(system_path, document) || !ReadRequiredString(document, "_file", payload) || payload.empty())
+                    return false;
+                const String owner_uri = ToChar(node._logical_path);
+                if (payload.find("://") != String::npos)
+                {
+                    String canonical;
+                    if (!AssetStorage::NormalizeUri(payload, canonical) ||
+                        AssetStorage::GetDomain(canonical) != AssetStorage::GetDomain(owner_uri))
+                        return false;
+                    const fs::path owner_path = ToWChar(owner_uri.substr(owner_uri.find("://") + 3u));
+                    const fs::path payload_path = ToWChar(canonical.substr(canonical.find("://") + 3u));
+                    payload = payload_path.lexically_relative(owner_path.parent_path()).generic_string();
+                }
+                if (!payload.ends_with(".alterrain"))
+                    return false;
+                node._build_inputs.emplace_back(ToWChar(payload));
+                rapidjson::StringBuffer buffer;
+                rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+                document.Accept(writer);
+                const auto extracted = ExtractAssetDocumentReferences(node._type, StringView(buffer.GetString(), buffer.GetSize()));
+                for (const auto &error : extracted._errors)
+                    AddDiagnostic(result, "TERRAIN_REFERENCE_INVALID", EBuildDiagnosticSeverity::kError, node._guid, system_path, {}, error);
+                if (!extracted._errors.empty())
+                    return false;
+                for (const auto &reference : extracted._references)
+                {
+                    if (reference._origin_field != "Header.Dependencies")
+                        node._references.push_back(reference);
+                }
+            }
             else if (HasSuffix(node._type, "::VfxAsset") || HasSuffix(node._type, "::VfxAssetDocument"))
             {
                 std::ifstream input(fs::path(system_path), std::ios::binary | std::ios::ate);
@@ -1342,6 +1376,12 @@ namespace Ailu::Build
             for (auto &reference : nodes[owner_guid]._references)
             {
                 const auto reference_record = assets.Find(reference._guid);
+                if (reference._origin_field.starts_with("Terrain.Layers[") && reference_record &&
+                    reference_record->_type != Render::Texture2D::StaticType())
+                {
+                    AddDiagnostic(result, "TERRAIN_TEXTURE_TYPE_MISMATCH", EBuildDiagnosticSeverity::kError, owner_guid, system_path,
+                                  {reference._origin_field, reference._guid.ToString()}, "Terrain layer channels require Texture2D assets");
+                }
                 const bool is_sub_asset = reference_record && reference_record->_sub_asset.has_value();
                 Guid target_guid = reference._guid;
                 if (is_sub_asset)

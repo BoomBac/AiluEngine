@@ -6,6 +6,8 @@
 namespace Ailu
 {
     class AssetSystem;
+    class AssetEditor;
+    struct AssetEditSession;
     struct AssetLoadOptions
     {
         i32 _priority = 0;
@@ -59,7 +61,7 @@ namespace Ailu
         f64 _last_integration_ms = 0.0;
         String _last_integration_type;
     };
-    // Concrete request coordinator owned by ResourceMgr. No additional identity or current-version cache.
+    // Concrete request coordinator owned by AssetSystem. No additional identity or current-version cache.
     class AILU_API AssetLoader final
     {
     public:
@@ -82,6 +84,10 @@ namespace Ailu
         AssetLoadDiagnostics Diagnostics() const;
 
     private:
+        friend class AssetEditor;
+        AssetLoadTicket RequestDiscard(const AssetEditSession &session);
+        AssetLoadTicket RequestImpl(const Guid &guid, const Type *type, AssetLoadOptions options, Completion callback, bool reload,
+                                   bool force_reimport, EAssetUpdateReason reason, bool auto_release, const AssetEditSession *discard_session);
         struct Impl;
         Scope<Impl> _impl;
     };

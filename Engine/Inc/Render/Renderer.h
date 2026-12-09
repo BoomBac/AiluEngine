@@ -22,6 +22,7 @@
 #include "RenderViewRequest.h"
 #include "Render/Environment.h"
 #include "Render/ShadowSystem.h"
+#include "Render/Terrain/TerrainRenderer.h"
 #include "Scene/Scene.h"
 #include "generated/Renderer.gen.h"
 
@@ -94,6 +95,7 @@ namespace Ailu
             bool IsFeatureScheduled(const RenderFeature &feature) const;
             const ResolvedRenderViewConfig &LastResolvedViewConfig() const { return _last_resolved_view_config; }
             const Vector<ViewRenderData> &FrameViews() const { return _view_data; }
+            Vector<TerrainRenderStatus> GetTerrainRuntimeStatuses() const;
         struct FrameScenePreparationStats
         {
             u64 _frame_index = 0u;
@@ -199,6 +201,7 @@ namespace Ailu
             Scope<DepthOnlyPass> _depth_only_pass;
             Vector<RenderPass *> _render_passes;
             RayTraceGI *_raytrace_gi = nullptr;
+            TerrainRenderer *_terrain_renderer = nullptr;
 
             ResolvedRenderViewConfig _last_resolved_view_config{};
 

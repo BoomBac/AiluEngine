@@ -243,10 +243,10 @@ namespace Ailu
             if (!IsDirty())
                 return true;
 
-            if (!AssetSystem::Get().ReloadAsset(GetAssetGuid()))
-                return false;
-
-            return true;
+            // Publication listeners can replace _session; retain the authorizing session through the synchronous request.
+            const auto session = _session;
+            String error;
+            return AssetSystem::Get().Authoring().DiscardChanges(*session, error);
         }
 
         void AssetEditor::SetEditorImportSetting(const ImportSetting &setting)

@@ -169,9 +169,10 @@ namespace Ailu
             }
             else if ((document._has_collider_component && enabled("CCollider")) || (document._has_rigidbody_component && enabled("CRigidBody")) ||
                      (document._has_collider_2d_component && enabled("Collider2DComponent")) ||
-                     (document._has_rigidbody_2d_component && enabled("RigidBody2DComponent")))
+                     (document._has_rigidbody_2d_component && enabled("RigidBody2DComponent")) ||
+                     (document._has_terrain_component && document._terrain_component._enable_collision && enabled("TerrainComponent")))
             {
-                result = Invalid("Character: enabled ordinary3D/2D collider or body conflicts with character pose ownership");
+                result = Invalid("Character: enabled ordinary3D/2D or Terrain collision conflicts with character pose ownership");
             }
             else if (!document._has_transform_component || document._transform_component._scale != Vector3f(1))
             {
