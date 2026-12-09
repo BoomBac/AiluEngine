@@ -1,5 +1,16 @@
 # AiluEngine — AI Native VFX System ExecPlan
 
+
+## Final user release — 2026-12-09
+
+**USER_RELEASED_FUNCTIONAL_PERFORMANCE_SKIPPED.** The user explicitly said “性能检测可以跳过”.
+M1–M4 and M5 B1–B5 retain their recorded functional acceptance; the remaining optimized performance check is **USER_SKIPPED_NOT_VALIDATED**, not PASS.
+No Release configure/build, new performance native run, GPU simulation or new milestone was started. The actual local CMakePresets.json is unchanged.
+This final decision supersedes older NOT_ACCEPTED / PERFORMANCE_GATE_PENDING, NOT_STARTED and active-coordination wording retained below as history.
+Original thresholds, failed attempts and experiment/physical-input/art/platform/allocator limitations remain in the existing evidence.
+See [final outcome](m5-outcome.md) and [user-release receipt](F:/AiluEngine/TestArtifacts/VFX/M5-20261209-performance-prepare-01/user-release-decision.json). The plan is archived under `Doc/exec-plans/completed/AiluEngine_VFX_ExecPlan`.
+Do not automatically resume skipped tests or infer authorization for optimized builds. No commit/push/merge.
+
 基线：`AiluEngine_Source(7).zip`（2026-12-02）。本计划面向 Codex 等实现 Agent。当前版本只实现 CPU 粒子模拟；GPU 粒子模拟是明确的后续任务。GPU 上的常规绘制、材质着色与实例数据上传仍属于本期范围。
 
 ## Purpose
@@ -109,9 +120,11 @@ VfxComponent ──> VfxSystem ──> VfxInstance / EmitterInstance
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries / Validation / Known Follow-ups / Outcomes
 
-动态状态统一记录在 [progress.md](progress.md)。初始 Current Milestone=M1，未开始实现。各 milestone 文档中的 Acceptance Criteria 是硬门槛，不是建议项；遇到实际源码差异时记录具体决策，不允许悄悄缩减范围。
+动态状态统一记录在 [progress.md](progress.md)。截至 2026-12-07，M1–M4 已按各自报告范围验收，M5 正按 [独立批次](m5-batches.md) 推进，尚未验收。各 milestone 文档中的 Acceptance Criteria 是硬门槛，不是建议项；遇到实际源码差异时记录具体决策，不允许悄悄缩减范围。
 
 ## Resume Protocol
+
+交接入口：[HANDOFF.md](HANDOFF.md)；下次可直接使用 [RESUME_PROMPT.md](RESUME_PROMPT.md)。M4 交接为历史基线；当前 M5 批次和下一步见 progress.md / m5-batches.md。
 
 1. 只读取本 README、`progress.md`、当前 `mX-*.md` 和其中指向的真实源码；无需把全部 milestone 读进上下文。
 2. 确认实际 checkout、当前 branch/diff、已通过验收、当前 blockers；保留用户或其他 Agent 的修改。

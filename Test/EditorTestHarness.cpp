@@ -5,6 +5,7 @@
 #include "GpuMemoryAllocatorBaselineProbe.h"
 #include "Physics3DDeliveryRun.h"
 #include "VfxPreviewLifecycleSmoke.h"
+#include "VfxEditorLifecycleSmoke.h"
 #include "AnimationEditorLifecycleSmoke.h"
 #include "WidgetEditorLifecycleSmoke.h"
 #include "Framework/Common/Log.h"
@@ -24,6 +25,9 @@ namespace Ailu::Editor
         bool _physics_passed = true;
         bool _vfx_preview_lifecycle_passed = true;
         EditorApp *_app = nullptr;
+        Delegate<>::Handle _vfx_editor_handle = Delegate<>::kInvalidHandle;
+        bool _vfx_editor_finished = false;
+        bool _vfx_editor_passed = false;
         Delegate<>::Handle _animation_editor_handle = Delegate<>::kInvalidHandle;
         bool _animation_editor_finished = false;
         bool _animation_editor_passed = false;
@@ -40,6 +44,35 @@ namespace Ailu::Editor
         if (config._vfx_preview_lifecycle_output)
             _impl->_vfx_preview_lifecycle =
                 std::make_unique<Tests::VfxPreviewLifecycleSmoke::ApplicationRun>(app, *config._vfx_preview_lifecycle_output);
+        if (config._vfx_editor_lifecycle_output)
+        {
+            _impl->_app = &app;
+            _impl->_vfx_editor_handle = app._after_update.Subscribe([this, &app]
+            {
+                if (_impl->_vfx_editor_finished)
+                {
+                    return;
+                }
+                _impl->_vfx_editor_finished = true;
+                try
+                {
+                    _impl->_vfx_editor_passed = Tests::VfxEditorLifecycleSmoke::Run(
+                            app, *_impl->_options._vfx_editor_lifecycle_output, *_impl->_options._vfx_editor_project);
+                }
+                catch (const std::exception &error)
+                {
+                    LOG_ERROR("VFX editor lifecycle fixture failed: {}", error.what());
+                }
+                catch (...)
+                {
+                    LOG_ERROR("VFX editor lifecycle fixture failed with a non-standard exception");
+                }
+                if (!_impl->_vfx_editor_passed || !Tests::VfxEditorLifecycleSmoke::HoldRequested())
+                {
+                    app.RequestExit();
+                }
+            });
+        }
         if (config._widget_editor_lifecycle_output)
         {
             _impl->_app = &app;
@@ -111,6 +144,10 @@ namespace Ailu::Editor
 
     EditorTestHarness::~EditorTestHarness()
     {
+        if (_impl->_app != nullptr && _impl->_vfx_editor_handle != Delegate<>::kInvalidHandle)
+        {
+            _impl->_app->_after_update.Unsubscribe(_impl->_vfx_editor_handle);
+        }
         if (_impl->_app != nullptr && _impl->_animation_editor_handle != Delegate<>::kInvalidHandle)
             _impl->_app->_after_update.Unsubscribe(_impl->_animation_editor_handle);
         if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)
@@ -119,6 +156,11 @@ namespace Ailu::Editor
 
     void EditorTestHarness::FinishCapture()
     {
+        if (_impl->_app != nullptr && _impl->_vfx_editor_handle != Delegate<>::kInvalidHandle)
+        {
+            _impl->_app->_after_update.Unsubscribe(_impl->_vfx_editor_handle);
+            _impl->_vfx_editor_handle = Delegate<>::kInvalidHandle;
+        }
         if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)
         {
             _impl->_app->_after_update.Unsubscribe(_impl->_widget_editor_handle);
@@ -167,6 +209,8 @@ namespace Ailu::Editor
             (_impl->_animation_editor_finished && _impl->_animation_editor_passed);
         const bool widget_passed = !_impl->_options._widget_editor_lifecycle_output ||
             (_impl->_widget_editor_finished && _impl->_widget_editor_passed);
-        return _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed && animation_passed && widget_passed;
+        const bool vfx_editor_passed = !_impl->_options._vfx_editor_lifecycle_output ||
+            (_impl->_vfx_editor_finished && _impl->_vfx_editor_passed);
+        return vfx_editor_passed && _impl->_e2e_passed && _impl->_physics_passed && _impl->_vfx_preview_lifecycle_passed && animation_passed && widget_passed;
     }
 }

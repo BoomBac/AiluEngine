@@ -44,6 +44,12 @@ namespace Ailu
         kTrail,
     };
 
+    enum class EVfxMeshAlignment : u8
+    {
+        kWorld,
+        kVelocity,
+    };
+
     enum class EVfxBlendMode : u8
     {
         kAlpha,
@@ -129,6 +135,28 @@ namespace Ailu
         VfxGradient _color_over_lifetime;
     };
 
+    struct VfxTrailDesc
+    {
+        f32 _point_lifetime = 1.0f;
+        f32 _min_distance = 0.02f;
+        f32 _sample_interval = 1.0f / 60.0f;
+        u32 _max_points = 128u;
+        f32 _width = 0.1f;
+        VfxCurve _width_over_length;
+        VfxGradient _color_over_age;
+        f32 _uv_distance = 1.0f;
+        f32 _teleport_distance = 10.0f;
+    };
+
+    // Owned output values; this is not a borrowed simulator storage layout.
+    struct VfxTrailPoint
+    {
+        Vector3f _position;
+        f64 _time = 0.0;
+        f64 _distance = 0.0;
+        bool _break_before = false;
+    };
+
     struct VfxRendererDesc
     {
         Guid _id = Guid::Generate();
@@ -137,9 +165,15 @@ namespace Ailu
         EVfxSortMode _sort = EVfxSortMode::kBackToFront;
         Guid _material_guid = Guid::EmptyGuid();
         Guid _texture_guid = Guid::EmptyGuid();
+        Guid _mesh_guid = Guid::EmptyGuid();
+        u32 _mesh_submesh = 0u;
+        Vector3f _mesh_scale = Vector3f(1.0f);
+        Vector3f _mesh_rotation_degrees = Vector3f(0.0f);
+        EVfxMeshAlignment _mesh_alignment = EVfxMeshAlignment::kWorld;
         u32 _flipbook_columns = 1;
         u32 _flipbook_rows = 1;
         f32 _soft_particle_distance = 0.0f;
+        VfxTrailDesc _trail;
     };
 
     struct VfxEmitterDesc
@@ -159,9 +193,74 @@ namespace Ailu
         Vector<VfxRendererDesc> _renderers = {VfxRendererDesc{}};
     };
 
+    enum class EVfxParameterType : u8
+    {
+        kFloat,
+        kVector,
+        kColor,
+        kBool,
+    };
+
+    struct VfxParameterValue
+    {
+        EVfxParameterType _type = EVfxParameterType::kFloat;
+        Vector4f _value = Vector4f(1.0f);
+        bool _bool_value = true;
+    };
+
+    enum class EVfxParameterTarget : u8
+    {
+        kEmissionRateMultiplier,
+        kSizeMultiplier,
+        kColorMultiplier,
+        kBirthVelocity,
+        kAcceleration,
+        kEmissionEnabled,
+        kRendererIntensity,
+    };
+
+    struct VfxParameterBinding
+    {
+        Guid _emitter_id = Guid::EmptyGuid();
+        EVfxParameterTarget _target = EVfxParameterTarget::kEmissionRateMultiplier;
+    };
+
+    struct VfxParameterDesc
+    {
+        Guid _id = Guid::Generate();
+        String _name = "Parameter";
+        EVfxParameterType _type = EVfxParameterType::kFloat;
+        VfxParameterValue _default_value;
+        f32 _minimum = 0.0f;
+        f32 _maximum = 64.0f;
+        String _unit;
+        String _tooltip;
+        Vector<VfxParameterBinding> _bindings;
+    };
+
+    enum class EVfxEventTrigger : u8
+    {
+        kParticleBirth,
+        kParticleDeath,
+        kEmitterComplete,
+        kEffectComplete,
+        kGameplay,
+    };
+
+    struct VfxEventDesc
+    {
+        Guid _id = Guid::Generate();
+        String _name = "Child event";
+        EVfxEventTrigger _trigger = EVfxEventTrigger::kParticleBirth;
+        Guid _source_emitter_id = Guid::EmptyGuid();
+        Guid _child_asset_guid = Guid::EmptyGuid();
+    };
+
     struct VfxEffectDesc
     {
         u64 _seed = 1;
         Vector<VfxEmitterDesc> _emitters = {VfxEmitterDesc{}};
+        Vector<VfxParameterDesc> _parameters;
+        Vector<VfxEventDesc> _events;
     };
 }// namespace Ailu

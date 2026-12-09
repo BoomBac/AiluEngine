@@ -7,12 +7,15 @@
 #include "Project/ProjectManager.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
+#include "Render/FrameResource.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Vfx/VfxRenderFeature.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxPreview.h"
+#include "Vfx/VfxParameterAutomation.h"
+#include "Vfx/VfxCompositionAutomation.h"
 
 #include <algorithm>
 #include <array>
@@ -97,7 +100,7 @@ namespace Ailu::Editor
             }
         }
 
-        bool ReadFiniteVector(const AutomationObject &object, const char *name, Vector3f &value, String &error)
+        bool ReadFiniteVector(const AutomationObject &object, const char *name, Vector3f &value, String &error, f64 component_limit = 100000.0)
         {
             const auto found = object.find(name);
             if (found == object.end())
@@ -109,9 +112,9 @@ namespace Ailu::Editor
             }
             const auto &components = found->second.AsArray();
             for (const auto &component : components)
-                if (!component.IsNumber() || !std::isfinite(component.AsFloat()) || std::abs(component.AsFloat()) > 100000.0)
+                if (!component.IsNumber() || !std::isfinite(component.AsFloat()) || std::abs(component.AsFloat()) > component_limit)
                 {
-                    error = std::format("{} components must be finite and within [-100000,100000]", name);
+                    error = std::format("{} components must be finite and within [-{},{}]", name, component_limit, component_limit);
                     return false;
                 }
             value = {static_cast<f32>(components[0].AsFloat()), static_cast<f32>(components[1].AsFloat()), static_cast<f32>(components[2].AsFloat())};
@@ -277,13 +280,21 @@ namespace Ailu::Editor
                                                     {"draw_count", value(diagnostics._draws)},
                                                     {"particles", value(diagnostics._particles)},
                                                     {"upload_bytes", value(diagnostics._upload_bytes)},
+                                                    {"trail_points", value(diagnostics._trail_points)},
+                                                    {"trail_vertices", value(diagnostics._trail_vertices)},
+                                                    {"trail_indices", value(diagnostics._trail_indices)},
+                                                    {"budget_dropped_trail_points", value(diagnostics._budget_dropped_trail_points)},
+                                                    {"invalid_trail_points", value(diagnostics._invalid_trail_points)},
+                                                    {"degenerate_trail_segments", value(diagnostics._degenerate_trail_segments)},
                                                     {"invalid_particles", value(diagnostics._invalid_particles)},
                                                     {"budget_dropped_particles", value(diagnostics._budget_dropped_particles)},
                                                     {"culled_emitters", value(diagnostics._culled_emitters)},
                                                     {"pending_materials", value(diagnostics._pending_materials)},
                                                     {"invalid_materials", value(diagnostics._invalid_materials)},
                                                     {"missing_resources", value(diagnostics._missing_resources)},
-                                                    {"soft_depth_unavailable", value(diagnostics._soft_depth_unavailable)}});
+                                                    {"soft_depth_unavailable", value(diagnostics._soft_depth_unavailable)},
+                    {"draw_sources", available ? VfxDrawSourcesValue(diagnostics._draw_sources) : AutomationValue(nullptr)},
+                    {"draw_sources_truncated", value(diagnostics._draw_sources_truncated)}});
         }
 
         AutomationValue RenderDiagnosticsSnapshotValue(const std::shared_ptr<VfxPreviewRenderDiagnosticSnapshot> &snapshot, u64 tick)
@@ -313,7 +324,7 @@ namespace Ailu::Editor
             return result;
         }
 
-        AutomationObject DiagnosticsObject(const ECS::VfxRuntimeSnapshot &runtime)
+        AutomationObject LegacyDiagnosticsObject(const ECS::VfxRuntimeSnapshot &runtime)
         {
             AutomationArray emitters;
             for (const ECS::VfxEmitterRuntimeStats &emitter : runtime._emitters)
@@ -330,7 +341,9 @@ namespace Ailu::Editor
                                                        {"emitting", AutomationValue(emitter._emitting)}});
             }
             const VfxSimulationDiagnostics &diagnostics = runtime._diagnostics;
-            return {{"available", AutomationValue(runtime._available)},
+            return {{"parameters", VfxParameterValues(runtime._parameters)},
+                    {"parameter_scope", AutomationValue("ephemeral_instance_step_boundary")},
+                    {"available", AutomationValue(runtime._available)},
                     {"source", AutomationValue("cpu")},
                     {"component_enabled", AutomationValue(runtime._component_enabled)},
                     {"error_code", AutomationValue(runtime._error_code)},
@@ -351,6 +364,10 @@ namespace Ailu::Editor
                     {"peak_alive", AutomationValue(diagnostics._peak_alive)},
                     {"allocated_bytes", AutomationValue(diagnostics._allocated_bytes)},
                     {"particle_stride", AutomationValue(diagnostics._particle_stride)},
+                    {"trail_points", AutomationValue(diagnostics._trail_points)},
+                    {"trail_capacity", AutomationValue(diagnostics._trail_capacity)},
+                    {"trail_allocated_bytes", AutomationValue(diagnostics._trail_allocated_bytes)},
+                    {"trail_dropped_points", AutomationValue(diagnostics._trail_dropped_points)},
                     {"invalid_particles", AutomationValue(diagnostics._invalid_particles)},
                     {"invalid_inputs", AutomationValue(diagnostics._invalid_inputs)},
                     {"budget_dropped_steps", AutomationValue(diagnostics._budget_dropped_steps)},
@@ -358,6 +375,12 @@ namespace Ailu::Editor
                     {"last_error_code", AutomationValue(diagnostics._last_error_code)},
                     {"last_error_path", AutomationValue(diagnostics._last_error_path)},
                     {"emitters", AutomationValue(std::move(emitters))}};
+        }
+        AutomationObject DiagnosticsObject(const ECS::VfxRuntimeSnapshot &runtime)
+        {
+            auto output = LegacyDiagnosticsObject(runtime);
+            AppendVfxCompositionFields(output, runtime);
+            return output;
         }
     } // namespace
 
@@ -395,6 +418,7 @@ namespace Ailu::Editor
             Vector3f _camera_position{0.0f, 0.0f, -8.0f};
             Vector3f _camera_target{0.0f, 0.0f, 0.0f};
             Vector3f _emitter_position{0.0f, 0.0f, 0.0f};
+            Vector3f _emitter_velocity{0.0f, 0.0f, 0.0f};
             Vector3f _emitter_rotation_radians{0.0f, 0.0f, 0.0f};
             Vector<Guid> _isolate_emitter_ids;
             std::filesystem::path _image_path;
@@ -446,15 +470,27 @@ namespace Ailu::Editor
     {
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.preview";
             desc._description = "Create and control an isolated VFX preview. Limits: two sessions, 512x512, 30 seconds, fixed step [1/240,1/15].";
             desc._permission = EAutomationPermission::kSafeWrite;
             desc._run_mode = EAutomationRunMode::kAny;
-            AutomationParamDesc &action = desc._input_schema.AddParam("action", "create, play, pause, restart, seek, step, set_camera, set_filter or close.",
+            AutomationParamDesc &action = desc._input_schema.AddParam("action",
+                    "create, play, pause, restart, stop, stop_clear, trigger, seek, step, set_camera, set_filter, set_parameter, clear_parameter or close.",
                                                                       EAutomationValueType::kEnum, true);
-            action._enum_values = {"create", "play", "pause", "restart", "seek", "step", "set_camera", "set_filter", "close"};
+            action._enum_values = {"create", "play", "pause", "restart", "stop", "stop_clear", "trigger", "seek", "step", "set_camera", "set_filter",
+                                   "set_parameter", "clear_parameter", "close"};
             desc._input_schema.AddParam("session_id", "Preview session id for controls.", EAutomationValueType::kInteger);
             desc._input_schema.AddParam("asset_guid", "Registered VFX asset to preview.", EAutomationValueType::kGuid);
+            desc._input_schema.AddParam("event_id", "Stable gameplay event GUID; trigger only, queued for the next simulation step.",
+                                        EAutomationValueType::kGuid);
+            desc._input_schema.AddParam("parameter_id",
+                                        "Stable public parameter GUID for set/clear. Ephemeral instance override, committed at a simulation step.",
+                                        EAutomationValueType::kGuid);
+            desc._input_schema.AddParam("value", "Typed value matching asset parameter (float/vector3/linear RGBA/bool); set_parameter only.",
+                                        EAutomationValueType::kAny);
+            desc._input_schema.AddParam("parameter_overrides", "Create-only array of {parameter_id,value}, validated against the pinned asset.",
+                                        EAutomationValueType::kObject, false, true);
             desc._input_schema.AddParam("seed", "Deterministic unsigned 64-bit simulation seed.", EAutomationValueType::kInteger);
             desc._input_schema.AddParam("playback_speed", "Playback multiplier in [0,64].", EAutomationValueType::kFloat).SetRange(0.0, 64.0);
             desc._input_schema.AddParam("resolution", "Render target [width,height], each in [8,512].", EAutomationValueType::kVector);
@@ -464,9 +500,15 @@ namespace Ailu::Editor
             desc._input_schema.AddParam("steps", "Number of manual ticks in [1,120].", EAutomationValueType::kInteger).SetRange(1.0, 120.0);
             AutomationParamDesc &camera = desc._input_schema.AddParam("camera", "auto_fit or fixed camera.", EAutomationValueType::kEnum);
             camera._enum_values = {"auto_fit", "fixed"};
-            desc._input_schema.AddParam("camera_position", "Fixed camera position [x,y,z] with components in [-100000,100000].", EAutomationValueType::kVector)
+            desc._input_schema
+                .AddParam("camera_position", "Fixed camera position [x,y,z] relative to initial emitter origin; capture metadata reports world coordinates. "
+                                             "Fixed camera does not follow emitter_velocity; components in [-100000,100000].",
+                          EAutomationValueType::kVector)
                 .SetRange(-100000.0, 100000.0);
-            desc._input_schema.AddParam("camera_target", "Fixed camera target [x,y,z] with components in [-100000,100000].", EAutomationValueType::kVector)
+            desc._input_schema
+                .AddParam("camera_target", "Fixed camera target [x,y,z] relative to initial emitter origin; capture metadata reports world coordinates. "
+                                           "Fixed camera does not follow emitter_velocity; components in [-100000,100000].",
+                          EAutomationValueType::kVector)
                 .SetRange(-100000.0, 100000.0);
             desc._input_schema
                 .AddParam("emitter_position", "Preview emitter position [x,y,z] with components in [-100000,100000].", EAutomationValueType::kVector)
@@ -474,6 +516,8 @@ namespace Ailu::Editor
             desc._input_schema
                 .AddParam("emitter_rotation_degrees", "Preview emitter Euler rotation [x,y,z] in [-3600,3600] degrees.", EAutomationValueType::kVector)
                 .SetRange(-3600.0, 3600.0);
+            desc._input_schema.AddParam("emitter_velocity", "Preview-only world velocity [x,y,z] in units/s, sampled at simulation ticks; create only.",
+                                       EAutomationValueType::kVector).SetRange(-1000.0, 1000.0);
             desc._input_schema.AddParam("camera_fov", "Perspective field of view in [10,120] degrees.", EAutomationValueType::kFloat).SetRange(10.0, 120.0);
             desc._input_schema.AddParam("exposure_ev", "Fixed preview exposure in [-16,16] EV.", EAutomationValueType::kFloat).SetRange(-16.0, 16.0);
             AutomationParamDesc &anti_aliasing = desc._input_schema.AddParam("anti_aliasing", "none or taa.", EAutomationValueType::kEnum);
@@ -489,15 +533,19 @@ namespace Ailu::Editor
         }
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.preview_status";
             desc._description = "Read an isolated VFX preview session status.";
             desc._permission = EAutomationPermission::kReadOnly;
             desc._input_schema.AddParam("session_id", "Preview session id.", EAutomationValueType::kInteger, true);
+            desc._input_schema.AddParam("instance_serial", "Observation/sample node: 0=root, positive serial from children[].",
+                                        EAutomationValueType::kInteger);
             registry.Register("vfx.preview_status", std::move(desc),
                               [this](EditorAutomationContext &context, const AutomationObject &arguments) { return InspectRuntime(context, arguments); });
         }
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.capture";
             desc._description = "Capture up to 16 times through the production VFX renderer. Requires both safe_write and external_effect grants.";
             desc._permission = EAutomationPermission::kSafeWrite;
@@ -519,6 +567,7 @@ namespace Ailu::Editor
         }
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.capture_status";
             desc._description = "Read VFX capture progress and manifest metadata.";
             desc._permission = EAutomationPermission::kReadOnly;
@@ -528,6 +577,7 @@ namespace Ailu::Editor
         }
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.capture_read";
             desc._description = "Read one completed PNG frame as bounded base64 with its simulation manifest.";
             desc._permission = EAutomationPermission::kReadOnly;
@@ -540,6 +590,7 @@ namespace Ailu::Editor
         }
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.capture_cancel";
             desc._description = "Cancel a pending VFX capture job.";
             desc._permission = EAutomationPermission::kSafeWrite;
@@ -549,10 +600,13 @@ namespace Ailu::Editor
         }
         {
             AutomationMethodDesc desc;
+            desc._requires_frontend_upload = true;
             desc._name = "vfx.sample";
             desc._description = "Copy a deterministic bounded sample of particles from a preview session (maximum 256).";
             desc._permission = EAutomationPermission::kReadOnly;
             desc._input_schema.AddParam("session_id", "Preview session id.", EAutomationValueType::kInteger, true);
+            desc._input_schema.AddParam("instance_serial", "Observation/sample node: 0=root, positive serial from children[].",
+                                        EAutomationValueType::kInteger);
             desc._input_schema.AddParam("emitter_id", "Optional emitter GUID filter.", EAutomationValueType::kGuid);
             desc._input_schema.AddParam("max_samples", "Requested sample count in [1,256].", EAutomationValueType::kInteger).SetRange(1.0, kMaxParticleSamples);
             AutomationParamDesc &attributes = desc._input_schema.AddParam("attributes", "position, velocity, size, color, age, lifetime or rotation.",
@@ -580,8 +634,9 @@ namespace Ailu::Editor
             _state->_project_root = PathUtils::ToUtf8(ProjectManager::Get().CurrentProject().RootDirectory());
             if (!HasOnlyFields(arguments,
                                {"action", "asset_guid", "seed", "playback_speed", "resolution", "fixed_step", "camera", "camera_position", "camera_target",
-                                "emitter_position", "emitter_rotation_degrees", "camera_fov", "exposure_ev", "anti_aliasing", "background", "ground",
-                                "isolate_emitter_ids"},
+                                "emitter_position", "emitter_velocity", "emitter_rotation_degrees", "camera_fov", "exposure_ev", "anti_aliasing",
+                                "background", "ground",
+                                "isolate_emitter_ids", "parameter_overrides"},
                                error))
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
             if (_state->_sessions.size() >= kMaxPreviewSessions)
@@ -636,8 +691,12 @@ namespace Ailu::Editor
             settings._camera_auto_fit = camera == "auto_fit";
             if (!ReadFiniteVector(arguments, "camera_position", settings._camera_position, error) ||
                 !ReadFiniteVector(arguments, "camera_target", settings._camera_target, error) ||
-                !ReadFiniteVector(arguments, "emitter_position", settings._emitter_position, error))
+                !ReadFiniteVector(arguments, "emitter_position", settings._emitter_position, error) ||
+                !ReadFiniteVector(arguments, "emitter_velocity", settings._emitter_velocity, error, 1000.0))
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+            if (std::abs(settings._emitter_velocity.x) > 1000.0f || std::abs(settings._emitter_velocity.y) > 1000.0f ||
+                std::abs(settings._emitter_velocity.z) > 1000.0f)
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "emitter_velocity components must be within [-1000,1000] units/s");
             Vector3f emitter_rotation_degrees{0.0f, 0.0f, 0.0f};
             if (!ReadFiniteVector(arguments, "emitter_rotation_degrees", emitter_rotation_degrees, error))
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
@@ -677,8 +736,26 @@ namespace Ailu::Editor
                     settings._isolate_emitter_ids.push_back(std::move(emitter_id));
                 }
 
+            if (const auto overrides = arguments.find("parameter_overrides"); overrides != arguments.end())
+            {
+                if (!overrides->second.IsArray() || overrides->second.AsArray().size() > 64u)
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "parameter_overrides must be an array with at most 64 entries");
+                for (const auto &value: overrides->second.AsArray())
+                {
+                    if (!value.IsObject() || !HasOnlyFields(value.AsObject(), {"parameter_id", "value"}, error) ||
+                        !value.AsObject().contains("parameter_id") || !value.AsObject().at("parameter_id").IsString() ||
+                        !value.AsObject().contains("value"))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "override requires only parameter_id and typed value");
+                    const Guid id(value.AsObject().at("parameter_id").AsString());
+                    if (!id.IsValid() || id.IsEmpty())
+                        return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "override parameter_id must be a nonempty GUID");
+                    settings._parameter_overrides.push_back({id, AutomationJson::Write(value.AsObject().at("value"))});
+                }
+            }
+
             Ref<VfxPreview> preview =
-                VfxPreview::Create(registered_asset->_guid, ResourceMgr::Get().Authoring().EditState(registered_asset->_guid)._revision, asset, handle.GetRevision(), settings, error);
+                VfxPreview::Create(registered_asset->_guid, ResourceMgr::Get().Authoring().EditState(registered_asset->_guid)._revision,
+                                   asset, handle.GetRevision(), settings, error);
             if (preview == nullptr)
                 return AutomationResult::Fail("preview_create_failed", error.empty() ? "failed to create independent VFX preview" : std::move(error));
             const u64 id = _state->_next_session_id++;
@@ -700,6 +777,45 @@ namespace Ailu::Editor
             found->second._preview->Close();
             _state->_sessions.erase(found);
             return AutomationResult::Ok(AutomationValue(AutomationObject{{"session_id", AutomationValue(session_id)}, {"state", AutomationValue("closed")}}));
+        }
+        if (action == "trigger" || action == "stop" || action == "stop_clear")
+        {
+            const bool trigger = action == "trigger";
+            if (!HasOnlyFields(arguments, trigger ? std::initializer_list<StringView>{"action", "session_id", "event_id"} :
+                                                   std::initializer_list<StringView>{"action", "session_id"}, error))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+            Guid event_id;
+            if (trigger)
+            {
+                const auto event = arguments.find("event_id");
+                if (event == arguments.end() || !event->second.IsString() || !VfxAutomationGuidText(event->second.AsString()))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "trigger requires a nonempty gameplay event_id");
+                event_id = Guid(event->second.AsString());
+            }
+            const bool success = trigger ? found->second._preview->Trigger(event_id, error) :
+                                           found->second._preview->Stop(action == "stop_clear", error);
+            if (!success)
+                return AutomationResult::Fail("preview_control_failed", std::move(error));
+            CancelCapturesForSession(session_id, "preview child control changed capture playback state");
+            return AutomationResult::Ok(BuildPreviewStatus(found->second));
+        }
+        if (action == "set_parameter" || action == "clear_parameter")
+        {
+            if (!HasOnlyFields(arguments, {"action", "session_id", "parameter_id", "value"}, error) ||
+                !arguments.contains("parameter_id") || !arguments.at("parameter_id").IsString() ||
+                (action == "set_parameter" ? !arguments.contains("value") : arguments.contains("value")))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "parameter control requires parameter_id and value only for set_parameter");
+            const Guid id(arguments.at("parameter_id").AsString());
+            if (!id.IsValid() || id.IsEmpty())
+                return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "parameter_id must be a nonempty GUID");
+            const bool success = action == "set_parameter" ?
+                    found->second._preview->SetParameter(id, AutomationJson::Write(arguments.at("value")), error) :
+                    found->second._preview->ClearParameter(id, error);
+            if (!success)
+                return AutomationResult::Fail("preview_parameter_rejected", std::move(error));
+            found->second._settings._parameter_overrides = found->second._preview->GetSettings()._parameter_overrides;
+            CancelCapturesForSession(session_id, "preview parameters changed during capture");
+            return AutomationResult::Ok(BuildPreviewStatus(found->second));
         }
         if (action == "set_camera")
         {
@@ -855,7 +971,8 @@ namespace Ailu::Editor
 
     void AutomationVfxPreviewService::Tick()
     {
-        if (_state == nullptr || _state->_shutdown || !Application::IsMainThread())
+        if (_state == nullptr || _state->_shutdown || !Application::IsMainThread() ||
+            !Render::FrameResourceManager::IsFrontendUploadPhaseOpen())
             return;
         const String active_root =
             ProjectManager::Get().HasOpenedProject() ? PathUtils::ToUtf8(ProjectManager::Get().CurrentProject().RootDirectory()) : String{};
@@ -872,6 +989,8 @@ namespace Ailu::Editor
         {
             if (RefreshSessionRevision(session))
                 CancelCapturesForSession(id, "asset revision changed while preview session was pinned");
+            if (session._preview->GetStatus()._stale)
+                continue;
             const bool awaiting_capture = std::any_of(_state->_captures.begin(), _state->_captures.end(),
                                                       [id](const auto &entry)
                                                       {
@@ -1037,7 +1156,7 @@ namespace Ailu::Editor
     AutomationResult AutomationVfxPreviewService::InspectRuntime(EditorAutomationContext &, const AutomationObject &arguments)
     {
         String error;
-        if (!HasOnlyFields(arguments, {"session_id"}, error))
+        if (!HasOnlyFields(arguments, {"session_id", "instance_serial"}, error))
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
         if (!Application::IsMainThread())
             return AutomationResult::Fail("main_thread_required", "VFX preview inspection must run on the Editor main thread");
@@ -1049,10 +1168,20 @@ namespace Ailu::Editor
         if (found == _state->_sessions.end())
             return AutomationResult::Fail("preview_session_not_found", "preview session_id is unknown or closed");
         RefreshSessionRevision(found->second);
+        u64 instance_serial = 0u;
+        if (const auto serial = arguments.find("instance_serial"); serial != arguments.end())
+        {
+            if (!serial->second.IsInt() || (std::holds_alternative<i64>(serial->second.StorageRef()) && serial->second.AsInt() < 0))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "instance_serial must be a nonnegative integer");
+            instance_serial = serial->second.AsUInt();
+        }
         VfxParticleObservation observation;
-        if (!found->second._preview->Observe(observation, error))
+        if (!found->second._preview->Observe(observation, error, instance_serial))
             return AutomationResult::Fail("observation_unavailable", std::move(error));
         AutomationObject result = BuildPreviewStatus(found->second).AsObject();
+        result.emplace("instance_serial", AutomationValue(instance_serial));
+        result.emplace("composition_serial", AutomationValue(instance_serial));
+        result.emplace("observation_scope", AutomationValue("selected_instance"));
         AutomationObject bounds;
         if (observation._available)
         {
@@ -1146,6 +1275,8 @@ namespace Ailu::Editor
                                   {"seed", AutomationValue(frame._seed)},
                                   {"seed_source", AutomationValue(frame._seed_override ? "override" : "asset")},
                                   {"fixed_step", AutomationValue(frame._fixed_step)},
+                                  {"emitter_velocity", Vector3Value(frame._emitter_velocity)},
+                                  {"motion_clock", AutomationValue("simulation_time")},
                                   {"playback_speed", AutomationValue(frame._playback_speed)},
                                   {"requested_time", AutomationValue(frame._requested_time)},
                                   {"actual_time", AutomationValue(frame._actual_time)},
@@ -1195,7 +1326,7 @@ namespace Ailu::Editor
     AutomationResult AutomationVfxPreviewService::HandleSample(const AutomationObject &arguments) const
     {
         String error;
-        if (!HasOnlyFields(arguments, {"session_id", "emitter_id", "max_samples", "attributes"}, error))
+        if (!HasOnlyFields(arguments, {"session_id", "emitter_id", "max_samples", "attributes", "instance_serial"}, error))
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
         if (!Application::IsMainThread())
             return AutomationResult::Fail("main_thread_required", "VFX particle sampling must run on the Editor main thread");
@@ -1216,8 +1347,15 @@ namespace Ailu::Editor
             if (!emitter_id.IsValid() || emitter_id.IsEmpty())
                 return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "emitter_id must be a nonempty GUID");
         }
+        u64 instance_serial = 0u;
+        if (const auto serial = arguments.find("instance_serial"); serial != arguments.end())
+        {
+            if (!serial->second.IsInt() || (std::holds_alternative<i64>(serial->second.StorageRef()) && serial->second.AsInt() < 0))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "instance_serial must be a nonnegative integer");
+            instance_serial = serial->second.AsUInt();
+        }
         Vector<VfxParticleSample> samples;
-        if (!found->second._preview->CopySamples(emitter_id, static_cast<u32>(max_samples), samples, error))
+        if (!found->second._preview->CopySamples(emitter_id, static_cast<u32>(max_samples), samples, error, instance_serial))
             return AutomationResult::Fail("sample_unavailable", std::move(error));
         Vector<String> requested_attributes{"position", "velocity", "size", "color", "age", "lifetime", "rotation"};
         if (const auto attributes = arguments.find("attributes"); attributes != arguments.end())
@@ -1262,6 +1400,13 @@ namespace Ailu::Editor
         return AutomationResult::Ok(AutomationValue(AutomationObject{{"source", AutomationValue("cpu")},
                                                                      {"available", AutomationValue(true)},
                                                                      {"coordinate_space", AutomationValue("world")},
+                                                                     {"instance_serial", AutomationValue(instance_serial)},
+                                                                     {"composition_serial", AutomationValue(instance_serial)},
+                                                                     {"stale", AutomationValue(status._stale)},
+                                                                     {"preview_generation", AutomationValue(status._generation)},
+                                                                     {"asset_guid", AutomationValue(status._asset_guid.ToString())},
+                                                                     {"snapshot_revision", AutomationValue(status._snapshot_revision)},
+                                                                     {"pinned_assets", VfxPinnedAssetsValue(found->second._preview->GetPinnedAssets())},
                                                                      {"tick", AutomationValue(status._tick)},
                                                                      {"asset_revision", AutomationValue(status._asset_revision)},
                                                                      {"samples", AutomationValue(std::move(output))}}));
@@ -1281,6 +1426,7 @@ namespace Ailu::Editor
         captured._asset_revision = status._asset_revision;
         captured._snapshot_revision = status._snapshot_revision;
         captured._diagnostics = DiagnosticsObject(status._runtime);
+        captured._diagnostics.emplace("pinned_assets", VfxPinnedAssetsValue(job._preview->GetPinnedAssets()));
         const VfxPreviewSettings &settings = job._preview->GetSettings();
         captured._seed = job._preview->GetEffectiveSeed();
         captured._seed_override = settings._use_seed_override;
@@ -1297,6 +1443,7 @@ namespace Ailu::Editor
         captured._camera_position = job._preview->GetActualCameraPosition();
         captured._camera_target = job._preview->GetActualCameraTarget();
         captured._emitter_position = settings._emitter_position;
+        captured._emitter_velocity = settings._emitter_velocity;
         captured._emitter_rotation_radians = settings._emitter_rotation_radians;
         captured._isolate_emitter_ids = settings._isolate_emitter_ids;
         job._has_pending_frame = true;
@@ -1494,6 +1641,8 @@ namespace Ailu::Editor
                              {"requested_time", AutomationValue(status._requested_time)},
                              {"actual_time", AutomationValue(status._actual_time)},
                              {"fixed_step", AutomationValue(session._settings._fixed_step)},
+                             {"emitter_velocity", Vector3Value(session._settings._emitter_velocity)},
+                             {"motion_clock", AutomationValue("simulation_time")},
                              {"playback_speed", AutomationValue(status._playback_speed)},
                              {"stale", AutomationValue(status._stale)},
                              {"render_pending", AutomationValue(status._render_pending)},
@@ -1502,6 +1651,12 @@ namespace Ailu::Editor
                              {"height", AutomationValue(session._settings._height)},
                              {"background", AutomationValue(session._settings._background_name)},
                              {"exposure_ev", AutomationValue(session._settings._exposure_ev)},
+                             {"parameters", VfxParameterValues(status._runtime._parameters)},
+                             {"parameter_scope", AutomationValue("ephemeral_instance_step_boundary")},
+                             {"pinned_assets", VfxPinnedAssetsValue(session._preview->GetPinnedAssets())},
+                             {"trigger_plan_count", AutomationValue(status._trigger_plan_count)},
+                             {"trigger_plan_pending", AutomationValue(status._trigger_plan_pending)},
+                             {"next_trigger_tick", AutomationValue(status._next_trigger_tick)},
                              {"diagnostics", AutomationValue(DiagnosticsObject(status._runtime))},
                              {"render_diagnostics", RenderDiagnosticsSnapshotValue(session._last_render_diagnostics, session._last_render_tick)},
                              {"error", AutomationValue(status._error)}});
@@ -1516,7 +1671,8 @@ namespace Ailu::Editor
         const Ref<const VfxAsset> current_asset = handle.Resolve();
         const auto current_metadata = ResourceMgr::Get().Database().Find(pinned._asset_guid);
         if (current_asset != nullptr && current_metadata.has_value() && current_metadata->_type == VfxAsset::StaticType() &&
-            ResourceMgr::Get().Authoring().EditState(current_metadata->_guid)._revision == pinned._asset_revision && handle.GetRevision() == pinned._snapshot_revision)
+            ResourceMgr::Get().Authoring().EditState(current_metadata->_guid)._revision == pinned._asset_revision &&
+            handle.GetRevision() == pinned._snapshot_revision && session._preview->ArePinnedAssetsCurrent())
             return false;
         session._preview->MarkStale();
         return true;
@@ -1553,6 +1709,8 @@ namespace Ailu::Editor
                                  {"snapshot_revision", AutomationValue(frame._snapshot_revision)},
                                  {"seed", AutomationValue(frame._seed)},
                                  {"fixed_step", AutomationValue(frame._fixed_step)},
+                                  {"emitter_velocity", Vector3Value(frame._emitter_velocity)},
+                                  {"motion_clock", AutomationValue("simulation_time")},
                                  {"playback_speed", AutomationValue(frame._playback_speed)},
                                  {"requested_time", AutomationValue(frame._requested_time)},
                                  {"actual_time", AutomationValue(frame._actual_time)},

@@ -19,6 +19,8 @@ namespace Ailu::Editor
             std::optional<std::filesystem::path> _render_cpu_config;
             std::optional<std::filesystem::path> _physics_output;
             std::optional<std::filesystem::path> _vfx_preview_lifecycle_output;
+            std::optional<std::filesystem::path> _vfx_editor_lifecycle_output;
+            std::optional<std::filesystem::path> _vfx_editor_project;
             std::optional<std::filesystem::path> _animation_editor_lifecycle_output;
             std::optional<std::filesystem::path> _animation_editor_project;
             std::optional<std::filesystem::path> _widget_editor_lifecycle_output;

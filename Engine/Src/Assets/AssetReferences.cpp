@@ -3,6 +3,7 @@
 #include "Assets/PrefabAsset.h"
 #include "Framework/Script/ScriptDeclarations.h"
 #include "Vfx/VfxCodec.h"
+#include "Vfx/VfxDependencies.h"
 
 #include <Ext/rapidjson/inc/document.h>
 
@@ -463,24 +464,13 @@ namespace Ailu
         else if (type == "VfxAsset" || type == "VfxAssetDocument")
         {
             VfxEffectDesc description;
-            if (!DecodeVfxEffect(ReferenceString(ReferenceField(document, "_body")), description))
-            {
-                result._errors.emplace_back("Vfx effect body could not be decoded");
-            }
-            for (u32 emitter_index = 0u; emitter_index < description._emitters.size(); ++emitter_index)
-            {
-                const auto &emitter = description._emitters[emitter_index];
-                for (u32 renderer_index = 0u; renderer_index < emitter._renderers.size(); ++renderer_index)
-                {
-                    const auto &renderer = emitter._renderers[renderer_index];
-                    const String prefix = std::format("Vfx.Emitters[{}].Renderers[{}]", emitter_index, renderer_index);
-                    for (const auto &[guid, field] : {std::pair{renderer._material_guid, ".Material"}, std::pair{renderer._texture_guid, ".Texture"}})
-                    {
-                        if (!guid.IsEmpty())
-                            result._references.push_back({guid, Guid::EmptyGuid(), EAssetReferenceKind::kOptionalRuntime, prefix + field});
-                    }
-                }
-            }
+            VfxCodecResult validation;
+            const auto *header = ReferenceField(document, "_header");
+            const Guid guid(header ? ReferenceString(ReferenceField(*header, "_guid")) : String{});
+            if (!DecodeVfxAssetDocument(document_text, guid, description, &validation))
+                result._errors.push_back(validation._error_code + ": " + validation._message);
+            else
+                result._references = CollectVfxAssetReferences(description);
         }
         else if (!script && type != "Texture2D" && type != "Texture3D" && type != "Shader" && type != "ComputeShader" &&
                  type != "RayTracingShader" && type != "AudioClip" && type != "Skeleton" && type != "SkeletonAsset" &&

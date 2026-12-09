@@ -17,6 +17,7 @@
 
 #include <Ext/rapidjson/inc/document.h>
 #include <filesystem>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -49,7 +50,8 @@ namespace
         auto part = relative.begin();
         if (part == relative.end() || *part == "..") return false;
         const String milestone = part->string();
-        if (!milestone.starts_with("M2-") && milestone != "M3-20261204" && milestone != "AssetSystemStreaming_M5_20261205_01" &&
+        if (!milestone.starts_with("M2-") && !milestone.starts_with("M5-") && milestone != "M3-20261204" &&
+            milestone != "AssetSystemStreaming_M5_20261205_01" &&
             milestone != "AssetSystemStreaming_MainMerge_20261206_01")
         {
             return false;
@@ -159,6 +161,455 @@ namespace
         Require(resources.Authoring().Save(guid), "published VFX description persists through the ordinary asset handler");
         Require(resources.ReloadAsset(guid), "external VFX reload publishes a fresh CPU asset snapshot");
     }
+    const Render::VfxCpuEmitterPacket *TrailPacket(const ECS::VfxRenderSnapshotList &snapshots, ECS::Entity entity)
+    {
+        for (const auto &snapshot: snapshots)
+        {
+            if (snapshot == nullptr)
+                continue;
+            for (const auto &packet: snapshot->_emitters)
+            {
+                if (packet._entity_identity == entity)
+                    return &packet;
+            }
+        }
+        return nullptr;
+    }
+
+    #include "VfxChildSceneSmoke.h"
+    #include "VfxCompositionStressSmoke.h"
+
+    void RunParameterSceneSmoke(ResourceMgr &resources, const fs::path &root)
+    {
+        constexpr f32 kStep = 1.0f / 60.0f;
+        VfxEffectDesc description;
+        auto &emitter = description._emitters.front();
+        emitter._capacity = 8u;
+        emitter._duration = 2.0f;
+        emitter._emission._rate = 0.0f;
+        emitter._emission._bursts = {{0.0f, 2u}};
+        emitter._initialize._speed = {0.0f, 0.0f};
+        emitter._initialize._lifetime = {2.0f, 2.0f};
+        VfxParameterDesc parameter;
+        parameter._name = "Size";
+        parameter._minimum = 0.0f;
+        parameter._maximum = 4.0f;
+        parameter._bindings = {{emitter._id, EVfxParameterTarget::kSizeMultiplier}};
+        description._parameters = {parameter};
+        Require(ValidateVfxEffect(description), "Scene parameter fixture satisfies the production codec");
+        auto asset = MakeRef<VfxAsset>("ParameterSceneSmoke");
+        asset->SetDescription(description);
+        const auto created = resources.Authoring().CreateAndSave("project://Vfx/ParametersScene.alasset", asset);
+        Require(created._success, "parameter Scene asset saves through the production handler");
+        const Guid guid = created._guid;
+        const String canonical = EncodeVfxEffect(description);
+        auto scene = MakeRef<SceneManagement::Scene>("ParameterSceneCpu", false);
+        auto &manager = SceneManagement::SceneMgr::Get();
+        auto *previous = manager.ActiveScene();
+        Require(!manager.IsTemporaryScene(), "parameter smoke starts in a dedicated SceneMgr context");
+        manager.OpenTemporaryScene(scene);
+        auto &registry = scene->GetRegister();
+        auto *system = registry.GetSystem<ECS::VfxSystem>();
+        const auto add = [&](const char *name)
+        {
+            const auto entity = scene->AddObject(name);
+            auto &component = registry.AddComponent<ECS::VfxComponent>(entity);
+            component._asset_guid = guid;
+            component._play_on_awake = false;
+            return entity;
+        };
+        const auto value = [](f32 number)
+        {
+            VfxParameterValue result;
+            result._value = Vector4f(number);
+            return result;
+        };
+        const auto first = add("ParameterPrimary"), second = add("ParameterIndependent");
+        String error;
+        const u64 scene_revision = scene->EditRevision();
+        const u64 asset_revision = resources.Authoring().EditState(guid)._revision;
+        const u64 snapshot_revision = resources.GetAssetHandle<VfxAsset>(guid).GetRevision();
+        Require(system->SetParameter(registry, first, parameter._id, value(2.0f), error), "parameter API can initialize a stopped Scene instance without Play");
+        auto runtime = Inspect(*system, *scene, first);
+        Require(runtime._available && runtime._state == EVfxInstanceState::kStopped && runtime._parameters.size() == 1u &&
+                        runtime._parameters[0]._has_pending && runtime._parameters[0]._value._value.x == 1.0f,
+                "runtime snapshot distinguishes pending configuration from active defaults before the owner step");
+        Require(!system->SetParameter(registry, first, Guid::Generate(), value(2.0f), error) && error == "parameter_not_found",
+                "Scene parameter API rejects a stale parameter identity");
+        Require(!system->ClearParameter(registry, ECS::kInvalidEntity, parameter._id, error) && error == "stale_entity",
+                "Scene parameter API rejects a stale full entity identity");
+        Require(scene->EditRevision() == scene_revision && resources.Authoring().EditState(guid)._revision == asset_revision &&
+                        resources.GetAssetHandle<VfxAsset>(guid).GetRevision() == snapshot_revision,
+                "queueing runtime parameters never authors Scene/component/asset revisions");
+        auto other_scene = MakeRef<SceneManagement::Scene>("ParameterOtherScene", false);
+        const auto other_entity = other_scene->AddObject("ForeignTarget");
+        other_scene->GetRegister().AddComponent<ECS::VfxComponent>(other_entity)._asset_guid = guid;
+        Require(!system->SetParameter(other_scene->GetRegister(), other_entity, parameter._id, value(2.0f), error) && error == "scene_mismatch",
+                "parameter APIs cannot cross the owning Scene/Register boundary");
+        registry.SetComponentEnabled<ECS::VfxComponent>(second, false);
+        Require(!system->SetParameter(registry, second, parameter._id, value(2.0f), error) && error == "vfx_component_disabled",
+                "disabled VFX components reject runtime parameter writes");
+        registry.SetComponentEnabled<ECS::VfxComponent>(second, true);
+        registry.SetComponentEnabled<ECS::TransformComponent>(second, false);
+        Require(!system->ClearParameter(registry, second, parameter._id, error) && error == "vfx_transform_missing",
+                "disabled Transform components reject runtime parameter writes");
+        registry.SetComponentEnabled<ECS::TransformComponent>(second, true);
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kPlay, error) &&
+                        system->Control(registry, second, ECS::EVfxPlaybackAction::kPlay, error), "two Scene entities start independent same-asset instances");
+        manager.LateUpdate(kStep, 0.0f);
+        Vector<VfxParticleSample> first_samples, second_samples;
+        Require(system->Sample(registry, first, Guid::EmptyGuid(), 16u, first_samples, error) &&
+                        system->Sample(registry, second, Guid::EmptyGuid(), 16u, second_samples, error) &&
+                        first_samples.size() == 2u && second_samples.size() == 2u && first_samples.front()._size.x == 2.0f &&
+                        second_samples.front()._size.x == 1.0f, "Scene runtime overrides commit once and remain independent across consumers");
+        const auto borrowed = system->RenderSnapshots();
+        Require(system->SetParameter(registry, first, parameter._id, value(3.0f), error), "queue an update against the current Scene instance");
+        scene->PrepareForRender();
+        runtime = Inspect(*system, *scene, first);
+        Require(runtime._parameters[0]._has_pending && runtime._parameters[0]._value._value.x == 2.0f,
+                "zero-clock render preparation does not commit pending parameters");
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kPause, error), "Scene parameter fixture pauses");
+        manager.LateUpdate(kStep, 0.0f);
+        Require(Inspect(*system, *scene, first)._parameters[0]._has_pending &&
+                        system->Control(registry, first, ECS::EVfxPlaybackAction::kResume, error), "paused Scene overrides stay pending until Resume");
+        manager.LateUpdate(kStep, 0.0f);
+        runtime = Inspect(*system, *scene, first);
+        Require(runtime._parameters[0]._value._value.x == 3.0f && runtime._parameters[0]._overridden && !runtime._parameters[0]._has_pending,
+                "the resumed Scene fixed step commits the queued output snapshot");
+        Require(system->ClearParameter(registry, first, parameter._id, error), "Scene ClearParameter queues a default");
+        manager.LateUpdate(kStep, 0.0f);
+        Require(!Inspect(*system, *scene, first)._parameters[0]._overridden &&
+                        system->SetParameter(registry, first, parameter._id, value(2.0f), error), "Scene default clear commits and allows another override");
+        manager.LateUpdate(kStep, 0.0f);
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kRestart, error), "Scene restart retains ephemeral parameter values");
+        manager.LateUpdate(kStep, 0.0f);
+        Require(Inspect(*system, *scene, first)._parameters[0]._value._value.x == 2.0f &&
+                        EncodeVfxEffect(resources.GetAssetHandle<VfxAsset>(guid).Resolve()->GetDescription()) == canonical,
+                "runtime restart preserves overrides without mutating the shared asset");
+        Require(system->SetParameter(registry, first, parameter._id, value(4.0f), error), "queue a value before external publication");
+        RequireSuccessfulPublication(resources, guid, description._seed + 1u);
+        manager.LateUpdate(kStep, 0.0f);
+        runtime = Inspect(*system, *scene, first);
+        Require(runtime._parameters.size() == 1u && !runtime._parameters[0]._overridden && !runtime._parameters[0]._has_pending &&
+                        runtime._parameters[0]._value._value.x == 1.0f && runtime._snapshot_revision > snapshot_revision,
+                "asset revision rebuild drops both active and queued instance overrides");
+        const auto *retired_packet = TrailPacket(*borrowed, first);
+        Require(retired_packet != nullptr && retired_packet->_particles.size() == 2u && retired_packet->_particles.front()._size.x == 2.0f,
+                "previously borrowed render packets keep their output values across parameter edits and asset publication");
+
+        auto preview_scene = MakeRef<SceneManagement::Scene>("ParameterPinnedPreview", false);
+        auto &preview_registry = preview_scene->GetRegister();
+        const auto preview_entity = preview_scene->AddObject("PinnedParameterEffect");
+        preview_registry.AddComponent<ECS::VfxComponent>(preview_entity)._asset_guid = guid;
+        preview_registry.ExecutePhase(ECS::ESystemPhase::kTransform, 0.0f);
+        auto *preview_system = preview_registry.GetSystem<ECS::VfxSystem>();
+        VfxSimulationConfig config;
+        config._max_steps_per_advance = 1u;
+        const auto current = resources.GetAssetHandle<VfxAsset>(guid).Resolve();
+        const auto bind_preview = [&]
+        {
+            return preview_system->BindPreview(preview_registry, preview_entity, current, resources.Authoring().EditState(guid)._revision,
+                                                resources.GetAssetHandle<VfxAsset>(guid).GetRevision(), config, false, 0u, error);
+        };
+        Require(bind_preview() && preview_system->SetParameter(preview_registry, preview_entity, parameter._id, value(3.0f), error) &&
+                        preview_system->StepPreview(preview_entity, 1u, 1u, error), "pinned Preview uses the same parameter API and step-boundary commit");
+        preview_scene->PrepareForRender();
+        ECS::VfxRuntimeSnapshot preview_state;
+        Require(preview_system->Inspect(preview_registry, preview_entity, preview_state, error) && preview_state._parameters[0]._overridden &&
+                        preview_state._parameters[0]._value._value.x == 3.0f && bind_preview() &&
+                        preview_system->Inspect(preview_registry, preview_entity, preview_state, error) && !preview_state._parameters[0]._overridden &&
+                        preview_state._parameters[0]._value._value.x == 1.0f, "new Preview binding discards ephemeral overrides rather than copying old state");
+        scene->RemoveObject(second);
+        Require(!system->SetParameter(registry, second, parameter._id, value(2.0f), error) && error == "stale_entity",
+                "pending-delete Scene targets reject parameter access before the deletion queue is flushed");
+        manager.LateUpdate(kStep, 0.0f);
+        Require(!system->SetParameter(registry, second, parameter._id, value(2.0f), error) && error == "stale_entity",
+                "destroyed Scene targets safely reject parameter access");
+        manager.CloseTemporaryScene();
+        Require(manager.ActiveScene() == previous, "parameter smoke restores the SceneMgr owner");
+        SceneManagement::SceneShutdownContext shutdown;
+        preview_scene->Shutdown(shutdown);
+        other_scene->Shutdown(shutdown);
+        scene->Shutdown(shutdown);
+        std::ofstream report(root / "VfxParameterSceneSmoke-report.json", std::ios::binary);
+        report << "{\"status\":\"PASS\",\"cpu_only\":true,\"pending_owner_steps\":true,\"same_asset_isolation\":true,"
+                  "\"runtime_revisions_unchanged\":true,\"revision_rebind_drops_overrides\":true,\"pinned_preview\":true,"
+                  "\"stale_disabled_cross_scene_guards\":true,\"immutable_packets\":true}";
+        Require(report.good(), "parameter Scene report is stored in the isolated task directory");
+    }
+
+    void RunTrailSceneSmoke(ResourceMgr &resources, const fs::path &root)
+    {
+        constexpr f32 kStep = 1.0f / 60.0f;
+        VfxEffectDesc description;
+        auto &emitter = description._emitters.front();
+        emitter._name = "SceneTrajectoryOnly";
+        emitter._capacity = 4u;
+        emitter._duration = 5.0f;
+        emitter._loop = true;
+        emitter._emission._rate = 0.0f;
+        emitter._initialize._speed = {0.0f, 0.0f};
+        auto &renderer = emitter._renderers.front();
+        renderer._type = EVfxRendererType::kTrail;
+        renderer._trail._max_points = 8u;
+        renderer._trail._point_lifetime = 0.15f;
+        renderer._trail._min_distance = 0.0f;
+        renderer._trail._sample_interval = kStep;
+        renderer._trail._width = 0.2f;
+        VfxCodecResult validation;
+        Require(ValidateVfxEffect(description, &validation), "Trail Scene fixture satisfies the production codec");
+        auto asset = MakeRef<VfxAsset>("TrailSceneSmoke");
+        asset->SetDescription(description);
+        const auto saved = resources.Authoring().CreateAndSave("project://Vfx/TrailScene.alasset", asset);
+        Require(saved._success && !saved._guid.IsEmpty(), "Trail asset saves through the production handler");
+        const Guid guid = saved._guid;
+        auto scene = MakeRef<SceneManagement::Scene>("TrailSceneCpu", false);
+        auto &scene_manager = SceneManagement::SceneMgr::Get();
+        auto *const previous_scene = scene_manager.ActiveScene();
+        Require(!scene_manager.IsTemporaryScene(), "dedicated Trail fixture starts without another temporary Scene");
+        scene_manager.OpenTemporaryScene(scene);
+        Require(scene_manager.ActiveScene() == scene.get(), "public SceneMgr owns the temporary CPU Trail Scene clock");
+        auto &registry = scene->GetRegister();
+        auto *system = registry.GetSystem<ECS::VfxSystem>();
+        Require(system != nullptr && resources.IsCpuOnly(), "CPU Scene owns the production VfxSystem without graphics resources");
+        system->SetReservedTrailPointBudget(8u);
+        Require(system->ReservedTrailPointBudget() == 8u && system->ReservedTrailPointCount() == 0u, "Scene trail reservation starts empty");
+        const auto add = [&](const char *name)
+        {
+            const auto entity = scene->AddObject(name);
+            auto &component = registry.AddComponent<ECS::VfxComponent>(entity);
+            component._asset_guid = guid;
+            component._play_on_awake = false;
+            return entity;
+        };
+        const auto move = [&](ECS::Entity entity, f32 x)
+        {
+            auto *transform = registry.GetComponent<ECS::TransformComponent>(entity);
+            Require(transform != nullptr, "Scene trajectory has its real entity transform");
+            const Vector3f position(x, 0.0f, 0.0f);
+            if (transform->GetLocalPosition() != position)
+                Require(transform->SetLocalPosition(position), "Scene trajectory changes the real entity transform");
+            scene_manager.LateUpdate(kStep, 0.0f);
+        };
+        String error;
+        const ECS::Entity first = add("TrailPrimary");
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kPlay, error), "Trail-only Scene playback starts");
+        Require(system->ReservedTrailPointCount() == 8u && system->ReservedParticleCount() == 4u, "Scene reserves Trail points separately from particles");
+        move(first, 0.0f);
+        move(first, 0.25f);
+        move(first, 0.5f);
+        move(first, 0.75f);
+        const auto running = Inspect(*system, *scene, first);
+        Require(running._available && running._diagnostics._alive == 0u && running._diagnostics._trail_points >= 3u,
+                "Trail-only Scene advances its centerline without spawning particles");
+        const auto first_view = system->RenderSnapshots();
+        Require(first_view != nullptr, "Trail-only Scene publishes immutable render snapshots");
+        const auto *packet = TrailPacket(*first_view, first);
+        Require(packet != nullptr && packet->_particles.empty() && packet->_trail_points.size() == 1u && packet->_trail_points.front().size() >= 3u,
+                "Trail-only packet retains its renderer-aligned centerline despite an empty particle array");
+        const auto points_before = packet->_trail_points.front();
+        Require(std::abs(points_before.back()._position.x - 0.75f) < 1.0e-6f &&
+                    packet->_bounds._min.x <= points_before.front()._position.x && packet->_bounds._max.x >= 0.75f &&
+                    packet->_bounds._min.y <= -0.1f && packet->_bounds._max.y >= 0.1f,
+                "Scene transforms and conservative Trail width bounds cross the output boundary");
+        const u64 tick = running._diagnostics._tick;
+        scene->PrepareForRender();
+        const auto second_view = system->RenderSnapshots();
+        scene->PrepareForRender();
+        const auto third_view = system->RenderSnapshots();
+        Require(second_view && third_view && PacketTick(*second_view, first) == tick && PacketTick(*third_view, first) == tick &&
+                    Inspect(*system, *scene, first)._diagnostics._tick == tick && packet->_trail_points.front().size() == points_before.size(),
+                "independent snapshot readers and repeated zero-clock render preparation never resample or simulate Trail points");
+        const auto clone = std::dynamic_pointer_cast<ECS::VfxSystem>(system->Clone());
+        Require(clone && clone->ReservedTrailPointBudget() == 8u && clone->ReservedTrailPointCount() == 0u &&
+                    clone->ReservedParticleCount() == 0u && clone->RenderSnapshots()->empty(),
+                "cloned System keeps budgets and starts with no live reservations");
+        const ECS::Entity rejected = add("TrailOverBudget");
+        const u64 bytes_before_reject = running._diagnostics._trail_allocated_bytes;
+        error.clear();
+        Require(!system->Control(registry, rejected, ECS::EVfxPlaybackAction::kPlay, error) && error == "vfx_budget_exceeded",
+                "second Trail instance exceeding the Scene point budget is rejected");
+        const auto rejected_runtime = Inspect(*system, *scene, rejected);
+        Require(!rejected_runtime._available && rejected_runtime._error_code == "vfx_budget_exceeded" &&
+                    system->ReservedTrailPointCount() == 8u && system->ReservedParticleCount() == 4u &&
+                    Inspect(*system, *scene, first)._diagnostics._trail_allocated_bytes == bytes_before_reject,
+                "budget rejection does not reserve or allocate another Trail ring");
+        registry.RemoveComponent<ECS::VfxComponent>(rejected);
+        scene_manager.LateUpdate(0.0f, 0.0f);
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kPause, error), "Scene Trail pauses through shared control");
+        move(first, 1.0f);
+        const auto paused = Inspect(*system, *scene, first);
+        Require(paused._state == EVfxInstanceState::kPaused && paused._diagnostics._tick == tick &&
+                    paused._diagnostics._trail_points == running._diagnostics._trail_points, "paused Scene Trail neither samples nor ages");
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kResume, error), "Scene Trail resumes");
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kStopEmitting, error), "Scene Trail stops sampling");
+        Require(Inspect(*system, *scene, first)._state == EVfxInstanceState::kDraining,
+                "particle-free Trail remains Draining while retained centerline points are alive");
+        for (u32 frame = 0u; frame < 15u; ++frame)
+            scene_manager.LateUpdate(kStep, 0.0f);
+        const auto finished = Inspect(*system, *scene, first);
+        Require(finished._state == EVfxInstanceState::kFinished && finished._diagnostics._trail_points == 0u &&
+                    finished._diagnostics._alive == 0u, "Scene Trail finishes only after centerline drain completes");
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kRestart, error), "drained Scene Trail restarts");
+        move(first, 0.0f);
+        move(first, 0.25f);
+        const auto before_clear = system->RenderSnapshots();
+        Require(before_clear && TrailPacket(*before_clear, first) != nullptr, "restarted Trail republishes a centerline");
+        Require(system->Control(registry, first, ECS::EVfxPlaybackAction::kStopAndClear, error), "Scene Trail StopClear succeeds");
+        Require(Inspect(*system, *scene, first)._diagnostics._trail_points == 0u &&
+                    TrailPacket(*system->RenderSnapshots(), first) == nullptr && system->ReservedTrailPointCount() == 8u,
+                "StopClear removes current Trail points/output while retaining its reserved reusable ring");
+        Require(packet->_trail_points.front().size() == points_before.size() &&
+                    packet->_trail_points.front().back()._position.x == points_before.back()._position.x,
+                "retained old Trail packets survive later pause, drain, restart and clear unchanged");
+        registry.RemoveComponent<ECS::VfxComponent>(first);
+        scene_manager.LateUpdate(0.0f, 0.0f);
+        Require(system->ReservedTrailPointCount() == 0u && system->ReservedParticleCount() == 0u,
+                "component removal reconciles and releases both Trail and particle reservations");
+        const ECS::Entity deleted = add("TrailEntityDelete");
+        Require(system->Control(registry, deleted, ECS::EVfxPlaybackAction::kPlay, error), "independent Trail entity starts after capacity is released");
+        move(deleted, 0.0f);
+        move(deleted, 0.25f);
+        const auto before_delete = system->RenderSnapshots();
+        Require(system->ReservedTrailPointCount() == 8u && before_delete && TrailPacket(*before_delete, deleted), "deleted fixture has owned Trail output");
+        scene->RemoveObject(deleted);
+        scene_manager.LateUpdate(kStep, 0.0f);
+        scene_manager.LateUpdate(kStep, 0.0f);
+        Require(!scene->IsValidEntity(deleted) && system->ReservedTrailPointCount() == 0u &&
+                    TrailPacket(*system->RenderSnapshots(), deleted) == nullptr && TrailPacket(*before_delete, deleted) != nullptr,
+                "entity destruction releases reservations/current output while prior packets retain copied centerlines");
+        const ECS::Entity reset_entity = add("TrailReset");
+        Require(system->Control(registry, reset_entity, ECS::EVfxPlaybackAction::kPlay, error), "reset fixture starts");
+        move(reset_entity, 0.0f);
+        system->Reset();
+        Require(system->ReservedTrailPointCount() == 0u && system->ReservedParticleCount() == 0u && system->RenderSnapshots()->empty() &&
+                    system->ReservedTrailPointBudget() == 8u, "System Reset releases all live reservations/output and preserves configured budget");
+        Require(system->Control(registry, reset_entity, ECS::EVfxPlaybackAction::kPlay, error), "Scene can rebuild a fresh instance after Reset");
+        auto preview_scene = MakeRef<SceneManagement::Scene>("TrailPreviewCpu", false);
+        auto &preview_registry = preview_scene->GetRegister();
+        auto *preview_system = preview_registry.GetSystem<ECS::VfxSystem>();
+        const auto preview_entity = preview_scene->AddObject("LinearMotionPreview");
+        preview_registry.AddComponent<ECS::VfxComponent>(preview_entity)._asset_guid = guid;
+        auto *preview_transform = preview_registry.GetComponent<ECS::TransformComponent>(preview_entity);
+        Require(preview_system && preview_transform && preview_transform->SetLocalPosition(Vector3f(2.0f, 0.0f, 0.0f)), "preview has real base transform");
+        preview_scene->PrepareForRender();
+        VfxSimulationConfig preview_config;
+        preview_config._fixed_step = 0.05f;
+        preview_config._max_steps_per_advance = 1u;
+        const auto asset_handle = resources.GetAssetHandle<VfxAsset>(guid);
+        Require(preview_system->BindPreview(preview_registry, preview_entity, asset_handle.Resolve(), resources.Authoring().EditState(guid)._revision,
+                                            asset_handle.GetRevision(), preview_config, false, 0u, error),
+                "Trail preview binds the same immutable asset/runtime");
+        Require(preview_system->StepPreview(preview_entity, 3u, 3u, error, preview_transform->GetWorldMatrix(), Vector3f(2.0f, 0.0f, 0.0f)),
+                "bounded preview motion advances at each simulation tick");
+        preview_scene->PrepareForRender();
+        const auto motion = Inspect(*preview_system, *preview_scene, preview_entity);
+        const auto preview_packets = preview_system->RenderSnapshots();
+        const auto *motion_packet = preview_packets ? TrailPacket(*preview_packets, preview_entity) : nullptr;
+        Require(motion._diagnostics._tick == 3u && motion._diagnostics._alive == 0u && motion_packet && motion_packet->_trail_points.size() == 1u &&
+                    !motion_packet->_trail_points.front().empty() &&
+                    std::abs(motion_packet->_trail_points.front().back()._position.x - (2.0 + 2.0 * motion._simulation_time)) < 1.0e-6,
+                "preview trajectory uses base translation plus velocity times simulation time, without particle simulation");
+        const u64 preview_tick = motion._diagnostics._tick;
+        preview_scene->PrepareForRender();
+        Require(Inspect(*preview_system, *preview_scene, preview_entity)._diagnostics._tick == preview_tick,
+                "render-only preview preparation cannot advance the motion path");
+        VfxEffectDesc local_description;
+        auto &local_emitter = local_description._emitters.front();
+        local_emitter._name = "RotatedLocalParticleMotion";
+        local_emitter._space = EVfxSimulationSpace::kLocal;
+        local_emitter._capacity = 4u;
+        local_emitter._duration = 2.0f;
+        local_emitter._emission._rate = 0.0f;
+        local_emitter._emission._bursts = {{0.0f, 1u}};
+        local_emitter._initialize._shape._type = EVfxShape::kPoint;
+        local_emitter._initialize._lifetime = {2.0f, 2.0f};
+        local_emitter._initialize._speed = {1.0f, 1.0f};
+        local_emitter._initialize._direction = Vector3f(0.0f, 1.0f, 0.0f);
+        local_emitter._renderers.front()._type = EVfxRendererType::kBillboard;
+        auto local_asset = MakeRef<VfxAsset>("LocalParticleMotion");
+        local_asset->SetDescription(local_description);
+        const auto local_saved = resources.Authoring().CreateAndSave("project://Vfx/LocalParticleMotion.alasset", local_asset);
+        Require(local_saved._success, "local-particle Preview regression saves a second production asset");
+        const auto local_entity = preview_scene->AddObject("RotatedLocalParticlePreview");
+        preview_registry.AddComponent<ECS::VfxComponent>(local_entity)._asset_guid = local_saved._guid;
+        auto *local_transform = preview_registry.GetComponent<ECS::TransformComponent>(local_entity);
+        // The vector Quaternion API takes degrees. This checks Scene/System motion, not Agent argument conversion.
+        Require(local_transform && local_transform->SetLocalPosition(Vector3f(2.0f, 0.0f, 0.0f)) &&
+                    local_transform->SetLocalRotation(Quaternion::EulerAngles(Vector3f(0.0f, 0.0f, 90.0f))),
+                "local-particle Preview uses a real translated and Z90 Scene transform");
+        preview_scene->PrepareForRender();
+        const Matrix4x4f local_base_transform = local_transform->GetWorldMatrix();
+        const auto local_handle = resources.GetAssetHandle<VfxAsset>(local_saved._guid);
+        Require(preview_system->BindPreview(preview_registry, local_entity, local_handle.Resolve(),
+                                            resources.Authoring().EditState(local_saved._guid)._revision, local_handle.GetRevision(),
+                                            preview_config, false, 0u, error), "local-particle Preview binds through the shared runtime");
+        const auto local_sample = [&]()
+        {
+            Vector<VfxParticleSample> samples;
+            Require(preview_system->Sample(preview_registry, local_entity, local_emitter._id, 1u, samples, error, true) && samples.size() == 1u,
+                    "local-particle Preview exposes one copied world sample");
+            return samples.front();
+        };
+        const auto require_local_packet = [&](const VfxParticleSample &sample)
+        {
+            const auto snapshots = preview_system->RenderSnapshots();
+            const auto *local_packet = snapshots ? TrailPacket(*snapshots, local_entity) : nullptr;
+            Require(local_packet && local_packet->_particles.size() == 1u && local_packet->_particles.front()._position == sample._position,
+                    "local-particle render packet and world Sample use the same retained motion transform");
+        };
+        const auto initial_local = local_sample();
+        Require(initial_local._age == 0.0f && std::abs(initial_local._position.x - 2.0f) < 1.0e-6f &&
+                    std::abs(initial_local._position.y) < 1.0e-6f, "local zero-time burst begins at the translated base position");
+        const auto step_local_preview = [&]()
+        {
+            Require(preview_system->StepPreview(local_entity, 3u, 3u, error, local_base_transform, Vector3f(2.0f, 0.0f, 0.0f)),
+                    "local-particle Preview advances three fixed ticks with world X motion");
+            preview_scene->PrepareForRender();
+            const auto runtime = Inspect(*preview_system, *preview_scene, local_entity);
+            const auto sample = local_sample();
+            const f64 expected_x = 2.0 + 2.0 * runtime._simulation_time - sample._age;
+            Require(runtime._diagnostics._tick == 3u && sample._age > 0.0f && std::abs(sample._position.x - expected_x) < 1.0e-5 &&
+                        std::abs(sample._position.y) < 1.0e-5f && std::abs(sample._position.z) < 1.0e-5f &&
+                        std::abs(sample._velocity.x + 1.0f) < 1.0e-5f && std::abs(sample._velocity.y) < 1.0e-5f,
+                    "world X motion is independent of the Z90 rotation of local +Y particle velocity");
+            require_local_packet(sample);
+            return sample;
+        };
+        const auto stepped_local = step_local_preview();
+        preview_scene->PrepareForRender();
+        preview_scene->PrepareForRender();
+        const auto repeated_local = local_sample();
+        Require(repeated_local._position == stepped_local._position && repeated_local._age == stepped_local._age &&
+                    Inspect(*preview_system, *preview_scene, local_entity)._diagnostics._tick == 3u,
+                "zero-clock render preparation retains local-particle motion instead of resetting to the entity base transform");
+        require_local_packet(repeated_local);
+        Require(preview_system->RestartPreview(preview_registry, local_entity, error), "local-particle Preview restarts at its real base transform");
+        preview_scene->PrepareForRender();
+        const auto restarted_local = local_sample();
+        Require(Inspect(*preview_system, *preview_scene, local_entity)._diagnostics._tick == 0u && restarted_local._age == 0.0f &&
+                    std::abs(restarted_local._position.x - 2.0f) < 1.0e-6f && std::abs(restarted_local._position.y) < 1.0e-6f,
+                "Preview Restart clears cached motion and restores the base zero-time burst");
+        require_local_packet(restarted_local);
+        const auto replayed_local = step_local_preview();
+        Require(replayed_local._position == stepped_local._position && replayed_local._age == stepped_local._age &&
+                    replayed_local._velocity == stepped_local._velocity, "replaying the same rotated local-particle Preview reproduces world output");
+        scene_manager.CloseTemporaryScene();
+        Require(scene_manager.ActiveScene() == previous_scene && !scene_manager.IsTemporaryScene(),
+                "closing the temporary CPU fixture restores SceneMgr ownership before explicit Scene shutdown");
+        SceneManagement::SceneShutdownContext shutdown;
+        preview_scene->Shutdown(shutdown);
+        scene->Shutdown(shutdown);
+        Require(preview_system->ReservedTrailPointCount() == 0u && system->ReservedTrailPointCount() == 0u &&
+                    preview_system->RenderSnapshots()->empty() && system->RenderSnapshots()->empty(), "Scene shutdown releases Trail reservation owners");
+        std::ofstream report(root / "VfxTrailSceneSmoke-report.json", std::ios::binary);
+        report << "{\"status\":\"PASS\",\"cpu_only\":true,\"trail_only_publication\":true,\"scene_budget\":true,"
+                  "\"zero_clock_readers\":true,\"drain_clear_remove_destroy_reset_shutdown\":true,\"linear_preview_motion\":true,"
+                  "\"local_particle_preview_cached_motion\":true,\"direct_scene_quaternion_90_degrees\":true,"
+                  "\"agent_rotation_conversion\":\"NOT_COVERED_BY_THIS_TEST\","
+                  "\"stop_clear_reserve_policy\":\"retained until owner release\"}";
+        Require(report.good(), "Trail Scene report is stored in the isolated task directory");
+    }
 }
 
 int main(int argc, char **argv)
@@ -218,7 +669,12 @@ int main(int argc, char **argv)
     int result = 0;
     try
     {
-        if (argc != 2) throw std::runtime_error("usage: VfxSceneSmoke <fresh-isolated-project-root>");
+        const bool trail_only = argc == 3 && StringView(argv[2]) == "--trail-only";
+        const bool parameters_only = argc == 3 && StringView(argv[2]) == "--parameters-only";
+        const bool children_only = argc == 3 && StringView(argv[2]) == "--children-only";
+        const bool composition_only = argc == 3 && StringView(argv[2]) == "--composition-only";
+        if (argc != 2 && !trail_only && !parameters_only && !children_only && !composition_only)
+            throw std::runtime_error("usage: VfxSceneSmoke <fresh-isolated-project-root> [--trail-only|--parameters-only|--children-only|--composition-only]");
         const fs::path root = fs::absolute(argv[1]).lexically_normal();
         const fs::path artifact_root = root.generic_string().find("AssetSystemStreaming_M5_20261205_01") != String::npos ||
             root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/")
@@ -263,6 +719,34 @@ int main(int argc, char **argv)
         scene_manager_started = true;
 
         ResourceMgr &resources = ResourceMgr::Get();
+        if (composition_only)
+        {
+            CompositionStressSmoke::Run(resources, root);
+            cleanup();
+            std::cout << "VfxCompositionStressSmoke PASS\n";
+            return 0;
+        }
+        if (children_only)
+        {
+            ChildSceneSmoke::Run(resources, root);
+            cleanup();
+            std::cout << "VfxChildSceneSmoke PASS\n";
+            return 0;
+        }
+        if (parameters_only)
+        {
+            RunParameterSceneSmoke(resources, root);
+            cleanup();
+            std::cout << "VfxParameterSceneSmoke PASS\n";
+            return 0;
+        }
+        if (trail_only)
+        {
+            RunTrailSceneSmoke(resources, root);
+            cleanup();
+            std::cout << "VfxTrailSceneSmoke PASS\n";
+            return 0;
+        }
         const String main_vfx_uri = "project://Vfx/Fountain.alasset";
         auto main_vfx_object = MakeRef<VfxAsset>("Fountain");
         main_vfx_object->SetDescription(*MakeDescription(true, 60.0f, 0.5f, 64u, true));

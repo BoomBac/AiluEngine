@@ -35,6 +35,7 @@
 #include "UI/TextRenderer.h"
 #include "UI/TreeView.h"
 #include "Widgets/AssetEditorRegistry.h"
+#include "Vfx/VfxAsset.h"
 
 #include <algorithm>
 #include <cctype>
@@ -59,6 +60,7 @@ namespace Ailu
             public:
                 AssetTileImage() : _atlas(LoadEditorIconAtlas()) {}
                 bool _folder = false;
+                EEditorIcon _asset_icon = EEditorIcon::None;
                 bool _selected = false;
                 bool _hovered = false;
                 bool _grid = true;
@@ -87,13 +89,14 @@ namespace Ailu
                         card._corner_radius = Vector4f(8.0f);
                         renderer.DrawVisual(_arrange_rect, _matrix, card, this);
                     }
-                    if (_folder)
+                    if (_folder || _asset_icon != EEditorIcon::None)
                     {
                         const Vector4f icon_rect{_arrange_rect.x + (_arrange_rect.z - 20.0f) * 0.5f,
                                                  _arrange_rect.y + (_arrange_rect.w - 20.0f) * 0.5f, 20.0f, 20.0f};
                         const Color icon_color = _selected ? colors._accent :
                             folder_style != nullptr ? folder_style->_visual._content_color : colors._text_disabled;
-                        DrawEditorIcon(renderer, _atlas.get(), EEditorIcon::Folder, icon_rect, _matrix, icon_color);
+                        DrawEditorIcon(renderer, _atlas.get(), _folder ? EEditorIcon::Folder : _asset_icon, icon_rect, _matrix,
+                                       _folder ? icon_color : (_selected ? colors._accent : colors._text_primary));
                     }
                     else
                     {
@@ -769,7 +772,14 @@ namespace Ailu
                 ShowAssetContextMenu(asset, asset_sys_path, e._mouse_position, item_root, item_text);
                 e._is_handled = true;
             };
-            icon->SetTexture(AssetTypeRegistry::Get().GetIcon(guid, record._type, object));
+            if (record._type == VfxAsset::StaticType())
+            {
+                static_cast<AssetTileImage *>(icon)->_asset_icon = EEditorIcon::Particles;
+            }
+            else
+            {
+                icon->SetTexture(AssetTypeRegistry::Get().GetIcon(guid, record._type, object));
+            }
             if (!_content.GetSubAssets(record).empty())
             {
                 auto *canvas = vb->ChildAt(0u)->As<UI::Canvas>();

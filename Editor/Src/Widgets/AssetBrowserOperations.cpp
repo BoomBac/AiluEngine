@@ -6,6 +6,8 @@
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAuthoring.h"
+#include "Assets/VfxAuthoring.h"
+#include "Vfx/VfxAsset.h"
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Clip.h"
@@ -487,6 +489,41 @@ namespace Ailu
 
             auto blend_space = MakeRef<BlendSpaceAsset>(trimmed_name);
             return ResourceMgr::Get().Authoring().CreateAndSave(asset_path, blend_space)._success;
+        }
+
+        bool CreateVfxAsset(const fs::path &directory, const String &name)
+        {
+            const String trimmed_name = TrimNameCopy(name);
+            if (ValidateEntryName(trimmed_name).has_value())
+            {
+                return false;
+            }
+            AssetBrowserContent content;
+            const String requested_path = AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + ".alasset");
+            auto &resources = ResourceMgr::Get();
+            String uri;
+            Path system_path;
+            String error;
+            if (!resources.Authoring().ResolveWritablePath(requested_path, uri, system_path, error) || !uri.starts_with("project://") ||
+                resources.Database().Find(uri).has_value() || fs::exists(system_path))
+            {
+                LOG_ERROR("Cannot create VFX asset at {}: {}", requested_path, error.empty() ? "path is unavailable or already exists" : error);
+                return false;
+            }
+            VfxEffectDesc description;
+            if (!VfxAuthoring::CreateTemplate("blank", description))
+            {
+                LOG_ERROR("Cannot create VFX asset: shared blank template is unavailable");
+                return false;
+            }
+            auto asset = MakeRef<VfxAsset>(trimmed_name);
+            asset->SetDescription(std::move(description));
+            const auto result = resources.Authoring().CreateAndSave(uri, std::static_pointer_cast<Object>(asset));
+            if (!result._success)
+            {
+                LOG_ERROR("VFX asset creation failed [{}]: {}", result._code, result._message);
+            }
+            return result._success;
         }
 
         bool CreateWidgetAsset(const fs::path &directory, const String &name)

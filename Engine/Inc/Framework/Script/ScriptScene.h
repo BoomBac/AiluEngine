@@ -39,6 +39,9 @@ namespace Ailu
         bool DestroyEntity(const ScriptEntity &entity) const;
         AFUNCTION(Script)
         ScriptEntity Spawn(const ScriptAssetValue &prefab) const;
+        // Dedicated runtime Play entity with AutoDestroy; refuses to author an Edit/Simulate Scene.
+        AFUNCTION(Script)
+        ScriptEntity SpawnVfx(const ScriptAssetValue &asset, const Vector3f &position) const;
         AFUNCTION(ScriptProperty)
         ScriptCamera GetMainCamera() const;
     };

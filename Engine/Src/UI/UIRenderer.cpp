@@ -192,6 +192,17 @@ namespace Ailu
             Record(cmd);
         }
 
+        void UIRenderer::PrepareFrontend()
+        {
+            if (!FrameResourceManager::IsFrontendUploadPhaseOpen())
+                return;
+            const u64 frame = Application::Get().GetFrameCount();
+            if (_last_frontend_frame == frame)
+                return;
+            _last_frontend_frame = frame;
+            _frontend_update.Invoke();
+        }
+
         void UIRenderer::Prepare()
         {
             PROFILE_BLOCK_CPU("UIRenderer::Prepare")
@@ -219,6 +230,7 @@ namespace Ailu
                 }
             }
             _frame_backdrop_blur_cache.clear();
+            PrepareFrontend();
 
             if (auto selected = UIManager::Get()->GetDebugHighlightTarget(); selected != nullptr && selected->IsVisible())
             {

@@ -93,6 +93,14 @@ function ScriptAssetValue.input_action() end
 ---@return ScriptAssetValue
 function InputAction(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
+---@return ScriptAssetValue
+function ScriptAssetValue.vfx_asset() end
+
+---@param reference? string
+---@return ScriptAssetValue
+function VfxAsset(reference) end
+
 ---@return boolean
 function ScriptAssetValue:is_valid() end
 

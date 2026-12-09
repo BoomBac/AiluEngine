@@ -1,5 +1,16 @@
 # M5 — Composite Effects / Gameplay / Agent Acceptance
 
+
+## Final user release — 2026-12-09
+
+**USER_RELEASED_FUNCTIONAL_PERFORMANCE_SKIPPED.** The user explicitly said “性能检测可以跳过”.
+M1–M4 and M5 B1–B5 retain their recorded functional acceptance; the remaining optimized performance check is **USER_SKIPPED_NOT_VALIDATED**, not PASS.
+No Release configure/build, new performance native run, GPU simulation or new milestone was started. The actual local CMakePresets.json is unchanged.
+This final decision supersedes older NOT_ACCEPTED / PERFORMANCE_GATE_PENDING, NOT_STARTED and active-coordination wording retained below as history.
+Original thresholds, failed attempts and experiment/physical-input/art/platform/allocator limitations remain in the existing evidence.
+See [final outcome](m5-outcome.md) and [user-release receipt](F:/AiluEngine/TestArtifacts/VFX/M5-20261209-performance-prepare-01/user-release-decision.json). The plan is archived under `Doc/exec-plans/completed/AiluEngine_VFX_ExecPlan`.
+Do not automatically resume skipped tests or infer authorization for optimized builds. No commit/push/merge.
+
 ## Purpose / Scope
 
 从基础粒子拓展到实用的复合游戏特效，向 Agent 暴露组合、材质、动态参数与 gameplay 播放能力，并通过真实创作任务衡量能力缺口。保持 CPU 模拟，复用现有模型/材质/动画/光源/场景设施；不为 VFX 重写通用系统。
@@ -93,7 +104,7 @@ T1～T4、T7 至少使用一次时间序列 capture（如 0.05、0.2、0.5、1.0
 
 ## Validation / Acceptance Criteria
 
-- [ ] Mesh / Trail 输出可用，实际项目支持的模式有清晰 schema、GUI 和 Agent 等价入口；移动轨迹、零速度、Teleport、Stop/Drain、不同 View 正确。非本期能力不伪装可用。
+- [x] Mesh / Trail 输出可用，实际项目支持的模式有清晰 schema、GUI 和 Agent 等价入口；移动轨迹、零速度、Teleport、Stop/Drain、不同 View 正确。非本期能力不伪装可用。
 - [ ] 多 emitter/child effect 组合与循环限制、事件预算/环检测/生命周期通过，公共参数每实例独立、类型/范围校验、birth/update 语义正确；Lua 游戏场景播放/停止/销毁成功。
 - [ ] Agent 不依赖 GUI 或源码完成 T1～T7，提交实际 asset、图像、日志、统计；不存在缺失的关键创作能力、观察或保存通道。主观效果分数可有差异，必须如实记录，不以 Agent 首稿不够漂亮直接认定引擎 bug。
 - [ ] A/B 对比至少完成三组；对失败逐项归因，所有 exposure/observation/engine blocker 修复并复测；确需超出 scope 的 capability gap 写 Known Follow-ups，不隐瞒。
@@ -107,3 +118,5 @@ GPU simulation（可先 slot pool，后续 alive/dead list、indirect draw/dispa
 ## Outcomes / Resume
 
 更新 progress.md：所有阶段是否通过、源码/接口/资产、测试命令与路径、A/B 评分及归因、性能基线、GPU 接入说明、未完成/风险。交付简短使用说明与真实工具调用样例；停止于当前任务范围，不自行启动 GPU 实现或 VFX Graph。
+
+B1/B2 的首项功能门槛证据见 [Mesh](m5-b1-mesh.md) / [有限 Trail](m5-b2-trail.md)。其余 M5 门槛保持未通过；首项通过不等于整个 M5 通过。

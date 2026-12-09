@@ -191,6 +191,8 @@ namespace Ailu::Render
         _frame_res_manager->NewFrame();
         Setup();
         GraphicsContext::Get().BeginSubmissionFrame(frame_index);
+        if (auto *ui_renderer = UI::UIRenderer::Get())
+            ui_renderer->PrepareFrontend();
         for (auto *camera : _cameras)
             if (camera != nullptr)
             {

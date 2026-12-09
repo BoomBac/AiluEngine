@@ -12,6 +12,7 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
+#include "Vfx/VfxSystem.h"
 
 #include <document.h>
 #include <stringbuffer.h>
@@ -131,6 +132,97 @@ namespace Ailu
             return width != 0u && height != 0u && integer(16u) == width && integer(20u) == height;
         }
 
+        constexpr u32 kVfxRootLimit = 16u;
+        constexpr u32 kVfxChildLimit = 128u;
+        constexpr u32 kVfxParameterLimit = 128u;
+        constexpr u32 kVfxAssetLimit = 256u;
+        constexpr u64 kVfxRecordLimit = 16384u;
+        constexpr u64 kVfxJournalByteLimit = 64u * 1024u * 1024u;
+
+        void AddObject(Json &document, const char *key, const Json &object)
+        {
+            rapidjson::Value copy;
+            copy.CopyFrom(object, document.GetAllocator());
+            document.AddMember(rapidjson::Value(key, document.GetAllocator()), copy, document.GetAllocator());
+        }
+
+        void PushObject(rapidjson::Value &array, const Json &object, Json &document)
+        {
+            rapidjson::Value copy;
+            copy.CopyFrom(object, document.GetAllocator());
+            array.PushBack(copy, document.GetAllocator());
+        }
+
+        const char *VfxStateName(EVfxInstanceState state)
+        {
+            switch (state)
+            {
+                case EVfxInstanceState::kStopped: return "stopped";
+                case EVfxInstanceState::kPlaying: return "playing";
+                case EVfxInstanceState::kPaused: return "paused";
+                case EVfxInstanceState::kDraining: return "draining";
+                case EVfxInstanceState::kFinished: return "finished";
+            }
+            return "unknown";
+        }
+
+        Json VfxDiagnostics(const VfxSimulationDiagnostics &diagnostics)
+        {
+            Json item(rapidjson::kObjectType);
+            auto &allocator = item.GetAllocator();
+            item.AddMember("tick", diagnostics._tick, allocator);
+            item.AddMember("alive", diagnostics._alive, allocator);
+            item.AddMember("spawned", diagnostics._spawned, allocator);
+            item.AddMember("died", diagnostics._died, allocator);
+            item.AddMember("dropped_spawn", diagnostics._dropped_spawn, allocator);
+            item.AddMember("invalid_particles", diagnostics._invalid_particles, allocator);
+            item.AddMember("particle_stride", diagnostics._particle_stride, allocator);
+            item.AddMember("cpu_reserved_particle_payload_bytes", diagnostics._allocated_bytes, allocator);
+            item.AddMember("particle_capacity_available", diagnostics._particle_stride != 0u, allocator);
+            if (diagnostics._particle_stride != 0u)
+                item.AddMember("cpu_particle_capacity", diagnostics._allocated_bytes / diagnostics._particle_stride, allocator);
+            item.AddMember("trail_points", diagnostics._trail_points, allocator);
+            item.AddMember("trail_capacity", diagnostics._trail_capacity, allocator);
+            item.AddMember("cpu_reserved_trail_payload_bytes", diagnostics._trail_allocated_bytes, allocator);
+            item.AddMember("dropped_events", diagnostics._dropped_events, allocator);
+            return item;
+        }
+
+        Json VfxParameterValueJson(const VfxParameterValue &value)
+        {
+            Json item(rapidjson::kObjectType);
+            auto &allocator = item.GetAllocator();
+            const char *type = "unknown";
+            u32 axis_count = 0u;
+            switch (value._type)
+            {
+                case EVfxParameterType::kFloat: type = "float"; axis_count = 1u; break;
+                case EVfxParameterType::kVector: type = "vector"; axis_count = 3u; break;
+                case EVfxParameterType::kColor: type = "color"; axis_count = 4u; break;
+                case EVfxParameterType::kBool: type = "bool"; break;
+            }
+            AddString(item, "type", type);
+            bool finite = true;
+            if (value._type == EVfxParameterType::kBool)
+                item.AddMember("value", value._bool_value, allocator);
+            else
+            {
+                rapidjson::Value axes(rapidjson::kArrayType);
+                for (u32 axis = 0u; axis < axis_count; ++axis)
+                {
+                    const bool valid = std::isfinite(value._value[axis]);
+                    finite &= valid;
+                    if (valid)
+                        axes.PushBack(value._value[axis], allocator);
+                    else
+                        axes.PushBack(rapidjson::Value(), allocator);
+                }
+                item.AddMember("value", axes, allocator);
+            }
+            item.AddMember("finite", finite && StringView(type) != "unknown", allocator);
+            return item;
+        }
+
         void AddIdentity(Json &document, const char *key, const BuildIdentity &identity)
         {
             Json parsed;
@@ -157,6 +249,21 @@ namespace Ailu
         Clock::time_point _started = Clock::now();
         Clock::time_point _last_snapshot{};
         Delegate<>::Handle _update_handle = Delegate<>::kInvalidHandle;
+        Delegate<>::Handle _vfx_update_handle = Delegate<>::kInvalidHandle;
+        std::ofstream _vfx_journal;
+        Json _last_vfx_summary;
+        std::weak_ptr<SceneManagement::SceneLifetimeReference> _vfx_scene;
+        Vector<Guid> _vfx_asset_guids;
+        Clock::time_point _last_vfx_record_time{};
+        u64 _last_vfx_frame = ~u64(0);
+        u64 _vfx_scene_epoch = 0u;
+        u64 _vfx_records = 0u;
+        u64 _vfx_journal_bytes = 0u;
+        u64 _vfx_omitted_frames = 0u;
+        u64 _vfx_empty_frames = 0u;
+        bool _vfx_had_components = false;
+        bool _vfx_truncated = false;
+        bool _vfx_asset_watch_truncated = false;
         bool _script_sink_bound = false;
         bool _initialized = false;
         bool _first_frame = false;
@@ -208,6 +315,9 @@ namespace Ailu
             _events.open(_output / "events.jsonl", std::ios::binary | std::ios::trunc);
             _events.flush();
             if (!_events.good()) throw std::runtime_error("Cannot open the probe event journal");
+            _vfx_journal.open(_output / "vfx-summaries.jsonl", std::ios::binary | std::ios::trunc);
+            if (!_vfx_journal.good())
+                throw std::runtime_error("Cannot open the native VFX probe journal");
             WriteJson(_output / "started.json", Base("started"));
         }
 
@@ -285,6 +395,258 @@ namespace Ailu
             catch (const std::exception &error) { Failure("events", error.what()); }
         }
 
+        void AddVfxCoverage(Json &document) const
+        {
+            Json coverage(rapidjson::kObjectType);
+            auto &allocator = coverage.GetAllocator();
+            coverage.AddMember("version", 1u, allocator);
+            AddString(coverage, "sample_phase", "after_update_cpu_only");
+            coverage.AddMember("records", _vfx_records, allocator);
+            coverage.AddMember("summary_payload_bytes", _vfx_journal_bytes, allocator);
+            coverage.AddMember("record_limit", kVfxRecordLimit, allocator);
+            coverage.AddMember("summary_payload_byte_limit", kVfxJournalByteLimit, allocator);
+            coverage.AddMember("journal_truncated", _vfx_truncated, allocator);
+            coverage.AddMember("omitted_frames_after_limit", _vfx_omitted_frames, allocator);
+            coverage.AddMember("empty_frames_without_heartbeat", _vfx_empty_frames, allocator);
+            coverage.AddMember("root_limit", kVfxRootLimit, allocator);
+            coverage.AddMember("child_limit", kVfxChildLimit, allocator);
+            coverage.AddMember("root_parameter_limit", kVfxParameterLimit, allocator);
+            coverage.AddMember("asset_watch_limit", kVfxAssetLimit, allocator);
+            AddString(coverage, "empty_heartbeat", "one_second_or_scene_change");
+            AddString(coverage, "residency_scope", "global_counts_for_observed_root_and_spawned_child_guids");
+            AddObject(document, "vfx_observer", coverage);
+        }
+
+        void WatchVfxAsset(Guid guid)
+        {
+            if (guid == Guid::EmptyGuid() || std::find(_vfx_asset_guids.begin(), _vfx_asset_guids.end(), guid) != _vfx_asset_guids.end())
+                return;
+            if (_vfx_asset_guids.size() < kVfxAssetLimit)
+                _vfx_asset_guids.push_back(guid);
+            else
+                _vfx_asset_watch_truncated = true;
+        }
+
+        void VfxAfterUpdate()
+        {
+            try
+            {
+                if (_app == nullptr || !Application::IsMainThread())
+                    throw std::runtime_error("Native VFX observer requires its owning Application main thread");
+                const u64 frame = _app->GetFrameCount();
+                if (frame == _last_vfx_frame)
+                    return;
+                _last_vfx_frame = frame;
+                if (_vfx_truncated)
+                {
+                    ++_vfx_omitted_frames;
+                    return;
+                }
+                // EndFrame follows Scene::EndUpdate/FlushDestroy. This reads CPU values, never GPU completion or render packets.
+                auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                const auto lifetime = scene != nullptr ? scene->LifetimeReference() : std::weak_ptr<SceneManagement::SceneLifetimeReference>{};
+                const bool scene_changed = lifetime.owner_before(_vfx_scene) || _vfx_scene.owner_before(lifetime);
+                if (scene_changed)
+                {
+                    ++_vfx_scene_epoch;
+                    _vfx_scene = lifetime;
+                }
+                const auto guard = lifetime.lock();
+                const bool scene_available = scene != nullptr && guard != nullptr && guard->_scene == scene;
+                auto *registry = scene_available ? &scene->GetRegister() : nullptr;
+                auto *system = registry != nullptr ? registry->GetSystem<ECS::VfxSystem>() : nullptr;
+                const bool has_components = registry != nullptr && registry->GetComponentMgr<ECS::VfxComponent>() != nullptr;
+                const u64 component_count = has_components ? registry->View<ECS::VfxComponent>().size() : 0u;
+                const auto now = Clock::now();
+                if (component_count == 0u && !_vfx_had_components && !scene_changed && _last_vfx_summary.IsObject() &&
+                    now - _last_vfx_record_time < std::chrono::seconds(1))
+                {
+                    ++_vfx_empty_frames;
+                    return;
+                }
+                _vfx_had_components = component_count != 0u;
+                auto document = Base("vfx-summary");
+                AddScene(document);
+                auto &allocator = document.GetAllocator();
+                document.AddMember("vfx_summary_version", 1u, allocator);
+                document.AddMember("application_frame", frame, allocator);
+                document.AddMember("sequence", _vfx_records + 1u, allocator);
+                document.AddMember("scene_epoch", _vfx_scene_epoch, allocator);
+                document.AddMember("scene_available", scene_available, allocator);
+                document.AddMember("system_available", system != nullptr, allocator);
+                document.AddMember("component_count", component_count, allocator);
+                if (system != nullptr)
+                {
+                    document.AddMember("reserved_particles", system->ReservedParticleCount(), allocator);
+                    document.AddMember("reserved_trail_points", system->ReservedTrailPointCount(), allocator);
+                    document.AddMember("particle_reservation_budget", system->ReservedParticleBudget(), allocator);
+                    document.AddMember("trail_reservation_budget", system->ReservedTrailPointBudget(), allocator);
+                }
+                rapidjson::Value roots(rapidjson::kArrayType);
+                u32 child_count = 0u, parameter_count = 0u;
+                u64 alive = 0u, root_alive = 0u, trail_points = 0u;
+                bool complete = scene_available && system != nullptr && component_count <= kVfxRootLimit;
+                if (registry != nullptr)
+                    for (u64 index = 0u; index < std::min<u64>(component_count, kVfxRootLimit); ++index)
+                    {
+                        const ECS::Entity entity = registry->GetEntity<ECS::VfxComponent>(index);
+                        Json root(rapidjson::kObjectType);
+                        auto &root_allocator = root.GetAllocator();
+                        AddString(root, "entity_id", std::to_string(entity));
+                        AddString(root, "entity_guid", scene->GetEntityGuid(entity).ToString());
+                        const auto *tag = registry->GetComponent<ECS::TagComponent>(entity);
+                        AddString(root, "name", tag != nullptr ? StringView(tag->_name).substr(0u, 256u) : StringView{});
+                        root.AddMember("pending_delete", scene->IsEntityPendingDelete(entity), root_allocator);
+                        ECS::VfxRuntimeSnapshot state;
+                        String error;
+                        const bool inspected = system != nullptr && !scene->IsEntityPendingDelete(entity) &&
+                                               system->Inspect(*registry, entity, state, error);
+                        root.AddMember("inspect_succeeded", inspected, root_allocator);
+                        root.AddMember("available", inspected && state._available, root_allocator);
+                        root.AddMember("component_enabled", state._component_enabled, root_allocator);
+                        AddString(root, "error", StringView(error.empty() ? state._error_code : error).substr(0u, 512u));
+                        complete &= inspected && state._available;
+                        if (inspected)
+                        {
+                            WatchVfxAsset(state._asset_guid);
+                            AddString(root, "asset_guid", state._asset_guid.ToString());
+                            AddString(root, "asset_revision", std::to_string(state._asset_revision));
+                            AddString(root, "snapshot_revision", std::to_string(state._snapshot_revision));
+                        }
+                        if (inspected && state._available)
+                        {
+                            alive += state._diagnostics._alive;
+                            root_alive += state._root_diagnostics._alive;
+                            trail_points += state._diagnostics._trail_points;
+                            AddString(root, "state", VfxStateName(state._state));
+                            AddString(root, "root_state", VfxStateName(state._root_state));
+                            root.AddMember("root_active", state._root_state == EVfxInstanceState::kPlaying ||
+                                           state._root_state == EVfxInstanceState::kDraining || state._root_state == EVfxInstanceState::kPaused,
+                                           root_allocator);
+                            root.AddMember("composition_tick", state._composition_tick, root_allocator);
+                            root.AddMember("composition_time", state._composition_time, root_allocator);
+                            root.AddMember("root_simulation_time", state._root_simulation_time, root_allocator);
+                            root.AddMember("pending_events", state._pending_events, root_allocator);
+                            root.AddMember("dispatch_enabled", state._dispatch_enabled, root_allocator);
+                            root.AddMember("children_spawned", state._children_spawned, root_allocator);
+                            root.AddMember("children_retired", state._children_retired, root_allocator);
+                            root.AddMember("dropped_events", state._dropped_events, root_allocator);
+                            AddString(root, "last_event_error_code", state._last_event_error_code);
+                            AddObject(root, "aggregate", VfxDiagnostics(state._diagnostics));
+                            AddObject(root, "root", VfxDiagnostics(state._root_diagnostics));
+                            u64 root_capacity = 0u;
+                            for (const auto &emitter : state._emitters)
+                                root_capacity += emitter._capacity;
+                            root.AddMember("root_emitter_capacity", root_capacity, root_allocator);
+                            rapidjson::Value children(rapidjson::kArrayType);
+                            for (const auto &child : state._children)
+                            {
+                                WatchVfxAsset(child._asset_guid);
+                                if (child_count >= kVfxChildLimit)
+                                    continue;
+                                ++child_count;
+                                Json item(rapidjson::kObjectType);
+                                auto &child_allocator = item.GetAllocator();
+                                AddString(item, "instance_serial", std::to_string(child._instance_serial));
+                                AddString(item, "parent_serial", std::to_string(child._parent_serial));
+                                item.AddMember("depth", child._depth, child_allocator);
+                                AddString(item, "asset_guid", child._asset_guid.ToString());
+                                AddString(item, "source_event_id", child._source_event_id.ToString());
+                                AddString(item, "source_emitter_id", child._source_emitter_id.ToString());
+                                AddString(item, "root_source_emitter_id", child._root_source_emitter_id.ToString());
+                                AddString(item, "state", VfxStateName(child._state));
+                                item.AddMember("simulation_time", child._simulation_time, child_allocator);
+                                AddObject(item, "diagnostics", VfxDiagnostics(child._diagnostics));
+                                PushObject(children, item, root);
+                            }
+                            root.AddMember("children_total", static_cast<u64>(state._children.size()), root_allocator);
+                            root.AddMember("children_returned", children.Size(), root_allocator);
+                            root.AddMember("children_truncated", children.Size() != state._children.size(), root_allocator);
+                            root.AddMember("children", children, root_allocator);
+                            rapidjson::Value parameters(rapidjson::kArrayType);
+                            for (const auto &parameter : state._parameters)
+                            {
+                                if (parameter_count >= kVfxParameterLimit)
+                                    break;
+                                ++parameter_count;
+                                Json item(rapidjson::kObjectType);
+                                AddString(item, "parameter_id", parameter._parameter_id.ToString());
+                                item.AddMember("has_pending", parameter._has_pending, item.GetAllocator());
+                                item.AddMember("overridden", parameter._overridden, item.GetAllocator());
+                                AddObject(item, "active", VfxParameterValueJson(parameter._value));
+                                if (parameter._has_pending)
+                                    AddObject(item, "pending", VfxParameterValueJson(parameter._pending_value));
+                                PushObject(parameters, item, root);
+                            }
+                            root.AddMember("root_parameters_total", static_cast<u64>(state._parameters.size()), root_allocator);
+                            root.AddMember("root_parameters_returned", parameters.Size(), root_allocator);
+                            root.AddMember("root_parameters_truncated", parameters.Size() != state._parameters.size(), root_allocator);
+                            root.AddMember("root_parameters", parameters, root_allocator);
+                        }
+                        PushObject(roots, root, document);
+                    }
+                document.AddMember("components_returned", roots.Size(), allocator);
+                document.AddMember("components_truncated", roots.Size() != component_count, allocator);
+                document.AddMember("scene_totals_available", complete, allocator);
+                document.AddMember("observed_aggregate_alive", alive, allocator);
+                document.AddMember("observed_root_alive", root_alive, allocator);
+                document.AddMember("observed_trail_points", trail_points, allocator);
+                document.AddMember("components", roots, allocator);
+                rapidjson::Value residency(rapidjson::kArrayType);
+                auto *resources = ResourceMgr::TryGet();
+                for (const auto &guid : _vfx_asset_guids)
+                {
+                    Json item(rapidjson::kObjectType);
+                    AddString(item, "asset_guid", guid.ToString());
+                    const auto handle = resources != nullptr ? resources->GetAssetRegistry().FindHandle(guid) : AssetHandleBase{};
+                    const bool available = handle.IsValid();
+                    item.AddMember("available", available, item.GetAllocator());
+                    if (available)
+                    {
+                        const auto state = resources->GetAssetRegistry().QueryResidency(handle);
+                        item.AddMember("active", state._active, item.GetAllocator());
+                        item.AddMember("pin_count", state._pin_count, item.GetAllocator());
+                        const auto consumer = static_cast<size_t>(EAssetPinReason::kConsumer);
+                        item.AddMember("consumer_count", state._counts[consumer], item.GetAllocator());
+                    }
+                    PushObject(residency, item, document);
+                }
+                document.AddMember("asset_watch_truncated", _vfx_asset_watch_truncated, allocator);
+                document.AddMember("observed_asset_residency", residency, allocator);
+                AddVfxCoverage(document);
+                const String line = JsonText(document);
+                if (_vfx_records >= kVfxRecordLimit || _vfx_journal_bytes + line.size() > kVfxJournalByteLimit)
+                {
+                    _vfx_truncated = true;
+                    ++_vfx_omitted_frames;
+                    // At most one small terminal marker is additional to the payload record/byte budgets.
+                    auto marker = Base("vfx-summary-truncated");
+                    marker.AddMember("application_frame", frame, marker.GetAllocator());
+                    AddVfxCoverage(marker);
+                    const String marker_line = JsonText(marker);
+                    _vfx_journal.write(marker_line.data(), static_cast<std::streamsize>(marker_line.size()));
+                    _vfx_journal.flush();
+                }
+                else
+                {
+                    _vfx_journal.write(line.data(), static_cast<std::streamsize>(line.size()));
+                    // This diagnostic-only stream is bounded. Flush in small batches; Detach flushes the final partial batch.
+                    ++_vfx_records;
+                    _vfx_journal_bytes += line.size();
+                    _last_vfx_summary = std::move(document);
+                    _last_vfx_record_time = now;
+                    if (_vfx_records % 16u == 0u || component_count == 0u)
+                        _vfx_journal.flush();
+                }
+                if (!_vfx_journal.good())
+                    throw std::runtime_error("Cannot write the native VFX probe journal");
+            }
+            catch (const std::exception &error)
+            {
+                Failure("vfx-observer", error.what());
+            }
+        }
+
         void Snapshot()
         {
             const auto now = Clock::now();
@@ -334,6 +696,9 @@ namespace Ailu
                     entities.PushBack(copied, allocator);
                 }
             document.AddMember("entities", entities, allocator);
+            AddVfxCoverage(document);
+            if (_last_vfx_summary.IsObject())
+                AddObject(document, "last_vfx_summary", _last_vfx_summary);
             WriteJson(_output / "snapshot.json", document);
         }
 
@@ -480,6 +845,7 @@ namespace Ailu
         _impl->_capture_queue.emplace_back("first");
         _impl->StartCapture();
         _impl->_update_handle = app._before_update.Subscribe([this] { _impl->Tick(); });
+        _impl->_vfx_update_handle = app._after_update.Subscribe([this] { _impl->VfxAfterUpdate(); });
     }
 
     void PlayerRunProbe::InitializationFailed(int code, const String &message)
@@ -505,6 +871,8 @@ namespace Ailu
         {
             _impl->_app->_before_update.Unsubscribe(_impl->_update_handle);
             _impl->_update_handle = Delegate<>::kInvalidHandle;
+            _impl->_app->_after_update.Unsubscribe(_impl->_vfx_update_handle);
+            _impl->_vfx_update_handle = Delegate<>::kInvalidHandle;
             _impl->_app->SetRunProbe(nullptr, {});
         }
         if (_impl->_script_sink_bound)
@@ -519,6 +887,13 @@ namespace Ailu
             _impl->_capture_session = 0u;
         }
         _impl->_app = nullptr;
+        if (_impl->_vfx_journal.is_open())
+        {
+            _impl->_vfx_journal.flush();
+            if (!_impl->_vfx_journal.good())
+                _impl->Failure("vfx-observer", "Cannot flush the final native VFX probe journal");
+            _impl->_vfx_journal.close();
+        }
         if (_impl->_events.is_open()) { _impl->_events.flush(); _impl->_events.close(); }
     }
 
@@ -530,6 +905,7 @@ namespace Ailu
         document.AddMember("success", succeeded && Passed(), document.GetAllocator());
         document.AddMember("first_frame_completed", _impl->_first_frame, document.GetAllocator());
         document.AddMember("exit_requested", _impl->_exit_requested, document.GetAllocator());
+        _impl->AddVfxCoverage(document);
         WriteJson(_impl->_output / "finalized.json", document);
     }
 

@@ -21,6 +21,7 @@ set(EDITOR_TEST_HARNESSES
     "${EDITOR_ROOT_PATH}/Src/Automation/AutomationBatchRunner.cpp"
     "${EDITOR_ROOT_PATH}/Src/Automation/E2EGameAcceptance.cpp"
     "${CMAKE_SOURCE_DIR}/Test/VfxPreviewLifecycleSmoke.cpp"
+    "${CMAKE_SOURCE_DIR}/Test/VfxEditorLifecycleSmoke.cpp"
     "${CMAKE_SOURCE_DIR}/Test/AnimationEditorLifecycleSmoke.cpp"
     "${CMAKE_SOURCE_DIR}/Test/WidgetEditorLifecycleSmoke.cpp")
 list(REMOVE_ITEM PROJECT_SOURCES ${EDITOR_TEST_HARNESSES})

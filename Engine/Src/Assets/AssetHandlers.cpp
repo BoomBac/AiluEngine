@@ -26,6 +26,7 @@
 #include "Assets/WidgetAsset.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxCodec.h"
+#include "Vfx/VfxDependencies.h"
 #include "Assets/WidgetAssetValidation.h"
 #include "Audio/AudioClip.h"
 #include "Audio/AudioClipDocument.h"
@@ -349,7 +350,14 @@ AssetSaveResult ScriptAssetHandler::Save(const AssetSaveContext &context)
     {
         return {._error = "Script resource declarations could not be serialized"};
     }
-    document._file = MakeStoredExternalAssetPath(script_asset->SourceFile(), context._record->_uri);
+    String source_file = script_asset->SourceFile();
+    if (PathUtils::IsSystemPath(source_file))
+    {
+        const String source_uri = context._storage->GetUri(PathUtils::FromUtf8(source_file));
+        if (!source_uri.empty())
+            source_file = source_uri;
+    }
+    document._file = MakeStoredExternalAssetPath(source_file, context._record->_uri);
     auto result = FinishAssetSave(context, document);
     result._dependency_state = EAssetDependencyState::kComplete;
     return result;
@@ -2730,12 +2738,20 @@ AssetLoadResult VfxAssetHandler::Load(const AssetLoadContext &context)
     }
     VfxEffectDesc description;
     VfxCodecResult validation;
-    if (!DecodeVfxEffect(document._body, description, &validation))
+    if (!context._prepared || !DecodeVfxAssetDocument(context._prepared->_document_text, context._record->_guid, description, &validation))
+        return {._error = validation._message.empty() ? "VFX document could not be decoded" : validation._message};
+    const VfxDescriptionResolver resolver = [&](const Guid &guid, VfxEffectDesc &child, String &error)
     {
-        for (const auto &diagnostic : validation._diagnostics)
-            LOG_ERROR("VFX {} at {}: {}", diagnostic._code, diagnostic._path, diagnostic._message);
-        return {};
-    }
+        if (!context._resource_mgr || !context._storage)
+        {
+            error = "VFX child validation requires the owner Catalog and Storage";
+            return false;
+        }
+        return ReadVfxAssetDescription(context._resource_mgr->Database(), *context._storage, guid, child, error);
+    };
+    if (!ValidateVfxChildGraph(context._record->_guid, description, resolver, &validation))
+        return {._error = validation._error_code + ": " + validation._message};
+    result._dependencies = CollectVfxAssetDependencies(description);
     auto object = MakeRef<VfxAsset>(document._header._asset_name);
     object->SetDescription(std::move(description));
     result._object = std::move(object);
@@ -2749,15 +2765,18 @@ AssetSaveResult VfxAssetHandler::Save(const AssetSaveContext &context)
     {
         return {._error = "VfxAssetHandler serialization failed"};
     }
+    if (!context._record || !context._database || !context._storage)
+        return {._error = "VFX save requires an owner Catalog, record and Storage"};
+    const VfxDescriptionResolver resolver = [&](const Guid &guid, VfxEffectDesc &child, String &error)
+    {
+        return ReadVfxAssetDescription(*context._database, *context._storage, guid, child, error);
+    };
+    VfxCodecResult validation;
+    if (!ValidateVfxChildGraph(context._record->_guid, object->GetDescription(), resolver, &validation))
+        return {._error = validation._error_code + ": " + validation._message};
     VfxAssetDocument document;
     document._header = MakeAssetDocumentHeader(*context._record);
-    document._header._dependencies.clear();
-    for (const auto &emitter : object->GetDescription()._emitters)
-        for (const auto &renderer : emitter._renderers)
-            for (const auto &guid : {renderer._material_guid, renderer._texture_guid})
-                if (!guid.IsEmpty() && std::none_of(document._header._dependencies.begin(), document._header._dependencies.end(),
-                    [&](const AssetDependency &dependency) { return dependency._guid == guid; }))
-                    document._header._dependencies.push_back({guid, EAssetDependencyType::kRuntime});
+    document._header._dependencies = CollectVfxAssetDependencies(object->GetDescription());
     document._body = EncodeVfxEffect(object->GetDescription());
     return FinishAssetSave(context, document);
 }

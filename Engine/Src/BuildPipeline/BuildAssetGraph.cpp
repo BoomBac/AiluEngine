@@ -21,6 +21,7 @@
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
 #include "Vfx/VfxCodec.h"
+#include "Vfx/VfxDependencies.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/istreamwrapper.h>
@@ -456,7 +457,7 @@ namespace Ailu::Build
             return std::format("Script.Properties[{}] (line {})", resource._name, resource._line);
         }
 
-        bool ReadScriptSource(const BuildAssetNode &node, const WString &document_path, const String &source_name, String &source)
+        bool ReadScriptSource(const BuildAssetNode &node, const WString &document_path, String &source_name, String &source)
         {
             String domain, relative;
             if (source_name.find('\0') != String::npos || !ValidateUri(node._logical_path, domain, relative)) return false;
@@ -468,6 +469,26 @@ namespace Ailu::Build
             {
                 if (source_domain != domain) return false;
                 path = asset_root / ToWChar(source_relative);
+            }
+            else if (const fs::path declared(ToWChar(source_name)); declared.is_absolute() || declared.has_root_name())
+            {
+                if (!declared.is_absolute() || std::any_of(declared.begin(), declared.end(), [](const fs::path &part) { return part == L".."; }))
+                    return false;
+                path = declared.lexically_normal();
+                const fs::path relative_input = path.lexically_relative(asset_root.lexically_normal());
+                if (relative_input.empty() || !IsSafeRelativePath(ToChar(relative_input.generic_wstring())))
+                    return false;
+                std::error_code error;
+                const fs::path canonical_root = fs::weakly_canonical(asset_root, error);
+                if (error)
+                    return false;
+                const fs::path canonical_source = fs::weakly_canonical(path, error);
+                if (error)
+                    return false;
+                const fs::path physical_relative = canonical_source.lexically_relative(canonical_root);
+                if (physical_relative.empty() || !IsSafeRelativePath(ToChar(physical_relative.generic_wstring())))
+                    return false; // A legacy system path must not escape its owner's domain through a junction/symlink.
+                source_name = ToChar(relative_input.generic_wstring()); // Build inputs remain portable; the source document is not rewritten here.
             }
             else
             {
@@ -507,7 +528,8 @@ namespace Ailu::Build
             return true;
         }
 
-        bool CollectDocument(BuildAssetNode &node, BuildGraphResult &result, const WString &system_path)
+        bool CollectDocument(BuildAssetNode &node, BuildGraphResult &result, const WString &system_path,
+                             const VfxDescriptionResolver &vfx_resolver = {})
         {
             bool supported = true;
             if (HasSuffix(node._type, "::Scene"))
@@ -727,15 +749,24 @@ namespace Ailu::Build
             }
             else if (HasSuffix(node._type, "::VfxAsset") || HasSuffix(node._type, "::VfxAssetDocument"))
             {
-                JsonDocument document;
-                String body;
-                VfxEffectDesc description;
-                if (!ReadJsonFile(system_path, document) || !ReadRequiredString(document, "_body", body) || !DecodeVfxEffect(body, description))
+                std::ifstream input(fs::path(system_path), std::ios::binary | std::ios::ate);
+                const auto length = input ? input.tellg() : std::streampos(-1);
+                if (length <= 0 || static_cast<u64>(length) > 32ull * 1024ull * 1024ull)
                     return false;
-                for (const auto &emitter : description._emitters)
-                    for (const auto &renderer : emitter._renderers)
-                        for (const auto &guid : {renderer._material_guid, renderer._texture_guid})
-                            if (!guid.IsEmpty()) AddReference(node, guid, "Vfx.Renderer");
+                String bytes(static_cast<size_t>(length), '\0');
+                input.seekg(0);
+                if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+                    return false;
+                VfxEffectDesc description;
+                VfxCodecResult validation;
+                if (input.bad() || !DecodeVfxAssetDocument(bytes, node._guid, description, &validation))
+                    return false;
+                node._references = CollectVfxAssetReferences(description);
+                if (vfx_resolver && !ValidateVfxChildGraph(node._guid, description, vfx_resolver, &validation))
+                {
+                    AddDiagnostic(result, validation._error_code, EBuildDiagnosticSeverity::kError, node._guid, system_path, {}, validation._message);
+                    return false;
+                }
             }
             else if (HasSuffix(node._type, "::WidgetAsset") || HasSuffix(node._type, "::WidgetAssetDocument"))
             {
@@ -908,6 +939,12 @@ namespace Ailu::Build
 
     bool BuildAssetGraphCollector::CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics)
     {
+        return CollectDocumentReferences(document_path, node, diagnostics, {});
+    }
+
+    bool BuildAssetGraphCollector::CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics,
+                                                           const VfxDescriptionResolver &vfx_resolver)
+    {
         BuildGraphResult result;
         AssetDocumentHeader header;
         node._references.clear();
@@ -917,7 +954,7 @@ namespace Ailu::Build
         node._resource_reference_mode = "closed";
         node._script_resources.clear();
         node._script_declaration_diagnostics.clear();
-        if (!LoadAssetDocumentHeader(document_path, header) || !CollectDocument(node, result, document_path))
+        if (!LoadAssetDocumentHeader(document_path, header) || !CollectDocument(node, result, document_path, vfx_resolver))
         {
             diagnostics.insert(diagnostics.end(), result._diagnostics.begin(), result._diagnostics.end());
             diagnostics.push_back({"PACKAGE_DOCUMENT_INVALID", EBuildDiagnosticSeverity::kError, node._guid, document_path, {},
@@ -1163,7 +1200,11 @@ namespace Ailu::Build
             node._package_required = pending._package_required;
             active.emplace(owner_guid);
             const size_t first_diagnostic = result._diagnostics.size();
-            if (!CollectDocument(node, result, system_path))
+            const VfxDescriptionResolver vfx_resolver = [&](const Guid &guid, VfxEffectDesc &description, String &error)
+            {
+                return ReadVfxAssetDescription(assets, storage, guid, description, error);
+            };
+            if (!CollectDocument(node, result, system_path, vfx_resolver))
             {
                 for (size_t index = first_diagnostic; index < result._diagnostics.size(); ++index)
                     result._diagnostics[index]._reference_chain.insert(result._diagnostics[index]._reference_chain.begin(),

@@ -102,6 +102,9 @@ namespace Ailu
         }
     }// namespace
 
+    f32 EvaluateVfxCurve(const VfxCurve &curve, f32 time) { return CurveValue(curve, time); }
+    Vector4f EvaluateVfxGradient(const VfxGradient &gradient, f32 time) { return GradientValue(gradient, time); }
+
     VfxInstance::VfxInstance(Ref<const VfxEffectDesc> description, VfxSimulationConfig config) : _description(std::move(description)), _config(config)
     {
         _valid = Validate();
@@ -124,9 +127,255 @@ namespace Ailu
         for (size_t index = 0; index < _emitters.size(); ++index)
         {
             _emitters[index]._random_seed_base = EmitterSeedBase(_description->_seed, _description->_emitters[index]._id);
-            if (_description->_emitters[index]._enabled) _emitters[index]._particles.reserve(_description->_emitters[index]._capacity);
+            const auto &description = _description->_emitters[index];
+            if (description._enabled)
+            {
+                auto &state = _emitters[index];
+                state._particles.reserve(description._capacity);
+                const size_t trail_count = std::count_if(description._renderers.begin(), description._renderers.end(),
+                                                        [](const auto &renderer) { return renderer._type == EVfxRendererType::kTrail; });
+                state._trails.reserve(trail_count);
+                for (u32 renderer_index = 0u; renderer_index < description._renderers.size(); ++renderer_index)
+                {
+                    const auto &renderer = description._renderers[renderer_index];
+                    if (renderer._type != EVfxRendererType::kTrail)
+                        continue;
+                    TrailState trail;
+                    trail._renderer_index = renderer_index;
+                    trail._points.resize(renderer._trail._max_points);
+                    state._trails.push_back(std::move(trail));
+                }
+            }
         }
+        _parameters.resize(_description->_parameters.size());
+        size_t binding_count = 0u;
+        for (const auto &parameter: _description->_parameters)
+            binding_count += parameter._bindings.size();
+        _parameter_bindings.reserve(binding_count);
+        for (u32 parameter_index = 0u; parameter_index < _parameters.size(); ++parameter_index)
+        {
+            const auto &description = _description->_parameters[parameter_index];
+            auto &state = _parameters[parameter_index]._runtime;
+            state._parameter_id = description._id;
+            state._value = state._pending_value = description._default_value;
+            for (const auto &binding: description._bindings)
+            {
+                const auto emitter = std::find_if(_description->_emitters.begin(), _description->_emitters.end(),
+                                                   [&](const auto &candidate) { return candidate._id == binding._emitter_id; });
+                const u32 emitter_index = static_cast<u32>(std::distance(_description->_emitters.begin(), emitter));
+                _parameter_bindings.push_back({parameter_index, emitter_index, binding._target});
+            }
+        }
+        if (!_description->_events.empty())
+        {
+            _events.reserve(_config._max_pending_events);
+            _effect_event_bindings.reserve(_description->_events.size());
+            for (u32 index = 0u; index < _description->_events.size(); ++index)
+            {
+                const auto &binding = _description->_events[index];
+                if (binding._trigger == EVfxEventTrigger::kEffectComplete)
+                    _effect_event_bindings.push_back(index);
+                else if (binding._trigger != EVfxEventTrigger::kGameplay)
+                {
+                    const auto emitter = std::find_if(_description->_emitters.begin(), _description->_emitters.end(),
+                            [&](const auto &entry) { return entry._id == binding._source_emitter_id; });
+                    const auto emitter_index = static_cast<u32>(std::distance(_description->_emitters.begin(), emitter));
+                    _emitters[emitter_index]._event_bindings[static_cast<u32>(binding._trigger)].push_back(index);
+                }
+            }
+        }
+        RebuildEmitterModifiers();
         RefreshDiagnostics();
+    }
+
+    void VfxInstance::DrainEvents(Vector<VfxSimulationEvent> &out_events)
+    {
+        out_events.clear();
+        out_events.reserve(_events.size());
+        for (const auto &event: _events)
+            out_events.push_back(event);
+        _events.clear();
+    }
+
+    void VfxInstance::QueueEventBindings(std::span<const u32> bindings, u32 emitter_index, EVfxEventTrigger trigger,
+                                         const Vector3f &world_position, f64 time, u64 particle_serial)
+    {
+        if (!_events_enabled || bindings.empty())
+            return;
+        _diagnostics._event_requests += bindings.size();
+        const bool valid_position = IsFinite(world_position.x) && IsFinite(world_position.y) && IsFinite(world_position.z) && IsFinite(time);
+        for (const u32 binding_index: bindings)
+        {
+            const u64 serial = _next_event_serial++;
+            if (!valid_position || _events_this_step >= _config._max_events_per_step || _events.size() >= _config._max_pending_events)
+            {
+                ++_diagnostics._dropped_events;
+                _event_error_code = !valid_position ? "invalid_event_position" :
+                                    _events_this_step >= _config._max_events_per_step ? "event_step_budget_exceeded" : "event_queue_budget_exceeded";
+                continue;
+            }
+            _events.push_back({binding_index, emitter_index, trigger, world_position, time, particle_serial, serial});
+            ++_events_this_step;
+            ++_diagnostics._events_generated;
+        }
+    }
+
+    void VfxInstance::QueueEmitterEvent(u32 emitter_index, EVfxEventTrigger trigger, const Vector3f &position, f64 time, u64 particle_serial)
+    {
+        const auto &bindings = _emitters[emitter_index]._event_bindings[static_cast<u32>(trigger)];
+        if (!_events_enabled || bindings.empty())
+            return;
+        const Vector3f world_position = _description->_emitters[emitter_index]._space == EVfxSimulationSpace::kLocal ?
+                                               TransformPosition(_emitter_to_world, position) : position;
+        QueueEventBindings({bindings.data(), bindings.size()}, emitter_index, trigger, world_position, time, particle_serial);
+    }
+
+    void VfxInstance::CheckCompletionEvents()
+    {
+        if (!_events_enabled || _description->_events.empty())
+            return;
+        const Vector3f origin = TransformPosition(_emitter_to_world, Vector3f(0.0f));
+        for (u32 index = 0u; index < _emitters.size(); ++index)
+        {
+            auto &state = _emitters[index];
+            const auto &description = _description->_emitters[index];
+            const bool trails_empty = std::all_of(state._trails.begin(), state._trails.end(), [](const auto &trail) { return trail._count == 0u; });
+            if (description._enabled && !description._loop && !state._emitting && state._particles.empty() && trails_empty &&
+                !state._completion_event_sent)
+            {
+                state._completion_event_sent = true;
+                const auto &bindings = state._event_bindings[static_cast<u32>(EVfxEventTrigger::kEmitterComplete)];
+                QueueEventBindings({bindings.data(), bindings.size()}, index, EVfxEventTrigger::kEmitterComplete, origin, _simulation_time, ~u64(0));
+            }
+        }
+        if (_state == EVfxInstanceState::kFinished && !_effect_completion_event_sent)
+        {
+            _effect_completion_event_sent = true;
+            QueueEventBindings({_effect_event_bindings.data(), _effect_event_bindings.size()}, ~0u, EVfxEventTrigger::kEffectComplete,
+                               origin, _simulation_time, ~u64(0));
+        }
+    }
+
+    bool VfxInstance::SetParameter(Guid parameter_id, const VfxParameterValue &value, String &error)
+    {
+        error.clear();
+        if (!_valid)
+        {
+            error = "vfx_instance_unavailable";
+            return false;
+        }
+        for (u32 index = 0u; index < _parameters.size(); ++index)
+        {
+            if (_parameters[index]._runtime._parameter_id != parameter_id)
+                continue;
+            VfxCodecResult validation;
+            if (!ValidateVfxParameterValue(_description->_parameters[index], value, &validation))
+            {
+                error = validation._error_code;
+                return false;
+            }
+            auto &state = _parameters[index];
+            state._runtime._pending_value = value;
+            state._runtime._has_pending = true;
+            state._pending_override = true;
+            _parameters_dirty = true;
+            return true;
+        }
+        error = "parameter_not_found";
+        return false;
+    }
+
+    bool VfxInstance::ClearParameter(Guid parameter_id, String &error)
+    {
+        error.clear();
+        if (!_valid)
+        {
+            error = "vfx_instance_unavailable";
+            return false;
+        }
+        for (u32 index = 0u; index < _parameters.size(); ++index)
+        {
+            if (_parameters[index]._runtime._parameter_id != parameter_id)
+                continue;
+            auto &state = _parameters[index];
+            state._runtime._pending_value = _description->_parameters[index]._default_value;
+            state._runtime._has_pending = true;
+            state._pending_override = false;
+            _parameters_dirty = true;
+            return true;
+        }
+        error = "parameter_not_found";
+        return false;
+    }
+
+    void VfxInstance::CopyParameterValues(Vector<VfxParameterRuntimeValue> &out_values) const
+    {
+        out_values.clear();
+        out_values.reserve(_parameters.size());
+        for (const auto &state: _parameters)
+            out_values.push_back(state._runtime);
+    }
+
+    void VfxInstance::CommitParameters()
+    {
+        if (!_parameters_dirty)
+            return;
+        for (auto &state: _parameters)
+        {
+            if (!state._runtime._has_pending)
+                continue;
+            state._runtime._value = state._runtime._pending_value;
+            state._runtime._overridden = state._pending_override;
+            state._runtime._has_pending = false;
+        }
+        _parameters_dirty = false;
+        RebuildEmitterModifiers();
+    }
+
+    void VfxInstance::RebuildEmitterModifiers()
+    {
+        for (auto &emitter: _emitters)
+            emitter._modifiers = {};
+        for (const auto &binding: _parameter_bindings)
+        {
+            const auto &value = _parameters[binding._parameter_index]._runtime._value;
+            auto &modifiers = _emitters[binding._emitter_index]._modifiers;
+            switch (binding._target)
+            {
+                case EVfxParameterTarget::kEmissionRateMultiplier: modifiers._emission_rate = value._value.x; break;
+                case EVfxParameterTarget::kSizeMultiplier: modifiers._size = value._value.x; break;
+                case EVfxParameterTarget::kColorMultiplier: modifiers._color = value._value; break;
+                case EVfxParameterTarget::kBirthVelocity:
+                    modifiers._birth_velocity = Vector3f(value._value.x, value._value.y, value._value.z);
+                    break;
+                case EVfxParameterTarget::kAcceleration:
+                    modifiers._acceleration = Vector3f(value._value.x, value._value.y, value._value.z);
+                    break;
+                case EVfxParameterTarget::kEmissionEnabled: modifiers._emission_enabled = value._bool_value; break;
+                case EVfxParameterTarget::kRendererIntensity: modifiers._intensity = value._value.x; break;
+            }
+        }
+    }
+
+    void VfxInstance::ApplyRendererParameters(Guid emitter_id, VfxRendererDesc &renderer) const
+    {
+        if (renderer._type != EVfxRendererType::kTrail)
+            return;
+        for (u32 index = 0u; index < _emitters.size(); ++index)
+        {
+            if (_description->_emitters[index]._id != emitter_id)
+                continue;
+            const auto &modifiers = _emitters[index]._modifiers;
+            renderer._trail._width *= modifiers._size;
+            for (auto &key: renderer._trail._color_over_age._keys)
+            {
+                key._color.x *= modifiers._color.x * modifiers._intensity;
+                key._color.y *= modifiers._color.y * modifiers._intensity;
+                key._color.z *= modifiers._color.z * modifiers._intensity;
+                key._color.w = Clamp01(key._color.w * modifiers._color.w);
+            }
+            return;
+        }
     }
 
     bool VfxInstance::Validate() const
@@ -139,7 +388,13 @@ namespace Ailu
             return false;
         if (_config._max_steps_per_advance > 4096 || _config._max_spawn_per_emitter_step > 65536 || _config._max_prewarm_steps > 65536) return false;
         if (!ValidateVfxEffect(*_description)) return false;
+        if (!_config._max_events_per_step || _config._max_events_per_step > 4096u ||
+            !_config._max_pending_events || _config._max_pending_events > 4096u)
+            return false;
+        if (_config._max_trail_points_per_effect == 0u || _config._max_trail_points_per_effect > 65536u)
+            return false;
         u64 capacity = 0;
+        u64 trail_capacity = 0u;
         for (const VfxEmitterDesc &emitter: _description->_emitters)
         {
             if (!emitter._enabled) continue;
@@ -147,6 +402,14 @@ namespace Ailu
             if (emitter._loop && _config._fixed_step / (emitter._start_delay + emitter._duration) > kMaxCycleIntervalsPerStep - 2) return false;
             capacity += emitter._capacity;
             if (capacity > _config._max_particles_per_effect) return false;
+            for (const auto &renderer: emitter._renderers)
+            {
+                if (renderer._type != EVfxRendererType::kTrail)
+                    continue;
+                trail_capacity += renderer._trail._max_points;
+                if (trail_capacity > _config._max_trail_points_per_effect)
+                    return false;
+            }
         }
         return true;
     }
@@ -161,6 +424,7 @@ namespace Ailu
         const bool has_enabled_emitter =
                 std::any_of(_description->_emitters.begin(), _description->_emitters.end(), [](const VfxEmitterDesc &emitter) { return emitter._enabled; });
         _state = has_enabled_emitter ? EVfxInstanceState::kPlaying : EVfxInstanceState::kFinished;
+        _events_enabled = true;
         return true;
     }
 
@@ -182,10 +446,12 @@ namespace Ailu
     bool VfxInstance::StopEmitting()
     {
         if (!_valid || _state == EVfxInstanceState::kStopped || _state == EVfxInstanceState::kFinished) return false;
+        _events_enabled = false;
+        _events.clear();
         for (EmitterState &emitter: _emitters) emitter._emitting = false;
         if (_state == EVfxInstanceState::kPaused) _resume_state = EVfxInstanceState::kDraining;
         else
-            _state = TotalAlive() ? EVfxInstanceState::kDraining : EVfxInstanceState::kFinished;
+            _state = TotalAlive() || TotalTrailPoints() ? EVfxInstanceState::kDraining : EVfxInstanceState::kFinished;
         return true;
     }
 
@@ -194,6 +460,15 @@ namespace Ailu
         for (EmitterState &emitter: _emitters)
         {
             emitter._particles.clear();
+            for (auto &trail: emitter._trails)
+            {
+                trail._head = trail._count = 0u;
+                trail._last_position = Vector3f(0.0f);
+                trail._last_sample_time = trail._distance = 0.0;
+                trail._dropped_points = 0u;
+                trail._has_last_sample = false;
+                trail._break_next = true;
+            }
             emitter._rate_remainder = 0.0;
             emitter._emission_elapsed = 0.0;
             emitter._spawn_serial = 0;
@@ -201,7 +476,15 @@ namespace Ailu
             emitter._peak_alive = 0u;
             emitter._zero_bursts_emitted = false;
             emitter._emitting = false;
+            emitter._completion_event_sent = false;
         }
+        _events_enabled = false;
+        _events.clear();
+        _next_event_serial = 0u;
+        _events_this_step = 0u;
+        _event_error_code = "";
+        _effect_completion_event_sent = false;
+        _initial_boundary_committed = false;
         _accumulator = _simulation_time = 0.0;
         _tick = 0;
         _diagnostics = {};
@@ -240,7 +523,19 @@ namespace Ailu
             return false;
         }
         _emitter_to_world = emitter_to_world;
-        if (_state == EVfxInstanceState::kPlaying && _tick == 0u) EmitZeroBursts(emitter_to_world);
+        if ((_state == EVfxInstanceState::kPlaying || _state == EVfxInstanceState::kFinished) && !_initial_boundary_committed && _events_enabled)
+        {
+            CommitParameters();
+            _events_this_step = 0u;
+            _initial_boundary_committed = true;
+            if (_state == EVfxInstanceState::kPlaying)
+            {
+                SeedTrails(emitter_to_world);
+                EmitZeroBursts(emitter_to_world);
+            }
+            CheckCompletionEvents();
+            RefreshDiagnostics();
+        }
         if (_state == EVfxInstanceState::kPaused || _state == EVfxInstanceState::kStopped || _state == EVfxInstanceState::kFinished || delta_time == 0.0f)
             return true;
         const f64 accepted = std::min<f64>(delta_time, _config._max_frame_delta);
@@ -280,6 +575,8 @@ namespace Ailu
                 continue;
             }
             state._zero_bursts_emitted = true;
+            if (!state._modifiers._emission_enabled)
+                continue;
             u32 requested = 0u;
             for (const VfxBurstDesc &burst: description._emission._bursts)
             {
@@ -339,27 +636,105 @@ namespace Ailu
             _diagnostics._last_error_path = "prewarm.duration";
             return false;
         }
-        _emitter_to_world = emitter_to_world;
-        for (u64 index = 0; index < steps && _state != EVfxInstanceState::kFinished; ++index) Step(emitter_to_world);
+        // Prewarm and ordinary playback share the initial boundary, including zero-time births and completion events.
+        if (!Advance(0.0f, emitter_to_world))
+            return false;
+        for (u64 index = 0; index < steps && _state != EVfxInstanceState::kFinished; ++index)
+        {
+            Step(emitter_to_world);
+        }
         RefreshDiagnostics();
         return true;
     }
 
     void VfxInstance::Step(const Matrix4x4f &emitter_to_world)
     {
+        CommitParameters();
+        _events_this_step = 0u;
         _emitter_to_world = emitter_to_world;
         const f32 delta_time = _config._fixed_step;
-        for (u32 index = 0; index < _emitters.size(); ++index) StepEmitter(index, delta_time, emitter_to_world);
-        _simulation_time += delta_time;
+        const f64 sample_time = _simulation_time + delta_time;
+        const Vector3f world_position = TransformPosition(emitter_to_world, Vector3f(0.0f));
+        for (u32 index = 0u; index < _emitters.size(); ++index)
+        {
+            const auto &description = _description->_emitters[index];
+            const bool was_emitting = description._enabled && _emitters[index]._emitting;
+            StepEmitter(index, delta_time, emitter_to_world);
+            const f64 cycle_length = static_cast<f64>(description._start_delay) + description._duration;
+            const f64 cycle_time = description._loop ? std::fmod(sample_time, cycle_length) : sample_time;
+            const bool active_time = cycle_time + 1e-12 >= description._start_delay && cycle_time <= cycle_length + 1e-12;
+            UpdateTrails(index, sample_time, was_emitting && active_time && _emitters[index]._modifiers._emission_enabled, world_position);
+        }
+        _simulation_time = sample_time;
         ++_tick;
         ++_diagnostics._steps;
         _diagnostics._tick = _tick;
         bool any_emitting = false;
         for (size_t index = 0; index < _emitters.size(); ++index) any_emitting |= _description->_emitters[index]._enabled && _emitters[index]._emitting;
-        if (!any_emitting && !TotalAlive()) _state = EVfxInstanceState::kFinished;
+        if (!any_emitting && !TotalAlive() && !TotalTrailPoints())
+            _state = EVfxInstanceState::kFinished;
         else if (!any_emitting && _state != EVfxInstanceState::kPaused)
             _state = EVfxInstanceState::kDraining;
+        CheckCompletionEvents();
         RefreshDiagnostics();
+    }
+
+    void VfxInstance::SeedTrails(const Matrix4x4f &emitter_to_world)
+    {
+        const Vector3f position = TransformPosition(emitter_to_world, Vector3f(0.0f));
+        for (u32 emitter_index = 0u; emitter_index < _emitters.size(); ++emitter_index)
+        {
+            const auto &description = _description->_emitters[emitter_index];
+            if (description._enabled && description._start_delay == 0.0f && _emitters[emitter_index]._emitting &&
+                _emitters[emitter_index]._modifiers._emission_enabled)
+                UpdateTrails(emitter_index, _simulation_time, true, position);
+        }
+    }
+
+    void VfxInstance::UpdateTrails(u32 emitter_index, f64 sample_time, bool sample_active, const Vector3f &world_position)
+    {
+        const auto &description = _description->_emitters[emitter_index];
+        for (auto &state: _emitters[emitter_index]._trails)
+        {
+            const auto &settings = description._renderers[state._renderer_index]._trail;
+            const u32 capacity = static_cast<u32>(state._points.size());
+            while (state._count > 0u && sample_time - state._points[state._head]._time >= settings._point_lifetime)
+            {
+                state._head = (state._head + 1u) % capacity;
+                --state._count;
+            }
+            if (!sample_active)
+            {
+                state._break_next = true;
+                continue;
+            }
+            const f64 distance = std::hypot(static_cast<f64>(world_position.x) - state._last_position.x,
+                                            static_cast<f64>(world_position.y) - state._last_position.y,
+                                            static_cast<f64>(world_position.z) - state._last_position.z);
+            if (state._has_last_sample && (distance == 0.0 || distance < settings._min_distance ||
+                                          sample_time - state._last_sample_time + 1e-12 < settings._sample_interval))
+                continue;
+            const bool teleport = state._has_last_sample && distance > settings._teleport_distance;
+            VfxTrailPoint point;
+            point._position = world_position;
+            point._time = sample_time;
+            point._break_before = state._count == 0u || teleport || state._break_next;
+            if (state._has_last_sample && !teleport && !state._break_next)
+                state._distance += distance;
+            point._distance = state._distance;
+            if (state._count == capacity)
+            {
+                state._head = (state._head + 1u) % capacity;
+                --state._count;
+                ++state._dropped_points;
+            }
+            state._points[(state._head + state._count) % capacity] = point;
+            ++state._count;
+            state._last_position = world_position;
+            state._last_sample_time = sample_time;
+            state._has_last_sample = true;
+            state._break_next = false;
+        }
     }
 
     void VfxInstance::StepEmitter(u32 emitter_index, f32 delta_time, const Matrix4x4f &emitter_to_world)
@@ -370,7 +745,7 @@ namespace Ailu
         for (size_t index = 0; index < state._particles.size();)
         {
             Particle &particle = state._particles[index];
-            UpdateParticle(particle, description, delta_time);
+            UpdateParticle(particle, description, state._modifiers, delta_time);
             if (!IsFinite(particle._age) || !IsFinite(particle._position.x) || !IsFinite(particle._position.y) || !IsFinite(particle._position.z) ||
                 !IsFinite(particle._velocity.x) || !IsFinite(particle._velocity.y) || !IsFinite(particle._velocity.z) || particle._age >= particle._lifetime)
             {
@@ -378,6 +753,10 @@ namespace Ailu
                     ++_diagnostics._invalid_particles;
                 else if (!IsFinite(particle._velocity.x) || !IsFinite(particle._velocity.y) || !IsFinite(particle._velocity.z))
                     ++_diagnostics._invalid_particles;
+                if (IsFinite(particle._age) && IsFinite(particle._position.x) && IsFinite(particle._position.y) && IsFinite(particle._position.z) &&
+                    IsFinite(particle._velocity.x) && IsFinite(particle._velocity.y) && IsFinite(particle._velocity.z) && particle._age >= particle._lifetime)
+                    QueueEmitterEvent(emitter_index, EVfxEventTrigger::kParticleDeath, particle._position,
+                                      _simulation_time + delta_time, particle._stable_id);
                 ++_diagnostics._died;
                 ++state._died;
                 state._particles[index] = std::move(state._particles.back());
@@ -417,7 +796,9 @@ namespace Ailu
             if (segment_end <= segment_start) continue;
             const f64 active_delta = segment_end - segment_start;
             const f64 old_remainder = state._rate_remainder;
-            const f64 requested = old_remainder + description._emission._rate * active_delta;
+            const f64 emission_rate = state._modifiers._emission_enabled ?
+                                              static_cast<f64>(description._emission._rate) * state._modifiers._emission_rate : 0.0;
+            const f64 requested = old_remainder + emission_rate * active_delta;
             const u64 rate_count = static_cast<u64>(std::floor(requested + 1e-10));
             const u64 remaining_budget = _config._max_spawn_per_emitter_step - step_spawn_requests;
             const u64 rate_count_kept = std::min(rate_count, remaining_budget);
@@ -425,7 +806,7 @@ namespace Ailu
             state._dropped_spawn += rate_count - rate_count_kept;
             for (u64 spawn_index = 0; spawn_index < rate_count_kept; ++spawn_index)
             {
-                const f64 crossing = (static_cast<f64>(spawn_index + 1) - old_remainder) / std::max<f64>(description._emission._rate, 1e-12);
+                const f64 crossing = (static_cast<f64>(spawn_index + 1) - old_remainder) / std::max(emission_rate, 1e-12);
                 const f64 event_time = segment_start + std::clamp(crossing, 0.0, active_delta);
                 Spawn(description, state, 1, static_cast<f32>(event_time - step_start), delta_time, emitter_to_world);
             }
@@ -440,10 +821,11 @@ namespace Ailu
                 if ((crossed || (zero_burst && !_tick)) && !(zero_burst && zero_bursts_already_emitted))
                 {
                     const u32 remaining = _config._max_spawn_per_emitter_step - step_spawn_requests;
-                    const u32 count = std::min(burst._count, remaining);
+                    const u32 count = state._modifiers._emission_enabled ? std::min(burst._count, remaining) : 0u;
                     Spawn(description, state, count, static_cast<f32>(std::max(0.0, event_time - step_start)), delta_time, emitter_to_world);
-                    _diagnostics._dropped_spawn += burst._count - count;
-                    state._dropped_spawn += burst._count - count;
+                    const u32 dropped = state._modifiers._emission_enabled ? burst._count - count : 0u;
+                    _diagnostics._dropped_spawn += dropped;
+                    state._dropped_spawn += dropped;
                     step_spawn_requests += count;
                     if (zero_burst)
                     {
@@ -457,9 +839,9 @@ namespace Ailu
         if (!description._loop && state._emission_elapsed >= description._start_delay + description._duration) state._emitting = false;
     }
 
-    void VfxInstance::UpdateParticle(Particle &particle, const VfxEmitterDesc &description, f32 delta_time)
+    void VfxInstance::UpdateParticle(Particle &particle, const VfxEmitterDesc &description, const EmitterModifiers &modifiers, f32 delta_time)
     {
-        particle._velocity += (description._update._gravity + description._update._acceleration) * delta_time;
+        particle._velocity += (description._update._gravity + description._update._acceleration + modifiers._acceleration) * delta_time;
         particle._velocity *= std::exp(-description._update._drag * delta_time);
         particle._position += particle._velocity * delta_time;
         particle._rotation += description._update._angular_velocity_degrees * Math::kDegToRad * delta_time;
@@ -469,6 +851,7 @@ namespace Ailu
     void VfxInstance::Spawn(const VfxEmitterDesc &description, EmitterState &state, u32 count, f32 birth_offset, f32 step_delta_time,
                             const Matrix4x4f &emitter_to_world)
     {
+        const u32 emitter_index = static_cast<u32>(&state - _emitters.data());
         for (u32 index = 0; index < count; ++index)
         {
             if (state._particles.size() >= description._capacity)
@@ -543,25 +926,33 @@ namespace Ailu
                     break;
                 }
             }
+            const f32 speed = Sample(initialize._speed, seed, 4);
+            Vector3f velocity = direction * speed + state._modifiers._birth_velocity;
             if (description._space == EVfxSimulationSpace::kWorld)
             {
                 position = TransformPosition(emitter_to_world, position);
-                direction = Normalize(TransformDirection(emitter_to_world, direction));
+                if (state._modifiers._birth_velocity == Vector3f(0.0f))
+                    velocity = Normalize(TransformDirection(emitter_to_world, direction)) * speed;
+                else
+                    velocity = Normalize(TransformDirection(emitter_to_world, velocity)) * Length(velocity);
             }
             Particle particle;
             particle._stable_id = serial;
             particle._position = position;
-            particle._velocity = direction * Sample(initialize._speed, seed, 4);
+            particle._velocity = velocity;
             particle._base_size = Vector2f(Sample(initialize._size_x, seed, 5), Sample(initialize._size_y, seed, 6));
             particle._base_color = initialize._color;
             particle._lifetime = Sample(initialize._lifetime, seed, 7);
             particle._rotation = Sample(initialize._rotation_degrees, seed, 8) * Math::kDegToRad;
+            QueueEmitterEvent(emitter_index, EVfxEventTrigger::kParticleBirth, particle._position,
+                              _simulation_time + std::clamp<f64>(birth_offset, 0.0, step_delta_time), serial);
             const f32 remaining_step = std::max(0.0f, step_delta_time - birth_offset);
-            UpdateParticle(particle, description, remaining_step);
+            UpdateParticle(particle, description, state._modifiers, remaining_step);
             ++_diagnostics._spawned;
             ++state._spawned;
             if (particle._age >= particle._lifetime)
             {
+                QueueEmitterEvent(emitter_index, EVfxEventTrigger::kParticleDeath, particle._position, _simulation_time + step_delta_time, serial);
                 ++_diagnostics._died;
                 ++state._died;
                 continue;
@@ -582,8 +973,9 @@ namespace Ailu
             for (const Particle &particle: _emitters[emitter_index]._particles)
             {
                 const f32 normalized_age = Clamp01(static_cast<f32>(particle._age / particle._lifetime));
-                const f32 size_multiplier = CurveValue(description._update._size_over_lifetime, normalized_age);
-                const Vector4f color_multiplier = GradientValue(description._update._color_over_lifetime, normalized_age);
+                const auto &modifiers = _emitters[emitter_index]._modifiers;
+                const f32 size_multiplier = EvaluateVfxCurve(description._update._size_over_lifetime, normalized_age) * modifiers._size;
+                const Vector4f color_multiplier = EvaluateVfxGradient(description._update._color_over_lifetime, normalized_age);
                 VfxParticleSample sample;
                 sample._emitter_id = description._id;
                 sample._position = particle._position;
@@ -597,8 +989,10 @@ namespace Ailu
                     sample._size.x *= std::max(std::abs(scale.x), std::abs(scale.z));
                     sample._size.y *= std::abs(scale.y);
                 }
-                sample._color = Vector4f(particle._base_color.x * color_multiplier.x, particle._base_color.y * color_multiplier.y,
-                                         particle._base_color.z * color_multiplier.z, Clamp01(particle._base_color.w * color_multiplier.w));
+                sample._color = Vector4f(particle._base_color.x * color_multiplier.x * modifiers._color.x * modifiers._intensity,
+                                         particle._base_color.y * color_multiplier.y * modifiers._color.y * modifiers._intensity,
+                                         particle._base_color.z * color_multiplier.z * modifiers._color.z * modifiers._intensity,
+                                         Clamp01(particle._base_color.w * color_multiplier.w * modifiers._color.w));
                 sample._stable_id = particle._stable_id;
                 sample._age = static_cast<f32>(particle._age);
                 sample._lifetime = particle._lifetime;
@@ -642,8 +1036,9 @@ namespace Ailu
                 }
 
                 const f32 normalized_age = Clamp01(static_cast<f32>(particle._age / particle._lifetime));
-                const f32 size_multiplier = CurveValue(description._update._size_over_lifetime, normalized_age);
-                const Vector4f color_multiplier = GradientValue(description._update._color_over_lifetime, normalized_age);
+                const auto &modifiers = _emitters[emitter_index]._modifiers;
+                const f32 size_multiplier = EvaluateVfxCurve(description._update._size_over_lifetime, normalized_age) * modifiers._size;
+                const Vector4f color_multiplier = EvaluateVfxGradient(description._update._color_over_lifetime, normalized_age);
                 VfxParticleSample sample;
                 sample._emitter_id = description._id;
                 sample._position = particle._position;
@@ -657,8 +1052,10 @@ namespace Ailu
                     sample._size.x *= std::max(std::abs(scale.x), std::abs(scale.z));
                     sample._size.y *= std::abs(scale.y);
                 }
-                sample._color = Vector4f(particle._base_color.x * color_multiplier.x, particle._base_color.y * color_multiplier.y,
-                                         particle._base_color.z * color_multiplier.z, Clamp01(particle._base_color.w * color_multiplier.w));
+                sample._color = Vector4f(particle._base_color.x * color_multiplier.x * modifiers._color.x * modifiers._intensity,
+                                         particle._base_color.y * color_multiplier.y * modifiers._color.y * modifiers._intensity,
+                                         particle._base_color.z * color_multiplier.z * modifiers._color.z * modifiers._intensity,
+                                         Clamp01(particle._base_color.w * color_multiplier.w * modifiers._color.w));
                 sample._stable_id = particle._stable_id;
                 sample._age = static_cast<f32>(particle._age);
                 sample._lifetime = particle._lifetime;
@@ -752,6 +1149,27 @@ namespace Ailu
         }
     }
 
+    void VfxInstance::CopyTrailSamples(Vector<VfxTrailSample> &out_samples) const
+    {
+        out_samples.clear();
+        if (!_valid)
+            return;
+        for (u32 emitter_index = 0u; emitter_index < _emitters.size(); ++emitter_index)
+        {
+            const auto &description = _description->_emitters[emitter_index];
+            for (const auto &state: _emitters[emitter_index]._trails)
+            {
+                VfxTrailSample sample;
+                sample._emitter_id = description._id;
+                sample._renderer_id = description._renderers[state._renderer_index]._id;
+                sample._points.reserve(state._count);
+                for (u32 point_index = 0u; point_index < state._count; ++point_index)
+                    sample._points.push_back(state._points[(state._head + point_index) % state._points.size()]);
+                out_samples.push_back(std::move(sample));
+            }
+        }
+    }
+
     void VfxInstance::CopyEmitterDiagnostics(Vector<VfxEmitterDiagnostics> &out_diagnostics) const
     {
         out_diagnostics.clear();
@@ -789,10 +1207,34 @@ namespace Ailu
         return alive;
     }
 
+    u32 VfxInstance::TotalTrailPoints() const
+    {
+        u32 points = 0u;
+        for (const auto &emitter: _emitters)
+        {
+            for (const auto &trail: emitter._trails)
+                points += trail._count;
+        }
+        return points;
+    }
+
     void VfxInstance::RefreshDiagnostics()
     {
+        _diagnostics._last_event_error_code = _event_error_code;
         _diagnostics._alive = TotalAlive();
         _diagnostics._particle_stride = static_cast<u32>(sizeof(Particle));
         _diagnostics._allocated_bytes = static_cast<u64>(TotalCapacity()) * _diagnostics._particle_stride;
+        _diagnostics._trail_points = TotalTrailPoints();
+        _diagnostics._trail_capacity = 0u;
+        _diagnostics._trail_allocated_bytes = _diagnostics._trail_dropped_points = 0u;
+        for (const auto &emitter: _emitters)
+        {
+            for (const auto &trail: emitter._trails)
+            {
+                _diagnostics._trail_capacity += static_cast<u32>(trail._points.size());
+                _diagnostics._trail_allocated_bytes += trail._points.capacity() * sizeof(VfxTrailPoint);
+                _diagnostics._trail_dropped_points += trail._dropped_points;
+            }
+        }
     }
 }// namespace Ailu

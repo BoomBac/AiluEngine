@@ -154,6 +154,7 @@ function ScriptTransform:get_up() end
 ---@field rigid_body2d ScriptRigidBody2D|nil
 ---@field sprite ScriptSpriteRenderer|nil
 ---@field transform ScriptTransform
+---@field vfx ScriptVfx|nil
 ScriptEntity = {}
 
 ---@return boolean
@@ -179,6 +180,9 @@ function ScriptEntity:get_collider2d() end
 
 ---@return ScriptSpriteRenderer|nil
 function ScriptEntity:get_sprite() end
+
+---@return ScriptVfx|nil
+function ScriptEntity:get_vfx() end
 
 ---@return ScriptAnimator|nil
 function ScriptEntity:get_animator() end

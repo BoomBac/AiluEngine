@@ -27,9 +27,9 @@ namespace Ailu
             void Update(f32 dt) override;
             void RequestClose() override;
 
-            bool IsDirty() const;
-            bool Save();
-            bool DiscardChanges();
+            virtual bool IsDirty() const;
+            virtual bool Save();
+            virtual bool DiscardChanges();
             bool HasAsset() const { return _session != nullptr; }
             Guid GetAssetGuid() const { return _session ? _session->_guid : Guid::EmptyGuid(); }
             std::optional<AssetRecord> GetAssetRecord() const;

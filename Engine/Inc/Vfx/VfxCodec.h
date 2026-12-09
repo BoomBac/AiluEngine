@@ -24,5 +24,9 @@ namespace Ailu
     AILU_API bool DecodeVfxEffect(StringView json, VfxEffectDesc &description, VfxCodecResult *result = nullptr);
     AILU_API bool ValidateVfxEffect(const VfxEffectDesc &description, VfxCodecResult *result = nullptr);
     AILU_API String EncodeVfxEffect(const VfxEffectDesc &description);
+    AILU_API bool ValidateVfxParameterValue(const VfxParameterDesc &description, const VfxParameterValue &value, VfxCodecResult *result = nullptr);
+    AILU_API bool DecodeVfxParameterValue(StringView json, const VfxParameterDesc &description, VfxParameterValue &value,
+                                        VfxCodecResult *result = nullptr);
+    AILU_API String EncodeVfxParameterValue(const VfxParameterValue &value);
     AILU_API String DescribeVfxSchema();
 }// namespace Ailu

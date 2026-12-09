@@ -13,6 +13,15 @@ namespace Ailu::Render
         u64 _upload_bytes = 0u;
         u64 _invalid_particles = 0u;
         u64 _budget_dropped_particles = 0u;
+        u64 _trail_points = 0u;
+        u64 _trail_vertices = 0u;
+        u64 _trail_indices = 0u;
+        u64 _invalid_trail_points = 0u;
+        u64 _degenerate_trail_segments = 0u;
+        u64 _budget_dropped_trail_points = 0u;
+        // Bounded per-View, per-draw provenance. Truncation does not change rendering or aggregate counters.
+        Vector<VfxRenderDrawSource> _draw_sources;
+        u32 _draw_sources_truncated = 0u;
         u32 _draws = 0u;
         u32 _culled_emitters = 0u;
         u32 _pending_materials = 0u;

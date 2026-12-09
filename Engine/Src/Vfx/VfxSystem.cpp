@@ -1,11 +1,14 @@
 #include "Vfx/VfxSystem.h"
 #include "Vfx/VfxAsset.h"
+#include "Vfx/VfxDependencies.h"
 
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Math/TransformMath.h"
 #include "Render/Vfx/VfxRenderData.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Render/Texture.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
@@ -38,6 +41,52 @@ namespace Ailu::ECS
         constexpr const char *kWrongThread = "wrong_thread";
         constexpr const char *kSceneMismatch = "scene_mismatch";
 
+        constexpr u32 kMaxChildInstances = 64u;
+        constexpr u32 kMaxChildDepth = 4u;
+        constexpr u32 kMaxEventsPerStep = 256u;
+        constexpr u32 kMaxPendingEvents = 512u;
+
+        u64 MixChildSeed(u64 value)
+        {
+            value += 0x9e3779b97f4a7c15ull;
+            value = (value ^ (value >> 30u)) * 0xbf58476d1ce4e5b9ull;
+            value = (value ^ (value >> 27u)) * 0x94d049bb133111ebull;
+            return value ^ (value >> 31u);
+        }
+
+        void AddDiagnostics(VfxSimulationDiagnostics &sum, const VfxSimulationDiagnostics &value, bool live)
+        {
+            sum._spawned += value._spawned;
+            sum._died += value._died;
+            sum._dropped_spawn += value._dropped_spawn;
+            sum._invalid_particles += value._invalid_particles;
+            sum._dropped_emission_intervals += value._dropped_emission_intervals;
+            sum._steps += value._steps;
+            sum._budget_dropped_steps += value._budget_dropped_steps;
+            sum._dropped_time += value._dropped_time;
+            sum._trail_dropped_points += value._trail_dropped_points;
+            sum._invalid_inputs += value._invalid_inputs;
+            if (!value._last_error_code.empty())
+            {
+                sum._last_error_code = value._last_error_code;
+                sum._last_error_path = value._last_error_path;
+            }
+            sum._event_requests += value._event_requests;
+            sum._events_generated += value._events_generated;
+            sum._dropped_events += value._dropped_events;
+            if (!value._last_event_error_code.empty())
+                sum._last_event_error_code = value._last_event_error_code;
+            if (live)
+            {
+                sum._alive += value._alive;
+                sum._allocated_bytes += value._allocated_bytes;
+                sum._trail_points += value._trail_points;
+                sum._trail_capacity += value._trail_capacity;
+                sum._trail_allocated_bytes += value._trail_allocated_bytes;
+                sum._particle_stride = std::max(sum._particle_stride, value._particle_stride);
+            }
+        }
+
         bool IsActiveState(EVfxInstanceState state)
         {
             return state == EVfxInstanceState::kPlaying || state == EVfxInstanceState::kDraining || state == EVfxInstanceState::kPaused;
@@ -49,6 +98,7 @@ namespace Ailu::ECS
         auto clone = MakeRef<VfxSystem>();
         clone->_entities = _entities;
         clone->_reserved_particle_budget = _reserved_particle_budget;
+        clone->_reserved_trail_point_budget = _reserved_trail_point_budget;
         // The owning Scene rebinds the clone after its Register has been copied.
         // A Scene/PIE clone receives a fresh simulation on its first runtime tick.
         return clone;
@@ -63,6 +113,7 @@ namespace Ailu::ECS
         }
         _runtime_entries.clear();
         _reserved_particle_count = 0u;
+        _reserved_trail_point_count = 0u;
         _runtime_scene = false;
         _auto_destroy_allowed = false;
         auto snapshots = std::make_shared<VfxRenderSnapshotList>();
@@ -101,6 +152,22 @@ namespace Ailu::ECS
         u64 capacity = 0u;
         for (const VfxEmitterDesc &emitter: asset.GetDescription()._emitters)
             if (emitter._enabled) capacity += emitter._capacity;
+        return static_cast<u32>(std::min<u64>(capacity, std::numeric_limits<u32>::max()));
+    }
+
+    u32 VfxSystem::DescriptionTrailCapacity(const VfxAsset &asset) const
+    {
+        u64 capacity = 0u;
+        for (const auto &emitter: asset.GetDescription()._emitters)
+        {
+            if (!emitter._enabled)
+                continue;
+            for (const auto &renderer: emitter._renderers)
+            {
+                if (renderer._type == EVfxRendererType::kTrail)
+                    capacity += renderer._trail._max_points;
+            }
+        }
         return static_cast<u32>(std::min<u64>(capacity, std::numeric_limits<u32>::max()));
     }
 
@@ -155,7 +222,7 @@ namespace Ailu::ECS
                              (component._has_seed_override && entry._configured_seed_override != component._seed_override);
         if (changed)
         {
-            const EVfxInstanceState previous_state = entry._instance ? entry._instance->State() : EVfxInstanceState::kStopped;
+            const EVfxInstanceState previous_state = ComposeState(entry);
             const bool preserve_play_state = IsActiveState(previous_state);
             entry._asset_handle = handle;
             entry._asset_guid = asset_guid;
@@ -176,19 +243,28 @@ namespace Ailu::ECS
         return true;
     }
 
-    bool VfxSystem::BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, ResourceMgr &)
+    bool VfxSystem::BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, ResourceMgr &resources)
     {
         EVfxInstanceState previous_state = EVfxInstanceState::kStopped;
-        if (entry._instance != nullptr) previous_state = entry._instance->State();
+        if (entry._instance != nullptr)
+            previous_state = ComposeState(entry);
         const bool manual_play = entry._manual_play;
         const bool awake_started = entry._awake_started;
         const f32 playback_speed = entry._playback_speed;
         const f32 authored_playback_speed = entry._authored_playback_speed;
         const u64 configured_seed_override = entry._configured_seed_override;
         const bool has_configured_seed_override = entry._has_configured_seed_override;
+        const bool previous_dispatch = entry._dispatch_enabled;
+        const bool previous_composite = entry._composite;
+        const auto previous_resume_state = entry._composition_resume_state;
+        ResetComposition(entry);
+        entry._child_assets.clear();
+        entry._asset_residency_pin.Reset();
         if (entry._reserved_capacity > _reserved_particle_count) _reserved_particle_count = 0u;
         else _reserved_particle_count -= entry._reserved_capacity;
         entry._reserved_capacity = 0u;
+        _reserved_trail_point_count -= std::min(_reserved_trail_point_count, entry._reserved_trail_capacity);
+        entry._reserved_trail_capacity = 0u;
         entry._instance.reset();
         entry._render_snapshot.reset();
 
@@ -196,6 +272,16 @@ namespace Ailu::ECS
         {
             entry._error_code = kAssetMissing;
             entry._error_message = "VFX asset snapshot is unavailable";
+            return false;
+        }
+        const u32 requested_trail_capacity = DescriptionTrailCapacity(*entry._asset_snapshot);
+        if (requested_trail_capacity > _reserved_trail_point_budget - std::min(_reserved_trail_point_budget, _reserved_trail_point_count))
+        {
+            entry._asset_guid = component._asset_guid;
+            entry._manual_play = manual_play;
+            entry._awake_started = awake_started;
+            entry._error_code = kBudgetExceeded;
+            entry._error_message = "Scene VFX reserved-trail-point budget would be exceeded";
             return false;
         }
         const u32 requested_capacity = DescriptionCapacity(*entry._asset_snapshot);
@@ -211,7 +297,9 @@ namespace Ailu::ECS
 
         auto description = MakeRef<VfxEffectDesc>(entry._asset_snapshot->GetDescription());
         if (component._has_seed_override) description->_seed = component._seed_override;
-        entry._instance = MakeScope<VfxInstance>(std::static_pointer_cast<const VfxEffectDesc>(description));
+        entry._composition_config = {};
+        entry._effective_seed = description->_seed;
+        entry._instance = MakeScope<VfxInstance>(std::static_pointer_cast<const VfxEffectDesc>(description), entry._composition_config);
         if (!entry._instance->IsValid())
         {
             entry._instance.reset();
@@ -219,8 +307,18 @@ namespace Ailu::ECS
             entry._error_message = "VFX asset description is not supported by the CPU simulator";
             return false;
         }
+        String graph_error;
+        if (!PinChildAssets(entry, resources, graph_error))
+        {
+            entry._instance.reset();
+            entry._error_code = graph_error;
+            entry._error_message = "VFX child asset closure could not be pinned";
+            return false;
+        }
         entry._reserved_capacity = requested_capacity;
         _reserved_particle_count += requested_capacity;
+        entry._reserved_trail_capacity = requested_trail_capacity;
+        _reserved_trail_point_count += requested_trail_capacity;
         entry._manual_play = manual_play;
         entry._awake_started = awake_started;
         entry._playback_speed = playback_speed;
@@ -248,24 +346,630 @@ namespace Ailu::ECS
                     break;
             }
         }
+        if (preserve_play_state && previous_composite && previous_state == EVfxInstanceState::kPaused &&
+            previous_resume_state == EVfxInstanceState::kDraining)
+        {
+            entry._instance->StopEmitting();
+            entry._composition_resume_state = EVfxInstanceState::kDraining;
+        }
+        entry._composition_state = entry._instance->State();
+        entry._dispatch_enabled = previous_state != EVfxInstanceState::kDraining &&
+                                  !(preserve_play_state && previous_composite && previous_state == EVfxInstanceState::kPaused && !previous_dispatch);
         return true;
     }
 
     void VfxSystem::ReleaseEntry(RuntimeEntry &entry)
     {
+        ResetComposition(entry);
+        entry._child_assets.clear();
+        entry._composite = false;
         if (entry._reserved_capacity > _reserved_particle_count) _reserved_particle_count = 0u;
         else _reserved_particle_count -= entry._reserved_capacity;
         entry._reserved_capacity = 0u;
+        _reserved_trail_point_count -= std::min(_reserved_trail_point_count, entry._reserved_trail_capacity);
+        entry._reserved_trail_capacity = 0u;
         entry._asset_snapshot.reset();
         entry._instance.reset();
         entry._render_snapshot.reset();
+        entry._asset_residency_pin.Reset();
         entry._asset_handle = {};
         entry._asset_guid = Guid::EmptyGuid();
         entry._asset_revision = 0u;
         entry._snapshot_revision = 0u;
         entry._preview_pinned = false;
+        entry._preview_emitter_to_world = Matrix4x4f::Identity();
         entry._preview_renderer_filter.clear();
         entry._preview_renderer_filter_enabled = false;
+        entry._failed_renderer_resource_loads.clear();
+    }
+
+    EVfxInstanceState VfxSystem::ComposeState(const RuntimeEntry &entry) const
+    {
+        return entry._composite ? entry._composition_state : entry._instance ? entry._instance->State() : EVfxInstanceState::kStopped;
+    }
+
+    EVfxInstanceState VfxSystem::ComposeState(Entity entity) const
+    {
+        const auto found = _runtime_entries.find(entity);
+        return found == _runtime_entries.end() ? EVfxInstanceState::kStopped : ComposeState(found->second);
+    }
+
+    bool VfxSystem::CopyPinnedAssets(Entity entity, Vector<VfxPinnedAssetSnapshot> &out_assets, String &error) const
+    {
+        out_assets.clear();
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            error = kWrongThread;
+            return false;
+        }
+        const auto found = _runtime_entries.find(entity);
+        if (found == _runtime_entries.end() || !found->second._asset_snapshot ||
+            (_scene && (!_scene->GetRegister().IsAlive(entity) || _scene->IsEntityPendingDelete(entity))))
+        {
+            error = kInstanceUnavailable;
+            return false;
+        }
+        const auto &entry = found->second;
+        out_assets.reserve(entry._child_assets.size() + 1u);
+        out_assets.push_back({entry._asset_guid, entry._snapshot_revision, entry._asset_snapshot});
+        for (const auto &asset: entry._child_assets)
+            out_assets.push_back({asset._guid, asset._snapshot_revision, asset._snapshot});
+        error.clear();
+        return true;
+    }
+
+    void VfxSystem::DropEvent(RuntimeEntry &entry, const char *reason)
+    {
+        ++entry._dropped_events;
+        entry._last_event_error_code = reason;
+    }
+
+    void VfxSystem::ClearChildren(RuntimeEntry &entry)
+    {
+        for (const auto &child: entry._children)
+        {
+            _reserved_particle_count -= std::min(_reserved_particle_count, child._reserved_capacity);
+            _reserved_trail_point_count -= std::min(_reserved_trail_point_count, child._reserved_trail_capacity);
+        }
+        entry._children.clear();
+        entry._pending_events.clear();
+        entry._next_events.clear();
+        entry._dispatch_events.clear();
+        entry._event_scratch.clear();
+    }
+
+    void VfxSystem::ResetComposition(RuntimeEntry &entry)
+    {
+        ClearChildren(entry);
+        entry._composition_state = EVfxInstanceState::kStopped;
+        entry._composition_resume_state = EVfxInstanceState::kPlaying;
+        entry._composition_time = 0.0;
+        entry._composition_accumulator = 0.0;
+        entry._composition_dropped_time = 0.0;
+        entry._composition_tick = 0u;
+        entry._composition_dropped_steps = 0u;
+        entry._next_child_serial = 1u;
+        entry._children_spawned = 0u;
+        entry._children_retired = 0u;
+        entry._dropped_events = 0u;
+        entry._trigger_serial = 0u;
+        entry._step_event_count = 0u;
+        entry._composition_peak_alive = 0u;
+        entry._gameplay_requests = 0u;
+        entry._gameplay_generated = 0u;
+        entry._last_event_error_code.clear();
+        entry._retired_diagnostics = {};
+        entry._composition_initialized = false;
+        entry._dispatch_enabled = true;
+    }
+
+    bool VfxSystem::PinChildAssets(RuntimeEntry &entry, ResourceMgr &resources, String &error)
+    {
+        // Exact Refs retain versions; only a real consumer pin protects Registry current from automatic/forced trimming.
+        auto root_pin = resources.PinAsset(entry._asset_guid, EAssetPinReason::kConsumer);
+        if (!root_pin)
+        {
+            error = "root_asset_pin_unavailable";
+            entry._last_event_error_code = error;
+            return false;
+        }
+        Vector<PinnedChildAsset> pinned;
+        const auto resolver = [&](const Guid &guid, VfxEffectDesc &description, String &why)
+        {
+            auto residency_pin = resources.PinAsset(guid, EAssetPinReason::kConsumer);
+            if (!residency_pin)
+            {
+                why = "child_asset_pin_unavailable";
+                return false;
+            }
+            auto snapshot = resources.GetAssetHandle<VfxAsset>(guid).Resolve();
+            if (!snapshot)
+                snapshot = resources.LoadSnapshot<VfxAsset>(guid);
+            if (!snapshot)
+            {
+                why = "child_asset_unavailable";
+                return false;
+            }
+            description = snapshot->GetDescription();
+            pinned.push_back({guid, resources.GetAssetHandle<VfxAsset>(guid).GetRevision(), std::move(snapshot), std::move(residency_pin)});
+            return true;
+        };
+        VfxCodecResult validation;
+        if (!ValidateVfxChildGraph(entry._asset_guid, entry._asset_snapshot->GetDescription(), resolver, &validation))
+        {
+            error = validation._error_code;
+            entry._last_event_error_code = error;
+            return false;
+        }
+        // Commit only after the complete graph succeeds. Newly acquired pins keep common identities resident while old pins retire.
+        entry._asset_residency_pin = std::move(root_pin);
+        entry._child_assets = std::move(pinned);
+        entry._composite = !entry._asset_snapshot->GetDescription()._events.empty();
+        if (entry._composite)
+        {
+            entry._children.reserve(kMaxChildInstances);
+            entry._pending_events.reserve(kMaxPendingEvents);
+            entry._next_events.reserve(kMaxPendingEvents);
+            entry._dispatch_events.reserve(kMaxPendingEvents);
+            entry._event_scratch.reserve(kMaxEventsPerStep);
+        }
+        error.clear();
+        return true;
+    }
+
+    VfxSimulationDiagnostics VfxSystem::CompositionDiagnostics(const RuntimeEntry &entry) const
+    {
+        if (!entry._composite)
+            return entry._instance ? entry._instance->Diagnostics() : VfxSimulationDiagnostics{};
+        VfxSimulationDiagnostics result = entry._retired_diagnostics;
+        if (entry._instance)
+            AddDiagnostics(result, entry._instance->Diagnostics(), true);
+        for (const auto &child: entry._children)
+            AddDiagnostics(result, child._instance->Diagnostics(), true);
+        result._tick = entry._composition_tick;
+        result._peak_alive = std::max(entry._composition_peak_alive, result._alive);
+        result._dropped_time += entry._composition_dropped_time;
+        result._budget_dropped_steps += entry._composition_dropped_steps;
+        result._event_requests += entry._gameplay_requests;
+        result._events_generated += entry._gameplay_generated;
+        result._dropped_events += entry._dropped_events;
+        if (!entry._last_event_error_code.empty())
+            result._last_event_error_code = entry._last_event_error_code;
+        return result;
+    }
+
+    void VfxSystem::CollectEvents(RuntimeEntry &entry, VfxInstance &instance, u64 source_serial, u64 due_tick)
+    {
+        instance.DrainEvents(entry._event_scratch);
+        for (const auto &event: entry._event_scratch)
+        {
+            if (!entry._dispatch_enabled)
+                continue;
+            if (entry._step_event_count >= kMaxEventsPerStep)
+            {
+                DropEvent(entry, "event_step_budget_exceeded");
+                continue;
+            }
+            if (entry._next_events.size() + entry._pending_events.size() >= kMaxPendingEvents)
+            {
+                DropEvent(entry, "event_pending_budget_exceeded");
+                continue;
+            }
+            ++entry._step_event_count;
+            entry._next_events.push_back({event, source_serial, due_tick, false});
+        }
+    }
+
+    bool VfxSystem::SpawnChild(RuntimeEntry &entry, const PendingChildEvent &pending, const Matrix4x4f &root_to_world)
+    {
+        const VfxAsset *source_asset = entry._asset_snapshot.get();
+        u64 source_seed = entry._effective_seed;
+        u32 depth = 1u;
+        Guid root_source_emitter = Guid::EmptyGuid();
+        if (pending._source_serial != 0u)
+        {
+            const auto source = std::find_if(entry._children.begin(), entry._children.end(),
+                    [&](const auto &child) { return child._serial == pending._source_serial; });
+            if (source == entry._children.end())
+            {
+                DropEvent(entry, "event_source_retired");
+                return false;
+            }
+            source_asset = source->_asset_snapshot.get();
+            source_seed = source->_seed;
+            depth = source->_depth + 1u;
+            root_source_emitter = source->_root_source_emitter_id;
+        }
+        if (pending._event._binding_index >= source_asset->GetDescription()._events.size())
+        {
+            DropEvent(entry, "event_binding_missing");
+            return false;
+        }
+        const auto &binding = source_asset->GetDescription()._events[pending._event._binding_index];
+        if (depth > kMaxChildDepth || entry._children.size() >= kMaxChildInstances)
+        {
+            DropEvent(entry, depth > kMaxChildDepth ? "child_depth_budget_exceeded" : "child_instance_budget_exceeded");
+            return false;
+        }
+        // Check pinned ancestry again at the dispatch boundary; no new Registry revision may enter this playback.
+        u64 ancestor_serial = pending._source_serial;
+        if (binding._child_asset_guid == entry._asset_guid)
+        {
+            DropEvent(entry, "child_cycle_detected");
+            return false;
+        }
+        while (ancestor_serial != 0u)
+        {
+            const auto ancestor = std::find_if(entry._children.begin(), entry._children.end(),
+                    [&](const auto &child) { return child._serial == ancestor_serial; });
+            if (ancestor == entry._children.end())
+                break;
+            if (ancestor->_asset_guid == binding._child_asset_guid)
+            {
+                DropEvent(entry, "child_cycle_detected");
+                return false;
+            }
+            ancestor_serial = ancestor->_parent_serial;
+        }
+        const auto pinned = std::find_if(entry._child_assets.begin(), entry._child_assets.end(),
+                [&](const auto &asset) { return asset._guid == binding._child_asset_guid; });
+        if (pinned == entry._child_assets.end())
+        {
+            DropEvent(entry, "child_asset_not_pinned");
+            return false;
+        }
+        const u32 capacity = DescriptionCapacity(*pinned->_snapshot);
+        const u32 trail_capacity = DescriptionTrailCapacity(*pinned->_snapshot);
+        if (capacity > _reserved_particle_budget - std::min(_reserved_particle_budget, _reserved_particle_count) ||
+            trail_capacity > _reserved_trail_point_budget - std::min(_reserved_trail_point_budget, _reserved_trail_point_count))
+        {
+            DropEvent(entry, "child_reserve_budget_exceeded");
+            return false;
+        }
+        auto description = MakeRef<VfxEffectDesc>(pinned->_snapshot->GetDescription());
+        u64 binding_hash = 1469598103934665603ull;
+        for (const char byte: binding._id.ToString())
+            binding_hash = (binding_hash ^ static_cast<u8>(byte)) * 1099511628211ull;
+        const u64 seed = MixChildSeed(source_seed ^ MixChildSeed(description->_seed) ^ MixChildSeed(binding_hash) ^
+                                     MixChildSeed(pending._event._serial) ^ MixChildSeed(pending._event._particle_serial));
+        description->_seed = seed;
+        auto instance = MakeScope<VfxInstance>(std::static_pointer_cast<const VfxEffectDesc>(description), entry._composition_config);
+        Matrix4x4f matrix = Matrix4x4f::Identity();
+        const Vector3f position = pending._sample_root_origin ? Vector3f(root_to_world[3][0], root_to_world[3][1], root_to_world[3][2]) :
+                                                               pending._event._position;
+        matrix[3][0] = position.x;
+        matrix[3][1] = position.y;
+        matrix[3][2] = position.z;
+        if (!instance->IsValid() || !instance->Play() || !instance->Advance(0.0f, matrix))
+        {
+            DropEvent(entry, "child_initialization_failed");
+            return false;
+        }
+        ChildInstance child;
+        child._asset_snapshot = pinned->_snapshot;
+        child._instance = std::move(instance);
+        child._emitter_to_world = matrix;
+        child._asset_guid = binding._child_asset_guid;
+        child._source_event_id = binding._id;
+        child._source_emitter_id = binding._source_emitter_id;
+        child._root_source_emitter_id = pending._source_serial == 0u ? binding._source_emitter_id : root_source_emitter;
+        child._serial = entry._next_child_serial++;
+        child._parent_serial = pending._source_serial;
+        child._seed = seed;
+        child._depth = depth;
+        child._reserved_capacity = capacity;
+        child._reserved_trail_capacity = trail_capacity;
+        _reserved_particle_count += capacity;
+        _reserved_trail_point_count += trail_capacity;
+        entry._children.push_back(std::move(child));
+        ++entry._children_spawned;
+        CollectEvents(entry, *entry._children.back()._instance, entry._children.back()._serial, entry._composition_tick + 2u);
+        return true;
+    }
+
+    void VfxSystem::RetireChildren(RuntimeEntry &entry)
+    {
+        bool retired = true;
+        while (retired)
+        {
+            retired = false;
+            for (auto child = entry._children.begin(); child != entry._children.end();)
+            {
+                const u64 serial = child->_serial;
+                const bool has_descendant = std::any_of(entry._children.begin(), entry._children.end(),
+                        [&](const auto &other) { return other._parent_serial == serial; });
+                const auto sourced = [&](const auto &event) { return event._source_serial == serial; };
+                const bool pending = std::any_of(entry._pending_events.begin(), entry._pending_events.end(), sourced) ||
+                                     std::any_of(entry._next_events.begin(), entry._next_events.end(), sourced);
+                if (child->_instance->State() != EVfxInstanceState::kFinished || has_descendant || pending)
+                {
+                    ++child;
+                    continue;
+                }
+                AddDiagnostics(entry._retired_diagnostics, child->_instance->Diagnostics(), false);
+                _reserved_particle_count -= std::min(_reserved_particle_count, child->_reserved_capacity);
+                _reserved_trail_point_count -= std::min(_reserved_trail_point_count, child->_reserved_trail_capacity);
+                child = entry._children.erase(child);
+                ++entry._children_retired;
+                retired = true;
+            }
+        }
+    }
+
+    void VfxSystem::RefreshCompositionState(RuntimeEntry &entry)
+    {
+        if (!entry._composite || entry._composition_state == EVfxInstanceState::kPaused ||
+            entry._composition_state == EVfxInstanceState::kStopped || (!entry._composition_initialized && entry._dispatch_enabled))
+            return;
+        const auto root_state = entry._instance->State();
+        if (root_state == EVfxInstanceState::kFinished && entry._children.empty() && entry._pending_events.empty() && entry._next_events.empty())
+            entry._composition_state = EVfxInstanceState::kFinished;
+        else
+            entry._composition_state = root_state == EVfxInstanceState::kPlaying ? EVfxInstanceState::kPlaying : EVfxInstanceState::kDraining;
+        entry._composition_peak_alive = std::max(entry._composition_peak_alive, CompositionDiagnostics(entry)._alive);
+    }
+
+    bool VfxSystem::AdvanceEntryFixedStep(RuntimeEntry &entry, const Matrix4x4f &emitter_to_world)
+    {
+        entry._step_event_count = 0u;
+        const u64 tick = entry._composition_tick + 1u;
+        // Move due requests out before initializing children. New zero-time events go only into the NEXT queue.
+        std::sort(entry._pending_events.begin(), entry._pending_events.end(), [](const auto &left, const auto &right)
+        {
+            if (left._due_tick != right._due_tick)
+                return left._due_tick < right._due_tick;
+            if (left._source_serial != right._source_serial)
+                return left._source_serial < right._source_serial;
+            if (left._event._time != right._event._time)
+                return left._event._time < right._event._time;
+            if (left._event._emitter_index != right._event._emitter_index)
+                return left._event._emitter_index < right._event._emitter_index;
+            if (left._event._particle_serial != right._event._particle_serial)
+                return left._event._particle_serial < right._event._particle_serial;
+            if (left._event._trigger != right._event._trigger)
+                return left._event._trigger < right._event._trigger;
+            if (left._event._binding_index != right._event._binding_index)
+                return left._event._binding_index < right._event._binding_index;
+            return left._event._serial < right._event._serial;
+        });
+        entry._dispatch_events.clear();
+        entry._dispatch_events.swap(entry._pending_events);
+        u32 dispatched = 0u;
+        for (const auto &event: entry._dispatch_events)
+        {
+            if (event._due_tick <= tick)
+            {
+                if (entry._dispatch_enabled)
+                {
+                    if (dispatched++ >= kMaxEventsPerStep)
+                        DropEvent(entry, "event_step_budget_exceeded");
+                    else
+                        SpawnChild(entry, event, emitter_to_world);
+                }
+            }
+            else
+                entry._pending_events.push_back(event);
+        }
+        if (!entry._instance->Advance(entry._composition_config._fixed_step, emitter_to_world))
+            return false;
+        CollectEvents(entry, *entry._instance, 0u, tick + 1u);
+        for (auto &child: entry._children)
+        {
+            if (!child._instance->Advance(entry._composition_config._fixed_step, child._emitter_to_world))
+                return false;
+            CollectEvents(entry, *child._instance, child._serial, tick + 1u);
+        }
+        entry._composition_tick = tick;
+        entry._composition_time = static_cast<f64>(tick) * entry._composition_config._fixed_step;
+        std::sort(entry._next_events.begin(), entry._next_events.end(), [](const auto &left, const auto &right)
+        {
+            if (left._source_serial != right._source_serial)
+                return left._source_serial < right._source_serial;
+            if (left._event._time != right._event._time)
+                return left._event._time < right._event._time;
+            if (left._event._emitter_index != right._event._emitter_index)
+                return left._event._emitter_index < right._event._emitter_index;
+            if (left._event._particle_serial != right._event._particle_serial)
+                return left._event._particle_serial < right._event._particle_serial;
+            if (left._event._trigger != right._event._trigger)
+                return left._event._trigger < right._event._trigger;
+            if (left._event._binding_index != right._event._binding_index)
+                return left._event._binding_index < right._event._binding_index;
+            return left._event._serial < right._event._serial;
+        });
+        entry._pending_events.insert(entry._pending_events.end(), entry._next_events.begin(), entry._next_events.end());
+        entry._next_events.clear();
+        entry._dispatch_events.clear();
+        RetireChildren(entry);
+        RefreshCompositionState(entry);
+        return true;
+    }
+
+    bool VfxSystem::AdvanceEntry(RuntimeEntry &entry, f32 delta_time, const Matrix4x4f &emitter_to_world)
+    {
+        if (!entry._composite)
+            return entry._instance->Advance(delta_time, emitter_to_world);
+        // Active boundaries share the simulator input validation; pre-initial Pause performs no simulator work.
+        if (!std::isfinite(delta_time) || delta_time < 0.0f)
+            return entry._instance->Advance(delta_time, emitter_to_world);
+        // An empty root's core state is Finished before its initial boundary. Whole-owner Pause must defer that boundary too.
+        if (!entry._composition_initialized && entry._composition_state == EVfxInstanceState::kPaused)
+            return true;
+        if (!entry._instance->Advance(0.0f, emitter_to_world))
+            return false;
+        if (!entry._composition_initialized && entry._composition_state == EVfxInstanceState::kPlaying)
+        {
+            entry._composition_initialized = true;
+            entry._step_event_count = 0u;
+            CollectEvents(entry, *entry._instance, 0u, entry._composition_tick + 1u);
+            entry._pending_events.insert(entry._pending_events.end(), entry._next_events.begin(), entry._next_events.end());
+            entry._next_events.clear();
+        }
+        RefreshCompositionState(entry);
+        if (!IsActiveState(entry._composition_state) || entry._composition_state == EVfxInstanceState::kPaused || delta_time == 0.0f)
+            return true;
+        const auto &config = entry._composition_config;
+        const f64 accepted = std::min<f64>(delta_time, config._max_frame_delta);
+        entry._composition_dropped_time += delta_time - accepted;
+        entry._composition_accumulator += accepted;
+        u32 steps = 0u;
+        while (entry._composition_accumulator + 1e-12 >= config._fixed_step && steps < config._max_steps_per_advance)
+        {
+            if (!AdvanceEntryFixedStep(entry, emitter_to_world))
+                return false;
+            entry._composition_accumulator -= config._fixed_step;
+            ++steps;
+            if (entry._composition_state == EVfxInstanceState::kFinished)
+                break;
+        }
+        if (entry._composition_accumulator >= config._fixed_step)
+        {
+            const u64 dropped_steps = static_cast<u64>(entry._composition_accumulator / config._fixed_step);
+            const f64 dropped = dropped_steps * static_cast<f64>(config._fixed_step);
+            entry._composition_accumulator -= dropped;
+            entry._composition_dropped_steps += dropped_steps;
+            entry._composition_dropped_time += dropped;
+        }
+        RefreshCompositionState(entry);
+        return true;
+    }
+
+    bool VfxSystem::ControlComposition(RuntimeEntry &entry, EVfxPlaybackAction action, ResourceMgr *resources, String &error)
+    {
+        const auto state = entry._composition_state;
+        if (action == EVfxPlaybackAction::kPlay)
+        {
+            if (state == EVfxInstanceState::kPaused)
+                action = EVfxPlaybackAction::kResume;
+            else if (state == EVfxInstanceState::kPlaying || state == EVfxInstanceState::kDraining)
+            {
+                error.clear();
+                return true;
+            }
+        }
+        if (action == EVfxPlaybackAction::kPlay || action == EVfxPlaybackAction::kRestart)
+        {
+            const bool restart = action == EVfxPlaybackAction::kRestart || state == EVfxInstanceState::kFinished;
+            if (!entry._preview_pinned && (restart || state == EVfxInstanceState::kStopped) &&
+                (!resources || !PinChildAssets(entry, *resources, error)))
+                return false;
+            if (restart || state == EVfxInstanceState::kStopped)
+                ResetComposition(entry);
+            if (!(restart ? entry._instance->Restart() : entry._instance->Play()))
+            {
+                error = kInvalidTransition;
+                return false;
+            }
+            for (auto &child: entry._children)
+                if (child._instance->State() == EVfxInstanceState::kPaused)
+                    child._instance->Resume();
+            entry._composition_state = EVfxInstanceState::kPlaying;
+            entry._manual_play = true;
+            entry._awake_started = true;
+            entry._auto_destroy_queued = false;
+            error.clear();
+            return true;
+        }
+        if (action == EVfxPlaybackAction::kStopAndClear)
+        {
+            entry._instance->StopAndClear();
+            ResetComposition(entry);
+            entry._render_snapshot.reset();
+            entry._dispatch_enabled = false;
+            entry._manual_play = false;
+            error.clear();
+            return true;
+        }
+        if (!IsActiveState(state))
+        {
+            error = kInvalidTransition;
+            return false;
+        }
+        if (action == EVfxPlaybackAction::kPause)
+        {
+            if (state == EVfxInstanceState::kPaused)
+            {
+                error = kInvalidTransition;
+                return false;
+            }
+            entry._composition_resume_state = state;
+            if (IsActiveState(entry._instance->State()))
+                entry._instance->Pause();
+            for (auto &child: entry._children)
+                if (IsActiveState(child._instance->State()))
+                    child._instance->Pause();
+            entry._composition_state = EVfxInstanceState::kPaused;
+        }
+        else if (action == EVfxPlaybackAction::kResume)
+        {
+            if (state != EVfxInstanceState::kPaused)
+            {
+                error = kInvalidTransition;
+                return false;
+            }
+            if (entry._instance->State() == EVfxInstanceState::kPaused)
+                entry._instance->Resume();
+            for (auto &child: entry._children)
+                if (child._instance->State() == EVfxInstanceState::kPaused)
+                    child._instance->Resume();
+            entry._composition_state = entry._composition_resume_state;
+            RefreshCompositionState(entry);
+        }
+        else if (action == EVfxPlaybackAction::kStopEmitting)
+        {
+            entry._dispatch_enabled = false;
+            entry._pending_events.clear();
+            entry._next_events.clear();
+            entry._instance->StopEmitting();
+            for (auto &child: entry._children)
+                child._instance->StopEmitting();
+            entry._manual_play = false;
+            entry._composition_resume_state = EVfxInstanceState::kDraining;
+            if (state != EVfxInstanceState::kPaused)
+                entry._composition_state = EVfxInstanceState::kDraining;
+            RetireChildren(entry);
+            RefreshCompositionState(entry);
+        }
+        else
+        {
+            error = kInvalidTransition;
+            return false;
+        }
+        error.clear();
+        return true;
+    }
+
+    void VfxSystem::BuildEntryRenderSnapshots(RuntimeEntry &entry, Entity entity, bool visible, ResourceMgr &resources)
+    {
+        const auto build = [&](VfxInstance &instance, const VfxAsset &asset, u64 serial,
+                               const Guid &root_source) -> Ref<const Render::VfxCpuRenderSnapshot>
+        {
+            if (!visible || (instance.Diagnostics()._alive == 0u && instance.Diagnostics()._trail_points == 0u))
+                return {};
+            if (serial != 0u && !root_source.IsEmpty() && entry._preview_renderer_filter_enabled && !entry._preview_renderer_filter.empty() &&
+                std::find(entry._preview_renderer_filter.begin(), entry._preview_renderer_filter.end(), root_source) == entry._preview_renderer_filter.end())
+                return {};
+            auto snapshot = Render::BuildVfxRenderSnapshot(instance, asset.GetDescription(), entity);
+            if (!snapshot)
+                return {};
+            snapshot->_instance_serial = serial;
+            if (entry._composite)
+                for (auto &packet: snapshot->_emitters)
+                    packet._tick = entry._composition_tick;
+            ResolveRendererResources(entry, *snapshot, asset.GetDescription(), resources);
+            if (entry._preview_renderer_filter_enabled && !entry._preview_renderer_filter.empty() && serial == 0u)
+            {
+                std::erase_if(snapshot->_emitters, [&](const auto &packet)
+                {
+                    return std::find(entry._preview_renderer_filter.begin(), entry._preview_renderer_filter.end(), packet._emitter_id) ==
+                           entry._preview_renderer_filter.end();
+                });
+            }
+            return snapshot;
+        };
+        entry._render_snapshot = build(*entry._instance, *entry._asset_snapshot, 0u, Guid::EmptyGuid());
+        for (auto &child: entry._children)
+            child._render_snapshot = build(*child._instance, *child._asset_snapshot, child._serial, child._root_source_emitter_id);
     }
 
     void VfxSystem::Reconcile(Register &registry, ResourceMgr &resources, f32 delta_time)
@@ -279,6 +983,17 @@ namespace Ailu::ECS
             observed_entities.insert(entity);
             RuntimeEntry *existing = nullptr;
             if (const auto found = _runtime_entries.find(entity); found != _runtime_entries.end()) existing = &found->second;
+            if (_scene && _scene->IsEntityPendingDelete(entity))
+            {
+                if (existing)
+                {
+                    ReleaseEntry(*existing);
+                    existing->_manual_play = false;
+                    existing->_error_code = kStaleEntity;
+                    existing->_error_message = "VFX owner is pending Scene destruction";
+                }
+                continue;
+            }
             const bool entity_enabled = _scene != nullptr ? _scene->IsEntityEnabled(entity) : registry.IsEntityEnabled(entity);
             const bool component_enabled = registry.IsComponentEnabled<VfxComponent>(entity);
             const bool transform_enabled = registry.IsComponentEnabled<TransformComponent>(entity);
@@ -312,12 +1027,21 @@ namespace Ailu::ECS
                 entry._error_code = kInvalidSpeed;
                 entry._error_message = "VFX playback speed must be finite and in [0,64]";
                 entry._render_snapshot.reset();
+                for (auto &child: entry._children)
+                    child._render_snapshot.reset();
                 continue;
             }
             if (!entry._preview_pinned && !ResolveAsset(entry, component, resources)) continue;
             if (start_on_awake)
             {
-                if (entry._instance != nullptr && entry._instance->Play()) entry._awake_started = true;
+                String start_error;
+                const bool started = entry._instance && (entry._composite ?
+                        ControlComposition(entry, EVfxPlaybackAction::kPlay, &resources, start_error) : entry._instance->Play());
+                if (started)
+                {
+                    entry._awake_started = true;
+                    entry._manual_play = false;
+                }
                 else
                 {
                     entry._error_code = kInstanceUnavailable;
@@ -325,46 +1049,42 @@ namespace Ailu::ECS
                 }
             }
             if (entry._instance == nullptr) continue;
-            if (entry._instance->State() == EVfxInstanceState::kStopped)
+            if (entry._composite && !entry._composition_initialized && ComposeState(entry) == EVfxInstanceState::kPlaying)
+            {
+                const auto &initial_matrix = entry._preview_pinned ? entry._preview_emitter_to_world :
+                                             registry.GetComponent<TransformComponent>(entity)->GetWorldMatrix();
+                if (!AdvanceEntry(entry, 0.0f, initial_matrix))
+                {
+                    entry._error_code = entry._instance->Diagnostics()._last_error_code;
+                    entry._error_message = "VFX composition initial boundary failed";
+                    continue;
+                }
+            }
+            if (ComposeState(entry) == EVfxInstanceState::kStopped)
             {
                 entry._render_snapshot.reset();
                 continue;
             }
-            if (entry._instance->State() == EVfxInstanceState::kFinished)
+            if (ComposeState(entry) == EVfxInstanceState::kFinished)
             {
                 entry._render_snapshot.reset();
                 QueueAutoDestroy(entity, entry, component._auto_destroy);
                 continue;
             }
-            if (!IsActiveState(entry._instance->State())) continue;
+            if (!IsActiveState(ComposeState(entry)))
+                continue;
 
             const TransformComponent *transform = registry.GetComponent<TransformComponent>(entity);
-            if (!entry._instance->Advance(delta_time * entry._playback_speed, transform->GetWorldMatrix()))
+            // PrepareForRender's zero-delta Scene pass must preserve the latest preview motion transform for local-space outputs.
+            const auto &emitter_to_world = entry._preview_pinned ? entry._preview_emitter_to_world : transform->GetWorldMatrix();
+            if (!AdvanceEntry(entry, delta_time * entry._playback_speed, emitter_to_world))
             {
                 entry._error_code = entry._instance->Diagnostics()._last_error_code;
                 entry._error_message = "VFX simulation rejected scene delta or transform";
             }
-            if (component._visible && entry._instance->Diagnostics()._alive != 0u)
-            {
-                Ref<Render::VfxCpuRenderSnapshot> render_snapshot =
-                        Render::BuildVfxRenderSnapshot(*entry._instance, entry._asset_snapshot->GetDescription(), entity);
-                if (render_snapshot != nullptr)
-                    ResolveRendererResources(entry, *render_snapshot, entry._asset_snapshot->GetDescription(), resources);
-                if (render_snapshot != nullptr && entry._preview_renderer_filter_enabled && !entry._preview_renderer_filter.empty())
-                {
-                    Vector<Render::VfxCpuEmitterPacket> visible_emitters;
-                    for (Render::VfxCpuEmitterPacket &packet: render_snapshot->_emitters)
-                        if (std::find(entry._preview_renderer_filter.begin(), entry._preview_renderer_filter.end(), packet._emitter_id) !=
-                            entry._preview_renderer_filter.end())
-                            visible_emitters.push_back(std::move(packet));
-                    render_snapshot->_emitters = std::move(visible_emitters);
-                }
-                entry._render_snapshot = std::move(render_snapshot);
-            }
-            else
-                entry._render_snapshot.reset();
-
-            if (entry._instance->State() == EVfxInstanceState::kFinished) QueueAutoDestroy(entity, entry, component._auto_destroy);
+            BuildEntryRenderSnapshots(entry, entity, component._visible, resources);
+            if (ComposeState(entry) == EVfxInstanceState::kFinished)
+                QueueAutoDestroy(entity, entry, component._auto_destroy);
         }
 
         for (auto iterator = _runtime_entries.begin(); iterator != _runtime_entries.end();)
@@ -394,12 +1114,38 @@ namespace Ailu::ECS
         {
             const auto emitter = std::find_if(description._emitters.begin(), description._emitters.end(),
                                               [&packet](const VfxEmitterDesc &value) { return value._id == packet._emitter_id; });
-            if (emitter == description._emitters.end() || packet._particles.empty()) continue;
+            if (emitter == description._emitters.end())
+                continue;
+            const bool has_trail = std::any_of(packet._trail_points.begin(), packet._trail_points.end(), [](const auto &points) { return !points.empty(); });
+            if (packet._particles.empty() && !has_trail)
+                continue;
             packet._material_snapshots.resize(packet._renderers.size());
             packet._texture_snapshots.resize(packet._renderers.size());
+            packet._mesh_snapshots.resize(packet._renderers.size());
             for (size_t renderer_index = 0u; renderer_index < packet._renderers.size() && renderer_index < emitter->_renderers.size(); ++renderer_index)
             {
                 const VfxRendererDesc &renderer = emitter->_renderers[renderer_index];
+                if (renderer._type == EVfxRendererType::kMesh && !renderer._mesh_guid.IsEmpty())
+                {
+                    auto asset = resources.Database().Find(renderer._mesh_guid);
+                    if (!asset && !entry._failed_renderer_resource_loads.contains(renderer._mesh_guid))
+                        (void) resources.LoadSnapshot<Render::Mesh>(renderer._mesh_guid);
+                    asset = resources.Database().Find(renderer._mesh_guid);
+                    if (asset && asset->_type == Render::Mesh::StaticType())
+                    {
+                        const auto handle = resources.GetAssetHandle<Render::Mesh>(renderer._mesh_guid);
+                        auto mesh = handle.Resolve();
+                        if (mesh == nullptr)
+                            mesh = resources.LoadSnapshot<Render::Mesh>(renderer._mesh_guid);
+                        if (mesh == nullptr)
+                            entry._failed_renderer_resource_loads.insert(renderer._mesh_guid);
+                        else
+                            entry._failed_renderer_resource_loads.erase(renderer._mesh_guid);
+                        packet._mesh_snapshots[renderer_index] = std::move(mesh);
+                    }
+                    else if (!asset)
+                        entry._failed_renderer_resource_loads.insert(renderer._mesh_guid);
+                }
                 if (!renderer._material_guid.IsEmpty())
                 {
                     auto asset = resources.Database().Find(renderer._material_guid);
@@ -467,7 +1213,11 @@ namespace Ailu::ECS
         for (auto &[entity, entry]: _runtime_entries)
         {
             (void) entity;
-            if (entry._render_snapshot != nullptr) snapshots->push_back(entry._render_snapshot);
+            if (entry._render_snapshot != nullptr)
+                snapshots->push_back(entry._render_snapshot);
+            for (const auto &child: entry._children)
+                if (child._render_snapshot != nullptr)
+                    snapshots->push_back(child._render_snapshot);
         }
         std::shared_ptr<const VfxRenderSnapshotList> immutable_snapshots = std::move(snapshots);
         std::atomic_store_explicit(&_published_render_snapshots, std::move(immutable_snapshots), std::memory_order_release);
@@ -551,6 +1301,18 @@ namespace Ailu::ECS
                 error = entry->_error_code;
                 return false;
             }
+            if (entry->_composite)
+            {
+                const auto previous = ComposeState(*entry);
+                if (!ControlComposition(*entry, action, resources, error))
+                    return false;
+                if (action == EVfxPlaybackAction::kRestart || previous == EVfxInstanceState::kStopped || previous == EVfxInstanceState::kFinished)
+                {
+                    entry->_render_snapshot.reset();
+                    PublishRenderSnapshots();
+                }
+                return true;
+            }
             const EVfxInstanceState previous_state = entry->_instance->State();
             const bool clear_output = action == EVfxPlaybackAction::kRestart || previous_state == EVfxInstanceState::kStopped ||
                                       previous_state == EVfxInstanceState::kFinished;
@@ -575,6 +1337,13 @@ namespace Ailu::ECS
         {
             error = kInvalidTransition;
             return false;
+        }
+        if (entry->_composite)
+        {
+            const bool result = ControlComposition(*entry, action, resources, error);
+            if (result && action == EVfxPlaybackAction::kStopAndClear)
+                PublishRenderSnapshots();
+            return result;
         }
         bool result = false;
         switch (action)
@@ -604,6 +1373,121 @@ namespace Ailu::ECS
             return false;
         }
         if (action == EVfxPlaybackAction::kStopAndClear) PublishRenderSnapshots();
+        return true;
+    }
+
+    VfxSystem::RuntimeEntry *VfxSystem::ResolveParameterTarget(Register &registry, Entity entity, String &error)
+    {
+        error.clear();
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            error = kWrongThread;
+            return nullptr;
+        }
+        if (_scene != nullptr && &_scene->GetRegister() != &registry)
+        {
+            error = kSceneMismatch;
+            return nullptr;
+        }
+        if (!registry.IsAlive(entity) || (_scene != nullptr && _scene->IsEntityPendingDelete(entity)))
+        {
+            error = kStaleEntity;
+            return nullptr;
+        }
+        auto *component = registry.GetComponent<VfxComponent>(entity);
+        if (component == nullptr)
+        {
+            error = kComponentMissing;
+            return nullptr;
+        }
+        if (!registry.IsEntityEnabled(entity))
+        {
+            error = kEntityDisabled;
+            return nullptr;
+        }
+        if (!registry.IsComponentEnabled<VfxComponent>(entity))
+        {
+            error = kComponentDisabled;
+            return nullptr;
+        }
+        if (!registry.IsComponentEnabled<TransformComponent>(entity) || registry.GetComponent<TransformComponent>(entity) == nullptr)
+        {
+            error = kTransformMissing;
+            return nullptr;
+        }
+        auto found = _runtime_entries.find(entity);
+        const bool created_entry = found == _runtime_entries.end();
+        ResourceMgr *resources = ResourceMgr::TryGet();
+        if (resources == nullptr && (created_entry || !found->second._preview_pinned))
+        {
+            error = kAssetMissing;
+            return nullptr;
+        }
+        auto &entry = created_entry ? GetOrCreateEntry(entity) : found->second;
+        if (created_entry)
+        {
+            entry._playback_speed = component->_playback_speed;
+            entry._authored_playback_speed = component->_playback_speed;
+        }
+        if (!entry._preview_pinned && !ResolveAsset(entry, *component, *resources))
+        {
+            error = entry._error_code;
+            return nullptr;
+        }
+        if (entry._instance == nullptr)
+        {
+            error = kInstanceUnavailable;
+            return nullptr;
+        }
+        return &entry;
+    }
+
+    bool VfxSystem::SetParameter(Register &registry, Entity entity, Guid parameter_id, const VfxParameterValue &value, String &error)
+    {
+        auto *entry = ResolveParameterTarget(registry, entity, error);
+        return entry != nullptr && entry->_instance->SetParameter(parameter_id, value, error);
+    }
+
+    bool VfxSystem::ClearParameter(Register &registry, Entity entity, Guid parameter_id, String &error)
+    {
+        auto *entry = ResolveParameterTarget(registry, entity, error);
+        return entry != nullptr && entry->_instance->ClearParameter(parameter_id, error);
+    }
+
+    bool VfxSystem::Trigger(Register &registry, Entity entity, Guid event_id, String &error)
+    {
+        RuntimeEntry *entry = ResolveParameterTarget(registry, entity, error);
+        if (!entry)
+            return false;
+        const auto &events = entry->_asset_snapshot->GetDescription()._events;
+        const auto binding = std::find_if(events.begin(), events.end(), [&](const auto &event) { return event._id == event_id; });
+        if (binding == events.end() || binding->_trigger != EVfxEventTrigger::kGameplay)
+        {
+            error = binding == events.end() ? "event_not_found" : "event_not_gameplay";
+            return false;
+        }
+        if (!entry->_dispatch_enabled || !IsActiveState(ComposeState(*entry)))
+        {
+            error = "event_dispatch_stopped";
+            return false;
+        }
+        ++entry->_gameplay_requests;
+        const u64 serial = entry->_trigger_serial++;
+        if (entry->_pending_events.size() + entry->_next_events.size() >= kMaxPendingEvents)
+        {
+            DropEvent(*entry, "event_pending_budget_exceeded");
+            error = "event_pending_budget_exceeded";
+            return false;
+        }
+        VfxSimulationEvent event;
+        event._binding_index = static_cast<u32>(binding - events.begin());
+        event._emitter_index = std::numeric_limits<u32>::max();
+        event._trigger = EVfxEventTrigger::kGameplay;
+        event._time = entry->_composition_time;
+        event._serial = serial;
+        entry->_pending_events.push_back({event, 0u, entry->_composition_tick + 1u, true});
+        ++entry->_gameplay_generated;
+        error.clear();
         return true;
     }
 
@@ -729,9 +1613,28 @@ namespace Ailu::ECS
             // These revisions and counters describe the bound instance, including before the next owner tick applies a new component GUID.
             out_snapshot._asset_guid = entry._asset_guid;
             out_snapshot._available = entry._instance->IsValid();
-            out_snapshot._state = entry._instance->State();
-            out_snapshot._simulation_time = entry._instance->SimulationTime();
-            out_snapshot._diagnostics = entry._instance->Diagnostics();
+            out_snapshot._root_state = entry._instance->State();
+            out_snapshot._root_simulation_time = entry._instance->SimulationTime();
+            out_snapshot._root_diagnostics = entry._instance->Diagnostics();
+            out_snapshot._state = ComposeState(entry);
+            out_snapshot._simulation_time = entry._composite ? entry._composition_time : entry._instance->SimulationTime();
+            out_snapshot._diagnostics = CompositionDiagnostics(entry);
+            out_snapshot._composition_tick = out_snapshot._diagnostics._tick;
+            out_snapshot._composition_time = out_snapshot._simulation_time;
+            out_snapshot._pending_events = static_cast<u32>(entry._pending_events.size() + entry._next_events.size());
+            out_snapshot._children_spawned = entry._children_spawned;
+            out_snapshot._children_retired = entry._children_retired;
+            out_snapshot._dropped_events = out_snapshot._diagnostics._dropped_events;
+            out_snapshot._last_event_error_code = out_snapshot._diagnostics._last_event_error_code;
+            out_snapshot._dispatch_enabled = entry._composite && entry._dispatch_enabled;
+            for (const auto &child: entry._children)
+            {
+                out_snapshot._children.push_back({child._serial, child._parent_serial, child._depth, child._asset_guid,
+                        child._source_event_id, child._source_emitter_id, child._root_source_emitter_id,
+                        child._instance->State(), child._instance->SimulationTime(),
+                        child._instance->Diagnostics()});
+            }
+            entry._instance->CopyParameterValues(out_snapshot._parameters);
             Vector<VfxEmitterDiagnostics> emitter_diagnostics;
             entry._instance->CopyEmitterDiagnostics(emitter_diagnostics);
             out_snapshot._emitters.reserve(emitter_diagnostics.size());
@@ -745,12 +1648,27 @@ namespace Ailu::ECS
     }
 
     bool VfxSystem::Sample(const Register &registry, Entity entity, Guid emitter_id, u32 max_samples,
-                           Vector<VfxParticleSample> &out_samples, String &error, bool world_space) const
+                           Vector<VfxParticleSample> &out_samples, String &error, bool world_space, u64 instance_serial) const
     {
         out_samples.clear();
         if (max_samples == 0u || max_samples > 256u)
         {
             error = "sample_limit_out_of_range";
+            return false;
+        }
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            error = kWrongThread;
+            return false;
+        }
+        if (_scene && &_scene->GetRegister() != &registry)
+        {
+            error = kSceneMismatch;
+            return false;
+        }
+        if (!registry.IsAlive(entity) || (_scene && _scene->IsEntityPendingDelete(entity)))
+        {
+            error = kStaleEntity;
             return false;
         }
         const auto found = _runtime_entries.find(entity);
@@ -759,9 +1677,22 @@ namespace Ailu::ECS
             error = "vfx_instance_unavailable";
             return false;
         }
+        const VfxInstance *instance = found->second._instance.get();
+        Ref<const VfxAsset> asset = found->second._asset_snapshot;
+        if (instance_serial != 0u)
+        {
+            const auto child = std::find_if(found->second._children.begin(), found->second._children.end(),
+                    [&](const auto &value) { return value._serial == instance_serial; });
+            if (child == found->second._children.end())
+            {
+                error = "child_instance_not_found";
+                return false;
+            }
+            instance = child->_instance.get();
+            asset = child->_asset_snapshot;
+        }
         if (!emitter_id.IsEmpty())
         {
-            const Ref<const VfxAsset> &asset = found->second._asset_snapshot;
             if (!asset || std::none_of(asset->GetDescription()._emitters.begin(), asset->GetDescription()._emitters.end(),
                                                 [&](const VfxEmitterDesc &emitter) { return emitter._id == emitter_id; }))
             {
@@ -769,7 +1700,7 @@ namespace Ailu::ECS
                 return false;
             }
         }
-        if (!found->second._instance->CopySamples(out_samples, max_samples, emitter_id, world_space))
+        if (!instance->CopySamples(out_samples, max_samples, emitter_id, world_space))
         {
             error = "sample_failed";
             return false;
@@ -779,9 +1710,24 @@ namespace Ailu::ECS
     }
 
     bool VfxSystem::Observe(const Register &registry, Entity entity, Guid emitter_id, VfxParticleObservation &out_observation, String &error,
-                            bool world_space) const
+                            bool world_space, u64 instance_serial) const
     {
         out_observation = {};
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+        {
+            error = kWrongThread;
+            return false;
+        }
+        if (_scene && &_scene->GetRegister() != &registry)
+        {
+            error = kSceneMismatch;
+            return false;
+        }
+        if (!registry.IsAlive(entity) || (_scene && _scene->IsEntityPendingDelete(entity)))
+        {
+            error = kStaleEntity;
+            return false;
+        }
         const auto found = _runtime_entries.find(entity);
         if (!registry.IsAlive(entity) || found == _runtime_entries.end() || found->second._instance == nullptr ||
             !found->second._instance->IsValid())
@@ -789,9 +1735,22 @@ namespace Ailu::ECS
             error = kInstanceUnavailable;
             return false;
         }
+        const VfxInstance *instance = found->second._instance.get();
+        Ref<const VfxAsset> asset = found->second._asset_snapshot;
+        if (instance_serial != 0u)
+        {
+            const auto child = std::find_if(found->second._children.begin(), found->second._children.end(),
+                    [&](const auto &value) { return value._serial == instance_serial; });
+            if (child == found->second._children.end())
+            {
+                error = "child_instance_not_found";
+                return false;
+            }
+            instance = child->_instance.get();
+            asset = child->_asset_snapshot;
+        }
         if (!emitter_id.IsEmpty())
         {
-            const Ref<const VfxAsset> &asset = found->second._asset_snapshot;
             if (!asset || std::none_of(asset->GetDescription()._emitters.begin(), asset->GetDescription()._emitters.end(),
                                                 [&](const VfxEmitterDesc &emitter) { return emitter._id == emitter_id; }))
             {
@@ -799,7 +1758,7 @@ namespace Ailu::ECS
                 return false;
             }
         }
-        found->second._instance->Observe(out_observation, emitter_id, world_space);
+        instance->Observe(out_observation, emitter_id, world_space);
         error.clear();
         return true;
     }
@@ -815,6 +1774,12 @@ namespace Ailu::ECS
         }
         RuntimeEntry &entry = GetOrCreateEntry(entity);
         ReleaseEntry(entry);
+        const u32 trail_capacity = DescriptionTrailCapacity(*asset);
+        if (trail_capacity > _reserved_trail_point_budget - std::min(_reserved_trail_point_budget, _reserved_trail_point_count))
+        {
+            error = kBudgetExceeded;
+            return false;
+        }
         const u32 capacity = DescriptionCapacity(*asset);
         if (capacity > _reserved_particle_budget - std::min(_reserved_particle_budget, _reserved_particle_count))
         {
@@ -828,6 +1793,8 @@ namespace Ailu::ECS
         entry._asset_guid = registry.GetComponent<VfxComponent>(entity)->_asset_guid;
         entry._asset_revision = asset_revision;
         entry._snapshot_revision = snapshot_revision;
+        entry._composition_config = config;
+        entry._effective_seed = description->_seed;
         entry._instance = MakeScope<VfxInstance>(std::static_pointer_cast<const VfxEffectDesc>(description), config);
         if (!entry._instance->IsValid())
         {
@@ -835,30 +1802,36 @@ namespace Ailu::ECS
             error = kInstanceUnavailable;
             return false;
         }
+        ResourceMgr *resources = ResourceMgr::TryGet();
+        if (!resources || !PinChildAssets(entry, *resources, error))
+        {
+            ReleaseEntry(entry);
+            if (error.empty())
+                error = kAssetMissing;
+            return false;
+        }
         entry._preview_pinned = true;
         entry._preview_fixed_step = config._fixed_step;
         entry._reserved_capacity = capacity;
         _reserved_particle_count += capacity;
+        entry._reserved_trail_capacity = trail_capacity;
+        _reserved_trail_point_count += trail_capacity;
         const TransformComponent *transform = registry.GetComponent<TransformComponent>(entity);
-        const bool initialized = transform != nullptr && entry._instance->Play() &&
-                                 entry._instance->Advance(0.0f, transform->GetWorldMatrix());
-        const bool paused = initialized && (entry._instance->State() == EVfxInstanceState::kFinished || entry._instance->Pause());
+        bool initialized = transform != nullptr && entry._instance->Play();
+        entry._composition_state = EVfxInstanceState::kPlaying;
+        if (initialized)
+            initialized = AdvanceEntry(entry, 0.0f, transform->GetWorldMatrix());
+        bool paused = initialized;
+        if (initialized && ComposeState(entry) != EVfxInstanceState::kFinished)
+            paused = entry._composite ? ControlComposition(entry, EVfxPlaybackAction::kPause, resources, error) : entry._instance->Pause();
         if (!paused)
         {
             ReleaseEntry(entry);
             error = "preview_initialization_failed";
             return false;
         }
-        Ref<Render::VfxCpuRenderSnapshot> preview_snapshot =
-                Render::BuildVfxRenderSnapshot(*entry._instance, entry._asset_snapshot->GetDescription(), entity);
-        if (preview_snapshot != nullptr)
-        {
-            if (ResourceMgr *resources = ResourceMgr::TryGet())
-            {
-                ResolveRendererResources(entry, *preview_snapshot, entry._asset_snapshot->GetDescription(), *resources);
-            }
-        }
-        entry._render_snapshot = std::move(preview_snapshot);
+        entry._preview_emitter_to_world = transform->GetWorldMatrix();
+        BuildEntryRenderSnapshots(entry, entity, true, *resources);
         PublishRenderSnapshots();
         error.clear();
         return true;
@@ -867,77 +1840,97 @@ namespace Ailu::ECS
     bool VfxSystem::RestartPreview(Register &registry, Entity entity, String &error)
     {
         const auto found = _runtime_entries.find(entity);
-        if (found == _runtime_entries.end() || !found->second._preview_pinned || found->second._instance == nullptr ||
-            !found->second._instance->Restart())
+        ResourceMgr *resources = ResourceMgr::TryGet();
+        if (found == _runtime_entries.end() || !found->second._preview_pinned || found->second._instance == nullptr || !resources)
         {
             error = kInstanceUnavailable;
             return false;
         }
+        auto &entry = found->second;
+        const bool restarted = entry._composite ? ControlComposition(entry, EVfxPlaybackAction::kRestart, resources, error) : entry._instance->Restart();
+        if (!restarted)
+            return false;
         const TransformComponent *transform = registry.GetComponent<TransformComponent>(entity);
-        const bool initialized = transform != nullptr && found->second._instance->Advance(0.0f, transform->GetWorldMatrix());
-        const bool paused = initialized && (found->second._instance->State() == EVfxInstanceState::kFinished ||
-                                             found->second._instance->Pause());
+        const bool initialized = transform != nullptr && AdvanceEntry(entry, 0.0f, transform->GetWorldMatrix());
+        bool paused = initialized;
+        if (initialized && ComposeState(entry) != EVfxInstanceState::kFinished)
+            paused = entry._composite ? ControlComposition(entry, EVfxPlaybackAction::kPause, resources, error) : entry._instance->Pause();
         if (!paused)
         {
             error = "preview_initialization_failed";
             return false;
         }
-        Ref<Render::VfxCpuRenderSnapshot> preview_snapshot = Render::BuildVfxRenderSnapshot(
-                *found->second._instance, found->second._asset_snapshot->GetDescription(), entity);
-        if (preview_snapshot != nullptr)
-        {
-            if (ResourceMgr *resources = ResourceMgr::TryGet())
-            {
-                ResolveRendererResources(found->second, *preview_snapshot, found->second._asset_snapshot->GetDescription(), *resources);
-            }
-        }
-        found->second._render_snapshot = std::move(preview_snapshot);
+        entry._preview_emitter_to_world = transform->GetWorldMatrix();
+        BuildEntryRenderSnapshots(entry, entity, true, *resources);
         PublishRenderSnapshots();
         error.clear();
         return true;
     }
 
-    bool VfxSystem::StepPreview(Entity entity, u32 step_count, u32 max_steps, String &error, const Matrix4x4f &emitter_to_world)
+    bool VfxSystem::StepPreview(Entity entity, u32 step_count, u32 max_steps, String &error,
+                                const Matrix4x4f &emitter_to_world, const Vector3f &emitter_velocity)
     {
         const auto found = _runtime_entries.find(entity);
-        if (found == _runtime_entries.end() || !found->second._preview_pinned || found->second._instance == nullptr ||
-            step_count > max_steps)
+        if (found == _runtime_entries.end() || !found->second._preview_pinned || found->second._instance == nullptr || step_count > max_steps)
         {
             error = step_count > max_steps ? "preview_step_budget_exceeded" : kInstanceUnavailable;
             return false;
         }
-        VfxInstance &instance = *found->second._instance;
-        if (instance.State() == EVfxInstanceState::kFinished)
+        auto &entry = found->second;
+        if (ComposeState(entry) == EVfxInstanceState::kFinished)
         {
             error.clear();
             return true;
         }
-        if (instance.State() == EVfxInstanceState::kStopped)
+        const auto control = [&](EVfxPlaybackAction action)
         {
-            if (!instance.Play())
-            {
-                error = kInvalidTransition;
-                return false;
-            }
+            if (entry._composite)
+                return ControlComposition(entry, action, ResourceMgr::TryGet(), error);
+            if (action == EVfxPlaybackAction::kPlay)
+                return entry._instance->Play();
+            return action == EVfxPlaybackAction::kResume ? entry._instance->Resume() : entry._instance->Pause();
+        };
+        if (ComposeState(entry) == EVfxInstanceState::kStopped && !control(EVfxPlaybackAction::kPlay))
+        {
+            error = kInvalidTransition;
+            return false;
         }
-        const bool restore_paused = instance.State() == EVfxInstanceState::kPaused;
-        if (restore_paused && !instance.Resume())
+        const bool restore_paused = ComposeState(entry) == EVfxInstanceState::kPaused;
+        if (restore_paused && !control(EVfxPlaybackAction::kResume))
         {
             error = kInvalidTransition;
             return false;
         }
         for (u32 index = 0u; index < step_count; ++index)
         {
-            if (!instance.Advance(found->second._preview_fixed_step, emitter_to_world))
+            Matrix4x4f step_transform = emitter_to_world;
+            const f64 time = (entry._composite ? entry._composition_time : entry._instance->SimulationTime()) + entry._preview_fixed_step;
+            for (u32 axis = 0u; axis < 3u; ++axis)
             {
-                error = instance.Diagnostics()._last_error_code;
+                const f64 offset = static_cast<f64>(emitter_velocity[axis]) * time;
+                const f64 translation = static_cast<f64>(emitter_to_world[3][axis]) + offset;
+                if (!std::isfinite(offset) || !std::isfinite(translation) || std::abs(translation) > 1e12)
+                {
+                    if (restore_paused)
+                        control(EVfxPlaybackAction::kPause);
+                    error = "invalid_transform";
+                    return false;
+                }
+                step_transform[3][axis] = static_cast<f32>(translation);
+            }
+            if (!AdvanceEntry(entry, entry._preview_fixed_step, step_transform))
+            {
+                if (restore_paused)
+                    control(EVfxPlaybackAction::kPause);
+                error = entry._instance->Diagnostics()._last_error_code;
                 return false;
             }
+            entry._preview_emitter_to_world = step_transform;
+            if (ComposeState(entry) == EVfxInstanceState::kFinished)
+                break;
         }
-        if (restore_paused)
-        {
-            instance.Pause();
-        }
+        if (restore_paused && ComposeState(entry) != EVfxInstanceState::kFinished)
+            control(EVfxPlaybackAction::kPause);
         error.clear();
         return true;
     }
@@ -963,29 +1956,13 @@ namespace Ailu::ECS
         }
         found->second._preview_renderer_filter = std::move(emitter_ids);
         found->second._preview_renderer_filter_enabled = true;
-        Ref<Render::VfxCpuRenderSnapshot> snapshot = Render::BuildVfxRenderSnapshot(
-                *found->second._instance, found->second._asset_snapshot->GetDescription(), entity);
-        if (snapshot != nullptr)
+        if (ResourceMgr *resources = ResourceMgr::TryGet())
+            BuildEntryRenderSnapshots(found->second, entity, true, *resources);
+        else
         {
-            if (ResourceMgr *resources = ResourceMgr::TryGet())
-            {
-                ResolveRendererResources(found->second, *snapshot, found->second._asset_snapshot->GetDescription(), *resources);
-            }
-            if (!found->second._preview_renderer_filter.empty())
-            {
-                Vector<Render::VfxCpuEmitterPacket> visible_emitters;
-                for (Render::VfxCpuEmitterPacket &packet: snapshot->_emitters)
-                {
-                    if (std::find(found->second._preview_renderer_filter.begin(), found->second._preview_renderer_filter.end(), packet._emitter_id) !=
-                        found->second._preview_renderer_filter.end())
-                    {
-                        visible_emitters.push_back(std::move(packet));
-                    }
-                }
-                snapshot->_emitters = std::move(visible_emitters);
-            }
+            error = kAssetMissing;
+            return false;
         }
-        found->second._render_snapshot = std::move(snapshot);
         PublishRenderSnapshots();
         error.clear();
         return true;

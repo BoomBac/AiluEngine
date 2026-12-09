@@ -38,6 +38,7 @@ namespace Ailu
         bool CreateAnimationClipAsset(const fs::path &directory, const String &name);
         bool CreateAnimationControllerAsset(const fs::path &directory, const String &name);
         bool CreateBlendSpaceAsset(const fs::path &directory, const String &name);
+        bool CreateVfxAsset(const fs::path &directory, const String &name);
         bool CreateWidgetAsset(const fs::path &directory, const String &name);
         bool CreateFlowGraphAsset(const fs::path &directory, const String &name);
         bool CreateScriptAsset(const fs::path &directory, const String &name);

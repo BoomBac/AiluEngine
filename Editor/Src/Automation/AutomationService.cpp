@@ -1,4 +1,7 @@
 #include "Automation/AutomationService.h"
+#include "Render/FrameResource.h"
+#include "Render/GraphicsContext.h"
+#include "UI/UIRenderer.h"
 
 #include "Framework/Common/Log.h"
 
@@ -86,6 +89,7 @@ namespace Ailu
                                            entry.emplace("version", AutomationValue(method._version));
                                            entry.emplace("permission", AutomationValue(AutomationPermissionToString(method._permission)));
                                            entry.emplace("run_mode", AutomationValue(AutomationRunModeToString(method._run_mode)));
+                                   entry.emplace("requires_frontend_upload", AutomationValue(method._requires_frontend_upload));
                                            entry.emplace("input_schema", SchemaToValue(method._input_schema));
                                            methods.emplace_back(AutomationValue(std::move(entry)));
                                        });
@@ -108,7 +112,7 @@ namespace Ailu
             // Fail any request still in flight so no caller waits forever.
             PendingAutomationRequest pending;
             u32 discarded = 0u;
-            while (_pending_requests.TryPop(pending))
+            while (_pending_requests.TryPop(pending) || _frontend_requests.TryPop(pending))
             {
                 ++discarded;
                 if (pending._promise)
@@ -129,6 +133,12 @@ namespace Ailu
             DrainRequests();
         }
 
+        void EditorAutomationService::TickFrontend()
+        {
+            if (_is_initialized.load() && Render::FrameResourceManager::IsFrontendUploadPhaseOpen())
+                DrainRequests(true);
+        }
+
         std::future<AutomationResult> EditorAutomationService::Submit(AutomationRequest request, AutomationPermissionSet policy)
         {
             auto promise = std::make_shared<std::promise<AutomationResult>>();
@@ -143,12 +153,20 @@ namespace Ailu
             return future;
         }
 
-        void EditorAutomationService::DrainRequests()
+        void EditorAutomationService::DrainRequests(bool frontend)
         {
             u32 processed = 0u;
             PendingAutomationRequest pending;
-            while (processed < _max_requests_per_tick && _pending_requests.TryPop(pending))
+            auto &queue = frontend ? _frontend_requests : _pending_requests;
+            while (processed < _max_requests_per_tick && queue.TryPop(pending))
             {
+                const auto *method = _registry.Find(pending._request._method);
+                if (!frontend && method != nullptr && method->_requires_frontend_upload && Render::g_pGfxContext != nullptr && UI::UIRenderer::Get() != nullptr)
+                {
+                    _frontend_requests.Push(std::move(pending));
+                    ++processed;
+                    continue;
+                }
                 if (pending._promise)
                 {
                     AutomationResult result;

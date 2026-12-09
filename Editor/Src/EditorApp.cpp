@@ -1,6 +1,7 @@
 #include "Common/EditorTheme.h"
 #include <limits>
 #include "EditorApp.h"
+#include "Assets/VfxFileReload.h"
 #include "Widgets/GraphicsAnalyzerPreviewState.h"
 #include "Automation/AgentDockService.h"
 #include "Automation/AutomationEditorService.h"
@@ -382,7 +383,8 @@ namespace Ailu
         void EditorApp::SaveEditorConfig()
         {
             Camera::sCurrent = _p_scene_camera;
-            _editor_config._window_size = Vector2UInt(_p_window->GetWidth(), _p_window->GetHeight());
+            if (_p_window != nullptr)
+                _editor_config._window_size = Vector2UInt(_p_window->GetWidth(), _p_window->GetHeight());
             //_editor_config._viewport_size = Vector2UInt((u32)_p_editor_layer->_p_scene_view->Size().x, (u32)_p_editor_layer->_p_scene_view->Size().y);
             _editor_config._position = Camera::sCurrent->Position();
             _editor_config._rotation = Vector4f(Camera::sCurrent->Rotation().x, Camera::sCurrent->Rotation().y, Camera::sCurrent->Rotation().z, Camera::sCurrent->Rotation().w);
@@ -480,6 +482,7 @@ namespace Ailu
                                                              { ReloadEngineConfig(); });
 
             _file_change_dispatcher.SetReloadService(&_resource_reload_service);
+            RegisterVfxAssetFileReload(_file_change_dispatcher, ResourceMgr::Get());
             _file_change_dispatcher.RegisterExtensionHandler(L".json", [](const FileChangeEvent &event)
                                                              {
                                                                  ReloadActiveEditorTheme(fs::path(event._path));
