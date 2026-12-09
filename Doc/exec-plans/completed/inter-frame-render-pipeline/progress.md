@@ -214,3 +214,23 @@ Source review withdrew old offscreen label: actual terminal was Present. Explici
 Debug08 and Release CLI increment both Exit0. Build05 window was RELEASED; native06 readiness was then requested. Later real-offscreen and SDK results are recorded above.
 Read m5-validation.md for exact paths/remaining gates. Surfel shader sampling is an explicit user-owned stub and thus SOURCE_NOT_AVAILABLE;
 Clouds unregistered. No main-tree import, no default flip and no optimized throughput claim. M5 remains IN PROGRESS.
+
+## 2026-12-09 local Main integration verification
+
+The user requested integration after the independent M1–M5 checkpoint. Current master `58940205` and its separately captured
+75 tracked dirty plus55 untracked files are the integration inputs. Snapshot and raw backups are retained under
+`F:/AiluEngine/TestArtifacts/InterFrameMainMerge_20261209_01/baseline-02`; private WIP commits must never become master ancestors.
+The code-only integration retains Main asset/Scene streaming and geometry/batching changes, with exact cross-frame CPU ownership boundaries.
+
+- Debug `build-debug-05-current-main.log` passes; all12 native cases pass in `native-05/manifest.json`, including normal/GBV frame and geometry,
+  Scene/config boundaries, command streaming and six CPU/concurrency smokes. Exact native Engine SHA is `c36b27c9b9f8d4659abec7a05ee6d3d39f4bdb0d9b0425020fb67d32e0b304d1`.
+- The Gizmo fixture closes its active standalone predecessor through the real EndFrame path; cap2, six verified frames and36 GPU copy/readbacks pass.
+  This verifies uploaded geometry lifetime, not Gizmo raster equivalence.
+- Final Debug `build-debug-06-diagnostic-counters.log` passes after only Editor CSV/runner changes. All Engine production source bytes match native12;
+  final Engine `2cbb17633d2f270df3e683c23569debfc3cfce391ae0fea3cf75f1adec89bc6e` differs only in generated build identity/revision.
+- `editor-smoke-04/cohort.json` passes1000 actual cap2 samples,1000 GPU samples, errors0 and exact source/slot/epoch/fence gates. Each frame observes
+  one view and4000 visible primitives;8000 logical submissions conserve128 instanced batches. The new oracle also passes28 isolated positive/negative checks.
+- Preserve rejected builds and Editor attempts: plugin-root isolation failure, CPU-idle refusal and the old unbatched physical-draw oracle failure.
+  No guard/threshold was removed to pass; original legacy CSV gates remain. Plugin autoload stays enabled.
+- This is Debug integration correctness. No new image, broad visual, optimized-performance or input-latency certification is claimed; default remains false.
+  Final Main application, ancestry, source parity and uncommitted-WIP preservation are recorded by `FINAL-INTEGRATION-VALIDATION.json` in the integration ART.
