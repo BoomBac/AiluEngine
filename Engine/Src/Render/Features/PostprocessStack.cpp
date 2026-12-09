@@ -17,14 +17,14 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforePostprocess) + 25u);
     }
 
-    RenderTexture *PostprocessStack::GetPreExposureTexture(const Camera &camera, u64 view_id) const
+    RenderTexture *PostprocessStack::GetPreExposureTexture(const Camera &camera, u64 view_id, u64 frame_index) const
     {
-        return _auto_exposure.GetPreExposureTexture(camera, view_id);
+        return _auto_exposure.GetPreExposureTexture(camera, view_id, frame_index);
     }
 
-    RenderTexture *PostprocessStack::GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const
+    RenderTexture *PostprocessStack::GetPreviousPreExposureTexture(const Camera &camera, u64 view_id, u64 frame_index) const
     {
-        return _auto_exposure.GetPreviousPreExposureTexture(camera, view_id);
+        return _auto_exposure.GetPreviousPreExposureTexture(camera, view_id, frame_index);
     }
 
     RenderTexture *PostprocessStack::GetSunVisibilityTexture(const Camera &camera) const

@@ -109,6 +109,8 @@ namespace Ailu
     class Mesh;
     class GPUBuffer;
     struct GfxCommand;
+    struct RenderFrameContext;
+    class FrameAllocator;
     struct CBufferPrimitiveDrawData;
     struct CBufferPerObjectData;
     using ReadbackCallback = std::function<void(const u8*,u32)>;//also define in GfxCommand.h
@@ -123,6 +125,9 @@ namespace Ailu
         ~CommandBuffer() override;
         void SetRenderGraph(RDG::RenderGraph *render_graph);
         bool IsRenderGraphCommandBuffer() const;
+        // Immutable recording metadata; a standalone recording has no submission frame.
+        u64 SubmissionFrameId() const;
+        const RenderFrameContext &FrameContext() const;
         /// @brief Record a callback for the active RHI command buffer on the backend recording thread.
         /// The callback is value-owned by the command packet and must not capture stack references.
         void RecordNativeCallback(std::function<void(RHICommandBuffer *)> callback);
@@ -230,6 +235,7 @@ namespace Ailu
         // Move out packet ownership for submission. The frontend can record new packets afterwards;
         // concurrent recording/submission of the same frontend is unsupported.
         Vector<GfxCommand *> TakeCommands();
+        Ref<FrameAllocator> TakeSnapshotAllocator();
         Vector<Ref<GpuResource>> TakeResourceOwners();
         // Move-out temporary RTs whose pool leases can be released after GPU submission.
         Vector<RTHandle> TakeReleasedTempRTs();

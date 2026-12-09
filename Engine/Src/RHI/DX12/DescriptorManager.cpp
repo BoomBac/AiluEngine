@@ -232,6 +232,7 @@ namespace Ailu::RHI::DX12
 
 	void CPUVisibleDescriptorAllocator::ReleaseSpace()
 	{
+        std::lock_guard lock(_mutex);
 		_page_free_space_lut.clear();
 		for (auto& page : _pages)
 		{
@@ -307,7 +308,7 @@ namespace Ailu::RHI::DX12
 		auto page_it = _page_free_space_lut[type].lower_bound(num);
 		if (page_it == _page_free_space_lut[type].end())
 		{
-            ReleaseSpace();
+            ReleaseSpaceUnlocked();
             page_it = _page_free_space_lut[type].lower_bound(num);
             if (page_it == _page_free_space_lut[type].end())
             {
@@ -334,6 +335,12 @@ namespace Ailu::RHI::DX12
 
 	u32 GPUVisibleDescriptorAllocator::ReleaseSpace()
 	{
+        std::lock_guard lock(_mutex);
+        return ReleaseSpaceUnlocked();
+    }
+
+    u32 GPUVisibleDescriptorAllocator::ReleaseSpaceUnlocked()
+    {
 		_page_free_space_lut.clear();
         u32 release_num = 0u;
 		for (auto& page : _pages)

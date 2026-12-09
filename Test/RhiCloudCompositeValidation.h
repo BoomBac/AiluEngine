@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
@@ -27,7 +28,7 @@ namespace Ailu::Tests
         g_engine_config._enable_async_pso_compilation = false;
         context.EndFrame();
         context.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         std::ofstream observations(directory / "cloud-composite.csv"), samples(directory / "cloud-composite-pixels.csv");
         observations << "case,check,result\n";
         samples << "x,y,region,channel,actual,expected\n";

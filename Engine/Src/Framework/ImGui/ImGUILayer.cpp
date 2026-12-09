@@ -174,6 +174,7 @@ namespace Ailu
         RefreshEngineInputCapture();
 		ImGui::EndFrame();
 		ImGui::Render();
+        Render::ImGuiRenderer::Get().SealFrame();
 	}
 
     bool Ailu::ImGUILayer::ShouldBlockEngineInputEvent(const Event &e)

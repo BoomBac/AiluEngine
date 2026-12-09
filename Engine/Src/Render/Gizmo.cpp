@@ -16,6 +16,7 @@
 #include "Render/Buffer.h"
 #include "Render/RenderingData.h"
 #include "Render/ShaderInterop.h"
+#include <stdexcept>
 
 namespace Ailu::Render
 {
@@ -36,7 +37,10 @@ namespace Ailu::Render
     }
     Gizmo::GeometryBuffers &Gizmo::AcquireGeometryBuffers(u64 frame_index)
     {
-        // NewFrame has waited for this slot and released completed native readers, as it does for UI geometry.
+        auto &context = GraphicsContext::Get();
+        if (context.HasProducingFrame() && frame_index != context.GetProducingFrameId())
+            throw std::logic_error("Gizmo geometry requires the matching producing frame context");
+        // NewFrame has retired this slot's exact CPU ticket and GPU fence before completed native readers are released.
         const u32 frame_slot = FrameResourceManager::Get().GetActiveFrameSlot();
         auto &frame = _frame_geometry.at(frame_slot);
         if (frame._frame_index != frame_index)

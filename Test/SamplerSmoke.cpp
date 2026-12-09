@@ -1,3 +1,4 @@
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/CrashHandler.h"
@@ -49,7 +50,7 @@ static void CheckRasterSampling(SmokeApplication &app, Texture2D *input, u32 sam
     for (const auto &phase : phases)
     {
         // Standalone draws bypass Application's scene loop, so acquire a valid frame allocator explicitly.
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         material->SetFloat("_TestManualBias", phase._manual);
         material->SetFloat("_TestEffectiveBias", phase._manual + phase._automatic);
         material->SetInt("_TextureViewMipBiasMask", phase._apply_auto ? 1 : 0);

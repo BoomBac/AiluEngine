@@ -63,7 +63,7 @@ namespace Ailu::Render
         if (depth_desc._extent._width == 0u || depth_desc._extent._height == 0u)
             return;
 
-        const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+        const u64 frame_index = rendering_data._frame._frame_index;
         for (auto it = _camera_states.begin(); it != _camera_states.end();)
         {
             const CameraVisibilityState &state = it->second;

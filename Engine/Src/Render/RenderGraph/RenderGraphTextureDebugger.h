@@ -36,13 +36,13 @@ namespace Ailu::Render
         Vector<DebugTexturePreviewResult> GetDebugTextureThumbnailResults() const;
         String GetDebugTextureThumbnailStatus() const;
         Ref<RenderTexture> GetDebugTexturePreview() const;
-        void Record(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context);
+        void Record(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context, u64 frame_id);
 
     private:
-        void AppendDebugTexturePreviewPass(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context);
-        void AppendDebugTextureThumbnailPasses(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context);
+        void AppendDebugTexturePreviewPass(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context, u64 frame_id);
+        void AppendDebugTextureThumbnailPasses(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context, u64 frame_id);
         void AppendVolumePreview(RDG::RenderGraph &graph, GraphicsContext &context, RDG::RGHandle source,
-            const RHI::TextureDesc &desc, u64 request_generation);
+            const RHI::TextureDesc &desc, u64 request_generation, u64 frame_id);
 
         mutable std::mutex _debug_texture_preview_mutex;
         bool _debug_texture_preview_frozen = false;

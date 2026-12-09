@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "CapturedTextureNativeValidation.h"
 #include "GraphicsAnalyzerVolumeValidation.h"
 
@@ -36,7 +37,7 @@ namespace Ailu::Tests
             const bool asynchronous = mode == 2u;
             Application::Get().SetMultiThreadRendering(asynchronous);
             g_engine_config.enable_graphics_job = mode != 0u;
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             FrameCaptureService::RequestCapture(full);
             const auto frame = context.GetFrameCount();
             const u32 seed = static_cast<u32>(frame);
@@ -107,7 +108,7 @@ namespace Ailu::Tests
         // Real later frames overwrite/reuse graph resources; retained pixels are independent values, never resolved from a future graph.
         for (u32 iteration = 0u; iteration < 4u; ++iteration)
         {
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             RecordGraph(kView + 11u, static_cast<u32>(context.GetFrameCount()) + 11u);
             EndFrame(false);
         }
@@ -117,7 +118,7 @@ namespace Ailu::Tests
                 "Later graph writes mutated full-frame historical pixels");
         const auto capture_once = [&](FrameCaptureOptions options, bool unsupported = false)
         {
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             FrameCaptureService::RequestCapture(options);
             FrameCaptureService::BeginFrame(context.GetFrameCount());
             RecordGraph(kView, static_cast<u32>(context.GetFrameCount()), false, unsupported);
@@ -164,7 +165,7 @@ namespace Ailu::Tests
             check(image._status == ECapturedTextureStatus::kReady && image._identity._pass_record_index == 1u && image._identity._is_output,
                 "Existing selected FullOutputHistory regressed");
         // Automatic 3D ranges retain complete mips, including 1x1x1; W is never enumerated as an array layer.
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         TextureDesc volume_desc;
         volume_desc._width = 8u; volume_desc._height = 4u; volume_desc._depth = 2u; volume_desc._mip_num = 4u;
         volume_desc._dimension = ETextureDimension::kTex3D; volume_desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
@@ -185,7 +186,9 @@ namespace Ailu::Tests
                 { GraphicsAnalyzerVolumeDetail::Upload(*command, *volume, GraphicsAnalyzerVolumeDetail::kFormats[0], phase, false); });
             graph.AddPass("Full-frame internal observer", RDG::PassDesc{RDG::EPassType::kCompute, true}, [&](RDG::RenderGraphBuilder &builder)
             { builder.Read(handle); }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
-            RequirePool(graph.Execute(context, RenderPassContext{}), "Full-frame automatic 3D graph failed");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(graph.Execute(context, pass_context), "Full-frame automatic 3D graph failed");
             graph.EndFrame();
         }
         EndFrame(false);
@@ -219,7 +222,7 @@ namespace Ailu::Tests
         // Force actual order 1 -> 0 -> 2 -> 3. The final internal write must invalidate the old read-only image.
         const auto reordered_texture = RenderTexture::Create(Description(), "Full-frame reordered physical source");
         context.EndFrame(); context.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         FrameCaptureService::RequestCapture(full); FrameCaptureService::BeginFrame(context.GetFrameCount());
         const auto reordered_seed = static_cast<u32>(context.GetFrameCount());
         {
@@ -252,7 +255,9 @@ namespace Ailu::Tests
             graph.AddPass("Full-frame after internal overwrite", RDG::PassDesc{}, [&](RDG::RenderGraphBuilder &builder)
             { builder.Read(texture); }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
             graph.AddVertexBufferReads({producer_token});
-            RequirePool(graph.Execute(context, RenderPassContext{}), "Full-frame reordered alias graph failed");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(graph.Execute(context, pass_context), "Full-frame reordered alias graph failed");
             graph.EndFrame();
         }
         EndFrame(false);
@@ -280,7 +285,7 @@ namespace Ailu::Tests
             check(original != reordered_images.end() && ((id._pass_record_index != 3u) == (original->_pixels == image._pixels)),
                 "Read alias followed declaration order or survived an internal physical overwrite");
         }
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         FrameCaptureService::RequestCapture(full);
         FrameCaptureService::BeginFrame(context.GetFrameCount());
         {
@@ -292,7 +297,9 @@ namespace Ailu::Tests
             graph.AddPass("Full-frame image-count limit", RDG::PassDesc{}, [&](RDG::RenderGraphBuilder &builder)
             { texture = builder.Write(texture, Render::EResourceUsage::kWriteRTV); },
                 [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
-            RequirePool(graph.Execute(context, RenderPassContext{}), "Full-frame image-count fixture failed to compile");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(graph.Execute(context, pass_context), "Full-frame image-count fixture failed to compile");
             graph.EndFrame();
         }
         EndFrame(false);

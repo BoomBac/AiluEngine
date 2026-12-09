@@ -263,32 +263,50 @@ frame slot reuse
 
 “CPU 逻辑已经不再使用”不等于“render thread/GPU 已经不再使用”。
 
-`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains share the same PumpFrame and ordered ingress sequence.
-The current source implements Begin/Seal/CPU Complete per frame generation. Begin opens consumption after Main has selected a safe frame slot;
-ordinary groups stream while Main produces, but a Present/EndFrame terminal may execute only after Main seals the frame. `WaitForSubmissionFrame`
-waits the captured generation; CPU Complete does not imply GPU completion. Direct context users without explicit Begin retain the legacy terminal path.
+`GraphicsContext` owns one `GpuCommandWorker`; async and owner-thread synchronous drains share one ordered ingress and PumpFrame. Worker owns its
+CV predicates and frame outcomes; Application no longer counts normal completions with finished booleans. Two stable CPU records are separate from
+the three GPU lifetime slots. Default CPU capacity is one. The opt-in inter-frame setting admits two only with a running, nondeferred async Worker;
+SingleThread, IntraFrameStreaming and InterFrameStreaming share this pump, sequence order and retirement path. Graphics Jobs remains independent.
+The Application logic tick is atomic for native retirement readers; it remains a different identity domain from the submission ID.
 
-`FlushPendingCommands` remains owner-thread only. During an active async frame, immediate work pauses at an admitted sequence: Worker drains the
-prefix, joins recording, exits its pump and Registry ReadScope, then acknowledges Main ownership. Main may perform the immediate operation while
-Worker is paused; resume admits later sequences. If terminal is already queued, pause stops before it. A sealed frame must complete before exclusive
-mutation. Foreign-thread/reentrant operations are rejected; this is not a blocking API for arbitrary JobSystem jobs. Stop/failure wakes waiters,
-and cleanup joins dispatched jobs before releasing captured state.
+Main reserves CPU credit before NewFrame/setup. Reservation is not consumable; Begin binds the exact source ID/ticket and adopts only owned unbound
+resource-upload packets. Worker consumes the oldest admitted frame only. Ordinary work streams before Seal; one Present/EndFrame terminal waits for
+that frame's Seal. CPU credit returns after terminal processing, jobs/readers/owners, actual-fence retirement and M2 CPU publication finish.
 
-Ingress credits cover queued groups, Worker-local groups, accumulating batches and ready-but-blocked recording batches. Current source constants are
-256 active-frame groups with 128 low-watermark, and 4096 prelude groups. Main may block only at a safe owner-thread admission point; background and
-JobSystem producers fail explicitly at capacity and must defer/retry. Terminal and control notifications bypass ordinary admission. Native command
-lists have a separate bound of 128 outstanding lists; throttling waits on actual GPU completion outside ingress/resource locks.
-M3 runtime validation covers these limits and handoff rules with controlled CPU jobs, real DX12/GBV gates and native pool exhaustion;
-the evidence and remaining performance gate are recorded in the Streaming Render Submission ExecPlan.
+WaitForSubmissionFrame(id) is thread-safe and checks that exact admitted outcome. Old success survives a later failure; skipped, canceled and failed
+IDs never become success through a completed watermark. Sparse POD outcome ranges preserve gaps caused by standalone allocation epochs.
+DrainSubmissionFrames captures a finite begun set, excludes unbegun reservations and rejects unsealed targets. Neither operation implies GPU completion.
+Direct context users retain a separate legacy terminal lifecycle; compatibility no-argument waits prioritize that selected lifecycle over old normal success.
+
+FlushPendingCommands and scoped pauses require the nonreentrant Main owner. They capture a fixed admitted sequence, complete older sealed heads,
+join recording, and release pump/Registry readers before acknowledging ownership. An unsealed current terminal is left untouched; a requested future
+suffix beyond it is rejected until Seal. Nested pause does not expand the cutoff. Main may perform approved immediate work while paused; foreign
+queued producers defer/retry and Resume releases later sequences. Owner-only terminal callbacks obtain this boundary before Seal and execute on Main.
+
+Ingress credits include queued, Worker-local, accumulating and ready-but-blocked groups. Ordinary credit is bounded per frame at 256 with low-watermark
+128; total Prelude credit is 4096 including adopted packets. A frame has one bypass terminal. Main blocks only where Worker can progress; synchronous,
+deferred and paused cases use the existing owner prefix pump or reject rather than waiting on their own Seal. Recording still uses at most six batches,
+eight groups per batch, target cost 1024 and a 200 us coalescing deadline. Native command lists retain their separate 128-list actual-fence throttle.
+
+Stop advances cancellation epoch, wakes all waiter kinds, joins recording/consumer completion, detaches queued work and destroys owners outside the
+protocol mutex. Errors are sticky until an explicit lifecycle reset. Error delivery can precede cancellation cleanup; it is not a resource-release join.
+Requested mode and effective capacity are Main-owned. Capacity changes close foreign admission and retire a fixed prefix at a legal pre-reservation
+boundary; no unchanged-mode drain is added to the normal frame. FrameDebugger and native PIX/RenderDoc requests hold explicit serialization latches;
+pre-reservation admission drains older sealed frames, temporarily applies capacity one, then authorizes the native consumer to start capture. The
+requested setting survives this override and restores on a later admission. Resize and scene mutation retain their explicit destructive boundaries.
+Normal mode changes drain sealed frames and legal resource Prelude before Stop. If that boundary fails, Application disables the mode, Stop/joins and
+rethrows; it never reports successful recovery by clearing an error in Begin. Stop restores synchronous capacity one. Shutdown completes its normal
+Application teardown before rethrowing a captured boundary failure. Gate evidence remains in the inter-frame-render-pipeline ExecPlan.
 
 `GpuResourceRegistry` uses stable 256-slot pages behind a fixed 4096-entry atomic directory; new pages/initialized slots publish with release/acquire,
 and Resolve takes no global lock. Add is staged; a producer explicitly publishes its completed wrapper before admitting dependent commands.
 `ReadScope` spans each complete raw-resource borrow. The async worker releases its scope when it acknowledges a sequence pause or completes a frame;
-immediate Main recording takes its own scope only while it owns the pump boundary. Concurrent publication is allowed, but RetireAndCollect/Clear
-reject active readers. Main joins/drains CPU work before generation invalidation and slot reuse. The old GPU owner remains separately retained until
+immediate Main recording takes its own scope only while it owns the pump boundary. Concurrent publication is allowed. Strict RetireAndCollect/Clear
+reject active readers; normal Main Try collection skips a busy reader population and lets new admissions wait through its short collection gate.
+Main's bounded backlog maintenance joins/drains CPU work before retrying generation invalidation and slot reuse. The old GPU owner remains separately retained until
 its actual fence completes; CPU quiescence alone cannot destroy it. Bulk PublishPendingAdds/Sync require finished producers and full quiescence.
-Retirement is deferred while an explicit frame is active and is applied only after the corresponding CPU reader/pump boundary is safe. Actual GPU
-retirement continues to use real submission fences. M3 real-DX12 readback tests cover terminal-following prelude ownership and frame-boundary behavior.
+Retirement mutation requires a quiescent Registry reader boundary, independently of whether another frontend frame is being produced. Queued command
+owners keep their own handle generation alive until recording finishes; native retirement continues to use real submission fences. M3 real-DX12 readback tests cover terminal-following prelude ownership and frame-boundary behavior.
 
 Draw/dispatch packets select owned VB/IB/Buffer data versions on Main. POD binding/version payloads use packet/group owner sidecars for persistent
 upload wrappers, and native recording retains exact native versions. TLAS build and scene-binding snapshots likewise pin their native resources
@@ -299,6 +317,28 @@ Rendering statistics have separate frontend, group/batch and backend owners. Mai
 the merged display copy under a snapshot mutex. `RenderingStates::DisplayData()` returns an immutable value to each reader, not a mutable shared
 reference. Failed/stopped frames discard unpublished counters. Resolve-stat snapshots and capture ticks stay at their designated async or sync boundary.
 The recorder merges sealed group counters before ProcessGpuCommand, because a terminal may submit its native list inside that call.
+
+### Destructive Main operations and configuration
+
+TryWaitForDestructiveRenderBoundary rejects reserved/open-unsealed production without mutation. For sealed work it joins the exact CPU completion,
+then drains the queued prefix outside Scene/window/pool locks; it does not wait for GPU idle. Scene mode/switch operations and asset replacement,
+unregister/trim use their existing deferred queues when production is open. Add-only first asset publication and Scene document saving remain Main
+snapshot operations under their existing contracts; an unavailable blocking replacement fails explicitly rather than spinning.
+
+Application queues runtime render configuration writes and applies a moved batch only after Seal/CPU quiescence under a scoped submission pause.
+The empty queue adds no drain. EngineConfig reload requests a later mode switch after leaving that pause; Graphics Jobs and State Batching controls
+use the same queue. Swapchain Present index publication and inventory NativeResource reads share the resource metadata lock; frontend logical views
+select the physical image only during native recording. Rare resize/unregister still require their existing actual GPU completion.
+
+### Producing and consuming frame identities
+
+GraphicsContext owns the Main-only submission sequence and producing context. Its accessors reject foreign threads; backend recording and jobs
+use captured group/pass/CommandBuffer metadata rather than reading that mutable context. Background resource-only buffers remain standalone.
+The context remains valid through RenderEditor, terminal enqueue and the after-update delegates, then clears on Seal or owner Stop. Only the sequence
+persists across render-mode changes. Worker failure never writes Main's context from the backend; the existing owner shutdown/Stop boundary clears it.
+
+FrameResourceManager's allocator epoch is explicitly supplied to NewFrame. Maintenance pools and GPU-resource usage ages retain their documented
+backend-progress domain; Surfel authoring/debug ages use logic ticks. These counters are not substitutes for CPU reader joins or actual GPU fences.
 
 ## Native PSO compilation
 
@@ -443,3 +483,20 @@ Failure unlinks/destroys only newly created shells, releases failed transaction 
 pending deletions. ComponentManager creation maintains its packed arrays/lookup on allocation failure. Built-in Animator no longer allocates an empty command
 entry merely on system membership notification. No generic callback transaction framework or exhaustive allocation/scheduler guarantee is implied.
 CPU joins, owner-created resources/upload submission, GPU completion and RHI retirement retain their separate existing meanings.
+
+## Render slot completion publication
+
+FrameResourceManager owns three slot records. Main acquires/resets slots, closes uploads, seals return lists and owns transient pool mutation.
+Worker only publishes completion/failure for the exact ticket. Its protocol mutex is released before any slot API; slot mutex never spans GPU waits,
+native creation, allocator reset, resource metadata callbacks or pool operations. CPU condition-variable waits release that mutex; GPU waits occur unlocked,
+then acquisition revalidates the generation. Pool statistics run on Main, copying completion metadata before inspecting independently locked storage.
+
+An explicit ticket authorizes joined frontend upload allocation while its phase is open. The upload admission counter covers allocation itself; every
+caller-owned memcpy and frontend job must still join before close. Background resource-only updates use persistent storage. Command-owned standalone
+CPU snapshots last through recording, and native page references/descriptor tokens last through the actual submitted GPU fence.
+
+### Native minimize and no-focus restore
+
+The primary window's minimize event pauses Application. A positive-size resize for that same primary window atomically resumes only Pause to Running
+and resets timing; native restore does not require a focus activation event. Exit and shutdown states are preserved. Resizing auxiliary windows does not
+resume the primary application. The existing pending swapchain resize applies later at its CPU/GPU resource boundary.

@@ -22,6 +22,8 @@ namespace Ailu
         APROPERTY(Category = "Render")
         bool isMultiThreadRender;
         APROPERTY(Category = "Render")
+        bool _enable_inter_frame_streaming = false;
+        APROPERTY(Category = "Render")
         bool enable_graphics_job;
         APROPERTY(Category = "Render")
         bool EnableCpuStateBatchedSubmission;

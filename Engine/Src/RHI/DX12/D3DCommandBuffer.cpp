@@ -144,6 +144,9 @@ namespace Ailu::RHI::DX12
         ThrowIfFailed(_p_cmd->Reset(_p_alloc.Get(), nullptr));
         _cur_cbv_heap_id = -1;
         _is_cmd_closed = false;
+        _submission_gpu_ticket = {};
+        _submission_gpu_explicit = false;
+        _submission_gpu_terminal = false;
         _allocations.clear();
         _temp_allocs.clear();
         _upload_buf->Reset();
@@ -185,7 +188,7 @@ namespace Ailu::RHI::DX12
     {
         // Context teardown drains the GPU before the command pool and descriptor manager are destroyed.
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
-        for (auto handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+        for (auto handle: _released_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
     }
 
     void D3DCommandBuffer::CancelRecording()
@@ -198,7 +201,7 @@ namespace Ailu::RHI::DX12
         Close();
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
         _descriptor_recordings.clear();
-        for (auto handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+        for (auto handle: _released_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
         _released_temp_rts.clear();
         _post_submit_callbacks.clear();
         _external_gpu_signals.clear();
@@ -210,6 +213,8 @@ namespace Ailu::RHI::DX12
     {
         if (_submission_started) throw std::logic_error("Command list has already entered queue execution");
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->MarkExecuting(recording);
+        for (auto handle : _released_temp_rts)
+            g_pRenderTexturePool->MarkRTSubmissionStarted(handle);
         _submission_started = true;
     }
 
@@ -225,6 +230,7 @@ namespace Ailu::RHI::DX12
         _geometry_bindings.clear();
         _last_geometry_bindings.fill(nullptr);
         _pipeline_objects.clear();
+        _submission_owners.clear();
         _upload_version_resources.clear();
         _uploaded_buffer_versions.clear();
     }
@@ -290,7 +296,8 @@ namespace Ailu::RHI::DX12
     void D3DCommandBuffer::RunPostSubmitCallbacks(u64 fence_value)
     {
         // Pool lease release permits future recording; native resource references remain pinned to this list's fence.
-        for (auto handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+        for (auto handle : _released_temp_rts)
+            g_pRenderTexturePool->ReleaseSubmittedRT(handle, fence_value);
         _released_temp_rts.clear();
         std::exception_ptr failure;
         for (auto &callback: _post_submit_callbacks)

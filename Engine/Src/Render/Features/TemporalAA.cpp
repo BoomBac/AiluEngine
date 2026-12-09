@@ -55,7 +55,7 @@ namespace Ailu::Render
         const Vector2f current_uv_jitter(camera_jitter.z, camera_jitter.w);
         const Vector4f quality{_clamp_quality, _history_quality, _motion_quality, 0.0f};
         const Vector4f params{_variance_clip_scale, _sharpness, _history_factor, 0.0f};
-        const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+        const u64 frame_index = rendering_data._frame._frame_index;
         _execute_pass.Setup(camera, frame_index, rendering_data._view._width, rendering_data._view._height, current_uv_jitter,
                             rendering_data._view._camera_data._camera_color_target_desc, params, quality,
                             rendering_data._view._pre_exposure);

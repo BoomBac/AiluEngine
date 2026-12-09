@@ -126,7 +126,12 @@ namespace Ailu::RHI::DX12
         if (FAILED(present_hr))
             static_cast<D3DContext &>(Render::GraphicsContext::Get()).ReportDeviceRemoved(present_hr, "IDXGISwapChain::Present");
         ThrowIfFailed(present_hr);
-        _cur_backbuf_index = _swapchain->GetCurrentBackBufferIndex();
+        const auto next_image = _swapchain->GetCurrentBackBufferIndex();
+        {
+            // Inventory borrows metadata on Main while the consuming owner advances this physical image.
+            auto metadata_lock = LockMetadata();
+            _cur_backbuf_index = static_cast<u8>(next_image);
+        }
     }
 
     void D3DSwapchainTexture::RequireState(RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res)
@@ -144,27 +149,35 @@ namespace Ailu::RHI::DX12
 
     ViewHandle D3DSwapchainTexture::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
     {
-        // The context owns the swapchain RTV heap. Import its descriptor; the view owns only its physical backbuffer reference.
-        return _view_cache.GetOrCreate(_device, _back_buffers[_cur_backbuf_index], _physical_desc, Handle(), desc,
-                                      _rtvs[_cur_backbuf_index])->_handle;
+        // Frontend handles describe the logical window target. Use a stable image as the description key, never the
+        // consuming image index, which can advance concurrently in Present. Native record resolves the actual image.
+        return _view_cache.GetOrCreate(_device, _back_buffers.front(), _physical_desc, Handle(), desc, _rtvs.front())->_handle;
     }
 
     bool D3DSwapchainTexture::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
     {
-        if (!IsTextureViewValid(handle)) return false;
-        return _view_cache.Bind(handle, _back_buffers[_cur_backbuf_index], static_cast<D3DCommandBuffer *>(cmd), slot, compute);
+        if (!IsTextureViewValid(handle))
+            return false;
+        const auto *logical = _view_cache.Find(handle, _back_buffers.front());
+        const auto physical = _view_cache.GetOrCreate(_device, _back_buffers[_cur_backbuf_index], _physical_desc, Handle(), logical->_desc,
+                                                     _rtvs[_cur_backbuf_index])->_handle;
+        return _view_cache.Bind(physical, _back_buffers[_cur_backbuf_index], static_cast<D3DCommandBuffer *>(cmd), slot, compute);
     }
 
     bool D3DSwapchainTexture::IsTextureViewValid(ViewHandle handle) const
     {
         return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
-               _view_cache.Find(handle, _back_buffers[_cur_backbuf_index]) != nullptr;
+               !_back_buffers.empty() && _view_cache.Find(handle, _back_buffers.front()) != nullptr;
     }
 
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DSwapchainTexture::TargetCPUHandle(RHICommandBuffer *cmd, ViewHandle handle)
     {
-        if (!IsTextureViewValid(handle)) return nullptr;
-        return _view_cache.TargetCPUHandle(handle, _back_buffers[_cur_backbuf_index], static_cast<D3DCommandBuffer *>(cmd));
+        if (!IsTextureViewValid(handle))
+            return nullptr;
+        const auto *logical = _view_cache.Find(handle, _back_buffers.front());
+        const auto physical = _view_cache.GetOrCreate(_device, _back_buffers[_cur_backbuf_index], _physical_desc, Handle(), logical->_desc,
+                                                     _rtvs[_cur_backbuf_index])->_handle;
+        return _view_cache.TargetCPUHandle(physical, _back_buffers[_cur_backbuf_index], static_cast<D3DCommandBuffer *>(cmd));
     }
 
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DSwapchainTexture::TargetCPUHandle(RHICommandBuffer *cmd)

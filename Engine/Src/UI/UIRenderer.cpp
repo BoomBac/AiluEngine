@@ -111,6 +111,12 @@ namespace Ailu
         UIRenderer::UIRenderer()
         {
             _obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
+            // This shared fallback is immutable; transformed windows use their fenced DrawerBlock buffer.
+            CBufferPerObjectData identity_data{};
+            identity_data._MatrixWorld = Matrix4x4f::Identity();
+            identity_data._MatrixInvWorld = Matrix4x4f::Identity();
+            identity_data._MatrixWorld_Pre = Matrix4x4f::Identity();
+            memcpy(_obj_cb->GetData(), &identity_data, sizeof(identity_data));
             _default_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_ui.alasset").ResolveMutableSnapshot().get(),
                                                   "DefaultUIMaterial");
             _default_material->SetTexture("_MainTex", Render::Texture::s_p_default_white);
@@ -1524,11 +1530,14 @@ namespace Ailu
                                     1.f, 200.f);
             cb_per_cam._MatrixVP = view * proj;
             cb_per_cam._ScreenParams = Vector4f(1.0f / w, 1.0f / h, w, h);
-            CBufferPerObjectData per_obj_data;
-            per_obj_data._MatrixWorld = b->_window_transform;
             const bool is_window_transformed = !(b->_window_transform == Matrix4x4f::Identity());
             auto *object_buffer = is_window_transformed ? b->_obj_cb.get() : _obj_cb.get();
-            memcpy(object_buffer->GetData(), &per_obj_data, sizeof(CBufferPerObjectData));
+            if (is_window_transformed)
+            {
+                CBufferPerObjectData per_obj_data{};
+                per_obj_data._MatrixWorld = b->_window_transform;
+                memcpy(object_buffer->GetData(), &per_obj_data, sizeof(per_obj_data));
+            }
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(CBufferPerCameraData));
             Color tint = Colors::kWhite;
             b->_mat->SetVector("_Color", tint);

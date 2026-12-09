@@ -963,15 +963,16 @@ namespace Ailu
 
         bool RenderGraph::Execute(GraphicsContext& context, const RenderPassContext &data)
         {
+            SubmissionTraceScope graph_trace(data._frame._frame_index, ESubmissionTracePhase::kGraph);
             const u64 execution_id = s_next_execution_id.fetch_add(1u, std::memory_order_relaxed) + 1u;
 #if AILU_ENABLE_FRAME_DEBUGGER
             auto *capture_session = FrameDebugger::FrameCaptureService::ActiveSession();
             Ref<const RenderGraphDebugSnapshot> capture_snapshot;
 #endif
-            const auto make_debug_snapshot = [&context, &data, execution_id]()
+            const auto make_debug_snapshot = [&data, execution_id]()
             {
                 RenderGraphDebugSnapshot snapshot;
-                snapshot._frame_index = context.GetFrameCount();
+                snapshot._frame_index = data._frame._frame_index;
                 snapshot._source_camera_id = data._view._source_camera_id;
                 snapshot._request_sequence = data._view._request_sequence;
                 snapshot._scene_identity = data._view._scene_identity;
@@ -1186,7 +1187,7 @@ namespace Ailu
                     {
                         cmd->RequireState(Resolve<GpuResource>(usage._handle), usage._required_state, usage._sub_resource);
                     }
-                    RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(*this, compiled_pass, *cmd, view_id);
+                    RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(*this, compiled_pass, *cmd, view_id, data._frame._frame_index);
 #if AILU_ENABLE_FRAME_DEBUGGER
                     if (capture_snapshot)
                         FrameDebugger::CapturedTextureCapture::RecordPass(*capture_session, *this, compiled_pass, *cmd, *capture_snapshot, false);
@@ -1199,7 +1200,7 @@ namespace Ailu
                         s_executing_pass = nullptr;
                         s_executing_graph = nullptr;
                     }
-                    RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(*this, compiled_pass, *cmd, view_id);
+                    RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(*this, compiled_pass, *cmd, view_id, data._frame._frame_index);
 #if AILU_ENABLE_FRAME_DEBUGGER
                     if (capture_snapshot)
                         FrameDebugger::CapturedTextureCapture::RecordPass(*capture_session, *this, compiled_pass, *cmd, *capture_snapshot, true);
@@ -1212,7 +1213,9 @@ namespace Ailu
                 }
             }
             // ExecuteCommandBuffer 只把命令推给 worker，上面这段 pass 循环就是纯 CPU 命令录制时间。
-            auto &record_stats = RenderingStates::FrontendData(context.GetFrameCount());
+            // Standalone/native validation graphs have no admitted frame and retain their legacy diagnostic statistics domain.
+            const u64 statistics_frame_id = context.HasProducingFrame() ? data._frame._frame_index : context.GetFrameCount();
+            auto &record_stats = RenderingStates::FrontendData(statistics_frame_id);
             record_stats.CpuRenderRecordingTimeMs += static_cast<f32>(
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - record_start).count());
             if (record_stats.CpuRenderRecordingFrameCount < 0xFFFFu)

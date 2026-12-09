@@ -1,4 +1,5 @@
-﻿#include "Framework/Common/Application.h"
+#include "FrameResourceValidation.h"
+#include "Framework/Common/Application.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
@@ -10,6 +11,11 @@
 #include "Render/RenderingData.h"
 #include "Render/Shader.h"
 #include "RhiDescriptorValidation.h"
+#include "RhiLegacyRTLeaseValidation.h"
+#include "RhiSceneSubmissionBoundaryValidation.h"
+#include "RhiRenderConfigBoundaryValidation.h"
+#include "RhiImguiFramePayloadValidation.h"
+#include "RhiQueuedResourceOwnerValidation.h"
 #include "RhiBindlessLifetimeValidation.h"
 #include "RhiDescriptorWorkerValidation.h"
 #include "RhiDescriptorImguiValidation.h"
@@ -136,7 +142,10 @@ namespace
             else
                 throw std::runtime_error("Unknown option");
         }
-        Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" || options._case == L"BASE-01" ||
+        Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" ||
+                        options._case == L"FRAME-SLOT" || options._case == L"FRAME-INTER" || options._case == L"RT-LEASE" ||
+                        options._case == L"SCENE-BOUNDARY" ||
+                        options._case == L"IMGUI-PAYLOAD" || options._case == L"QUEUED-OWNERS" || options._case == L"BASE-01" ||
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
                         options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
@@ -240,7 +249,7 @@ namespace
                 const auto native_desc = backbuffer->NativeResource().As<ID3D12Resource>()->GetDesc();
                 Require(native_desc.Width == width && native_desc.Height == height, "Native backbuffer size mismatch");
             }
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             // Zero is the existing RG invalid handle; keep the tested handles nonzero on the first graph.
             graph.CreateResource(TextureDesc(1u, 1u, ERenderTargetFormat::kRGBAFloat), "Reserved");
             TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);
@@ -326,7 +335,7 @@ int wmain(int argc, wchar_t **argv)
 #endif
     if (argc == 2 && std::wstring(argv[1]) == L"--help")
     {
-        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
+        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|FRAME-SLOT|FRAME-INTER|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
                      "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS; packets: CMD-WORKER\n"
                      "  Graphics Analyzer metadata gate: GRAPHICS-CAPTURE\n"
                      "  Captured texture pixel/lifetime gate: CAPTURED-TEXTURE\n"
@@ -386,7 +395,7 @@ int wmain(int argc, wchar_t **argv)
         ApplicationInitContext init;
         init._project_file_path = project.wstring();
         init._enable_audio = false;
-        // CPU fixtures save their Scene, Materials, and asset database explicitly. Batch mode keeps ResourceMgr::Finalize
+        // CPU fixtures save their Scene, Materials, and asset database explicitly. Batch mode keeps AssetSystem::Finalize
         // from serializing the large fixture again during each shutdown drain; EngineRuntime still performs full teardown.
         init._batch = is_render_cpu_fixture;
         init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
@@ -415,7 +424,18 @@ int wmain(int argc, wchar_t **argv)
                 native.GetDevice(), native.DebugMessagePreservation(), ValidationLog::OnMessage, &validation);
         callback_registered = message_capture->UsesCallback();
         message_transport = message_capture->Transport();
-        if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
+        if (options._case == L"RT-LEASE")
+            Tests::RunLegacyRTLeaseValidation(options._output);
+        else if (options._case == L"SCENE-BOUNDARY")
+        {
+            Tests::RunSceneSubmissionBoundaryValidation(app, options._output);
+            Tests::RunRenderConfigBoundaryValidation(app, options._output);
+        }
+        else if (options._case == L"IMGUI-PAYLOAD")
+            Tests::RunImguiFramePayloadValidation(app, options._output);
+        else if (options._case == L"QUEUED-OWNERS")
+            Tests::RunQueuedResourceOwnerValidation(app, options._output);
+        else if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
         else if (options._case == L"GRAPHICS-CAPTURE") Tests::RunGraphicsAnalyzerCaptureValidation(options._output);
         else if (options._case == L"CAPTURED-TEXTURE") Tests::RunCapturedTextureNativeValidation(options._output);
         else if (options._case == L"GRAPHICS-FULL-FRAME") Tests::RunGraphicsAnalyzerFullFrameValidation(options._output);
@@ -447,7 +467,7 @@ int wmain(int argc, wchar_t **argv)
         {
             Tests::RunGeometryBindingSnapshotValidation(options._output);
             Tests::RunGeometrySnapshotCacheValidation(options._output);
-            Tests::RunGizmoDynamicGeometryValidation(options._output);
+            Tests::RunGizmoDynamicGeometryValidation(app, options._output);
             if (std::getenv("AILU_GEOMETRY_CAPTURE_COST") != nullptr)
                 Tests::RunGeometryCaptureCostDiagnostic(options._output);
         }
@@ -473,6 +493,8 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunHistoricalTextureValidation(options._output);
         }
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
+        else if (options._case == L"FRAME-SLOT") Tests::RunFrameSlotValidation(app, options._output);
+        else if (options._case == L"FRAME-INTER") Tests::RunFrameInterValidation(app, options._output);
         else if (options._case == L"BASE-01")
             Tests::RunSubmissionBaseline(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-02" || options._case == L"BASE-03")
@@ -572,18 +594,43 @@ int wmain(int argc, wchar_t **argv)
         std::ofstream(options._output / "failure.txt") << error.what() << '\n';
         failed = true;
     }
+    const auto report_cleanup_failure = [&](const std::exception &error)
+    {
+        std::cerr << "Validation cleanup: " << error.what() << '\n';
+        std::ofstream(options._output / "cleanup-failure.txt", std::ios::app) << error.what() << '\n';
+        if (!failed)
+            std::ofstream(options._output / "failure.txt") << error.what() << '\n';
+        failed = true;
+    };
     if (initialized)
     {
-        // Also drain initialization/exception-path packets before CommandPool is destroyed by Application::Finalize.
+        auto &context = GraphicsContext::Get();
         bool drain_packets = true;
 #if defined(_DEBUG)
-        drain_packets = !static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).ValidationSubmissionStopped();
+        drain_packets = !static_cast<RHI::DX12::D3DContext &>(context).ValidationSubmissionStopped();
 #endif
-        if (drain_packets) GraphicsContext::Get().EndFrame();
-        GraphicsContext::Get().WaitForGpu();
-        if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization begin" << std::endl;
-        app.Finalize();
-        if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization end" << std::endl;
+        try
+        {
+            // A failed Worker is sticky: abort/join it instead of appending a second throwing terminal during cleanup.
+            if (failed || !drain_packets)
+                context.SetMultiThreadRendering(false);
+            else
+                context.EndFrame(); // Keep the normal successful-path packet drain oracle.
+        }
+        catch (const std::exception &error)
+        {
+            report_cleanup_failure(error);
+            try { context.SetMultiThreadRendering(false); }
+            catch (const std::exception &stop_error) { report_cleanup_failure(stop_error); }
+        }
+        try { context.WaitForGpu(); }
+        catch (const std::exception &error) { report_cleanup_failure(error); }
+        if (is_render_cpu_fixture)
+            std::cout << "[CPU_RENDER_FIXTURE] finalization begin" << std::endl;
+        try { app.Finalize(); }
+        catch (const std::exception &error) { report_cleanup_failure(error); }
+        if (is_render_cpu_fixture)
+            std::cout << "[CPU_RENDER_FIXTURE] finalization end" << std::endl;
     }
     if (options._case == L"UPLOAD-PAGE")
     {
@@ -596,9 +643,7 @@ int wmain(int argc, wchar_t **argv)
         try { message_capture->Finish(); complete_message_evidence = true; }
         catch (const std::exception &error)
         {
-            std::cerr << error.what() << '\n';
-            std::ofstream(options._output / "failure.txt") << error.what() << '\n';
-            failed = true;
+            report_cleanup_failure(error);
         }
     }
     failed |= validation._errors.load() != 0u;

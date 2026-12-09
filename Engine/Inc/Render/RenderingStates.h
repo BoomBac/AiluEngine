@@ -1,6 +1,8 @@
 #pragma once
 #include "Framework/Core/CoreMinimal.h"
 #include <algorithm>
+#include <atomic>
+#include "Framework/Core/Containers/Vector.h"
 #include <cstddef>
 #include <cstring>
 #include <stdexcept>
@@ -9,6 +11,52 @@ namespace Ailu::Render
 {
     inline constexpr u64 kInvalidRenderingFrameId = ~u64(0);
 
+    struct SubmissionFrameTelemetry
+    {
+        u64 _logic_frame_id = kInvalidRenderingFrameId;
+        i64 _logic_begin_ns = 0, _frontend_begin_ns = 0, _frontend_end_ns = 0, _worker_begin_ns = 0;
+        i64 _cpu_complete_ns = 0, _terminal_return_ns = 0;
+        u64 _frame_credit_wait_ns = 0u, _slot_cpu_wait_ns = 0u, _slot_gpu_wait_ns = 0u, _group_credit_wait_ns = 0u;
+        u32 _slot_index = ~u32(0);
+        u64 _slot_epoch = 0u, _final_fence = 0u;
+        u32 _requested_capacity = 1u, _effective_capacity = 1u, _peak_cpu_occupied = 0u, _compatibility_reason = 0u;
+        u64 _special_drain_count = 0u, _special_drain_ns = 0u;
+        u32 _terminal_kind = 0u; // 0 unknown, 1 Present, 2 offscreen EndFrame.
+        bool _explicit_frame = false;
+    };
+
+    enum class ESubmissionTracePhase : u32
+    {
+        kFrontendSetup, kPrepareViews, kGraph, kViews, kUI, kWorkerRecord, kWorkerSubmit, kTerminal,
+        kFrameCreditWait, kSlotCpuWait, kSlotGpuWait, kGroupCreditWait, kSpecialDrain
+    };
+
+    struct SubmissionTraceEvent
+    {
+        u64 _frame_id = kInvalidRenderingFrameId, _target_frame_id = kInvalidRenderingFrameId, _fence = 0u;
+        i64 _begin_ns = 0, _end_ns = 0;
+        u32 _thread_id = 0u; // Zero at RecordSubmissionTrace means use the calling OS thread ID.
+        ESubmissionTracePhase _phase = ESubmissionTracePhase::kFrontendSetup;
+        u32 _reason = 0u;
+    };
+
+    struct SubmissionGpuSample
+    {
+        u64 _frame_id = kInvalidRenderingFrameId;
+        u32 _slot_index = ~u32(0);
+        u64 _slot_epoch = 0u;
+        u32 _query_pair = 0u;
+        u64 _frequency = 0u, _begin_tick = 0u, _end_tick = 0u, _fence = 0u, _completed_fence = 0u;
+        u32 _external_wait_count = 0u;
+        bool _valid = false;
+        u32 _reason = 0u;
+    };
+
+    struct SubmissionCaptureStatus
+    {
+        bool _enabled = false;
+        u64 _frame_overflow = 0u, _event_overflow = 0u, _gpu_overflow = 0u;
+    };
     struct RenderingStatesData
     {
         // Counters — accumulated per frame by render thread
@@ -93,6 +141,7 @@ namespace Ailu::Render
         u32 _peak_in_flight_batches = 0u;
         u32 _head_of_line_wait_count = 0u;
         u64 _frame_id = kInvalidRenderingFrameId;
+        SubmissionFrameTelemetry _submission;
         u32 _flag = 0u;
 
         // Properties — set periodically by render thread
@@ -321,6 +370,20 @@ namespace Ailu::Render
 
     struct AILU_API RenderingStates
     {
+        // Main/quiescent configuration. Disable preserves pending records/status; enabling starts a fresh preallocated capture.
+        static void ConfigureSubmissionCapture(bool enabled, u32 frame_capacity = 16u, u32 event_capacity = 0u);
+        static SubmissionCaptureStatus CaptureSubmissionCaptureStatus();
+        static bool IsSubmissionCaptureEnabled() noexcept { return s_submission_capture_enabled.load(std::memory_order_relaxed); }
+        static bool IsSubmissionTraceEnabled() noexcept { return s_submission_trace_enabled.load(std::memory_order_relaxed); }
+        // CPU-complete caller only, after M2 publication. Reset() never appends completion history.
+        static void PublishCompletedSubmission(const RenderingStatesData &data);
+        static void DrainCompletedSubmissions(Vector<RenderingStatesData> &out);
+        static void RecordSubmissionTrace(SubmissionTraceEvent event);
+        static void DrainSubmissionTrace(Vector<SubmissionTraceEvent> &out);
+        static void PublishSubmissionGpuSample(const SubmissionGpuSample &sample);
+        static void DrainSubmissionGpuSamples(Vector<SubmissionGpuSample> &out);
+        // Shared steady-clock nanosecond domain across Main, Worker and recording jobs. Zero denotes unavailable in telemetry.
+        static i64 SubmissionClockNs() noexcept;
         // Backend owner only. Recording jobs merge their command-local statistics after join.
         static RenderingStatesData& RenderData()  { return s_render_data; }
 
@@ -338,7 +401,34 @@ namespace Ailu::Render
         // Backend owner, or the coordinator after join. Cancel accumulated work without publishing a completed snapshot.
         static void DiscardBackendData();
     private:
+        static std::atomic<bool> s_submission_capture_enabled;
+        static std::atomic<bool> s_submission_trace_enabled;
         inline static RenderingStatesData s_render_data;
         inline static RenderingStatesData s_display_data;
+    };
+
+    class AILU_API SubmissionTraceScope
+    {
+    public:
+        SubmissionTraceScope(u64 frame_id, ESubmissionTracePhase phase, u32 reason = 0u,
+                             u64 target_frame_id = kInvalidRenderingFrameId, u64 fence = 0u) noexcept : _begin_ns(0)
+        {
+            if (!RenderingStates::IsSubmissionTraceEnabled())
+                return;
+            _frame_id = frame_id;
+            _target_frame_id = target_frame_id;
+            _fence = fence;
+            _phase = phase;
+            _reason = reason;
+            _begin_ns = RenderingStates::SubmissionClockNs();
+        }
+        ~SubmissionTraceScope() noexcept;
+        SubmissionTraceScope(const SubmissionTraceScope &) = delete;
+        SubmissionTraceScope &operator=(const SubmissionTraceScope &) = delete;
+    private:
+        i64 _begin_ns;
+        u64 _frame_id, _target_frame_id, _fence;
+        ESubmissionTracePhase _phase;
+        u32 _reason;
     };
 }

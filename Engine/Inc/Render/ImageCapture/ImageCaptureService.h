@@ -1,19 +1,29 @@
 #pragma once
 
 #include "Render/ImageCapture/ImageCaptureTypes.h"
+#include "Render/RenderingStates.h"
 
 namespace Ailu::Render
 {
 class CommandBuffer;
+
+// Source identity is independent of the backend progress used for capture timeouts.
+enum class EImageCaptureFrameDomain : u8
+{
+    kSubmissionFrame,
+    kLegacyBackendProgress
+};
 class AILU_API ImageCaptureService final
 {
 public:
     static ImageCaptureSessionId BeginSequence(const ImageCaptureSequenceDesc &desc);
     static ImageCaptureSessionId CaptureOnce(CommandBuffer &cmd, Texture *texture,
                                              const ImageCaptureTextureDesc &texture_desc,
-                                             const ImageCaptureSequenceDesc &sequence_desc);
+                                             const ImageCaptureSequenceDesc &sequence_desc, u64 source_frame_id = kInvalidRenderingFrameId,
+                                             EImageCaptureFrameDomain source_domain = EImageCaptureFrameDomain::kSubmissionFrame);
     static bool TryCapture(ImageCaptureSessionId session_id, CommandBuffer &cmd, Texture *texture,
-                           const ImageCaptureTextureDesc &texture_desc);
+                           const ImageCaptureTextureDesc &texture_desc, u64 source_frame_id = kInvalidRenderingFrameId,
+                           EImageCaptureFrameDomain source_domain = EImageCaptureFrameDomain::kSubmissionFrame);
     static void Cancel(ImageCaptureSessionId session_id);
     // Memory-only sessions remain queryable until explicitly released; cleanup waits for all readbacks and background jobs.
     static void ReleaseMemorySession(ImageCaptureSessionId session_id);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "GraphicsAnalyzerFormatValidation.h"
 #include "VolumeTexturePreviewValidation.h"
 #include <bit>
@@ -148,7 +149,7 @@ namespace Ailu::Tests
                         if (format._kind && mip == 0u) continue;
                         if (format._kind == 2u && axis != 2u) continue;
                         g_engine_config.enable_graphics_job = mode == 1u;
-                        FrameResourceManager::Get().NewFrame();
+                        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
                         TextureDesc desc;
                         desc._width = 8u; desc._height = 4u; desc._depth = 2u; desc._mip_num = 4u;
                         desc._dimension = ETextureDimension::kTex3D; desc._format = format._legacy;
@@ -194,10 +195,13 @@ namespace Ailu::Tests
                         for (auto *debugger : {&before, &after}) debugger->SetDebugTextureVolumeView(view);
                         before.SetDebugTexturePreviewRequest(view_id, "Volume exact-boundary source", 1u, "Volume mutation", 0u, 0u, false, mip, 0u);
                         after.SetDebugTexturePreviewRequest(view_id, "Volume exact-boundary source", 1u, "Volume mutation", 0u, 0u, true, mip, 0u);
-                        before.Record(camera, view_id, graph, context); after.Record(camera, view_id, graph, context);
+                        before.Record(camera, view_id, graph, context, frame);
+            after.Record(camera, view_id, graph, context, frame);
                         std::unique_ptr<QueueGate> gate;
                         if (cases == 0u) gate = std::make_unique<QueueGate>(dx.GetDevice(), dx.GetValidationQueue());
-                        RenderPassContext data; data._view._view_id = view_id;
+                        RenderPassContext data{};
+                        data._frame._frame_index = frame;
+                        data._view._view_id = view_id;
                         RequirePool(graph.Execute(context, data), "Exact volume boundary graph failed"); graph.EndFrame();
                         if (gate)
                         {
@@ -367,7 +371,7 @@ namespace Ailu::Tests
         u32 special_index = 0u;
         for (const auto &entry : specials)
         {
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             const auto format = kFormats[entry._kind];
             TextureDesc desc;
             desc._width = 8u; desc._height = 4u; desc._depth = 2u; desc._mip_num = 4u;
@@ -408,13 +412,16 @@ namespace Ailu::Tests
             before.SetDebugTextureVolumeView(view); after.SetDebugTextureVolumeView(view);
             before.SetDebugTexturePreviewRequest(view_id, "Volume projection role", 1u, "Projection mutation", 0u, 0u, false, 1u, 0u, entry._display);
             after.SetDebugTexturePreviewRequest(view_id, "Volume projection role", 1u, "Projection mutation", 0u, 0u, true, 1u, 0u, entry._display);
-            before.Record(camera, view_id, graph, context); after.Record(camera, view_id, graph, context);
+            before.Record(camera, view_id, graph, context, frame);
+            after.Record(camera, view_id, graph, context, frame);
             if (entry._cancel_generation)
             {
                 auto changed = view; changed._mode = EDebugTextureVolumeMode::kPlaneX;
                 before.SetDebugTextureVolumeView(changed);
             }
-            RenderPassContext data; data._view._view_id = view_id;
+            RenderPassContext data{};
+            data._frame._frame_index = frame;
+            data._view._view_id = view_id;
             RequirePool(graph.Execute(context, data), "Volume projection graph failed"); graph.EndFrame(); CapturedTextureNativeDetail::EndFrame(false);
             if (entry._density_scale == 100.0f)
             {

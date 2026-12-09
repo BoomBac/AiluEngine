@@ -245,7 +245,7 @@ purpose/feature settings、提交序号和目标 array slice。值快照由 `Cam
 不比较每次快照的地址。临时 Camera 不会以栈指针进入延迟队列。
 
 `LightingSystem` 在 Scene RenderData/main thread 调用 `SubmitCapture`，只收集 CaptureJob。
-Pipeline 等待上一轮 render recording、建立当前 FrameResource slot 并准备 Scene 后，先处理仍匹配 active Scene identity 与有效性谓词的
+Pipeline 先取得有界 CPU frame credit、建立当前 FrameResource slot 并准备 Scene，再处理仍匹配 active Scene identity 与有效性谓词的
 捕获，再处理主 Camera 与 dirty Preview。旧 Scene 请求被丢弃；输出 wrapper 由请求持有，native GPU resource 的在途生存期由 RHI packet/fence 管理。
 
 Cubemap request 展开为六个 View：每面使用独立透视 Camera 快照、ViewId、View CB 和目标子资源，关闭后处理/AA/SR，
@@ -484,6 +484,56 @@ A resource-declared implementation and its runtime validation remain separate fo
 
 ## Frame, Scene, View and Graph contexts
 
+### Render frame identity
+
+Main reserves a monotonic submission ID through `GraphicsContext::ReserveSubmissionFrame` before scene or UI-only frame setup. Zero is valid;
+mode toggles and Worker stop/restart do not reset the sequence, and an aborted reservation is never reused. Skipped logic ticks do not reserve IDs.
+`Application::GetFrameCount` remains the logic tick; `GraphicsContext::GetFrameCount` remains backend progress for diagnostics/legacy maintenance.
+Neither the swapchain image index nor a queue fence is a render submission ID.
+
+`RenderFrameContext` carries the ID, FrameResource borrow, fenced slot and FrameAllocator borrow. Main prepares `NewFrame(frame_id)` and binds
+that context before draw recording. Renderer copies it into each view/pass; Camera preparation, temporal features and frame caches use that ID.
+CommandBuffer acquisition/Clear freezes its recording context before a joined UI job can use it. Its material cache key, slot and allocator therefore
+come from one snapshot. Standalone previews have no submission ID; their command group owns a CPU snapshot allocator and persistent upload owners.
+Background resource-only command buffers have no frontend snapshot allocation authorization. An explicit standalone Begin used for draws must also prepare and bind frame resources.
+
+Worker groups capture the consuming ID; pending Prelude is assigned at Begin, and legal post-terminal resource work remains next-frame Prelude.
+Frontend statistics are sealed under the producing ID and backend statistics under the consuming ID. Capture source IDs are copied at recording;
+manifest `engine_frame_domain` distinguishes submission IDs from standalone legacy backend progress. Capture timeout accounting uses backend progress
+separately, including when source and progress values differ. ViewCapture retains the previous output's source ID across its deferred readback.
+
+FrameResource Active/SetActive are Engine-owned exported functions, so native consumers share the same Main-only borrow. Destruction clears that borrow.
+
+CPU submission capacity defaults to one. `EngineConfig::_enable_inter_frame_streaming` is opt-in and requires a running, nondeferred async Worker;
+when enabled it admits at most two CPU frames through the same protocol. Single-thread and intra-frame modes retain capacity one; Graphics Jobs is
+independent. Scene, offscreen and UI-only use the shared reservation before slot/setup work. CPU record indices never select the three GPU lifetime slots.
+M5 acceptance of the opt-in path is recorded separately from the default behavior; the setting remains disabled by default.
+The Main producer and oldest backend consumer have separate identities; next-frame resource Prelude cannot cross an earlier terminal. Exact-ID waits
+and finite admitted-frame drains replace the normal previous-frame completion boolean. Main may prepare N+1 while Worker consumes N; N completion
+never clears Main's producing context. `LastSubmissionFrameId` means the last successful Seal,
+not CPU/GPU completion. Inter-frame CPU lead is available only through the explicit opt-in setting.
+
+Each slot occupation has a FrameTicket (submission/allocation ID, slot index, monotonically increasing slot epoch). NewFrame waits for matching prior
+CPU completion and that ticket's actual submitted queue fence before returning transient handles or resetting allocator/upload/constant-buffer storage.
+It never samples the latest global CPU fence to infer ownership. Present and offscreen EndFrame attach a one-shot callback before their internal native
+submit; the callback records that submission fence. Worker publishes CPU completion only after terminal processing, jobs, cleanup and Registry read scopes
+finish, outside its protocol lock. Failure pins the generation until teardown; zero and device-removal sentinel fences cannot authorize reuse.
+
+Frontend uploads close before terminal admission and seal before Worker Seal. Main-only active-slot accessors do not authorize background uploads;
+joined frontend jobs use their frozen ticket. Standalone/post-terminal constants use persistent owners, and graphics/compute/DXR decoding retains exact
+native upload pages until the list's actual GPU fence. UI's shared identity object buffer is initialized once; transformed drawers keep per-slot buffers.
+RG pool handles may remain held across frames. Returning a live handle requires an active release ticket and no future caller use; the handle becomes
+available only after that release ticket completes on CPU and GPU. Each manager lease carries a nonzero identity, so an old handle copy cannot return a
+new lease after the same resource pointer is reused. Main performs pool maintenance; Worker cleanup requests it without mutating the pool.
+
+The separate legacy RenderTexturePool issues globally unique opaque lease IDs rather than physical Object IDs. Frame-owned leases retire only at
+that ticket's CPU completion and actual terminal fence. Standalone terminal admission seals an explicit lease list, so later acquisitions are untouched.
+Release requests and safe cancellation do not prove retirement. A started submit without its callback fence remains pending/pinned; stale lease returns
+cannot free a later lease of the same physical texture. Persistent registrations use a separate Object-ID index. Main periodically deletes only completed,
+inactive allocations, with Ref destruction outside the pool lock. No global unused-RT sweep or latest-CPU-fence inference authorizes reuse.
+
+
+
 `RenderingData.h` declares `RenderFrameContext`, `SceneRenderData`, `RenderViewContext`, `RenderGraphResources` and their composed
 `RenderPassContext`. There is no active `RenderingData` type or compatibility overload. Renderer creates a local pass context per RenderView;
 each cubemap face receives fresh View and Graph state. Context Camera pointers borrow the request-owned value snapshot only through synchronous Graph recording.
@@ -495,9 +545,9 @@ View identity combines Scene identity, Camera RuntimeId, purpose and cubemap fac
 alongside camera-local storage. Graph handles are invalidated at Graph end; histories retain actual owned resources, never handles from another Graph.
 
 Gizmo world/screen lines and texture quads use dynamic CPU-visible vertex buffers with vertex bindless SRVs disabled: their shaders consume input-assembler
-attributes. Gizmo owns geometry groups indexed by the active FrameResource slot and by Submit order within the frame. NewFrame waits for the slot fence and
-releases completed native readers before reuse; each Submit in one frame takes a separate group, preserving snapshots from earlier Views. Frame identity comes
-from RenderPassContext. Texture quad buffers are created lazily. SetData retains its ordinary ownership/capacity checks and copy-on-write fallback; this does not
+attributes. Gizmo owns geometry groups indexed by the active FrameResource slot and by Submit order within the frame. NewFrame waits for the slot
+matching prior CPU ticket and actual final GPU fence, then releases completed native readers before reuse; each Submit in one frame takes a separate group, preserving snapshots from earlier Views. Frame identity comes
+from RenderPassContext and must match the actual producer when one exists. Texture quad buffers are created lazily. SetData retains its ordinary ownership/capacity checks and copy-on-write fallback; this does not
 authorize overwriting live geometry or bypassing actual GPU fences. Mesh/instanced-mesh buffers and texture SRVs retain their existing paths.
 
 Global Shader/ComputeShader bindings remain sequential recording state. Renderer explicitly rebinds Scene/View buffers before each View; commands capture bindings

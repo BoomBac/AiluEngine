@@ -531,7 +531,10 @@ namespace Ailu::Render
         _jitter = Vector4f::kZero;
         if ((_anti_aliasing == EAntiAliasing::kTAA && ResolvedTemporalMode() == EResolvedTemporalMode::kTAA) ||
             IsTemporalUpscalingActive())
-            ProcessJitter();
+        {
+            // Matrix refreshes outside production keep the last explicitly prepared jitter sequence.
+            ProcessJitter(_prev_vp_matrix_update_frame);
+        }
         _jittered_view_proj_matrix = _view_matrix * _proj_matrix;
         CalculateRenderRayCorners();
     }
@@ -943,10 +946,10 @@ namespace Ailu::Render
         rt = _render_far_top_right;
         rb = _render_far_bottom_right;
     }
-    void Camera::ProcessJitter()
+    void Camera::ProcessJitter(u64 frame_index)
     {
         f32 offset_x, offset_y;
-        g_halton_seq.Get(offset_x, offset_y,g_pGfxContext? g_pGfxContext->GetFrameCount():0u);
+        g_halton_seq.Get(offset_x, offset_y, frame_index);
         if (_camera_type == ECameraType::kOrthographic)
         {
             const Vector2D<u32> render_size = RenderSize();

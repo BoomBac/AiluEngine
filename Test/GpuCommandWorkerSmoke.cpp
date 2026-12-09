@@ -14,9 +14,11 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <functional>
+#include <exception>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -72,6 +74,8 @@ namespace
 
         Vector<u64> _tokens;
         Vector<u64> _sequences;
+        Vector<u64> _frame_ids;
+        Vector<u32> _frame_submission_indices;
         std::atomic<bool> _submitted{false};
         std::atomic<bool> _canceled{false};
     };
@@ -145,6 +149,8 @@ namespace
             else if (cmd->GetCmdType() == EGpuCommandType::kEndFrame)
             {
                 ExecuteRHICommandBuffer(cmd_buffer);
+                if (const auto completion = static_cast<CommandEndFrame *>(cmd)->_frame_completion)
+                    completion->PublishSubmittedFence(GetFenceValueCPU());
                 ++_terminal_executed_count;
             }
         }
@@ -174,6 +180,9 @@ namespace
                             "Submitted sequence order was not strictly increasing");
                     _submitted_sequences.push_back(seq);
                 }
+                _submitted_frame_ids.insert(_submitted_frame_ids.end(), mock->_frame_ids.begin(), mock->_frame_ids.end());
+                _submitted_frame_submission_indices.insert(_submitted_frame_submission_indices.end(), mock->_frame_submission_indices.begin(),
+                                                           mock->_frame_submission_indices.end());
                 mock->RecordingContext().RenderingStatesData().MergeTo(RenderingStates::RenderData());
                 ++list_count;
             }
@@ -191,6 +200,30 @@ namespace
             return SubmitWorkerCommands(std::move(cmds), std::move(params));
         }
 
+        Ref<FrameSubmissionCompletion> PushTerminalForTest(const String &name = "M4 terminal")
+        {
+            auto completion = MakeRef<FrameSubmissionCompletion>(FrameTicket{});
+            auto *terminal = CommandPool::Get().Alloc<CommandEndFrame>();
+            terminal->_frame_completion = completion;
+            SubmitParams params{name, true};
+            params._frame_completion = completion;
+            PushGroup({terminal}, std::move(params));
+            return completion;
+        }
+
+        void AbortForTest()
+        {
+            std::lock_guard lock(_abort_mutex);
+            _cmd_worker->Stop();
+        }
+        void SealFrameForTest(u64 frame_id) { _cmd_worker->SealFrame(frame_id); }
+
+        Vector<RenderingStatesData> SnapshotCompletedStats()
+        {
+            std::lock_guard lock(_submit_mutex);
+            return _completed_stats;
+        }
+
         void RunSyncForTest()
         {
             RunWorkerSyncIfSingleThread();
@@ -198,11 +231,7 @@ namespace
 
         void SignalFrameStart()
         {
-            {
-                std::lock_guard lock(_sync_mutex);
-                _main_finished = true;
-            }
-            _render_wait.notify_one();
+            NotifyLegacyWorkerFrame();
         }
 
         void WaitForFrameComplete()
@@ -228,23 +257,46 @@ namespace
             return _submitted_tokens;
         }
 
+        Vector<u64> SnapshotSubmittedFrameIds()
+        {
+            std::lock_guard lock(_submit_mutex);
+            return _submitted_frame_ids;
+        }
+
+        Vector<u32> SnapshotFrameSubmissionIndices()
+        {
+            std::lock_guard lock(_submit_mutex);
+            return _submitted_frame_submission_indices;
+        }
+
+        Vector<u64> SnapshotBegunFrameIds()
+        {
+            std::lock_guard lock(_submit_mutex);
+            return _begun_frame_ids;
+        }
+
         void ResetObservations()
         {
             std::lock_guard lock(_submit_mutex);
             _submitted_tokens.clear();
             _submitted_sequences.clear();
+            _submitted_frame_ids.clear();
+            _submitted_frame_submission_indices.clear();
+            _begun_frame_ids.clear();
             _submit_batch_sizes.clear();
+            _completed_stats.clear();
             _terminal_executed_count.store(0u, std::memory_order_release);
+            _notify_complete_count.store(0u, std::memory_order_release);
             _end_frame_hook_count.store(0u, std::memory_order_release);
             _abort_count.store(0u, std::memory_order_release);
             _begin_frame_sync_count.store(0u, std::memory_order_release);
             _created_command_buffers.clear();
             _on_worker_wake = {};
+            _on_worker_complete = {};
             RenderingStates::RenderData() = {};
             RenderingStates::DiscardFrontendData();
             {
                 std::lock_guard sync_lock(_sync_mutex);
-                _main_finished = false;
                 _render_finished = false;
             }
         }
@@ -271,35 +323,33 @@ namespace
             cmd.reset();
         }
 
-        void BeginCommandGroupRecording(RHICommandBuffer *cmd_buffer, SubmitParams &, u64 submission_index) override
+        void BeginCommandGroupRecording(RHICommandBuffer *cmd_buffer, SubmitParams &params, u64 submission_index) override
         {
-            static_cast<MockRHICommandBuffer *>(cmd_buffer)->_sequences.push_back(submission_index);
+            auto *mock = static_cast<MockRHICommandBuffer *>(cmd_buffer);
+            mock->_sequences.push_back(submission_index);
+            mock->_frame_ids.push_back(params._frame_id);
+            mock->_frame_submission_indices.push_back(params._frame_submission_index);
         }
 
         bool IsWorkerGraphicsJobsEnabled() const override { return _graphics_jobs.load(std::memory_order_acquire); }
         bool IsWorkerMultiThreadRendering() const override { return _multi_thread.load(std::memory_order_acquire); }
         bool IsWorkerExitRequested() const override { return _exit_requested.load(std::memory_order_acquire); }
 
-        void WaitForWorkerFrameStart() override
-        {
-            std::unique_lock lock(_sync_mutex);
-            _render_wait.wait(lock, [&]() { return _main_finished || _exit_requested.load(std::memory_order_acquire); });
-            _main_finished = false;
-        }
 
         void NotifyWorkerWake() override
         {
             if (_on_worker_wake)
                 _on_worker_wake();
-            {
-                std::lock_guard lock(_sync_mutex);
-                _main_finished = true;
-            }
-            _render_wait.notify_one();
+            NotifyLegacyWorkerFrame();
         }
 
         void NotifyWorkerFrameComplete() override
         {
+            {
+                std::lock_guard lock(_submit_mutex);
+                _completed_stats.push_back(RenderingStates::DisplayData());
+            }
+            _notify_complete_count.fetch_add(1u, std::memory_order_acq_rel);
             if (_multi_thread.load(std::memory_order_acquire))
             {
                 {
@@ -308,11 +358,17 @@ namespace
                 }
                 _main_wait.notify_one();
             }
+            if (_on_worker_complete)
+                _on_worker_complete();
         }
 
-        void OnWorkerBeginFrame(bool) override
+        void OnWorkerBeginFrame(bool, u64 frame_id) override
         {
-            RenderingStates::BeginBackendFrame(GetFrameCount());
+            RenderingStates::BeginBackendFrame(frame_id);
+            {
+                std::lock_guard lock(_submit_mutex);
+                _begun_frame_ids.push_back(frame_id);
+            }
             _begin_frame_sync_count.fetch_add(1u, std::memory_order_relaxed);
         }
 
@@ -324,7 +380,7 @@ namespace
 
         void OnWorkerAbortFrame(bool is_async_error, const char *) override
         {
-            _abort_count.fetch_add(1u, std::memory_order_relaxed);
+            _abort_count.fetch_add(1u, std::memory_order_release);
             if (is_async_error)
             {
                 std::lock_guard lock(_sync_mutex);
@@ -343,21 +399,26 @@ namespace
         std::atomic<u64> _fence_cpu{0u};
         std::atomic<u64> _frame_count{0u};
         std::atomic<u32> _terminal_executed_count{0u};
+        std::atomic<u32> _notify_complete_count{0u};
         std::atomic<u32> _end_frame_hook_count{0u};
         std::atomic<u32> _abort_count{0u};
         std::atomic<u32> _begin_frame_sync_count{0u};
         std::function<void()> _on_worker_wake;
+        std::function<void()> _on_worker_complete;
         std::mutex _submit_mutex;
         std::condition_variable _submit_cv;
         Vector<u64> _submitted_tokens;
         Vector<u64> _submitted_sequences;
+        Vector<u64> _submitted_frame_ids;
+        Vector<u32> _submitted_frame_submission_indices;
+        Vector<u64> _begun_frame_ids;
         Vector<size_t> _submit_batch_sizes;
+        Vector<RenderingStatesData> _completed_stats;
+        std::mutex _abort_mutex;
         std::mutex _pool_mutex;
         Vector<Ref<MockRHICommandBuffer>> _created_command_buffers;
         std::mutex _sync_mutex;
-        std::condition_variable _render_wait;
         std::condition_variable _main_wait;
-        bool _main_finished = false;
         bool _render_finished = false;
     };
 
@@ -369,6 +430,149 @@ namespace
             static_cast<MockRHICommandBuffer *>(rhi)->_tokens.push_back(token);
         };
         return cmd;
+    }
+
+    void TestExplicitFrameIdentity()
+    {
+        MockGraphicsContext ctx;
+        constexpr u64 kBackendOffset = 41u;
+        ctx._frame_count.store(kBackendOffset, std::memory_order_release);
+        Require(!ctx.HasProducingFrame() && ctx.LastSubmissionFrameId() == kInvalidRenderingFrameId,
+                "A new context reported a producing or submitted frame");
+        for (u32 skipped_tick = 0u; skipped_tick < 64u; ++skipped_tick)
+        {
+            Require(!ctx.HasProducingFrame() && ctx.LastSubmissionFrameId() == kInvalidRenderingFrameId,
+                    "Idle owner queries admitted a render frame");
+        }
+
+        u64 next_frame_id = 0u;
+        for (const bool async_mode : {false, true})
+        {
+            ctx._multi_thread.store(async_mode, std::memory_order_release);
+            ctx._graphics_jobs.store(true, std::memory_order_release);
+            ctx.SetMultiThreadRendering(async_mode);
+            for (u32 frame_index = 0u; frame_index < 100u; ++frame_index)
+            {
+                ctx.ResetObservations();
+                const u64 backend_before = ctx.GetFrameCount();
+                const u64 prelude_token = next_frame_id * 2u + 1u;
+                ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"IdentityPrelude"});
+                const u64 frame_id = ctx.ReserveSubmissionFrame();
+                Require(frame_id == next_frame_id++ && frame_id != backend_before && ctx.HasProducingFrame() &&
+                            ctx.GetProducingFrameId() == frame_id,
+                        "Render admission reused an ID, consumed an idle tick or selected the backend progress counter");
+                if (frame_id == 0u)
+                {
+                    std::atomic<u32> rejected_queries{0u};
+                    std::jthread wrong_owner([&]
+                    {
+                        try
+                        {
+                            (void) ctx.GetProducingFrameId();
+                        }
+                        catch (const std::logic_error &)
+                        {
+                            ++rejected_queries;
+                        }
+                        try
+                        {
+                            (void) ctx.ReserveSubmissionFrame();
+                        }
+                        catch (const std::logic_error &)
+                        {
+                            ++rejected_queries;
+                        }
+                    });
+                    wrong_owner.join();
+                    Require(rejected_queries.load() == 2u && ctx.GetProducingFrameId() == 0u,
+                            "A foreign thread read or changed the frontend frame identity");
+                }
+
+                ctx.BeginSubmissionFrame(frame_id);
+                ctx.PushGroup({MakeTokenCmd(prelude_token + 1u)}, SubmitParams{"IdentityBody"});
+                RenderingStates::FrontendData(frame_id).CpuRenderRecordingTimeMs = 1000.0f + static_cast<f32>(frame_id);
+                ctx.EndFrame();
+                Require(ctx.HasProducingFrame() && ctx.GetProducingFrameId() == frame_id &&
+                            ctx.GetFrameCount() == backend_before && ctx._terminal_executed_count.load() == 0u,
+                        "Terminal admission changed the producing identity or completed an unsealed frame");
+                ctx.SealSubmissionFrame();
+                Require(!ctx.HasProducingFrame() && ctx.LastSubmissionFrameId() == frame_id,
+                        "Seal did not publish and clear the producing identity");
+                ctx.WaitForSubmissionFrame();
+
+                const auto completed = RenderingStates::DisplayData();
+                Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == backend_before + 1u &&
+                            ctx._terminal_executed_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u &&
+                            ctx._begin_frame_sync_count.load() == 1u && completed._frame_id == frame_id &&
+                            completed.CommandGroupCount == 3u &&
+                            completed.CpuRenderRecordingTimeMs == 1000.0f + static_cast<f32>(frame_id),
+                        "An admitted ID did not map to one backend Begin, terminal, CPU completion and matching statistics");
+                Require(ctx.SnapshotBegunFrameIds() == Vector<u64>{frame_id} &&
+                            ctx.SnapshotSubmittedFrameIds() == Vector<u64>{frame_id, frame_id, frame_id} &&
+                            ctx.SnapshotFrameSubmissionIndices() == Vector<u32>{1u, 2u, 3u} &&
+                            ctx.SnapshotSubmittedTokens() == Vector<u64>{MockGraphicsContext::_upload_token, prelude_token + 1u},
+                        "Prelude, body and terminal did not retain their consuming ID and ordered frame-local indices");
+                if (frame_index == 0u)
+                {
+                    bool duplicate_seal_rejected = false;
+                    try
+                    {
+                        ctx.SealSubmissionFrame();
+                    }
+                    catch (const std::logic_error &)
+                    {
+                        duplicate_seal_rejected = true;
+                    }
+                    Require(duplicate_seal_rejected && ctx.GetFrameCount() == backend_before + 1u,
+                            "A frame accepted duplicate Seal or completed more than once");
+                }
+            }
+            ctx.SetMultiThreadRendering(false);
+        }
+
+        ctx.ResetObservations();
+        ctx._multi_thread.store(true, std::memory_order_release);
+        ctx.SetMultiThreadRendering(true);
+        const u64 backend_before_abort = ctx.GetFrameCount();
+        const u64 last_submitted = ctx.LastSubmissionFrameId();
+        const u64 aborted_id = ctx.ReserveSubmissionFrame();
+        Require(aborted_id == next_frame_id++, "Mode changes reset the render identity generator");
+        ctx.BeginSubmissionFrame(aborted_id);
+        ctx.EndFrame();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!ctx.IsSubmissionFrameWaitingForSeal() && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::yield();
+        }
+        Require(ctx.IsSubmissionFrameWaitingForSeal(), "Identity abort fixture did not reach its unsealed terminal");
+        ctx.SetMultiThreadRendering(false);
+        Require(!ctx.HasProducingFrame() && !ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == backend_before_abort &&
+                    ctx._terminal_executed_count.load() == 0u && ctx.LastSubmissionFrameId() == last_submitted,
+                "Abort published a normal completion or retained a producing context");
+        bool reused_id_rejected = false;
+        try
+        {
+            ctx.BeginSubmissionFrame(aborted_id);
+        }
+        catch (const std::invalid_argument &)
+        {
+            reused_id_rejected = true;
+        }
+        Require(reused_id_rejected && !ctx.HasProducingFrame(), "An aborted ID was accepted for a second admission");
+
+        ctx.ResetObservations();
+        ctx._multi_thread.store(false, std::memory_order_release);
+        ctx.SetMultiThreadRendering(false);
+        const u64 restarted_id = ctx.ReserveSubmissionFrame();
+        Require(restarted_id == next_frame_id && restarted_id > aborted_id, "Restart reused an aborted submission identity");
+        ctx.BeginSubmissionFrame(restarted_id);
+        ctx.EndFrame();
+        ctx.SealSubmissionFrame();
+        ctx.WaitForSubmissionFrame();
+        Require(RenderingStates::DisplayData()._frame_id == restarted_id && ctx.GetFrameCount() == backend_before_abort + 1u,
+                "Restart paired completion statistics with backend progress instead of the new submission ID");
+        std::cout << "PASS explicit frame identity: frame zero, idle queries, 100 sync + 100 async frames, "
+                     "owner guard, abort/restart and group/stat matching\n";
     }
 
     void TestMpscOrderingAndBatching(MockGraphicsContext &ctx)
@@ -461,11 +665,12 @@ namespace
         ctx._multi_thread.store(true, std::memory_order_release);
         ctx.SetMultiThreadRendering(true);
 
-        const u64 first_frame = ctx.GetFrameCount();
+        const u64 backend_before = ctx.GetFrameCount();
+        const u64 first_frame = ctx.ReserveSubmissionFrame();
         ctx.BeginSubmissionFrame(first_frame);
         ctx.PushGroup({MakeTokenCmd(901u)}, SubmitParams{"StreamingPrefix"});
         Require(ctx.WaitForSubmittedCount(1u, std::chrono::seconds(5)), "Streaming worker did not submit the open-frame prefix");
-        Require(ctx.GetFrameCount() == first_frame && ctx._end_frame_hook_count.load() == 0u,
+        Require(ctx.GetFrameCount() == backend_before && ctx._end_frame_hook_count.load() == 0u,
                 "Streaming prefix submission completed the active frame");
 
         ctx.EndFrame();
@@ -473,39 +678,34 @@ namespace
         while (!ctx.IsSubmissionFrameWaitingForSeal() && std::chrono::steady_clock::now() < seal_deadline)
             std::this_thread::yield();
         Require(ctx.IsSubmissionFrameWaitingForSeal(), "Worker did not park at the unsealed terminal");
-        Require(ctx.GetFrameCount() == first_frame && ctx._terminal_executed_count.load() == 0u &&
+        Require(ctx.GetFrameCount() == backend_before && ctx._terminal_executed_count.load() == 0u &&
                     ctx._end_frame_hook_count.load() == 0u,
                 "Worker executed an unsealed terminal");
 
-        std::atomic<bool> prelude_recorded{false};
-        auto *prelude = CommandPool::Get().Alloc<CommandCustom>();
-        prelude->_func = [&](RHICommandBuffer *native)
-        {
-            static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(904u);
-            prelude_recorded.store(true, std::memory_order_release);
-        };
-        ctx.PushGroup({prelude}, SubmitParams{"NextFrameResourcePrelude"});
+        ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"NextFrameResourcePrelude"});
 
         ctx.SealSubmissionFrame();
         ctx.WaitForSubmissionFrame();
-        Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == first_frame + 1u &&
+        Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == backend_before + 1u &&
                     ctx._terminal_executed_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u,
                 "Sealed streaming frame did not complete exactly once");
         Require((ctx.SnapshotSubmittedTokens() == Vector<u64>{901u}), "Streaming frame payload mismatch");
-        Require(!prelude_recorded.load(std::memory_order_acquire), "Terminal-following prelude was recorded in the preceding frame");
-        ctx.BeginSubmissionFrame(ctx.GetFrameCount());
+        Require(ctx.SnapshotSubmittedTokens() == Vector<u64>{901u}, "Terminal-following prelude was recorded in the preceding frame");
+        ctx.BeginSubmissionFrame(ctx.ReserveSubmissionFrame());
         ctx.EndFrame();
         ctx.SealSubmissionFrame();
         ctx.WaitForSubmissionFrame();
-        Require(prelude_recorded.load(std::memory_order_acquire) && ctx.GetFrameCount() == first_frame + 2u &&
-                    (ctx.SnapshotSubmittedTokens() == Vector<u64>{901u, 904u}), "Next Begin lost or misattributed its resource prelude");
+        Require(ctx.GetFrameCount() == backend_before + 2u &&
+                    (ctx.SnapshotSubmittedTokens() == Vector<u64>{901u, MockGraphicsContext::_upload_token}),
+                "Next Begin lost or misattributed its resource prelude");
         ctx.SetMultiThreadRendering(false);
 
         // Stop while the worker is waiting for Seal must fail this generation and permit a clean restart.
         ctx.ResetObservations();
         ctx._multi_thread.store(true, std::memory_order_release);
         ctx.SetMultiThreadRendering(true);
-        const u64 aborted_frame = ctx.GetFrameCount();
+        const u64 aborted_backend_before = ctx.GetFrameCount();
+        const u64 aborted_frame = ctx.ReserveSubmissionFrame();
         ctx.BeginSubmissionFrame(aborted_frame);
         ctx.PushGroup({MakeTokenCmd(902u)}, SubmitParams{"StreamingStopPrefix"});
         Require(ctx.WaitForSubmittedCount(1u, std::chrono::seconds(5)), "Stop test prefix was not submitted");
@@ -515,7 +715,7 @@ namespace
             std::this_thread::yield();
         Require(ctx.IsSubmissionFrameWaitingForSeal(), "Stop test worker did not reach the unsealed terminal");
         ctx.SetMultiThreadRendering(false);
-        Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == aborted_frame &&
+        Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == aborted_backend_before &&
                     ctx._terminal_executed_count.load() == 0u && ctx._end_frame_hook_count.load() == 0u,
                 "Stopping an unsealed frame reported normal completion");
         bool stopped_wait_failed = false;
@@ -532,7 +732,7 @@ namespace
         ctx.ResetObservations();
         ctx._multi_thread.store(true, std::memory_order_release);
         ctx.SetMultiThreadRendering(true);
-        ctx.BeginSubmissionFrame(ctx.GetFrameCount());
+        ctx.BeginSubmissionFrame(ctx.ReserveSubmissionFrame());
         ctx.PushGroup({MakeTokenCmd(903u)}, SubmitParams{"StreamingRestart"});
         ctx.EndFrame();
         ctx.SealSubmissionFrame();
@@ -551,16 +751,17 @@ namespace
             ctx._graphics_jobs.store(jobs_enabled, std::memory_order_release);
             ctx._multi_thread.store(false, std::memory_order_release);
             ctx.SetMultiThreadRendering(false);
-            const u64 frame_id = ctx.GetFrameCount();
+            const u64 backend_before = ctx.GetFrameCount();
+            const u64 frame_id = ctx.ReserveSubmissionFrame();
             ctx.BeginSubmissionFrame(frame_id);
             ctx.PushGroup({MakeTokenCmd(911u)}, SubmitParams{"StreamingSyncPrefix"});
             ctx.EndFrame();
-            Require(ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == frame_id &&
+            Require(ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == backend_before &&
                         ctx.SnapshotSubmittedTokens().empty() && ctx._terminal_executed_count.load() == 0u,
                     "Synchronous explicit frame ran before Seal");
             ctx.SealSubmissionFrame();
             ctx.WaitForSubmissionFrame();
-            Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == frame_id + 1u &&
+            Require(!ctx.IsSubmissionFrameOpen() && ctx.GetFrameCount() == backend_before + 1u &&
                         (ctx.SnapshotSubmittedTokens() == Vector<u64>{911u}) &&
                         ctx._terminal_executed_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u,
                     "Synchronous sealed frame did not drain its prefix and terminal exactly once");
@@ -570,11 +771,12 @@ namespace
         ctx._graphics_jobs.store(false, std::memory_order_release);
         ctx._multi_thread.store(true, std::memory_order_release);
         ctx.SetMultiThreadRendering(true);
-        const u64 frame_id = ctx.GetFrameCount();
+        const u64 backend_before = ctx.GetFrameCount();
+        const u64 frame_id = ctx.ReserveSubmissionFrame();
         ctx.BeginSubmissionFrame(frame_id);
         ctx.PushGroup({MakeTokenCmd(912u)}, SubmitParams{"StreamingAsyncJobsOff"});
         Require(ctx.WaitForSubmittedCount(1u, std::chrono::seconds(5)), "Async Jobs-off worker did not stream an open-frame prefix");
-        Require(ctx.GetFrameCount() == frame_id && ctx._terminal_executed_count.load() == 0u,
+        Require(ctx.GetFrameCount() == backend_before && ctx._terminal_executed_count.load() == 0u,
                 "Async Jobs-off prefix submission completed its frame");
         ctx.EndFrame();
         const auto terminal_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -596,14 +798,15 @@ namespace
             ctx._graphics_jobs.store(jobs_enabled, std::memory_order_release);
             ctx._multi_thread.store(false, std::memory_order_release);
             ctx.SetMultiThreadRendering(false);
-            const u64 frame_id = ctx.GetFrameCount();
+            const u64 backend_before = ctx.GetFrameCount();
+            const u64 frame_id = ctx.ReserveSubmissionFrame();
             ctx.BeginSubmissionFrame(frame_id);
             constexpr u32 kGroupCount = 1025u;
             for (u32 index = 0u; index < kGroupCount; ++index)
             {
                 ctx.PushGroup({MakeTokenCmd(index + 1u)}, SubmitParams{"SyncAdmission"});
             }
-            Require(!ctx.SnapshotSubmittedTokens().empty() && ctx.GetFrameCount() == frame_id &&
+            Require(!ctx.SnapshotSubmittedTokens().empty() && ctx.GetFrameCount() == backend_before &&
                         ctx._terminal_executed_count.load() == 0u, "Synchronous admission did not drain its bounded prefix before Seal");
             ctx.EndFrame();
             ctx.SealSubmissionFrame();
@@ -614,7 +817,7 @@ namespace
             {
                 Require(tokens[index] == index + 1u, "Synchronous admission changed group order");
             }
-            Require(ctx.GetFrameCount() == frame_id + 1u && ctx._terminal_executed_count.load() == 1u,
+            Require(ctx.GetFrameCount() == backend_before + 1u && ctx._terminal_executed_count.load() == 1u,
                     "Synchronous admission completed its frame more than once");
         }
 
@@ -623,7 +826,7 @@ namespace
             ctx.ResetObservations();
             ctx._multi_thread.store(async_mode, std::memory_order_release);
             ctx.SetMultiThreadRendering(async_mode);
-            ctx.BeginSubmissionFrame(ctx.GetFrameCount());
+            ctx.BeginSubmissionFrame(ctx.ReserveSubmissionFrame());
             ctx.PushGroup({MakeTokenCmd(921u)}, SubmitParams{"PausePrefix"});
             {
                 auto pause = ctx.PauseSubmission();
@@ -648,7 +851,7 @@ namespace
         ctx.ResetObservations();
         ctx._multi_thread.store(true, std::memory_order_release);
         ctx.SetMultiThreadRendering(true);
-        ctx.BeginSubmissionFrame(ctx.GetFrameCount());
+        ctx.BeginSubmissionFrame(ctx.ReserveSubmissionFrame());
         ctx.PushGroup({MakeTokenCmd(1u)}, SubmitParams{"DeferredDiagnostic"});
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (!ctx.IsSubmissionFrameWaitingForSeal() && std::chrono::steady_clock::now() < deadline)
@@ -672,7 +875,7 @@ namespace
         {
             Require(tokens[index] == index + 1u, "Deferred diagnostic changed group order");
         }
-        ctx.BeginSubmissionFrame(ctx.GetFrameCount());
+        ctx.BeginSubmissionFrame(ctx.ReserveSubmissionFrame());
         ctx.PushGroup({MakeTokenCmd(2048u)}, SubmitParams{"DeferredStop"});
         ctx.SetMultiThreadRendering(false);
         bool aborted = false;
@@ -693,7 +896,8 @@ namespace
         ctx._graphics_jobs.store(true, std::memory_order_release);
         ctx._multi_thread.store(true, std::memory_order_release);
         ctx.SetMultiThreadRendering(true);
-        const u64 frame_id = ctx.GetFrameCount();
+        const u64 backend_before = ctx.GetFrameCount();
+        const u64 frame_id = ctx.ReserveSubmissionFrame();
         ctx.BeginSubmissionFrame(frame_id);
 
         FlushGate recorder_entered;
@@ -891,6 +1095,7 @@ namespace
 
     void TestExceptionAndSubmitFailurePreservesPrefix(MockGraphicsContext &ctx)
     {
+        std::cout << "BEGIN LEGACY submitted prefix / recording failure" << std::endl;
         // Case 1: Batch A submits, Batch B throws during recording, Batch C cancels cleanly and terminal never runs.
         ctx.ResetObservations();
         ctx._graphics_jobs.store(true, std::memory_order_release);
@@ -941,7 +1146,9 @@ namespace
                 ++canceled_count;
         Require(canceled_count >= 2u, "Unsubmitted BatchB/BatchC command buffers were not canceled");
 
-        // Case 2: RunSync submit failure prevents terminal execution and cleans queue for next frame.
+        std::cout << "PASS LEGACY submitted prefix / recording failure" << std::endl;
+        std::cout << "BEGIN LEGACY sync submit failure / explicit recovery" << std::endl;
+        // Case 2: RunSync submit failure prevents terminal execution and remains sticky until an explicit lifecycle Stop.
         ctx.ResetObservations();
         ctx._graphics_jobs.store(true, std::memory_order_release);
         ctx._multi_thread.store(false, std::memory_order_release);
@@ -960,11 +1167,23 @@ namespace
         Require(ctx._terminal_executed_count.load() == 0u && ctx._end_frame_hook_count.load() == 0u,
                 "RunSync executed terminal after submit failure");
 
-        // Recovery frame after failure succeeds cleanly.
+        bool sticky_rejected = false;
+        try
+        {
+            ctx.PushGroup({MakeTokenCmd(56u)}, SubmitParams{"SyncRetryBeforeStop"});
+        }
+        catch (const std::runtime_error &error)
+        {
+            sticky_rejected = std::string(error.what()).find("Injected mock submit failure") != std::string::npos;
+        }
+        Require(sticky_rejected && ctx.SnapshotSubmittedTokens().empty(), "Sync failure was silently cleared before its lifecycle Stop");
+        ctx.SetMultiThreadRendering(false);
+        // Recovery starts only after Stop joined/drained the failed lifecycle and acknowledged its sticky error.
         ctx.ResetObservations();
         ctx.PushGroup({MakeTokenCmd(77u)}, SubmitParams{"SyncRecover"});
         ctx.EndFrame();
         Require((ctx.SnapshotSubmittedTokens() == Vector<u64>{77u}), "Recovery frame failed after aborted RunSync");
+        std::cout << "PASS LEGACY sync submit failure / explicit recovery" << std::endl;
     }
 
     void TestRestartCycles200(MockGraphicsContext &ctx)
@@ -1003,8 +1222,9 @@ namespace
 
             FlushGate prefix_entered;
             FlushGate release_prefix;
-            std::atomic<bool> later_recorded{false};
-            std::exception_ptr producer_failure;
+            std::atomic<bool> later_recorded{false}, producer_deferred{false};
+            Weak<u32> deferred_owner;
+            std::exception_ptr producer_failure, flush_failure;
             auto *prefix = CommandPool::Get().Alloc<CommandCustom>();
             prefix->_func = [&](RHICommandBuffer *native)
             {
@@ -1018,13 +1238,22 @@ namespace
                 try
                 {
                     prefix_entered.Wait();
+                    auto owner = MakeRef<u32>(802u);
+                    deferred_owner = owner;
                     auto *later = CommandPool::Get().Alloc<CommandCustom>();
-                    later->_func = [&](RHICommandBuffer *native)
+                    later->_func = [&, owner = std::move(owner)](RHICommandBuffer *native)
                     {
                         later_recorded.store(true, std::memory_order_release);
-                        static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(802u);
+                        static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(*owner);
                     };
                     ctx.PushGroup({later}, SubmitParams{"OrderedFlushLaterProducer"});
+                }
+                catch (const std::runtime_error &error)
+                {
+                    if (std::string(error.what()).find("paused") != std::string::npos)
+                        producer_deferred.store(true);
+                    else
+                        producer_failure = std::current_exception();
                 }
                 catch (...)
                 {
@@ -1034,10 +1263,31 @@ namespace
             });
 
             // No SignalFrameStart/terminal: a producing owner must be able to drain its captured prefix.
-            ctx.FlushPendingCommands();
+            try
+            {
+                ctx.FlushPendingCommands();
+            }
+            catch (...)
+            {
+                flush_failure = std::current_exception();
+            }
             producer.join();
-            if (producer_failure)
-                std::rethrow_exception(producer_failure);
+            if (producer_failure || flush_failure)
+            {
+                ctx.SetMultiThreadRendering(false);
+                std::rethrow_exception(producer_failure ? producer_failure : flush_failure);
+            }
+            Require(producer_deferred.load() && deferred_owner.expired(), "Paused producer did not defer or release its rejected payload owner");
+            // Retry only after Resume, preserving the original fixed-prefix ordering oracle.
+            auto retry_owner = MakeRef<u32>(802u);
+            Weak<u32> retry_weak = retry_owner;
+            auto *retry = CommandPool::Get().Alloc<CommandCustom>();
+            retry->_func = [&, owner = std::move(retry_owner)](RHICommandBuffer *native)
+            {
+                later_recorded.store(true, std::memory_order_release);
+                static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(*owner);
+            };
+            ctx.PushGroup({retry}, SubmitParams{"OrderedFlushDeferredRetryAfterResume"});
             Require((ctx.SnapshotSubmittedTokens() == Vector<u64>{801u}) && !later_recorded.load(std::memory_order_acquire),
                     "Ordered flush consumed work published after its prefix snapshot");
             Require(ctx.GetFrameCount() == frame_before && ctx._terminal_executed_count.load() == 0u &&
@@ -1053,7 +1303,7 @@ namespace
             ctx.SignalFrameStart();
             ctx.WaitForFrameComplete();
             ctx.SetMultiThreadRendering(false);
-            Require((ctx.SnapshotSubmittedTokens() == Vector<u64>{801u, 802u}) && later_recorded.load(std::memory_order_acquire),
+            Require((ctx.SnapshotSubmittedTokens() == Vector<u64>{801u, 802u}) && later_recorded.load() && retry_weak.expired(),
                     "Normal frame completion duplicated the drained prefix or lost later work");
             const auto completed = RenderingStates::DisplayData();
             Require(ctx._terminal_executed_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u &&
@@ -1073,7 +1323,8 @@ namespace
             ctx.SetMultiThreadRendering(true);
             FlushGate prefix_entered;
             FlushGate release_prefix;
-            std::atomic<bool> later_recorded{false};
+            std::atomic<bool> later_recorded{false}, producer_deferred{false};
+            Weak<u32> deferred_owner;
             std::exception_ptr producer_failure;
             auto *prefix = CommandPool::Get().Alloc<CommandCustom>();
             prefix->_func = [&](RHICommandBuffer *native)
@@ -1092,9 +1343,18 @@ namespace
                 try
                 {
                     prefix_entered.Wait();
+                    auto owner = MakeRef<u32>(1u);
+                    deferred_owner = owner;
                     auto *later = CommandPool::Get().Alloc<CommandCustom>();
-                    later->_func = [&](RHICommandBuffer *) { later_recorded.store(true, std::memory_order_release); };
+                    later->_func = [&, owner = std::move(owner)](RHICommandBuffer *) { later_recorded.store(true, std::memory_order_release); };
                     ctx.PushGroup({later}, SubmitParams{"OrderedFlushAfterFailure"});
+                }
+                catch (const std::runtime_error &error)
+                {
+                    if (std::string(error.what()).find("paused") != std::string::npos)
+                        producer_deferred.store(true);
+                    else
+                        producer_failure = std::current_exception();
                 }
                 catch (...)
                 {
@@ -1113,10 +1373,11 @@ namespace
                 failed = std::string(error.what()).find(expected) != std::string::npos;
             }
             producer.join();
+            ctx.SetMultiThreadRendering(false);
             if (producer_failure)
                 std::rethrow_exception(producer_failure);
-            ctx.SetMultiThreadRendering(false);
-            Require(failed && !later_recorded.load(std::memory_order_acquire) && ctx.SnapshotSubmittedTokens().empty() &&
+            Require(failed && producer_deferred.load() && deferred_owner.expired() &&
+                        !later_recorded.load(std::memory_order_acquire) && ctx.SnapshotSubmittedTokens().empty() &&
                         ctx._terminal_executed_count.load() == 0u && ctx._end_frame_hook_count.load() == 0u,
                     "Ordered flush swallowed failure, submitted trailing work or reported frame completion");
             bool canceled_recording = false;
@@ -1161,7 +1422,8 @@ namespace
             FlushGate prefix_entered;
             FlushGate release_prefix;
             std::atomic<bool> stop_wake_seen{false};
-            std::atomic<bool> later_recorded{false};
+            std::atomic<bool> later_recorded{false}, producer_deferred{false};
+            Weak<u32> deferred_owner;
             std::exception_ptr stop_failure;
             ctx._on_worker_wake = [&]
             {
@@ -1186,9 +1448,20 @@ namespace
                 try
                 {
                     prefix_entered.Wait();
+                    auto owner = MakeRef<u32>(1u);
+                    deferred_owner = owner;
                     auto *later = CommandPool::Get().Alloc<CommandCustom>();
-                    later->_func = [&](RHICommandBuffer *) { later_recorded.store(true, std::memory_order_release); };
-                    ctx.PushGroup({later}, SubmitParams{"OrderedFlushStoppedLater"});
+                    later->_func = [&, owner = std::move(owner)](RHICommandBuffer *) { later_recorded.store(true, std::memory_order_release); };
+                    try
+                    {
+                        ctx.PushGroup({later}, SubmitParams{"OrderedFlushStoppedLater"});
+                    }
+                    catch (const std::runtime_error &error)
+                    {
+                        if (std::string(error.what()).find("paused") == std::string::npos)
+                            throw;
+                        producer_deferred.store(true);
+                    }
                     // Stop sets its epoch/flags before NotifyWorkerWake releases the gated recording.
                     ctx.SetMultiThreadRendering(false);
                 }
@@ -1211,7 +1484,8 @@ namespace
             if (stop_failure)
                 std::rethrow_exception(stop_failure);
             const auto display_after = RenderingStates::DisplayData();
-            Require(canceled && stop_wake_seen.load(std::memory_order_acquire) && !later_recorded.load(std::memory_order_acquire) &&
+            Require(canceled && producer_deferred.load() && deferred_owner.expired() &&
+                        stop_wake_seen.load(std::memory_order_acquire) && !later_recorded.load() &&
                         ctx.SnapshotSubmittedTokens().empty() && ctx.GetFenceValueCPU() == fence_before && ctx.GetFrameCount() == frame_before &&
                         ctx._terminal_executed_count.load() == 0u && ctx._end_frame_hook_count.load() == 0u &&
                         display_after._frame_id == display_before._frame_id && display_after.CommandGroupCount == display_before.CommandGroupCount,
@@ -1219,6 +1493,1102 @@ namespace
         }
     }
 
+    void TestCanceledPrefixFlushAfterStop(MockGraphicsContext &ctx)
+    {
+        for (const bool jobs_enabled : {false, true})
+        {
+            ctx.SetMultiThreadRendering(false);
+            ctx.ResetObservations();
+            ctx._graphics_jobs.store(jobs_enabled, std::memory_order_release);
+            ctx._multi_thread.store(true, std::memory_order_release);
+            ctx.SetMultiThreadRendering(true);
+            const u64 frame_before = ctx.GetFrameCount();
+            const u64 fence_before = ctx.GetFenceValueCPU();
+            std::atomic<u32> canceled_callbacks{0u};
+            auto canceled_owner = MakeRef<u32>(17u);
+            Weak<u32> canceled_weak = canceled_owner;
+            auto *canceled = CommandPool::Get().Alloc<CommandCustom>();
+            canceled->_func = [canceled_owner, &canceled_callbacks](RHICommandBuffer *) { ++canceled_callbacks; };
+            const u64 canceled_sequence = ctx.PushGroup({canceled}, SubmitParams{"StoppedUnexecutedPrefix"});
+            canceled_owner.reset();
+            // The legacy worker is waiting for its frame signal, so Stop must cancel this unexecuted ingress group.
+            ctx.SetMultiThreadRendering(false);
+            ctx._multi_thread.store(false, std::memory_order_release);
+            Require(canceled_weak.expired() && canceled_callbacks.load() == 0u && ctx.SnapshotSubmittedTokens().empty(),
+                    "Stop did not release canceled ingress ownership or executed its old callback");
+            ctx.FlushPendingCommands();
+            {
+                auto pause = ctx.PauseSubmission();
+            }
+            Require(ctx._begin_frame_sync_count.load() == 0u && ctx._terminal_executed_count.load() == 0u &&
+                        ctx._end_frame_hook_count.load() == 0u && ctx._notify_complete_count.load() == 0u &&
+                        ctx.GetFrameCount() == frame_before && ctx.GetFenceValueCPU() == fence_before,
+                    "An empty retired prefix fabricated execution, native submission or frame completion");
+
+            // With no executable groups, the unsealed terminal lies beyond the acknowledged canceled prefix.
+            ctx.BeginSubmissionFrame(ctx.ReserveSubmissionFrame());
+            ctx.EndFrame();
+            ctx.FlushPendingCommands();
+            {
+                auto pause = ctx.PauseSubmission();
+            }
+            Require(ctx.IsSubmissionFrameOpen() && !ctx.IsSubmissionFrameSealed() &&
+                        ctx._terminal_executed_count.load() == 0u && ctx._end_frame_hook_count.load() == 0u &&
+                        ctx._notify_complete_count.load() == 0u && ctx.GetFrameCount() == frame_before &&
+                        ctx.GetFenceValueCPU() == fence_before && canceled_callbacks.load() == 0u,
+                    "Flushing an acknowledged prefix executed or aborted its later unsealed terminal");
+            ctx.SealSubmissionFrame();
+            ctx.WaitForSubmissionFrame();
+            Require(ctx._terminal_executed_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u &&
+                        ctx.GetFrameCount() == frame_before + 1u && canceled_callbacks.load() == 0u,
+                    "The deferred empty-frame terminal did not complete exactly once after Seal");
+            ctx.SetMultiThreadRendering(false);
+            ctx.ResetObservations();
+            const u64 recovery_frame_before = ctx.GetFrameCount();
+            const u64 recovery_fence_before = ctx.GetFenceValueCPU();
+
+            std::atomic<u32> fresh_callbacks{0u};
+            auto *fresh = CommandPool::Get().Alloc<CommandCustom>();
+            fresh->_func = [&fresh_callbacks](RHICommandBuffer *native)
+            {
+                ++fresh_callbacks;
+                static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(841u);
+            };
+            const u64 fresh_sequence = ctx.PushGroup({fresh}, SubmitParams{"FreshPrefixAfterStop"});
+            Require(fresh_sequence > canceled_sequence, "Stop reused canceled submission sequence identity");
+            ctx.FlushPendingCommands();
+            Require(fresh_callbacks.load() == 1u && canceled_callbacks.load() == 0u &&
+                        (ctx.SnapshotSubmittedTokens() == Vector<u64>{841u}) && ctx.GetFenceValueCPU() > recovery_fence_before &&
+                        ctx.GetFrameCount() == recovery_frame_before && ctx._terminal_executed_count.load() == 0u,
+                    "A fresh pending group was skipped as retired, duplicated, or completed the frame during prefix flush");
+            ctx.EndFrame();
+            Require(fresh_callbacks.load() == 1u && canceled_callbacks.load() == 0u &&
+                        ctx._terminal_executed_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u &&
+                        ctx.GetFrameCount() == recovery_frame_before + 1u,
+                    "Recovery terminal failed after an acknowledged canceled prefix");
+        }
+    }
+
+    void TestOwnerTerminalFallback()
+    {
+        MockGraphicsContext ctx;
+        ctx._graphics_jobs.store(true, std::memory_order_release);
+        ctx._multi_thread.store(true, std::memory_order_release);
+        ctx.SetMultiThreadRendering(true);
+        const auto owner_thread = std::this_thread::get_id();
+        const char *defer = std::getenv("AILU_RENDER_SUBMISSION_DEFER_UNTIL_SEAL");
+        const bool deferred = defer != nullptr && defer[0] == '1' && defer[1] == '\0';
+        constexpr u32 kFramePairs = 64u;
+        for (u32 pair = 0u; pair < kFramePairs; ++pair)
+        {
+            ctx.ResetObservations();
+            FlushGate next_frame_gate;
+            std::atomic<bool> next_entered{false};
+            std::atomic<u32> owner_callbacks{0u}, wrong_thread_callbacks{0u};
+            const u64 backend_before = ctx.GetFrameCount();
+            const u64 owner_token = 19000u + pair * 2u, next_token = owner_token + 1u;
+            try
+            {
+                const u64 owner_id = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(owner_id);
+                auto completion = MakeRef<FrameSubmissionCompletion>(FrameTicket{});
+                auto *owner_callback = CommandPool::Get().Alloc<CommandCustom>();
+                owner_callback->_func = [&](RHICommandBuffer *native)
+                {
+                    ++owner_callbacks;
+                    if (std::this_thread::get_id() != owner_thread)
+                        ++wrong_thread_callbacks;
+                    static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(owner_token);
+                };
+                auto *owner_terminal = CommandPool::Get().Alloc<CommandEndFrame>();
+                owner_terminal->_frame_completion = completion;
+                SubmitParams owner_params{"OwnerThreadTerminal", true};
+                owner_params._frame_completion = completion;
+                owner_params._requires_owner_thread = true;
+                ctx.PushGroup({owner_callback, owner_terminal}, std::move(owner_params));
+                ctx.SealSubmissionFrame();
+                // Admit immediately, before waiting on the older async worker's notification mailbox.
+                const u64 next_id = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(next_id);
+                Require(next_id == owner_id + 1u && completion->_cpu_completed.load(std::memory_order_acquire) &&
+                            completion->_submitted_fence.load() != 0u && owner_callbacks.load() == 1u && wrong_thread_callbacks.load() == 0u,
+                        "Owner terminal did not execute once on Main and publish its mock actual-fence CPU completion");
+                ctx.WaitForFrameComplete();
+                auto *next_callback = CommandPool::Get().Alloc<CommandCustom>();
+                next_callback->_func = [&](RHICommandBuffer *native)
+                {
+                    next_entered.store(true, std::memory_order_release);
+                    next_frame_gate.Wait();
+                    static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(next_token);
+                };
+                ctx.PushGroup({next_callback}, SubmitParams{"OwnerFallbackNextFrameReader"});
+                if (!deferred)
+                {
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    while (!next_entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+                        std::this_thread::yield();
+                }
+                Require((deferred || next_entered.load()) && ctx.IsSubmissionFrameOpen() && !ctx.IsSubmissionFrameSealed() &&
+                            ctx._notify_complete_count.load() == 1u && ctx._end_frame_hook_count.load() == 1u &&
+                            ctx._terminal_executed_count.load() == 1u && ctx.GetFrameCount() == backend_before + 1u,
+                        "An older async worker completed or reset the newly admitted frame after owner fallback");
+                next_frame_gate.Open();
+                auto next_completion = MakeRef<FrameSubmissionCompletion>(FrameTicket{});
+                auto *next_terminal = CommandPool::Get().Alloc<CommandEndFrame>();
+                next_terminal->_frame_completion = next_completion;
+                SubmitParams next_params{"OrdinaryTerminalAfterOwnerFallback", true};
+                next_params._frame_completion = next_completion;
+                ctx.PushGroup({next_terminal}, std::move(next_params));
+                ctx.SealSubmissionFrame();
+                ctx.WaitForFrameComplete();
+                ctx.WaitForSubmissionFrame();
+                Require(owner_callbacks.load() == 1u && wrong_thread_callbacks.load() == 0u && next_entered.load() &&
+                            next_completion->_cpu_completed.load(std::memory_order_acquire) && ctx._notify_complete_count.load() == 2u &&
+                            ctx._terminal_executed_count.load() == 2u && ctx._end_frame_hook_count.load() == 2u &&
+                            ctx._begin_frame_sync_count.load() == 2u && ctx.GetFrameCount() == backend_before + 2u &&
+                            (ctx.SnapshotSubmittedTokens() == Vector<u64>{owner_token, next_token}) &&
+                            (ctx.SnapshotBegunFrameIds() == Vector<u64>{owner_id, next_id}),
+                        "Owner fallback duplicated callback/CPU completion, lost the next frame, or reordered its payload");
+            }
+            catch (...)
+            {
+                next_frame_gate.Open();
+                ctx.SetMultiThreadRendering(false);
+                throw;
+            }
+        }
+        ctx.SetMultiThreadRendering(false);
+    }
+    template<typename predicate_t>
+    SubmissionProtocolSnapshot WaitForProtocol(MockGraphicsContext &ctx, predicate_t &&predicate, const char *message)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (;;)
+        {
+            auto snapshot = ctx.CaptureSubmissionProtocolSnapshot();
+            if (predicate(snapshot))
+                return snapshot;
+            Require(std::chrono::steady_clock::now() < deadline, message);
+            std::this_thread::yield();
+        }
+    }
+
+    template<typename action_t>
+    void RequireRejected(action_t &&action, const char *message)
+    {
+        bool rejected = false;
+        try
+        {
+            action();
+        }
+        catch (const std::exception &)
+        {
+            rejected = true;
+        }
+        Require(rejected, message);
+    }
+
+    void ReportProtocolHelperFailure(const char *name, const std::exception_ptr &failure)
+    {
+        try
+        {
+            std::rethrow_exception(failure);
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "FAIL M4 helper " << name << ": " << error.what() << std::endl;
+        }
+        catch (...)
+        {
+            std::cerr << "FAIL M4 helper " << name << ": unknown exception" << std::endl;
+        }
+    }
+    struct ProtocolCaseTrace
+    {
+        inline static std::atomic<bool> s_cleanup_failed{false};
+        String _name;
+        int _exceptions = std::uncaught_exceptions();
+        explicit ProtocolCaseTrace(String name) : _name(std::move(name))
+        {
+            std::cout << "BEGIN M4 " << _name << std::endl;
+        }
+        ~ProtocolCaseTrace()
+        {
+            const bool passed = std::uncaught_exceptions() == _exceptions && !s_cleanup_failed.load();
+            std::cout << (passed ? "PASS M4 " : "FAIL M4 ") << _name << std::endl;
+        }
+    };
+    // Declare gates, helper captures and default jthreads first: unwind must abort before joining helpers or destroying their state.
+    struct ProtocolCleanup
+    {
+        MockGraphicsContext &_context;
+        Vector<FlushGate *> _gates;
+        ~ProtocolCleanup()
+        {
+            for (auto *gate : _gates)
+                gate->Open();
+            try
+            {
+                _context.AbortForTest();
+            }
+            catch (...)
+            {
+                ProtocolCaseTrace::s_cleanup_failed.store(true);
+                std::cerr << "FAIL M4 fixture cleanup: Worker Stop raised an exception" << std::endl;
+            }
+        }
+    };
+
+    struct ProtocolWakeHookReset
+    {
+        MockGraphicsContext &_context;
+        ~ProtocolWakeHookReset() { _context._on_worker_wake = {}; }
+    };
+    struct ProtocolCompletionHookReset
+    {
+        MockGraphicsContext &_context;
+        ~ProtocolCompletionHookReset() { _context._on_worker_complete = {}; }
+    };
+    void RequireProtocolIdle(MockGraphicsContext &ctx)
+    {
+        const auto snapshot = ctx.CaptureSubmissionProtocolSnapshot();
+        Require(snapshot._reserved_frames == 0u && snapshot._admitted_frames == 0u && snapshot._ordinary_groups == 0u &&
+                    snapshot._prelude_groups == 0u && snapshot._terminal_groups == 0u && !ctx.HasOutstandingSubmissionFrames(),
+                "Protocol completion/cancellation leaked frame, ordinary, Prelude or terminal credit");
+    }
+
+    void StartCapTwoMock(MockGraphicsContext &ctx, bool jobs_enabled = true)
+    {
+        ctx.ResetObservations();
+        ctx._graphics_jobs.store(jobs_enabled);
+        ctx._multi_thread.store(true);
+        ctx.SetMultiThreadRendering(true);
+        ctx.SetSubmissionFrameCapacity(2u);
+        Require(ctx.SubmissionFrameCapacity() == 2u && ctx.CaptureSubmissionProtocolSnapshot()._frame_capacity == 2u,
+                "Isolated async mock did not configure exactly two CPU frame credits");
+    }
+
+    void TestBoundedFrameOrderAndTelemetry()
+    {
+        for (const bool jobs_enabled : {false, true})
+        {
+            ProtocolCaseTrace trace{jobs_enabled ? "cap2 frame order/telemetry jobs-on" : "cap2 frame order/telemetry jobs-off"};
+            MockGraphicsContext ctx;
+            FlushGate first_entered, first_release, second_entered, second_release;
+            ProtocolCleanup cleanup{ctx, {&first_release, &second_release}};
+            ctx._frame_count.store(901u);
+            StartCapTwoMock(ctx, jobs_enabled);
+            const u64 first = ctx.ReserveSubmissionFrame();
+            ctx.BeginSubmissionFrame(first);
+            auto *first_body = CommandPool::Get().Alloc<CommandCustom>();
+            first_body->_func = [&](RHICommandBuffer *native)
+            {
+                first_entered.Open();
+                first_release.Wait();
+                static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(101u);
+            };
+            ctx.PushGroup({first_body}, SubmitParams{"M4 first delayed reader"});
+            first_entered.Wait();
+            RenderingStates::FrontendData(first).CpuRenderRecordingTimeMs = 111.0f;
+            auto first_completion = ctx.PushTerminalForTest();
+            ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 next Prelude before Seal"});
+            RequireRejected([&] { auto pause = ctx.PauseSubmission(); }, "Public Pause accepted a future suffix beyond an unsealed terminal");
+            ctx.SealSubmissionFrame();
+            const u64 second = ctx.ReserveSubmissionFrame();
+            ctx.BeginSubmissionFrame(second);
+            auto *second_body = CommandPool::Get().Alloc<CommandCustom>();
+            second_body->_func = [&](RHICommandBuffer *native)
+            {
+                second_entered.Open();
+                second_release.Wait();
+                static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(201u);
+            };
+            ctx.PushGroup({second_body}, SubmitParams{"M4 second delayed reader"});
+            ctx.PushGroup({MakeTokenCmd(202u)}, SubmitParams{"M4 second distinct group"});
+            RenderingStates::FrontendData(second).CpuRenderRecordingTimeMs = 222.0f;
+            auto second_completion = ctx.PushTerminalForTest();
+            ctx.SealSubmissionFrame();
+            const auto queued = ctx.CaptureSubmissionProtocolSnapshot();
+            Require(first == 0u && second == 1u && queued._admitted_frames == 2u && queued._reserved_frames == 0u &&
+                        queued._consumer_frame_id == first && ctx.SnapshotBegunFrameIds() == Vector<u64>{first} &&
+                        ctx._terminal_executed_count.load() == 0u && ctx.SnapshotSubmittedTokens().empty(),
+                    "Next producer overwrote the consumer, consumed a third credit, or crossed the first terminal");
+            first_release.Open();
+            ctx.WaitForSubmissionFrame(first);
+            second_entered.Wait();
+            Require(first_completion->_cpu_completed.load() && !second_completion->_cpu_completed.load() &&
+                        ctx._terminal_executed_count.load() == 1u && ctx.IsSubmissionFrameAdmitted(second),
+                    "Exact first-frame wait also waited/completed the second frame or returned before CPU publication");
+            second_release.Open();
+            ctx.WaitForSubmissionFrame(second);
+            WaitForProtocol(ctx, [&](const auto &) { return ctx._notify_complete_count.load() == 2u; }, "Missing per-frame completion hooks");
+            RequireProtocolIdle(ctx);
+            const auto stats = ctx.SnapshotCompletedStats();
+            Require(stats.size() == 2u && stats[0]._frame_id == first && stats[1]._frame_id == second &&
+                        stats[0].CommandGroupCount == 2u && stats[1].CommandGroupCount == 4u &&
+                        stats[0].CpuRenderRecordingTimeMs == 111.0f && stats[1].CpuRenderRecordingTimeMs == 222.0f &&
+                        first_completion->_submitted_fence.load() > 0u &&
+                        second_completion->_submitted_fence.load() > first_completion->_submitted_fence.load() && ctx.GetFrameCount() == 903u,
+                    "Per-frame telemetry, source IDs or exact mock terminal fences were mixed across producers");
+            Require(ctx.SnapshotSubmittedTokens() == Vector<u64>{101u, MockGraphicsContext::_upload_token, 201u, 202u} &&
+                        ctx.SnapshotSubmittedFrameIds() == Vector<u64>{first, first, second, second, second, second} &&
+                        ctx.SnapshotFrameSubmissionIndices() == Vector<u32>{1u, 2u, 1u, 2u, 3u, 4u},
+                    "Adopted Prelude/order/frame-local submission indices differ from the two-frame protocol");
+            for (const auto &commands : ctx.SnapshotCreatedCommandBuffers())
+            {
+                for (u64 frame_id : commands->_frame_ids)
+                    Require(frame_id == commands->_frame_ids.front(), "A RecordingBatch crossed a frame boundary");
+            }
+        }
+    }
+
+    void TestExactFrameOutcomesAndReservation()
+    {
+        ProtocolCaseTrace trace{"exact frame outcomes and reservation"};
+        MockGraphicsContext ctx;
+        FlushGate entered, release;
+        ProtocolCleanup cleanup{ctx, {&release}};
+        StartCapTwoMock(ctx);
+        ctx.BeginSubmissionFrame(7u);
+        ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        ctx.WaitForSubmissionFrame(7u);
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(6u); }, "Unknown lower ID was inferred successful from the watermark");
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(kInvalidRenderingFrameId); }, "Invalid frame ID was accepted by exact wait");
+        RequireRejected([&] { ctx.BeginSubmissionFrame(7u); }, "Completed source ID was accepted for a second admission");
+        const u64 canceled = ctx.ReserveSubmissionFrame();
+        ctx.CancelSubmissionFrameReservation(canceled + 1u);
+        Require(ctx.HasProducingFrame() && ctx.GetProducingFrameId() == canceled, "Wrong-ID reservation cancel changed the live producer");
+        const auto reserved = ctx.CaptureSubmissionProtocolSnapshot();
+        Require(reserved._reserved_frames == 1u && reserved._admitted_frames == 0u && !ctx.HasOutstandingSubmissionFrames(),
+                "Reservation became consumable before Begin");
+        ctx.DrainSubmissionFrames();
+        ctx.CancelSubmissionFrameReservation(canceled);
+        Require(!ctx.HasProducingFrame(), "Canceled reservation retained Main producer ownership");
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(canceled); }, "Canceled reservation reported successful CPU completion");
+        ctx.BeginSubmissionFrame(canceled + 3u);
+        const u64 active = canceled + 3u;
+        auto *body = CommandPool::Get().Alloc<CommandCustom>();
+        body->_func = [&](RHICommandBuffer *) { entered.Open(); release.Wait(); };
+        ctx.PushGroup({body}, SubmitParams{"M4 exact wait delayed frame"});
+        entered.Wait();
+        ctx.PushTerminalForTest();
+        RequireRejected([&] { ctx.SealFrameForTest(active - 1u); }, "Wrong source ID sealed a different current producer");
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(active); }, "Main waited for its own unsealed frame");
+        RequireRejected([&] { ctx.DrainSubmissionFrames(); }, "Drain silently sealed or accepted an unsealed target");
+        ctx.SealSubmissionFrame();
+        ctx.WaitForSubmissionFrame(7u);
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(canceled + 1u); }, "Skipped ID became successful after later admission");
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(active + 1u); }, "Future ID was accepted by exact wait");
+        release.Open();
+        ctx.WaitForSubmissionFrame(active);
+        ctx.WaitForSubmissionFrame(7u);
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(canceled); }, "Success watermark hid an earlier canceled outcome");
+        RequireProtocolIdle(ctx);
+    }
+
+    void TestBoundedFrameCredit()
+    {
+        ProtocolCaseTrace trace{"two-frame credit"};
+        MockGraphicsContext ctx;
+        FlushGate first_entered, first_release, second_release;
+        std::exception_ptr helper_failure, owner_failure;
+        std::atomic<bool> credit_wait_observed{false};
+        std::jthread release_credit;
+        ProtocolCleanup cleanup{ctx, {&first_release, &second_release}};
+        StartCapTwoMock(ctx);
+        const u64 first = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(first);
+        auto *body = CommandPool::Get().Alloc<CommandCustom>();
+        body->_func = [&](RHICommandBuffer *) { first_entered.Open(); first_release.Wait(); };
+        ctx.PushGroup({body}, SubmitParams{"M4 frame-credit head"});
+        first_entered.Wait();
+        auto first_completion = ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        const u64 second = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(second);
+        auto *next = CommandPool::Get().Alloc<CommandCustom>();
+        next->_func = [&](RHICommandBuffer *) { second_release.Wait(); };
+        ctx.PushGroup({next}, SubmitParams{"M4 frame-credit successor"});
+        auto second_completion = ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        release_credit = std::jthread([&, first_completion]
+        {
+            try
+            {
+                const auto snapshot = WaitForProtocol(ctx, [](const auto &state) { return state._waiting_frame_credit > 0u; },
+                                                      "Third admission did not wait for frame credit");
+                Require(snapshot._admitted_frames == 2u && snapshot._reserved_frames == 0u && !first_completion->_cpu_completed.load(),
+                        "CPU credit was returned before the head completed");
+                credit_wait_observed.store(true);
+            }
+            catch (...)
+            {
+                helper_failure = std::current_exception();
+                ReportProtocolHelperFailure("two-frame credit", helper_failure);
+                first_release.Open();
+                second_release.Open();
+                try
+                {
+                    ctx.AbortForTest();
+                }
+                catch (...)
+                {
+                    ProtocolCaseTrace::s_cleanup_failed.store(true);
+                }
+            }
+            first_release.Open();
+        });
+        u64 third = kInvalidRenderingFrameId;
+        try
+        {
+            third = ctx.ReserveSubmissionFrame();
+        }
+        catch (...)
+        {
+            owner_failure = std::current_exception();
+        }
+        release_credit.join();
+        if (helper_failure)
+            std::rethrow_exception(helper_failure);
+        if (owner_failure)
+            std::rethrow_exception(owner_failure);
+        const auto admitted = ctx.CaptureSubmissionProtocolSnapshot();
+        Require(credit_wait_observed.load() && first_completion->_cpu_completed.load() && !second_completion->_cpu_completed.load() &&
+                    third > second && admitted._reserved_frames == 1u && admitted._admitted_frames == 1u,
+                "Frame credit did not cover producing/sealed/consuming ownership exactly");
+        ctx.CancelSubmissionFrameReservation(third);
+        second_release.Open();
+        ctx.WaitForSubmissionFrame(second);
+        RequireRejected([&] { ctx.WaitForSubmissionFrame(third); }, "Canceled third reservation was completed implicitly");
+        RequireProtocolIdle(ctx);
+    }
+    void TestBoundedGroupHighLowWatermarks()
+    {
+        ProtocolCaseTrace trace{"ordinary high256 low128 watermarks"};
+        MockGraphicsContext ctx;
+        FlushGate first_entered, first_release, low_entered, low_release;
+        bool background_rejected = false;
+        std::exception_ptr background_failure, helper_failure, owner_failure;
+        std::atomic<bool> admitted{false}, high_seen{false}, low_seen{false};
+        std::jthread background, release_credit;
+        ProtocolCleanup cleanup{ctx, {&first_release, &low_release}};
+        StartCapTwoMock(ctx);
+        const u64 frame_id = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(frame_id);
+        for (u32 index = 0u; index < 256u; ++index)
+        {
+            auto *command = CommandPool::Get().Alloc<CommandCustom>();
+            command->_func = [&, index](RHICommandBuffer *native)
+            {
+                if (index == 0u)
+                {
+                    first_entered.Open();
+                    first_release.Wait();
+                }
+                if (index == 127u)
+                {
+                    low_entered.Open();
+                    low_release.Wait();
+                }
+                static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(index + 1u);
+            };
+            ctx.PushGroup({command}, SubmitParams{"M4 bounded ordinary group"});
+        }
+        first_entered.Wait();
+        Require(ctx.CaptureSubmissionProtocolSnapshot()._ordinary_groups == 256u, "Ordinary credit retired at ingress pop rather than submit");
+        auto owned = MakeRef<u32>(1u);
+        Weak<u32> weak = owned;
+        auto *overflow = CommandPool::Get().Alloc<CommandCustom>();
+        overflow->_func = [owner = std::move(owned)](RHICommandBuffer *) {};
+        background = std::jthread([&, overflow]
+        {
+            try
+            {
+                ctx.PushGroup({overflow}, SubmitParams{"M4 background overflow"});
+            }
+            catch (const std::overflow_error &)
+            {
+                background_rejected = true;
+            }
+            catch (...)
+            {
+                background_failure = std::current_exception();
+            }
+        });
+        background.join();
+        if (background_failure)
+            std::rethrow_exception(background_failure);
+        Require(background_rejected && weak.expired(), "Background credit overflow blocked or retained rejected payload ownership");
+        release_credit = std::jthread([&]
+        {
+            try
+            {
+                WaitForProtocol(ctx, [](const auto &state) { return state._waiting_group_credit == 1u; },
+                                "Main did not block at the 256 ordinary-group high watermark");
+                high_seen.store(true);
+                first_release.Open();
+                low_entered.Wait();
+                // Record-job entry can run ahead of previously submitted/acknowledged batches. Wait for the actual ordered prefix.
+                const auto before_low = WaitForProtocol(ctx, [&](const auto &snapshot)
+                {
+                    return snapshot._ordinary_groups <= 129u || snapshot._waiting_group_credit != 1u || admitted.load();
+                }, "Blocked low-water recording job prevented the preceding submitted prefix from retiring");
+                const String detail = "Main producer resumed above low128: ordinary=" + std::to_string(before_low._ordinary_groups) +
+                    " waiters=" + std::to_string(before_low._waiting_group_credit) + " admitted=" + std::to_string(admitted.load());
+                Require(before_low._ordinary_groups == 129u && before_low._waiting_group_credit == 1u && !admitted.load(), detail.c_str());
+                low_seen.store(true);
+            }
+            catch (...)
+            {
+                helper_failure = std::current_exception();
+                ReportProtocolHelperFailure("ordinary high/low watermarks", helper_failure);
+                first_release.Open();
+                low_release.Open();
+                try
+                {
+                    ctx.AbortForTest();
+                }
+                catch (...)
+                {
+                    ProtocolCaseTrace::s_cleanup_failed.store(true);
+                }
+            }
+            first_release.Open();
+            low_release.Open();
+        });
+        try
+        {
+            ctx.PushGroup({MakeTokenCmd(257u)}, SubmitParams{"M4 producer resumes at low watermark"});
+            admitted.store(true);
+        }
+        catch (...)
+        {
+            owner_failure = std::current_exception();
+        }
+        release_credit.join();
+        if (helper_failure)
+            std::rethrow_exception(helper_failure);
+        if (owner_failure)
+            std::rethrow_exception(owner_failure);
+        Require(high_seen.load() && low_seen.load(), "High/low watermark waits were not independently observed");
+        ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        ctx.WaitForSubmissionFrame(frame_id);
+        RequireProtocolIdle(ctx);
+        const auto tokens = ctx.SnapshotSubmittedTokens();
+        Require(tokens.size() == 257u, "Backpressure lost or duplicated an ordinary group");
+        for (u32 index = 0u; index < tokens.size(); ++index)
+            Require(tokens[index] == index + 1u, "Backpressure changed admitted group order");
+    }
+
+    void TestBoundedPreludeAllowance()
+    {
+        ProtocolCaseTrace trace{"Prelude4096 adoption and strict identity"};
+        MockGraphicsContext ctx;
+        FlushGate entered, release;
+        ProtocolCleanup cleanup{ctx, {&release}};
+        StartCapTwoMock(ctx);
+        const u64 first = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(first);
+        auto *body = CommandPool::Get().Alloc<CommandCustom>();
+        body->_func = [&](RHICommandBuffer *native)
+        {
+            entered.Open();
+            release.Wait();
+            static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(301u);
+        };
+        ctx.PushGroup({body}, SubmitParams{"M4 Prelude head gate"});
+        entered.Wait();
+        ctx.PushTerminalForTest();
+        RequireRejected([&] { ctx.PushGroup({MakeTokenCmd(999u)}, SubmitParams{"M4 illegal Custom Prelude"}); },
+                        "Arbitrary Custom callback escaped into the resource Prelude suffix");
+        RequireRejected([&] { ctx.EndFrame(); }, "A producer admitted a second terminal");
+        SubmitParams stale{"M4 stale upload identity"};
+        stale._frame_id = first;
+        RequireRejected([&] { ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, std::move(stale)); },
+                        "Explicit old source ID was silently normalized into next-frame Prelude");
+        for (u32 index = 0u; index < 4096u; ++index)
+            ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 bounded Prelude"});
+        Require(ctx.CaptureSubmissionProtocolSnapshot()._prelude_groups == 4096u, "Prelude allowance did not retain all unsubmitted groups");
+        RequireRejected([&] { ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 Prelude overflow"}); },
+                        "Full unbound Prelude allowance blocked Main or admitted an extra group");
+        ctx.SealSubmissionFrame();
+        const u64 second = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(second);
+        Require(ctx.CaptureSubmissionProtocolSnapshot()._prelude_groups == 4096u,
+                "Prelude adoption reset credit and allowed unbounded growth across frames");
+        SubmitParams wrong{"M4 wrong current source"};
+        wrong._frame_id = first;
+        RequireRejected([&] { ctx.PushGroup({MakeTokenCmd(999u)}, std::move(wrong)); }, "Wrong-ticket normal group was attached to current producer");
+        auto second_completion = ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        RequireRejected([&] { ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 adopted Prelude overflow"}); },
+                        "Adopted plus unbound Prelude exceeded the total fixed allowance");
+        Require(ctx.CaptureSubmissionProtocolSnapshot()._terminal_groups == 2u,
+                "Full Prelude allowance prevented the bypass terminal or Seal");
+        release.Open();
+        ctx.WaitForSubmissionFrame(second);
+        Require(second_completion->_cpu_completed.load(), "A Prelude exceeding ordinary high watermark prevented next-frame progress");
+        RequireProtocolIdle(ctx);
+        const auto tokens = ctx.SnapshotSubmittedTokens();
+        Require(tokens.size() == 4097u && tokens.front() == 301u, "Prelude overflow or adoption lost/duplicated packets");
+        for (size_t index = 1u; index < tokens.size(); ++index)
+            Require(tokens[index] == MockGraphicsContext::_upload_token, "Rejected command executed or Prelude order was corrupted");
+        const u64 backend_before = ctx.GetFrameCount();
+        const u32 terminals_before = ctx._terminal_executed_count.load();
+        ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 standalone resource-only flush"});
+        ctx.FlushPendingCommands();
+        RequireProtocolIdle(ctx);
+        Require(ctx.GetFrameCount() == backend_before && ctx._terminal_executed_count.load() == terminals_before &&
+                    ctx.SnapshotSubmittedTokens().size() == 4098u, "Standalone resource flush fabricated a render-frame completion");
+    }
+
+    void TestBoundedPauseAcrossFrames()
+    {
+        ProtocolCaseTrace trace{"cross-frame Pause cutoff and nesting"};
+        MockGraphicsContext ctx;
+        FlushGate entered, release;
+        std::exception_ptr helper_failure, owner_failure;
+        std::jthread release_pause;
+        ProtocolCleanup cleanup{ctx, {&release}};
+        StartCapTwoMock(ctx);
+        const u64 first = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(first);
+        auto *body = CommandPool::Get().Alloc<CommandCustom>();
+        body->_func = [&](RHICommandBuffer *native)
+        {
+            entered.Open();
+            release.Wait();
+            static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(401u);
+        };
+        ctx.PushGroup({body}, SubmitParams{"M4 Pause older head"});
+        entered.Wait();
+        auto first_completion = ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        const u64 second = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(second);
+        ctx.PushGroup({MakeTokenCmd(402u)}, SubmitParams{"M4 Pause current prefix"});
+        auto second_completion = ctx.PushTerminalForTest();
+        release_pause = std::jthread([&]
+        {
+            try
+            {
+                WaitForProtocol(ctx, [](const auto &state) { return state._pause_requested; }, "Cross-frame Pause did not request a fixed cutoff");
+            }
+            catch (...)
+            {
+                helper_failure = std::current_exception();
+                ReportProtocolHelperFailure("cross-frame Pause", helper_failure);
+                release.Open();
+                try
+                {
+                    ctx.AbortForTest();
+                }
+                catch (...)
+                {
+                    ProtocolCaseTrace::s_cleanup_failed.store(true);
+                }
+            }
+            release.Open();
+        });
+        try
+        {
+            auto pause = ctx.PauseSubmission();
+            release_pause.join();
+            if (helper_failure)
+                std::rethrow_exception(helper_failure);
+            const auto paused = ctx.CaptureSubmissionProtocolSnapshot();
+            Require(paused._paused && paused._admitted_frames == 1u && first_completion->_cpu_completed.load() &&
+                        !second_completion->_cpu_completed.load() && ctx._terminal_executed_count.load() == 1u &&
+                        ctx.SnapshotSubmittedTokens() == Vector<u64>{401u, 402u},
+                    "Pause failed to complete the old terminal and drain only the current legal prefix");
+            ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 deferred future Prelude while paused"});
+            {
+                auto nested = ctx.PauseSubmission();
+                ctx.FlushPendingCommands();
+                Require(ctx.SnapshotSubmittedTokens() == Vector<u64>{401u, 402u}, "Nested Pause expanded its captured cutoff");
+            }
+            Require(ctx.CaptureSubmissionProtocolSnapshot()._paused && !second_completion->_cpu_completed.load(),
+                    "Nested Resume completed the outer pause or unsealed frame");
+        }
+        catch (...)
+        {
+            owner_failure = std::current_exception();
+        }
+        if (release_pause.joinable())
+            release_pause.join();
+        if (helper_failure)
+            std::rethrow_exception(helper_failure);
+        if (owner_failure)
+            std::rethrow_exception(owner_failure);
+        ctx.SealSubmissionFrame();
+        ctx.WaitForSubmissionFrame(second);
+        const u64 third = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(third);
+        ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        ctx.DrainSubmissionFrames();
+        RequireProtocolIdle(ctx);
+        Require(ctx.SnapshotSubmittedTokens() == Vector<u64>{401u, 402u, MockGraphicsContext::_upload_token} &&
+                    ctx.SnapshotBegunFrameIds() == Vector<u64>{first, second, third} && ctx._terminal_executed_count.load() == 3u,
+                "Pause/resume lost adopted work, repeated Begin, or completed the wrong terminal");
+    }
+
+    void TestBoundedFailureAndStopWaiters()
+    {
+        for (const bool stop_requested : {false, true})
+        {
+            for (u32 wait_kind = 0u; wait_kind < 3u; ++wait_kind)
+            {
+                constexpr std::array<const char *, 3u> kWaitNames{"frame-credit", "group-credit", "pause"};
+                ProtocolCaseTrace trace{String(stop_requested ? "Stop " : "failure ") + kWaitNames[wait_kind] + " waiters/restart"};
+                MockGraphicsContext ctx;
+                FlushGate entered, release;
+                ProtocolWakeHookReset reset_hook{ctx};
+                std::atomic<u32> failed_waiters{0u};
+                std::exception_ptr helper_failure;
+                std::jthread first_waiter, second_waiter, cancel;
+                ProtocolCleanup cleanup{ctx, {&release}};
+                StartCapTwoMock(ctx);
+                const u64 successful = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(successful);
+                ctx.PushTerminalForTest();
+                ctx.SealSubmissionFrame();
+                ctx.WaitForSubmissionFrame(successful);
+                const u64 first = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(first);
+                ctx.PushGroup({MakeTokenCmd(801u)}, SubmitParams{"M4 successful prefix before abort"});
+                auto *blocked = CommandPool::Get().Alloc<CommandCustom>();
+                blocked->_func = [&](RHICommandBuffer *native)
+                {
+                    entered.Open();
+                    release.Wait();
+                    if (!stop_requested)
+                        throw std::runtime_error("M4 injected recording failure");
+                    static_cast<MockRHICommandBuffer *>(native)->_tokens.push_back(802u);
+                };
+                ctx.PushGroup({blocked}, SubmitParams{"M4 failing/stopped reader"});
+                entered.Wait();
+                Require(ctx.WaitForSubmittedCount(1u, std::chrono::seconds(5)), "Successful prefix was not submitted before failure");
+                const u64 prefix_fence = ctx.GetFenceValueCPU();
+                auto first_completion = ctx.PushTerminalForTest();
+                ctx.SealSubmissionFrame();
+                const u64 second = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(second);
+                auto owned = MakeRef<u32>(1u);
+                Weak<u32> weak = owned;
+                auto later_recorded = MakeRef<std::atomic<u32>>(0u);
+                auto *later = CommandPool::Get().Alloc<CommandCustom>();
+                later->_func = [owner = std::move(owned), later_recorded](RHICommandBuffer *) { ++*later_recorded; };
+                ctx.PushGroup({later}, SubmitParams{"M4 trailing owned group"});
+                Ref<FrameSubmissionCompletion> second_completion;
+                if (wait_kind == 0u)
+                {
+                    second_completion = ctx.PushTerminalForTest();
+                    ctx.SealSubmissionFrame();
+                }
+                if (wait_kind == 1u)
+                {
+                    for (u32 index = 1u; index < 256u; ++index)
+                        ctx.PushGroup({MakeTokenCmd(900u + index)}, SubmitParams{"M4 full successor ordinary credit"});
+                }
+                first_waiter = std::jthread([&, first]
+                {
+                    try
+                    {
+                        ctx.WaitForSubmissionFrame(first);
+                    }
+                    catch (const std::exception &)
+                    {
+                        ++failed_waiters;
+                    }
+                });
+                second_waiter = std::jthread([&, second]
+                {
+                    try
+                    {
+                        ctx.WaitForSubmissionFrame(second);
+                    }
+                    catch (const std::exception &)
+                    {
+                        ++failed_waiters;
+                    }
+                });
+                if (stop_requested)
+                    ctx._on_worker_wake = [&] { release.Open(); };
+                cancel = std::jthread([&]
+                {
+                    try
+                    {
+                        WaitForProtocol(ctx, [&](const auto &snapshot)
+                        {
+                            return wait_kind == 0u ? snapshot._waiting_frame_credit > 0u :
+                                wait_kind == 1u ? snapshot._waiting_group_credit > 0u : snapshot._pause_requested;
+                        }, "Failure/Stop fixture did not reach its actual protocol waiter");
+                        if (stop_requested)
+                            ctx.AbortForTest();
+                    }
+                    catch (...)
+                    {
+                        helper_failure = std::current_exception();
+                        ReportProtocolHelperFailure(kWaitNames[wait_kind], helper_failure);
+                        release.Open();
+                        try
+                        {
+                            ctx.AbortForTest();
+                        }
+                        catch (...)
+                        {
+                            ProtocolCaseTrace::s_cleanup_failed.store(true);
+                        }
+                    }
+                    release.Open();
+                });
+                bool owner_wait_failed = false;
+                try
+                {
+                    if (wait_kind == 0u)
+                    {
+                        const u64 unexpected = ctx.ReserveSubmissionFrame();
+                        ctx.CancelSubmissionFrameReservation(unexpected);
+                    }
+                    else if (wait_kind == 1u)
+                    {
+                        ctx.PushGroup({MakeTokenCmd(999u)}, SubmitParams{"M4 blocked Main group"});
+                    }
+                    else
+                    {
+                        auto pause = ctx.PauseSubmission();
+                    }
+                }
+                catch (const std::exception &)
+                {
+                    owner_wait_failed = true;
+                }
+                cancel.join();
+                first_waiter.join();
+                second_waiter.join();
+                ctx._on_worker_wake = {};
+                if (helper_failure)
+                    std::rethrow_exception(helper_failure);
+                const auto error_delivered = ctx.CaptureSubmissionProtocolSnapshot();
+                std::cout << "OBS M4 " << (stop_requested ? "Stop " : "failure ") << kWaitNames[wait_kind]
+                          << " phase=error-delivered owner_failed=" << owner_wait_failed << " failed_waiters=" << failed_waiters.load()
+                          << " weak_owners=" << weak.use_count() << " abort_hooks=" << ctx._abort_count.load()
+                          << " ordinary=" << error_delivered._ordinary_groups << " prelude=" << error_delivered._prelude_groups
+                          << " admitted=" << error_delivered._admitted_frames << std::endl;
+                // Error delivery wakes immediately; only this hook follows canceled owners' destruction and slot-failure publication.
+                WaitForProtocol(ctx, [&](const auto &) { return ctx._abort_count.load(std::memory_order_acquire) > 0u; },
+                                "Failure outcome was delivered but canceled-owner cleanup never reached its abort hook");
+                const auto retired = ctx.CaptureSubmissionProtocolSnapshot();
+                const auto begun = ctx.SnapshotBegunFrameIds(), tokens = ctx.SnapshotSubmittedTokens();
+                std::ostringstream detail;
+                detail << "Failure/Stop outcome mismatch: owner_failed=" << owner_wait_failed << " waiters=" << failed_waiters.load()
+                       << " later_recorded=" << later_recorded->load() << " weak_owners=" << weak.use_count()
+                       << " first_cpu=" << first_completion->_cpu_completed.load() << " first_fence=" << first_completion->_submitted_fence.load()
+                       << " second_present=" << bool(second_completion)
+                       << " second_cpu=" << (second_completion ? second_completion->_cpu_completed.load() : false)
+                       << " second_fence=" << (second_completion ? second_completion->_submitted_fence.load() : 0u)
+                       << " actual_fence=" << ctx.GetFenceValueCPU() << " prefix_fence=" << prefix_fence
+                       << " terminals=" << ctx._terminal_executed_count.load() << " abort_hooks=" << ctx._abort_count.load()
+                       << " ordinary=" << retired._ordinary_groups << " prelude=" << retired._prelude_groups
+                       << " terminal_groups=" << retired._terminal_groups << " admitted=" << retired._admitted_frames
+                       << " reserved=" << retired._reserved_frames << " begun=";
+                for (u64 id : begun)
+                    detail << id << ',';
+                detail << " tokens=";
+                for (u64 token : tokens)
+                    detail << token << ',';
+                Require(owner_wait_failed && failed_waiters.load() == 2u && later_recorded->load() == 0u && weak.expired() &&
+                            retired._ordinary_groups == 0u && retired._prelude_groups == 0u && retired._terminal_groups == 0u &&
+                            retired._admitted_frames == 0u && retired._reserved_frames == 0u &&
+                            !first_completion->_cpu_completed.load() && first_completion->_submitted_fence.load() == 0u &&
+                            (!second_completion || (!second_completion->_cpu_completed.load() && second_completion->_submitted_fence.load() == 0u)) &&
+                            begun == Vector<u64>{successful, first} &&
+                            tokens == Vector<u64>{801u} && ctx.GetFenceValueCPU() == prefix_fence &&
+                            ctx._terminal_executed_count.load() == 1u,
+                        detail.str().c_str());
+                ctx.WaitForSubmissionFrame(successful);
+                RequireRejected([&] { ctx.WaitForSubmissionFrame(first); }, "Failed/stopped first-frame wait became successful");
+                RequireRejected([&] { ctx.WaitForSubmissionFrame(second); }, "Failed/stopped successor wait became successful");
+                ctx.SetMultiThreadRendering(false);
+                ctx._multi_thread.store(false);
+                RequireProtocolIdle(ctx);
+                StartCapTwoMock(ctx);
+                const u64 restarted = ctx.ReserveSubmissionFrame();
+                Require(restarted > second, "Restart reused a failed or canceled admission identity");
+                ctx.BeginSubmissionFrame(restarted);
+                ctx.PushTerminalForTest();
+                ctx.SealSubmissionFrame();
+                ctx.WaitForSubmissionFrame(restarted);
+                ctx.WaitForSubmissionFrame(successful);
+                RequireRejected([&] { ctx.WaitForSubmissionFrame(first); }, "Restart success watermark hid the old failed outcome");
+                RequireRejected([&] { ctx.WaitForSubmissionFrame(second); }, "Restart success watermark hid the canceled successor outcome");
+                RequireProtocolIdle(ctx);
+            }
+        }
+    }
+    void TestPendingLegacyWaitAfterExplicitFrame()
+    {
+        ProtocolCaseTrace trace{"pending legacy priority after normal completion"};
+        MockGraphicsContext ctx;
+        FlushGate entered, release;
+        std::atomic<bool> wait_entered{false}, wait_returned{false}, held{false};
+        std::jthread release_legacy;
+        ProtocolCleanup cleanup{ctx, {&release}};
+        StartCapTwoMock(ctx);
+        const u64 normal = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(normal);
+        ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        ctx.WaitForSubmissionFrame(normal);
+        auto legacy_completion = MakeRef<FrameSubmissionCompletion>(FrameTicket{});
+        auto *callback = CommandPool::Get().Alloc<CommandCustom>();
+        callback->_func = [&](RHICommandBuffer *) { entered.Open(); release.Wait(); };
+        auto *terminal = CommandPool::Get().Alloc<CommandEndFrame>();
+        terminal->_frame_completion = legacy_completion;
+        SubmitParams params{"M4 legacy terminal after normal success", true};
+        params._frame_completion = legacy_completion;
+        ctx.PushGroup({callback, terminal}, std::move(params));
+        ctx.SignalFrameStart();
+        entered.Wait();
+        ctx.WaitForSubmissionFrame(normal);
+        Require(!legacy_completion->_cpu_completed.load() && ctx._terminal_executed_count.load() == 1u,
+                "Explicit old success wait completed the pending legacy lifecycle");
+        release_legacy = std::jthread([&, legacy_completion]
+        {
+            while (!wait_entered.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+            while (std::chrono::steady_clock::now() < until)
+                std::this_thread::yield();
+            held.store(!wait_returned.load() && !legacy_completion->_cpu_completed.load());
+            release.Open();
+        });
+        wait_entered.store(true, std::memory_order_release);
+        ctx.WaitForSubmissionFrame();
+        wait_returned.store(true, std::memory_order_release);
+        release_legacy.join();
+        Require(held.load() && legacy_completion->_cpu_completed.load() && legacy_completion->_submitted_fence.load() != 0u &&
+                    ctx._terminal_executed_count.load() == 2u && ctx.GetFrameCount() == 2u && ctx.LastSubmissionFrameId() == normal,
+                "Compatibility wait returned an older explicit outcome while a legacy terminal was still pending");
+        RequireProtocolIdle(ctx);
+    }
+    void TestNormalAdmissionDuringCompletionHook()
+    {
+        ProtocolCaseTrace trace{"normal admission while prior completion hook owns the consumer"};
+        MockGraphicsContext ctx;
+        FlushGate hook_entered, hook_release;
+        std::atomic<u32> hook_calls{0u};
+        ProtocolCompletionHookReset reset_hook{ctx};
+        ProtocolCleanup cleanup{ctx, {&hook_release}};
+        StartCapTwoMock(ctx);
+        ctx._on_worker_complete = [&]
+        {
+            if (hook_calls.fetch_add(1u) == 0u)
+            {
+                hook_entered.Open();
+                hook_release.Wait();
+            }
+        };
+        const u64 first = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(first);
+        auto first_completion = ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        hook_entered.Wait();
+        ctx.WaitForSubmissionFrame(first);
+        const auto published = ctx.CaptureSubmissionProtocolSnapshot();
+        Require(first_completion->_cpu_completed.load() && published._consumer_frame_id == kInvalidRenderingFrameId &&
+                    published._admitted_frames == 0u && published._reserved_frames == 0u,
+                "Completion hook fixture did not reach the published outcome/returned-credit consumer window");
+        const u64 second = ctx.ReserveSubmissionFrame();
+        ctx.BeginSubmissionFrame(second);
+        ctx.PushGroup({MakeTokenCmd(707u)}, SubmitParams{"M4 normal body behind retiring completion hook"});
+        auto second_completion = ctx.PushTerminalForTest();
+        ctx.SealSubmissionFrame();
+        Require(ctx.IsSubmissionFrameAdmitted(second) && ctx.IsSubmissionFrameSealed(second) && !second_completion->_cpu_completed.load() &&
+                    ctx.SnapshotBegunFrameIds() == Vector<u64>{first} && ctx._terminal_executed_count.load() == 1u,
+                "New normal admission was misclassified as legacy or consumed before the old hook returned");
+        hook_release.Open();
+        ctx.WaitForSubmissionFrame(second);
+        WaitForProtocol(ctx, [&](const auto &) { return hook_calls.load() == 2u; }, "Second completion hook was lost after record reuse");
+        RequireProtocolIdle(ctx);
+        Require(second_completion->_cpu_completed.load() && ctx.SnapshotBegunFrameIds() == Vector<u64>{first, second} &&
+                    ctx.SnapshotSubmittedTokens() == Vector<u64>{707u} && ctx._terminal_executed_count.load() == 2u,
+                "Retiring consumer state overwrote the next normal frame after completion-hook release");
+    }
+
+    void TestLegacyTerminalSuffixCreditRetirement()
+    {
+        ProtocolCaseTrace trace{"legacy terminal preserves suffix credits for standalone flush and normal adoption"};
+        MockGraphicsContext ctx;
+        ProtocolCleanup cleanup{ctx, {}};
+        StartCapTwoMock(ctx);
+        for (const bool adopt_normal : {false, true})
+        {
+            const u64 backend_before = ctx.GetFrameCount();
+            const size_t tokens_before = ctx.SnapshotSubmittedTokens().size();
+            auto legacy_completion = ctx.PushTerminalForTest("M4 legacy terminal before resource suffix");
+            ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"M4 upload after legacy terminal"});
+            Require(ctx.CaptureSubmissionProtocolSnapshot()._prelude_groups == 1u,
+                    "Legacy terminal suffix lost credit before its notification");
+            ctx.SignalFrameStart();
+            ctx.WaitForSubmissionFrame();
+            const auto suffix = ctx.CaptureSubmissionProtocolSnapshot();
+            Require(legacy_completion->_cpu_completed.load() && suffix._prelude_groups == 1u && suffix._ordinary_groups == 0u &&
+                        suffix._terminal_groups == 0u && ctx.GetFrameCount() == backend_before + 1u &&
+                        ctx.SnapshotSubmittedTokens().size() == tokens_before,
+                    "Legacy completion consumed, reset or incorrectly attributed its still-unbound resource suffix");
+            if (adopt_normal)
+            {
+                const u64 frame_id = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(frame_id);
+                auto completion = ctx.PushTerminalForTest("M4 normal terminal adopting legacy suffix");
+                ctx.SealSubmissionFrame();
+                ctx.WaitForSubmissionFrame(frame_id);
+                const auto identities = ctx.SnapshotSubmittedFrameIds();
+                Require(completion->_cpu_completed.load() && identities.size() >= 2u &&
+                            identities[identities.size() - 2u] == frame_id && identities.back() == frame_id &&
+                            ctx.GetFrameCount() == backend_before + 2u,
+                        "Normal adoption retained the completed legacy record's suffix ownership");
+            }
+            else
+            {
+                ctx.FlushPendingCommands();
+                Require(ctx.GetFrameCount() == backend_before + 1u, "Standalone suffix drain fabricated a second legacy completion");
+            }
+            RequireProtocolIdle(ctx);
+            const auto tokens = ctx.SnapshotSubmittedTokens();
+            Require(tokens.size() == tokens_before + 1u && tokens.back() == MockGraphicsContext::_upload_token,
+                    "Legacy suffix credit retirement lost, duplicated or underflowed its upload group");
+        }
+        Require(ctx._terminal_executed_count.load() == 3u, "Legacy suffix test duplicated a legacy or normal terminal");
+    }
+    void TestSubmissionCapacityGuards(bool deferred)
+    {
+        ProtocolCaseTrace trace{deferred ? "deferred cap1 guards" : "sync/runtime capacity guards"};
+        MockGraphicsContext ctx;
+        ProtocolCleanup cleanup{ctx, {}};
+        Require(ctx.SubmissionFrameCapacity() == 1u, "Production/sync CPU frame capacity changed from one");
+        RequireRejected([&] { ctx.SetSubmissionFrameCapacity(0u); }, "Zero frame capacity was accepted");
+        RequireRejected([&] { ctx.SetSubmissionFrameCapacity(3u); }, "Unbounded/three CPU frame capacity was accepted");
+        RequireRejected([&] { ctx.SetSubmissionFrameCapacity(2u); }, "Single-thread Worker enabled two frame credits");
+        ctx._multi_thread.store(true);
+        ctx.SetMultiThreadRendering(true);
+        if (deferred)
+        {
+            RequireRejected([&] { ctx.SetSubmissionFrameCapacity(2u); }, "Deferred-until-Seal diagnostic enabled cap2");
+            Require(ctx.SubmissionFrameCapacity() == 1u, "Rejected cap2 request changed deferred mode capacity");
+            return;
+        }
+        ctx.SetSubmissionFrameCapacity(2u);
+        const u64 reserved = ctx.ReserveSubmissionFrame();
+        RequireRejected([&] { ctx.SetSubmissionFrameCapacity(1u); }, "Capacity changed while a CPU credit reservation was live");
+        ctx.CancelSubmissionFrameReservation(reserved);
+        ctx.SetSubmissionFrameCapacity(1u);
+        RequireProtocolIdle(ctx);
+    }
     void TestOwnerPumpRejectsReentrantFlushAndRunSync(MockGraphicsContext &ctx)
     {
         for (const bool outer_flush : {false, true})
@@ -1264,7 +2634,21 @@ namespace
                     "Reentrant Flush/RunSync was admitted, damaged the outer pump, or duplicated work");
         }
     }
-} // namespace
+    template<typename action_t>
+    void RunLegacyCase(const char *name, action_t &&action)
+    {
+        std::cout << "BEGIN LEGACY " << name << std::endl;
+        try
+        {
+            action();
+        }
+        catch (...)
+        {
+            std::cerr << "FAIL LEGACY " << name << std::endl;
+            throw;
+        }
+        std::cout << "PASS LEGACY " << name << std::endl;
+    }} // namespace
 
 int main()
 {
@@ -1277,31 +2661,46 @@ int main()
     int result = 0;
     try
     {
+        RunLegacyCase("TestExplicitFrameIdentity", [&] { TestExplicitFrameIdentity(); });
         MockGraphicsContext ctx;
-        TestMpscOrderingAndBatching(ctx);
+        RunLegacyCase("TestMpscOrderingAndBatching", [&] { TestMpscOrderingAndBatching(ctx); });
         const char *defer = std::getenv("AILU_RENDER_SUBMISSION_DEFER_UNTIL_SEAL");
         const bool deferred = defer != nullptr && defer[0] == '1' && defer[1] == '\0';
         if (deferred)
         {
-            TestDeferredConsumption(ctx);
+            RunLegacyCase("TestDeferredConsumption", [&] { TestDeferredConsumption(ctx); });
         }
         else
         {
-            TestStreamingFrameProtocol(ctx);
-            TestStreamingSyncAndJobsOff(ctx);
-            TestStreamingAdmissionCredits(ctx);
+            RunLegacyCase("TestStreamingFrameProtocol", [&] { TestStreamingFrameProtocol(ctx); });
+            RunLegacyCase("TestStreamingSyncAndJobsOff", [&] { TestStreamingSyncAndJobsOff(ctx); });
+            RunLegacyCase("TestStreamingAdmissionCredits", [&] { TestStreamingAdmissionCredits(ctx); });
+            TestBoundedFrameOrderAndTelemetry();
+            TestExactFrameOutcomesAndReservation();
+            TestBoundedFrameCredit();
+            TestBoundedGroupHighLowWatermarks();
+            TestBoundedPreludeAllowance();
+            TestBoundedPauseAcrossFrames();
+            TestBoundedFailureAndStopWaiters();
+            TestPendingLegacyWaitAfterExplicitFrame();
+            TestNormalAdmissionDuringCompletionHook();
+            TestLegacyTerminalSuffixCreditRetirement();
         }
-        TestStreamingSyncAdmissionAndPause(ctx);
-        TestContiguousReadyPrefixAndBlockedMiddle(ctx);
-        TestUploadBoundaryAndWindowCap(ctx);
-        TestExceptionAndSubmitFailurePreservesPrefix(ctx);
-        TestOrderedFlushWhileWorkerWaitsForMain(ctx);
-        TestOrderedFlushFailuresAndOwner(ctx);
-        TestStopCancelsOrderedFlush(ctx);
-        TestOwnerPumpRejectsReentrantFlushAndRunSync(ctx);
-        TestRestartCycles200(ctx);
+        TestSubmissionCapacityGuards(deferred);
+        RunLegacyCase("TestStreamingSyncAdmissionAndPause", [&] { TestStreamingSyncAdmissionAndPause(ctx); });
+        RunLegacyCase("TestContiguousReadyPrefixAndBlockedMiddle", [&] { TestContiguousReadyPrefixAndBlockedMiddle(ctx); });
+        RunLegacyCase("TestUploadBoundaryAndWindowCap", [&] { TestUploadBoundaryAndWindowCap(ctx); });
+        RunLegacyCase("TestExceptionAndSubmitFailurePreservesPrefix", [&] { TestExceptionAndSubmitFailurePreservesPrefix(ctx); });
+        RunLegacyCase("TestOrderedFlushWhileWorkerWaitsForMain", [&] { TestOrderedFlushWhileWorkerWaitsForMain(ctx); });
+        RunLegacyCase("TestOrderedFlushFailuresAndOwner", [&] { TestOrderedFlushFailuresAndOwner(ctx); });
+        RunLegacyCase("TestStopCancelsOrderedFlush", [&] { TestStopCancelsOrderedFlush(ctx); });
+        RunLegacyCase("TestCanceledPrefixFlushAfterStop", [&] { TestCanceledPrefixFlushAfterStop(ctx); });
+        RunLegacyCase("TestOwnerPumpRejectsReentrantFlushAndRunSync", [&] { TestOwnerPumpRejectsReentrantFlushAndRunSync(ctx); });
+        RunLegacyCase("TestOwnerTerminalFallback", [&] { TestOwnerTerminalFallback(); });
+        RunLegacyCase("TestRestartCycles200", [&] { TestRestartCycles200(ctx); });
+        Require(!ProtocolCaseTrace::s_cleanup_failed.load(), "A protocol fixture cleanup failed; no PASS may be reported");
         std::cout << "PASS GpuCommandWorkerSmoke: MPSC, selected streaming/deferred Begin/Seal/Complete, terminal wait, stop/restart, dynamic batching, "
-                     "contiguous prefix, boundaries, failures, 200 restarts"
+                     "contiguous prefix, boundaries, failures, owner-terminal fallback, bounded cap2/exact outcomes/credits, legacy priority, 200 restarts"
                   << std::endl;
     }
     catch (const std::exception &ex)

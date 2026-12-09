@@ -1,3 +1,4 @@
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
@@ -122,6 +123,8 @@ int wmain(int argc, wchar_t **argv)
         for (u32 frame = 0u; frame < 90000u && ready_count < target_results; ++frame)
         {
             app.BeginFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
+            const u64 allocation_epoch = FrameResourceManager::Get().GetActiveFrameId();
             app.UpdateResources(1.0f / 60.0f);
             const bool first_size = ready_count < resize_after;
             const u32 width = full_hd ? (first_size ? 1280u : 1920u) : (first_size ? 63u : 127u);
@@ -180,6 +183,7 @@ int wmain(int argc, wchar_t **argv)
                         });
                 PathTracingDenoiserInput input;
                 input._radiance = radiance;
+                input._frame_index = allocation_epoch;
                 input._radiance_owner = source;
                 input._raw_executed = raw_executed;
                 input._width = width;
@@ -225,7 +229,8 @@ int wmain(int argc, wchar_t **argv)
                     failed = true;
                     break;
                 }
-                RenderPassContext data;
+                RenderPassContext data{};
+                data._frame._frame_index = allocation_epoch;
                 data._view._width = width;
                 data._view._height = height;
                 graph.Execute(*g_pGfxContext, data);
@@ -273,6 +278,9 @@ int wmain(int argc, wchar_t **argv)
             }
         }
         failed |= !unsupported && ready_count < target_results;
+        // An unsupported/failed early break may precede Present. Close pending callbacks before stopping their backend session.
+        if (FrameResourceManager::Get().TryCaptureActiveProducingTicket().IsValid())
+            g_pGfxContext->EndFrame();
         host.Shutdown();
         // Draining is deliberate at test exit; the production Record path never waits on CUDA.
         g_pGfxContext->WaitForGpu();

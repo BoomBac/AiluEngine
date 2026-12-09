@@ -13,6 +13,10 @@
 #include "Buffer.h"
 #include "Texture.h"
 #include "ResourcePool.h"
+#include "RenderFrameTicket.h"
+#include <atomic>
+#include <condition_variable>
+#include <thread>
 
 namespace Ailu
 {
@@ -50,8 +54,8 @@ namespace Ailu::Render
         void ResetPrimitiveIndices();
         void UploadPrimitiveIndices();
         GPUBuffer *GetPrimitiveIndexBuffer() const { return _primitive_index_buffer.get(); }
-        static FrameResource *Active() { return s_active; }
-        static void SetActive(FrameResource *frame_resource) { s_active = frame_resource; }
+        static AILU_API FrameResource *Active();
+        static AILU_API void SetActive(FrameResource *frame_resource);
         GPUBuffer *GetMaterialBuffer(u64 scene_hash);
     private:
         Map<ObjectId, Ref<Object>> _asset_snapshots;
@@ -90,9 +94,22 @@ namespace Ailu::Render
         Map<u64, Map<u64, ViewBuffers>> _view_buffers;
         u64 _frame_index = 0u;
         u32 _frame_slot = 0u;
-        inline static FrameResource *s_active = nullptr;
+        static FrameResource *s_active;
     };
     class FrameAllocator;
+    struct FrameSlotState
+    {
+        FrameTicket _ticket{};
+        bool _occupied = false;
+        bool _upload_closed = true;
+        bool _sealed = false;
+        bool _cpu_complete = false;
+        bool _failed = false;
+        bool _gpu_complete = false;
+        u64 _terminal_sequence = 0u;
+        u64 _submitted_fence = 0u;
+    };
+
     class AILU_API FrameResourceManager
     {
     public:
@@ -104,13 +121,24 @@ namespace Ailu::Render
         inline static constexpr u32 kFrameResourceSlotCount = RenderConstants::kFrameCount + 1u;
     public:
         static FrameResourceManager &Get();
+        static FrameResourceManager *TryGet();
         static void Init();
         static void Shutdown();
         FrameResourceManager();
         ~FrameResourceManager();
-        void NewFrame();
+        void NewFrame(u64 frame_id);
+        u64 LastSlotCpuWaitNs() const { return _slot_cpu_wait_ns; }
+        u64 LastSlotGpuWaitNs() const { return _slot_gpu_wait_ns; }
         // NewFrame opens the slot after reset. Main closes it before enqueueing the frame terminal, after frontend jobs have joined.
         void CloseFrontendUploadPhase();
+        void CloseFrontendUploadPhase(const FrameTicket &ticket);
+        FrameTicket GetActiveFrameTicket() const;
+        FrameTicket TryCaptureActiveProducingTicket() const;
+        void SealFrameResources(const FrameTicket &ticket);
+        void PublishFrameCompletion(const FrameTicket &ticket, u64 terminal_sequence, u64 submitted_fence);
+        void FailFrameResources(const FrameTicket &ticket) noexcept;
+        FrameSlotState CaptureSlotState(const FrameTicket &ticket) const;
+        bool IsFrameUploadPhaseOpen(const FrameTicket &ticket) const;
         [[nodiscard]] static bool IsFrontendUploadPhaseOpen();
         void FrameCleanup();
         TextureHandle AllocTexture(TextureDesc desc);
@@ -120,30 +148,55 @@ namespace Ailu::Render
         void FreeTexture(TextureHandle handle);
         void FreeBuffer(BufferHandle handle);
         void CleanupStaleResources();
-        FrameAllocator* GetActiveFrameAllocator() const { return _active_allocator; }
-        u32 GetActiveFrameSlot() const { return _active_slot; }
-        u32 GetPreviousFrameSlot() const { return _prev_slot; }
+        FrameAllocator *GetActiveFrameAllocator() const;
+        u32 GetActiveFrameSlot() const;
+        u64 GetActiveFrameId() const;
+        u32 GetPreviousFrameSlot() const;
         /// @brief 仅在NewFrame与frontend terminal之间分配；调用方必须保证所有消费者属于该slot的提交阶段。
         FrameUploadAllocation AllocFrameUpload(u32 size, u32 alignment = 256u);
-        /// @brief 在帧槽位(fence等待后)重置该槽位的上传缓冲区
-        void ResetFrameUpload(u32 frame_slot);
+        FrameUploadAllocation AllocFrameUpload(const FrameTicket &ticket, u32 size, u32 alignment = 256u);
         void CapturePoolStats(Vector<MemoryPoolStats> &out) const;
     private:
+        struct TextureLease
+        {
+            TextureHandle _handle{};
+            FrameTicket _allocation_ticket{};
+        };
+        struct BufferLease
+        {
+            BufferHandle _handle{};
+            FrameTicket _allocation_ticket{};
+        };
+        void RequireFrontendOwner() const;
+        FrameTicket RequireProducingTicket() const;
+        void ResetFrameUpload(u32 frame_slot);
+        void ReleaseUploadWriter(const FrameTicket &ticket) noexcept;
+        TextureHandle RegisterTextureLease(const FrameTicket &ticket, TextureHandle handle);
+        BufferHandle RegisterBufferLease(const FrameTicket &ticket, BufferHandle handle);
         TexturePool _texture_pool;
         BufferPool _buffer_pool;
         Array<Scope<FrameAllocator>, kFrameResourceSlotCount> _frame_allocators{};
-        Array<u64, kFrameResourceSlotCount> _frame_slot_fence_values{};
-        Vector<TextureHandle> _pending_texture_frees;
-        Vector<BufferHandle> _pending_buffer_frees;
+        Array<FrameSlotState, kFrameResourceSlotCount> _slot_states{};
+        Array<u32, kFrameResourceSlotCount> _upload_writers{};
+        Vector<TextureLease> _texture_leases;
+        Vector<BufferLease> _buffer_leases;
+        u64 _next_pool_lease_id = 1u;
+        mutable std::mutex _slot_mutex;
+        std::condition_variable _slot_cv;
+        std::thread::id _frontend_owner = std::this_thread::get_id();
+        bool _acquiring_slot = false;
+        std::atomic<bool> _cleanup_requested{false};
         Array<Vector<TextureHandle>, kFrameResourceSlotCount> _retired_texture_frees;
         Array<Vector<BufferHandle>, kFrameResourceSlotCount> _retired_buffer_frees;
         // 帧作用域的GPU上传缓冲区，按帧槽位双/三缓冲，随槽位fence复用
         Array<Ref<GpuResource>, kFrameResourceSlotCount> _frame_upload_buffers{};
         mutable std::mutex _frame_upload_mutex;
         FrameAllocator* _active_allocator = nullptr;
+        u64 _active_frame_id = ~u64(0);
         u32 _active_slot = 0u;
         u32 _prev_slot = 0u;
         bool _has_active_slot = false;
+        u64 _slot_cpu_wait_ns = 0u, _slot_gpu_wait_ns = 0u; // Main-only last acquisition measurements.
         std::atomic<bool> _frontend_upload_phase_open{false};
     };
 

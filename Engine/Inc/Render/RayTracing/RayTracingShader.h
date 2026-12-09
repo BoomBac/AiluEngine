@@ -72,7 +72,7 @@ namespace Ailu::Render
         void SetMatrixArray(ShaderPropertyId property_id, const Vector<Matrix4x4f> &matrix_arr);
         bool IsDependencyFile(const WString &sys_path) const;
         void CaptureDispatchState(RayTracingScene *scene, DispatchBindingSnapshot &snapshot,
-                                  const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources = nullptr);
+                                  const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources = nullptr, FrameTicket ticket = {});
         virtual void DispatchRays(RHICommandBuffer *cmd, u32 width, u32 height, u32 depth,
                                   const DispatchBindingSnapshot &snapshot) {};
         bool Compile(EShaderCompilePolicy policy = EShaderCompilePolicy::kUseArtifact);

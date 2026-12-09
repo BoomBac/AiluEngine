@@ -145,6 +145,8 @@ namespace Ailu::Render
             u32 _size = 0u;
             GpuResource *_upload_buffer = nullptr;// 帧上传缓冲区，用于烘焙进binding snapshot并做资源追踪
             u64 _gpu_handle = 0u;                  // GPU虚拟地址
+            FrameUploadAllocation _upload;
+            Ref<GpuResource> _upload_owner;        // Standalone uploads are retained by the command owner sidecar.
         };
         struct AssetSnapshot
         {
@@ -233,7 +235,7 @@ namespace Ailu::Render
                                            const ShaderGlobalResourceSnapshot &global_resources,
                                            const Vector<ResolvedCommandBinding> *command_resources = nullptr,
                                            CommandRenderingStatesData *statistics = nullptr,
-                                           u32 variant_override_hash = UINT32_MAX);
+                                           u32 variant_override_hash = UINT32_MAX, u64 slot_epoch = 0u, bool persistent_upload = false);
         [[nodiscard]] Shader *GetShader() const { return _p_shader; };
         [[nodiscard]] Shader *GetActiveShader() const { return _p_active_shader; };
         static ShaderPropertyId SurfacePropertyId() { return ShaderPropertyRegistry::Get().Intern("_surface"); }
@@ -297,7 +299,7 @@ namespace Ailu::Render
         }
         PropertyBlockView GetPropertyBlockForFrame(u16 pass_index, u32 frame_slot, u64 frame_count, FrameAllocator &allocator,
                                                    bool upload_to_gpu, CommandRenderingStatesData *statistics = nullptr,
-                                                   u32 variant_override_hash = UINT32_MAX);
+                                                   u32 variant_override_hash = UINT32_MAX, u64 slot_epoch = 0u, bool persistent_upload = false);
         u32 PropertyVersion() const { return _property_data_version + _resource_binding_version; }
         u32 DrawStateVersion() const { return _draw_state_version; }
         DrawSubmissionStateIds GetDrawSubmissionStateIds(const DrawPipelineStateKey &pipeline_key,
@@ -382,6 +384,7 @@ namespace Ailu::Render
             Array<u32, 6> _sampler_indices{};
             u32 _view_bias_mask = 0u;
             u64 _frame_count = static_cast<u64>(-1);
+            u64 _slot_epoch = 0u;
             PropertyBlockView _block;
         };
         struct CachedPropertyValue

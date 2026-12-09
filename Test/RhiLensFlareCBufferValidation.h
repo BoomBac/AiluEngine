@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/FrameResource.h"
@@ -21,7 +22,7 @@ namespace Ailu::Tests
         auto *device = static_cast<dx::D3DContext &>(context).GetDevice();
         context.EndFrame();
         context.WaitForGpu();
-        FrameResourceManager::Get().NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
 
         u32 checks = 0u;
         const auto check = [&](bool valid, const char *message)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiBindingRasterValidation.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
@@ -11,7 +12,7 @@ namespace Ailu::Tests
         using namespace Render;
         auto &context = GraphicsContext::Get();
         auto &frames = FrameResourceManager::Get();
-        frames.NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(frames);
         const auto path = directory / "NullBufferBinding.hlsl";
         std::ofstream(path) << "//info begin\n//pass begin::\n//name: NullBuffers\n//vert: FullscreenVSMain\n//pixel: PSMain\n"
             "//Cull: Back\n//ZTest: Always\n//ZWrite: Off\n//pass end::\n//info end\n"

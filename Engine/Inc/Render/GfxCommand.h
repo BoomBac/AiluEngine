@@ -14,6 +14,7 @@
 #include "ImageCapture/ImageCaptureTypes.h"
 #include "MaterialDrawState.h"
 #include "RenderConstants.h"
+#include "RenderFrameCompletion.h"
 #include "Render/ShaderInterop.h"
 #include <atomic>
 #include <cstddef>
@@ -257,14 +258,19 @@ namespace Ailu::Render
         Vector<GpuResourceHandle> _handles;
     };
 
+    struct ImGuiFramePayload;
+
     struct CommandPresent : public TypedGfxCommand<EGpuCommandType::kPresent>
     {
+        Ref<ImGuiFramePayload> _imgui_payload;
         Ref<PendingResourceReleases> _resource_releases;
+        Ref<FrameSubmissionCompletion> _frame_completion;
     };
 
     struct CommandEndFrame : public TypedGfxCommand<EGpuCommandType::kEndFrame>
     {
         Ref<PendingResourceReleases> _resource_releases;
+        Ref<FrameSubmissionCompletion> _frame_completion;
     };
 
     struct CommandScissor : public TypedGfxCommand<EGpuCommandType::kScissorRect>

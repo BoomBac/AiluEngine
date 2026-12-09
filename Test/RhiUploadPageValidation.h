@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/GPUResourceManager.h"
 #include "RhiBaselineValidation.h"
@@ -383,11 +384,14 @@ RWByteAddressBuffer output_buffer : register(u0);
             RHICommandBufferPool::ReleaseCompletedTrackedResources();
             manager->ReleaseSpace();
             auto &frame_pool = FrameResourceManager::Get();
-            frame_pool.NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
             const auto slot = frame_pool.GetActiveFrameSlot();
             const auto cycle_slot = [&]
             {
-                for (u32 step = 0u; step < FrameResourceManager::kFrameResourceSlotCount; ++step) frame_pool.NewFrame();
+                for (u32 step = 0u; step < FrameResourceManager::kFrameResourceSlotCount; ++step)
+                {
+                    Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
+                }
                 check(frame_pool.GetActiveFrameSlot() == slot, "PAGE-06 actual frame slot cycle mismatch");
             };
             auto *pooled = ConstBufferPool::Acquire(256u);

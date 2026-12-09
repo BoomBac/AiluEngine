@@ -9,6 +9,7 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Render/GraphicsContext.h"
+#include "Render/GpuCommandWorker.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
@@ -295,6 +296,14 @@ namespace Ailu
             auto &allocator = document.GetAllocator();
             document.AddMember("application_frame", _app->GetFrameCount(), allocator);
             document.AddMember("engine_frame", Render::GraphicsContext::Get().GetFrameCount(), allocator);
+            const auto mode = Render::GraphicsContext::Get().CaptureSubmissionModeState();
+            const auto protocol = Render::GraphicsContext::Get().CaptureSubmissionProtocolSnapshot();
+            document.AddMember("requested_submission_capacity", mode._requested_capacity, allocator);
+            document.AddMember("effective_submission_capacity", mode._effective_capacity, allocator);
+            document.AddMember("submission_compatibility_reason", static_cast<u32>(mode._serialization_reason), allocator);
+            document.AddMember("reserved_submission_frames", protocol._reserved_frames, allocator);
+            document.AddMember("admitted_submission_frames", protocol._admitted_frames, allocator);
+            document.AddMember("last_admitted_source_frame", protocol._last_admitted_frame_id, allocator);
             document.AddMember("sequence", ++_snapshot_sequence, allocator);
             rapidjson::Value entities(rapidjson::kArrayType);
             auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
@@ -376,7 +385,7 @@ namespace Ailu
                 !frame.HasMember("engine_frame") || !frame["engine_frame"].IsUint64())
                 throw std::runtime_error("Completed capture does not identify this session's native PNG/frame");
             const u64 graphics_frame = Render::GraphicsContext::Get().GetFrameCount();
-            if (graphics_frame <= frame["engine_frame"].GetUint64()) return;
+            // kCompleted already proves readback/encoding completion; backend progress and source submission IDs are different domains.
             const Path png = directory / expected_png;
             if (!ValidPng(png, manifest["width"].GetUint(), manifest["height"].GetUint()))
                 throw std::runtime_error("Completed capture PNG is missing or has mismatched dimensions");
@@ -393,6 +402,8 @@ namespace Ailu
             AddString(document, "png_sha256", png_hash);
             document.AddMember("session_id", _capture_session, allocator);
             document.AddMember("engine_frame", frame["engine_frame"].GetUint64(), allocator);
+            AddString(document, "engine_frame_domain", manifest.HasMember("engine_frame_domain") && manifest["engine_frame_domain"].IsString()
+                ? manifest["engine_frame_domain"].GetString() : "legacy_backend_progress");
             document.AddMember("application_frame", _app->GetFrameCount(), allocator);
             document.AddMember("graphics_frame", graphics_frame, allocator);
             document.AddMember("cpu_fence", Render::GraphicsContext::Get().GetFenceValueCPU(), allocator);
@@ -468,6 +479,10 @@ namespace Ailu
         document.AddMember("hwnd", static_cast<u64>(window), allocator);
         document.AddMember("multi_thread_rendering", app._is_multi_thread_rendering.load(), allocator);
         document.AddMember("graphics_jobs", g_engine_config.enable_graphics_job, allocator);
+        const auto mode = Render::GraphicsContext::Get().CaptureSubmissionModeState();
+        document.AddMember("requested_submission_capacity", mode._requested_capacity, allocator);
+        document.AddMember("effective_submission_capacity", mode._effective_capacity, allocator);
+        document.AddMember("submission_compatibility_reason", static_cast<u32>(mode._serialization_reason), allocator);
         document.AddMember("job_worker_count", JobSystem::Get().GetWorkerCount(), allocator);
         AddString(document, "cache_root", PathUtils::ToUtf8(Path(Application::GetAppCachePath())));
         AddString(document, "user_data_root", PathUtils::ToUtf8(_impl->_user_data));

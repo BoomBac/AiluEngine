@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/AssetSystem.h"
@@ -176,7 +177,7 @@ namespace Ailu::Tests
         };
         const auto run = [&](const char *route)
         {
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             // Poison every face so a skipped producer cannot pass by preserving the previous run's green pixels.
             auto poison = CommandBufferPool::Get("M13 poison cubemap source before production regeneration");
             for (u16 face = 0; face < 6; ++face)

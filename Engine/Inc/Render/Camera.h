@@ -411,7 +411,7 @@ namespace Ailu
             void RefreshRenderMatrices();
             void CalculateCullingFrustum();
             void CalculateRenderRayCorners();
-            void ProcessJitter();
+            void ProcessJitter(u64 frame_index);
             void SetVerticalFov(f32 value);
 
         private:

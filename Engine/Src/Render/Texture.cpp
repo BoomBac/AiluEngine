@@ -6,6 +6,9 @@
 #include "Framework/Parser/AssetParser.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "Render/Renderer.h"
+#include "Render/FrameResource.h"
+#include "Objects/Object.h"
+#include <algorithm>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "Ext/stb/stb_image_write.h"
@@ -1368,22 +1371,60 @@ namespace Ailu::Render
 
     RTHandle RenderTexture::GetTempRT(const TextureCreateDesc &input, String name)
     {
+        FrameTicket owner;
+        if (g_pGfxContext != nullptr && !g_pGfxContext->IsFrontendOwnerThread())
+            throw std::logic_error("Temporary RT acquisition on a frontend job requires its captured frame ticket");
+        if (auto *manager = FrameResourceManager::TryGet())
+            owner = manager->TryCaptureActiveProducingTicket();
+        return GetTempRT(owner, input, std::move(name));
+    }
+
+    RTHandle RenderTexture::GetTempRT(const FrameTicket &owner, u16 width, u16 height, String name, ERenderTargetFormat format,
+                                    bool mipmap_chain, bool linear, bool random_access)
+    {
+        TextureDesc desc;
+        desc._width = width;
+        desc._height = height;
+        desc._format = ResolveRenderTexturePixelFormat(format, linear, random_access);
+        desc._mip_num = mipmap_chain ? MaxMipmapCount(width, height) : 1u;
+        desc._is_random_access = random_access;
+        desc._is_linear = linear;
+        desc._is_depth_target = format == ERenderTargetFormat::kDepth || format == ERenderTargetFormat::kShadowMap;
+        desc._is_color_target = !desc._is_depth_target;
+        return GetTempRT(owner, MakeRenderTextureCreateDesc(desc), std::move(name));
+    }
+
+    RTHandle RenderTexture::GetTempRT(const FrameTicket &owner, const TextureCreateDesc &input, String name)
+    {
+        if (!owner.IsValid() && g_pGfxContext != nullptr && !g_pGfxContext->IsFrontendOwnerThread())
+            throw std::logic_error("Standalone temporary RTs require Main; joined jobs must carry a valid producing ticket");
+        if (owner.IsValid())
+        {
+            auto *manager = FrameResourceManager::TryGet();
+            if (manager == nullptr)
+                throw std::logic_error("Temporary RT frame owner is unavailable");
+            const auto state = manager->CaptureSlotState(owner);
+            if (state._sealed || state._cpu_complete || state._failed)
+                throw std::logic_error("Temporary RT acquisition requires its producing frame ticket");
+        }
         auto desc = input;
         desc._key = NormalizeTexturePoolKey(desc._key);
-        if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
+        if (const auto *error = ValidateTextureCreateDesc(desc))
+            throw std::invalid_argument(error);
         if (!RHI::HasAnyFlags(desc._key._resource._usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment))
             throw std::invalid_argument("Temporary RenderTexture requires an attachment usage");
         const RTHash rt_hash = ConstructRTHash(desc._key._resource);
-        auto rt = g_pRenderTexturePool->GetByIDHash(rt_hash, desc._key);
+        auto rt = g_pRenderTexturePool->GetByIDHash(rt_hash, desc._key, owner);
         if (rt.has_value())
         {
             auto *texture = g_pRenderTexturePool->Get(RTHandle(rt.value()));
-            if (texture == nullptr) throw std::logic_error("Temporary RenderTexture pool returned a stale handle");
+            if (texture == nullptr)
+                throw std::logic_error("Temporary RenderTexture pool returned a stale handle");
             texture->ApplyLease(desc._lease);
             return RTHandle(rt.value());
         }
         auto new_rt = Create(desc, name);
-        return RTHandle(g_pRenderTexturePool->Add(rt_hash, desc._key, std::move(new_rt)));
+        return RTHandle(g_pRenderTexturePool->Add(rt_hash, desc._key, std::move(new_rt), owner));
     }
     void RenderTexture::ReleaseTempRT(RTHandle handle)
     {
@@ -1506,124 +1547,281 @@ namespace Ailu::Render
 #pragma region RenderTexturePool
     RenderTexturePool::~RenderTexturePool()
     {
-        _pool.clear();
-        _lut_pool.clear();
-        _persistent_rts.clear();
+        // Context teardown has drained CPU/GPU users. Resource destructors may unregister from this pool.
+        RTPool retired;
+        {
+            std::lock_guard lock(_mutex);
+            retired.swap(_pool);
+            _lut_pool.clear();
+            _persistent_rts.clear();
+        }
     }
 
-    //----------------------------------------------------------RenderTexturePool---------------------------------------------------------------------
-    ObjectId RenderTexturePool::Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt)
+    ObjectId RenderTexturePool::Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt, const FrameTicket &owner)
     {
-        std::lock_guard lock(_mutex);
-        const ObjectId id = rt->ID();
+        if (rt == nullptr)
+            throw std::invalid_argument("Temporary RT lease requires a physical resource");
         RTInfo info{};
-        info._is_available = false;
-        info._last_access_frame_count = Application::Application::Get().GetFrameCount();
-        info._id = id;
-        info._rt = rt;
+        info._id = rt->ID();
+        info._lease_id = AllocateObjectId();
+        info._rt = std::move(rt);
         info._key = NormalizeTexturePoolKey(key);
-        //先设置为当前+1，防止该纹理未使用从而其fence value一致保持较大的默认值而无法被复用。
-        //info._rt->SetFenceValue(g_pGfxContext->GetFenceValueGPU() + 1);
-        auto it = _pool.emplace(std::make_pair(hash, std::move(info)));
-        _lut_pool.emplace(std::make_pair(id, &it->second));
-        if (_pool.size() > 100)
-            LOG_DEBUG("Expand rt pool to {} with texture {} at frame {}", _pool.size(), _lut_pool[id]->_rt->Name(), Application::Application::Get().GetFrameCount());
-        return id;
-    }
-    std::optional<ObjectId> RenderTexturePool::GetByIDHash(RTHash hash, const TexturePoolKey &key)
-    {
+        info._owner = owner;
+        info._last_access = std::chrono::steady_clock::now();
         std::lock_guard lock(_mutex);
-        auto range = _pool.equal_range(hash);
+        for (const auto &entry : _pool)
+            if (entry.second._id == info._id)
+                throw std::logic_error("Physical RT is already registered in this temporary pool");
+        const auto it = _pool.emplace(hash, std::move(info));
+        try
+        {
+            _lut_pool.emplace(it->second._lease_id, &it->second);
+        }
+        catch (...)
+        {
+            info._rt = std::move(it->second._rt);
+            _pool.erase(it);
+            throw;
+        }
+        return it->second._lease_id;
+    }
+
+    std::optional<ObjectId> RenderTexturePool::GetByIDHash(RTHash hash, const TexturePoolKey &key, const FrameTicket &owner)
+    {
+        const u64 completed_fence = g_pGfxContext != nullptr ? g_pGfxContext->GetFenceValueGPU() : 0u;
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(_mutex);
+        const auto range = _pool.equal_range(hash);
         for (auto it = range.first; it != range.second; ++it)
         {
             auto &info = it->second;
-            if (info._is_available && TexturePoolKeyEqual{}(info._key, key))
-            {
-                if (info._rt != nullptr)
-                {
-                    if (!IsComplete(info)) continue;
-                    it->second._is_available = false;
-                    it->second._last_access_frame_count = Application::Application::Get().GetFrameCount();
-                    return it->second._id;
-                }
-            }
+            if (!TexturePoolKeyEqual{}(info._key, key) || info._rt == nullptr || !IsComplete(info, completed_fence))
+                continue;
+            const ObjectId lease_id = AllocateObjectId();
+            // Insert first so allocation failure leaves the original, completed lease intact.
+            _lut_pool.emplace(lease_id, &info);
+            _lut_pool.erase(info._lease_id);
+            info._lease_id = lease_id;
+            info._is_available = false;
+            info._owner = owner;
+            info._fence_value = 0u;
+            info._cpu_complete = false;
+            info._submitted = false;
+            info._pending_submit_count = 0u;
+            info._failed = false;
+            info._sealed = false;
+            info._last_access = now;
+            return lease_id;
         }
         return {};
     }
-    bool RenderTexturePool::IsComplete(RTInfo &info)
+
+    bool RenderTexturePool::IsComplete(const RTInfo &info, u64 completed_fence)
     {
-        auto &context = GraphicsContext::Get();
-        // Release can precede the frame's final submission. Capture that fence only after EndFrame drains its packets.
-        if (info._pending_fence)
-        {
-            if (context.GetFrameCount() <= info._released_frame) return false;
-            info._fence_value = context.GetFenceValueCPU();
-            info._pending_fence = false;
-        }
-        return context.GetFenceValueGPU() >= info._fence_value;
+        return info._is_available && info._cpu_complete && !info._failed && info._pending_submit_count == 0u && completed_fence != ~u64(0) &&
+               (!info._submitted || (info._fence_value != 0u && completed_fence >= info._fence_value));
     }
+
+    RenderTexturePool::RTInfo &RenderTexturePool::RequireLease(RTHandle handle)
+    {
+        const auto it = _lut_pool.find(handle._id);
+        if (it == _lut_pool.end() || it->second->_lease_id != handle._id)
+            throw std::logic_error("Temporary RT lease is stale or belongs to another pool");
+        return *it->second;
+    }
+
+    RenderTexture *RenderTexturePool::Get(RTHandle handle)
+    {
+        std::lock_guard lock(_mutex);
+        const auto it = _lut_pool.find(handle._id);
+        return it != _lut_pool.end() && !it->second->_sealed && !it->second->_cpu_complete && !it->second->_failed
+            ? it->second->_rt.get() : nullptr;
+    }
+
     void RenderTexturePool::ReleaseRT(RTHandle handle)
     {
+        if (!RTHandle::Valid(handle))
+            return;
         std::lock_guard lock(_mutex);
-        auto it = _lut_pool.find(handle._id);
+        auto &info = RequireLease(handle);
+        if (info._is_available)
+            throw std::logic_error("Temporary RT lease was already returned");
+        // Frontend return is not evidence of CPU retirement or any submission fence.
+        info._is_available = true;
+    }
+
+    void RenderTexturePool::MarkRTSubmissionStarted(RTHandle handle)
+    {
+        std::lock_guard lock(_mutex);
+        auto &info = RequireLease(handle);
+        if (info._failed || info._cpu_complete || info._pending_submit_count == ~u32(0))
+            throw std::logic_error("Temporary RT submission cannot begin after retirement/failure or overflow");
+        ++info._pending_submit_count;
+    }
+
+    void RenderTexturePool::ReleaseSubmittedRT(RTHandle handle, u64 submitted_fence)
+    {
+        if (submitted_fence == 0u || submitted_fence == ~u64(0))
+            throw std::invalid_argument("Temporary RT submission requires its actual queue fence");
+        std::lock_guard lock(_mutex);
+        auto &info = RequireLease(handle);
+        if (info._failed || info._cpu_complete)
+            throw std::logic_error("Temporary RT submission arrived after retirement or failure");
+        info._is_available = true;
+        info._submitted = true;
+        info._fence_value = std::max(info._fence_value, submitted_fence);
+        if (info._pending_submit_count != 0u)
+            --info._pending_submit_count;
+        // A prefix fence is not the last consumer of a frame lease. Standalone leases need an explicit last-use proof too.
+    }
+
+    void RenderTexturePool::CancelUnsubmittedRT(RTHandle handle) noexcept
+    {
+        if (!RTHandle::Valid(handle))
+            return;
+        std::lock_guard lock(_mutex);
+        const auto it = _lut_pool.find(handle._id);
         if (it == _lut_pool.end())
             return;
-        auto &info = *it->second;
-        if (info._is_available) return;
-        info._is_available = true;
-        info._released_frame = GraphicsContext::Get().GetFrameCount();
-        info._pending_fence = true;
+        // RAII cancellation cannot establish whether another group already borrows this lease.
+        it->second->_is_available = true;
     }
-    void RenderTexturePool::RelesaeUnusedRT()
+
+    Vector<RTHandle> RenderTexturePool::SealStandaloneRTs()
     {
+        if (std::this_thread::get_id() != _frontend_owner)
+            throw std::logic_error("Standalone RT sealing requires the constructing Main thread");
+        Vector<RTHandle> leases;
         std::lock_guard lock(_mutex);
-        for (auto it = _pool.begin(); it != _pool.end(); it++)
+        leases.reserve(_pool.size());
+        for (auto &entry : _pool)
         {
-            auto &info = it->second;
-            if (info._is_available) continue;
+            const auto &info = entry.second;
+            if (!info._owner.IsValid() && !info._sealed && !info._cpu_complete && !info._failed)
+                leases.emplace_back(info._lease_id);
+        }
+        // Finish the allocation-prone snapshot before publishing any seals.
+        for (const auto handle : leases)
+            _lut_pool.at(handle._id)->_sealed = true;
+        return leases;
+    }
+
+    void RenderTexturePool::RetireStandaloneRTs(const Vector<RTHandle> &leases, u64 submitted_fence)
+    {
+        if (submitted_fence == 0u || submitted_fence == ~u64(0))
+            throw std::invalid_argument("Standalone RT retirement requires its actual terminal fence");
+        std::lock_guard lock(_mutex);
+        for (auto it = leases.begin(); it != leases.end(); ++it)
+        {
+            const auto handle = *it;
+            if (std::find_if(leases.begin(), it, [handle](RTHandle other) { return other._id == handle._id; }) != it)
+                throw std::logic_error("Standalone RT completion contains a duplicate lease");
+            const auto &info = RequireLease(handle);
+            if (info._owner.IsValid() || !info._sealed || info._failed || info._cpu_complete ||
+                info._pending_submit_count != 0u || info._fence_value > submitted_fence)
+                throw std::logic_error("Standalone RT completion does not match a sealed live lease or its last submitted use");
+        }
+        for (const auto handle : leases)
+        {
+            auto &info = RequireLease(handle);
             info._is_available = true;
-            info._released_frame = GraphicsContext::Get().GetFrameCount();
-            info._pending_fence = true;
+            info._cpu_complete = true;
+            info._submitted = true;
+            info._fence_value = submitted_fence;
         }
     }
+
+    void RenderTexturePool::FailStandaloneRTs(const Vector<RTHandle> &leases) noexcept
+    {
+        std::lock_guard lock(_mutex);
+        for (const auto handle : leases)
+        {
+            const auto it = _lut_pool.find(handle._id);
+            if (it != _lut_pool.end() && !it->second->_owner.IsValid() && !it->second->_cpu_complete)
+            {
+                it->second->_failed = true;
+                it->second->_is_available = true;
+            }
+        }
+    }
+
+    void RenderTexturePool::RetireFrameRTs(const FrameTicket &owner, u64 submitted_fence)
+    {
+        if (!owner.IsValid() || submitted_fence == 0u || submitted_fence == ~u64(0))
+            throw std::invalid_argument("Temporary RT frame retirement requires its full ticket and actual terminal fence");
+        std::lock_guard lock(_mutex);
+        for (auto &entry : _pool)
+        {
+            auto &info = entry.second;
+            if (info._owner != owner)
+                continue;
+            if (info._failed || info._cpu_complete || info._pending_submit_count != 0u || info._fence_value > submitted_fence)
+                throw std::logic_error("Temporary RT frame completion is duplicate, failed or before its last submitted use");
+        }
+        for (auto &entry : _pool)
+        {
+            auto &info = entry.second;
+            if (info._owner != owner)
+                continue;
+            info._is_available = true;
+            info._cpu_complete = true;
+            info._submitted = true;
+            info._fence_value = submitted_fence;
+        }
+    }
+
+    void RenderTexturePool::FailFrameRTs(const FrameTicket &owner) noexcept
+    {
+        if (!owner.IsValid())
+            return;
+        std::lock_guard lock(_mutex);
+        for (auto &entry : _pool)
+        {
+            if (entry.second._owner == owner && !entry.second._cpu_complete)
+            {
+                entry.second._failed = true;
+                entry.second._is_available = true;
+            }
+        }
+    }
+
     void RenderTexturePool::TryCleanUp()
     {
-        std::lock_guard lock(_mutex);
-        constexpr u64 MaxInactiveFrames = 500;// 假设超过100帧未使用的 RenderTexture 将被释放
-        u32 released_rt_num = 0;
-        for (auto it = _pool.begin(); it != _pool.end();)
+        _cleanup_requested.store(true, std::memory_order_release);
+        if (std::this_thread::get_id() != _frontend_owner)
+            return;
+        _cleanup_requested.exchange(false, std::memory_order_acq_rel);
+        const auto now = std::chrono::steady_clock::now();
+        constexpr auto kMaxInactiveTime = std::chrono::seconds(10);
+        const u64 completed_fence = g_pGfxContext != nullptr ? g_pGfxContext->GetFenceValueGPU() : 0u;
+        Vector<Ref<RenderTexture>> retired;
         {
-            if (!it->second._is_available || it->second._rt == nullptr || !IsComplete(it->second))
+            std::lock_guard lock(_mutex);
+            retired.reserve(_pool.size());
+            for (auto it = _pool.begin(); it != _pool.end();)
             {
-                ++it;
-                continue;
-            }
-            u64 inactiveFrames = Application::Application::Get().GetFrameCount() - it->second._last_access_frame_count;
-            if (inactiveFrames > MaxInactiveFrames)
-            {
+                auto &info = it->second;
+                if (!IsComplete(info, completed_fence) || now - info._last_access <= kMaxInactiveTime)
+                {
+                    ++it;
+                    continue;
+                }
+                _lut_pool.erase(info._lease_id);
+                retired.push_back(std::move(info._rt));
                 it = _pool.erase(it);
-                ++released_rt_num;
-            }
-            else
-            {
-                ++it;
             }
         }
-        _lut_pool.clear();
-        for (auto it = _pool.begin(); it != _pool.end(); it++)
-        {
-            _lut_pool.emplace(std::make_pair(it->second._id, &it->second));
-        }
-        if (released_rt_num > 0)
-        {
-            LOG_DEBUG("RT pool release {} rt", released_rt_num);
-        }
+        if (!retired.empty())
+            LOG_DEBUG("RT pool release {} rt", retired.size());
+        // Ref destruction (including UnRegister/Registry release) occurs after unlocking the pool.
     }
+
     void RenderTexturePool::Register(RenderTexture *rt)
     {
         std::lock_guard lock(_mutex);
         _persistent_rts[rt->ID()] = rt;
     }
+
     void RenderTexturePool::UnRegister(ObjectId rt_id)
     {
         std::lock_guard lock(_mutex);
@@ -1632,24 +1830,35 @@ namespace Ailu::Render
 
     void RenderTexturePool::CapturePoolStats(MemoryPoolStats &out) const
     {
-        std::lock_guard lock(_mutex);
+        Vector<RTInfo> snapshot;
+        size_t persistent_count = 0u;
+        {
+            std::lock_guard lock(_mutex);
+            snapshot.reserve(_pool.size());
+            for (const auto &entry : _pool)
+                snapshot.push_back(entry.second);
+            persistent_count = _persistent_rts.size();
+        }
         out = MemoryPoolStats{};
         out._name = "RenderTexturePool";
         out._domain = EMemoryPoolDomain::kGpuRenderTargetPool;
         const u64 completed_fence = g_pGfxContext != nullptr ? g_pGfxContext->GetFenceValueGPU() : 0u;
         out._completed_fence_value = completed_fence;
-        for (const auto &kv : _pool)
+        u32 cpu_pending = 0u, failed = 0u, standalone_pending = 0u;
+        for (const auto &info : snapshot)
         {
-            const RTInfo &info = kv.second;
             const u64 bytes = info._rt != nullptr ? info._rt->GetSize() : 0u;
             ++out._total_count;
             out._capacity_bytes += bytes;
+            cpu_pending += !info._cpu_complete;
+            failed += info._failed;
+            standalone_pending += !info._owner.IsValid() && !info._cpu_complete;
             if (!info._is_available)
             {
                 ++out._in_use_count;
                 out._used_bytes += bytes;
             }
-            else if (info._pending_fence || (info._fence_value > completed_fence))
+            else if (!IsComplete(info, completed_fence))
             {
                 ++out._pending_fence_count;
                 out._retired_bytes += bytes;
@@ -1661,7 +1870,8 @@ namespace Ailu::Render
                 ++out._cached_count;
             }
         }
-        out._notes = std::format("persistent_rt_count={}", _persistent_rts.size());
+        out._notes = std::format("persistent_rt_count={}, cpu_pending={}, failed={}, standalone_pending={}",
+                                 persistent_count, cpu_pending, failed, standalone_pending);
     }
 #pragma endregion
     //----------------------------------------------------------RenderTexturePool---------------------------------------------------------------------

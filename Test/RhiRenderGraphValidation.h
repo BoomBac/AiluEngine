@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiTextureIntegrationValidation.h"
 #include "RHI/Device.h"
 #include <set>
@@ -118,7 +119,7 @@ namespace Ailu::Tests
             failures += !passed;
             cases << name << ',' << passed << '\n' << std::flush;
         };
-        pool.NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
         {
             RDG::RenderGraph graph;
             const auto handle = graph.CreateResource(TextureDesc(7, 5, ERenderTargetFormat::kRGBAFloat), "M14 first transient");
@@ -152,7 +153,7 @@ namespace Ailu::Tests
         // Keep the first three RED checks independent of the expanded GPU fixture.
         RequirePool(failures == 0, "M14 first-handle/export checks failed; inspect rendergraph-cases.csv");
         {
-            pool.NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
             RDG::RenderGraph graph;
             TextureDesc texture_authoring(13u, 9u, ERenderTargetFormat::kRGBAFloat);
             auto texture_request = MakeTextureCreateDesc(texture_authoring);
@@ -234,7 +235,7 @@ namespace Ailu::Tests
         context.EndFrame();
         context.WaitForGpu();
         for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
-            pool.NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
         pool.FrameCleanup();
         RequirePool(failures == 0, "M4 canonical pool/RenderGraph declaration checks failed");
         {
@@ -297,7 +298,7 @@ namespace Ailu::Tests
             other.Record(command, *second, true);
         });
         const auto owner_count = first.use_count();
-        pool.NewFrame();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
         {
             RDG::RenderGraph graph;
             auto first_handle = graph.Import(first.get());
@@ -493,7 +494,7 @@ namespace Ailu::Tests
         observations << "frame,source_id,transient_id,state_entries,pending,submitted,completed,pixels_match\n";
         for (u32 frame = 0; frame < iterations; ++frame)
         {
-            pool.NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
             RDG::RenderGraph graph;
             const auto imported = graph.Import(source.get());
             TextureDesc temporary(8, 4, ERenderTargetFormat::kRGBAFloat);
@@ -533,6 +534,7 @@ namespace Ailu::Tests
             graph.Execute(context, RenderPassContext{});
             const auto transient_id = graph.Resolve<Texture>(destination)->ID();
             transient_ids.insert(transient_id);
+            graph.EndFrame();
             context.EndFrame();
             last_submitted = context.GetFenceValueCPU();
             context.WaitForFence(last_submitted);
@@ -550,7 +552,6 @@ namespace Ailu::Tests
                     matches &= actual == expected;
                 }
             fixture._readback->Unmap(0, &no_write);
-            graph.EndFrame();
             pool.FrameCleanup();
             RHICommandBufferPool::ReleaseCompletedTrackedResources();
             native_context.CollectRetiredResourceStates();

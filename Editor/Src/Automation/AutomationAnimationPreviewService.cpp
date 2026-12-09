@@ -609,10 +609,13 @@ namespace Ailu::Editor
                 texture._debug_name = "AnimationPreview3D";
                 texture._has_explicit_restore_state = true;
                 texture._restore_state = Render::EResourceState::kAllShaderResource;
-                const bool accepted = Render::ImageCaptureService::TryCapture(image_id, *commands, target.get(), texture);
+                // The native 3D preview renders before frame admission; keep this standalone diagnostic identity explicit.
+                const u64 legacy_backend_progress = Render::GraphicsContext::Get().GetFrameCount();
+                const bool accepted = Render::ImageCaptureService::TryCapture(image_id, *commands, target.get(), texture,
+                    legacy_backend_progress, Render::EImageCaptureFrameDomain::kLegacyBackendProgress);
                 if (accepted)
                 {
-                    job._render_frame->store(Render::GraphicsContext::Get().GetFrameCount(), std::memory_order_release);
+                    job._render_frame->store(legacy_backend_progress, std::memory_order_release);
                     Render::GraphicsContext::Get().ExecuteCommandBuffer(commands);
                 }
                 Render::CommandBufferPool::Release(commands);
@@ -644,7 +647,7 @@ namespace Ailu::Editor
                         graph.AddPass("AnimationSpriteCapture", Render::RDG::PassDesc{Render::RDG::EPassType::kCopy},
                             [color](Render::RDG::RenderGraphBuilder &builder) { builder.Read(color, Render::EResourceUsage::kCopySrc); },
                             [image_id, target, current, color](Render::RDG::RenderGraph &render_graph, Render::CommandBuffer *commands,
-                                                               const Render::RenderPassContext &)
+                                                               const Render::RenderPassContext &data)
                             {
                                 if (!current())
                                     return;
@@ -653,7 +656,8 @@ namespace Ailu::Editor
                                 description._debug_name = "AnimationPreviewSprite";
                                 description._has_explicit_restore_state = true;
                                 description._restore_state = Render::EResourceState::kAllShaderResource;
-                                if (texture == nullptr || !Render::ImageCaptureService::TryCapture(image_id, *commands, texture, description))
+                                if (texture == nullptr ||
+                                    !Render::ImageCaptureService::TryCapture(image_id, *commands, texture, description, data._frame._frame_index))
                                     Render::ImageCaptureService::ReportError(image_id, "Sprite preview readback rejected.");
                             });
                     }, current);

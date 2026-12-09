@@ -49,10 +49,10 @@ namespace Ailu::Render
         }
     }
 
-    void RenderGraphTextureDebugger::Record(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context)
+    void RenderGraphTextureDebugger::Record(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context, u64 frame_id)
     {
-        AppendDebugTexturePreviewPass(cam, current_view_id, graph, context);
-        AppendDebugTextureThumbnailPasses(cam, current_view_id, graph, context);
+        AppendDebugTexturePreviewPass(cam, current_view_id, graph, context, frame_id);
+        AppendDebugTextureThumbnailPasses(cam, current_view_id, graph, context, frame_id);
     }
 
     void RenderGraphTextureDebugger::SetDebugTextureVolumeView(const DebugTextureVolumeView &view)
@@ -225,7 +225,8 @@ namespace Ailu::Render
         return _debug_texture_thumbnail_status;
     }
 
-    void RenderGraphTextureDebugger::AppendDebugTextureThumbnailPasses(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context)
+    void RenderGraphTextureDebugger::AppendDebugTextureThumbnailPasses(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph,
+        GraphicsContext &context, u64 frame_id)
     {
         Vector<DebugTexturePreviewSelection> selections;
         u64 request_generation = 0u;
@@ -244,7 +245,7 @@ namespace Ailu::Render
             selections = _debug_texture_thumbnail_selections;
             request_generation = _debug_texture_thumbnail_generation;
             capture_all = _debug_texture_thumbnail_capture_pending;
-            if (!capture_all && !_debug_texture_thumbnail_realtime && (context.GetFrameCount() % 4u) != 0u)
+            if (!capture_all && !_debug_texture_thumbnail_realtime && (frame_id % 4u) != 0u)
                 return;
         }
 
@@ -419,7 +420,7 @@ namespace Ailu::Render
                 });
             if (added)
                 published.push_back({thumbnail._selection._resource_name, thumbnail._target,
-                    context.GetFrameCount(), request_generation});
+                    frame_id, request_generation});
         }
 
         std::lock_guard lock(_debug_texture_preview_mutex);
@@ -437,7 +438,7 @@ namespace Ailu::Render
                 _debug_texture_thumbnail_results = std::move(published);
                 _debug_texture_thumbnail_status = capture_all
                     ? std::format("Captured {} textures from frame {}", _debug_texture_thumbnail_results.size(),
-                                  context.GetFrameCount())
+                                  frame_id)
                     : std::format("{} of {} thumbnail passes recorded{}", _debug_texture_thumbnail_results.size(), selections.size(),
                                   source_budget_limited ? " (64 MiB budget limited)" : "");
                 if (capture_all)
@@ -450,7 +451,7 @@ namespace Ailu::Render
     }
 
     void RenderGraphTextureDebugger::AppendVolumePreview(RDG::RenderGraph &graph, GraphicsContext &context, RDG::RGHandle source,
-        const RHI::TextureDesc &desc, u64 generation)
+        const RHI::TextureDesc &desc, u64 generation, u64 frame_id)
     {
         DebugTextureVolumeView view;
         String pass_name, resource_name;
@@ -574,7 +575,7 @@ namespace Ailu::Render
             std::lock_guard lock(_debug_texture_preview_mutex);
             return generation == _debug_texture_preview_request_generation && !_debug_texture_preview_frozen;
         };
-        const u64 frame = context.GetFrameCount();
+        const u64 frame = frame_id;
         auto publish_draw = [this, draw, current, generation, frame](Texture *texture, CommandBuffer *cmd)
         {
             if (!current() || !draw) return;
@@ -595,7 +596,8 @@ namespace Ailu::Render
         _debug_texture_preview_status = "Waiting for the selected 3D access boundary";
     }
 
-    void RenderGraphTextureDebugger::AppendDebugTexturePreviewPass(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context)
+    void RenderGraphTextureDebugger::AppendDebugTexturePreviewPass(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph,
+        GraphicsContext &context, u64 frame_id)
     {
         u64 view_id = 0u;
         u64 request_generation = 0u;
@@ -643,7 +645,7 @@ namespace Ailu::Render
             return;
         if (source_desc._dimension == RHI::ETextureDimension::k3D)
         {
-            AppendVolumePreview(graph, context, source_handle, source_desc, request_generation);
+            AppendVolumePreview(graph, context, source_handle, source_desc, request_generation, frame_id);
             return;
         }
         Material *base_blit_material = Application::Get().GetRenderDefaults()->BlitMaterial().get();

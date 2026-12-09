@@ -192,15 +192,45 @@ namespace Ailu::Render
         return data;
     }
 
-    bool SuperResolution::Evaluate(const SuperResolutionFrameData& frame_data, Texture* color, Texture* depth,
-                                  Texture* motion_vectors, Texture* output, RHICommandBuffer* command_buffer)
+    SuperResolutionResources SuperResolution::CaptureResources(Texture* color, Texture* depth, Texture* motion_vectors, Texture* output)
+    {
+        auto &context = GraphicsContext::Get();
+        if (!context.IsFrontendOwnerThread())
+            throw std::logic_error("Super-resolution resource capture requires the frontend owner");
+        // RG attachment creation is an ordered async prefix. Drain only that prefix before pinning exact native revisions.
+        auto pause = context.PauseSubmission();
+        SuperResolutionResources resources;
+        const std::array<Texture*, 4u> textures{color, depth, motion_vectors, output};
+        for (u32 index = 0u; index < textures.size(); ++index)
+        {
+            auto *texture = textures[index];
+            if (texture == nullptr)
+                throw std::invalid_argument("Super-resolution resource capture requires four textures");
+            auto owner = std::dynamic_pointer_cast<Texture>(texture->SharedFromThis());
+            if (!owner || owner.get() != texture || !owner->Handle().IsValid())
+                throw std::logic_error("Super-resolution texture lost its exact wrapper owner or handle");
+            auto metadata_lock = owner->LockMetadata();
+            const auto native = owner->NativeResource();
+            if (!native || native._type != RendererAPI::ERenderAPI::kDirectX12)
+                throw std::logic_error("Super-resolution texture native revision is unavailable after creation prefix");
+            auto *resource = native.As<ID3D12Resource>();
+            resource->AddRef();
+            resources._native_owners[index] = std::shared_ptr<void>(resource, [](void *owned)
+            {
+                static_cast<ID3D12Resource*>(owned)->Release();
+            });
+            resources._upload_revisions[index] = owner->UploadRevision();
+            resources._owners[index] = std::move(owner);
+        }
+        return resources;
+    }
+
+    bool SuperResolution::Evaluate(const SuperResolutionFrameData& frame_data, const SuperResolutionResources& resources,
+                                   RHICommandBuffer* command_buffer)
     {
 #if !AILU_WITH_FSR
         (void) frame_data;
-        (void) color;
-        (void) depth;
-        (void) motion_vectors;
-        (void) output;
+        (void) resources;
         (void) command_buffer;
         return false;
 #else
@@ -211,47 +241,38 @@ namespace Ailu::Render
 
         auto* context = dynamic_cast<RHI::DX12::D3DContext*>(g_pGfxContext);
         auto* dx_command_buffer = dynamic_cast<RHI::DX12::D3DCommandBuffer*>(command_buffer);
-        if (context == nullptr || dx_command_buffer == nullptr || color == nullptr || depth == nullptr ||
-            motion_vectors == nullptr || output == nullptr || frame_data._output_width == 0u ||
-            frame_data._output_height == 0u || frame_data._render_width == 0u || frame_data._render_height == 0u)
+        if (context == nullptr || dx_command_buffer == nullptr || frame_data._output_width == 0u || frame_data._output_height == 0u ||
+            frame_data._render_width == 0u || frame_data._render_height == 0u)
             return false;
-
-        auto get_native = [dx_command_buffer](Texture* texture) -> void*
+        for (const auto &owner : resources._native_owners)
         {
-            const auto handle = texture->NativeResource();
-            if (!handle || handle._type != RendererAPI::ERenderAPI::kDirectX12)
-                return nullptr;
-            auto *resource = handle.As<ID3D12Resource>();
-            dx_command_buffer->RetainResource(resource);
-            return resource;
-        };
+            if (!owner)
+                return false;
+            dx_command_buffer->RetainResource(static_cast<ID3D12Resource*>(owner.get()));
+        }
         auto result = context->GetFsrRuntime().Evaluate(
-            dx_command_buffer->NativeCmdList(), get_native(color), get_native(depth), get_native(motion_vectors),
-            get_native(output), frame_data._camera_id, frame_data._reset_revision, frame_data._render_width,
-            frame_data._render_height, frame_data._output_width, frame_data._output_height, frame_data._jitter_x,
+            dx_command_buffer->NativeCmdList(), resources._native_owners[0].get(), resources._native_owners[1].get(),
+            resources._native_owners[2].get(), resources._native_owners[3].get(), frame_data._camera_id, frame_data._reset_revision,
+            frame_data._render_width, frame_data._render_height, frame_data._output_width, frame_data._output_height, frame_data._jitter_x,
             frame_data._jitter_y, frame_data._frame_time_ms, frame_data._camera_near, frame_data._camera_far,
-            frame_data._camera_fov_vertical, frame_data._pre_exposure, frame_data._frame_index);
-        if (result._on_submitted) dx_command_buffer->AddPostSubmitCallback(std::move(result._on_submitted));
+            frame_data._camera_fov_vertical, frame_data._pre_exposure, frame_data._frame_index, context->GetFrameCount());
+        if (result._on_submitted)
+            dx_command_buffer->AddPostSubmitCallback(std::move(result._on_submitted));
         if (!result._success)
         {
             std::lock_guard lock(s_fsr_failure_mutex);
             if (s_fsr_failed_cameras.emplace(frame_data._camera_id, std::make_pair(frame_data._frame_index, result._error)).second)
-                LOG_WARNING("FSR: evaluation failed for camera {}; the next frame will use its configured AA fallback.",
-                            frame_data._camera_id);
+                LOG_WARNING("FSR: evaluation failed for camera {}; the next frame will use its configured AA fallback.", frame_data._camera_id);
         }
         return result._success;
 #endif
     }
 
-    bool StreamlineSR::Evaluate(const SuperResolutionFrameData& frame_data, Texture* color,
-                                Texture* depth, Texture* motion_vectors, Texture* output,
+    bool StreamlineSR::Evaluate(const SuperResolutionFrameData& frame_data, const SuperResolutionResources& resources,
                                 RHICommandBuffer* command_buffer)
     {
 #if !AILU_WITH_STREAMLINE
-        (void) color;
-        (void) depth;
-        (void) motion_vectors;
-        (void) output;
+        (void) resources;
         (void) command_buffer;
         (void) frame_data;
         return false;
@@ -281,8 +302,7 @@ namespace Ailu::Render
 
         auto* context = dynamic_cast<RHI::DX12::D3DContext*>(g_pGfxContext);
         auto* dx_command_buffer = dynamic_cast<RHI::DX12::D3DCommandBuffer*>(command_buffer);
-        if (context == nullptr || dx_command_buffer == nullptr || color == nullptr || depth == nullptr ||
-            motion_vectors == nullptr || output == nullptr || frame_data._render_width == 0u ||
+        if (context == nullptr || dx_command_buffer == nullptr || frame_data._render_width == 0u ||
             frame_data._render_height == 0u || frame_data._output_width == 0u || frame_data._output_height == 0u)
             return false;
 
@@ -290,28 +310,16 @@ namespace Ailu::Render
         if (!runtime.IsDlssSupported())
             return false;
 
-        ID3D12Resource* color_resource = nullptr;
-        ID3D12Resource* depth_resource = nullptr;
-        ID3D12Resource* motion_resource = nullptr;
-        ID3D12Resource* output_resource = nullptr;
-        if (!RHI::DX12::StreamlineDx12Bridge::GetNativeResource(color, &color_resource) ||
-            !RHI::DX12::StreamlineDx12Bridge::GetNativeResource(depth, &depth_resource) ||
-            !RHI::DX12::StreamlineDx12Bridge::GetNativeResource(motion_vectors, &motion_resource) ||
-            !RHI::DX12::StreamlineDx12Bridge::GetNativeResource(output, &output_resource))
+        for (const auto &owner : resources._native_owners)
         {
-            if (color_resource != nullptr) color_resource->Release();
-            if (depth_resource != nullptr) depth_resource->Release();
-            if (motion_resource != nullptr) motion_resource->Release();
-            if (output_resource != nullptr) output_resource->Release();
-            return false;
+            if (!owner)
+                return false;
+            dx_command_buffer->RetainResource(static_cast<ID3D12Resource*>(owner.get()));
         }
-
-        // SDK tags borrow native pointers. The command owner retains the exact objects until its actual submission fence.
-        dx_command_buffer->RetainResource(color_resource);
-        dx_command_buffer->RetainResource(depth_resource);
-        dx_command_buffer->RetainResource(motion_resource);
-        dx_command_buffer->RetainResource(output_resource);
-
+        auto *color_resource = static_cast<ID3D12Resource*>(resources._native_owners[0].get());
+        auto *depth_resource = static_cast<ID3D12Resource*>(resources._native_owners[1].get());
+        auto *motion_resource = static_cast<ID3D12Resource*>(resources._native_owners[2].get());
+        auto *output_resource = static_cast<ID3D12Resource*>(resources._native_owners[3].get());
         const auto make_resource = [](ID3D12Resource* native, D3D12_RESOURCE_STATES state)
         {
             const D3D12_RESOURCE_DESC desc = native->GetDesc();
@@ -330,10 +338,6 @@ namespace Ailu::Render
         sl::Resource depth_sl = make_resource(depth_resource, kShaderResourceState);
         sl::Resource motion_sl = make_resource(motion_resource, kShaderResourceState);
         sl::Resource output_sl = make_resource(output_resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        color_resource->Release();
-        depth_resource->Release();
-        motion_resource->Release();
-        output_resource->Release();
 
         if (color_sl.width != frame_data._render_width || color_sl.height != frame_data._render_height ||
             depth_sl.width != frame_data._render_width || depth_sl.height != frame_data._render_height ||

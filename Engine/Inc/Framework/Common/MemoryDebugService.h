@@ -53,7 +53,7 @@ namespace Ailu
         const Vector<AllocatorSnapshot> &SavedSnapshots() const { return _saved_snapshots; }
         void ClearEvents();
 
-        void RecordLifecycleMarker(StringView category, StringView detail = {}, u64 frame = 0u);
+        void RecordLifecycleMarker(StringView category, StringView detail = {}, u64 frame = ~u64(0));
         Vector<MemoryLifecycleMarker> RecentMarkers(u32 max_count = kMemoryDebugLifecycleMarkerCapacity) const;
         void ClearLifecycleMarkers();
 

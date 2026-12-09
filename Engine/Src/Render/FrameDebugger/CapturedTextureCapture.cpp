@@ -114,7 +114,7 @@ namespace Ailu::Render::FrameDebugger
                 ImageCaptureService::Cancel(session_id);
                 ImageCaptureService::ReleaseMemorySession(session_id);
             });
-            if (!ImageCaptureService::TryCapture(session_id, cmd, texture, desc))
+            if (!ImageCaptureService::TryCapture(session_id, cmd, texture, desc, slot->Snapshot()._identity._frame_index))
                 slot->Fail(ECapturedTextureStatus::kFailed, "Capture command recording failed");
         }
     }

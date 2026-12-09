@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "CapturedTextureNativeValidation.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
@@ -409,7 +410,7 @@ namespace Ailu::Tests
                 const auto extent = kExtent >> mip;
                 const u64 view_id = 801u + selector;
                 LOG_INFO("[FormatPreviewFixture] subresource begin source={} mip={} layer={}", source_label, mip, layer);
-                FrameResourceManager::Get().NewFrame();
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
                 FrameCaptureOptions options;
                 options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
                 for (bool output : {false, true})
@@ -458,11 +459,12 @@ namespace Ailu::Tests
                 RenderGraphTextureDebugger before, after;
                 before.SetDebugTexturePreviewRequest(view_id, "Subresource source", 1u, "Subresource overwrite", 0u, 0u, false, mip, layer);
                 after.SetDebugTexturePreviewRequest(view_id, "Subresource source", 1u, "Subresource overwrite", 0u, 0u, true, mip, layer);
-                before.Record(camera, view_id, graph, context);
-                after.Record(camera, view_id, graph, context);
+                before.Record(camera, view_id, graph, context, frame);
+                after.Record(camera, view_id, graph, context, frame);
                 const auto before_preview = before.GetDebugTexturePreview(), after_preview = after.GetDebugTexturePreview();
                 RequirePool(before_preview && after_preview && before_preview != after_preview, "Live subresource boundary preview was rejected");
                 RenderPassContext pass_context{};
+                pass_context._frame._frame_index = frame;
                 pass_context._view._view_id = view_id;
                 RequirePool(graph.Execute(context, pass_context), "Live subresource graph failed to execute");
                 graph.EndFrame();
@@ -554,7 +556,7 @@ namespace Ailu::Tests
                 RHI::EFormatStatus::kSuccess && caps._shader_load && caps._color_attachment,
                 "Format fixture RHI capability query rejected a supported source");
             LOG_INFO("[FormatPreviewFixture] begin format={}", format._name);
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             const u64 view_id = 701u + format_index;
             FrameCaptureOptions options;
             options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
@@ -591,14 +593,15 @@ namespace Ailu::Tests
             RenderGraphTextureDebugger before, after;
             before.SetDebugTexturePreviewRequest(view_id, "Format source", 1u, "Format overwrite", 0u, 0u, false);
             after.SetDebugTexturePreviewRequest(view_id, "Format source", 1u, "Format overwrite", 0u, 0u, true);
-            before.Record(camera, view_id, graph, context);
-            after.Record(camera, view_id, graph, context);
+            before.Record(camera, view_id, graph, context, frame);
+            after.Record(camera, view_id, graph, context, frame);
             const auto before_preview = before.GetDebugTexturePreview(), after_preview = after.GetDebugTexturePreview();
             RequirePool(before_preview && after_preview && before_preview != after_preview, "Production live debugger did not create both boundary targets");
             RequirePool(before_preview->GetPhysicalTextureDesc()._format == RHI::EPixelFormat::kRGBA32Float &&
                 after_preview->GetPhysicalTextureDesc()._format == RHI::EPixelFormat::kRGBA32Float,
                 "Live format preview did not preserve HDR/normalized values in an RGBA32Float target");
             RenderPassContext pass_context{};
+            pass_context._frame._frame_index = frame;
             pass_context._view._view_id = view_id;
             RequirePool(graph.Execute(context, pass_context), "Format preview graph failed to compile or record");
             graph.EndFrame();

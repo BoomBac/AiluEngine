@@ -96,6 +96,7 @@ namespace Ailu::Render
         {
             u64 _key_hash = 0u;
             T *_res = nullptr;
+            u64 _lease_id = 0u;
         };
         THashableResourcePool() = default;
         ~THashableResourcePool() 
@@ -172,8 +173,9 @@ namespace Ailu::Render
                     ++it;
                     continue;
                 }
-                u64 inactiveFrames = cur_frame - it->second._last_access_frame_count;
-                if (inactiveFrames > MaxSleepFrames)
+                const u64 last_access_frame = it->second._last_access_frame_count;
+                const u64 inactive_frames = cur_frame >= last_access_frame ? cur_frame - last_access_frame : 0u;
+                if (inactive_frames > MaxSleepFrames)
                 {
                     it = _pool.erase(it);
                     ++released_rt_num;

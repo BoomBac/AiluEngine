@@ -1,4 +1,5 @@
 #pragma once
+#include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
@@ -20,12 +21,10 @@ namespace Ailu::Tests
 {
     inline void StopRenderWorkerForValidation(Application &app, Render::GraphicsContext &context)
     {
-        if (context.IsSubmissionFrameOpen())
-        {
-            context.SetMultiThreadRendering(false);
-            if (auto *pipeline = Render::RenderPipeline::Instance())
-                pipeline->SetRenderThreadFramePending(false);
-        }
+        // This is an explicit fixture abort boundary, including prefix-only failures with no open frame record.
+        context.SetMultiThreadRendering(false);
+        if (auto *pipeline = Render::RenderPipeline::Instance())
+            pipeline->SetRenderThreadFramePending(false);
         app.SetMultiThreadRendering(false);
     }
 
@@ -229,11 +228,11 @@ namespace Ailu::Tests
             buffer_desc._element_num = 64u + iteration;
             buffer_desc._size = buffer_desc._element_num * 4u;
             texture_desc._width = 8u + iteration;
-            pool.NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
             const auto buffer = pool.AllocBuffer(buffer_desc);
             const auto texture = pool.AllocTexture(texture_desc);
-            // Drain uploads before blocking the context queue, so resource creation cannot wait behind the gate.
-            context.EndFrame();
+            // Submit creation before gating the queue while this lease still accepts its final consumers and frees.
+            context.FlushPendingCommands();
             context.WaitForGpu();
             {
                 QueueGate gate(native_context.GetDevice(), native_context.GetValidationQueue());
@@ -251,10 +250,13 @@ namespace Ailu::Tests
                         { static_cast<RHI::DX12::D3DCommandBuffer *>(rhi)->NativeCmdList()->CopyBufferRegion(readback.Get(), 0u, native_buffer, 0u, 256u); });
                 context.ExecuteCommandBufferSync(cmd);
                 CommandBufferPool::Release(cmd);
-                const u64 submitted = context.GetFenceValueCPU();
+                const u64 copy_fence = context.GetFenceValueCPU();
                 pool.FreeBuffer(buffer);
                 pool.FreeTexture(texture);
-                pool.NewFrame();
+                context.EndFrame();
+                const u64 submitted = pool.CaptureSlotState(pool.GetActiveFrameTicket())._submitted_fence;
+                RequirePool(submitted >= copy_fence && submitted != 0u, "Pool lease did not publish its actual final terminal fence");
+                Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
                 const auto next_buffer = pool.AllocBuffer(buffer_desc);
                 const auto next_texture = pool.AllocTexture(texture_desc);
                 const u64 blocked_completed = context.GetFenceValueGPU();
@@ -263,7 +265,10 @@ namespace Ailu::Tests
                 gate.Release();
                 context.WaitForFence(submitted);
                 RequirePool(!gate.Expired(), "Queue gate watchdog expired");
-                for (u32 slot = 1u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot) pool.NewFrame();
+                for (u32 slot = 1u; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
+                {
+                    Ailu::Tests::AdvanceStandaloneFrameForValidation(pool);
+                }
                 const auto reused_buffer = pool.AllocBuffer(buffer_desc);
                 const auto reused_texture = pool.AllocTexture(texture_desc);
                 RequirePool(reused_buffer._res == buffer._res && reused_texture._res == texture._res, "Completed resources did not return to the pool");

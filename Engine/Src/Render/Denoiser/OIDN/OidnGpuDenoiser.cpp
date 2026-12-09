@@ -324,6 +324,7 @@ namespace Ailu::Render
                 return result;
             }
             auto phase = session->_status.load();
+            const u64 unpack_completed_fence = phase == EDenoiserStatus::kUnpacking ? session->_submission_fence->GetCompletedValue() : 0u;
             if (phase == EDenoiserStatus::kInitializing || phase == EDenoiserStatus::kUnsupported ||
                 phase == EDenoiserStatus::kFailed)
                 return {};
@@ -364,8 +365,14 @@ namespace Ailu::Render
                     session->_status.store(EDenoiserStatus::kFailed);
                 }
             }
+            else if (phase == EDenoiserStatus::kUnpacking && unpack_completed_fence == UINT64_MAX)
+            {
+                session->SetError("OIDN native submission fence reports device removal");
+                session->_status.store(EDenoiserStatus::kFailed);
+                return {};
+            }
             else if (phase == EDenoiserStatus::kUnpacking && session->_unpack_fence.load() > 0u &&
-                     session->_submission_fence->GetCompletedValue() >= session->_unpack_fence.load())
+                     unpack_completed_fence >= session->_unpack_fence.load())
             {
                 if (_job_input._generation == _generation)
                 {
@@ -450,8 +457,8 @@ namespace Ailu::Render
                                                               const RenderPassContext &)
                     {
                         auto *source = pass_graph.Resolve<Texture>(input._radiance);
-                        if (source == nullptr)
-                            throw std::logic_error("OIDN pack requires its published radiance resource");
+                        if (source == nullptr || source != input._radiance_owner.get() || source->Handle() != input._radiance_owner->Handle())
+                            throw std::logic_error("OIDN pack requires its exact owned radiance resource");
                         const bool source_executed = *input._raw_executed;
                         cmd->RecordNativeCallback(
                                 [input, session, ticket, buffer, request, source, source_executed](RHICommandBuffer *rhi)

@@ -16,6 +16,24 @@
 
 namespace Ailu::Render
 {
+    FrameUploadAllocation AllocPersistentUpload(u32 size, u32 alignment, Ref<GpuResource> &owner, const String &name)
+    {
+        if (size == 0u || alignment == 0u || (alignment & (alignment - 1u)) != 0u)
+            throw std::invalid_argument("Persistent upload requires nonzero size and power-of-two alignment");
+        auto upload_owner = PublishGpuResource(AdoptGpuResource(new RHI::DX12::UploadBuffer(
+            name, Math::AlignTo(static_cast<u64>(size), u64{256}))));
+        const auto allocation = upload_owner->Allocate(size, alignment);
+        FrameUploadAllocation upload;
+        upload._owner = upload_owner.get();
+        upload._cpu_ptr = allocation.CPU;
+        upload._gpu_handle = allocation.GPU;
+        upload._native_page = {RendererAPI::ERenderAPI::kDirectX12, allocation._page_res};
+        upload._offset = allocation._offset;
+        upload._size = size;
+        upload._frame_slot = ~u32(0);
+        owner = std::move(upload_owner);
+        return upload;
+    }
     namespace
     {
         template<typename snapshot_t>
@@ -242,7 +260,10 @@ namespace Ailu::Render
         void GPUBuffer::SetDataInternal(const u8 *data, u32 size, bool persistent)
         {
                 // Prelude/after-terminal updates belong to a future submission, so the previous slot's fence cannot cover them.
-                persistent = persistent || !FrameResourceManager::IsFrontendUploadPhaseOpen();
+                FrameTicket upload_ticket;
+                if (!persistent && FrameResourceManager::IsFrontendUploadPhaseOpen())
+                        upload_ticket = FrameResourceManager::Get().GetActiveFrameTicket();
+                persistent = persistent || !upload_ticket.IsValid();
                 {
                 auto metadata_lock = LockMetadata();
                 // Before native creation, the initial bytes may outlive the current frame-upload slot.
@@ -287,22 +308,13 @@ namespace Ailu::Render
                 FrameUploadAllocation upload;
                 if (persistent && size != 0u)
                 {
-                        auto owner = PublishGpuResource(AdoptGpuResource(new RHI::DX12::UploadBuffer(
-                                std::format("{}_persistent_upload", Name()), Math::AlignTo(static_cast<u64>(size), u64{256}))));
-                        const auto allocation = owner->Allocate(size, 16u);
-                        upload._owner = owner.get();
-                        upload._cpu_ptr = allocation.CPU;
-                        upload._gpu_handle = allocation.GPU;
-                        upload._native_page = {RendererAPI::ERenderAPI::kDirectX12, allocation._page_res};
-                        upload._offset = allocation._offset;
-                        upload._size = size;
-                        _persistent_upload = std::move(owner);
+                        upload = AllocPersistentUpload(size, 16u, _persistent_upload, std::format("{}_persistent_upload", Name()));
                 }
                 else
                 {
                         _persistent_upload.reset();
                         if (size != 0u)
-                                upload = FrameResourceManager::Get().AllocFrameUpload(size, 16u);
+                                upload = FrameResourceManager::Get().AllocFrameUpload(upload_ticket, size, 16u);
                 }
                 if (size != 0u)
                         memcpy(upload._cpu_ptr, data, size);
@@ -818,7 +830,8 @@ namespace Ailu::Render
 	}
     ConstantBuffer *ConstBufferPool::Acquire(u32 size)
     {
-        if (size == 0u || size > UINT32_MAX - 255u) throw std::invalid_argument("Invalid pooled constant buffer size");
+        if (size == 0u || size > UINT32_MAX - 255u)
+            throw std::invalid_argument("Invalid pooled constant buffer size");
         const u32 allocated_size = static_cast<u32>(AlignTo(size, 256u));
         const u32 frame_slot = FrameResourceManager::Get().GetActiveFrameSlot();
         for (auto it = s_ConstBufferPool->_buffer_pool.lower_bound(allocated_size); it != s_ConstBufferPool->_buffer_pool.end(); ++it)

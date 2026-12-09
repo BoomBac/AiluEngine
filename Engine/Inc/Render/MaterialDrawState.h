@@ -29,6 +29,7 @@ namespace Ailu::Render
         GpuResource *_resource = nullptr;
         EBindResDescType _resource_type = EBindResDescType::kUnknown;
         PipelineResource::AddiInfo _addi_info;
+        BufferDataVersion _data_version;
     };
 
     struct PipelineBindingSnapshot

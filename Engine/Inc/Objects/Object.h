@@ -13,6 +13,9 @@
 
 namespace Ailu
 {
+    // Reserve a process-unique runtime identity without creating an Object or a registry entry.
+    [[nodiscard]] AILU_API ObjectId AllocateObjectId();
+
     class Type;
     class PropertyInfo;
     ACLASS()

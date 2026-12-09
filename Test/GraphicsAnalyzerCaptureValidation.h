@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiFramePoolValidation.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/FrameDebugger/FrameCaptureService.h"
@@ -100,6 +101,7 @@ namespace Ailu::Tests
                 dispatch(first_handle, pass_graph, command);
             });
             RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
             pass_context._view._view_id = view_id;
             pass_context._view._scene_identity = 303u;
             RequirePool(graph.Execute(context, pass_context), "Graphics capture controlled graph failed to record");
@@ -117,7 +119,7 @@ namespace Ailu::Tests
             const bool asynchronous = mode == 2u;
             Application::Get().SetMultiThreadRendering(asynchronous);
             g_engine_config.enable_graphics_job = parallel;
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             FrameCaptureService::RequestCapture(FrameCaptureOptions{});
             const auto frame_index = context.GetFrameCount();
             FrameCaptureService::BeginFrame(frame_index);
@@ -255,7 +257,9 @@ namespace Ailu::Tests
             const auto unwritten = graph.CreateResource(texture_desc, "GA invalid unwritten transient");
             graph.AddPass("GA invalid read", RDG::PassDesc{}, [unwritten](RDG::RenderGraphBuilder &builder) { builder.Read(unwritten); },
                 [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
-            RequirePool(!graph.Execute(context, RenderPassContext{}), "Graphics capture failure fixture unexpectedly compiled");
+            RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
+            RequirePool(!graph.Execute(context, pass_context), "Graphics capture failure fixture unexpectedly compiled");
             graph.EndFrame();
         }
         context.EndFrame();

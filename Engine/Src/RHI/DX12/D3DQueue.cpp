@@ -1,6 +1,7 @@
 #include "RHI/DX12/D3DContext.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include "RHI/DX12/D3DGPUTimer.h"
 #include "RHI/DX12/dxhelper.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Profiler.h"
@@ -49,6 +50,8 @@ namespace Ailu::RHI::DX12
 
     u64 D3DContext::SubmitCommandBuffersImpl(std::span<RHICommandBuffer *const> cmds)
     {
+        const bool submission_timing = _submission_gpu_timing_enabled.load(std::memory_order_acquire);
+        auto *submission_timer = submission_timing ? static_cast<D3DGPUTimer *>(_p_gpu_timer.get()) : nullptr;
         Vector<ID3D12CommandList *> native_cmds;
         Vector<D3DCommandBuffer *> d3d_cmds;
         native_cmds.reserve(cmds.size() * 2u);
@@ -59,9 +62,33 @@ namespace Ailu::RHI::DX12
             if (cmd == nullptr || cmd->IsExecuted())
                 continue;
             auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd);
+            if (submission_timing && !d3dcmd->HasSubmissionGpuFrame() && IsFrontendOwnerThread() && HasProducingFrame())
+            {
+                // Main immediate copies can precede Worker recording. Attribute timing only, never resource/allocator ownership.
+                const auto &frontend = GetProducingFrameContext();
+                const Render::FrameTicket ticket{frontend._frame_index, frontend._frame_slot, frontend._slot_epoch};
+                if (ticket.IsValid() && ticket._slot_index < 3u)
+                    d3dcmd->SetSubmissionGpuFrame(ticket, false);
+            }
             {
                 PROFILE_BLOCK_CPU("CloseCommandLists");
-                d3dcmd->Close();
+                try
+                {
+                    if (submission_timing && d3dcmd->HasSubmissionGpuFrame() && d3dcmd->IsSubmissionGpuTerminal())
+                    {
+                        if (d3dcmd->IsClosedForSubmission())
+                            submission_timer->SubmissionTimingFailed(d3dcmd->SubmissionGpuTicket());
+                        else
+                            submission_timer->RecordSubmissionEnd(d3dcmd->NativeCmdList(), d3dcmd->SubmissionGpuTicket(), GetFenceValueGPU());
+                    }
+                    d3dcmd->Close();
+                }
+                catch (...)
+                {
+                    if (submission_timing && d3dcmd->HasSubmissionGpuFrame())
+                        submission_timer->SubmissionTimingFailed(d3dcmd->SubmissionGpuTicket());
+                    throw;
+                }
                 d3d_cmds.emplace_back(d3dcmd);
             }
         }
@@ -133,6 +160,10 @@ namespace Ailu::RHI::DX12
 #if defined(_DEBUG)
                         if (_gpu_activation_trace_enabled) queue_state_d3dcmd->CaptureValidationBarriers(true);
 #endif
+                        // The interval starts before this frame's first queue prologue transition/activation, even if it is otherwise empty.
+                        const bool has_timing_begin = submission_timing && d3dcmd->HasSubmissionGpuFrame() &&
+                            submission_timer->RecordSubmissionBegin(queue_state_d3dcmd->NativeCmdList(),
+                                                                    d3dcmd->SubmissionGpuTicket(), completed_fence);
                         queue_state_d3dcmd->BeginResourceBarrierBatch();
                         const size_t first_activation = activation_cursor;
                         while (activation_cursor < activation_plan.Entries().size() &&
@@ -182,7 +213,7 @@ namespace Ailu::RHI::DX12
                         }
 #endif
                         planned_queue_states.CommitFinalStates(d3dcmd->StateTracker());
-                        if (has_queue_barriers)
+                        if (has_queue_barriers || has_timing_begin)
                         {
                             queue_state_d3dcmd->Close();
                             native_cmds.emplace_back(queue_state_d3dcmd->NativeCmdList());
@@ -290,6 +321,14 @@ namespace Ailu::RHI::DX12
             }
             catch (...)
             {
+                if (submission_timing)
+                {
+                    for (const auto *recording : d3d_cmds)
+                    {
+                        if (recording->HasSubmissionGpuFrame())
+                            submission_timer->SubmissionTimingFailed(recording->SubmissionGpuTicket());
+                    }
+                }
                 if (execution_started)
                 {
                     _submission_failed = true; // Executing owners keep native resources pinned until explicit shutdown/drain.
@@ -329,6 +368,14 @@ namespace Ailu::RHI::DX12
             std::lock_guard submit_lock(_command_submit_mtx);
             _submission_failed = true;
             _gpu_memory_allocator->MarkSubmissionFailed();
+            if (submission_timing)
+            {
+                for (const auto *recording : d3d_cmds)
+                {
+                    if (recording->HasSubmissionGpuFrame())
+                        submission_timer->SubmissionTimingFailed(recording->SubmissionGpuTicket(), submitted_fence);
+                }
+            }
             throw;
         }
         // Callback errors must not prevent other submitted owners from receiving their known fence.
@@ -337,6 +384,18 @@ namespace Ailu::RHI::DX12
         {
             try { d3dcmd->RunPostSubmitCallbacks(submitted_fence); }
             catch (...) { if (!callback_failure) callback_failure = std::current_exception(); }
+        }
+        if (submission_timing)
+        {
+            for (const auto *recording : d3d_cmds)
+            {
+                if (!recording->HasSubmissionGpuFrame())
+                    continue;
+                submission_timer->SubmissionTimingSubmitted(recording->SubmissionGpuTicket(), recording->IsSubmissionGpuTerminal(),
+                    static_cast<u32>(recording->ExternalGpuWaits().size()), submitted_fence);
+                if (callback_failure)
+                    submission_timer->SubmissionTimingFailed(recording->SubmissionGpuTicket(), submitted_fence);
+            }
         }
         RHICommandBufferPool::ReleaseCompletedTrackedResources();
         CollectRetiredResourceStates();

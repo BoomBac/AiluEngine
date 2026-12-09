@@ -43,7 +43,9 @@ struct CaptureSession
     bool _has_attempted_frame = false;
     u64 _last_attempted_frame = 0u;
     bool _has_seen_target = false;
-    u64 _last_seen_target_frame = 0u;
+    u64 _last_seen_target_progress = 0u;
+    bool _has_frame_domain = false;
+    EImageCaptureFrameDomain _frame_domain = EImageCaptureFrameDomain::kSubmissionFrame;
     bool _has_checked_wait_frame = false;
     u64 _last_checked_wait_frame = 0u;
     u32 _target_wait_frames = 0u;
@@ -57,6 +59,8 @@ struct CaptureSession
 
 struct ManifestSnapshot
 {
+    bool _has_frame_domain = false;
+    EImageCaptureFrameDomain _frame_domain = EImageCaptureFrameDomain::kSubmissionFrame;
     ImageCaptureSequenceDesc _desc;
     ImageCaptureStatus _status;
     bool _has_source_signature = false;
@@ -161,6 +165,9 @@ bool WriteManifest(const WString &path, const ManifestSnapshot &session)
         writer.Key("state"); writer.String(StateName(session._status._state));
         writer.Key("output_format"); writer.String(OutputFormatName(session._desc._output_format));
         writer.Key("tone_map_hdr"); writer.Bool(session._desc._tone_map_hdr);
+        writer.Key("engine_frame_domain");
+        writer.String(!session._has_frame_domain ? "unassigned" :
+            (session._frame_domain == EImageCaptureFrameDomain::kSubmissionFrame ? "submission_frame" : "legacy_backend_progress"));
         writer.Key("frame_count"); writer.Uint(session._desc._frame_count);
         writer.Key("frame_interval"); writer.Uint(session._desc._frame_interval);
         writer.Key("width"); writer.Uint(source._width);
@@ -201,6 +208,8 @@ bool WriteManifestForSession(ImageCaptureSessionId session_id)
             return false;
         const CaptureSession &session = *iter->second;
         manifest_path = session._manifest_path;
+        snapshot._has_frame_domain = session._has_frame_domain;
+        snapshot._frame_domain = session._frame_domain;
         snapshot._desc = session._desc;
         snapshot._status = session._status;
         snapshot._has_source_signature = session._has_source_signature;
@@ -343,19 +352,21 @@ ImageCaptureSessionId ImageCaptureService::BeginSequence(const ImageCaptureSeque
 
 ImageCaptureSessionId ImageCaptureService::CaptureOnce(CommandBuffer &cmd, Texture *texture,
                                                        const ImageCaptureTextureDesc &texture_desc,
-                                                       const ImageCaptureSequenceDesc &sequence_desc)
+                                                       const ImageCaptureSequenceDesc &sequence_desc, u64 source_frame_id,
+                                                       EImageCaptureFrameDomain source_domain)
 {
     ImageCaptureSequenceDesc desc = sequence_desc;
     desc._frame_count = 1u;
     desc._frame_interval = 1u;
     const ImageCaptureSessionId session_id = BeginSequence(desc);
     if (session_id != 0u)
-        TryCapture(session_id, cmd, texture, texture_desc);
+        TryCapture(session_id, cmd, texture, texture_desc, source_frame_id, source_domain);
     return session_id;
 }
 
 bool ImageCaptureService::TryCapture(ImageCaptureSessionId session_id, CommandBuffer &cmd, Texture *texture,
-                                     const ImageCaptureTextureDesc &texture_desc)
+                                     const ImageCaptureTextureDesc &texture_desc, u64 source_frame_id,
+                                     EImageCaptureFrameDomain source_domain)
 {
     std::lock_guard lock(s_mutex);
     auto session_iter = s_sessions.find(session_id);
@@ -377,9 +388,28 @@ bool ImageCaptureService::TryCapture(ImageCaptureSessionId session_id, CommandBu
         return false;
     }
 
-    const u64 engine_frame_index = GraphicsContext::Get().GetFrameCount();
+    const u64 backend_progress = GraphicsContext::Get().GetFrameCount();
+    if (source_frame_id == kInvalidRenderingFrameId)
+    {
+        source_frame_id = cmd.SubmissionFrameId();
+        source_domain = EImageCaptureFrameDomain::kSubmissionFrame;
+        if (source_frame_id == kInvalidRenderingFrameId)
+        {
+            // Initialization and standalone asset previews have no admitted submission frame.
+            source_frame_id = backend_progress;
+            source_domain = EImageCaptureFrameDomain::kLegacyBackendProgress;
+        }
+    }
+    if (session._has_frame_domain && session._frame_domain != source_domain)
+    {
+        SetFailedLocked(session, "Capture sequence cannot mix submission IDs and legacy backend progress");
+        return false;
+    }
+    session._has_frame_domain = true;
+    session._frame_domain = source_domain;
+    const u64 engine_frame_index = source_frame_id;
     session._has_seen_target = true;
-    session._last_seen_target_frame = engine_frame_index;
+    session._last_seen_target_progress = backend_progress;
     session._target_wait_frames = 0u;
     if (session._has_attempted_frame && session._last_attempted_frame == engine_frame_index)
         return false;
@@ -503,16 +533,16 @@ void ImageCaptureService::Tick()
     // Readback callback registration borrows a session under this lock while adding its future.
     std::lock_guard encoding_lock(s_encoding_mutex);
     std::lock_guard lock(s_mutex);
-    const u64 engine_frame_index = GraphicsContext::Get().GetFrameCount();
+    const u64 backend_progress = GraphicsContext::Get().GetFrameCount();
     for (auto &[session_id, session]: s_sessions)
     {
         if ((session->_status._state == EImageCaptureState::kPending ||
              session->_status._state == EImageCaptureState::kCapturing) &&
-            (!session->_has_checked_wait_frame || session->_last_checked_wait_frame != engine_frame_index))
+            (!session->_has_checked_wait_frame || session->_last_checked_wait_frame != backend_progress))
         {
             session->_has_checked_wait_frame = true;
-            session->_last_checked_wait_frame = engine_frame_index;
-            if (!session->_has_seen_target || session->_last_seen_target_frame != engine_frame_index)
+            session->_last_checked_wait_frame = backend_progress;
+            if (!session->_has_seen_target || session->_last_seen_target_progress != backend_progress)
                 ++session->_target_wait_frames;
             else
                 session->_target_wait_frames = 0u;

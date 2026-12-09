@@ -45,7 +45,8 @@ its event after the lifecycle path drains GPU/recording references; the allocati
 and timer queries to the context-owned timer. `GraphicsContext::ProcessPendingShaderUpdates` processes reload/preprocessing and Material changes
 on Main after an ordered CPU prefix drain at a joined frame/presentation boundary; backend EndFrame does not mutate authoring Materials.
 The no-pending path adds no drain. Returned service references and timer pointers must not outlive their context.
-Native Present records optional ImGui drawing only when a window, ImGui context and finalized DrawData exist; independent RHI presentation does not require a UI frame.
+Native Present records optional ImGui drawing from its explicit sealed terminal payload when a window exists; it does not query live Main DrawData.
+Independent RHI presentation does not require a UI frame.
 Packet decoding, readback and frame scheduling remain existing facade orchestration. RenderGraph and immediate recording continue to share
 `D3DCommandBuffer`, state tracking and the same submission path. Native FSR/Streamline and other SDK integrations retain backend escape hatches
 for native device/list and external state/fence handoff; native callbacks must preserve explicit resource access, state and lifetime contracts.
@@ -233,10 +234,20 @@ the Context producer owner that covers CPU index preparation before native recor
 that producer into the final native list; canceled packets release unexecuted ownership. Retirement is conservative and
 never scans the whole heap per draw. Application payloads must refresh explicitly released indices when changing versions.
 
-Legacy ImGui texture getters require an open main-thread UI frame and capture the exact native resource version.
-Render adopts reservations/resources into its primary command. The secondary-window backend executes private queues
-and waits its own Fence before returning; a separate submitted-and-waited state preparation publishes captured texture
-read states before those windows execute. No thread-local implicit command owner is used.
+Legacy ImGui texture getters require an open Main UI preparation and capture the exact native resource version. After ImGui::Render,
+ImGuiRenderer seals copied vertex/index/command buffers in standard containers, scalar draw metadata, an owned viewport description, a moved descriptor
+recording token and an opaque backend snapshot. ImVector headers only borrow those arrays and detach before destruction, so backend payload release
+never calls ImGui's global allocation-debug hooks. Borrowed viewport user data is cleared before its descriptor is destroyed. Present owns this payload; a later Begin cancels only its own untransferred preparation.
+
+The owned ImGuiBackendAdapter TU includes the unchanged vendor DX12 renderer exactly once. A scoped captured IO view supplies only its captured
+backend data/context identity, without changing the global ImGui context. PSO/root signature/font/descriptor heap and native IB/VB owners are retained
+to the actual submission fence. The vendor two-slot upload ring waits each slot's own previous fence before mapped overwrite. A recorded unsubmitted
+snapshot remains outstanding; safe cancellation or its actual post-submit callback releases that count. Device/font mutation rejects open production
+and outstanding snapshots, then drains CPU/GPU at the rare mutation boundary. Ready NewFrame does not drain.
+
+Custom draw callbacks use the Main terminal compatibility path; their opaque user data follows the existing contract through Seal/consumption.
+ResetRenderState stays asynchronous. Secondary windows retain the single-thread-only policy: their private queues wait their own Fence before return,
+and submitted-and-waited state preparation publishes captured texture read states before those windows execute. No implicit command owner is used.
 
 ## Debug validation probes
 
@@ -467,10 +478,15 @@ boundary. Retirement advances generation and permits slot reuse while the detach
 submission fence completes. Collection handles nonmonotonic fences; an unsubmitted/device-removal sentinel is not completion. Resource destruction
 runs outside registry locks and the quiescent writer gate. `PublishPendingAdds/Sync` are compatibility-only quiescent operations with finished producers,
 not concurrent publication APIs. Inventory borrows entries under ReadScope, releases the registry snapshot lock, then locks each resource's metadata.
-During an explicit streaming frame, Main defers Registry retirement until the active CPU reader/pump has exited at a safe frame boundary.
-Single-thread/offscreen retirement follows synchronous CPU completion and ReadScope exit. Ordinary terminal admission does not force a prefix Flush;
-an Immediate operation requests the Worker sequence pause, waits for the pump and ReadScope handoff, then mutates/records on Main. Detached native
-owners still retire on their actual submission fence. The M3 source behavior has not yet passed runtime validation.
+Normal maintenance remains Main-owned and uses TryRetireAndCollect: busy readers skip the attempt without changing retirement lists. Admissions wait/retry
+only while a normal collection gate is held; strict teardown mutation still rejects illegal readers. Gate release/notification precedes owner destructors.
+Stats separate attempts/skips, pending releases/retirements, logical bytes and maintenance-attempt age. At 120 consecutive skips with a retirement backlog,
+one logged CPU prefix drain retries; readers that still cannot quiesce fail explicitly. No per-frame GPU idle is added.
+
+Recorded typed commands and asynchronous resource-create packets retain exact wrapper owners before enqueue. Handle generation therefore cannot retire
+between caller Ref release and later recording. Explicit destroy packets are rejected without a drained owner transaction; normal last-Ref release still
+retires through terminal actual-fence callbacks. Single-thread offscreen collection runs only after RunSync and its ReadScope exit. Ordinary offscreen
+terminal admission does not force a prefix Flush; explicit immediate/rare update drains remain separate.
 
 Creation readiness uses a single atomic fence: 0 is ready, the pending sentinel is not. `BeginCreation/CompleteCreation(revision, fence)` prevent an old
 submission callback from replacing newer pending creation. Upload/name/native inventory access shares the resource metadata lock; public Texture
@@ -915,15 +931,28 @@ contiguous-table adapter; the current legacy adapter rejects them rather than bi
 
 Capacity-invariant SetData on an existing dynamic mapped CPU-upload VB/IB can run on its authoring job. The fast path uses the existing metadata lock,
 cached flags/bounds and the shared native-backing owner's reference count; it does not query heap properties, scan command pools, wait for GPU work,
-allocate a replacement vector or recreate the resource. It updates the mapped bytes and CPU shadow together. GPU-buffer-backed vertex streams and
-bindless aliases remain on the legacy mutation boundary because their consumers are outside the tracked CPU-geometry backing.
+allocate a replacement vector or recreate the resource. It updates the mapped bytes and CPU shadow together. Bindless aliases retain the legacy
+mutation boundary because their consumers are outside the tracked CPU-geometry backing. GPU-buffer-backed streams use their captured data versions
+instead of this mapped-CPU mutation fast path.
 
 Each physical geometry backing has one cached owner. Command snapshots retain it, and native recording retains that same owner through the actual
 submission fence, including BLAS and legacy Index binding. An authoring-only snapshot cache can be dropped before the exclusivity check; changing a
 binding snapshot's topology/count does not give it a different physical owner. Main may use the existing COW resource path on conflict; a job rejects it.
 FrameResource NewFrame waits for the reused slot and releases completed native owners once before UI preparation, so SetData never performs that scan.
+The command-list pool collector snapshots candidate references without reserving the whole free set. Before each cleanup it rechecks availability and
+GPU readiness under the pool mutex, claims only that list, destroys retained owners outside the mutex, then returns the successful claim. Concurrent
+NewFrame/queue collectors and recorders arbitrate each current claim; a failed cleanup leaves only its own list pinned. The fixed128-list capacity
+still rejects genuine checked-out exhaustion without a safely waitable submitted fence; retirement does not enlarge the pool or add a frame wait.
 This protection covers the snapshot/retain protocol. Raw NativeResource()/Resource() borrowing still requires the existing externally synchronized contract.
 No frame-upload arena is borrowed by this path, so its lifetime proof uses backing ownership/fences rather than an upload-phase token.
+
+Gizmo line and texture-quad streams use dynamic CPU-visible vertex buffers with bindless vertex SRVs disabled. Geometry groups are indexed by the
+actual FrameResource slot and Submit order in that source frame, so an earlier View retains its own world/screen/texture backing. A producing call
+must match the producing Frame ID; standalone callers provide an explicit context rather than inferring backend progress. NewFrame waits for that
+slot's matching CPU ticket and actual final GPU fence, then releases completed native owners before reuse. Warm, uniquely owned backing uses the
+existing mapped-copy fast path; retained external snapshots/capacity changes preserve legacy Flush/copy-on-write safety fallback. First group or
+texture-buffer creation can still require an explicit synchronous operation. This is not a promise of zero special drains, an extra frame slot or a
+larger CPU queue. Mesh, instanced-mesh and texture-SRV paths retain their existing ownership rules.
 
 DX12 input slots use the shader reflection register / VertexBufferLayoutDesc::Stream. Reflection enumeration order is
 not the binding slot: system-value inputs such as SV_INSTANCEID can make them differ. Compiled and hydrated layouts
@@ -972,6 +1001,27 @@ remain shared across aliases. Content-identical snapshots may share an entry; co
 the currently captured snapshot rather than the canonical entry's original request. Aliases live until manager
 destruction, matching the canonical cache lifetime; shutdown rejects new runtime lookups and registrations.
 
+
+## Submission diagnostics and native capture
+
+Submission profiling is opt-in. `RenderingStates` publishes a bounded per-source CPU-complete history only after ticket CPU publication and before
+returning frame credit. Main drains it without asking the Worker to complete each sampled frame. Separate preallocated event/GPU rings expose overflow;
+overflow or missing identities invalidate diagnostic completeness. Latest display data and the legacy profiler are not an exhaustive submission history.
+
+The DX12 submission timer uses six timestamp queries and three independent 16-byte readbacks indexed by actual ticket slot/epoch. Begin precedes the
+first submitted queue prologue barriers; end/resolve is recorded at the terminal list's tail. Bound Main immediate submissions also carry
+timing-only attribution, without changing their recording context or resource ownership. Unbound/pre-slot work is outside this interval. Only the actual terminal queue fence authorizes readback.
+A pending prior generation cannot be overwritten; missing/failed/unfenced samples remain explicitly invalid or pinned. Tail collection may wait once
+for the maximum pending fence after finite CPU drain. Disabled timing uses an atomic fast gate and allocates no per-frame timing state.
+
+This DIRECT timestamp interval includes queue holes and external waits; it is not GPU busy time and is not aligned to the CPU steady clock. External
+queue waits are reported. The legacy `GpuLatency` value measures a CPU window-fence wait; logic-to-terminal-return is a CPU latency proxy, neither is
+physical input-to-display latency. Sparse pool capacities, shared backing and DXGI residency are separate memory domains.
+
+Active PIX and RenderDoc capture state is touched only by the ordered native consumer or after recorder retirement. Main snapshots request parameters and publishes
+a pending/ready handshake; capacity two cannot trigger capture before serialization admission. RenderDoc uses explicit Start/End rather than an
+uncancellable queued trigger. Abort atomically claims active captures, ends/discards them when supported, resets local latches and never launches UI.
+A failed SDK cleanup result is reported; resetting local admission state alone does not prove SDK cancellation.
 
 ## Scoped debug message capture
 

@@ -11,7 +11,9 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Render/RenderPipeline.h"
 #include <thread>
+#include <atomic>
 #include <exception>
+#include <functional>
 #include "Framework/Common/Container.hpp"
 #include "Framework/Common/RawEventQueue.h"
 #include "Input/InputSystem.h"
@@ -216,18 +218,22 @@ namespace Ailu
         virtual void Finalize();
         virtual void Tick(f32 delta_time);
         void ReloadEngineConfig();
+        // Main-only writes run after Seal at a CPU-quiescent boundary; an empty queue never drains rendering.
+        void QueueRenderConfigUpdate(std::function<void()> update);
         // Configuration changes defer until Seal; explicit disabling drains/cancels and joins before returning.
         void RequestMultiThreadRendering(bool enabled);
         void SetMultiThreadRendering(bool enabled);
+        void RequestInterFrameStreaming(bool enabled);
+        void SetInterFrameStreaming(bool enabled);
 
         void PushLayer(Layer *layer);
         void PushOverLayer(Layer *layer);
 
+        // Compatibility only: the facade captures pending legacy completion or the last admitted exact ID.
         void WaitForRender();
+        // Do not wait for Main's own unsealed producer; immutable authoring callers keep their ordered-prefix contract.
         void WaitForPendingRenderFrame();
         void CleanupSubmittedRenderFrame();
-        void WaitForMain();
-        void NotifyMain();
         void NotifyRender();
         void NotifyRenderFailure(const char *reason);
 
@@ -257,7 +263,8 @@ namespace Ailu
         bool IsAutomaticSceneUpdateEnabled() const { return _automatic_scene_update.load(); }
         /// @brief 返回逻辑帧
         /// @return 
-        u64 GetFrameCount() const {return _frame_count;}
+        u64 GetFrameCount() const { return _frame_count.load(std::memory_order_relaxed); }
+        i64 GetLogicFrameBeginNs() const { return _logic_frame_begin_ns; }
         const Array<ObjectLayer,32>& GetObjectLayers() const {return _object_layers;}
         const ObjectLayer& NameToLayer(const String& name);
         const EApplicationState State() const {return _state.load();}
@@ -345,15 +352,11 @@ namespace Ailu
         EApplicationGraphicsMode _graphics_mode = EApplicationGraphicsMode::kWindowed;
         f32 _fixed_delta_seconds = 0.0f;
     private:
-        std::mutex _mutex;
-        std::condition_variable _main_wait;
-        std::condition_variable _render_wait;
-        bool _render_finished = false;
-        bool _main_finished = false;
-        bool _render_notification_pending = false;
-        std::exception_ptr _render_failure;
+
         i32 _pending_render_mode = -1;
-        u64 _frame_count = 0u;
+        Vector<std::function<void()>> _render_config_updates;
+        std::atomic<u64> _frame_count{0u};
+        i64 _logic_frame_begin_ns = 0; // Main-only submission latency proxy origin, not physical input time.
         Scope<Core::RawEventQueue> _raw_event_queue;
         Scope<EngineRuntime> _runtime;
         //maybe editor

@@ -12,10 +12,13 @@ class FrameCaptureSession;
 class AILU_API FrameCaptureService final
 {
 public:
+    // Main owner only: Reserve evaluates serialization before BeginFrame creates the capture session.
     static void RequestCapture(const FrameCaptureOptions &options);
-    // When a frame is active, every recorder using its writers must be joined before cancellation.
+    // Main drains sealed CPU consumers/prefix writers. An unsealed or foreign caller only requests deferred cancellation.
     static void CancelCapture();
-    // UI-safe request: consumed at BeginFrame, after the pipeline joins prior recording work.
+    // Abort/teardown only: the caller has already joined every writer and relinquished its session borrows. Never waits or pumps.
+    static void CancelCaptureAfterRecorderRetirement();
+    // UI-safe request: consumed at BeginFrame after the conditional CPU-only capture boundary.
     static void RequestCancelCapture();
     static void BeginFrame(u64 frame_index);
     // Frontend capture preparation and all recording writers must be complete before finalization.
@@ -24,6 +27,7 @@ public:
     static FrameCaptureSession *ActiveSession();
     static Ref<const FrameCapture> LatestCapture();
     static EFrameCaptureState State();
+    static bool NeedsSerializedSubmission();
     static u32 LatestCaptureRevision() { return s_capture_revision.load(std::memory_order_acquire); }
 
 private:

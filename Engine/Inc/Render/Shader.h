@@ -2,6 +2,7 @@
 #ifndef __SHADER_H__
 #define __SHADER_H__
 #include "Buffer.h"
+#include "Render/RenderFrameTicket.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/Containers/Queue.h"
@@ -600,7 +601,7 @@ namespace Ailu::Render
         bool IsKernelValid(ComputeShaderKernelId kernel) const;
         void PushState(ComputeShaderKernelId kernel = kInvalidComputeShaderKernelId);
         void CaptureDispatchState(ComputeShaderKernelId kernel, ComputeDispatchSnapshot &snapshot,
-                                  const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources = nullptr);
+                                  const HashMap<ShaderPropertyId, CommandResourceBinding> *command_resources = nullptr, FrameTicket ticket = {});
     public:
         std::atomic<bool> _is_compiling = false;
     protected:

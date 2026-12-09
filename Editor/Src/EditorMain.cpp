@@ -18,6 +18,8 @@
 #endif
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/CommandBuffer.h"
+#include "Render/FrameResource.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
 #include "Render/RenderingStates.h"
@@ -31,6 +33,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 
@@ -70,7 +73,9 @@ namespace
             Render::ImageCaptureSequenceDesc sequence;
             sequence._output_directory = (output / (png ? "png" : "native")).wstring();
             sequence._output_format = png ? Render::EImageCaptureOutputFormat::kPng : Render::EImageCaptureOutputFormat::kDdsNative;
-            sessions.push_back(Render::ImageCaptureService::CaptureOnce(*commands, target, {}, sequence));
+            auto &context = Render::GraphicsContext::Get();
+            const u64 source_frame_id = context.HasProducingFrame() ? context.GetProducingFrameId() : context.LastSubmissionFrameId();
+            sessions.push_back(Render::ImageCaptureService::CaptureOnce(*commands, target, {}, sequence, source_frame_id));
         }
         Render::GraphicsContext::Get().ExecuteCommandBufferSync(commands);
         Render::GraphicsContext::Get().WaitForGpu();
@@ -244,6 +249,510 @@ namespace
         return output.good();
     }
 
+    const char *SubmissionPhaseName(Render::ESubmissionTracePhase phase)
+    {
+        constexpr const char *kNames[]{"FrontendSetup", "PrepareViews", "Graph", "Views", "UI", "WorkerRecord", "WorkerSubmit", "Terminal",
+            "FrameCreditWait", "SlotCpuWait", "SlotGpuWait", "GroupCreditWait", "SpecialDrain"};
+        const auto index = static_cast<u32>(phase);
+        return index < std::size(kNames) ? kNames[index] : "Unknown";
+    }
+
+    void WriteSubmissionJsonString(std::ostream &out, const String &value)
+    {
+        out << '"';
+        for (const auto character : value)
+        {
+            if (character == '"' || character == '\\')
+                out << '\\' << character;
+            else if (character == '\n')
+                out << "\\n";
+            else if (character == '\r')
+                out << "\\r";
+            else if (static_cast<unsigned char>(character) < 32u)
+                out << '?';
+            else
+                out << character;
+        }
+        out << '"';
+    }
+
+    class SubmissionProfileCapture
+    {
+    public:
+        SubmissionProfileCapture(ProfileCaptureOptions options, bool trace, bool gpu, bool ui_only)
+            : _options(std::move(options)), _trace(trace), _gpu(gpu), _ui_only(ui_only)
+        {
+            _frames.reserve(_options._sample_frames);
+            _pending.reserve(16u);
+            _ids.reserve(_options._sample_frames);
+            _gpu_samples.reserve(_options._sample_frames);
+            _gpu_seen.resize(_options._sample_frames, 0u);
+            _cpu_batch.reserve(16u);
+            _gpu_batch.reserve(16u);
+            _memory_samples.reserve(_options._sample_frames / 64u + 2u);
+            if (_trace)
+            {
+                _event_limit = std::min<u64>(1000000u, std::max<u64>(32768u, u64(_options._sample_frames) * 256u));
+                _events.reserve(_event_limit);
+                _event_batch.reserve(32768u);
+            }
+            Render::RenderingStates::ConfigureSubmissionCapture(true, 16u, _trace ? 32768u : 0u);
+            Render::GraphicsContext::Get().SetSubmissionGpuTimingEnabled(_gpu);
+            _previous_time = std::chrono::steady_clock::now();
+        }
+
+        void BeginTick(Editor::EditorApp &app) { _logic_frame_id = app.GetFrameCount(); }
+
+        void Observe(Editor::EditorApp &app)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            const double interval = std::chrono::duration<double, std::milli>(now - _previous_time).count();
+            _previous_time = now;
+            try
+            {
+                Drain(); // Warmup also drains every completed source ID; never rely on latest-only DisplayData.
+            }
+            catch (const std::exception &error)
+            {
+                Fail(String("Submission observation failed: ") + error.what());
+                Close(app);
+                return;
+            }
+            auto &context = Render::GraphicsContext::Get();
+            if (!_valid || (_ids.size() == _options._sample_frames && _frames.size() == _options._sample_frames))
+            {
+                Close(app);
+                return;
+            }
+            if (!context.HasProducingFrame())
+                return;
+            if (_warmup < _options._warmup_frames)
+            {
+                ++_warmup;
+                return;
+            }
+            if (_ids.size() == _options._sample_frames)
+                return;
+            SubmissionProfileFrame row;
+            row._observed_main_frame_id = _logic_frame_id;
+            row._snapshot_frame_id = context.GetProducingFrameId();
+            if (!_ids.empty() && row._snapshot_frame_id <= _ids.back())
+            {
+                Fail("Submission profile observed a duplicate/nonmonotonic admitted source ID");
+                Close(app);
+                return;
+            }
+            row._frame_interval_ms = interval;
+            row._async_rendering = app._is_multi_thread_rendering.load();
+            row._graphics_jobs = g_engine_config.enable_graphics_job;
+            row._vsync = g_engine_config._enable_vsync;
+            auto *scene = _ui_only ? nullptr : SceneManagement::SceneMgr::Get().ActiveScene();
+            row._entity_count = scene ? scene->GetRegister().EntityNum() : 0u;
+            auto *pipeline = Render::RenderPipeline::Instance();
+            auto *target = pipeline ? pipeline->GetTarget(0u) : nullptr;
+            row._render_width = target ? target->Width() : 0u;
+            row._render_height = target ? target->Height() : 0u;
+            PROCESS_MEMORY_COUNTERS_EX memory{};
+            memory.cb = sizeof(memory);
+            row._memory_available = GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&memory), sizeof(memory));
+            if (row._memory_available)
+            {
+                row._working_set_bytes = memory.WorkingSetSize;
+                row._peak_working_set_bytes = memory.PeakWorkingSetSize;
+                row._private_commit_bytes = memory.PrivateUsage;
+            }
+            if (_pending.size() == 16u)
+            {
+                Fail("Submission profile pending metadata exceeded its bounded capacity");
+                Close(app);
+                return;
+            }
+            _ids.push_back(row._snapshot_frame_id);
+            _pending.push_back(std::move(row));
+            const auto ordinal = _ids.size();
+            if (ordinal == 1u || ordinal % 64u == 0u || ordinal == _options._sample_frames)
+            {
+                try
+                {
+                    SampleMemory(_ids.back());
+                }
+                catch (const std::exception &error)
+                {
+                    Fail(String("Submission memory observation failed: ") + error.what());
+                    Close(app);
+                }
+            }
+        }
+
+        bool Finish()
+        {
+            auto &context = Render::GraphicsContext::Get();
+            if (context.HasProducingFrame())
+                Fail("Submission profile exited the loop with an unsealed producer; no tail GPU wait was attempted");
+            else
+            {
+                try
+                {
+                    auto begin = Render::RenderingStates::SubmissionClockNs();
+                    context.DrainSubmissionFrames();
+                    _cpu_tail_ns = Render::RenderingStates::SubmissionClockNs() - begin;
+                    if (_gpu)
+                    {
+                        begin = Render::RenderingStates::SubmissionClockNs();
+                        context.CollectSubmissionGpuTimings(true);
+                        _gpu_tail_ns = Render::RenderingStates::SubmissionClockNs() - begin;
+                    }
+                    Drain();
+                }
+                catch (const std::exception &error)
+                {
+                    Fail(String("Submission tail collection failed: ") + error.what());
+                }
+            }
+            _status = Render::RenderingStates::CaptureSubmissionCaptureStatus();
+            if (_status._frame_overflow || _status._event_overflow || _status._gpu_overflow)
+                Fail("Submission diagnostic ring overflowed; completeness cannot be certified");
+            if (_ids.size() != _options._sample_frames || _frames.size() != _options._sample_frames || !_pending.empty())
+                Fail("Submission profile is missing requested CPU-complete samples");
+            if (_gpu && _gpu_samples.size() != _options._sample_frames)
+                Fail("Submission profile is missing requested GPU query samples");
+            if (_trace && std::none_of(_events.begin(), _events.end(), [&](const auto &event)
+                { return Measured(event._frame_id) && event._phase <= Render::ESubmissionTracePhase::kUI; }))
+                Fail("Submission trace has no measured frontend work spans");
+            // Preserve every independently writable raw artifact, including incomplete/invalid captures.
+            const bool frame_csv_ok = WriteSubmissionProfileCsv(_options._output_path, _frames);
+            const bool telemetry_ok = WriteTelemetry();
+            const bool gpu_ok = WriteGpu();
+            const bool trace_ok = !_trace || WriteTrace();
+            const bool memory_ok = WriteMemory();
+            if (!frame_csv_ok || !telemetry_ok || !gpu_ok || !trace_ok || !memory_ok)
+                Fail("Submission diagnostic output was incomplete");
+            try
+            {
+                context.SetSubmissionGpuTimingEnabled(false);
+            }
+            catch (const std::exception &error)
+            {
+                Fail(String("Submission GPU collector shutdown failed: ") + error.what());
+            }
+            const bool status_ok = WriteStatus();
+            Render::RenderingStates::ConfigureSubmissionCapture(false);
+            return _valid && status_ok;
+        }
+
+    private:
+        void Fail(const String &reason)
+        {
+            if (_valid)
+            {
+                _reason = reason;
+                LogEditorStartupError(ToWChar(reason));
+            }
+            _valid = false;
+        }
+        void Close(Editor::EditorApp &app)
+        {
+            if (_close_requested)
+                return;
+            _close_requested = true;
+            if (app.GetWindowPtr() != nullptr)
+                PostMessageW(static_cast<HWND>(app.GetWindowPtr()->GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+            else
+                app.RequestExit();
+        }
+        bool Measured(u64 frame_id) const { return std::binary_search(_ids.begin(), _ids.end(), frame_id); }
+        std::filesystem::path Path(const wchar_t *suffix) const
+        {
+            auto path = std::filesystem::path(_options._output_path);
+            path.replace_extension(suffix);
+            return path;
+        }
+        void Drain()
+        {
+            _cpu_batch.clear();
+            Render::RenderingStates::DrainCompletedSubmissions(_cpu_batch);
+            for (const auto &stats : _cpu_batch)
+            {
+                auto row = std::find_if(_pending.begin(), _pending.end(), [&](const auto &candidate)
+                { return candidate._snapshot_frame_id == stats._frame_id; });
+                if (row == _pending.end())
+                {
+                    if (Measured(stats._frame_id))
+                        Fail("Submission completion was published more than once");
+                    continue; // Drained warmup and intentionally unmeasured tail frames still retire normally.
+                }
+                if (row != _pending.begin())
+                    Fail("Submission completion reordered admitted frame metadata");
+                const auto &timing = stats._submission;
+                if (!timing._explicit_frame || timing._logic_frame_id != row->_observed_main_frame_id ||
+                    timing._slot_index == ~u32(0) || timing._slot_epoch == 0u || timing._final_fence == 0u || timing._final_fence == ~u64(0) ||
+                    timing._logic_begin_ns <= 0 || timing._frontend_begin_ns < timing._logic_begin_ns ||
+                    timing._frontend_end_ns < timing._frontend_begin_ns || timing._worker_begin_ns <= 0 ||
+                    timing._cpu_complete_ns < timing._worker_begin_ns || timing._cpu_complete_ns < timing._frontend_end_ns ||
+                    timing._terminal_return_ns <= 0 || timing._terminal_return_ns > timing._cpu_complete_ns ||
+                    timing._requested_capacity < 1u || timing._requested_capacity > 2u ||
+                    timing._effective_capacity < 1u || timing._effective_capacity > 2u || timing._peak_cpu_occupied == 0u ||
+                    timing._peak_cpu_occupied > timing._effective_capacity || timing._terminal_kind < 1u || timing._terminal_kind > 2u ||
+                    (timing._requested_capacity != timing._effective_capacity && timing._compatibility_reason == 0u))
+                    Fail("CPU-complete submission telemetry is missing or has inconsistent source/slot/time/depth metadata");
+                row->_stats = stats;
+                _frames.push_back(std::move(*row));
+                _pending.erase(row);
+            }
+            if (_gpu)
+                Render::GraphicsContext::Get().CollectSubmissionGpuTimings(false);
+            _gpu_batch.clear();
+            Render::RenderingStates::DrainSubmissionGpuSamples(_gpu_batch);
+            for (const auto &sample : _gpu_batch)
+            {
+                if (!Measured(sample._frame_id))
+                    continue;
+                const auto sample_index = static_cast<size_t>(std::distance(_ids.begin(), std::lower_bound(_ids.begin(), _ids.end(), sample._frame_id)));
+                if (_gpu_samples.size() == _options._sample_frames || _gpu_seen[sample_index] != 0u)
+                {
+                    Fail("GPU submission sample was duplicated or exceeded its bounded capture capacity");
+                    continue;
+                }
+                if (!sample._valid || !sample._frequency || !sample._begin_tick || sample._end_tick < sample._begin_tick ||
+                    !sample._fence || sample._fence == ~u64(0) || sample._completed_fence == ~u64(0) || sample._completed_fence < sample._fence)
+                    Fail("GPU submission query was invalid, missing, reversed or not proven complete by its exact fence");
+                _gpu_seen[sample_index] = 1u;
+                _gpu_samples.push_back(sample);
+            }
+            _event_batch.clear();
+            Render::RenderingStates::DrainSubmissionTrace(_event_batch);
+            if (_trace && _warmup >= _options._warmup_frames)
+            {
+                for (const auto &event : _event_batch)
+                {
+                    if (_events.size() == _event_limit)
+                    {
+                        Fail("Submission trace exceeded its preallocated export capacity");
+                        break;
+                    }
+                    if (event._begin_ns <= 0 || event._end_ns < event._begin_ns || event._thread_id == 0u)
+                        Fail("Submission trace has an invalid clock interval or missing OS thread ID");
+                    _events.push_back(event);
+                }
+            }
+            const auto status = Render::RenderingStates::CaptureSubmissionCaptureStatus();
+            if (status._frame_overflow || status._event_overflow || status._gpu_overflow)
+                Fail("Submission capture overflowed; no dropped records may be accepted as evidence");
+        }
+
+        struct MemorySample
+        {
+            u64 _source_frame_id = Render::kInvalidRenderingFrameId;
+            i64 _begin_ns = 0, _end_ns = 0;
+            DxgiVideoMemoryStats _dxgi;
+            Vector<MemoryPoolStats> _pools;
+        };
+        void SampleMemory(u64 source_frame_id)
+        {
+            MemorySample sample;
+            sample._source_frame_id = source_frame_id;
+            sample._pools.reserve(64u);
+            sample._begin_ns = Render::RenderingStates::SubmissionClockNs();
+            auto &context = Render::GraphicsContext::Get();
+            sample._dxgi = context.QueryDxgiVideoMemoryStats();
+            Render::FrameResourceManager::Get().CapturePoolStats(sample._pools);
+            context.QueryBackendPoolStats(sample._pools);
+            sample._end_ns = Render::RenderingStates::SubmissionClockNs();
+            _memory_samples.push_back(std::move(sample));
+        }
+        bool WriteMemory() const
+        {
+            std::ofstream out(Path(L".submission-memory.csv"));
+            out << "source_frame_id,query_begin_ns,query_end_ns,query_ns,kind,domain,name,slot_index,used_bytes,capacity_bytes,retired_bytes,"
+                   "in_use_count,pending_count,cached_count,total_count,shares_backing,backing_group,pending_fence,completed_fence,"
+                   "dxgi_available,dxgi_local_usage_bytes,dxgi_local_budget_bytes,dxgi_unavailable_reason\n";
+            for (const auto &sample : _memory_samples)
+            {
+                const auto prefix = [&]
+                {
+                    out << sample._source_frame_id << ',' << sample._begin_ns << ',' << sample._end_ns << ','
+                        << sample._end_ns - sample._begin_ns << ',';
+                };
+                for (const auto &pool : sample._pools)
+                {
+                    prefix();
+                    out << "pool," << MemoryPoolDomainToCString(pool._domain) << ',' << QuoteCsv(pool._name) << ',' << pool._slot_index
+                        << ',' << pool._used_bytes << ',' << pool._capacity_bytes << ',' << pool._retired_bytes << ',' << pool._in_use_count
+                        << ',' << pool._pending_fence_count << ',' << pool._cached_count << ',' << pool._total_count << ',' << pool._shares_backing
+                        << ',' << QuoteCsv(pool._backing_group) << ',' << pool._pending_fence_value << ',' << pool._completed_fence_value << ",,,,\n";
+                }
+                // DXGI residency is an independent observation, never added to logical pools or physical backing totals.
+                prefix();
+                out << "dxgi,dxgi_local,DXGI.Local,,,,,,,,,,,,," << sample._dxgi._available << ',';
+                if (sample._dxgi._available)
+                    out << sample._dxgi._local_current_usage_bytes << ',' << sample._dxgi._local_budget_bytes;
+                else
+                    out << ',';
+                out << ',' << QuoteCsv(sample._dxgi._unavailable_reason) << '\n';
+            }
+            return out.good();
+        }
+        bool WriteTelemetry() const
+        {
+            std::ofstream out(Path(L".submission-telemetry.csv"));
+            out << "source_frame_id,logic_frame_id,logic_begin_ns,frontend_begin_ns,frontend_end_ns,worker_begin_ns,cpu_complete_ns,terminal_return_ns,"
+                   "frame_credit_wait_ns,slot_cpu_wait_ns,slot_gpu_wait_ns,group_credit_wait_ns,slot_index,slot_epoch,final_fence,requested_capacity,"
+                   "effective_capacity,peak_cpu_occupied,compatibility_reason,special_drain_count,special_drain_ns,terminal_kind,explicit_frame,"
+                   "logic_to_terminal_return_ms\n";
+            out << std::setprecision(12);
+            for (const auto &frame : _frames)
+            {
+                const auto &value = frame._stats._submission;
+                out << frame._snapshot_frame_id << ',';
+                if (value._logic_frame_id != Render::kInvalidRenderingFrameId)
+                    out << value._logic_frame_id;
+                const auto stamp = [&](i64 time)
+                {
+                    out << ',';
+                    if (time > 0)
+                        out << time;
+                };
+                stamp(value._logic_begin_ns); stamp(value._frontend_begin_ns); stamp(value._frontend_end_ns); stamp(value._worker_begin_ns);
+                stamp(value._cpu_complete_ns); stamp(value._terminal_return_ns);
+                out << ',' << value._frame_credit_wait_ns << ',' << value._slot_cpu_wait_ns << ',' << value._slot_gpu_wait_ns
+                    << ',' << value._group_credit_wait_ns << ',';
+                if (value._slot_index != ~u32(0))
+                    out << value._slot_index;
+                out << ',' << value._slot_epoch << ',';
+                if (value._final_fence != 0u)
+                    out << value._final_fence;
+                out << ',' << value._requested_capacity << ',' << value._effective_capacity << ',' << value._peak_cpu_occupied
+                    << ',' << value._compatibility_reason << ',' << value._special_drain_count << ',' << value._special_drain_ns
+                    << ',' << value._terminal_kind << ',' << value._explicit_frame << ',';
+                if (value._logic_begin_ns > 0 && value._terminal_return_ns >= value._logic_begin_ns)
+                    out << double(value._terminal_return_ns - value._logic_begin_ns) / 1000000.0;
+                out << '\n';
+            }
+            return out.good();
+        }
+
+        bool WriteGpu()
+        {
+            std::ofstream out(Path(L".submission-gpu.csv"));
+            out << "source_frame_id,slot_index,slot_epoch,query_pair,frequency,begin_tick,end_tick,final_fence,completed_fence,external_wait_count,"
+                   "valid,reason,availability,gpu_direct_interval_ms\n" << std::setprecision(12);
+            for (const auto &frame : _frames)
+            {
+                const auto found = std::find_if(_gpu_samples.begin(), _gpu_samples.end(), [&](const auto &sample)
+                { return sample._frame_id == frame._snapshot_frame_id; });
+                out << frame._snapshot_frame_id << ',';
+                if (found == _gpu_samples.end())
+                {
+                    out << ",,,,,,,,,0,," << (_gpu ? "missing" : "not_requested") << ",\n";
+                    continue;
+                }
+                const auto &sample = *found;
+                const auto &cpu = frame._stats._submission;
+                if (sample._slot_index != cpu._slot_index || sample._slot_epoch != cpu._slot_epoch || sample._fence != cpu._final_fence)
+                    Fail("CPU and GPU samples disagree on source ticket or exact terminal fence");
+                if (sample._slot_index != ~u32(0))
+                    out << sample._slot_index;
+                const auto optional = [&](u64 value)
+                {
+                    out << ',';
+                    if (value != 0u && value != ~u64(0))
+                        out << value;
+                };
+                optional(sample._slot_epoch);
+                out << ',';
+                if (sample._slot_index != ~u32(0))
+                    out << sample._query_pair;
+                optional(sample._frequency); optional(sample._begin_tick); optional(sample._end_tick);
+                optional(sample._fence); optional(sample._completed_fence);
+                out << ',' << sample._external_wait_count << ',' << sample._valid << ',' << sample._reason << ','
+                    << (sample._valid ? "available" : "invalid") << ',';
+                if (sample._valid && sample._frequency && sample._end_tick >= sample._begin_tick)
+                    out << double(sample._end_tick - sample._begin_tick) * 1000.0 / double(sample._frequency);
+                out << '\n';
+            }
+            return out.good();
+        }
+
+        bool IncludeTrace(const Render::SubmissionTraceEvent &event) const
+        {
+            if (Measured(event._frame_id) || Measured(event._target_frame_id))
+                return true;
+            if (event._phase != Render::ESubmissionTracePhase::kSpecialDrain || _frames.empty())
+                return false;
+            const auto begin = _frames.front()._stats._submission._logic_begin_ns;
+            const auto end = _frames.back()._stats._submission._cpu_complete_ns;
+            return event._end_ns >= begin && event._begin_ns <= end;
+        }        bool WriteTrace() const
+        {
+            std::ofstream raw(Path(L".submission-trace.csv")), chrome(Path(L".submission-trace.json"));
+            raw << "source_frame_id,target_frame_id,fence,begin_ns,end_ns,os_thread_id,phase,reason\n";
+            i64 origin = 0;
+            for (const auto &event : _events)
+            {
+                if (IncludeTrace(event))
+                    origin = origin == 0 ? event._begin_ns : std::min(origin, event._begin_ns);
+            }
+            chrome << "{\"displayTimeUnit\":\"ms\",\"clock_domain\":\"steady_clock_ns\",\"origin_ns\":\"" << origin << "\",\"traceEvents\":[";
+            bool first = true;
+            chrome << std::setprecision(15);
+            for (const auto &event : _events)
+            {
+                if (!IncludeTrace(event))
+                    continue;
+                raw << event._frame_id << ',' << event._target_frame_id << ',' << event._fence << ',' << event._begin_ns << ',' << event._end_ns
+                    << ',' << event._thread_id << ',' << SubmissionPhaseName(event._phase) << ',' << event._reason << '\n';
+                if (event._begin_ns <= 0 || event._end_ns < event._begin_ns)
+                    continue;
+                if (!first)
+                    chrome << ',';
+                first = false;
+                chrome << "{\"ph\":\"X\",\"pid\":" << GetCurrentProcessId() << ",\"tid\":" << event._thread_id
+                       << ",\"name\":\"" << SubmissionPhaseName(event._phase) << "\",\"ts\":" << double(event._begin_ns - origin) / 1000.0
+                       << ",\"dur\":" << double(event._end_ns - event._begin_ns) / 1000.0 << ",\"args\":{\"source_frame_id\":\"" << event._frame_id
+                       << "\",\"target_frame_id\":\"" << event._target_frame_id << "\",\"fence\":\"" << event._fence
+                       << "\",\"reason\":" << event._reason << "}}";
+            }
+            chrome << "]}\n";
+            return raw.good() && chrome.good();
+        }
+
+        bool WriteStatus() const
+        {
+            std::ofstream out(Path(L".submission-status.json"));
+            out << "{\"valid\":" << (_valid ? "true" : "false") << ",\"reason\":";
+            WriteSubmissionJsonString(out, _reason);
+            out << ",\"requested_frames\":" << _options._sample_frames << ",\"completed_frames\":" << _frames.size()
+                << ",\"pending_frames\":" << _pending.size() << ",\"frame_overflow\":" << _status._frame_overflow
+                << ",\"event_overflow\":" << _status._event_overflow << ",\"gpu_overflow\":" << _status._gpu_overflow
+                << ",\"trace_requested\":" << (_trace ? "true" : "false") << ",\"gpu_requested\":" << (_gpu ? "true" : "false")
+                << ",\"memory_sample_points\":" << _memory_samples.size() << ",\"memory_query_scope\":\"Main observation; not frontend work\""
+                << ",\"gpu_samples\":" << _gpu_samples.size() << ",\"trace_events\":" << _events.size() << ",\"cpu_tail_drain_ns\":" << _cpu_tail_ns
+                << ",\"gpu_tail_collect_ns\":";
+            if (_gpu)
+                out << _gpu_tail_ns;
+            else
+                out << "null";
+            out << ",\"clock_domain\":\"steady_clock_ns\",\"gpu_scope\":\"DIRECT interval; not GPU busy; GPU ticks are not CPU-clock aligned\","
+                   "\"latency_scope\":\"logic tick to terminal CPU return proxy; not motion-to-photon\"}\n";
+            return out.good();
+        }
+
+        ProfileCaptureOptions _options;
+        bool _trace = false, _gpu = false, _ui_only = false, _valid = true, _close_requested = false;
+        u32 _warmup = 0u;
+        u64 _logic_frame_id = Render::kInvalidRenderingFrameId;
+        u64 _event_limit = 0u, _cpu_tail_ns = 0u, _gpu_tail_ns = 0u;
+        String _reason;
+        Render::SubmissionCaptureStatus _status;
+        std::chrono::steady_clock::time_point _previous_time;
+        Vector<SubmissionProfileFrame> _frames, _pending;
+        Vector<u64> _ids;
+        Vector<u8> _gpu_seen;
+        Vector<Render::RenderingStatesData> _cpu_batch;
+        Vector<Render::SubmissionGpuSample> _gpu_samples, _gpu_batch;
+        Vector<Render::SubmissionTraceEvent> _events, _event_batch;
+        Vector<MemorySample> _memory_samples;
+    };
     bool WriteUIWidgetDrawStatsCsv(const WString &output_path,
                                   const Vector<Vector<UI::UIWidgetDrawStats>> &stats)
     {
@@ -468,6 +977,7 @@ int WINAPI WinMain(
     u32 exit_after_frames = 0;
     std::optional<ProfileCaptureOptions> profile_capture;
     std::optional<ProfileCaptureOptions> submission_profile_capture;
+    bool submission_trace = false, submission_gpu_timing = false;
     std::optional<ProfileCaptureOptions> benchmark_capture;
     std::optional<ProfileCaptureOptions> e2e_capture;
     std::optional<std::filesystem::path> e2e_render_cpu_config;
@@ -745,6 +1255,16 @@ int WINAPI WinMain(
                 e2e_render_cpu_config = path;
                 continue;
             }
+            if (argument == L"--submission-trace")
+            {
+                submission_trace = true;
+                continue;
+            }
+            if (argument == L"--submission-gpu-timing")
+            {
+                submission_gpu_timing = true;
+                continue;
+            }
             if (argument == L"--profile-capture" || argument == L"--submission-profile-capture" ||
                 argument == L"--benchmark-frame-capture" || argument == L"--e2e-capture")
             {
@@ -803,13 +1323,15 @@ int WINAPI WinMain(
             animation_editor_lifecycle || widget_editor_lifecycle)
             throw std::invalid_argument("Editor test harnesses require a Debug build with AILU_ENABLE_EDITOR_TEST_HARNESSES enabled");
 #endif
-        if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() || submission_profile_capture.has_value() ||
+        if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() ||
             benchmark_capture.has_value() || e2e_capture.has_value() || physics_validation.has_value() || vfx_preview_lifecycle.has_value() ||
             !smoke_plugin_path.empty() ||
             (graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kWindowed)))
-            throw std::invalid_argument("launcher-shell cannot be combined with batch, test, capture, or non-windowed options");
+            throw std::invalid_argument("launcher-shell cannot be combined with batch, tests, scene capture, or non-windowed options");
         if (profile_capture && exit_after_frames != 0)
             throw std::invalid_argument("profile-capture cannot be combined with exit-after-frames");
+        if ((submission_trace || submission_gpu_timing) && !submission_profile_capture)
+            throw std::invalid_argument("submission trace/GPU timing require submission-profile-capture");
         if (submission_profile_capture && (profile_capture || benchmark_capture || e2e_capture || physics_validation || exit_after_frames ||
             is_batch || !smoke_plugin_path.empty() || rhi_baseline))
             throw std::invalid_argument("submission-profile-capture cannot be combined with other capture/lifecycle modes");
@@ -890,6 +1412,15 @@ int WINAPI WinMain(
             WriteStartupFailureReport(startup_batch, "invalid_arguments", error.what());
         PrintBatchError(L"Invalid Editor options: " + ToWChar(error.what()));
         return is_batch || requested_batch || list_tests || run_tests ? 2 : 1;
+    }
+
+    // Explicit launch options apply to interactive and submission collectors as well as batch tests.
+    if (graphics_mode_specified)
+        context._graphics_mode = graphics_mode;
+    if (render_width != 0u && render_height != 0u)
+    {
+        context._render_width = render_width;
+        context._render_height = render_height;
     }
 
     if (is_batch)
@@ -1116,7 +1647,7 @@ int WINAPI WinMain(
     u64 observed_profile_frame_id = 0u;
     Delegate<>::Handle submission_frame_handle = Delegate<>::kInvalidHandle;
     Vector<Vector<UI::UIWidgetDrawStats>> widget_draw_stats;
-    if (cpu_capture)
+    if (profile_capture)
     {
         auto &camera_controller = app.GetSceneCameraController();
         const auto &editor_config = app.GetEditorConfig();
@@ -1220,11 +1751,11 @@ int WINAPI WinMain(
                 return;
             }
 
-            if (queued_profile_frames < cpu_capture->_sample_frames)
+            if (queued_profile_frames < cpu_capture->_sample_frames && Render::GraphicsContext::Get().HasProducingFrame())
             {
                 SubmissionProfileFrame submission;
                 submission._observed_main_frame_id = observed_profile_frame_id;
-                submission._snapshot_frame_id = Render::GraphicsContext::Get().GetFrameCount();
+                submission._snapshot_frame_id = Render::GraphicsContext::Get().GetProducingFrameId();
                 const bool duplicate_frame = std::any_of(pending_submission_stats.begin(), pending_submission_stats.end(),
                     [&](const SubmissionProfileFrame &sample)
                     {
@@ -1279,7 +1810,24 @@ int WINAPI WinMain(
         });
     }
 
+    Scope<SubmissionProfileCapture> submission_capture_session;
+    if (submission_profile_capture)
+    {
+        if (!launcher_shell)
+        {
+            auto &camera_controller = app.GetSceneCameraController();
+            const auto &editor_config = app.GetEditorConfig();
+            camera_controller.SnapTo(editor_config._position, editor_config._rotation);
+            camera_controller._lerp_speed_multifactor = 0.0f;
+            camera_controller._is_receive_input = false;
+        }
+        submission_capture_session = MakeScope<SubmissionProfileCapture>(*submission_profile_capture, submission_trace, submission_gpu_timing, launcher_shell);
+        submission_frame_handle = app._before_update.Subscribe([&] { submission_capture_session->BeginTick(app); });
+        profile_capture_handle = app._after_update.Subscribe([&] { submission_capture_session->Observe(app); });
+    }
     app.Tick(16.6f);
+    if (submission_capture_session)
+        profile_capture_passed = submission_capture_session->Finish();
     const bool launcher_template_close_smoke_passed = !context._ui_only_template_close_smoke ||
         app.LauncherTemplateCloseSmokePassed();
     bool launcher_capture_passed = true;

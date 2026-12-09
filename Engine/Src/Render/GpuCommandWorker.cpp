@@ -7,6 +7,7 @@
 #include "Framework/Common/Utils.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GfxCommand.h"
+#include "Render/FrameResource.h"
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -130,7 +131,8 @@ namespace Ailu::Render
     }
 
     GpuCommandWorker::CommandGroup::CommandGroup(CommandGroup &&other) noexcept
-        : _cmds(std::move(other._cmds)), _params(std::move(other._params)), _sequence(other._sequence)
+        : _cmds(std::move(other._cmds)), _params(std::move(other._params)), _sequence(other._sequence),
+          _enqueue_ns(other._enqueue_ns), _credit(other._credit), _legacy_credit(other._legacy_credit)
     {
         other._cmds.clear();
         other._params = SubmitParams{};
@@ -145,6 +147,9 @@ namespace Ailu::Render
         _cmds = std::move(other._cmds);
         _params = std::move(other._params);
         _sequence = other._sequence;
+        _enqueue_ns = other._enqueue_ns;
+        _credit = other._credit;
+        _legacy_credit = other._legacy_credit;
         other._cmds.clear();
         other._params = SubmitParams{};
         other._sequence = 0u;
@@ -157,7 +162,7 @@ namespace Ailu::Render
             CommandPool::Get().DeAlloc(c);
         _cmds.clear();
         for (auto handle : _params._released_temp_rts)
-            RenderTexture::ReleaseTempRT(handle);
+            g_pRenderTexturePool->CancelUnsubmittedRT(handle);
         _params._released_temp_rts.clear();
         _params._backend_payload.reset();
     }
@@ -165,6 +170,7 @@ namespace Ailu::Render
     GpuCommandWorker::GpuCommandWorker(GraphicsContext *context)
         : _wake_state(MakeRef<WakeState>()), _worker_thread(nullptr), _ctx(context), _is_stop(false)
     {
+        _wake_state->_legacy._legacy = true;
         const char *defer = std::getenv("AILU_RENDER_SUBMISSION_DEFER_UNTIL_SEAL");
         _defer_until_seal = defer != nullptr && defer[0] == '1' && defer[1] == '\0';
         if (_defer_until_seal)
@@ -199,289 +205,699 @@ namespace Ailu::Render
         return !_pending_update_shaders.empty();
     }
 
-    void GpuCommandWorker::NoteFirstRecordBegin()
+    GpuCommandWorker::SubmissionFrame *GpuCommandWorker::FindFrameLocked(u64 id) const
     {
-        SetFirstTimestampNs(_frame_first_record_ns, SteadyNowNs());
-    }
-
-    void GpuCommandWorker::NoteSubmissionDispatched()
-    {
-        PROFILE_BLOCK_CPU(std::format("Frame_{}_SubmitFence_{}", _wake_state->_frame_id, _ctx->GetFenceValueCPU()));
-        SetFirstTimestampNs(_frame_first_submit_ns, SteadyNowNs());
-        if (_frame_seal_ns.load(std::memory_order_acquire) == 0)
-            _submit_before_seal_count.fetch_add(1u, std::memory_order_relaxed);
-    }
-
-    void GpuCommandWorker::ResetFrameTelemetryAnchors(bool preserve_pending_enqueue)
-    {
-        if (preserve_pending_enqueue)
+        for (auto &frame : _wake_state->_frames)
         {
-            _frame_first_enqueue_ns.store(SteadyNowNs(), std::memory_order_release);
+            if (frame._reserved && frame._frame_id == id)
+                return &frame;
         }
+        return nullptr;
+    }
+    GpuCommandWorker::SubmissionFrame *GpuCommandWorker::ProducerLocked() const
+    {
+        return _wake_state->_producer_index < 2u ? &_wake_state->_frames[_wake_state->_producer_index] : nullptr;
+    }
+    GpuCommandWorker::SubmissionFrame *GpuCommandWorker::HeadLocked() const
+    {
+        return _wake_state->_frame_count != 0u ? &_wake_state->_frames[_wake_state->_frame_order[0]] : nullptr;
+    }
+    void GpuCommandWorker::ResetFrameTelemetryAnchors(SubmissionFrame &frame, bool preserve)
+    {
+        frame._first_enqueue_ns.store(preserve ? SteadyNowNs() : 0, std::memory_order_release);
+        frame._first_record_ns.store(0, std::memory_order_release);
+        frame._first_submit_ns.store(0, std::memory_order_release);
+        frame._seal_ns.store(0, std::memory_order_release);
+        frame._peak_queue_depth.store(0u, std::memory_order_relaxed);
+        frame._peak_outstanding_groups.store(0u, std::memory_order_relaxed);
+        frame._peak_in_flight_batches.store(0u, std::memory_order_relaxed);
+        frame._submit_before_seal_count.store(0u, std::memory_order_relaxed);
+        frame._head_of_line_wait_count.store(0u, std::memory_order_relaxed);
+    }
+    void GpuCommandWorker::ResetRecordLocked(SubmissionFrame &frame, bool legacy)
+    {
+        // Completion references are detached/pinned by callers before this reset; no external destructor runs under this lock.
+        frame._frame_id = kInvalidRenderingFrameId;
+        frame._generation = frame._first_sequence = frame._terminal_sequence = 0u;
+        frame._ticket = {};
+        frame._telemetry = {};
+        frame._completed_stats = {};
+        frame._completion.reset();
+        frame._groups = {};
+        frame._submission_count = 0u;
+        frame._reserved = frame._begun = frame._sealed = frame._started = frame._consuming = false;
+        frame._terminal_completed = frame._terminal_requires_owner = frame._waiting_for_seal = false;
+        frame._legacy = legacy;
+        ResetFrameTelemetryAnchors(frame, false);
+    }
+    void GpuCommandWorker::AddOutcomeLocked(Vector<OutcomeRange> &ranges, u64 first, u64 last, EFrameOutcome outcome)
+    {
+        if (first > last)
+            return;
+        auto position = std::lower_bound(ranges.begin(), ranges.end(), first,
+                                        [](const OutcomeRange &range, u64 id) { return range._first < id; });
+        position = ranges.insert(position, OutcomeRange{first, last, outcome});
+        if (position != ranges.begin())
+        {
+            auto previous = position - 1;
+            if (previous->_outcome == outcome && previous->_last + 1u >= position->_first)
+            {
+                previous->_last = std::max(previous->_last, position->_last);
+                position = ranges.erase(position) - 1;
+            }
+        }
+        while (position + 1 != ranges.end() && (position + 1)->_outcome == outcome && position->_last + 1u >= (position + 1)->_first)
+        {
+            position->_last = std::max(position->_last, (position + 1)->_last);
+            ranges.erase(position + 1);
+        }
+    }
+    const GpuCommandWorker::OutcomeRange *GpuCommandWorker::FindOutcomeLocked(const Vector<OutcomeRange> &ranges, u64 id) const
+    {
+        auto next = std::upper_bound(ranges.begin(), ranges.end(), id,
+                                    [](u64 value, const OutcomeRange &range) { return value < range._first; });
+        if (next == ranges.begin())
+            return nullptr;
+        --next;
+        return id <= next->_last ? &*next : nullptr;
+    }
+    void GpuCommandWorker::SetFrameCapacity(u32 capacity)
+    {
+        if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active || (capacity != 1u && capacity != 2u))
+            throw std::logic_error("Frame capacity requires the quiescent unpaused owner and capacity one or two");
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        u64 through;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (ProducerLocked() || _wake_state->_frame_count != 0u)
+                throw std::logic_error("Frame capacity cannot change while a producer or admitted frame exists");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_is_stop.load(std::memory_order_acquire))
+                throw std::runtime_error("Frame capacity transition cannot enter during Stop");
+            if (capacity == 2u && (!IsRunning() || _defer_until_seal))
+                throw std::logic_error("Capacity two requires the asynchronous nondeferred worker");
+            if (_wake_state->_frame_capacity == capacity)
+                return;
+            // Capturing the prefix and closing foreign admission share a lock: no future suffix can slip between them.
+            through = CapturePrefixLocked();
+            _wake_state->_pause_sequence = through;
+            _wake_state->_pause_requested = true;
+            ++_wake_state->_wake_epoch;
+        }
+        _wake_state->_cv.notify_all();
+        try
+        {
+            PauseThrough(through);
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                if (_stop_epoch.load(std::memory_order_acquire) != epoch || _is_stop.load(std::memory_order_acquire))
+                    throw std::runtime_error("Frame capacity transition canceled by Stop");
+                if (ProducerLocked() || _wake_state->_frame_count != 0u || _wake_state->_consumer_busy ||
+                    !_wake_state->_ingress_queue.empty() || (IsRunning() && !_wake_state->_paused))
+                    throw std::logic_error("Frame capacity transition did not reach an empty paused CPU boundary");
+                _wake_state->_frame_capacity = capacity;
+            }
+            Resume();
+        }
+        catch (...)
+        {
+            if (_pause_depth != 0u)
+                Resume();
+            else
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                _wake_state->_pause_requested = false;
+                ++_wake_state->_wake_epoch;
+                _wake_state->_cv.notify_all();
+            }
+            throw;
+        }
+    }
+    u32 GpuCommandWorker::FrameCapacity() const
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        return _wake_state->_frame_capacity;
+    }
+    void GpuCommandWorker::ReserveFrame(u64 id)
+    {
+        if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active || id == kInvalidRenderingFrameId)
+            throw std::logic_error("Frame reservation requires a valid ID and the unpaused non-reentrant owner");
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+        i64 wait_ns = 0;
+        std::unique_lock lock(_wake_state->_mutex);
+        if (_is_stop.load(std::memory_order_acquire))
+            throw std::runtime_error("Frame reservation is stopped; retry after the lifecycle boundary");
+        if (ProducerLocked())
+            throw std::logic_error("A Main producer/reservation already exists");
+        if (_wake_state->_last_accepted_id != kInvalidRenderingFrameId && id <= _wake_state->_last_accepted_id)
+            throw std::invalid_argument("Submission IDs must be unique and strictly increasing");
+        const auto occupied = [&]()
+        {
+            u32 count = 0u;
+            for (const auto &frame : _wake_state->_frames)
+                count += frame._reserved ? 1u : 0u;
+            return count;
+        };
+        while (occupied() >= _wake_state->_frame_capacity)
+        {
+            if (!IsRunning())
+                throw std::logic_error("Synchronous frame credit cannot wait on its own unfinished frame");
+            ++_wake_state->_waiting_frame_credit;
+            const i64 wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+            SubmissionTraceScope wait_trace(id, ESubmissionTracePhase::kFrameCreditWait);
+            _wake_state->_cv.wait(lock, [&]()
+            {
+                return occupied() < _wake_state->_frame_capacity || _wake_state->_failure ||
+                       _stop_epoch.load(std::memory_order_acquire) != epoch;
+            });
+            --_wake_state->_waiting_frame_credit;
+            if (capture)
+                wait_ns += RenderingStates::SubmissionClockNs() - wait_begin;
+            if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Frame reservation canceled by Stop");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+        }
+        if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+            throw std::runtime_error("Frame reservation canceled by Stop");
+        if (_wake_state->_failure)
+            std::rethrow_exception(_wake_state->_failure);
+        if (_wake_state->_last_accepted_id != kInvalidRenderingFrameId && id > _wake_state->_last_accepted_id + 1u)
+            AddOutcomeLocked(_wake_state->_outcomes, _wake_state->_last_accepted_id + 1u, id - 1u, EFrameOutcome::kSkipped);
+        for (u32 index = 0u; index < 2u; ++index)
+        {
+            auto &frame = _wake_state->_frames[index];
+            if (frame._reserved)
+                continue;
+            ResetRecordLocked(frame);
+            frame._reserved = true;
+            frame._frame_id = id;
+            frame._generation = ++_wake_state->_record_generation;
+            if (capture)
+            {
+                frame._telemetry._frame_credit_wait_ns = static_cast<u64>(wait_ns);
+                frame._telemetry._frontend_begin_ns = RenderingStates::SubmissionClockNs();
+                frame._telemetry._effective_capacity = _wake_state->_frame_capacity;
+            }
+            _wake_state->_producer_index = index;
+            break;
+        }
+        if (capture)
+            for (auto &frame : _wake_state->_frames)
+                if (frame._reserved)
+                    frame._telemetry._peak_cpu_occupied = std::max(frame._telemetry._peak_cpu_occupied, occupied());
+        if (_wake_state->_first_accepted_id == kInvalidRenderingFrameId)
+            _wake_state->_first_accepted_id = id;
+        _wake_state->_last_accepted_id = id;
+        _wake_state->_uses_frame_protocol = true;
+        ++_wake_state->_wake_epoch;
+        _wake_state->_cv.notify_all();
+    }
+    void GpuCommandWorker::CancelFrameReservation(u64 id) noexcept
+    {
+        try
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            auto *frame = ProducerLocked();
+            if (frame == nullptr || frame->_frame_id != id || frame->_begun)
+                return;
+            AddOutcomeLocked(_wake_state->_outcomes, id, id, EFrameOutcome::kCanceled);
+            ResetRecordLocked(*frame);
+            _wake_state->_producer_index = ~u32(0);
+            ++_wake_state->_wake_epoch;
+            _wake_state->_cv.notify_all();
+        }
+        catch (...)
+        {
+            _is_stop.store(true, std::memory_order_release);
+            _stop_epoch.fetch_add(1u, std::memory_order_acq_rel);
+            _wake_state->_cv.notify_all();
+        }
+    }
+    void GpuCommandWorker::BeginFrame(u64 id, FrameTicket ticket, SubmissionFrameTelemetry frontend)
+    {
+        if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active)
+            throw std::logic_error("Frame Begin requires the unpaused owner");
+        bool needs_reservation;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            needs_reservation = ProducerLocked() == nullptr;
+        }
+        if (needs_reservation)
+            ReserveFrame(id);
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            auto *frame = ProducerLocked();
+            if (frame == nullptr || frame->_frame_id != id || frame->_begun)
+                throw std::logic_error("Begin must match its one unbegun reservation");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_is_stop.load(std::memory_order_acquire))
+                throw std::runtime_error("Frame Begin was canceled by Stop");
+            if (ticket.IsValid() && ticket._frame_id != id)
+                throw std::logic_error("Frame ticket does not match its reserved ID");
+            if (_wake_state->_legacy_requested > _wake_state->_legacy_retired ||
+                _wake_state->_legacy_consumer_active)
+                throw std::logic_error("A legacy consumer must retire before normal Begin");
+            // Validate before mutating: only owned resource uploads can transfer from an unbound suffix.
+            for (const auto &group : _wake_state->_ingress_queue)
+            {
+                if (group._params._frame_id != kInvalidRenderingFrameId)
+                    continue;
+                if (group._params._is_end_frame || group._params._is_render_graph_pass || group._params._snapshot_allocator ||
+                    group._params._backend_payload || group._params._frame_completion || !group._params._released_temp_rts.empty() ||
+                    !std::all_of(group._cmds.begin(), group._cmds.end(), [](const auto *command)
+                    { return command != nullptr && command->GetCmdType() == EGpuCommandType::kResourceUpload; }))
+                    throw std::logic_error("Normal Begin cannot adopt legacy commands or slot-dependent upload storage");
+            }
+            frame->_ticket = ticket;
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+            {
+                frontend._frame_credit_wait_ns = frame->_telemetry._frame_credit_wait_ns;
+                frontend._frontend_begin_ns = frame->_telemetry._frontend_begin_ns;
+                frontend._peak_cpu_occupied = frame->_telemetry._peak_cpu_occupied;
+                frontend._effective_capacity = _wake_state->_frame_capacity;
+                frontend._explicit_frame = true;
+                frontend._slot_index = ticket._slot_index;
+                frontend._slot_epoch = ticket._slot_epoch;
+                frame->_telemetry = frontend;
+            }
+            for (auto &group : _wake_state->_ingress_queue)
+            {
+                if (group._params._frame_id != kInvalidRenderingFrameId)
+                    continue;
+                group._params._frame_id = id;
+                if (group._legacy_credit)
+                {
+                    --_wake_state->_legacy._groups._prelude;
+                    group._legacy_credit = false;
+                }
+                ++frame->_groups._prelude;
+                if (frame->_first_sequence == 0u)
+                    frame->_first_sequence = group._sequence;
+                SetFirstTimestampNs(frame->_first_enqueue_ns, group._enqueue_ns);
+            }
+            // A prefix-only legacy lifecycle has no terminal publication. Its drained backend context must not be reused after normal work.
+            if (_wake_state->_legacy._groups._prelude == 0u && _wake_state->_legacy._terminal_sequence == 0u)
+                ResetRecordLocked(_wake_state->_legacy, true);
+            UpdateAtomicMax(frame->_peak_outstanding_groups, frame->_groups._prelude);
+            UpdateAtomicMax(frame->_peak_queue_depth, frame->_groups._prelude);
+            frame->_begun = true;
+            _wake_state->_legacy_wait_target = false;
+            _wake_state->_frame_order[_wake_state->_frame_count++] = _wake_state->_producer_index;
+            _wake_state->_last_admitted_id = id;
+            _wake_state->_is_stop = false;
+            _is_stop.store(false, std::memory_order_release);
+            ++_wake_state->_wake_epoch;
+        }
+        PROFILE_BLOCK_CPU(std::format("Frame_{}_Begin", id));
+        _wake_state->_cv.notify_all();
+    }
+    void GpuCommandWorker::AddCredits(CreditCounts &total, CreditCounts value)
+    {
+        total._ordinary += value._ordinary;
+        total._prelude += value._prelude;
+        total._terminal += value._terminal;
+    }
+    GpuCommandWorker::CreditCounts GpuCommandWorker::GroupCredits(const CommandGroup &group)
+    {
+        CreditCounts credits;
+        if (group._credit == EGroupCredit::kOrdinary)
+            credits._ordinary = 1u;
+        else if (group._credit == EGroupCredit::kPrelude)
+            credits._prelude = 1u;
         else
-        {
-            _current_queue_depth.store(0u, std::memory_order_release);
-            _frame_first_enqueue_ns.store(0, std::memory_order_release);
-        }
-        _frame_first_record_ns.store(0, std::memory_order_release);
-        _frame_first_submit_ns.store(0, std::memory_order_release);
-        _frame_seal_ns.store(0, std::memory_order_release);
-        _peak_ingress_queue_depth.store(0u, std::memory_order_release);
-        _peak_outstanding_groups.store(0u, std::memory_order_release);
-        _peak_in_flight_batches.store(0u, std::memory_order_release);
-        _submit_before_seal_count.store(0u, std::memory_order_release);
-        _head_of_line_wait_count.store(0u, std::memory_order_release);
+            credits._terminal = 1u;
+        return credits;
     }
 
     u64 GpuCommandWorker::Push(Vector<GfxCommand *> &&cmds, SubmitParams &&params)
     {
-        const i64 now_ns = SteadyNowNs();
-        const bool is_end_frame = params._is_end_frame;
         CommandGroup admitted(std::move(cmds), std::move(params), 0u);
-        u64 sequence = 0u;
+        admitted._enqueue_ns = SteadyNowNs();
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        std::unique_lock lock(_wake_state->_mutex);
+        if (_wake_state->_failure)
+            std::rethrow_exception(_wake_state->_failure);
+        if (_is_stop.load(std::memory_order_acquire) || (_wake_state->_pause_requested && !IsOwnerThread()))
+            throw std::runtime_error("Command admission is stopped/paused; producer must defer");
+        SubmissionFrame *owner = ProducerLocked();
+        const bool normal = owner != nullptr && owner->_begun && owner->_terminal_sequence == 0u;
+        const bool resource_only = !admitted._params._is_end_frame && !admitted._params._is_render_graph_pass &&
+            std::all_of(admitted._cmds.begin(), admitted._cmds.end(), [](const auto *command)
+            { return command != nullptr && command->GetCmdType() == EGpuCommandType::kResourceUpload; });
+        const bool legacy_terminal = !normal && owner == nullptr && _wake_state->_frame_count == 0u &&
+            admitted._params._is_end_frame && admitted._params._frame_id == kInvalidRenderingFrameId;
+        if (_wake_state->_uses_frame_protocol && !normal && !legacy_terminal)
         {
-            std::unique_lock lock(_wake_state->_mutex);
-            if (_wake_state->_failure)
-                std::rethrow_exception(_wake_state->_failure);
-            if (_is_stop.load(std::memory_order_acquire) && !IsOwnerThread())
-                throw std::runtime_error("Command admission after worker stop");
-            if (_wake_state->_pause_requested && !IsOwnerThread())
-                throw std::runtime_error("Command admission is paused; background producers must defer or retry");
-            const bool next_prelude = _wake_state->_uses_frame_protocol && _wake_state->_terminal_sequence != 0u;
-            if (next_prelude && (is_end_frame || admitted._params._is_render_graph_pass ||
-                std::any_of(admitted._cmds.begin(), admitted._cmds.end(), [](const auto *command)
-                { return command != nullptr && command->GetCmdType() == EGpuCommandType::kDraw; })))
-                throw std::logic_error("Frame drawing cannot follow its terminal packet");
-            // Credits cover queue, local ingress, accumulating groups and submitted-prefix-blocked batches.
-            constexpr u32 kActiveHighWatermark = 256u;
-            constexpr u32 kPreludeCapacity = 4096u;
-            constexpr u32 kLowWatermark = 128u;
-            const u32 high_watermark = _wake_state->_explicit_frame && !next_prelude ? kActiveHighWatermark : kPreludeCapacity;
-            while (!is_end_frame && _wake_state->_outstanding_groups >= high_watermark)
+            const bool matching_setup = owner != nullptr && !owner->_begun && admitted._params._frame_id == owner->_frame_id;
+            if (!resource_only || admitted._params._snapshot_allocator || admitted._params._backend_payload ||
+                admitted._params._frame_completion || !admitted._params._released_temp_rts.empty() ||
+                (admitted._params._frame_id != kInvalidRenderingFrameId && !matching_setup))
+                throw std::logic_error("Only unbound resource uploads or exact reserved setup uploads may form a Prelude");
+            admitted._params._frame_id = kInvalidRenderingFrameId;
+            admitted._credit = EGroupCredit::kPrelude;
+            owner = nullptr;
+        }
+        else if (normal)
+        {
+            if (admitted._params._frame_id != kInvalidRenderingFrameId && admitted._params._frame_id != owner->_frame_id)
+                throw std::logic_error("Command source ID does not match the producing frame");
+            admitted._params._frame_id = owner->_frame_id;
+            admitted._credit = admitted._params._is_end_frame ? EGroupCredit::kTerminal : EGroupCredit::kOrdinary;
+        }
+        else
+        {
+            // Approved bootstrap/direct-context vocabulary is distinct from normal unbound resource Prelude.
+            if (admitted._params._frame_id != kInvalidRenderingFrameId)
+                throw std::logic_error("An explicitly tagged command requires its admitted producer");
+            owner = &_wake_state->_legacy;
+            admitted._credit = admitted._params._is_end_frame ? EGroupCredit::kTerminal : EGroupCredit::kPrelude;
+            if (owner->_terminal_sequence != 0u && !admitted._params._is_end_frame)
             {
-                if (IsOwnerThread() && (_worker_thread == nullptr || _defer_until_seal) && _wake_state->_frame_active && !next_prelude &&
-                    _pause_depth == 0u && !_owner_pump_active)
-                {
-                    // Sync consumes here; the deferred diagnostic requests an ordered Pause. Neither seals nor advances the frame.
-                    lock.unlock();
-                    FlushPending();
-                    lock.lock();
-                    continue;
-                }
-                const bool can_block = IsOwnerThread() && _worker_thread != nullptr && _wake_state->_frame_active &&
-                    !next_prelude && _pause_depth == 0u;
-                if (!can_block)
-                    throw std::overflow_error("Command admission capacity exhausted; producer must defer or retry");
-                PROFILE_BLOCK_CPU("GpuCommandWorker_ProducerBackpressure");
-                _wake_state->_cv.wait(lock, [&]()
-                {
-                    return _wake_state->_outstanding_groups <= kLowWatermark || _wake_state->_is_stop || _wake_state->_failure;
-                });
-                if (_wake_state->_failure)
-                    std::rethrow_exception(_wake_state->_failure);
-                if (_wake_state->_is_stop)
-                    throw std::runtime_error("Command admission canceled by Stop");
-            }
-            sequence = _wake_state->_next_sequence++;
-            admitted._sequence = sequence;
-            _wake_state->_ingress_queue.emplace_back(std::move(admitted));
-            ++_wake_state->_outstanding_groups;
-            UpdateAtomicMax(_peak_outstanding_groups, _wake_state->_outstanding_groups);
-            ++_wake_state->_wake_epoch;
-            if (!next_prelude)
-                SetFirstTimestampNs(_frame_first_enqueue_ns, now_ns);
-            const u32 depth = _current_queue_depth.fetch_add(1u, std::memory_order_acq_rel) + 1u;
-            UpdateAtomicMax(_peak_ingress_queue_depth, depth);
-            if (is_end_frame)
-            {
-                _wake_state->_terminal_sequence = sequence;
-                if (!_wake_state->_explicit_frame)
-                    SetFirstTimestampNs(_frame_seal_ns, now_ns);
+                if (!resource_only || admitted._params._snapshot_allocator || admitted._params._backend_payload ||
+                    admitted._params._frame_completion || !admitted._params._released_temp_rts.empty())
+                    throw std::logic_error("Only owned resource uploads may follow a queued legacy terminal");
+                owner = nullptr; // Future Prelude is not owned by the legacy record being completed.
             }
         }
+        admitted._legacy_credit = owner == &_wake_state->_legacy;
+        if (admitted._credit == EGroupCredit::kTerminal && owner != nullptr && owner->_terminal_sequence != 0u)
+            throw std::logic_error("A submission frame accepts only one terminal");
+        while (admitted._credit == EGroupCredit::kOrdinary &&
+               (owner->_groups._ordinary >= 256u || _wake_state->_groups._ordinary >= _wake_state->_frame_capacity * 256u))
+        {
+            if (IsOwnerThread() && (!IsRunning() || _defer_until_seal) && _pause_depth == 0u && !_owner_pump_active)
+            {
+                lock.unlock();
+                FlushPending();
+                lock.lock();
+            }
+            else
+            {
+                if (!IsOwnerThread() || _pause_depth != 0u || !IsRunning())
+                    throw std::overflow_error("Ordinary command credits exhausted; producer must defer");
+                ++_wake_state->_waiting_group_credit;
+                const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+                const i64 wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+                SubmissionTraceScope wait_trace(owner->_frame_id, ESubmissionTracePhase::kGroupCreditWait);
+                _wake_state->_cv.wait(lock, [&]()
+                {
+                    return (owner->_groups._ordinary <= 128u && _wake_state->_groups._ordinary < _wake_state->_frame_capacity * 256u) ||
+                           _wake_state->_failure || _stop_epoch.load(std::memory_order_acquire) != epoch;
+                });
+                --_wake_state->_waiting_group_credit;
+                if (capture)
+                    owner->_telemetry._group_credit_wait_ns += static_cast<u64>(RenderingStates::SubmissionClockNs() - wait_begin);
+            }
+            if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Command credit wait canceled by Stop");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (ProducerLocked() != owner || owner->_frame_id != admitted._params._frame_id)
+                throw std::logic_error("The producer changed during command credit admission");
+        }
+        if (admitted._credit == EGroupCredit::kPrelude && _wake_state->_groups._prelude >= 4096u)
+            throw std::overflow_error("Bounded Prelude allowance exhausted; producer must defer");
+        if (admitted._params._is_end_frame && admitted._params._frame_completion)
+        {
+            const auto &ticket = admitted._params._frame_completion->_ticket;
+            if (owner->_ticket.IsValid() && owner->_ticket != ticket)
+                throw std::logic_error("Terminal completion does not match its acquired frame ticket");
+        }
+        const u64 sequence = _wake_state->_next_sequence;
+        admitted._sequence = sequence;
+        const auto credits = GroupCredits(admitted);
+        const bool terminal = admitted._params._is_end_frame;
+        const bool owner_terminal = admitted._params._requires_owner_thread;
+        const auto completion = admitted._params._frame_completion;
+        _wake_state->_ingress_queue.emplace_back(std::move(admitted));
+        ++_wake_state->_next_sequence;
+        AddCredits(_wake_state->_groups, credits);
+        if (owner != nullptr)
+        {
+            AddCredits(owner->_groups, credits);
+            if (owner->_first_sequence == 0u)
+                owner->_first_sequence = sequence;
+            SetFirstTimestampNs(owner->_first_enqueue_ns, _wake_state->_ingress_queue.back()._enqueue_ns);
+            UpdateAtomicMax(owner->_peak_outstanding_groups, owner->_groups._ordinary + owner->_groups._prelude + owner->_groups._terminal);
+            if (terminal)
+            {
+                owner->_terminal_sequence = sequence;
+                owner->_terminal_requires_owner = owner_terminal;
+                owner->_completion = completion;
+                if (completion)
+                    owner->_ticket = completion->_ticket;
+                if (owner->_legacy)
+                    SetFirstTimestampNs(owner->_seal_ns, SteadyNowNs());
+            }
+        }
+        const u32 depth = _current_queue_depth.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+        if (owner != nullptr)
+            UpdateAtomicMax(owner->_peak_queue_depth, depth);
+        ++_wake_state->_wake_epoch;
+        lock.unlock();
         _wake_state->_cv.notify_all();
         return sequence;
     }
 
+    bool GpuCommandWorker::HasProducingFrame() const
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        return ProducerLocked() != nullptr;
+    }
+    bool GpuCommandWorker::HasOutstandingFrames() const
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        return _wake_state->_frame_count != 0u;
+    }
+    bool GpuCommandWorker::IsFrameAdmitted(u64 id) const
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        const auto *frame = FindFrameLocked(id);
+        return frame != nullptr && frame->_begun;
+    }
+    bool GpuCommandWorker::IsFrameSealed(u64 id) const
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        const auto *frame = FindFrameLocked(id);
+        return frame != nullptr && frame->_begun && frame->_sealed;
+    }
     bool GpuCommandWorker::IsFrameOpen() const
     {
         std::lock_guard lock(_wake_state->_mutex);
-        return _wake_state->_frame_active;
+        return _wake_state->_frame_count != 0u || _wake_state->_legacy_requested > _wake_state->_legacy_retired;
     }
-
-    bool GpuCommandWorker::HasExplicitFrame() const
-    {
-        std::lock_guard lock(_wake_state->_mutex);
-        return _wake_state->_explicit_frame;
-    }
-
+    bool GpuCommandWorker::HasExplicitFrame() const { return HasOutstandingFrames(); }
     bool GpuCommandWorker::HasFrameProtocol() const
     {
         std::lock_guard lock(_wake_state->_mutex);
         return _wake_state->_uses_frame_protocol;
     }
-
     bool GpuCommandWorker::IsFrameSealed() const
     {
         std::lock_guard lock(_wake_state->_mutex);
-        return _wake_state->_frame_active && _wake_state->_sealed;
+        if (const auto *producer = ProducerLocked())
+            return producer->_begun && producer->_sealed;
+        const auto *head = HeadLocked();
+        return head != nullptr && head->_sealed;
     }
-
     bool GpuCommandWorker::IsWaitingForSeal() const
     {
         std::lock_guard lock(_wake_state->_mutex);
-        return _wake_state->_waiting_for_seal;
+        const auto *head = HeadLocked();
+        return head != nullptr && head->_waiting_for_seal;
     }
-
-    void GpuCommandWorker::BeginFrame(u64 frame_id)
-    {
-        if (!IsOwnerThread() || _pause_depth != 0u)
-            throw std::logic_error("Frame Begin requires the unpaused main owner");
-        {
-            std::lock_guard lock(_wake_state->_mutex);
-            if (_wake_state->_frame_active)
-                throw std::logic_error("Previous submission frame has not completed");
-            if (_wake_state->_failure)
-                std::rethrow_exception(_wake_state->_failure);
-            _wake_state->_frame_id = frame_id;
-            ++_wake_state->_frame_generation;
-            _wake_state->_frame_active = true;
-            _wake_state->_explicit_frame = true;
-            _wake_state->_uses_frame_protocol = true;
-            _wake_state->_sealed = false;
-            _wake_state->_terminal_completed = false;
-            _wake_state->_waiting_for_seal = false;
-            _wake_state->_terminal_sequence = 0u;
-            _wake_state->_is_stop = false;
-            _is_stop.store(false, std::memory_order_release);
-            ResetFrameTelemetryAnchors(!_wake_state->_ingress_queue.empty());
-            ++_wake_state->_wake_epoch;
-        }
-        PROFILE_BLOCK_CPU(std::format("Frame_{}_Begin", frame_id));
-        if (_worker_thread == nullptr)
-            _ctx->OnWorkerBeginFrame(true);
-        if (_worker_thread != nullptr)
-            _ctx->NotifyWorkerWake();
-        _wake_state->_cv.notify_all();
-    }
-
-    void GpuCommandWorker::SealFrame()
-    {
-        if (!IsOwnerThread() || _pause_depth != 0u)
-            throw std::logic_error("Frame Seal requires the unpaused main owner");
-        {
-            std::lock_guard lock(_wake_state->_mutex);
-            if (_wake_state->_failure)
-                std::rethrow_exception(_wake_state->_failure);
-            if (!_wake_state->_frame_active || !_wake_state->_explicit_frame || _wake_state->_terminal_sequence == 0u)
-                throw std::logic_error("Frame Seal requires an active frame and its terminal packet");
-            if (_wake_state->_sealed)
-                throw std::logic_error("Submission frame was already sealed");
-            _wake_state->_sealed = true;
-            _wake_state->_waiting_for_seal = false;
-            SetFirstTimestampNs(_frame_seal_ns, SteadyNowNs());
-            ++_wake_state->_wake_epoch;
-        }
-        PROFILE_BLOCK_CPU(std::format("Frame_{}_Seal", _wake_state->_frame_id));
-        _wake_state->_cv.notify_all();
-        if (_worker_thread == nullptr)
-            RunSync();
-    }
-
-    void GpuCommandWorker::WaitForFrame()
-    {
-        std::unique_lock lock(_wake_state->_mutex);
-        const u64 generation = _wake_state->_frame_generation;
-        const u64 stop_epoch = _stop_epoch.load(std::memory_order_acquire);
-        if (!_wake_state->_frame_active && _wake_state->_completed_generation < generation && !_wake_state->_failure)
-            throw std::runtime_error("Submission frame was aborted before completion");
-        _wake_state->_cv.wait(lock, [&]()
-        {
-            return _wake_state->_completed_generation >= generation || _wake_state->_failure ||
-                _wake_state->_is_stop || _stop_epoch.load(std::memory_order_acquire) != stop_epoch;
-        });
-        if (_wake_state->_failure)
-            std::rethrow_exception(_wake_state->_failure);
-        if (_wake_state->_completed_generation < generation)
-            throw std::runtime_error("Submission frame was stopped before completion");
-    }
-
-    void GpuCommandWorker::CompleteFrame()
-    {
-        PROFILE_BLOCK_CPU(std::format("Frame_{}_CPUComplete", _wake_state->_frame_id));
-        {
-            std::lock_guard lock(_wake_state->_mutex);
-            _wake_state->_completed_generation = _wake_state->_frame_generation;
-            _wake_state->_frame_active = false;
-            _wake_state->_explicit_frame = false;
-            _wake_state->_waiting_for_seal = false;
-            ++_wake_state->_wake_epoch;
-        }
-        _wake_state->_cv.notify_all();
-    }
-
-    void GpuCommandWorker::AcknowledgeGroups(u64 through_sequence)
+    SubmissionProtocolSnapshot GpuCommandWorker::CaptureProtocolSnapshot() const
     {
         std::lock_guard lock(_wake_state->_mutex);
-        if (through_sequence > _last_acknowledged_sequence)
+        SubmissionProtocolSnapshot snapshot;
+        snapshot._frame_capacity = _wake_state->_frame_capacity;
+        snapshot._admitted_frames = _wake_state->_frame_count;
+        snapshot._ordinary_groups = _wake_state->_groups._ordinary;
+        snapshot._prelude_groups = _wake_state->_groups._prelude;
+        snapshot._terminal_groups = _wake_state->_groups._terminal;
+        snapshot._waiting_frame_credit = _wake_state->_waiting_frame_credit;
+        snapshot._waiting_group_credit = _wake_state->_waiting_group_credit;
+        snapshot._pause_requested = _wake_state->_pause_requested;
+        snapshot._paused = _wake_state->_paused;
+        snapshot._next_sequence = _wake_state->_next_sequence;
+        snapshot._last_completed_sequence = _last_completed_sequence.load(std::memory_order_acquire);
+        snapshot._last_acknowledged_sequence = _last_acknowledged_sequence;
+        snapshot._consumer_frame_id = _wake_state->_consumer_frame_id;
+        snapshot._last_admitted_frame_id = _wake_state->_last_admitted_id;
+        if (const auto *producer = ProducerLocked())
+            snapshot._producer_frame_id = producer->_frame_id;
+        for (u32 index = 0u; index < 2u; ++index)
         {
-            const u64 count = through_sequence - _last_acknowledged_sequence;
-            _wake_state->_outstanding_groups -= static_cast<u32>(std::min<u64>(count, _wake_state->_outstanding_groups));
-            _last_acknowledged_sequence = through_sequence;
-            ++_wake_state->_wake_epoch;
-            _wake_state->_cv.notify_all();
+            const auto &frame = _wake_state->_frames[index];
+            snapshot._reserved_frames += frame._reserved && !frame._begun ? 1u : 0u;
+            snapshot._frames[index] = {frame._frame_id, frame._begun, frame._sealed, frame._consuming,
+                                       frame._groups._ordinary, frame._groups._prelude, frame._terminal_sequence};
         }
+        return snapshot;
     }
 
+    void GpuCommandWorker::WaitForFrame(u64 id)
+    {
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        std::unique_lock lock(_wake_state->_mutex);
+        for (;;)
+        {
+            if (id == kInvalidRenderingFrameId || _wake_state->_first_accepted_id == kInvalidRenderingFrameId ||
+                id < _wake_state->_first_accepted_id || id > _wake_state->_last_accepted_id)
+                throw std::invalid_argument("Wait requires a previously admitted frame ID");
+            if (const auto *outcome = FindOutcomeLocked(_wake_state->_outcomes, id))
+            {
+                if (outcome->_outcome == EFrameOutcome::kSkipped)
+                    throw std::invalid_argument("The requested frame ID was never admitted");
+                throw std::runtime_error(outcome->_outcome == EFrameOutcome::kCanceled ? "Submission frame was canceled" : "Submission frame failed");
+            }
+            if (_wake_state->_successful_watermark != kInvalidRenderingFrameId && id <= _wake_state->_successful_watermark)
+                return;
+            const auto *frame = FindFrameLocked(id);
+            if (frame == nullptr || !frame->_begun)
+                throw std::invalid_argument("The requested identity has not begun submission");
+            if (IsOwnerThread() && !frame->_sealed)
+                throw std::logic_error("Main cannot wait for its own unsealed frame");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Submission frame wait canceled by Stop");
+            const u64 wake = _wake_state->_wake_epoch;
+            _wake_state->_cv.wait(lock, [&]()
+            { return _wake_state->_wake_epoch != wake || _stop_epoch.load(std::memory_order_acquire) != epoch; });
+        }
+    }
+    void GpuCommandWorker::WaitForFrame()
+    {
+        u64 id = kInvalidRenderingFrameId;
+        u64 legacy_target = 0u;
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (_wake_state->_legacy_wait_target || _wake_state->_legacy_requested > _wake_state->_legacy_retired)
+                legacy_target = _wake_state->_legacy_requested;
+            else
+                id = _wake_state->_last_admitted_id;
+        }
+        if (id != kInvalidRenderingFrameId)
+        {
+            WaitForFrame(id);
+            return;
+        }
+        std::unique_lock lock(_wake_state->_mutex);
+        for (;;)
+        {
+            if (FindOutcomeLocked(_wake_state->_legacy_outcomes, legacy_target))
+                throw std::runtime_error("Legacy frame was canceled or failed");
+            if (_wake_state->_legacy_completed >= legacy_target)
+                return;
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Legacy frame wait canceled by Stop");
+            _wake_state->_cv.wait(lock);
+        }
+    }
+    void GpuCommandWorker::DrainFrames()
+    {
+        std::array<u64, 2u> ids{};
+        u32 count = 0u;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            for (u32 index = 0u; index < _wake_state->_frame_count; ++index)
+            {
+                const auto &frame = _wake_state->_frames[_wake_state->_frame_order[index]];
+                if (!frame._sealed)
+                    throw std::logic_error("Finite drain cannot wait for an unsealed Main producer");
+                ids[count++] = frame._frame_id;
+            }
+        }
+        for (u32 index = 0u; index < count; ++index)
+            WaitForFrame(ids[index]);
+    }
+    void GpuCommandWorker::NotifyLegacyFrame()
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        // Bootstrap/close notifications without a real terminal are wakeups, never phantom lifecycle requests.
+        if (!_wake_state->_is_stop && !_wake_state->_failure && _wake_state->_frame_count == 0u &&
+            ProducerLocked() == nullptr && _wake_state->_legacy._terminal_sequence != 0u)
+        {
+            if (_wake_state->_legacy_requested == _wake_state->_legacy_retired)
+                ++_wake_state->_legacy_requested;
+            _wake_state->_legacy_wait_target = true;
+        }
+        ++_wake_state->_wake_epoch;
+        _wake_state->_cv.notify_all();
+    }
+    bool GpuCommandWorker::PrefixRetiredLocked(u64 through) const
+    {
+        return through <= _last_acknowledged_sequence &&
+               (_wake_state->_ingress_queue.empty() || _wake_state->_ingress_queue.front()._sequence > through);
+    }
+    u64 GpuCommandWorker::CapturePrefixLocked(bool allow_future_suffix) const
+    {
+        u64 through = _wake_state->_next_sequence - 1u;
+        if (const auto *producer = ProducerLocked(); producer != nullptr && producer->_begun && !producer->_sealed &&
+            producer->_terminal_sequence != 0u)
+        {
+            if (through > producer->_terminal_sequence && !allow_future_suffix)
+                throw std::logic_error("Next-frame Prelude cannot be flushed before its predecessor Seal");
+            through = std::min(through, producer->_terminal_sequence - 1u);
+        }
+        return through;
+    }
+    void GpuCommandWorker::PauseThrough(u64 through)
+    {
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        bool async_drain;
+        {
+            std::unique_lock lock(_wake_state->_mutex);
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_is_stop.load(std::memory_order_acquire) || _stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Submission pause canceled by Stop");
+            async_drain = IsRunning();
+            if (async_drain)
+            {
+                _wake_state->_pause_sequence = through;
+                _wake_state->_pause_requested = true;
+                ++_wake_state->_wake_epoch;
+                _wake_state->_cv.notify_all();
+                _wake_state->_cv.wait(lock, [&]()
+                { return _wake_state->_paused || _wake_state->_failure || _stop_epoch.load(std::memory_order_acquire) != epoch; });
+                if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+                    throw std::runtime_error("Submission pause canceled by Stop");
+                if (_wake_state->_failure)
+                    std::rethrow_exception(_wake_state->_failure);
+            }
+        }
+        if (!async_drain)
+        {
+            OwnerPumpGuard owner_guard(_owner_pump_active);
+            Drive(true, through, true, epoch);
+        }
+        _pause_depth = 1u;
+    }
     void GpuCommandWorker::Pause()
     {
         if (!IsOwnerThread() || _owner_pump_active)
-            throw std::logic_error("Submission pause requires the non-reentrant main owner");
+            throw std::logic_error("Submission pause requires the non-reentrant Main owner");
         if (_pause_depth != 0u)
         {
             ++_pause_depth;
             return;
         }
-        bool drain_on_owner = true;
+        u64 through;
         {
-            std::unique_lock lock(_wake_state->_mutex);
-            if (_wake_state->_failure)
-                std::rethrow_exception(_wake_state->_failure);
-            if (_worker_thread != nullptr && _wake_state->_frame_active)
-            {
-                if (_wake_state->_sealed)
-                {
-                    lock.unlock();
-                    WaitForFrame();
-                    lock.lock();
-                }
-                else
-                {
-                    _wake_state->_pause_sequence = _wake_state->_next_sequence - 1u;
-                    if (_wake_state->_terminal_sequence != 0u)
-                    {
-                        if (_wake_state->_pause_sequence > _wake_state->_terminal_sequence)
-                            throw std::logic_error("Next-frame prelude cannot be flushed before its Begin");
-                        _wake_state->_pause_sequence = _wake_state->_terminal_sequence - 1u;
-                    }
-                    _wake_state->_pause_requested = true;
-                    ++_wake_state->_wake_epoch;
-                    _wake_state->_cv.notify_all();
-                    _wake_state->_cv.wait(lock, [&]()
-                    { return _wake_state->_paused || _wake_state->_is_stop || _wake_state->_failure; });
-                    if (_wake_state->_failure)
-                        std::rethrow_exception(_wake_state->_failure);
-                    if (_wake_state->_is_stop)
-                        throw std::runtime_error("Submission pause canceled by Stop");
-                    drain_on_owner = false;
-                }
-            }
+            std::lock_guard lock(_wake_state->_mutex);
+            through = CapturePrefixLocked();
         }
-        if (drain_on_owner)
-            FlushPending();
-        _pause_depth = 1u;
+        PauseThrough(through);
     }
-
     void GpuCommandWorker::Resume() noexcept
     {
         if (_pause_depth == 0u || --_pause_depth != 0u)
@@ -491,11 +907,93 @@ namespace Ailu::Render
         ++_wake_state->_wake_epoch;
         _wake_state->_cv.notify_all();
     }
+    void GpuCommandWorker::SealFrame(u64 id)
+    {
+        if (!IsOwnerThread() || _pause_depth != 0u || _owner_pump_active)
+            throw std::logic_error("Frame Seal requires the unpaused owner");
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        bool owner_terminal;
+        u64 terminal_sequence;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            const auto *frame = ProducerLocked();
+            if (frame == nullptr || frame->_frame_id != id || !frame->_begun || frame->_sealed || frame->_terminal_sequence == 0u)
+                throw std::logic_error("Seal requires its exact begun producer and one terminal");
+            if (_wake_state->_failure)
+                std::rethrow_exception(_wake_state->_failure);
+            if (_is_stop.load(std::memory_order_acquire) || _stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Frame Seal canceled by Stop");
+            owner_terminal = frame->_terminal_requires_owner;
+            terminal_sequence = frame->_terminal_sequence;
+        }
+        bool owner_pause_acquired = false;
+        if (owner_terminal && IsRunning())
+        {
+            PauseThrough(terminal_sequence - 1u);
+            owner_pause_acquired = true;
+        }
+        struct ResumeOwnerTerminal
+        {
+            GpuCommandWorker &_worker;
+            bool _paused;
+            ~ResumeOwnerTerminal()
+            {
+                if (_paused)
+                    _worker.Resume();
+            }
+        } resume_guard{*this, owner_pause_acquired};
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            auto *frame = ProducerLocked();
+            if (frame == nullptr || frame->_frame_id != id || _wake_state->_failure || _is_stop.load(std::memory_order_acquire) ||
+                _stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Producer changed while its owner terminal was preparing");
+            frame->_sealed = true;
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+                frame->_telemetry._frontend_end_ns = RenderingStates::SubmissionClockNs();
+            frame->_waiting_for_seal = false;
+            SetFirstTimestampNs(frame->_seal_ns, SteadyNowNs());
+            _wake_state->_producer_index = ~u32(0);
+            ++_wake_state->_wake_epoch;
+        }
+        _wake_state->_cv.notify_all();
+        if (!IsRunning() || owner_terminal)
+        {
+            OwnerPumpGuard owner_guard(_owner_pump_active);
+            Drive(true, terminal_sequence, true, epoch);
+        }
+        PROFILE_BLOCK_CPU(std::format("Frame_{}_Seal", id));
+    }
+    void GpuCommandWorker::SealFrame()
+    {
+        u64 id = kInvalidRenderingFrameId;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (const auto *frame = ProducerLocked())
+                id = frame->_frame_id;
+        }
+        SealFrame(id);
+    }
+    void GpuCommandWorker::NoteFirstRecordBegin()
+    {
+        SetFirstTimestampNs(_consumer_frame->_first_record_ns, SteadyNowNs());
+    }
+    void GpuCommandWorker::NoteSubmissionDispatched()
+    {
+        auto &frame = *_consumer_frame;
+        PROFILE_BLOCK_CPU(std::format("Frame_{}_SubmitFence_{}", frame._frame_id, _ctx->GetFenceValueCPU()));
+        SetFirstTimestampNs(frame._first_submit_ns, SteadyNowNs());
+        if (frame._seal_ns.load(std::memory_order_acquire) == 0)
+            frame._submit_before_seal_count.fetch_add(1u, std::memory_order_relaxed);
+    }
 
     void GpuCommandWorker::RecordCommandGroup(CommandGroup &group, Ref<RHICommandBuffer> &cmd)
     {
-        PROFILE_BLOCK_CPU(std::format("Frame_{}_RecordGroup_{}", _wake_state->_frame_id, group._params._name))
+        PROFILE_BLOCK_CPU(std::format("Frame_{}_RecordGroup_{}", group._params._frame_id, group._params._name))
         NoteFirstRecordBegin();
+        SubmissionTraceScope record_trace(group._params._frame_id, ESubmissionTracePhase::kWorkerRecord);
+        group._params._frame_ticket = _consumer_frame->_ticket;
+        group._params._is_explicit_frame = !_consumer_frame->_legacy;
         auto begin_time = std::chrono::high_resolution_clock::now();
         _ctx->BeginCommandGroupRecording(cmd.get(), group._params, group._sequence);
         auto &stats = cmd->RecordingContext().RenderingStatesData();
@@ -523,7 +1021,18 @@ namespace Ailu::Render
             {
                 capture_writer->IncrementCommandIndex();
                 capture_writer->ResetSubEventIndex();
-                _ctx->ProcessGpuCommand(task, cmd.get());
+                if (task->GetCmdType() == EGpuCommandType::kPresent || task->GetCmdType() == EGpuCommandType::kEndFrame)
+                {
+                    SubmissionTraceScope terminal_trace(group._params._frame_id, ESubmissionTracePhase::kTerminal);
+                    _ctx->ProcessGpuCommand(task, cmd.get());
+                    if (RenderingStates::IsSubmissionCaptureEnabled())
+                    {
+                        _consumer_frame->_telemetry._terminal_return_ns = RenderingStates::SubmissionClockNs();
+                        _consumer_frame->_telemetry._terminal_kind = task->GetCmdType() == EGpuCommandType::kPresent ? 1u : 2u;
+                    }
+                }
+                else
+                    _ctx->ProcessGpuCommand(task, cmd.get());
             }
             capture_writer->EndEvent(cg_event, FrameDebugger::EFrameEventExecutionResult::kExecuted);
             capture_writer->SetCurrentParentEventId(FrameDebugger::kInvalidFrameEventId);
@@ -532,7 +1041,20 @@ namespace Ailu::Render
 #endif
         {
             for (auto *task : group._cmds)
-                _ctx->ProcessGpuCommand(task, cmd.get());
+            {
+                if (task->GetCmdType() == EGpuCommandType::kPresent || task->GetCmdType() == EGpuCommandType::kEndFrame)
+                {
+                    SubmissionTraceScope terminal_trace(group._params._frame_id, ESubmissionTracePhase::kTerminal);
+                    _ctx->ProcessGpuCommand(task, cmd.get());
+                    if (RenderingStates::IsSubmissionCaptureEnabled())
+                    {
+                        _consumer_frame->_telemetry._terminal_return_ns = RenderingStates::SubmissionClockNs();
+                        _consumer_frame->_telemetry._terminal_kind = task->GetCmdType() == EGpuCommandType::kPresent ? 1u : 2u;
+                    }
+                }
+                else
+                    _ctx->ProcessGpuCommand(task, cmd.get());
+            }
         }
 
         _ctx->EndCommandGroupRecording(cmd.get(), group._params);
@@ -589,37 +1111,293 @@ namespace Ailu::Render
         return group._params._is_end_frame || HasResourceUpload(group);
     }
 
-    void GpuCommandWorker::DrainIngressQueue()
+    GpuCommandWorker::ConsumerGuard::ConsumerGuard(GpuCommandWorker &worker) : _worker(worker)
+    {
+        std::lock_guard lock(_worker._wake_state->_mutex);
+        if (_worker._wake_state->_consumer_busy)
+            throw std::logic_error("The submission consumer is already active");
+        _worker._wake_state->_consumer_busy = true;
+    }
+    GpuCommandWorker::ConsumerGuard::~ConsumerGuard()
+    {
+        _worker._consumer_frame = nullptr;
+        std::lock_guard lock(_worker._wake_state->_mutex);
+        _worker._wake_state->_consumer_frame_id = kInvalidRenderingFrameId;
+        _worker._wake_state->_consumer_busy = false;
+        _worker._wake_state->_legacy_consumer_active = false;
+        ++_worker._wake_state->_wake_epoch;
+        _worker._wake_state->_cv.notify_all();
+    }
+    void GpuCommandWorker::AcknowledgeGroups(SubmissionFrame &frame, u64 through, CreditCounts credits)
+    {
+        std::lock_guard lock(_wake_state->_mutex);
+        const auto retire = [&](CreditCounts &counts)
+        {
+            if (counts._ordinary < credits._ordinary || counts._prelude < credits._prelude || counts._terminal < credits._terminal)
+                throw std::logic_error("Submission group credit was acknowledged twice");
+            counts._ordinary -= credits._ordinary;
+            counts._prelude -= credits._prelude;
+            counts._terminal -= credits._terminal;
+        };
+        retire(_wake_state->_groups);
+        retire(frame._groups);
+        _last_acknowledged_sequence = std::max(_last_acknowledged_sequence, through);
+        ++_wake_state->_wake_epoch;
+        _wake_state->_cv.notify_all();
+    }
+    void GpuCommandWorker::CompleteFrame(SubmissionFrame &frame)
+    {
+        const u64 id = frame._frame_id;
+        const u64 generation = frame._generation;
+        const bool legacy = frame._legacy;
+        Ref<FrameSubmissionCompletion> completion;
+        FrameTicket ticket;
+        u64 terminal;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            completion = frame._completion;
+            ticket = frame._ticket;
+            terminal = frame._terminal_sequence;
+        }
+        if (completion)
+        {
+            const u64 fence = completion->_submitted_fence.load(std::memory_order_acquire);
+            if (fence == 0u || fence == ~u64(0))
+                throw std::logic_error("CPU completion requires the actual terminal submission fence");
+            if (g_pRenderTexturePool != nullptr)
+            {
+                if (ticket.IsValid())
+                    g_pRenderTexturePool->RetireFrameRTs(ticket, fence);
+                g_pRenderTexturePool->RetireStandaloneRTs(completion->_standalone_rts, fence);
+            }
+        }
+        if (ticket.IsValid())
+        {
+            if (!completion || completion->_ticket != ticket)
+                throw std::logic_error("CPU completion has no matching frame ticket");
+            auto *manager = FrameResourceManager::TryGet();
+            if (manager == nullptr)
+                throw std::logic_error("Frame resource owner disappeared before CPU completion");
+            manager->PublishFrameCompletion(ticket, terminal, completion->_submitted_fence.load(std::memory_order_acquire));
+        }
+        if (completion)
+            completion->_cpu_completed.store(true, std::memory_order_release);
+        if (RenderingStates::IsSubmissionCaptureEnabled() && !legacy)
+        {
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                frame._completed_stats._submission = frame._telemetry;
+            }
+            frame._completed_stats._submission._cpu_complete_ns = RenderingStates::SubmissionClockNs();
+            frame._completed_stats._submission._final_fence =
+                completion ? completion->_submitted_fence.load(std::memory_order_acquire) : 0u;
+            RenderingStates::PublishCompletedSubmission(frame._completed_stats);
+        }
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (frame._frame_id != id || frame._generation != generation || !frame._terminal_completed)
+                throw std::logic_error("Consuming frame identity changed before completion publication");
+            if (legacy)
+            {
+                for (auto &group : _wake_state->_ingress_queue)
+                {
+                    if (group._sequence <= terminal || !group._legacy_credit)
+                        continue;
+                    if (group._credit != EGroupCredit::kPrelude)
+                        throw std::logic_error("A legacy terminal has a non-resource suffix");
+                    group._legacy_credit = false;
+                    group._params._frame_id = kInvalidRenderingFrameId;
+                }
+                _wake_state->_legacy_completed = _wake_state->_legacy_requested;
+                _wake_state->_legacy_retired = _wake_state->_legacy_requested;
+            }
+            else
+            {
+                if (HeadLocked() != &frame)
+                    throw std::logic_error("Submission completion reordered the head frame");
+                _wake_state->_successful_watermark = id;
+                for (u32 index = 1u; index < _wake_state->_frame_count; ++index)
+                    _wake_state->_frame_order[index - 1u] = _wake_state->_frame_order[index];
+                --_wake_state->_frame_count;
+            }
+            ResetRecordLocked(frame, legacy);
+            _wake_state->_legacy_consumer_active = false;
+            _wake_state->_consumer_frame_id = kInvalidRenderingFrameId;
+            ++_wake_state->_wake_epoch;
+        }
+        PROFILE_BLOCK_CPU(std::format("Frame_{}_CPUComplete", id));
+        _wake_state->_cv.notify_all();
+        _ctx->NotifyWorkerFrameComplete();
+    }
+    void GpuCommandWorker::DrainIngressQueue(EFrameOutcome outcome)
     {
         std::deque<CommandGroup> drained;
+        std::array<Ref<FrameSubmissionCompletion>, 3u> completions;
+        std::array<FrameTicket, 3u> tickets{};
         {
             std::lock_guard lock(_wake_state->_mutex);
             drained.swap(_wake_state->_ingress_queue);
-            _current_queue_depth.store(0u, std::memory_order_release);
-            _wake_state->_outstanding_groups = 0u;
+            for (u32 index = 0u; index < 2u; ++index)
+            {
+                auto &frame = _wake_state->_frames[index];
+                if (frame._reserved)
+                    AddOutcomeLocked(_wake_state->_outcomes, frame._frame_id, frame._frame_id,
+                                     frame._begun ? outcome : EFrameOutcome::kCanceled);
+                tickets[index] = frame._ticket;
+                completions[index] = std::move(frame._completion);
+                ResetRecordLocked(frame);
+            }
+            tickets[2] = _wake_state->_legacy._ticket;
+            completions[2] = std::move(_wake_state->_legacy._completion);
+            ResetRecordLocked(_wake_state->_legacy, true);
+            if (_wake_state->_legacy_requested > _wake_state->_legacy_retired)
+                AddOutcomeLocked(_wake_state->_legacy_outcomes, _wake_state->_legacy_retired + 1u,
+                                 _wake_state->_legacy_requested, outcome);
+            _wake_state->_legacy_retired = _wake_state->_legacy_requested;
+            _wake_state->_frame_count = 0u;
+            _wake_state->_producer_index = ~u32(0);
+            _wake_state->_groups = {};
             _last_acknowledged_sequence = _wake_state->_next_sequence - 1u;
-            _wake_state->_frame_active = false;
-            _wake_state->_explicit_frame = false;
             _wake_state->_uses_frame_protocol = false;
-            _wake_state->_terminal_sequence = 0u;
-            _wake_state->_waiting_for_seal = false;
             _wake_state->_pause_requested = false;
             _wake_state->_paused = false;
             _wake_state->_is_stop = true;
+            _wake_state->_consumer_frame_id = kInvalidRenderingFrameId;
+            _current_queue_depth.store(0u, std::memory_order_release);
             ++_wake_state->_wake_epoch;
         }
         _wake_state->_cv.notify_all();
         drained.clear();
-        _frame_submission_count = 0u;
-        ResetFrameTelemetryAnchors(false);
+        for (const auto &ticket : tickets)
+        {
+            if (!ticket.IsValid())
+                continue;
+            if (auto *manager = FrameResourceManager::TryGet())
+                manager->FailFrameResources(ticket);
+            if (g_pRenderTexturePool != nullptr)
+                g_pRenderTexturePool->FailFrameRTs(ticket);
+        }
+        for (auto &completion : completions)
+            completion.reset();
+    }
+    void GpuCommandWorker::PublishFailure(std::exception_ptr failure, bool is_sync_mode)
+    {
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (!_wake_state->_failure)
+                _wake_state->_failure = failure;
+            _wake_state->_is_stop = true;
+            ++_wake_state->_wake_epoch;
+        }
+        _is_stop.store(true, std::memory_order_release);
+        _wake_state->_cv.notify_all();
+        DrainIngressQueue(EFrameOutcome::kFailed);
+        _ctx->OnWorkerAbortFrame(!is_sync_mode, "GpuCommandWorker consuming failure");
+    }
+    void GpuCommandWorker::Drive(bool is_sync_mode, u64 through, bool limited, u64 epoch)
+    {
+        ConsumerGuard consumer_guard(*this);
+        try
+        {
+            for (;;)
+            {
+                if (_is_stop.load(std::memory_order_acquire) || _stop_epoch.load(std::memory_order_acquire) != epoch)
+                    throw std::runtime_error("Command prefix flush canceled by Stop");
+                SubmissionFrame *frame = nullptr;
+                bool begin = false;
+                const u64 legacy_id = _ctx->GetFrameCount();
+                {
+                    std::lock_guard lock(_wake_state->_mutex);
+                    if (limited && PrefixRetiredLocked(through))
+                        return;
+                    if (!is_sync_mode && _wake_state->_pause_requested)
+                    {
+                        through = _wake_state->_pause_sequence;
+                        limited = true;
+                        if (PrefixRetiredLocked(through))
+                            return;
+                    }
+                    frame = HeadLocked();
+                    if (frame == nullptr)
+                    {
+                        if (_wake_state->_ingress_queue.empty())
+                            return;
+                        if (!limited && _wake_state->_legacy_requested <= _wake_state->_legacy_retired)
+                            return;
+                        frame = &_wake_state->_legacy;
+                        if (frame->_frame_id == kInvalidRenderingFrameId)
+                        {
+                            frame->_frame_id = legacy_id;
+                            frame->_generation = ++_wake_state->_record_generation;
+                        }
+                        frame->_legacy = true;
+                        frame->_begun = true;
+                        frame->_sealed = true;
+                        if (frame->_terminal_sequence != 0u && _wake_state->_legacy_requested == _wake_state->_legacy_retired)
+                        {
+                            ++_wake_state->_legacy_requested;
+                            _wake_state->_legacy_wait_target = true;
+                        }
+                    }
+                    if (limited && !_wake_state->_ingress_queue.empty() && _wake_state->_ingress_queue.front()._sequence > through)
+                        return;
+                    begin = !frame->_started;
+                    frame->_started = frame->_consuming = true;
+                    _wake_state->_legacy_consumer_active = frame->_legacy;
+                    _wake_state->_consumer_frame_id = frame->_legacy ? kInvalidRenderingFrameId : frame->_frame_id;
+                }
+                if (begin)
+                {
+                    if (RenderingStates::IsSubmissionCaptureEnabled())
+                        frame->_telemetry._worker_begin_ns = RenderingStates::SubmissionClockNs();
+                    _ctx->OnWorkerBeginFrame(is_sync_mode, frame->_frame_id);
+                }
+                bool progressed;
+                {
+                    std::lock_guard pump_lock(_pump_mutex);
+                    _consumer_frame = frame;
+                    try
+                    {
+                        GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
+                        progressed = PumpFrame(*frame, is_sync_mode, limited ? through : 0u, epoch);
+                    }
+                    catch (...)
+                    {
+                        _consumer_frame = nullptr;
+                        throw;
+                    }
+                    _consumer_frame = nullptr;
+                }
+                if (!progressed)
+                    return;
+                bool completed;
+                {
+                    std::lock_guard lock(_wake_state->_mutex);
+                    completed = frame->_terminal_completed;
+                }
+                if (completed)
+                {
+                    // No pump lock, borrowed Registry scope, job or command owner survives into slot completion publication.
+                    CompleteFrame(*frame);
+                    continue;
+                }
+                return;
+            }
+        }
+        catch (...)
+        {
+            if (_stop_epoch.load(std::memory_order_acquire) == epoch)
+                PublishFailure(std::current_exception(), is_sync_mode);
+            throw;
+        }
     }
 
-    bool GpuCommandWorker::PumpFrame(bool is_sync_mode, u64 through_sequence, u64 expected_stop_epoch)
+    bool GpuCommandWorker::PumpFrame(SubmissionFrame &frame, bool is_sync_mode, u64 through_sequence, u64 expected_stop_epoch)
     {
         const u64 stop_epoch = expected_stop_epoch == ~u64(0) ? _stop_epoch.load(std::memory_order_acquire) : expected_stop_epoch;
         const auto check_flush_stop = [&]()
         {
-            if (through_sequence != 0u && _stop_epoch.load(std::memory_order_acquire) != stop_epoch)
+            if (_is_stop.load(std::memory_order_acquire) || _stop_epoch.load(std::memory_order_acquire) != stop_epoch)
                 throw std::runtime_error("Command prefix flush canceled by Stop");
         };
         std::deque<CommandGroup> local_ingress;
@@ -667,6 +1445,9 @@ namespace Ailu::Render
             const u64 first_seq = accumulating_groups.front()->_sequence;
             const u64 last_seq = accumulating_groups.back()->_sequence;
             const u64 batch_cost = accumulating_cost;
+            CreditCounts credits;
+            for (const auto &group : accumulating_groups)
+                AddCredits(credits, GroupCredits(*group));
             auto cmd = _ctx->AcquireWorkerCommandBuffer(accumulating_groups.front()->_params._name);
             const auto queued_at = std::chrono::steady_clock::now();
             auto *record_job = JobSystem::Get().CreateJob(
@@ -703,8 +1484,8 @@ namespace Ailu::Render
                 wake_state->_cv.notify_all();
             });
             WaitHandle wait_handle = JobSystem::Get().Dispatch(record_job);
-            in_flight_batches.emplace_back(first_seq, last_seq, std::move(cmd), std::move(wait_handle), batch_cost);
-            UpdateAtomicMax(_peak_in_flight_batches, static_cast<u32>(in_flight_batches.size()));
+            in_flight_batches.emplace_back(first_seq, last_seq, std::move(cmd), std::move(wait_handle), batch_cost, frame._frame_id, credits);
+            UpdateAtomicMax(frame._peak_in_flight_batches, static_cast<u32>(in_flight_batches.size()));
         };
 
         const auto submit_ready_prefix = [&](size_t ready_count)
@@ -723,11 +1504,18 @@ namespace Ailu::Render
                 raw_cmds.emplace_back(in_flight_batches[index]._command_buffer.get());
             check_flush_stop();
             const u64 previous_fence = _ctx->GetFenceValueCPU();
-            const u64 submitted_fence = _ctx->ExecuteRHICommandBuffers(raw_cmds);
+            u64 submitted_fence;
+            {
+                SubmissionTraceScope submit_trace(frame._frame_id, ESubmissionTracePhase::kWorkerSubmit);
+                submitted_fence = _ctx->ExecuteRHICommandBuffers(raw_cmds);
+            }
             if (submitted_fence > previous_fence)
                 NoteSubmissionDispatched();
             _last_completed_sequence = in_flight_batches[ready_count - 1u]._last_sequence;
-            AcknowledgeGroups(_last_completed_sequence);
+            CreditCounts credits;
+            for (size_t index = 0u; index < ready_count; ++index)
+                AddCredits(credits, in_flight_batches[index]._credits);
+            AcknowledgeGroups(frame, _last_completed_sequence.load(std::memory_order_acquire), credits);
             for (size_t index = 0u; index < ready_count; ++index)
             {
                 _ctx->ReleaseWorkerCommandBuffer(in_flight_batches.front()._command_buffer);
@@ -754,7 +1542,7 @@ namespace Ailu::Render
                 std::lock_guard lock(_wake_state->_mutex);
                 if (!is_sync_mode && _wake_state->_is_stop)
                     return false;
-                terminal_allowed = !_wake_state->_explicit_frame || _wake_state->_sealed;
+                terminal_allowed = frame._sealed;
                 if (!is_sync_mode && _wake_state->_pause_requested && accumulating_groups.empty() && in_flight_batches.empty() &&
                     (local_ingress.empty() || local_ingress.front()._sequence > _wake_state->_pause_sequence) &&
                     (_wake_state->_ingress_queue.empty() || _wake_state->_ingress_queue.front()._sequence > _wake_state->_pause_sequence))
@@ -770,15 +1558,27 @@ namespace Ailu::Render
                     return true;
                 }
                 while (!local_saw_terminal && local_ingress.size() < kMaxGroupsPerBatch && !_wake_state->_ingress_queue.empty() &&
+                       (frame._legacy || _wake_state->_ingress_queue.front()._params._frame_id == frame._frame_id) &&
                        (through_sequence == 0u || _wake_state->_ingress_queue.front()._sequence <= through_sequence) &&
                        (is_sync_mode || !_wake_state->_pause_requested || _wake_state->_ingress_queue.front()._sequence <= _wake_state->_pause_sequence))
                 {
                     local_ingress.emplace_back(std::move(_wake_state->_ingress_queue.front()));
+                    auto &pulled = local_ingress.back();
+                    if (frame._legacy && !pulled._legacy_credit)
+                    {
+                        AddCredits(frame._groups, GroupCredits(pulled));
+                        pulled._legacy_credit = true;
+                    }
+                    auto &group_frame = pulled._params._frame_id;
+                    if (group_frame == kInvalidRenderingFrameId)
+                        group_frame = frame._frame_id;
+                    else if (group_frame != frame._frame_id)
+                        throw std::logic_error("Recording group does not match its consuming frame");
                     if (local_ingress.back()._params._frame_submission_index == 0u)
                     {
-                        if (_frame_submission_count == UINT32_MAX)
+                        if (frame._submission_count == UINT32_MAX)
                             throw std::overflow_error("Frame command-group capture index capacity exceeded");
-                        local_ingress.back()._params._frame_submission_index = static_cast<u32>(++_frame_submission_count);
+                        local_ingress.back()._params._frame_submission_index = static_cast<u32>(++frame._submission_count);
                     }
                     _wake_state->_ingress_queue.pop_front();
                     _current_queue_depth.fetch_sub(1u, std::memory_order_acq_rel);
@@ -790,6 +1590,7 @@ namespace Ailu::Render
                 }
                 observed_epoch = _wake_state->_wake_epoch;
                 ingress_empty_after_pull = local_saw_terminal || _wake_state->_ingress_queue.empty() ||
+                    (!frame._legacy && _wake_state->_ingress_queue.front()._params._frame_id != frame._frame_id) ||
                     (through_sequence != 0u && _wake_state->_ingress_queue.front()._sequence > through_sequence) ||
                     (!is_sync_mode && _wake_state->_pause_requested && _wake_state->_ingress_queue.front()._sequence > _wake_state->_pause_sequence);
             }
@@ -839,11 +1640,14 @@ namespace Ailu::Render
                     RecordCommandGroup(serial_group, cmd);
                     PROFILE_BLOCK_CPU(serial_group._params._name + "_Execute")
                     check_flush_stop();
+                    {
+                    SubmissionTraceScope submit_trace(frame._frame_id, ESubmissionTracePhase::kWorkerSubmit);
                     _ctx->ExecuteRHICommandBuffer(cmd.get());
+                }
                     if (_ctx->GetFenceValueCPU() > previous_fence)
                         NoteSubmissionDispatched();
                     _last_completed_sequence = serial_group._sequence;
-                    AcknowledgeGroups(_last_completed_sequence);
+                    AcknowledgeGroups(frame, serial_group._sequence, GroupCredits(serial_group));
                     _ctx->ReleaseWorkerCommandBuffer(cmd);
                     made_progress = true;
                     continue;
@@ -935,6 +1739,8 @@ namespace Ailu::Render
                 CommandGroup boundary = std::move(local_ingress.front());
                 local_ingress.pop_front();
                 const bool is_end_frame = boundary._params._is_end_frame;
+                if (boundary._params._requires_owner_thread && !IsOwnerThread())
+                    throw std::logic_error("An owner-only terminal escaped its Main compatibility boundary");
 
                 PROFILE_BLOCK_CPU("GpuCommandWorker_PrepareGroup");
                 auto cmd = _ctx->AcquireWorkerCommandBuffer(boundary._params._name);
@@ -952,11 +1758,14 @@ namespace Ailu::Render
                 RecordCommandGroup(boundary, cmd);
                 PROFILE_BLOCK_CPU(boundary._params._name + "_Execute")
                 check_flush_stop();
-                _ctx->ExecuteRHICommandBuffer(cmd.get());
+                {
+                    SubmissionTraceScope submit_trace(frame._frame_id, ESubmissionTracePhase::kWorkerSubmit);
+                    _ctx->ExecuteRHICommandBuffer(cmd.get());
+                }
                 if (_ctx->GetFenceValueCPU() > previous_fence)
                     NoteSubmissionDispatched();
                 _last_completed_sequence = boundary._sequence;
-                AcknowledgeGroups(_last_completed_sequence);
+                AcknowledgeGroups(frame, boundary._sequence, GroupCredits(boundary));
                 _ctx->ReleaseWorkerCommandBuffer(cmd);
                 made_progress = true;
 
@@ -966,7 +1775,7 @@ namespace Ailu::Render
                     EndFrame();
                     {
                         std::lock_guard lock(_wake_state->_mutex);
-                        _wake_state->_terminal_completed = true;
+                        frame._terminal_completed = true;
                     }
                     batch_guard._completed = true;
                     return true;
@@ -981,7 +1790,7 @@ namespace Ailu::Render
                 accumulating_groups.empty() && in_flight_batches.empty())
             {
                 std::lock_guard lock(_wake_state->_mutex);
-                _wake_state->_waiting_for_seal = true;
+                frame._waiting_for_seal = true;
                 if (is_sync_mode)
                     throw std::logic_error("An unsealed terminal cannot be executed by a synchronous prefix drain");
             }
@@ -992,7 +1801,7 @@ namespace Ailu::Render
                 if (!in_flight_batches.empty())
                 {
                     PROFILE_BLOCK_CPU("GpuCommandWorker_WaitRecordJobs");
-                    _head_of_line_wait_count.fetch_add(1u, std::memory_order_relaxed);
+                    frame._head_of_line_wait_count.fetch_add(1u, std::memory_order_relaxed);
                     const auto wait_begin = std::chrono::steady_clock::now();
                     JobSystem::WaitStats wait_stats;
                     while (!in_flight_batches.front()._record_job.IsReady())
@@ -1024,12 +1833,14 @@ namespace Ailu::Render
             {
                 PROFILE_BLOCK_CPU("GpuCommandWorker_WaitForCommand")
                 if (!in_flight_batches.empty() && !in_flight_batches.front()._record_job.IsReady())
-                    _head_of_line_wait_count.fetch_add(1u, std::memory_order_relaxed);
+                    frame._head_of_line_wait_count.fetch_add(1u, std::memory_order_relaxed);
                 std::unique_lock lock(_wake_state->_mutex);
                 const auto can_wake = [&]()
                 {
                     return _wake_state->_is_stop ||
                            (!local_saw_terminal && !_wake_state->_ingress_queue.empty() &&
+                            (frame._legacy || _wake_state->_ingress_queue.front()._params._frame_id == frame._frame_id) &&
+                            (through_sequence == 0u || _wake_state->_ingress_queue.front()._sequence <= through_sequence) &&
                             (!_wake_state->_pause_requested || _wake_state->_ingress_queue.front()._sequence <= _wake_state->_pause_sequence)) ||
                            _wake_state->_wake_epoch != observed_epoch;
                 };
@@ -1042,120 +1853,6 @@ namespace Ailu::Render
                 }
             }
         }
-    }
-
-    void GpuCommandWorker::RunAsync()
-    {
-        SetThreadName("RenderThread");
-        try
-        {
-            while (!_is_stop.load(std::memory_order_acquire))
-            {
-                if (_ctx->IsWorkerExitRequested())
-                {
-                    _is_stop.store(true, std::memory_order_release);
-                    break;
-                }
-                PROFILE_BLOCK_CPU("GpuCommandWorker_FrameLoop")
-                {
-                    PROFILE_BLOCK_CPU("GpuCommandWorker_WaitForMain");
-                    _ctx->WaitForWorkerFrameStart();
-                    if (_ctx->IsWorkerExitRequested())
-                    {
-                        _is_stop.store(true, std::memory_order_release);
-                        break;
-                    }
-                }
-                // Stop wakes WaitForMain only to join the worker, not to begin another resource-sync/frame.
-                if (_is_stop.load(std::memory_order_acquire))
-                    break;
-                {
-                    std::lock_guard lock(_wake_state->_mutex);
-                    if (!_wake_state->_frame_active)
-                    {
-                        // Direct context users retain the old terminal/notification lifecycle.
-                        ++_wake_state->_frame_generation;
-                        _wake_state->_frame_id = _ctx->GetFrameCount();
-                        _wake_state->_frame_active = true;
-                        _wake_state->_sealed = true;
-                        _wake_state->_terminal_completed = false;
-                    }
-                }
-                _ctx->OnWorkerBeginFrame(false);
-                bool completed = false;
-                while (!_is_stop.load(std::memory_order_acquire))
-                {
-                    if (_defer_until_seal)
-                    {
-                        std::unique_lock lock(_wake_state->_mutex);
-                        if (_wake_state->_explicit_frame && !_wake_state->_sealed && !_wake_state->_pause_requested && !_wake_state->_is_stop)
-                        {
-                            PROFILE_BLOCK_CPU("GpuCommandWorker_DiagnosticWaitForSeal");
-                            _wake_state->_waiting_for_seal = true;
-                            _wake_state->_cv.notify_all();
-                            _wake_state->_cv.wait(lock, [&]()
-                            { return _wake_state->_sealed || _wake_state->_pause_requested || _wake_state->_is_stop; });
-                            _wake_state->_waiting_for_seal = false;
-                        }
-                        if (_wake_state->_is_stop)
-                            break;
-                    }
-                    {
-                        std::lock_guard pump_lock(_pump_mutex);
-                        GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
-                        PROFILE_BLOCK_CPU("GpuCommandWorker_RunAsync")
-                        if (!PumpFrame(false))
-                            break;
-                    }
-                    std::unique_lock lock(_wake_state->_mutex);
-                    if (_wake_state->_terminal_completed)
-                    {
-                        completed = true;
-                        break;
-                    }
-                    if (_wake_state->_pause_requested)
-                    {
-                        _wake_state->_paused = true;
-                        _wake_state->_cv.notify_all();
-                        _wake_state->_cv.wait(lock, [&]() { return !_wake_state->_pause_requested || _wake_state->_is_stop; });
-                        _wake_state->_paused = false;
-                    }
-                }
-                if (!completed)
-                    break;
-                // All raw borrowers and the CPU pump have retired before waking the next frontend frame.
-                CompleteFrame();
-                _ctx->NotifyWorkerFrameComplete();
-            }
-        }
-        catch (const std::exception &error)
-        {
-            LOG_ERROR("GPU command recording/submission failed: {}", error.what());
-            {
-                std::lock_guard lock(_wake_state->_mutex);
-                _wake_state->_is_stop = true;
-                _wake_state->_failure = std::current_exception();
-                ++_wake_state->_wake_epoch;
-            }
-            _wake_state->_cv.notify_all();
-            _is_stop.store(true, std::memory_order_release);
-            _ctx->OnWorkerAbortFrame(true, error.what());
-        }
-        catch (...)
-        {
-            LOG_ERROR("GPU command recording/submission failed with an unknown exception");
-            {
-                std::lock_guard lock(_wake_state->_mutex);
-                _wake_state->_is_stop = true;
-                _wake_state->_failure = std::current_exception();
-                ++_wake_state->_wake_epoch;
-            }
-            _wake_state->_cv.notify_all();
-            _is_stop.store(true, std::memory_order_release);
-            _ctx->OnWorkerAbortFrame(true, "GpuCommandWorker::RunAsync unknown exception");
-        }
-        LOG_MODULE_DEBUG(ELogModule::kRHI, "GpuCommandWorker::RunAsync: Release un-executed commands");
-        DrainIngressQueue();
     }
 
     void GpuCommandWorker::ProcessPendingShaderUpdates()
@@ -1216,173 +1913,224 @@ namespace Ailu::Render
 
     void GpuCommandWorker::EndFrame()
     {
-        _frame_submission_count = 0u;
-        _ctx->OnWorkerEndFrame(!_ctx->IsWorkerMultiThreadRendering());
+        auto &frame = *_consumer_frame;
+        _ctx->OnWorkerEndFrame(IsOwnerThread());
+        const i64 now_ns = SteadyNowNs();
+        const i64 enqueue_ns = frame._first_enqueue_ns.load(std::memory_order_acquire);
+        auto &render_stats = RenderingStates::RenderData();
+        render_stats._first_record_begin_ms = ElapsedMs(enqueue_ns, frame._first_record_ns.load(std::memory_order_acquire));
+        render_stats._first_submit_ms = ElapsedMs(enqueue_ns, frame._first_submit_ns.load(std::memory_order_acquire));
+        render_stats._seal_ms = ElapsedMs(enqueue_ns, frame._seal_ns.load(std::memory_order_acquire));
+        render_stats._end_frame_ms = ElapsedMs(enqueue_ns, now_ns);
+        render_stats._submit_before_seal_count = frame._submit_before_seal_count.load(std::memory_order_relaxed);
+        render_stats._peak_ingress_queue_depth = frame._peak_queue_depth.load(std::memory_order_relaxed);
+        render_stats._peak_outstanding_groups = frame._peak_outstanding_groups.load(std::memory_order_relaxed);
+        render_stats._peak_in_flight_batches = frame._peak_in_flight_batches.load(std::memory_order_relaxed);
+        render_stats._head_of_line_wait_count = frame._head_of_line_wait_count.load(std::memory_order_relaxed);
         {
-            const i64 now_ns = SteadyNowNs();
-            const i64 enqueue_ns = _frame_first_enqueue_ns.load(std::memory_order_acquire);
-            const i64 record_ns = _frame_first_record_ns.load(std::memory_order_acquire);
-            const i64 submit_ns = _frame_first_submit_ns.load(std::memory_order_acquire);
-            const i64 seal_ns = _frame_seal_ns.load(std::memory_order_acquire);
-            auto &render_stats = RenderingStates::RenderData();
-            render_stats._first_record_begin_ms = ElapsedMs(enqueue_ns, record_ns);
-            render_stats._first_submit_ms = ElapsedMs(enqueue_ns, submit_ns);
-            render_stats._seal_ms = ElapsedMs(enqueue_ns, seal_ns);
-            render_stats._end_frame_ms = ElapsedMs(enqueue_ns, now_ns);
-            render_stats._submit_before_seal_count = _submit_before_seal_count.load(std::memory_order_relaxed);
-            render_stats._peak_ingress_queue_depth = _peak_ingress_queue_depth.load(std::memory_order_relaxed);
-            render_stats._peak_outstanding_groups = _peak_outstanding_groups.load(std::memory_order_relaxed);
-            render_stats._peak_in_flight_batches = _peak_in_flight_batches.load(std::memory_order_relaxed);
-            render_stats._head_of_line_wait_count = _head_of_line_wait_count.load(std::memory_order_relaxed);
-            // Next-frame producers may already be enqueuing. Reset frame anchors only at the next admitted Begin.
-            if (!HasExplicitFrame())
-                ResetFrameTelemetryAnchors(_current_queue_depth.load(std::memory_order_acquire) > 0u);
+            std::lock_guard lock(_wake_state->_mutex);
+            if (RenderingStates::IsSubmissionCaptureEnabled())
+            {
+                frame._completed_stats = render_stats;
+                frame._completed_stats._submission = frame._telemetry;
+            }
         }
         RenderingStates::Reset();
 #if AILU_ENABLE_FRAME_DEBUGGER
         FrameDebugger::FrameCaptureService::FinalizeFrame();
 #endif
     }
-
-    void GpuCommandWorker::Start()
+    void GpuCommandWorker::RunAsync()
     {
-        if (_worker_thread != nullptr)
-            return;
+        const u64 run_epoch = _stop_epoch.load(std::memory_order_acquire);
+        const auto fail_unexpected = [&]()
+        {
+            bool failed;
+            {
+                std::lock_guard lock(_wake_state->_mutex);
+                failed = _wake_state->_failure != nullptr;
+            }
+            if (!failed && _stop_epoch.load(std::memory_order_acquire) == run_epoch)
+                PublishFailure(std::current_exception(), false);
+        };
+        try
+        {
+            for (;;)
+            {
+                u64 epoch;
+                bool pause;
+                u64 through;
+                {
+                    std::unique_lock lock(_wake_state->_mutex);
+                    _wake_state->_cv.wait(lock, [&]()
+                    {
+                        if (_wake_state->_is_stop || _wake_state->_failure || _wake_state->_pause_requested)
+                            return true;
+                        auto *head = HeadLocked();
+                        if (head != nullptr)
+                        {
+                            if (_defer_until_seal && !head->_sealed)
+                            {
+                                head->_waiting_for_seal = true;
+                                return false;
+                            }
+                            return true;
+                        }
+                        return _wake_state->_legacy_requested > _wake_state->_legacy_retired;
+                    });
+                    if (_wake_state->_is_stop || _wake_state->_failure)
+                        break;
+                    epoch = _stop_epoch.load(std::memory_order_acquire);
+                    pause = _wake_state->_pause_requested;
+                    through = _wake_state->_pause_sequence;
+                }
+                // Application Exit is deliberately not a cancellation predicate: Finalize drains healthy sealed records first.
+                Drive(false, through, pause, epoch);
+                {
+                    std::unique_lock lock(_wake_state->_mutex);
+                    if (_wake_state->_is_stop || _wake_state->_failure)
+                        break;
+                    if (_wake_state->_pause_requested)
+                    {
+                        if (!PrefixRetiredLocked(_wake_state->_pause_sequence))
+                            throw std::logic_error("Submission pause did not retire its exact CPU prefix");
+                        _wake_state->_paused = true;
+                        ++_wake_state->_wake_epoch;
+                        _wake_state->_cv.notify_all();
+                        _wake_state->_cv.wait(lock, [&]()
+                        { return !_wake_state->_pause_requested || _wake_state->_is_stop || _wake_state->_failure; });
+                        _wake_state->_paused = false;
+                    }
+                }
+            }
+        }
+        catch (const std::exception &error)
+        {
+            fail_unexpected();
+            LOG_ERROR("GpuCommandWorker stopped: {}", error.what());
+        }
+        catch (...)
+        {
+            fail_unexpected();
+            LOG_ERROR("GpuCommandWorker stopped by an unknown failure");
+        }
+        bool failed;
         {
             std::lock_guard lock(_wake_state->_mutex);
+            failed = _wake_state->_failure != nullptr;
+        }
+        DrainIngressQueue(failed ? EFrameOutcome::kFailed : EFrameOutcome::kCanceled);
+    }
+    void GpuCommandWorker::Start()
+    {
+        if (!IsOwnerThread() || _owner_pump_active || _pause_depth != 0u)
+            throw std::logic_error("Worker Start requires the unpaused Main owner");
+        if (IsRunning())
+            return;
+        std::exception_ptr old_failure;
+        {
+            std::lock_guard lock(_wake_state->_mutex);
+            if (_wake_state->_consumer_busy)
+                throw std::logic_error("Cannot Start while an owner consumer is active");
+            std::swap(old_failure, _wake_state->_failure);
             _wake_state->_is_stop = false;
-            _wake_state->_failure = nullptr;
             _wake_state->_pause_requested = false;
             _wake_state->_paused = false;
             ++_wake_state->_wake_epoch;
         }
         _is_stop.store(false, std::memory_order_release);
-        _worker_thread = AL_NEW_TAG(EMemoryTag::kJobSystem, std::thread, &GpuCommandWorker::RunAsync, this);
+        _async_running.store(true, std::memory_order_release);
+        try
+        {
+            _worker_thread = AL_NEW_TAG(EMemoryTag::kJobSystem, std::thread, &GpuCommandWorker::RunAsync, this);
+        }
+        catch (...)
+        {
+            _async_running.store(false, std::memory_order_release);
+            throw;
+        }
     }
-
     void GpuCommandWorker::Stop()
     {
-        if (std::this_thread::get_id() == _owner_thread && _owner_pump_active)
-            throw std::logic_error("Cannot stop a command worker from inside its synchronous pump");
-        if (IsOwnerThread() && _worker_thread != nullptr && HasExplicitFrame() && IsFrameSealed() &&
-            !_is_stop.load(std::memory_order_acquire))
-            WaitForFrame();
+        if (IsOwnerThread() && _owner_pump_active)
+            throw std::logic_error("Cannot Stop a command worker from inside its synchronous pump");
         _stop_epoch.fetch_add(1u, std::memory_order_acq_rel);
         _is_stop.store(true, std::memory_order_release);
-        if (_worker_thread != nullptr)
         {
-            {
-                std::lock_guard lock(_wake_state->_mutex);
-                _wake_state->_is_stop = true;
-                ++_wake_state->_wake_epoch;
-            }
-            _ctx->NotifyWorkerWake();
-            _wake_state->_cv.notify_all();
+            std::lock_guard lock(_wake_state->_mutex);
+            _wake_state->_is_stop = true;
+            ++_wake_state->_wake_epoch;
+        }
+        _wake_state->_cv.notify_all();
+        _ctx->NotifyWorkerWake();
+        if (IsRunning())
+        {
             if (_worker_thread->joinable())
                 _worker_thread->join();
             AL_DELETE(_worker_thread);
             _worker_thread = nullptr;
-            LOG_INFO("Exit RenderThread")
+            _async_running.store(false, std::memory_order_release);
+            LOG_INFO("Exit RenderThread");
         }
-        else
+        {
+            std::unique_lock lock(_wake_state->_mutex);
+            _wake_state->_cv.wait(lock, [&]() { return !_wake_state->_consumer_busy; });
+        }
+        // Finalization also runs outside the pump mutex; consumer_busy covers it until every borrower is gone.
+        {
+            std::lock_guard pump_lock(_pump_mutex);
+            DrainIngressQueue();
+            _ctx->OnWorkerAbortFrame(false, "GpuCommandWorker::Stop");
+        }
+        std::exception_ptr old_failure;
         {
             std::lock_guard lock(_wake_state->_mutex);
-            _wake_state->_is_stop = true;
+            std::swap(old_failure, _wake_state->_failure);
+            _wake_state->_frame_capacity = 1u;
         }
-        // The command pool and descriptor manager are still alive here, including in single-thread mode.
-        std::lock_guard pump_lock(_pump_mutex);
-        DrainIngressQueue();
-        _ctx->OnWorkerAbortFrame(false, "GpuCommandWorker::Stop");
-        {
-            std::lock_guard lock(_wake_state->_mutex);
-            // Explicit stop acknowledges the old failure; its generation remains incomplete for existing waiters.
-            _wake_state->_failure = nullptr;
-        }
-        // Join/drain has finished. The surviving context can now accept synchronous or next-frame prelude producers.
         _is_stop.store(false, std::memory_order_release);
     }
-
     void GpuCommandWorker::FlushPending()
     {
-        if (std::this_thread::get_id() != _owner_thread)
-            throw std::logic_error("Synchronous command prefix drain requires the worker's constructing thread");
-        // Pause already drained its fixed prefix. Commands admitted inside that scope remain deferred until Resume.
+        if (!IsOwnerThread() || _owner_pump_active)
+            throw std::logic_error("Command prefix drain requires the non-reentrant Main owner");
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        if (_is_stop.load(std::memory_order_acquire))
+            throw std::runtime_error("Command prefix drain cannot enter during Stop");
         if (_pause_depth != 0u)
             return;
-        if (_pause_depth == 0u && _worker_thread != nullptr && IsFrameOpen())
+        if (IsRunning())
         {
             Pause();
             Resume();
+            if (_stop_epoch.load(std::memory_order_acquire) != epoch)
+                throw std::runtime_error("Command prefix drain canceled by Stop");
             return;
         }
         OwnerPumpGuard owner_guard(_owner_pump_active);
-        const u64 stop_epoch = _stop_epoch.load(std::memory_order_acquire);
-        std::lock_guard pump_lock(_pump_mutex);
-        u64 through_sequence = 0u;
+        u64 through;
         {
             std::lock_guard lock(_wake_state->_mutex);
-            through_sequence = _wake_state->_next_sequence - 1u;
-            if (_wake_state->_explicit_frame && !_wake_state->_sealed && _wake_state->_terminal_sequence != 0u)
-            {
-                if (through_sequence > _wake_state->_terminal_sequence)
-                    throw std::logic_error("Next-frame prelude cannot be flushed before its Begin");
-                through_sequence = std::min(through_sequence, _wake_state->_terminal_sequence - 1u);
-            }
+            through = CapturePrefixLocked();
         }
-        if (through_sequence <= _last_completed_sequence)
-            return;
-        if (!HasExplicitFrame())
-            _ctx->OnWorkerBeginFrame(true);
-        GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
-        try
-        {
-            if (!PumpFrame(true, through_sequence, stop_epoch) || _last_completed_sequence < through_sequence)
-                throw std::runtime_error("Command prefix drain did not reach the requested sequence");
-        }
-        catch (...)
-        {
-            DrainIngressQueue();
-            _ctx->OnWorkerAbortFrame(false, "GpuCommandWorker::FlushPending");
-            RenderingStates::DiscardFrontendData();
-            throw;
-        }
+        Drive(true, through, true, epoch);
     }
-
     void GpuCommandWorker::RunSync()
     {
-        PROFILE_BLOCK_CPU("GpuCommandWorker::RunSync")
-        if (std::this_thread::get_id() != _owner_thread)
-            throw std::logic_error("Synchronous frame recording requires the worker's constructing thread");
+        if (!IsOwnerThread() || (IsRunning() && _pause_depth == 0u))
+            throw std::logic_error("Synchronous recording requires the exclusive Main consumer");
+        const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
+        if (_is_stop.load(std::memory_order_acquire))
+            throw std::runtime_error("Synchronous recording cannot enter during Stop");
         OwnerPumpGuard owner_guard(_owner_pump_active);
-        std::lock_guard pump_lock(_pump_mutex);
+        u64 through;
         {
             std::lock_guard lock(_wake_state->_mutex);
-            if (!_wake_state->_explicit_frame)
-            {
-                ++_wake_state->_frame_generation;
-                _wake_state->_frame_id = _ctx->GetFrameCount();
-                _wake_state->_frame_active = true;
-                _wake_state->_sealed = true;
-                _wake_state->_terminal_completed = false;
-            }
+            const auto *head = HeadLocked();
+            if (head != nullptr && !head->_sealed)
+                throw std::logic_error("RunSync cannot execute an unsealed frame terminal");
+            through = CapturePrefixLocked();
         }
-        if (!HasExplicitFrame())
-            _ctx->OnWorkerBeginFrame(true);
-        try
-        {
-            {
-                GpuResourceRegistry::ReadScope readers(GpuResourceRegistry::Get());
-                (void) PumpFrame(true);
-            }
-            if (_wake_state->_terminal_completed)
-                CompleteFrame();
-        }
-        catch (...)
-        {
-            DrainIngressQueue();
-            _ctx->OnWorkerAbortFrame(false, "GpuCommandWorker::RunSync");
-            RenderingStates::DiscardFrontendData();
-            throw;
-        }
+        Drive(true, through, true, epoch);
     }
 } // namespace Ailu::Render

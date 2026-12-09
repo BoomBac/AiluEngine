@@ -7,6 +7,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "RHI/Types/Sampler.h"
+#include "Render/RenderingData.h"
 #include <functional>
 
 namespace Ailu::RHI { class RHIDevice; class RHIQueue; class RHISwapchain; }
@@ -29,8 +30,20 @@ namespace Ailu
         class GraphicsServices;
         struct SamplerDesc;
         struct GfxCommand;
+        struct ImGuiFramePayload;
         struct SubmitParams;
+        struct SubmissionProtocolSnapshot;
         struct UploadParams;
+        enum class ESubmissionSerializationReason : u8 { kNone, kSingleThread, kFrameDebugger, kBackendCapture };
+        struct SubmissionModeState
+        {
+            u32 _requested_capacity = 1u;
+            u32 _effective_capacity = 1u;
+            ESubmissionSerializationReason _serialization_reason = ESubmissionSerializationReason::kNone;
+            u64 _transition_count = 0u;
+            u64 _drain_ns = 0u; // Cumulative CPU transition drain time; no GPU-idle wait is implied.
+            u64 _special_drain_count = 0u, _special_drain_ns = 0u; // Diagnostic finite drains and pause acquisition waits.
+        };
         class AILU_API GraphicsContext
         {
             friend class GpuCommandWorker;
@@ -64,6 +77,8 @@ namespace Ailu
             virtual void UnRegisterWindow(Window* window) = 0;
             virtual u64 GetFenceValueGPU() = 0;
             virtual u64 GetFenceValueCPU() const = 0;
+            virtual void SetSubmissionGpuTimingEnabled(bool enabled);
+            virtual void CollectSubmissionGpuTimings(bool wait_for_pending = false);
             /// @brief 提交命令，帧结束时执行或者渲染线程异步执行
             /// @param cmd
             virtual void ExecuteCommandBuffer(Ref<CommandBuffer> &cmd);
@@ -94,9 +109,34 @@ namespace Ailu
             void SubmitShaderUpdate(Object *obj);
             // Owner-thread ordered CPU drain; preserves the open frame and does not wait for GPU idle.
             void FlushPendingCommands();
+            // Main owner reserves the identity before setup; Begin retains the existing streaming admission boundary.
+            u64 ReserveSubmissionFrame();
+            void CancelSubmissionFrameReservation(u64 frame_id) noexcept;
+            void SetSubmissionFrameCapacity(u32 capacity);
+            u32 SubmissionFrameCapacity() const;
+            u32 RequestedSubmissionFrameCapacity() const;
+            SubmissionModeState CaptureSubmissionModeState() const;
+            SubmissionProtocolSnapshot CaptureSubmissionProtocolSnapshot() const;
+            void BindSubmissionFrameResource(FrameResource *frame_resource);
+            bool IsFrontendOwnerThread() const;
+            bool HasProducingFrame() const;
+            u64 GetProducingFrameId() const;
+            const RenderFrameContext &GetProducingFrameContext() const;
+            u64 LastSubmissionFrameId() const;
             void BeginSubmissionFrame(u64 frame_id);
             void SealSubmissionFrame();
+            void WaitForSubmissionFrame(u64 frame_id);
+            void DrainSubmissionFrames(u32 diagnostic_reason = 4u);
+            bool HasOutstandingSubmissionFrames() const;
+            bool IsSubmissionFrameAdmitted(u64 frame_id) const;
+            bool IsSubmissionFrameSealed(u64 frame_id) const;
+            void NotifyLegacyWorkerFrame();
+            // Compatibility only: captures the last admitted ID or pending legacy lifecycle at call entry.
             void WaitForSubmissionFrame();
+            // Destructive Main mutations reject open frontend frames; sealed consumers drain on CPU only.
+            bool TryWaitForDestructiveRenderBoundary(const char *reason);
+            void CollectDeferredGpuResources();
+            // Compatibility queries for old diagnostics; normal callers use producer/outstanding/exact-ID semantics.
             bool IsSubmissionFrameOpen() const;
             bool HasSubmissionFrameProtocol() const;
             bool IsSubmissionFrameSealed() const;
@@ -104,14 +144,14 @@ namespace Ailu
             class AILU_API ScopedSubmissionPause
             {
             public:
-                explicit ScopedSubmissionPause(GraphicsContext &context);
+                explicit ScopedSubmissionPause(GraphicsContext &context, u32 diagnostic_reason = 6u);
                 ~ScopedSubmissionPause();
                 ScopedSubmissionPause(const ScopedSubmissionPause &) = delete;
                 ScopedSubmissionPause &operator=(const ScopedSubmissionPause &) = delete;
             private:
                 GraphicsContext &_context;
             };
-            [[nodiscard]] ScopedSubmissionPause PauseSubmission() { return ScopedSubmissionPause(*this); }
+            [[nodiscard]] ScopedSubmissionPause PauseSubmission(u32 diagnostic_reason = 6u) { return ScopedSubmissionPause(*this, diagnostic_reason); }
             void ProcessPendingShaderUpdates();
 
             virtual void TakePixCapture(bool open_ui = true) = 0;
@@ -152,6 +192,9 @@ namespace Ailu
             void ShutdownCommandWorker();
             u64 SubmitWorkerCommands(Vector<GfxCommand *> &&cmds, SubmitParams &&params);
             void RunWorkerSyncIfSingleThread();
+            void ApplyRequestedSubmissionCapacity();
+            virtual bool RequiresSerializedSubmission() const { return false; }
+            virtual void NotifySubmissionSerializationReady() {}
 
             virtual Ref<RHICommandBuffer> AcquireWorkerCommandBuffer(const String &name);
             virtual void ReleaseWorkerCommandBuffer(Ref<RHICommandBuffer> &cmd);
@@ -169,13 +212,22 @@ namespace Ailu
             virtual bool IsWorkerGraphicsJobsEnabled() const;
             virtual bool IsWorkerMultiThreadRendering() const;
             virtual bool IsWorkerExitRequested() const;
-            virtual void WaitForWorkerFrameStart();
             virtual void NotifyWorkerWake();
             virtual void NotifyWorkerFrameComplete();
-            virtual void OnWorkerBeginFrame(bool is_sync_mode);
+            virtual void OnWorkerBeginFrame(bool is_sync_mode, u64 frame_id);
             virtual void OnWorkerEndFrame(bool is_sync_mode);
             virtual void OnWorkerAbortFrame(bool is_async_error, const char *reason);
 
+            u32 _requested_submission_frame_capacity = 1u;
+            ESubmissionSerializationReason _submission_serialization_reason = ESubmissionSerializationReason::kNone;
+            u64 _submission_capacity_transition_count = 0u;
+            u64 _submission_capacity_drain_ns = 0u;
+            u64 _submission_special_drain_count = 0u, _submission_special_drain_ns = 0u;
+            u32 _gpu_maintenance_tick = 0u;
+            u64 _next_submission_frame_id = 0u;
+            u64 _last_submission_frame_id = ~u64(0);
+            RenderFrameContext _producing_frame{};
+            bool _has_producing_frame = false;
             Scope<GpuCommandWorker> _cmd_worker;
         };
         extern AILU_API GraphicsContext *g_pGfxContext;

@@ -23,8 +23,8 @@ namespace Ailu::Render
 
         RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,
                              const Camera &camera, const AutoExposureSettings &settings);
-        RenderTexture *GetPreExposureTexture(const Camera &camera, u64 view_id) const;
-        RenderTexture *GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const;
+        RenderTexture *GetPreExposureTexture(const Camera &camera, u64 view_id, u64 frame_index) const;
+        RenderTexture *GetPreviousPreExposureTexture(const Camera &camera, u64 view_id, u64 frame_index) const;
 
     private:
         struct CameraExposureState

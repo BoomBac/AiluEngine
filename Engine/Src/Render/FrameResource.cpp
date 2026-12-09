@@ -1,3 +1,4 @@
+#include "Render/RenderingStates.h"
 //
 // Created by 22292 on 2024/11/7.
 //
@@ -6,16 +7,30 @@
 #include "Inc/Render/GraphicsContext.h"
 #include "Inc/Render/FrameAllocator.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
+#include "Framework/Common/Profiler.h"
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
 #include "Render/CommandBuffer.h"
 #include "RHI/DX12/UploadBuffer.h"
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
 namespace Ailu::Render
 {
 #pragma region FrameResource
+    FrameResource *FrameResource::s_active = nullptr;
+
+    FrameResource *FrameResource::Active()
+    {
+        return s_active;
+    }
+
+    void FrameResource::SetActive(FrameResource *frame_resource)
+    {
+        s_active = frame_resource;
+    }
+
     FrameResource::FrameResource() : Object("FrameResource")
     {
         BufferDesc desc;
@@ -34,6 +49,8 @@ namespace Ailu::Render
     }
     FrameResource::~FrameResource()
     {
+        if (s_active == this)
+            s_active = nullptr;
     }
     GPUBuffer *FrameResource::GetAreaLightBuffer(u64 scene_hash, u64 view_hash, u32 count)
     {
@@ -237,95 +254,352 @@ namespace Ailu::Render
     {
         return *g_frame_resource_manager;
     }
+    FrameResourceManager *FrameResourceManager::TryGet()
+    {
+        return g_frame_resource_manager;
+    }
+    namespace
+    {
+        bool IsSlotGpuComplete(const FrameSlotState &state, u64 completed_fence)
+        {
+            return state._occupied && state._cpu_complete && !state._failed && state._submitted_fence != 0u &&
+                   state._submitted_fence != ~u64(0) && completed_fence != ~u64(0) && completed_fence >= state._submitted_fence;
+        }
+    }
+
     FrameResourceManager::FrameResourceManager()
     {
-        for (u32 i = 0; i < kFrameResourceSlotCount; ++i)
+        for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
+            _frame_allocators[slot] = MakeScope<FrameAllocator>();
+    }
+
+    FrameResourceManager::~FrameResourceManager() = default;
+
+    void FrameResourceManager::RequireFrontendOwner() const
+    {
+        if (std::this_thread::get_id() != _frontend_owner)
+            throw std::logic_error("Active frame resources require their frontend owner or an explicit frame ticket");
+    }
+
+    FrameTicket FrameResourceManager::GetActiveFrameTicket() const
+    {
+        std::lock_guard lock(_slot_mutex);
+        return _has_active_slot ? _slot_states[_active_slot]._ticket : FrameTicket{};
+    }
+
+    FrameTicket FrameResourceManager::TryCaptureActiveProducingTicket() const
+    {
+        std::lock_guard lock(_slot_mutex);
+        if (!_has_active_slot)
+            return {};
+        const auto &state = _slot_states[_active_slot];
+        return state._occupied && !state._sealed && !state._failed && !state._cpu_complete ? state._ticket : FrameTicket{};
+    }
+
+    FrameSlotState FrameResourceManager::CaptureSlotState(const FrameTicket &ticket) const
+    {
+        FrameSlotState snapshot;
         {
-            _frame_allocators[i] = MakeScope<FrameAllocator>();
-            _frame_slot_fence_values[i] = 0u;
+            std::lock_guard lock(_slot_mutex);
+            if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount || _slot_states[ticket._slot_index]._ticket != ticket)
+                throw std::logic_error("Frame slot snapshot requires the matching occupied generation");
+            snapshot = _slot_states[ticket._slot_index];
         }
+        const u64 completed_fence = g_pGfxContext != nullptr ? g_pGfxContext->GetFenceValueGPU() : 0u;
+        snapshot._gpu_complete = IsSlotGpuComplete(snapshot, completed_fence);
+        return snapshot;
     }
-    FrameResourceManager::~FrameResourceManager()
+
+    FrameTicket FrameResourceManager::RequireProducingTicket() const
     {
+        RequireFrontendOwner();
+        const auto ticket = GetActiveFrameTicket();
+        if (!IsFrameUploadPhaseOpen(ticket))
+            throw std::logic_error("Frame allocation requires an open producing slot");
+        return ticket;
     }
-    void FrameResourceManager::NewFrame()
+
+    FrameAllocator *FrameResourceManager::GetActiveFrameAllocator() const
     {
+        RequireFrontendOwner();
+        return _active_allocator;
+    }
+
+    u32 FrameResourceManager::GetActiveFrameSlot() const
+    {
+        RequireFrontendOwner();
+        return _active_slot;
+    }
+
+    u64 FrameResourceManager::GetActiveFrameId() const
+    {
+        RequireFrontendOwner();
+        return _active_frame_id;
+    }
+
+    u32 FrameResourceManager::GetPreviousFrameSlot() const
+    {
+        RequireFrontendOwner();
+        return _prev_slot;
+    }
+
+    void FrameResourceManager::NewFrame(u64 frame_id)
+    {
+        RequireFrontendOwner();
+        if (frame_id == ~u64(0) || (_has_active_slot && frame_id <= _active_frame_id))
+            throw std::invalid_argument("Frame allocation identities must be valid and strictly increasing");
+        if (_acquiring_slot)
+            throw std::logic_error("Frame slot acquisition cannot be reentered");
+        _acquiring_slot = true;
+        _slot_cpu_wait_ns = _slot_gpu_wait_ns = 0u;
+        const bool capture = RenderingStates::IsSubmissionCaptureEnabled();
+        struct AcquisitionGuard
+        {
+            bool &_active;
+            ~AcquisitionGuard() { _active = false; }
+        } acquisition_guard{_acquiring_slot};
         CloseFrontendUploadPhase();
+        const u32 target_slot = _has_active_slot ? (_active_slot + 1u) % kFrameResourceSlotCount : 0u;
+        FrameSlotState previous;
+        {
+            std::unique_lock lock(_slot_mutex);
+            previous = _slot_states[target_slot];
+            if (previous._occupied)
+            {
+                if (previous._failed)
+                    throw std::runtime_error("A failed frame slot remains pinned until device/runtime teardown");
+                if (!previous._sealed)
+                    throw std::logic_error("Cannot reuse a slot whose previous frame was never sealed");
+                const i64 cpu_wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+                SubmissionTraceScope cpu_wait_trace(frame_id, ESubmissionTracePhase::kSlotCpuWait, 0u, previous._ticket._frame_id);
+                _slot_cv.wait(lock, [&]()
+                {
+                    const auto &state = _slot_states[target_slot];
+                    return state._ticket != previous._ticket || state._cpu_complete || state._failed;
+                });
+                if (capture)
+                    _slot_cpu_wait_ns = static_cast<u64>(RenderingStates::SubmissionClockNs() - cpu_wait_begin);
+                const auto &state = _slot_states[target_slot];
+                if (state._ticket != previous._ticket)
+                    throw std::logic_error("Frame slot generation changed while waiting for CPU completion");
+                if (state._failed)
+                    throw std::runtime_error("Frame slot CPU completion failed; storage remains pinned");
+                previous = state;
+                if (previous._terminal_sequence == 0u || previous._submitted_fence == 0u || previous._submitted_fence == ~u64(0))
+                    throw std::logic_error("CPU-complete slot has no successful terminal submission");
+            }
+        }
         auto &gfx = GraphicsContext::Get();
-        if (_has_active_slot)
+        u64 verified_completed_fence = 0u;
+        if (previous._occupied)
         {
-            auto &retired_textures = _retired_texture_frees[_active_slot];
-            retired_textures.insert(retired_textures.end(), _pending_texture_frees.begin(),
-                                    _pending_texture_frees.end());
-            _pending_texture_frees.clear();
-            auto &retired_buffers = _retired_buffer_frees[_active_slot];
-            retired_buffers.insert(retired_buffers.end(), _pending_buffer_frees.begin(), _pending_buffer_frees.end());
-            _pending_buffer_frees.clear();
-            // 槽位fence必须记录该槽位“最后一次使用”之后提交的fence：上一帧的所有命令在上一帧
-            // 结束时已提交完毕，此刻取到的值才能覆盖该槽位上传缓冲区里被引用的内容。
-            // 若在这里提前记录帧起始值，等待会落在已经穿越的fence上，槽位复用可能发生在
-            // 上一轮GPU工作仍在执行时（表现为大页被使用中释放）。
-            _frame_slot_fence_values[_active_slot] = gfx.GetFenceValueCPU();
-            _prev_slot = _active_slot;
-            _active_slot = (_active_slot + 1u) % kFrameResourceSlotCount;
+            try
+            {
+                u64 completed_fence = gfx.GetFenceValueGPU();
+                if (completed_fence == ~u64(0))
+                    throw std::runtime_error("Device removal is not frame slot GPU completion");
+                if (completed_fence < previous._submitted_fence)
+                {
+                    const i64 gpu_wait_begin = capture ? RenderingStates::SubmissionClockNs() : 0;
+                    SubmissionTraceScope gpu_wait_trace(frame_id, ESubmissionTracePhase::kSlotGpuWait, 0u,
+                                                         previous._ticket._frame_id, previous._submitted_fence);
+                    gfx.WaitForFence(previous._submitted_fence);
+                    if (capture)
+                        _slot_gpu_wait_ns = static_cast<u64>(RenderingStates::SubmissionClockNs() - gpu_wait_begin);
+                }
+                completed_fence = gfx.GetFenceValueGPU();
+                if (completed_fence == ~u64(0) || completed_fence < previous._submitted_fence)
+                    throw std::runtime_error("Frame slot fence wait did not prove GPU completion");
+                verified_completed_fence = completed_fence;
+            }
+            catch (...)
+            {
+                {
+                    std::lock_guard lock(_slot_mutex);
+                    auto &state = _slot_states[target_slot];
+                    if (state._ticket == previous._ticket)
+                        state._failed = true;
+                }
+                _slot_cv.notify_all();
+                throw;
+            }
         }
-        else
         {
-            _active_slot = 0u;
-            _prev_slot = 0u;
-            _has_active_slot = true;
+            std::lock_guard lock(_slot_mutex);
+            if (_slot_states[target_slot]._ticket != previous._ticket || _slot_states[target_slot]._failed)
+                throw std::logic_error("Frame slot changed or failed during the unlocked GPU wait");
+            if (previous._ticket._slot_epoch == ~u64(0))
+                throw std::overflow_error("Frame slot epoch exhausted");
         }
-
-        // 该槽位上一轮的工作尚未执行完时，必须先等待，之后才能重置它的上传缓冲区
-        const u64 slot_fence = _frame_slot_fence_values[_active_slot];
-        if (slot_fence != 0u && gfx.GetFenceValueGPU() < slot_fence)
-        {
-            gfx.WaitForFence(slot_fence);
-        }
-
-        // Release completed native geometry readers once at the frame boundary, never from each SetData call.
+        PROFILE_BLOCK_CPU(std::format(
+            "Frame_{}_Slot_{}_Epoch_{}_ResetAfterFence_{}_GPU_{}_PriorFrame_{}_PriorEpoch_{}_CPUComplete_{}_Empty_{}",
+            frame_id, target_slot, previous._ticket._slot_epoch + 1u, previous._submitted_fence, verified_completed_fence,
+            previous._ticket._frame_id, previous._ticket._slot_epoch, previous._cpu_complete, !previous._occupied));
+        // CPU readers and the exact queue fence have retired. No slot lock spans external resource operations.
         RHICommandBufferPool::ReleaseCompletedTrackedResources();
-
-        for (const auto &handle: _retired_texture_frees[_active_slot])
+        for (const auto &handle : _retired_texture_frees[target_slot])
             _texture_pool.Release(handle);
-        _retired_texture_frees[_active_slot].clear();
-        for (const auto &handle: _retired_buffer_frees[_active_slot])
+        for (const auto &handle : _retired_buffer_frees[target_slot])
             _buffer_pool.Release(handle);
-        _retired_buffer_frees[_active_slot].clear();
-        ConstBufferPool::ResetFrameSlot(_active_slot);
-
-        const u64 cur_frame = gfx.GetFrameCount();
-        _active_allocator = _frame_allocators[_active_slot].get();
-        _active_allocator->NewFrame(cur_frame);
-        // 帧上传缓冲区随帧槽位复用：此时该槽位的上一帧GPU工作已完成，可安全重置
-        ResetFrameUpload(_active_slot);
-        _frontend_upload_phase_open.store(true, std::memory_order_release);
+        _retired_texture_frees[target_slot].clear();
+        _retired_buffer_frees[target_slot].clear();
+        ConstBufferPool::ResetFrameSlot(target_slot);
+        _frame_allocators[target_slot]->NewFrame(frame_id);
+        ResetFrameUpload(target_slot);
+        {
+            std::lock_guard lock(_slot_mutex);
+            _prev_slot = _has_active_slot ? _active_slot : target_slot;
+            _active_slot = target_slot;
+            _active_frame_id = frame_id;
+            _active_allocator = _frame_allocators[target_slot].get();
+            _has_active_slot = true;
+            auto &state = _slot_states[target_slot];
+            state = {};
+            state._ticket = {frame_id, target_slot, previous._ticket._slot_epoch + 1u};
+            state._occupied = true;
+            state._upload_closed = false;
+            _frontend_upload_phase_open.store(true, std::memory_order_release);
+        }
+        if (_cleanup_requested.exchange(false, std::memory_order_acq_rel) && frame_id % 1000u == 0u)
+            CleanupStaleResources();
     }
+
     void FrameResourceManager::CloseFrontendUploadPhase()
     {
-        _frontend_upload_phase_open.store(false, std::memory_order_release);
+        RequireFrontendOwner();
+        const auto ticket = GetActiveFrameTicket();
+        if (ticket.IsValid())
+            CloseFrontendUploadPhase(ticket);
     }
+
+    void FrameResourceManager::CloseFrontendUploadPhase(const FrameTicket &ticket)
+    {
+        RequireFrontendOwner();
+        std::lock_guard lock(_slot_mutex);
+        if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount || _slot_states[ticket._slot_index]._ticket != ticket)
+            throw std::logic_error("Upload close requires the matching frame ticket");
+        auto &state = _slot_states[ticket._slot_index];
+        if (_upload_writers[ticket._slot_index] != 0u)
+            throw std::logic_error("All frontend upload jobs must join before upload close");
+        state._upload_closed = true;
+        if (_has_active_slot && _active_slot == ticket._slot_index)
+            _frontend_upload_phase_open.store(false, std::memory_order_release);
+    }
+
     bool FrameResourceManager::IsFrontendUploadPhaseOpen()
     {
-        return g_frame_resource_manager != nullptr && g_frame_resource_manager->_frontend_upload_phase_open.load(std::memory_order_acquire);
+        return g_frame_resource_manager != nullptr && std::this_thread::get_id() == g_frame_resource_manager->_frontend_owner &&
+               g_frame_resource_manager->_frontend_upload_phase_open.load(std::memory_order_acquire);
     }
+
+    bool FrameResourceManager::IsFrameUploadPhaseOpen(const FrameTicket &ticket) const
+    {
+        std::lock_guard lock(_slot_mutex);
+        if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount)
+            return false;
+        const auto &state = _slot_states[ticket._slot_index];
+        return state._ticket == ticket && state._occupied && !state._upload_closed && !state._sealed && !state._cpu_complete && !state._failed;
+    }
+
+    void FrameResourceManager::SealFrameResources(const FrameTicket &ticket)
+    {
+        RequireFrontendOwner();
+        std::lock_guard lock(_slot_mutex);
+        if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount || _slot_states[ticket._slot_index]._ticket != ticket)
+            throw std::logic_error("Frame resource seal requires the matching ticket");
+        auto &state = _slot_states[ticket._slot_index];
+        if (state._failed || state._sealed || state._cpu_complete || !state._upload_closed || _upload_writers[ticket._slot_index] != 0u)
+            throw std::logic_error("Frame resources require one seal after joined frontend upload close");
+        state._sealed = true;
+    }
+
+    void FrameResourceManager::PublishFrameCompletion(const FrameTicket &ticket, u64 terminal_sequence, u64 submitted_fence)
+    {
+        std::unique_lock lock(_slot_mutex);
+        if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount || _slot_states[ticket._slot_index]._ticket != ticket)
+            throw std::logic_error("Frame completion does not match its slot generation");
+        auto &state = _slot_states[ticket._slot_index];
+        if (state._cpu_complete || state._failed)
+            throw std::logic_error("Frame completion must publish exactly once and cannot revive a failed slot");
+        if (!state._sealed || !state._upload_closed || terminal_sequence == 0u || submitted_fence == 0u || submitted_fence == ~u64(0))
+        {
+            state._failed = true;
+            state._upload_closed = true;
+            if (_has_active_slot && _active_slot == ticket._slot_index)
+                _frontend_upload_phase_open.store(false, std::memory_order_release);
+            lock.unlock();
+            _slot_cv.notify_all();
+            throw std::logic_error("Frame completion requires sealed resources and a real successful terminal fence");
+        }
+        state._terminal_sequence = terminal_sequence;
+        state._submitted_fence = submitted_fence;
+        state._cpu_complete = true;
+        lock.unlock();
+        _slot_cv.notify_all();
+    }
+
+    void FrameResourceManager::FailFrameResources(const FrameTicket &ticket) noexcept
+    {
+        {
+            std::lock_guard lock(_slot_mutex);
+            if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount)
+                return;
+            auto &state = _slot_states[ticket._slot_index];
+            if (state._ticket != ticket || state._cpu_complete || state._failed)
+                return;
+            state._failed = true;
+            state._upload_closed = true;
+            if (_has_active_slot && _active_slot == ticket._slot_index)
+                _frontend_upload_phase_open.store(false, std::memory_order_release);
+        }
+        _slot_cv.notify_all();
+    }
+
     FrameUploadAllocation FrameResourceManager::AllocFrameUpload(u32 size, u32 alignment)
     {
+        return AllocFrameUpload(RequireProducingTicket(), size, alignment);
+    }
+
+    FrameUploadAllocation FrameResourceManager::AllocFrameUpload(const FrameTicket &ticket, u32 size, u32 alignment)
+    {
+        {
+            std::lock_guard lock(_slot_mutex);
+            if (!ticket.IsValid() || ticket._slot_index >= kFrameResourceSlotCount)
+                throw std::logic_error("Frame upload requires a valid explicit ticket");
+            const auto &state = _slot_states[ticket._slot_index];
+            if (state._ticket != ticket || !state._occupied || state._upload_closed || state._sealed || state._cpu_complete || state._failed)
+                throw std::logic_error("Frame upload cannot append to a closed, stale or failed slot");
+            ++_upload_writers[ticket._slot_index];
+        }
+        struct UploadWriterGuard
+        {
+            FrameResourceManager &_manager;
+            FrameTicket _ticket;
+            ~UploadWriterGuard() { _manager.ReleaseUploadWriter(_ticket); }
+        } writer_guard{*this, ticket};
         std::lock_guard lock(_frame_upload_mutex);
-        if (_frame_upload_buffers[_active_slot] == nullptr)
-            _frame_upload_buffers[_active_slot] = PublishGpuResource(AdoptGpuResource(
-                    new RHI::DX12::UploadBuffer(std::format("FrameUploadBuffer_{}", _active_slot))));
-        auto *upload_buf = static_cast<RHI::DX12::UploadBuffer *>(_frame_upload_buffers[_active_slot].get());
-        auto alloc = upload_buf->Allocate(size, alignment);
-        FrameUploadAllocation out;
-        out._owner = upload_buf;
-        out._cpu_ptr = alloc.CPU;
-        out._gpu_handle = alloc.GPU;
-        out._native_page = {RendererAPI::ERenderAPI::kDirectX12, alloc._page_res};
-        out._offset = alloc._offset;
-        out._size = static_cast<u32>(alloc._size);
-        out._frame_slot = _active_slot;
-        return out;
+        auto &buffer = _frame_upload_buffers[ticket._slot_index];
+        if (buffer == nullptr)
+            buffer = PublishGpuResource(AdoptGpuResource(new RHI::DX12::UploadBuffer(std::format("FrameUploadBuffer_{}", ticket._slot_index))));
+        auto *upload_buf = static_cast<RHI::DX12::UploadBuffer *>(buffer.get());
+        const auto alloc = upload_buf->Allocate(size, alignment);
+        FrameUploadAllocation result;
+        result._owner = upload_buf;
+        result._cpu_ptr = alloc.CPU;
+        result._gpu_handle = alloc.GPU;
+        result._native_page = {RendererAPI::ERenderAPI::kDirectX12, alloc._page_res};
+        result._offset = alloc._offset;
+        result._size = static_cast<u32>(alloc._size);
+        result._frame_slot = ticket._slot_index;
+        return result;
+    }
+
+    void FrameResourceManager::ReleaseUploadWriter(const FrameTicket &ticket) noexcept
+    {
+        std::lock_guard lock(_slot_mutex);
+        if (ticket.IsValid() && ticket._slot_index < kFrameResourceSlotCount && _slot_states[ticket._slot_index]._ticket == ticket &&
+            _upload_writers[ticket._slot_index] != 0u)
+            --_upload_writers[ticket._slot_index];
     }
 
     void FrameResourceManager::ResetFrameUpload(u32 frame_slot)
@@ -337,11 +611,8 @@ namespace Ailu::Render
 
     void FrameResourceManager::FrameCleanup()
     {
-        const u64 cur_frame = GraphicsContext::Get().GetFrameCount();
-        if (cur_frame % 1000 == 0)
-        {
-            CleanupStaleResources();
-        }
+        // Worker cleanup cannot mutate the frontend-owned transient pools.
+        _cleanup_requested.store(true, std::memory_order_release);
     }
 
     FrameResourceManager::TextureHandle FrameResourceManager::AllocTexture(TextureDesc desc)
@@ -353,14 +624,52 @@ namespace Ailu::Render
         return AllocBuffer(MakeBufferCreateDesc(desc));
     }
 
+    FrameResourceManager::TextureHandle FrameResourceManager::RegisterTextureLease(const FrameTicket &ticket, TextureHandle handle)
+    {
+        if (handle._res == nullptr)
+            return handle;
+        std::lock_guard lock(_slot_mutex);
+        const auto &state = _slot_states[ticket._slot_index];
+        if (state._ticket != ticket || state._upload_closed || state._sealed || state._failed)
+            throw std::logic_error("Texture lease acquisition crossed its producing frame boundary");
+        if (std::any_of(_texture_leases.begin(), _texture_leases.end(), [handle](const TextureLease &lease)
+            { return lease._handle._res == handle._res; }))
+            throw std::logic_error("Texture pool returned a handle that is still leased");
+        if (_next_pool_lease_id == 0u || _next_pool_lease_id == ~u64(0))
+            throw std::overflow_error("Frame pool lease identity exhausted");
+        handle._lease_id = _next_pool_lease_id++;
+        _texture_leases.push_back({handle, ticket});
+        return handle;
+    }
+
+    FrameResourceManager::BufferHandle FrameResourceManager::RegisterBufferLease(const FrameTicket &ticket, BufferHandle handle)
+    {
+        if (handle._res == nullptr)
+            return handle;
+        std::lock_guard lock(_slot_mutex);
+        const auto &state = _slot_states[ticket._slot_index];
+        if (state._ticket != ticket || state._upload_closed || state._sealed || state._failed)
+            throw std::logic_error("Buffer lease acquisition crossed its producing frame boundary");
+        if (std::any_of(_buffer_leases.begin(), _buffer_leases.end(), [handle](const BufferLease &lease)
+            { return lease._handle._res == handle._res; }))
+            throw std::logic_error("Buffer pool returned a handle that is still leased");
+        if (_next_pool_lease_id == 0u || _next_pool_lease_id == ~u64(0))
+            throw std::overflow_error("Frame pool lease identity exhausted");
+        handle._lease_id = _next_pool_lease_id++;
+        _buffer_leases.push_back({handle, ticket});
+        return handle;
+    }
+
     FrameResourceManager::TextureHandle FrameResourceManager::AllocTexture(const TextureCreateDesc &desc)
     {
-        if (const auto *error = ValidateTextureCreateDesc(desc)) throw std::invalid_argument(error);
+        const auto ticket = RequireProducingTicket();
+        if (const auto *error = ValidateTextureCreateDesc(desc))
+            throw std::invalid_argument(error);
         const auto key = NormalizeTexturePoolKey(desc._key);
         if (auto cached = _texture_pool.Get(key))
         {
             cached->_res->ApplyLease(desc._lease);
-            return *cached;
+            return RegisterTextureLease(ticket, *cached);
         }
         Ref<Texture> texture;
         const auto &physical = desc._key._resource;
@@ -374,54 +683,97 @@ namespace Ailu::Render
                 texture = Texture3D::Create(desc);
             else
                 throw std::invalid_argument("Frame texture pool requires a supported sampled 2D/3D or attachment wrapper");
-            // Publish only a fully created native version; pool textures have no initial CPU upload payload.
-            if (texture) texture->ApplySync();
+            if (texture)
+                texture->ApplySync();
         }
-        if (!texture) return {0u, nullptr};
+        if (!texture)
+            return {0u, nullptr};
         texture->ApplyLease(desc._lease);
-        return _texture_pool.Add(key, std::move(texture));
+        return RegisterTextureLease(ticket, _texture_pool.Add(key, std::move(texture)));
     }
 
     FrameResourceManager::BufferHandle FrameResourceManager::AllocBuffer(const BufferCreateDesc &desc)
     {
-        if (const auto *error = ValidateBufferCreateDesc(desc)) throw std::invalid_argument(error);
-        auto it = _buffer_pool.Get(desc);
-        if (it.has_value())
-        {
-            return it.value();
-        }
-        else
-        {
-            Ref<GPUBuffer> new_buf = GPUBuffer::Create(desc);
-            return _buffer_pool.Add(desc, new_buf);
-        }
+        const auto ticket = RequireProducingTicket();
+        if (const auto *error = ValidateBufferCreateDesc(desc))
+            throw std::invalid_argument(error);
+        if (auto cached = _buffer_pool.Get(desc))
+            return RegisterBufferLease(ticket, *cached);
+        Ref<GPUBuffer> buffer = GPUBuffer::Create(desc);
+        return RegisterBufferLease(ticket, _buffer_pool.Add(desc, std::move(buffer)));
     }
+
     void FrameResourceManager::FreeTexture(TextureHandle handle)
     {
-        if (handle._res != nullptr)
-            _pending_texture_frees.emplace_back(handle);
+        RequireFrontendOwner();
+        if (handle._res == nullptr)
+            return;
+        std::lock_guard lock(_slot_mutex);
+        if (!_has_active_slot)
+            throw std::logic_error("Texture lease return requires its producing frame");
+        const auto &state = _slot_states[_active_slot];
+        if (state._sealed || state._cpu_complete || state._failed)
+            throw std::logic_error("Texture lease return cannot modify a sealed or failed frame");
+        auto &leases = _texture_leases;
+        const auto found = std::find_if(leases.begin(), leases.end(), [handle](const TextureLease &lease)
+        {
+            return lease._handle._res == handle._res && lease._handle._key_hash == handle._key_hash &&
+                   lease._handle._lease_id == handle._lease_id;
+        });
+        if (found == leases.end())
+            throw std::logic_error("Texture lease return is not live or is duplicated");
+        _retired_texture_frees[_active_slot].push_back(handle);
+        leases.erase(found);
     }
+
     void FrameResourceManager::FreeBuffer(BufferHandle handle)
     {
-        if (handle._res != nullptr)
-            _pending_buffer_frees.emplace_back(handle);
+        RequireFrontendOwner();
+        if (handle._res == nullptr)
+            return;
+        std::lock_guard lock(_slot_mutex);
+        if (!_has_active_slot)
+            throw std::logic_error("Buffer lease return requires its producing frame");
+        const auto &state = _slot_states[_active_slot];
+        if (state._sealed || state._cpu_complete || state._failed)
+            throw std::logic_error("Buffer lease return cannot modify a sealed or failed frame");
+        auto &leases = _buffer_leases;
+        const auto found = std::find_if(leases.begin(), leases.end(), [handle](const BufferLease &lease)
+        {
+            return lease._handle._res == handle._res && lease._handle._key_hash == handle._key_hash &&
+                   lease._handle._lease_id == handle._lease_id;
+        });
+        if (found == leases.end())
+            throw std::logic_error("Buffer lease return is not live or is duplicated");
+        _retired_buffer_frees[_active_slot].push_back(handle);
+        leases.erase(found);
     }
+
     void FrameResourceManager::CleanupStaleResources()
     {
+        RequireFrontendOwner();
         _texture_pool.ReleaseUnused();
         _buffer_pool.ReleaseUnused();
     }
 
     void FrameResourceManager::CapturePoolStats(Vector<MemoryPoolStats> &out) const
     {
+        RequireFrontendOwner();
+        Array<FrameSlotState, kFrameResourceSlotCount> slot_states;
+        Array<Vector<TextureHandle>, kFrameResourceSlotCount> retired_texture_frees;
+        Array<Vector<BufferHandle>, kFrameResourceSlotCount> retired_buffer_frees;
+        {
+            std::lock_guard lock(_slot_mutex);
+            slot_states = _slot_states;
+            retired_texture_frees = _retired_texture_frees;
+            retired_buffer_frees = _retired_buffer_frees;
+        }
         const u64 completed_fence = GraphicsContext::Get().GetFenceValueGPU();
-        const u64 cpu_fence = GraphicsContext::Get().GetFenceValueCPU();
-        (void) cpu_fence;
 
         for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
         {
-            const u64 slot_fence = _frame_slot_fence_values[slot];
-            const bool slot_fence_pending = (slot != _active_slot) && (slot_fence > completed_fence);
+            const u64 slot_fence = slot_states[slot]._submitted_fence;
+            const bool slot_fence_pending = slot_states[slot]._occupied && !IsSlotGpuComplete(slot_states[slot], completed_fence);
             if (_frame_allocators[slot] != nullptr)
             {
                 u64 page_count = 0u;
@@ -435,17 +787,22 @@ namespace Ailu::Render
                 pool._name = std::format("FrameAllocator.Slot{}", slot);
                 pool._domain = EMemoryPoolDomain::kCpuFrameAllocator;
                 pool._slot_index = slot;
-                pool._in_use_count = (slot == _active_slot) ? page_count : 0u;
-                pool._pending_fence_count = slot_fence_pending ? page_count : 0u;
-                pool._cached_count = (!slot_fence_pending && slot != _active_slot) ? page_count : 0u;
+                const auto &state = slot_states[slot];
+                const bool producing = state._occupied && !state._upload_closed && !state._sealed && !state._failed;
+                pool._in_use_count = producing ? page_count : 0u;
+                pool._pending_fence_count = slot_fence_pending && !producing ? page_count : 0u;
+                pool._cached_count = IsSlotGpuComplete(state, completed_fence) ? page_count : 0u;
                 pool._total_count = page_count;
                 pool._used_bytes = used_bytes;
                 pool._capacity_bytes = capacity_bytes;
                 pool._pending_fence_value = slot_fence;
                 pool._completed_fence_value = completed_fence;
                 pool._fence_pending = slot_fence_pending;
-                pool._notes = std::format("last_frame={}; active_slot={}; consumed_bytes={}; peak_requested_bytes={}; backing=Allocator",
-                                          last_frame, slot == _active_slot, consumed_bytes, peak_bytes);
+                pool._notes = std::format(
+                    "frame={}; epoch={}; occupied={}; upload_closed={}; sealed={}; cpu_complete={}; failed={}; last_frame={}; "
+                    "consumed_bytes={}; peak_requested_bytes={}; backing=Allocator",
+                    state._ticket._frame_id, state._ticket._slot_epoch, state._occupied, state._upload_closed, state._sealed,
+                    state._cpu_complete, state._failed, last_frame, consumed_bytes, peak_bytes);
                 out.push_back(std::move(pool));
             }
         }
@@ -454,8 +811,8 @@ namespace Ailu::Render
             std::lock_guard lock(_frame_upload_mutex);
             for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
             {
-                const u64 slot_fence = _frame_slot_fence_values[slot];
-                const bool slot_fence_pending = (slot != _active_slot) && (slot_fence > completed_fence);
+                const u64 slot_fence = slot_states[slot]._submitted_fence;
+                const bool slot_fence_pending = slot_states[slot]._occupied && !IsSlotGpuComplete(slot_states[slot], completed_fence);
                 if (_frame_upload_buffers[slot] == nullptr)
                     continue;
                 const auto *upload_buf = static_cast<const RHI::DX12::UploadBuffer *>(_frame_upload_buffers[slot].get());
@@ -476,7 +833,10 @@ namespace Ailu::Render
                 page_pool._completed_fence_value = completed_fence;
                 page_pool._fence_pending = slot_fence_pending;
                 page_pool._backing_group = group;
-                page_pool._notes = "Unique backing across PagePool (AvailablePages share same Page objects)";
+                const auto &state = slot_states[slot];
+                page_pool._notes = std::format("frame={}; epoch={}; upload_closed={}; sealed={}; cpu_complete={}; failed={}; "
+                    "unique backing; AvailablePages share PagePool objects", state._ticket._frame_id, state._ticket._slot_epoch,
+                    state._upload_closed, state._sealed, state._cpu_complete, state._failed);
                 out.push_back(std::move(page_pool));
 
                 if (stats._large_page_count > 0u || stats._retire_page_count > 0u)
@@ -505,12 +865,16 @@ namespace Ailu::Render
             u64 pending_retired_tex = 0u;
             u64 pending_retired_tex_bytes = 0u;
             u64 max_tex_fence = 0u;
+            bool texture_cpu_or_gpu_pending = false;
             for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
             {
-                pending_retired_tex += static_cast<u64>(_retired_texture_frees[slot].size());
-                if (!_retired_texture_frees[slot].empty())
-                    max_tex_fence = std::max(max_tex_fence, _frame_slot_fence_values[slot]);
-                for (const auto &h : _retired_texture_frees[slot])
+                pending_retired_tex += static_cast<u64>(retired_texture_frees[slot].size());
+                if (!retired_texture_frees[slot].empty())
+                {
+                    max_tex_fence = std::max(max_tex_fence, slot_states[slot]._submitted_fence);
+                    texture_cpu_or_gpu_pending |= !IsSlotGpuComplete(slot_states[slot], completed_fence);
+                }
+                for (const auto &h : retired_texture_frees[slot])
                 {
                     if (h._res != nullptr)
                         pending_retired_tex_bytes += h._res->GetSize();
@@ -529,7 +893,8 @@ namespace Ailu::Render
             pool._capacity_bytes = tex_stats._in_use_bytes + tex_stats._available_bytes;
             pool._pending_fence_value = max_tex_fence;
             pool._completed_fence_value = completed_fence;
-            pool._fence_pending = pending_retired_tex > 0u && max_tex_fence > completed_fence;
+            pool._fence_pending = texture_cpu_or_gpu_pending;
+            pool._notes = "Ticket-owned returns; pending includes unsubmitted CPU frames and failed pinned slots";
             out.push_back(std::move(pool));
         }
 
@@ -538,12 +903,16 @@ namespace Ailu::Render
             u64 pending_retired_buf = 0u;
             u64 pending_retired_buf_bytes = 0u;
             u64 max_buf_fence = 0u;
+            bool buffer_cpu_or_gpu_pending = false;
             for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
             {
-                pending_retired_buf += static_cast<u64>(_retired_buffer_frees[slot].size());
-                if (!_retired_buffer_frees[slot].empty())
-                    max_buf_fence = std::max(max_buf_fence, _frame_slot_fence_values[slot]);
-                for (const auto &h : _retired_buffer_frees[slot])
+                pending_retired_buf += static_cast<u64>(retired_buffer_frees[slot].size());
+                if (!retired_buffer_frees[slot].empty())
+                {
+                    max_buf_fence = std::max(max_buf_fence, slot_states[slot]._submitted_fence);
+                    buffer_cpu_or_gpu_pending |= !IsSlotGpuComplete(slot_states[slot], completed_fence);
+                }
+                for (const auto &h : retired_buffer_frees[slot])
                 {
                     if (h._res != nullptr)
                         pending_retired_buf_bytes += h._res->GetSize();
@@ -562,7 +931,8 @@ namespace Ailu::Render
             pool._capacity_bytes = buf_stats._in_use_bytes + buf_stats._available_bytes;
             pool._pending_fence_value = max_buf_fence;
             pool._completed_fence_value = completed_fence;
-            pool._fence_pending = pending_retired_buf > 0u && max_buf_fence > completed_fence;
+            pool._fence_pending = buffer_cpu_or_gpu_pending;
+            pool._notes = "Ticket-owned returns; pending includes unsubmitted CPU frames and failed pinned slots";
             out.push_back(std::move(pool));
         }
     }

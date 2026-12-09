@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameResourceValidation.h"
 #include "RhiFramePoolValidation.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/FrameDebugger/CapturedTextureImage.h"
@@ -149,6 +150,7 @@ namespace Ailu::Tests
                 texture = builder.WriteAfter(texture, access);
             }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
             RenderPassContext pass_context{};
+            pass_context._frame._frame_index = context.GetFrameCount();
             pass_context._view._view_id = view_id;
             pass_context._view._scene_identity = 998u;
             RequirePool(graph.Execute(context, pass_context), "Captured texture controlled graph failed to compile/record");
@@ -253,8 +255,11 @@ namespace Ailu::Tests
             "gpu_fence_after,retained_source\n";
         std::ofstream stages(directory / "captured-texture-stages.csv");
         stages << "stage,frame,cpu_fence,gpu_fence\n";
+        String current_stage = "setup";
+        u64 expected_capture_frame = kInvalidRenderingFrameId;
         const auto stage = [&](const char *name)
         {
+            current_stage = name;
             stages << name << ',' << context.GetFrameCount() << ',' << context.GetFenceValueCPU() << ',' << context.GetFenceValueGPU() << '\n';
             stages.flush();
             LOG_INFO("[CapturedTextureFixture] stage={} frame={} cpu_fence={} gpu_fence={}", name, context.GetFrameCount(),
@@ -262,7 +267,16 @@ namespace Ailu::Tests
         };
         u64 verified_texels = 0u;
         u32 verified_images = 0u, checks = 0u;
-        const auto check = [&](bool valid, const char *message) { ++checks; RequirePool(valid, message); };
+        const auto check = [&](bool valid, const char *message)
+        {
+            ++checks;
+            if (valid)
+                return;
+            const auto capture = FrameCaptureService::LatestCapture();
+            throw std::runtime_error(std::format("{} [stage={} expected_frame={} capture_frame={} backend_frame={} graphs={} images={}]",
+                message, current_stage, expected_capture_frame, capture ? capture->FrameIndex() : kInvalidRenderingFrameId,
+                context.GetFrameCount(), capture ? capture->Graphs().size() : 0u, capture ? capture->CapturedImages().size() : 0u));
+        };
         Ref<const FrameCapture> retained;
         Vector<CapturedTextureResult> retained_images;
         Vector<Vector<f32>> retained_values;
@@ -273,7 +287,7 @@ namespace Ailu::Tests
             const bool asynchronous = mode == 2u;
             Application::Get().SetMultiThreadRendering(asynchronous);
             g_engine_config.enable_graphics_job = mode != 0u;
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             FrameCaptureOptions options;
             options._output_mode = EFrameCaptureOutputMode::kFullOutputHistory;
             options._texture_selections = {Selection(false), Selection(true)};
@@ -291,6 +305,7 @@ namespace Ailu::Tests
             FrameCaptureService::RequestCapture(options);
             const auto frame = context.GetFrameCount();
             const u32 seed = static_cast<u32>(frame);
+            expected_capture_frame = frame;
             FrameCaptureService::BeginFrame(frame);
             const auto first = RecordGraph(kView, seed);
             const auto repeated = RecordGraph(kView, seed + 3u);
@@ -350,7 +365,7 @@ namespace Ailu::Tests
         bool reused = false;
         for (u32 index = 0u; index < 24u; ++index)
         {
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             const auto frame_before = context.GetFrameCount();
             const auto fence_before = context.GetFenceValueCPU();
             // Match the captured frame's three concurrent leases; a single graph can keep selecting older free pool entries forever.
@@ -384,9 +399,10 @@ namespace Ailu::Tests
         const auto capture_once = [&](FrameCaptureOptions options, bool unorm = false, bool unsupported_format = false)
         {
             Application::Get().SetMultiThreadRendering(false);
-            FrameResourceManager::Get().NewFrame();
+            Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
             FrameCaptureService::RequestCapture(options);
             const auto frame = context.GetFrameCount();
+            expected_capture_frame = frame;
             FrameCaptureService::BeginFrame(frame);
             RecordGraph(kView, static_cast<u32>(frame), unorm, unsupported_format);
             EndFrame(false);
@@ -467,8 +483,11 @@ namespace Ailu::Tests
             "Unsupported physical pixel format did not report its reason without fabricated pixels");
 
         stage("uninitialized-graph-begin");
+        // The preceding standalone terminal closed its allocation slot; this manual capture starts one new allocation epoch.
+        AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         FrameCaptureService::RequestCapture(thumbnails);
-        FrameCaptureService::BeginFrame(context.GetFrameCount());
+        expected_capture_frame = context.GetFrameCount();
+        FrameCaptureService::BeginFrame(expected_capture_frame);
         {
             RDG::RenderGraph graph;
             const auto unwritten = graph.CreateResource(Description(), "Captured uninitialized input");
@@ -476,6 +495,7 @@ namespace Ailu::Tests
                 [unwritten](RDG::RenderGraphBuilder &builder) { builder.Read(unwritten); },
                 [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
             RenderPassContext pass_context{};
+            pass_context._frame._frame_index = expected_capture_frame;
             pass_context._view._view_id = kView;
             check(!graph.Execute(context, pass_context), "Uninitialized transient read incorrectly executed");
             graph.EndFrame();
@@ -490,8 +510,11 @@ namespace Ailu::Tests
             !failed_images.front()._message.empty(), "Uninitialized graph capture did not publish an explicit failure without pixels");
 
         stage("queued-cancellation-begin");
+        // The preceding standalone terminal closed its allocation slot; this manual capture starts one new allocation epoch.
+        AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
         FrameCaptureService::RequestCapture(thumbnails);
-        FrameCaptureService::BeginFrame(context.GetFrameCount());
+        expected_capture_frame = context.GetFrameCount();
+        FrameCaptureService::BeginFrame(expected_capture_frame);
         RecordGraph(kView, 5u);
         // Like GRAPHICS-CAPTURE, cancellation happens after frontend recording with no native recorders using session writers.
         FrameCaptureService::CancelCapture();
